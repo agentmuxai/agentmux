@@ -1,6 +1,6 @@
 # Spec: a browser pane the agent opened that is not on screen, or too small to use
 
-Status: approved; phase 1 is built in pieces (Kanban #48269). Read against origin/main `486666bc3b`; nothing here was run.
+**Status:** active — approved; phase 1 is built in pieces (Kanban #48269). Read against origin/main `486666bc3b`; nothing here was run.
 Phase 1 progress: item 2 (the refusal text) shipped earlier with the hidden-pane answer (#9238). Items 3, 4 and 5 (zero viewport, the
 zero-width line on snapshot and find, the `zoom width` floor) are in the first build PR. Item 1 (the `open` answer's `pane` fields) follows
 the change that makes `open` answer only for a pane a window drew, because it is built on top of it.
