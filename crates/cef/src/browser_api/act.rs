@@ -804,8 +804,7 @@ pub async fn snapshot_route(
         None => frames::read_frames_asking(&state, &req.block_id, &mut cdp, &mut describes_left).await,
     };
     let mut rendered = snapshot::with_text_limit(req.max_text, || snapshot::render_with_frames(&nodes, &facts, scope, &prefix, &frame_trees));
-    visibility::add_note(&mut rendered.text, cut);
-    super::layout_note::put_on_top(&mut rendered.text, super::layout_note::read(&mut cdp).await);
+    super::layout_note::add_to_snapshot(&mut cdp, &mut rendered.text, cut).await;
     // A scoped snapshot adds its references to the full snapshot's table, so
     // those stay usable; but never across a navigation. It reads no frames.
     let kept = match scope {

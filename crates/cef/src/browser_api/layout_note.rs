@@ -65,6 +65,13 @@ pub(super) fn put_on_top(text: &mut String, note: Option<String>) {
     }
 }
 
+/// What a snapshot's text carries besides the page: the note for what the visibility cut left out, at the end, and the
+/// note for a page laid out at no size, on top.
+pub(super) async fn add_to_snapshot(cdp: &mut CdpSession, text: &mut String, cut: usize) {
+    super::visibility::add_note(text, cut);
+    put_on_top(text, read(cdp).await);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
