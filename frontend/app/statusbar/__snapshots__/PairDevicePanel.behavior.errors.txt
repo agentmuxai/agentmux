@@ -1,26 +1,26 @@
-Button "Pair a device" click
+Button "Show the QR code" click
 ViewerPairStartCommand
 -- an error
 <div>
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="false">
-        "Pair a device"
+        "Show the QR code"
     <div class="status-bar-pair-note status-bar-pair-note--warn" role="alert">
       "⚠"
       "viewer is off"
-Button "Pair a device" click
+Button "Show the QR code" click
 ViewerPairStartCommand
 -- plain text
 <div>
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="false">
-        "Pair a device"
+        "Show the QR code"
     <div class="status-bar-pair-note status-bar-pair-note--warn" role="alert">
       "⚠"
       "plain refusal"
-Button "Pair a device" click
+Button "Show the QR code" click
 ViewerPairStartCommand
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}
 -- working again

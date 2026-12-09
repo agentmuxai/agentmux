@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Paired devices: every device paired with this computer's viewer (the host
-// popover's "Pair a device"), when it paired and was last seen, whether it may
+// popover's "Pair a mobile device"), when it paired and was last seen, whether it may
 // send messages to agents as you (off until turned on here; agentmux-mobile's
 // SPEC_SEND_FROM_THE_PHONE_2026_10_13 §4), and Revoke, which stops its token
 // working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow other

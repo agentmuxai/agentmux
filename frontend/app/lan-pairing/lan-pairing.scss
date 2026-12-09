@@ -138,3 +138,19 @@
     padding-inline: 0;
     border-bottom: 0;
 }
+
+// "My own computer" / "Another person's computer": each choice with the one line saying what it allows under it.
+.lan-pair-choices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.lan-pair-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+}
