@@ -41,7 +41,7 @@ export function createAgentMuxAdapter(deps = {}) {
     let driver = null;
 
     return {
-        describe: () => ({ id: "agentmux", name: "AgentMux", kind: "desktop", platforms: ["windows", "macos", "linux"], acceptsMockEndpoint: true, scriptable: false }),
+        describe: () => ({ id: "agentmux", name: "AgentMux", kind: "desktop", platforms: ["windows", "macos", "linux"], acceptsMockEndpoint: true, scriptable: false, agentReadyMarker: false }),
 
         async locate(ctx) {
             return ctx.portable && fs.existsSync(launcherIn(ctx.portable, ctx.driver.os, fs.existsSync)) ? ctx.portable : null;
