@@ -8,6 +8,7 @@ pub mod cloud_limits;
 pub mod cloud_subscriber;
 pub mod delivery_status;
 pub mod discovery;
+pub mod gateway;
 pub mod host_adopt;
 pub mod github_broker;
 pub mod install_presence;

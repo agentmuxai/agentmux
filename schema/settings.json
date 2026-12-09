@@ -459,6 +459,12 @@
           "description": "Publish this computer to my devices: while signed in to MuxBus Cloud, tell the cloud this computer is online so your signed-in devices can list it from anywhere. Default true; set false to stop, which also tells the cloud this computer went offline. Dev builds, headless installs, isolated homes and test harnesses never publish, whatever this says.",
           "x-section": "Cloud and sharing"
         },
+        "cloud:gateway": {
+          "type": "string",
+          "default": "production",
+          "description": "Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the default), staging, or the https address of a gateway someone runs (a bare host name, no port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one gateway: switching signs this install out of the old one and in to the new one's, never sends one gateway's tokens to another, and switching back finds the old sign-in. The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read when AgentMux starts: a change applies the next time it starts.",
+          "x-section": "Cloud and sharing"
+        },
         "swarm:sharesummaries": {
           "type": "boolean",
           "default": true,

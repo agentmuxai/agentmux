@@ -25,7 +25,7 @@ fn sign_in_channel(channel: Option<&str>) -> Option<&str> {
 
 /// The keychain namespace this process's MuxBus tokens live under.
 pub(super) fn keychain_namespace() -> String {
-    namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref())
+    crate::muxbus::gateway::scoped(namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref()))
 }
 
 fn namespace_for(channel: Option<&str>) -> String {
@@ -54,7 +54,7 @@ pub(super) fn row_id_for(channel: Option<&str>, own_store: bool) -> String {
 }
 
 pub(super) fn current_row_id() -> String {
-    row_id_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local())
+    crate::muxbus::gateway::scoped(row_id_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local()))
 }
 
 /// Prefix for this channel's rows in `db_agent_credentials`, which is keyed by
@@ -68,7 +68,7 @@ fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String
 }
 
 pub(super) fn current_agent_credential_prefix() -> String {
-    agent_credential_prefix_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local())
+    crate::muxbus::gateway::scoped_prefix(agent_credential_prefix_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local()))
 }
 
 // ---- Cross-process lock ----------------------------------------------------
