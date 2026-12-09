@@ -225,11 +225,11 @@ impl Service {
             loop {
                 let store = svc.store.clone();
                 let retention = svc.limits().retention;
-                let removed = tokio::task::spawn_blocking(move || store.sweep(retention))
+                let (removed, kept_sent) = tokio::task::spawn_blocking(move || store.sweep_counted(retention))
                     .await
-                    .unwrap_or(0);
+                    .unwrap_or((0, 0));
                 if removed > 0 {
-                    tracing::info!(removed, "attachments: retention sweep");
+                    tracing::info!(removed, kept_sent, "attachments: sweep (files of sent attachments are never removed)");
                 }
                 tokio::time::sleep(SWEEP_INTERVAL).await;
             }
