@@ -77,6 +77,7 @@ node scripts/perf/competitive/selfcheck.mjs --product claude-code|codex-cli|herm
 ## Window products: Hermes Desktop and the campaign command
 
 `adapters/hermes-desktop.mjs` is Nous Research's desktop app for Hermes Agent (Electron, over a gateway process that keeps running after the app is quit). It is measured like AgentMux's window: first window, first content, first echoed input, and the memory of the whole tree with no agent started; no model is involved at this stage, so the mock is not wired to it yet and its sessions are a later stage. On Windows the app is a signed package (the Microsoft Store or an `.appinstaller` file), which the adapter finds by its package name and starts through its package identity, so the launched process is not the app: its processes are the ones that start afterwards from the package's folders and from the product's data folders (the tree rule takes several). The gateway is counted and is ended when a run ends, so the next launch starts it again. Its first-run questions are answered once by hand before the lab, and a packaged app keeps its data in the profile of the machine, which is restored to a clean snapshot afterwards.
+`adapters/emdash.mjs` is Emdash, an open-source Electron app that runs coding agents in work trees. It is measured like the others (first window, first content, first echoed input, whole-tree memory with no agent started). From its source (not run): a per-user installer puts `Emdash.exe` in `%LOCALAPPDATA%\Programs\Emdash` (found there, or given as `--exe`), its profile is `%APPDATA%\emdash`, its first start asks an onboarding (a GitHub sign-in step that can be skipped, then a welcome button) that a person answers once by hand before the lab, telemetry is switched off with `TELEMETRY_ENABLED=false`, a packaged build checks for an update 30 seconds after the start and cannot be told not to (a network check inside every launch), and with its window closed it may stay in the tray, so the run ends the whole tree. Its main program starts about a dozen worker processes of its own executable, which the descendant rule counts. The process list it measured is printed in each memory run's notes: check it against the real tree on the first run.
 
 Every memory state now records what the tree held at its last sample ("Hermes.exe x6, python.exe x2") as a note in the run, so the tree rule is checked against the product's real processes at the first run on each host.
 
@@ -85,7 +86,7 @@ Every memory state now records what the tree held at its last sample ("Hermes.ex
 `campaign.mjs` is the lab's one command for a window product on a host: its first, cold and warm launches and its memory passes in one go, each run written as it ends, stopping when the time cap is reached; the report generator reads what it wrote.
 
 ```
-node scripts/perf/competitive/campaign.mjs --product agentmux|hermes-desktop [--portable <build folder> | --exe <program>] --host <id> --hosts <hosts.json> --out <results folder> [--first 1] [--cold 0] [--warm 10] [--memory 1] [--states S0] [--cap-minutes 45]
+node scripts/perf/competitive/campaign.mjs --product agentmux|hermes-desktop|emdash [--portable <build folder> | --exe <program>] --host <id> --hosts <hosts.json> --out <results folder> [--first 1] [--cold 0] [--warm 10] [--memory 1] [--states S0] [--cap-minutes 45]
 ```
 
 ## Results
