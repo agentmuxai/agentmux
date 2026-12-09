@@ -68,6 +68,14 @@ const QUIET_WIDTHS = [196, 210, 220, 236, 250, 260, 270, 280, 300, 330, 360, 420
 // A long name at a few widths, so the chip line is narrow enough that the chips have to wrap.
 const LONG_NAME_WIDTHS = [200, 240, 280, 320];
 
+// Names longer than the room there is for them: the name gives its words up with an ellipsis, the chips stay whole,
+// and nothing runs past the pane (the look check found this failing at 300 px with 26+ letter names).
+const LONG_NAMES: Array<[string, string]> = [
+    ["l21", "Quillmaster-the-third"],
+    ["l32", "Quillmaster-the-third-of-its-name"],
+];
+const LONG_NAME_PANES = [240, 300, 440];
+
 const MEASURE = `
 const fits = (el, whole) => {
   if (!el || getComputedStyle(el).display === 'none') return false;
@@ -92,6 +100,10 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   result[tree.id] = {
     row: { scrollWidth: r.scrollWidth, clientWidth: r.clientWidth, height: +rr.height.toFixed(1) },
     name: fits(name, name) && name.scrollWidth <= name.clientWidth + 0.5,
+    // A name with more words than room: drawn with an ellipsis (its scrollWidth is then wider than its box).
+    nameCut: name.scrollWidth > name.clientWidth + 0.5,
+    // The state word at the row's end, whole: a long name must not take the room it needs.
+    status: (() => { const s = q('.swarm-status-chip'), l = q('.swarm-status-label'); return !!s && !!l && fits(l, s) && l.scrollWidth <= l.clientWidth + 0.5; })(),
     // The model chip, and whether it took a line of its own below the name's (overflowing the row's one line).
     model: !!tag && fits(tagText, tag) && tr.right <= rr.right + 0.5,
     modelWhole: wholeText(tag, tagText),
@@ -126,6 +138,8 @@ const out = document.createElement('pre'); out.id = 'result'; out.textContent = 
 interface Measured {
     row: { scrollWidth: number; clientWidth: number; height: number };
     name: boolean;
+    nameCut: boolean;
+    status: boolean;
     model: boolean;
     modelWhole: boolean;
     wrapped: boolean;
@@ -151,6 +165,7 @@ beforeAll(async () => {
         ...WIDTHS.flatMap((w) => [row(`plain-${w}`, w, false), row(`parked-${w}`, w, true)]),
         ...QUIET_WIDTHS.flatMap((w) => [row(`nonote-${w}`, w, false, false, "idle"), row(`note-${w}`, w, false, true, "idle")]),
         ...LONG_NAME_WIDTHS.flatMap((w) => [row(`long-${w}`, w, false, false, "idle", "Quillmaster-9")]),
+        ...LONG_NAME_PANES.flatMap((w) => LONG_NAMES.map(([id, name]) => row(`${id}-${w}`, w, false, false, "idle", name))),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -197,20 +212,45 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
     it("wraps a long name's chips at a width that still fits a short name's", () => {
         const at = LONG_NAME_WIDTHS.filter((w) => measured[`long-${w}`].wrapped);
         expect(at.length, `no long-name width wraps: ${JSON.stringify(LONG_NAME_WIDTHS.map((w) => measured[`long-${w}`]))}`).toBeGreaterThan(0);
-        // And the name itself is still whole there: the chips gave way, not the name.
-        for (const w of at) expect(measured[`long-${w}`].name, `long name at ${w}px`).toBe(true);
+        // Where the name itself still fits, it stays whole: the chips gave way, not the name.
+        for (const w of at.filter((v) => v >= 240)) expect(measured[`long-${w}`].name, `long name at ${w}px`).toBe(true);
     });
 
-    it("shows every chip whole, never a cut stub of it", () => {
-        for (const w of WIDTHS) {
-            for (const key of [`plain-${w}`, `parked-${w}`]) {
-                const m = measured[key];
-                expect(m.seatVisible, `seat cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
-                expect(m.modelWhole, `model cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
+    it("keeps chips whole wherever a line can hold one", () => {
+        // From 300 px a row with no marks has room for a whole chip on its line, whatever the name does.
+        for (const w of WIDTHS.filter((v) => v >= 300)) {
+            const m = measured[`plain-${w}`];
+            expect(m.seatVisible, `seat cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
+        }
+        // A long name does not cut them at any width tried (the look check's 300 px case).
+        for (const w of LONG_NAME_PANES) {
+            for (const [id] of LONG_NAMES) {
+                expect(measured[`${id}-${w}`].seatVisible, `seat cut for ${id} at ${w}px`).toBe(true);
+                expect(measured[`${id}-${w}`].modelWhole, `model cut for ${id} at ${w}px`).toBe(true);
             }
         }
-        for (const w of LONG_NAME_WIDTHS) {
-            expect(measured[`long-${w}`].modelWhole, `long model cut at ${w}px`).toBe(true);
+    });
+
+    it("gives a long name an ellipsis instead of running past the pane, and keeps the state word", () => {
+        // The look check's case: a 32-letter name at 300 px ran 55 px past the pane when the group's floor was the
+        // name's own width; the name now cuts with an ellipsis and both chips and the state word stay whole.
+        const m = measured["l32-300"];
+        expect(m.name, `long name fits its box at 300px: ${JSON.stringify(m)}`).toBe(false);
+        expect(m.nameCut, `long name is cut, not overflowing at 300px`).toBe(true);
+        expect(m.row.scrollWidth, "row past the pane at 300px").toBeLessThanOrEqual(m.row.clientWidth + 1);
+        expect(m.status, "state word cut at 300px").toBe(true);
+        expect(m.seatVisible && m.modelWhole, "a chip cut at 300px").toBe(true);
+        // At 240 px the chips still stay whole, and the state word too.
+        const narrow = measured["l32-240"];
+        expect(narrow.row.scrollWidth).toBeLessThanOrEqual(narrow.row.clientWidth + 1);
+        expect(narrow.status, "state word cut at 240px with a long name").toBe(true);
+        expect(narrow.seatVisible && narrow.modelWhole, "a chip cut at 240px with a long name").toBe(true);
+    });
+
+    it("keeps the state word whole from 240 px, even when a short name's chips have to give way first", () => {
+        for (const w of WIDTHS.filter((v) => v >= 240)) {
+            expect(measured[`plain-${w}`].status, `state word cut at ${w}px: ${JSON.stringify(measured[`plain-${w}`])}`).toBe(true);
         }
     });
 
@@ -227,7 +267,7 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
     it("makes the role chip fill its slot, with no band above or below it", () => {
         for (const w of WIDTHS) {
             const m = measured[`parked-${w}`];
-            if (!m.badgeBox) continue;
+            if (!m.seatVisible || !m.badgeBox) continue;
             expect(Math.abs(m.badgeBox.top), `band above the chip at ${w}px: ${JSON.stringify(m.badgeBox)}`).toBeLessThanOrEqual(1);
             expect(Math.abs(m.badgeBox.bottom), `band below the chip at ${w}px: ${JSON.stringify(m.badgeBox)}`).toBeLessThanOrEqual(1);
         }
@@ -238,18 +278,21 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         // then taller than the LAN chip beside it, which reads as padding above and below the words (Kanban #49548).
         for (const w of WIDTHS) {
             const m = measured[`parked-${w}`];
-            if (!m.badgeBox || !m.lanH) continue;
+            if (!m.seatVisible || !m.badgeBox || !m.lanH) continue;
             expect(m.badgeBox.h, `role chip ${m.badgeBox.h}px beside the LAN chip's ${m.lanH}px at ${w}px`).toBeCloseTo(m.lanH, 1);
         }
     });
 
-    it("keeps the name whole: the chips wrap rather than the name giving way", () => {
-        for (const w of WIDTHS) {
+    it("keeps a short name whole from 220 px, and cuts it with an ellipsis below that rather than past the pane", () => {
+        for (const w of WIDTHS.filter((v) => v >= 220)) {
             for (const key of [`plain-${w}`, `parked-${w}`]) {
                 expect(measured[key].name, `name at ${key}: ${JSON.stringify(measured[key])}`).toBe(true);
             }
         }
-        for (const w of LONG_NAME_WIDTHS) {
+        for (const w of WIDTHS.filter((v) => v < 220)) {
+            expect(measured[`plain-${w}`].nameCut, `name not cut with an ellipsis at ${w}px`).toBe(true);
+        }
+        for (const w of LONG_NAME_WIDTHS.filter((v) => v >= 240)) {
             expect(measured[`long-${w}`].name, `long name at ${w}px`).toBe(true);
         }
     });

@@ -218,6 +218,10 @@
     // own line, and a chip moves to the next line only when the row is too narrow for them, never cut to a stub
     // (#49688). The group takes the room that is left, which keeps the row's other parts at its end, and it gives
     // way before they do, so the chips wrap rather than the age, the context size or the state going first.
+    // Its floor is zero, not its content: a long name shrinks with an ellipsis (the look check found a 32-letter
+    // name running 55 px past a 300 px pane when the floor was the content's width), and a chip gives its words up
+    // with an ellipsis (down to 4ch) only when a line is too narrow for the chip itself. The state word at the
+    // row's end keeps its room: it is the last thing to give way, not the chips.
     .swarm-row-chips {
         display: flex;
         flex-wrap: wrap;
@@ -226,15 +230,14 @@
         row-gap: 2px;
         flex: 1 1 auto;
         flex-shrink: 10000000000000000000000000;
-        // Never narrower than its widest chip: a chip too wide for a line goes whole on a line of its own, and the
-        // row's other parts give way only once the chips cannot wrap any further.
-        min-width: min-content;
+        min-width: 0;
     }
 
     // The seat badge's auto margin puts the remote row's other parts at its end; in this group it sits right after
-    // the name, with the model chip beside it, and neither chip is cut: a chip too wide for the line wraps whole.
+    // the name, with the model chip beside it. A chip gives its words up (with an ellipsis, down to 4ch) only when
+    // a line is narrower than the chip itself; otherwise it moves whole to the next line.
     .swarm-row-chips .swarm-seat-slot {
-        flex: 0 0 auto;
+        flex: 0 1 auto;
         margin-right: 0;
         max-width: 100%;
     }

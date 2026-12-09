@@ -15,10 +15,10 @@
     border-radius: var(--radius-sm);
 }
 
-// The Tag's anchor is a flex item of the chip group. It keeps its own width, so a chip too wide for the line wraps
-// whole to the next one instead of being cut to a stub there.
+// The Tag's anchor is a flex item of the chip group. It keeps its own width until a line is narrower than the chip,
+// then gives its words up with an ellipsis (down to 4ch, `.swarm-model-tag__text`).
 .swarm-row-chips .ui-tag-anchor {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     min-width: 0;
 }
 
