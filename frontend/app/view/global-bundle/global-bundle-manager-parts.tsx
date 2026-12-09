@@ -7,6 +7,7 @@
 
 import { For, Show, type Accessor, type JSX } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { Button as UiButton } from "@/app/element/ui";
 import { MemoryTile } from "@/app/view/native-memory/MemoryTile";
 import { formatFileAge } from "@/app/view/native-memory/MemoryFileCard";
@@ -22,11 +23,11 @@ import type { GlobalBundleManagerState } from "./global-bundle-manager-state";
 function viewTitle(model: GlobalBundleViewModel, view: GlobalMemoryView): string {
     switch (view.kind) {
         case "new":
-            return "New memory";
+            return t("globalMemory.grid.newMemory");
         case "claude-config":
             return "CLAUDE.md";
         case "preview":
-            return `Delivered to a ${agentKindLabel(model.agentKindAtom())} agent`;
+            return t("globalMemory.grid.delivered", { kind: agentKindLabel(model.agentKindAtom()) });
         case "entry":
             return model.openEntryAtom()?.name ?? "";
     }
@@ -43,7 +44,7 @@ function EntryTiles(part: { s: GlobalBundleManagerState }): JSX.Element {
                     icon={entry.is_system ? "fa-shield-halved" : "fa-file-lines"}
                     title={entry.name}
                     monoTitle={false}
-                    badges={entry.is_system ? [{ label: "system", variant: "accent" }] : []}
+                    badges={entry.is_system ? [{ label: t("globalMemory.grid.system"), variant: "accent" }] : []}
                     tokens={deliveredTokens(entry)}
                     tokensTitle={
                         deliveredTokens(entry) != null
@@ -79,18 +80,18 @@ function ClaudeConfigTile(part: { s: GlobalBundleManagerState }): JSX.Element {
                 <MemoryTile
                     icon="fa-file-code"
                     title="CLAUDE.md"
-                    badges={[{ label: "read-only", icon: "fa-lock", variant: "accent" }]}
+                    badges={[{ label: t("globalMemory.grid.readOnly"), icon: "fa-lock", variant: "accent" }]}
                     tokens={cfg().exists ? estimateTokenCount(cfg().content ?? "") : undefined}
                     tokensTitle={
                         cfg().exists
                             ? tokensTitle(estimateTokenCount(cfg().content ?? ""), utf8Bytes(cfg().content ?? ""))
                             : undefined
                     }
-                    meta={cfg().exists ? "provider config" : "No file yet · provider config"}
+                    meta={cfg().exists ? t("globalMemory.grid.providerConfig") : t("globalMemory.grid.noFile")}
                     onSelect={() => openView({ kind: "claude-config" })}
                     testId="global-memory-tile"
                     data={{ kind: "claude-config" }}
-                    ariaLabel={`CLAUDE.md (read-only) — ${cfg().path}`}
+                    ariaLabel={t("globalMemory.grid.claudeAria", { path: cfg().path })}
                 />
             )}
         </Show>
@@ -103,7 +104,7 @@ function PreviewTile(part: { s: GlobalBundleManagerState }): JSX.Element {
     return (
         <MemoryTile
             icon="fa-layer-group"
-            title={`Delivered to a ${agentKindLabel(model.agentKindAtom())} agent`}
+            title={t("globalMemory.grid.delivered", { kind: agentKindLabel(model.agentKindAtom()) })}
             monoTitle={false}
             tokens={model.deliveredTotalsAtom()?.total}
             tokensTitle={
@@ -113,7 +114,7 @@ function PreviewTile(part: { s: GlobalBundleManagerState }): JSX.Element {
             }
             meta={(() => {
                 const n = model.deliveredTotalsAtom()?.count ?? memoryEntries().length;
-                return `${n} ${n === 1 ? "entry" : "entries"}`;
+                return t("globalMemory.grid.entries", { count: n });
             })()}
             onSelect={() => openView({ kind: "preview" })}
             classList={{ "memory-file-card--action": true }}
@@ -128,9 +129,9 @@ function AddTile(part: { s: GlobalBundleManagerState }): JSX.Element {
     return (
         <MemoryTile
             icon="fa-plus"
-            title="+ Add memory"
+            title={t("globalMemory.grid.add")}
             monoTitle={false}
-            meta="Appended to the end of the order"
+            meta={t("globalMemory.grid.addMeta")}
             onSelect={() => openView({ kind: "new" })}
             classList={{ "memory-file-card--action": true }}
             testId="global-memory-tile"
@@ -145,19 +146,18 @@ function RemovedSection(part: { s: GlobalBundleManagerState }): JSX.Element {
     return (
         <Show when={model.removedAtom().length > 0}>
             <section class="global-bundle-removed" data-testid="global-memory-removed">
-                <h3 class="global-bundle-removed-title">Removed</h3>
+                <h3 class="global-bundle-removed-title">{t("globalMemory.grid.removed")}</h3>
                 <p class="global-bundle-removed-hint">
-                    Taken out of Global Memory and kept in history. Restoring puts an entry back at the end of the
-                    order.
+                    {t("globalMemory.grid.removedHint")}
                 </p>
                 <For each={model.removedAtom()}>
                     {(entry) => (
                         <div class="global-bundle-removed-row" data-id={entry.id}>
                             <span class="global-bundle-removed-name">{entry.name}</span>
                             <span class="global-bundle-removed-meta">
-                                {`Removed by ${removedByLabel(entry.removed_by)} · ${formatFileAge(entry.removed_at)}`}
+                                {t("globalMemory.grid.removedBy", { who: removedByLabel(entry.removed_by), age: formatFileAge(entry.removed_at) })}
                             </span>
-                            <Button onClick={() => model.restore(entry)}>Restore</Button>
+                            <Button onClick={() => model.restore(entry)}>{t("globalMemory.grid.restore")}</Button>
                         </div>
                     )}
                 </For>
@@ -171,8 +171,7 @@ export function MemoryGrid(part: { s: GlobalBundleManagerState }): JSX.Element {
     return (
         <div class="native-memory-manager-file-grid-view global-bundle-grid-view">
             <p class="global-bundle-intro">
-                Every agent inherits this at launch — takes effect after a restart. Drag entries to change their
-                order.
+                {t("globalMemory.grid.intro")}
             </p>
 
             <GlobalMemoryTokenStrip model={model} />
@@ -191,7 +190,7 @@ export function MemoryGrid(part: { s: GlobalBundleManagerState }): JSX.Element {
             </div>
 
             <Show when={memoryEntries().length === 0}>
-                <div class="global-bundle-empty">No memories yet.</div>
+                <div class="global-bundle-empty">{t("globalMemory.grid.empty")}</div>
             </Show>
 
             <RemovedSection s={part.s} />
@@ -209,10 +208,10 @@ export function FullViewPane(part: { s: GlobalBundleManagerState; view: Accessor
                 (native-memory-manager.tsx), one level deep here. */}
             <div class="native-memory-manager-header">
                 <UiButton class="native-memory-manager-back" density="compact" pending={false} onClick={back}>
-                    ← All global memory
+                    {t("globalMemory.grid.back")}
                 </UiButton>
                 <span class="native-memory-manager-crumbs">
-                    <span class="native-memory-manager-agent-name">Global Memory</span>
+                    <span class="native-memory-manager-agent-name">{t("globalMemory.grid.crumb")}</span>
                     <span class="native-memory-manager-crumb-sep" aria-hidden="true">
                         {"·"}
                     </span>

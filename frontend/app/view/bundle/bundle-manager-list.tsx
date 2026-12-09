@@ -5,6 +5,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { Button, Card, CardGrid, Tag } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { Bundle } from "@/app/store/rpc-api";
 import type { BundleActions } from "./bundle-manager-actions";
 import type { BundleViewModel } from "./bundle-model";
@@ -15,8 +16,8 @@ function BundleCard(props: { bundle: Bundle; act: BundleActions }): JSX.Element 
     const facts = () => [
         ...(bundle.is_global
             ? [
-                  <Tag size="xs" tone="accent" detail="Injected into all agents at launch">
-                      Global
+                  <Tag size="xs" tone="accent" detail={t("bundleMgr.globalDetail")}>
+                      {t("bundleMgr.global")}
                   </Tag>,
               ]
             : []),
@@ -26,7 +27,7 @@ function BundleCard(props: { bundle: Bundle; act: BundleActions }): JSX.Element 
         <Card
             class="bundle-card"
             icon={<i class="fa-solid fa-layer-group" />}
-            title={bundle.is_blank ? "— Blank (vanilla CLI) —" : bundle.name}
+            title={bundle.is_blank ? t("bundleMgr.blank") : bundle.name}
             subtitle={!bundle.is_blank && bundle.description ? bundle.description : undefined}
             meta={facts()}
             muted={!!bundle.is_blank}
@@ -41,10 +42,10 @@ export function BundleList(props: { model: BundleViewModel; act: BundleActions }
         <div class="bundle-view-rail ui-density-compact">
             <div class="primitive-card-actions">
                 <Button tone="accent" icon="plus" density="compact" onClick={act.handleNew}>
-                    New Bundle
+                    {t("bundleMgr.new")}
                 </Button>
                 <Button density="compact" onClick={act.handleImportBundle}>
-                    Import Bundle
+                    {t("bundleMgr.import")}
                 </Button>
             </div>
             <Show when={model.errorAtom()}>
@@ -52,7 +53,7 @@ export function BundleList(props: { model: BundleViewModel; act: BundleActions }
             </Show>
             <div class="primitive-card-body bundle-view-cards">
                 <CardGrid
-                    ariaLabel="Bundles"
+                    ariaLabel={t("bundleMgr.listAria")}
                     items={model.bundlesAtom()}
                     keyOf={(bundle) => bundle.id}
                     renderCard={(bundle) => <BundleCard bundle={bundle} act={act} />}

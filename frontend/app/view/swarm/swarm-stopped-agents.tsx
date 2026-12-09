@@ -16,7 +16,7 @@ import { RemovedHarnessActions } from "@/app/view/agent/components/RemovedHarnes
 import { retiredProviderReason, withoutErrorCode } from "@/app/view/agent/providers/retired-providers";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
-import { LOCAL_PROVIDER_UNKNOWN, SwarmProviderIcon } from "./swarm-provider-icon";
+import { localProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
 import { HeldNote } from "./swarm-row-notes";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
@@ -80,7 +80,7 @@ function NoPaneRow(props: { agent: AgentRuntime; runner: Runner; onOpen: Action;
                     void runner.run(agent(), props.onOpen);
                 }}
             >
-                <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={localProviderUnknown()} />
                 <span class="swarm-stopped__name" {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
                     {agent().name}
                 </span>

@@ -27,6 +27,7 @@ import { Show, type Accessor, type JSX } from "solid-js";
 import { buildSlotText, buildSlotTitle, useBuildSlotHolder } from "./swarm-build-slot";
 import type { LongRunningToolRow } from "./swarm-longrunning";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 /** The chip for an agent that can't start a turn, with the reset time when it is known. */
 export function UnavailableChip(props: { unavailable: AgentUnavailable; now?: Accessor<number> }): JSX.Element {
@@ -131,11 +132,11 @@ export function McpHealthNote(props: { meta: Record<string, any> | undefined }):
                     divClassName={`swarm-mcp-health swarm-mcp-health--${s()}`}
                     content={
                         s() === "repairing"
-                            ? "This agent's AgentMux tools (Message, Memory, Tasks...) are not connected. AgentMux is repairing them."
-                            : "This agent's AgentMux tools (Message, Memory, Tasks...) are not connected and AgentMux could not repair them. Run `agentmux-mcp doctor` in its shell to see why."
+                            ? t("swarm.mcp.repairingTip")
+                            : t("swarm.mcp.downTip")
                     }
                 >
-                    {s() === "repairing" ? "Repairing tools" : "Tools down"}
+                    {s() === "repairing" ? t("swarm.mcp.repairing") : t("swarm.mcp.down")}
                 </Tooltip>
             )}
         </Show>
@@ -159,9 +160,9 @@ export function HeldNote(props: { meta: Record<string, any> | undefined }): JSX.
         <Show when={count() > 0}>
             <Tooltip
                 divClassName="swarm-held"
-                content={`${count()} message${count() === 1 ? "" : "s"} typed to this agent wait to be sent, in order, once its model API answers and the agent is running.`}
+                content={t("swarm.held.tip", { count: count() })}
             >
-                {count()} held
+                {t("swarm.held.label", { n: String(count()) })}
             </Tooltip>
         </Show>
     );

@@ -13,6 +13,8 @@
 import type { JSX } from "solid-js";
 
 import { Button } from "@/element/button";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { SkillsSection, WidgetsSection } from "./bundle-import-preview-items";
 import {
     ContextSection,
@@ -32,9 +34,9 @@ export const BundleImportPreviewModalPanel = (props: BundleImportPreviewProps): 
     return (
         <>
             <header class="modal-panel-header">
-                <h2 class="modal-panel-title">Preview &amp; Select</h2>
+                <h2 class="modal-panel-title">{t("bundleImport.preview.title")}</h2>
                 <p class="modal-panel-description">
-                    Choose what to bring in from <strong>{preview.name}</strong>.
+                    <Rich k="bundleImport.preview.choose" params={{ name: preview.name }} />
                 </p>
             </header>
             <div class="modal-panel-body bundle-import-preview-body">
@@ -49,10 +51,10 @@ export const BundleImportPreviewModalPanel = (props: BundleImportPreviewProps): 
             </div>
             <footer class="modal-panel-footer">
                 <Button onClick={() => props.onCancel()} data-modal-dismiss>
-                    Cancel
+                    {t("bundleImport.preview.cancel")}
                 </Button>
                 <Button onClick={act.next} className="green solid">
-                    Next
+                    {t("bundleImport.preview.next")}
                 </Button>
             </footer>
         </>

@@ -32,8 +32,6 @@ const LITERALS_TODAY: Record<string, number> = {
     "app/store/launch-phase-state/reducer.ts": 1,
     "app/view/accounts/oauth-catalog.ts": 1,
     "app/view/agent/failure/failure-accessory.ts": 2,
-    "app/view/bundle/BundleSkillsSection.tsx": 1,
-    "app/view/bundle-summary.tsx": 2,
     "app/view/agent/flows/register-seeded-account.ts": 2,
 };
 
