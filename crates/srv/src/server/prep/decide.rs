@@ -23,6 +23,8 @@ struct Inputs {
     states: Vec<Option<AgentState>>,
     /// Whether a message to the pane that would be asked starts a turn its offline model API fails.
     api_offline: bool,
+    /// Whether the account the pane runs on is out of quota or signed out: the turn the note starts would fail on it.
+    account_unavailable: bool,
     /// What a restart would cost the agent, apart from a turn in flight.
     lost: Option<&'static str>,
 }
@@ -43,6 +45,11 @@ fn decide_from(i: &Inputs) -> Decision {
     if i.api_offline {
         return Decision::Skip("api_offline");
     }
+    if i.account_unavailable {
+        // An idle agent on a full account looks able to answer, but its first turn fails with the plan's
+        // limit and marks it limited, which is the state the switch was meant to leave.
+        return Decision::Skip("account_unavailable");
+    }
     if i.states.iter().any(|s| in_a_turn(*s)) || i.lost.is_some() {
         return Decision::Ask;
     }
@@ -55,15 +62,27 @@ fn lost_of(state: &AppState, block: &str) -> Option<&'static str> {
     crate::backend::continuity_facts::something_to_lose(&state.mstore, Some(&state.work_store), block)
 }
 
+/// Whether the account `block_id` runs on can't take a turn now: signed out, a pane on it has hit the plan's usage
+/// limit (`account_blocks`), or the provider's own report has a window used up that hasn't reset. BLOCKING.
+pub(super) fn account_unavailable(state: &AppState, block_id: &str, now_ms: u64) -> bool {
+    let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(block_id) else { return false };
+    let accounts = state.id_store.identity_list(None).unwrap_or_default();
+    let blocked = crate::server::app_api::agent_spawn::account_blocks_at(state, &accounts, now_ms);
+    crate::backend::agent_state::run_accounts_of_block(&state.identity_store, &block)
+        .iter()
+        .any(|a| blocked.contains_key(a) || crate::backend::account_usage::of_account(a, now_ms).values().any(|w| w.used_percent >= 100.0))
+}
+
 /// [`Decision`] for `prep`. BLOCKING (store reads).
 pub fn decide(state: &AppState, prep: &Prep) -> Decision {
     let states: Vec<Option<AgentState>> = prep.blocks.iter().map(|b| crate::backend::agent_state::current_state(&state.mstore, b)).collect();
     let Some(asked) = prep.blocks.iter().zip(&states).find(|(_, s)| can_take_a_turn(**s)).map(|(b, _)| b) else {
-        return decide_from(&Inputs { states, api_offline: false, lost: None });
+        return decide_from(&Inputs { states, api_offline: false, account_unavailable: false, lost: None });
     };
     let api_offline = crate::server::jekt_hold::api_is_offline_for(&state.mstore, asked, &crate::connectivity::status(), agentmux_common::time::now_ms_u64());
     let lost = lost_of(state, asked);
-    let decision = decide_from(&Inputs { states, api_offline, lost });
+    let account_unavailable = account_unavailable(state, asked, agentmux_common::time::now_ms_u64());
+    let decision = decide_from(&Inputs { states, api_offline, account_unavailable, lost });
     tracing::debug!(agent = %prep.agent_name, ?decision, lost = ?lost, "prep: decided");
     decision
 }
@@ -73,7 +92,7 @@ mod tests {
     use super::*;
 
     fn inputs(states: &[Option<AgentState>], api_offline: bool, lost: Option<&'static str>) -> Inputs {
-        Inputs { states: states.to_vec(), api_offline, lost }
+        Inputs { states: states.to_vec(), api_offline, account_unavailable: false, lost }
     }
 
     #[test]
@@ -141,6 +160,58 @@ mod tests {
         let claim = ClaimFilter { kind: None, agent_id: "Held-p47796".into(), agent_uid: String::new(), groups: vec![] };
         state.work_store.work_queue_claim(&claim, 2000, 600_000).unwrap().expect("the task is claimed");
         assert_eq!(lost_of(&state, &block.oid), Some("holds a claimed task"));
+    }
+
+    #[test]
+    fn an_agent_on_an_account_that_cannot_run_is_not_asked() {
+        // Idle, with a task claimed: asked on any other day. Its first turn on the full account would fail
+        // and leave it limited, so the move runs at once.
+        let i = Inputs { states: vec![Some(AgentState::Idle)], api_offline: false, account_unavailable: true, lost: Some("holds a claimed task") };
+        assert_eq!(decide_from(&i), Decision::Skip("account_unavailable"));
+        let working = Inputs { states: vec![Some(AgentState::Working)], ..i };
+        assert_eq!(decide_from(&working), Decision::Skip("account_unavailable"));
+    }
+
+    fn pane_on(state: &AppState, agent: &str, run_account: &str, failure: Option<serde_json::Value>) -> String {
+        use crate::backend::obj::Block;
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        block.meta.insert("agentId".into(), serde_json::json!(agent));
+        block.meta.insert(crate::backend::agent_state::RUN_ACCOUNT_META_KEY.into(), serde_json::json!(run_account));
+        block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
+        if let Some(f) = failure {
+            block.meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.into(), f);
+        }
+        state.mstore.insert(&mut block).unwrap();
+        block.oid
+    }
+
+    #[tokio::test]
+    async fn an_account_another_pane_found_full_is_unavailable_until_its_reset() {
+        use crate::backend::storage::identities::{IdentityAccount, SecretRef};
+        let state = crate::server::tests::test_state();
+        for id in ["full", "spare"] {
+            let account = IdentityAccount {
+                id: id.to_string(),
+                name: "claude-oauth".to_string(),
+                provider: "claude".to_string(),
+                kind: "oauth".to_string(),
+                display_name: String::new(),
+                secret_ref: SecretRef::OAuthConfigDir { dir: format!("/tmp/{id}") },
+                context: serde_json::json!({ "email": format!("{id}@example.com") }),
+                status: "valid".to_string(),
+                created_at: 0,
+                updated_at: 0,
+            };
+            state.id_store.identity_upsert(&account).unwrap();
+        }
+        let now = agentmux_common::time::now_ms_u64();
+        let limited = serde_json::json!({ "code": "usage_limit", "title": "t", "detail": "d", "retryable": false, "resetsAtMs": now + 60_000 });
+        pane_on(&state, "worked-out", "full", Some(limited));
+        let idle_on_full = pane_on(&state, "idle-one", "full", None);
+        let idle_on_spare = pane_on(&state, "idle-two", "spare", None);
+        assert!(account_unavailable(&state, &idle_on_full, now), "an idle agent on the account a pane found full");
+        assert!(!account_unavailable(&state, &idle_on_spare, now), "an account nothing has found full");
+        assert!(!account_unavailable(&state, &idle_on_full, now + 60_000), "the limit reset");
     }
 
     #[test]

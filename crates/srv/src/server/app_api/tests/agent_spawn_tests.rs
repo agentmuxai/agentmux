@@ -462,6 +462,37 @@ async fn a_failure_counts_against_the_account_the_run_was_on() {
     assert_eq!(meta.get(RUN_ACCOUNT_META_KEY), Some(&json!(leader_account(&def).id)));
 }
 
+/// A run that starts on another account than the last one leaves that account's usage limit or refused
+/// sign-in behind: it can land after a move cleared it (the old process's turn ending), and a pane that
+/// stays limited holds its messages, so nothing would run to clear it. Other failures, and a run on the same
+/// account, keep theirs.
+#[tokio::test]
+async fn a_run_on_another_account_drops_the_last_accounts_limit() {
+    let state = test_state();
+    let (def, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    state.id_store.identity_upsert(&account("old", "old@example.com", "valid")).unwrap();
+    let agent = uuid::Uuid::new_v4().to_string();
+    let mut other = test_agent_def(&agent, &format!("Moved {}", &agent[..8]), "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut other).unwrap();
+    state.identity_store.agent_identity_link(&agent, &leader_account(&def).id, "claude").unwrap();
+    let failure_of = |code: &str| json!({ "code": code, "title": "t", "detail": "d", "retryable": false });
+    let own = leader_account(&def).id;
+    let mut panes = Vec::new();
+    for (code, run_on) in [("usage_limit", "old"), ("auth", "old"), ("rate_limited", "old"), ("usage_limit", own.as_str())] {
+        let meta = json!({ "view": "agent", "agentId": agent, LAST_FAILURE_META_KEY: failure_of(code), RUN_ACCOUNT_META_KEY: run_on });
+        panes.push((code, run_on == "old", new_block(&state, &tab, meta).await));
+    }
+    for (_, _, pane) in &panes {
+        note_run_account(&state.mstore, &state.identity_store, pane);
+    }
+    for (code, was_on_old, pane) in &panes {
+        let meta = state.mstore.get::<Block>(pane).unwrap().unwrap().meta;
+        assert_eq!(meta.get(RUN_ACCOUNT_META_KEY), Some(&json!(own)));
+        let dropped = *was_on_old && matches!(*code, "usage_limit" | "auth");
+        assert_eq!(meta.get(LAST_FAILURE_META_KEY).is_none(), dropped, "{code} from a run on {}", if *was_on_old { "the old account" } else { "this account" });
+    }
+}
+
 /// `Agents` `workers` (§3.4): a leader's open workers, marked on the pane or
 /// only on the definition (a reopened worker), with their last report; never
 /// another agent's panes.
