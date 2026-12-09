@@ -257,6 +257,7 @@ pub(crate) mod host_control;
 pub(crate) mod operator_proof;
 pub(crate) mod screenshot_redact;
 pub(crate) mod ui_handlers;
+pub(crate) mod ui_popup_handlers;
 pub(crate) mod ui_record;
 pub(crate) mod ui_shortcuts;
 pub(crate) mod zoom;
