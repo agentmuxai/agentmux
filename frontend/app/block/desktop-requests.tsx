@@ -28,6 +28,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { DesktopGrantView } from "@/types/rpc/DesktopGrantView";
 import type { DesktopRequest } from "@/types/rpc/DesktopRequest";
 import { DesktopRequestCard, type DesktopChoice } from "./desktop-request-card";
+import { t } from "@/app/i18n/i18n";
 
 export type { DesktopChoice };
 
@@ -77,12 +78,11 @@ function DesktopRequestPrompt(props: { request: DesktopRequest } & ModalClosePro
     };
     return (
         <Modal open={true} operatorOnly onClose={() => void decide("deny")} size="sm">
-            <ModalHeader title={`${r.agent} wants to control ${r.app}`} />
+            <ModalHeader title={t("desktopRequest.title", { agent: r.agent, app: r.app })} />
             <ModalBody>
-                <p class="desktop-request-window">{r.title ? `Window: ${r.title}` : null}</p>
+                <p class="desktop-request-window">{r.title ? t("desktopRequest.window", { title: r.title }) : null}</p>
                 <p class="desktop-request-note">
-                    It will see this window and be able to click and type in it. You can stop it at any time with Stop in
-                    its pane. Everything it does is logged.
+                    {t("desktopRequest.note")}
                 </p>
                 {error() && (
                     <div class="settings-config-error" role="alert">
@@ -92,11 +92,11 @@ function DesktopRequestPrompt(props: { request: DesktopRequest } & ModalClosePro
             </ModalBody>
             <ModalFooter>
                 <Button data-modal-dismiss onClick={() => decide("deny")}>
-                    Don't allow
+                    {t("desktopRequest.deny")}
                 </Button>
-                <Button onClick={() => decide("session")}>Allow for this session</Button>
+                <Button onClick={() => decide("session")}>{t("desktopRequest.session")}</Button>
                 <Button tone="attention" onClick={() => decide("timed")}>
-                    {`Allow for ${r.grant_minutes} min`}
+                    {t("desktopRequest.timed", { minutes: r.grant_minutes })}
                 </Button>
             </ModalFooter>
         </Modal>

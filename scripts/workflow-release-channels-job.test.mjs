@@ -16,7 +16,7 @@ const job = start < 0 ? "" : source.slice(start);
 describe("release-core.yml: the channels job", () => {
     it("is the last job, after the release is published and the Linux repositories are", () => {
         expect(start).toBeGreaterThan(0);
-        expect(job).toMatch(/needs: \[gate, publish, publish-linux-repo, follow\]/);
+        expect(job).toMatch(/needs: \[gate, publish, publish-linux-repo, publish-aur, follow\]/);
         expect(job).toMatch(/if: \$\{\{ !cancelled\(\) && needs\.publish\.result == 'success' \}\}/);
         // nothing after it
         expect(job.slice(10)).not.toMatch(/^ {2}[a-z][a-z-]*:\n {4}(name|needs|if|uses|runs-on):/m);
@@ -38,9 +38,10 @@ describe("release-core.yml: the channels job", () => {
         expect(watch).toContain("--off linux-repositories=LINUX_REPO_ROLE");
     });
 
-    it("waits up to 30 minutes inside a job limit that is longer, and makes every channel required (none is advisory)", () => {
+    it("waits up to 30 minutes inside a job limit that is longer, and makes every channel required but the AUR", () => {
         expect(job).toMatch(/--wait-minutes 30\b/);
-        expect(job).not.toMatch(/--advisory\b/);
+        // The AUR is a third party's server, and its package is pushed from a job that holds a key: it is named, never a red release.
+        expect([...job.matchAll(/--advisory (\S+)/g)].map((m) => m[1])).toEqual(["aur"]);
         const limit = Number(/timeout-minutes: (\d+)/.exec(job)?.[1]);
         expect(limit).toBeGreaterThan(30);
     });

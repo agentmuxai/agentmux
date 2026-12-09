@@ -36,6 +36,7 @@ import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
 
 import "./sandboxed-widget.scss";
+import { t } from "@/app/i18n/i18n";
 
 const PROTOCOL = 1;
 const HELLO_TIMEOUT_MS = 10_000;
@@ -318,7 +319,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                                 <i class="fa fa-solid fa-puzzle-piece" aria-hidden="true" />
                                 <div class="sandboxed-widget-failure-text">{reason()}</div>
                                 <Button icon="rotate-right" onClick={restart}>
-                                    Restart
+                                    {t("sandboxedWidget.restart")}
                                 </Button>
                             </div>
                         )}

@@ -518,7 +518,8 @@ describe("TypeAheadModal suggestions area", () => {
 describe("TypeAheadModal placement", () => {
     it("observes the pane for size changes", () => {
         mount();
-        expect(h.observers.length).toBe(1);
+        // The pane is watched once. (The picker's own box has an observer too: it is registered as a pane overlay.)
+        expect(h.observers.filter((o) => o.observed.includes(fx.block))).toHaveLength(1);
         expect(h.observers[0].observed).toEqual([fx.block]);
     });
 

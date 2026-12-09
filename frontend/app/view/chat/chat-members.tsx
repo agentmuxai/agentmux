@@ -88,7 +88,7 @@ export function ChatMembers(props: ChatMembersProps): JSX.Element {
     const isSelf = (m: ChatMember) => principalKeyOf(m.principal) === selfKey();
     const iOwn = () => props.conversation.members.some((m) => isSelf(m) && m.role === "owner");
     // A system's conversation and a message between two have fixed members.
-    const fixed = () => props.conversation.kind === "dm" || props.conversation.system_ref !== undefined;
+    const fixed = () => props.conversation.kind === "dm" || props.conversation.kind === "system" || props.conversation.system_ref !== undefined;
     const candidates = createMemo(() =>
         candidatesFor(
             people(),
