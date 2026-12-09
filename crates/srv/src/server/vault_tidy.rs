@@ -42,13 +42,18 @@ pub(crate) struct MergeBody {
     auth: Auth,
 }
 
+/// Whether a drone's credential references name entry `id`: a reference is `id` or `id.part`.
+fn names(references: &[String], id: &str) -> bool {
+    references.iter().any(|r| crate::backend::vault::slots::split(r).0 == id)
+}
+
 /// The drones that read each of `ids`, by name, so an archive can say who would be stopped.
 fn drones_reading(state: &AppState, ids: &[String]) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     let Ok(drones) = super::drone_handlers::list_drones(state) else { return out };
     for drone in drones {
         let read = super::drone_agent::tree_entries(state, &drone.graph);
-        for id in ids.iter().filter(|id| read.contains(id)) {
+        for id in ids.iter().filter(|id| names(&read, id)) {
             out.entry(id.clone()).or_default().push(format!("the drone {}", drone.name));
         }
     }
@@ -114,4 +119,16 @@ pub(crate) async fn handle_vault_merge(State(state): State<AppState>, caller: Op
         serde_json::to_value(merged).map_err(|e| e.to_string())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_drones_reference_to_a_part_of_an_entry_is_a_reference_to_the_entry() {
+        let read = ["login-db.password".to_string(), "api-key-deploy".to_string()];
+        assert!(super::names(&read, "login-db"));
+        assert!(super::names(&read, "api-key-deploy"));
+        assert!(!super::names(&read, "login"));
+        assert!(!super::names(&read, "api-key"));
+    }
 }
