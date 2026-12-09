@@ -14,14 +14,15 @@ export const keyOf = (p) => `${p.pid}@${p.startedAt}`;
 
 /**
  * The members of the product's tree in `snapshot`.
- * `rule`: `{ roots: [pid], installPath?: string, daemons?: [name], rootKeys?: Set }`; `launchedAt`: when the product was started
+ * `rule`: `{ roots: [pid], installPath?: string | [string], daemons?: [name], rootKeys?: Set }`; `launchedAt`: when the product was started
  * (the driver's clock), `baseline`: the keys of the processes that were already running. Returns `[process]` in pid order.
  * A root is known by its key (pid and start time), recorded in `rule.rootKeys` the first time it is seen, so a process that
  * later reuses a root's pid is not taken for the root. A caller that samples more than once passes a `rootKeys` set to keep.
  */
 export function members(snapshot, rule, launchedAt, baseline = new Set()) {
     const byPid = new Map(snapshot.map((p) => [p.pid, p]));
-    const install = rule.installPath ? norm(rule.installPath).replace(/\/?$/, "/") : null;
+    // the install folder, or several (a packaged app and the runtime it unpacks elsewhere)
+    const installs = [rule.installPath ?? []].flat().filter(Boolean).map((d) => norm(d).replace(/\/?$/, "/"));
     const daemons = new Set((rule.daemons ?? []).map(stem));
     const rootKeys = rule.rootKeys ?? new Set();
     for (const pid of rule.roots) {
@@ -43,7 +44,7 @@ export function members(snapshot, rule, launchedAt, baseline = new Set()) {
     for (const p of snapshot) {
         if (baseline.has(keyOf(p))) continue;
         const started = p.startedAt >= launchedAt;
-        const ok = viaParent(p) || (started && install !== null && norm(p.exe).startsWith(install)) || (started && daemons.has(stem(p.name)));
+        const ok = viaParent(p) || (started && installs.some((dir) => norm(p.exe).startsWith(dir))) || (started && daemons.has(stem(p.name)));
         isMember.set(p.pid, ok);
     }
     return snapshot.filter((p) => isMember.get(p.pid)).sort((a, b) => a.pid - b.pid);

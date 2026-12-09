@@ -72,6 +72,17 @@ async function finish({ driver, adapter, ctx }, run) {
 /** A marker's time after the launch, or null when it was not reached; a value that is not a time counts as not reached. */
 const offset = (t, t0) => (Number.isFinite(t) ? Math.max(0, Math.round(t - t0)) : null);
 
+/**
+ * The host's quiet check, tried again when it fails on the load alone: a machine that has just run a product is still busy for a while
+ * (the system scanning the files the product wrote, the product's own last work), and one 60 s reading at that moment says "busy" for a
+ * reason that passes by itself. A running AgentMux or agent is never waited for: it does not pass by itself (the driver says which with `retry`).
+ */
+export async function waitQuiet(driver, { attempts = 3 } = {}) {
+    let quiet = await driver.quiesce();
+    for (let n = 1; n < attempts && !quiet.ok && quiet.retry; n++) quiet = await driver.quiesce();
+    return quiet;
+}
+
 /** Runs `body` with the product started; the product and its tree are ended whether `body` finishes or throws. */
 async function within(env, s, body) {
     let value;
@@ -116,7 +127,7 @@ const evidenceFor = (ctx, run) => (ctx.evidenceRoot ? join(ctx.evidenceRoot, run
 export async function runLaunch(opts) {
     const { driver, adapter, host, kind, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
     const ctx = { driver, ...opts.ctx };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
     const run = await base({ ...opts, ctx, startedAt: Date.now() });
@@ -152,7 +163,7 @@ export async function runCliLaunch(opts) {
     if (typeof driver.spawnPty !== "function") throw new Error(`the ${driver.os} driver cannot run a command-line product in a terminal`);
     if (!mock) throw new Error("a command-line launch needs the mock model: pass `mock`");
     const ctx = { driver, ...opts.ctx, mock };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
     const run = await base({ ...opts, ctx, startedAt: Date.now() });
@@ -198,7 +209,7 @@ export async function runCliLaunch(opts) {
 export async function runMemory(opts) {
     const { driver, adapter, states = ["S0", "S1", "S5", "SW"], workload = "W1", intervalMs = 1000, capMs = null } = opts;
     const ctx = { driver, ...opts.ctx };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     const run = await base({ ...opts, ctx, startedAt: Date.now(), kind: "memory" });
     const s = await armAndStart({ driver, adapter, ctx }, { echo: false, evidenceDir: evidenceFor(ctx, run) });
@@ -222,6 +233,7 @@ export async function runMemory(opts) {
             const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until, minSamples: MIN_STATE_SAMPLES });
             if (until) await until;
             run.states[name] = { samples: r.samples, processCount: r.processCount };
+            run.notes.push(`${name} tree at the last sample: ${r.tree}`);
             gaps += r.partials;
         }
     }).finally(() => driver.disarm());
@@ -237,7 +249,7 @@ export async function runMemory(opts) {
 export async function runGrowth(opts) {
     const { driver, adapter, minutes = 60, blockMinutes = 5, workload = "W1", intervalMs = 1000, capMs = (minutes + blockMinutes) * 60000 + MARKER_TIMEOUT_MS } = opts;
     const ctx = { driver, ...opts.ctx };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     const run = await base({ ...opts, ctx, startedAt: Date.now(), kind: "growth" });
     const s = await armAndStart({ driver, adapter, ctx }, { echo: false, evidenceDir: evidenceFor(ctx, run) });

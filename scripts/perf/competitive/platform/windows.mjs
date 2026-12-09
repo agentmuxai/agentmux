@@ -101,7 +101,7 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
             if (running.length > 0) return { ok: false, reason: `another agent or AgentMux process is running: ${[...new Set(running.map((p) => p.name))].join(", ")}` };
             const samples = asArray(await run(loadSamples(seconds), { timeoutMs: (seconds + 120) * 1000 })).map(Number);
             const mean = samples.reduce((sum, v) => sum + v, 0) / Math.max(1, samples.length);
-            if (samples.length === 0 || mean > maxLoadPct) return { ok: false, reason: `the processor averaged ${mean.toFixed(1)}% busy over ${samples.length} s (peak ${Math.max(0, ...samples)}%), above ${maxLoadPct}%` };
+            if (samples.length === 0 || mean > maxLoadPct) return { ok: false, reason: `the processor averaged ${mean.toFixed(1)}% busy over ${samples.length} s (peak ${Math.max(0, ...samples)}%), above ${maxLoadPct}%`, retry: true };
             return { ok: true, reason: null };
         },
 

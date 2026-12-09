@@ -104,7 +104,7 @@ export function createMacosDriver({ exec = execProgram, now = () => Date.now(), 
             if (running.length > 0) return { ok: false, reason: `another agent or AgentMux process is running: ${[...new Set(running.map((p) => p.name))].join(", ")}` };
             const samples = loadFromTop(await exec("top", ["-l", String(Number(seconds) + 1), "-n", "0", "-s", "1"], { timeoutMs: (seconds + 120) * 1000 }));
             const busy = busyReason(samples, maxLoadPct);
-            return busy ? { ok: false, reason: busy } : { ok: true, reason: null };
+            return busy ? { ok: false, reason: busy, retry: true } : { ok: true, reason: null };
         },
 
         /** Runs the host's own cold-start step (`coldCommand`: a program and its arguments, set by the custodian), or throws when it has none. */

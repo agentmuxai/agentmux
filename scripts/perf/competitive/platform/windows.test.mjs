@@ -92,6 +92,7 @@ describe("the Windows driver", () => {
         const load = (samples) => ({ script }) => (/PerformanceCounter/.test(script) ? JSON.stringify(samples) : procs([[1, 0, "explorer.exe", 1]]));
         const busy = setup(load([30, 40, 35]));
         expect((await busy.driver.quiesce({ seconds: 3 })).reason).toMatch(/averaged 35\.0% busy over 3 s \(peak 40%\)/);
+        expect((await busy.driver.quiesce({ seconds: 3 })).retry).toBe(true);
         const calm = setup(load([2, 15, 3, 2]));
         expect(await calm.driver.quiesce({ seconds: 4 })).toEqual({ ok: true, reason: null });
         const loads = calm.state.calls.filter((c) => /PerformanceCounter/.test(c.script ?? ""));
