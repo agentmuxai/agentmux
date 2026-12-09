@@ -49,6 +49,7 @@ use crate::state::AppState;
 
 mod autocomplete;
 pub(crate) mod bounds;
+pub(crate) mod placed;
 mod clip;
 mod find;
 mod close;

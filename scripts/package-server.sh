@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Assemble the AgentMux Headless package: the programs and the built web UI, as one tarball per platform.
 #
-#   scripts/package-server.sh --os <linux|macos|windows> --arch <x64|arm64> --bin-dir <dir> --web-dir <dir> --out <dir> [--version X.Y.Z]
+#   scripts/package-server.sh --os <linux|macos|windows> --arch <x64|arm64> --bin-dir <dir> --web-dir <dir> --out <dir> [--version X.Y.Z] [--app-dir <dir>]
 #
 # --bin-dir holds the four built programs (agentmux, agentmux-srv, agentmux-mcp, agentmux-bashwrap; .exe on Windows), e.g. target/release;
+# --app-dir (macOS only) is the signed "AgentMux Headless.app" the package carries beside bin/ (the app macOS's Local Network answer is kept for);
 # --web-dir is the web UI build (node scripts/build-web.mjs, dist/web). It writes
 #   <out>/agentmux-headless-<version>-<os>-<arch>.tar.gz (on Windows, x64 only: a .zip, scripts/zip-deterministic.mjs)
 # whose one top folder holds bin/, web/ and VERSION. scripts/install/install.sh --headless installs it, after checking it
@@ -13,7 +14,7 @@ set -euo pipefail
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "package-server: $*" >&2; exit 1; }
 
-OS="" ARCH="" BIN_DIR="" WEB_DIR="" OUT="" VERSION=""
+OS="" ARCH="" BIN_DIR="" WEB_DIR="" OUT="" VERSION="" APP_DIR=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --os) OS="${2:?--os needs a value}"; shift 2 ;;
@@ -22,6 +23,7 @@ while [ $# -gt 0 ]; do
         --web-dir) WEB_DIR="${2:?--web-dir needs a value}"; shift 2 ;;
         --out) OUT="${2:?--out needs a value}"; shift 2 ;;
         --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
+        --app-dir) APP_DIR="${2:?--app-dir needs a value}"; shift 2 ;;
         --help | -h) usage; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
@@ -31,6 +33,8 @@ case "$OS" in linux | macos | windows) ;; *) die "--os is linux, macos or window
 case "$ARCH" in x64 | arm64) ;; *) die "--arch is x64 or arm64" ;; esac
 # Windows is x64 only (docs/specs/SPEC_HEADLESS_RENAME_AND_PER_PLATFORM_2026_11_16.md 5.1, 8): a .zip of .exe files.
 [ "$OS" != windows ] || [ "$ARCH" = x64 ] || die "Windows is x64 only"
+[ -z "$APP_DIR" ] || [ "$OS" = macos ] || die "--app-dir is for macOS only"
+[ -z "$APP_DIR" ] || [ -d "$APP_DIR/Contents/MacOS" ] || die "--app-dir must be the app folder (AgentMux Headless.app)"
 EXE=""
 [ "$OS" != windows ] || EXE=".exe"
 [ -n "$BIN_DIR" ] && [ -d "$BIN_DIR" ] || die "--bin-dir must be a folder with the built programs"
@@ -53,6 +57,11 @@ for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do
     [ -f "$BIN_DIR/$prog$EXE" ] || die "$BIN_DIR/$prog$EXE is not built"
     install -m 0755 "$BIN_DIR/$prog$EXE" "$STAGE/$TOP/bin/$prog$EXE"
 done
+# macOS: the app named in the launchd service as its responsible code. It is copied whole (its signature and stapled ticket are
+# in its files) and keeps its name: `agentmux` finds it beside bin/ and installs it once.
+if [ -n "$APP_DIR" ]; then
+    if command -v ditto > /dev/null 2>&1; then ditto "$APP_DIR" "$STAGE/$TOP/AgentMux Headless.app"; else cp -R "$APP_DIR" "$STAGE/$TOP/AgentMux Headless.app"; fi
+fi
 # Windows only: agentmuxw, the no-console stub the sign-in task runs (a GUI-subsystem program that starts `agentmux run`
 # hidden). Packed when it was built; the workflow that makes a release says whether it must be there.
 if [ "$OS" = windows ] && [ -f "$BIN_DIR/agentmuxw.exe" ]; then
@@ -74,7 +83,7 @@ elif tar --version 2> /dev/null | grep -q 'GNU tar'; then
     (cd "$STAGE" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00:00Z' -cf - "$TOP") | gzip -n -9 > "$archive"
 else
     archive="$OUT/$TOP.tar.gz"
-    (cd "$STAGE" && tar -cf - "$TOP") | gzip -n -9 > "$archive"
+    (cd "$STAGE" && COPYFILE_DISABLE=1 tar -cf - "$TOP") | gzip -n -9 > "$archive"
 fi
 
 if command -v sha256sum > /dev/null 2>&1; then

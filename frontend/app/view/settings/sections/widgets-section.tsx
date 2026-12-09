@@ -9,6 +9,7 @@
 // (`approvals.decideWidget`): an agent, which has srv's auth key, can install a
 // package but can't approve one.
 
+import { t } from "@/app/i18n/i18n";
 import { type JSX, Show } from "solid-js";
 
 import { setWidgetPackages } from "@/app/store/widget-packages-store";
@@ -39,9 +40,7 @@ export function WidgetsSection(): JSX.Element {
             <div id={`setting-${WIDGETS_SETTINGS.installed.id}`} class="setting-row">
                 <div class="setting-devices-description">{WIDGETS_SETTINGS.installed.description}</div>
                 <WidgetsToolbar s={s} />
-                <div class="setting-devices-description">
-                    Pick a package's widget.json, or a .zip. To write your own, start from a sample in docs/examples/widgets.
-                </div>
+                <div class="setting-devices-description">{t("settingsWidgets.pick")}</div>
                 <WidgetCatalog
                     onInstalled={(id, packages) => {
                         setWidgetPackages(packages);

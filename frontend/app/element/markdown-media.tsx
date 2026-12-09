@@ -104,7 +104,7 @@ const MuxBlock = (props: MuxBlockProps) => {
                 </div>
                 <div class="wave-block-info">
                     <span class="wave-block-filename">{displayName}</span>
-                    <span class="wave-block-size">{sizeInKB} KB</span>
+                    <span class="wave-block-size">{t("markdownMedia.sizeKb", { size: sizeInKB })}</span>
                 </div>
             </div>
         </div>
@@ -566,7 +566,7 @@ const RASTER_DATA_URI = /^data:image\/(?:png|jpe?g|gif|webp)[;,]/i;
 const MarkdownImg = (p: { props: JSX.ImgHTMLAttributes<HTMLImageElement>; media?: MarkdownMediaOpts }) => {
     const src = ((p.props as any)?.src as string | undefined) ?? "";
     const alt = ((p.props as any)?.alt as string | undefined) ?? "";
-    if (!p.media) return <span>[img:{src.startsWith("data:") ? "data" : src}]</span>;
+    if (!p.media) return <span>{t("markdownMedia.imgFallback", { src: src.startsWith("data:") ? "data" : src })}</span>;
     if (RASTER_DATA_URI.test(src)) return <img src={src} alt={alt} />;
     if (/^data:/i.test(src)) return <span class="am-muted">{t("markdownMedia.inlineData")}</span>;
     if (/^https?:\/\//i.test(src)) {

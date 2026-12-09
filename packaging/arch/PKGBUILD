@@ -12,7 +12,7 @@
 pkgname=agentmux
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='AgentMux — Agent Operating Environment'
+pkgdesc='AgentMux — A software factory for people and agents.'
 arch=('x86_64')
 url='https://agentmux.ai'
 license=('Apache-2.0')

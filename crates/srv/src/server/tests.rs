@@ -1686,6 +1686,26 @@ async fn lan_key_is_accepted_on_reactive_agent_lookup() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
+/// An agent defined here that is not running is answered for (this instance holds its messages), not reported as nowhere, so a
+/// sender on another machine sends the message here instead of to the relay; a name defined nowhere is still not found.
+#[tokio::test]
+async fn a_defined_agent_that_is_not_running_is_found_by_a_lan_peers_lookup() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("stopped-ag", "Stoppy", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let app = build_router(state.clone());
+    for (id, found) in [("Stoppy", true), ("nonexistent", false)] {
+        let uri = format!("/agentmux/reactive/agent?id={id}");
+        let req = Request::builder().method(Method::GET).uri(&uri).header("X-AuthKey", "test-lan-key").lan_signed(&state, "GET", &uri, b"").body(Body::empty()).unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), if found { StatusCode::OK } else { StatusCode::NOT_FOUND }, "{id}");
+        if found {
+            let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(body["stopped"], true, "{body}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn full_auth_key_still_works_on_reactive_agent_lookup() {
     let app = test_router();
