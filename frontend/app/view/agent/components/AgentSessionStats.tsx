@@ -73,7 +73,7 @@ function formatAgo(ts: number): string {
  * conversation, so these totals grow far faster than the context and are
  * not a context size (the Context row above is).
  */
-const processedTitle = () => t("agent.sessionStats.processedTip");
+const processedTitle = () => `${t("agent.sessionStats.processed")}\n\n${t("agent.sessionStats.processedTip")}`;
 
 /** `$2.41`, or `—` when the provider reports no cost (codex/gemini). */
 function formatCost(usd: number | undefined): string {

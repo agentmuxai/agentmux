@@ -14,6 +14,7 @@ import { autoUpdate, computePosition, flip, offset, shift, type VirtualElement }
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { isPrimaryButtonDown, isRestingAtPress } from "@/app/util/pointer-drag-state";
+import { renderTipText } from "./tip-text";
 import { claimOpen, HIDE_DELAY_MS, isWarm, releaseOpen, SHOW_DELAY_MS, type OpenTip } from "./tooltip-timing";
 import "./anchored-popover.scss";
 import { setOverlayAnchor } from "@/app/capture/overlay-anchors";
@@ -210,7 +211,7 @@ function refreshLabel(t: TipState): void {
     if (!el) return;
     const text = takeTitle(el);
     if (!text) return closeNow(t);
-    if (t.panel && t.panel.textContent !== text) t.panel.textContent = text;
+    if (t.panel) renderTipText(t.panel, text);
 }
 
 function closeNow(t: TipState, keepTitle = false): void {
@@ -260,7 +261,7 @@ function openFor(t: TipState, el: HTMLElement, text: string, afterPaint = false)
     t.visible = false;
     t.positioned = false;
     if (!t.panel || !t.shell) ({ shell: t.shell, panel: t.panel } = createPanel(t.doc));
-    t.panel.textContent = text;
+    renderTipText(t.panel, text);
     t.panel.style.opacity = "0";
     t.stopScope?.();
     t.stopScope = carryPaneScope(t.shell, el) ?? null;

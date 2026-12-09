@@ -11,8 +11,8 @@ import type { SignalAtom } from "@/util/util";
 import type { JSX } from "solid-js";
 import { createMemo } from "solid-js";
 
-export const PIN_TITLE = "Pin to window: keep this pane on screen, where it is, in every tab";
-export const UNPIN_TITLE = "Unpin: the pane stays in the tab it belongs to";
+export const PIN_TITLE = "Pin to window\n\nKeep this pane on screen, where it is, in every tab";
+export const UNPIN_TITLE = "Unpin\n\nThe pane stays in the tab it belongs to";
 
 /** `blockId` is read live: it is the pane's visible block, which changes as the person picks another tab of a stack. */
 export function PinToWindowButton(props: { blockId: () => string }): JSX.Element {
