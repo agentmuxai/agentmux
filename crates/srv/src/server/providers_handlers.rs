@@ -135,7 +135,7 @@ pub fn register_providers_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState
         },
     );
 
-    // agent.harness.switch → move an ACP harness's open session to a model or effort it lists (`session/set_config_option`).
+    // agent.harness.switch → move an ACP harness's open session to a model or effort it lists (`session/set_config_option`, or `session/set_model` for a model its older `models` block lists).
     // Answers when the harness has; refuses with the harness's own reason.
     engine.register_typed("agent.harness.switch", move |params: HarnessSwitchParams, _ctx| async move {
         use crate::backend::blockcontroller::acp::AcpController;

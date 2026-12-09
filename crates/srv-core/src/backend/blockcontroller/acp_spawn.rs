@@ -549,8 +549,7 @@ impl AcpStdoutReader {
     /// menu offers, the pane carries what it runs and can take, and the answer to a switch ends that switch's wait. A session
     /// that has just opened is then moved to what the person picked for the pane.
     fn observe_harness_options(&self, json: &serde_json::Value, opened: Option<&str>) {
-        let Some(config_options) = harness_options::config_options_of(json) else { return };
-        let options = harness_options::options_of(config_options);
+        let Some(options) = harness_options::options_in(json) else { return };
         let provider = self.pane_provider();
         if let Some(model) = provider.as_deref().and_then(|p| model_the_harness_reports(p, json)) {
             crate::backend::context_reading::observe_acp_model(&self.block_id_stdout, &model);
@@ -626,11 +625,14 @@ impl AcpStdoutReader {
         let Some(tx) = tx else { return };
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
-            let request = serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
-                "params": { "sessionId": session, "configId": config_id, "value": value },
-            });
+            let request = harness_options::switch_request(id, session, &config_id, &value);
+            // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
+            if config_id == harness_options::MODELS_BLOCK_ID {
+                let (nobody, _) = tokio::sync::oneshot::channel();
+                self.inner_clone.lock().unwrap().option_switches.insert(id, (nobody, Some(value.clone())));
+            }
             if tx.try_send(request.to_string()).is_err() {
+                self.inner_clone.lock().unwrap().option_switches.remove(&id);
                 tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
             }
         }
@@ -644,12 +646,29 @@ impl AcpStdoutReader {
     /// The answer to a switch `switch_harness_option` sent: ends its wait, with the harness's own words when it refused.
     fn answer_option_switch(&self, json: &serde_json::Value) {
         let Some(id) = json.get("id").and_then(|v| v.as_u64()) else { return };
-        let Some(waiting) = self.inner_clone.lock().unwrap().option_switches.remove(&id) else { return };
+        let Some((waiting, moved_model)) = self.inner_clone.lock().unwrap().option_switches.remove(&id) else { return };
         let answer = match json.get("error") {
             Some(e) if !e.is_null() => Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("the harness refused").to_string()),
             _ => Ok(()),
         };
+        // A `session/set_model` answer is empty: the pane's model is what the switch asked for once the harness took it.
+        if let (Ok(()), Some(model)) = (&answer, moved_model) {
+            self.show_model_switched_to(model);
+        }
         let _ = waiting.send(answer);
+    }
+
+    /// Show `model` as the one the harness runs after a `session/set_model` it took (its answer carries no options).
+    fn show_model_switched_to(&self, model: String) {
+        let options = {
+            let mut inner = self.inner_clone.lock().unwrap();
+            if let Some(select) = inner.harness.model.as_mut() {
+                select.current = model;
+            }
+            inner.harness.clone()
+        };
+        self.publish_effective(&options);
+        self.write_pane_options(&options);
     }
 
     fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
