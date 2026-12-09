@@ -18,6 +18,33 @@ version = "0.60.66"
 [profile.dev]
 debug = "line-tables-only"
 
+# The crypto crates run optimised in dev and test builds. Unoptimised, one ed25519 signature check costs milliseconds, so the tests that
+# sign and verify chains (user_sync members: 85 to 93 s for one test on CI, 2026-12-09) are the slowest of the Rust suite, and the vault
+# tests that derive a key take about 0.24 s each; optimised, the same work is far less. Only these small leaf crates, so the build costs little;
+# our own code stays unoptimised and debuggable.
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.x25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.rust-argon2]
+opt-level = 3
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+
 [profile.release]
 strip = true
 # No `debug` here. The Windows release build asks for line tables itself (scripts/package.sh sets
