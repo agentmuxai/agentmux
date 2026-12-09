@@ -27,7 +27,7 @@ use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireChange, WireConve
 use crate::backend::chat::{local_person, ChatPeopleResult, ChatPerson, ChatPresenceResult, ChatPresenceState, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
-use crate::backend::storage::chat::NewMessage;
+use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::chat_lan::{Mirror, OutboxRow};
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
@@ -149,7 +149,11 @@ async fn fan_out_change(state: &AppState, me: &str, conversation: &str, by: &Cha
         }
         // An agent's words are not on the other machines, so a change to them is not either.
         let Some(by_wire) = ids_of(me, &peer).to_wire(by) else { continue };
-        let op = WireOp::Changed { v: WIRE_VERSION, conversation: conversation.to_string(), message: message.to_string(), by: by_wire, change: change.wire() };
+        let op = if conv.kind == ChatConversationKind::Dm {
+            WireOp::DmChange { v: WIRE_VERSION, message: message.to_string(), change: change.wire() }
+        } else {
+            WireOp::Changed { v: WIRE_VERSION, conversation: conversation.to_string(), message: message.to_string(), by: by_wire, change: change.wire() }
+        };
         queue(state, &peer.install_id, &op, None);
         deliver(state, &peer.install_id).await;
     }
@@ -348,7 +352,8 @@ pub(crate) fn conversation_changed(state: &AppState, conversation: &str, also: V
         let Some(me) = my_person(&state).await else { return };
         // As a member of it sees it: the local person may just have left.
         let Ok(conv) = state.mstore.chat_conversation_any(&conversation) else { return };
-        if conv.kind == ChatConversationKind::System || state.mstore.chat_home(&conversation).ok().flatten().is_some() {
+        // A system conversation is nobody else's, and a direct message has no home that tells copies (each side makes its own).
+        if matches!(conv.kind, ChatConversationKind::System | ChatConversationKind::Dm) || state.mstore.chat_home(&conversation).ok().flatten().is_some() {
             return;
         }
         let mut targets = copy_holders(&state, &conv);
@@ -398,14 +403,22 @@ pub(crate) fn message_stored(state: &AppState, message: &ChatMessage) {
 /// Tell each machine that holds a copy of the message's conversation (but `except`, which sent it) about the message.
 async fn fan_out(state: &AppState, me: &str, message: &ChatMessage, except: Option<&str>) {
     let Ok(conv) = state.mstore.chat_conversation_for(&message.conversation, &local_person()) else { return };
+    let mut told = 0;
     for peer in copy_holders(state, &conv) {
         if except == Some(peer.install_id.as_str()) {
             continue;
         }
         if let Some(wire) = message_of(message, &ids_of(me, &peer)) {
-            queue(state, &peer.install_id, &WireOp::Msg { v: WIRE_VERSION, message: wire }, None);
+            told += 1;
+            // A direct message goes to the other person's machine as theirs to keep; the sender's state follows what that machine answers.
+            let (op, waiting) = if conv.kind == ChatConversationKind::Dm { (WireOp::Dm { v: WIRE_VERSION, message: wire }, Some(message.id.as_str())) } else { (WireOp::Msg { v: WIRE_VERSION, message: wire }, None) };
+            queue(state, &peer.install_id, &op, waiting);
             deliver(state, &peer.install_id).await;
         }
+    }
+    // A direct message waits for the other person's machine: with no paired machine of theirs to send it to (or nothing to send), nothing would ever settle it.
+    if told == 0 && conv.kind == ChatConversationKind::Dm && except.is_none() {
+        set_state(state, &message.id, ChatMessageState::Failed);
     }
 }
 
@@ -695,29 +708,10 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             });
             Ok(())
         }
+        WireOp::Dm { message, .. } => dm_received(state, &handle, peer, ids, &message),
+        WireOp::DmChange { message, change, .. } => dm_changed(state, &handle, peer, ids, &message, change),
         WireOp::Members { conversation, change, .. } => members_apply(state, &handle, peer, ids, &conversation, change),
-        WireOp::Changed { conversation, message, by, change, .. } => {
-            // Only the conversation's home tells a copy that a message was changed, and never in the local person's name.
-            if state.mstore.chat_home(&conversation)?.as_deref() != Some(peer.install_id.as_str()) {
-                return Err(ChatError::Forbidden("that conversation is not kept by this machine from you".to_string()));
-            }
-            let by = ids.to_local(&by, "").ok_or_else(|| ChatError::Invalid("a change is by a person of the LAN".to_string()))?;
-            if by.key() == local_person().key() {
-                return Err(ChatError::Forbidden("the home cannot change a message as you".to_string()));
-            }
-            let stored = match state.mstore.chat_message(&message, &by) {
-                Ok(stored) => stored,
-                // A message this copy never had (a gap that a sync has yet to close) has nothing to change.
-                Err(ChatError::NotFound(_)) => return Ok(()),
-                Err(e) => return Err(e),
-            };
-            if stored.conversation != conversation {
-                return Err(ChatError::Invalid("that message is in another conversation".to_string()));
-            }
-            let done = Change::of(change).run(state, &message, &by)?;
-            handle.changed(&local_person(), &done.conversation, Some(&done.id), false);
-            Ok(())
-        }
+        WireOp::Changed { conversation, message, by, change, .. } => changed_received(state, &handle, peer, ids, &conversation, &message, &by, change),
         WireOp::Conv { conversation, .. } => {
             let members: Vec<(ChatPrincipal, ChatRole)> =
                 conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
@@ -763,6 +757,65 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             Ok(())
         }
     }
+}
+
+/// The home tells a copy that a message was changed, by whom: only the conversation's home, and never in the local person's name.
+fn changed_received(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, peer: &Pairing, ids: &Ids, conversation: &str, message: &str, by: &str, change: WireChange) -> Result<(), ChatError> {
+    // Only the conversation's home tells a copy that a message was changed, and never in the local person's name.
+    if state.mstore.chat_home(conversation)?.as_deref() != Some(peer.install_id.as_str()) {
+        return Err(ChatError::Forbidden("that conversation is not kept by this machine from you".to_string()));
+    }
+    let by = ids.to_local(by, "").ok_or_else(|| ChatError::Invalid("a change is by a person of the LAN".to_string()))?;
+    if by.key() == local_person().key() {
+        return Err(ChatError::Forbidden("the home cannot change a message as you".to_string()));
+    }
+    let stored = match state.mstore.chat_message(message, &by) {
+        Ok(stored) => stored,
+        // A message this copy never had (a gap that a sync has yet to close) has nothing to change.
+        Err(ChatError::NotFound(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if stored.conversation != conversation {
+        return Err(ChatError::Invalid("that message is in another conversation".to_string()));
+    }
+    let done = Change::of(change).run(state, message, &by)?;
+    handle.changed(&local_person(), &done.conversation, Some(&done.id), false);
+    Ok(())
+}
+
+/// A direct message from the other person's machine: kept in this machine's own direct message with them (made when there is none), as the person
+/// the pairing says, with the id and date it was sent with; a retry stores nothing twice.
+fn dm_received(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, peer: &Pairing, ids: &Ids, message: &WireMessage) -> Result<(), ChatError> {
+    let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
+    if author.key() == local_person().key() {
+        return Err(ChatError::Forbidden("a direct message is between two people".to_string()));
+    }
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![author.clone()] };
+    let conversation = state.mstore.chat_conversation_create(&new, &local_person(), now_ms())?;
+    if conversation.members.len() != 2 {
+        return Err(ChatError::Invalid("a direct message is between two people".to_string()));
+    }
+    handle.changed(&local_person(), &conversation.id, None, true);
+    let message = WireMessage { conversation: conversation.id.clone(), ..message.clone() };
+    store_message(state, handle, &message, &author, ids)?;
+    Ok(())
+}
+
+/// A change to a message of a direct message, from the other person's machine: made as the person the pairing says, to the message of that id in the
+/// direct message with them, under the store's rules. A message this machine never had is nothing to change.
+fn dm_changed(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, peer: &Pairing, ids: &Ids, message: &str, change: WireChange) -> Result<(), ChatError> {
+    let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
+    let stored = match state.mstore.chat_message(message, &author) {
+        Ok(stored) => stored,
+        Err(ChatError::NotFound(_) | ChatError::NotMember) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if state.mstore.chat_conversation_for(&stored.conversation, &author)?.kind != ChatConversationKind::Dm {
+        return Err(ChatError::Forbidden("that message is not in a direct message".to_string()));
+    }
+    let done = Change::of(change).run(state, message, &author)?;
+    handle.changed(&local_person(), &done.conversation, Some(&done.id), false);
+    Ok(())
 }
 
 /// Store a message of another machine's person; Some when it is new.

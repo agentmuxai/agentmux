@@ -104,12 +104,18 @@ pub enum WireOp {
     /// From a member's install to the home: add a person to the conversation, or take one out (or leave), as me. The home's own rules say
     /// whether I may; its answer carries the conversation as it is then.
     Members { v: u32, conversation: String, change: WireMembers },
+    /// A direct message has no home: each side keeps its own copy, under its own conversation id. From the author's install to the other
+    /// person's: this message (its `author` and `conversation` are not read: the author is the person the pairing says, and the other side
+    /// finds or makes its own direct message with that person).
+    Dm { v: u32, message: WireMessage },
+    /// The same for a change to a message of a direct message, which both sides know by its id.
+    DmChange { v: u32, message: String, change: WireChange },
 }
 
 impl WireOp {
     pub fn version(&self) -> u32 {
         match self {
-            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } | Self::Members { v, .. } => *v,
+            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } | Self::Members { v, .. } | Self::Dm { v, .. } | Self::DmChange { v, .. } => *v,
         }
     }
 }
@@ -238,6 +244,14 @@ mod tests {
         assert!(other.to_local("", "").is_none());
         assert!(other.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Agent, id: "jory".into(), name: String::new() }).is_none());
         assert!(other.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Person, id: "someone".into(), name: String::new() }).is_none());
+    }
+
+    #[test]
+    fn a_direct_message_round_trips_without_naming_a_conversation_it_belongs_to() {
+        let op = WireOp::DmChange { v: WIRE_VERSION, message: "01H".into(), change: WireChange::Delete };
+        let text = serde_json::to_string(&op).unwrap();
+        assert!(text.contains("\"op\":\"dm_change\""));
+        assert_eq!(serde_json::from_str::<WireOp>(&text).unwrap(), op);
     }
 
     #[test]
