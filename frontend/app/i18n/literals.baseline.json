@@ -1,6 +1,4 @@
 {
-    "frontend/app/devtools/agent-pane-perf-section.tsx": 31,
-    "frontend/app/devtools/diag-panel.tsx": 14,
     "frontend/app/tab/tabcontent.tsx": 1,
     "frontend/app/view/accounts/OAuthClientSection.tsx": 2,
     "frontend/app/view/agent/components/AgentEnvPanel.tsx": 1,
@@ -90,14 +88,5 @@
     "frontend/app/view/warden-jobs/job-editor.tsx": 1,
     "frontend/app/view/warden-jobs/job-params-form.tsx": 2,
     "frontend/app/view/warden-jobs/job-update-diff.tsx": 1,
-    "frontend/app/view/warden-jobs/jobs-history.tsx": 1,
-    "frontend/app/window/action-widgets.tsx": 2,
-    "frontend/app/window/logo-menu.tsx": 1,
-    "frontend/app/window/pane-media-capture-indicator.tsx": 3,
-    "frontend/app/window/pane-media-permission-prompt.tsx": 1,
-    "frontend/app/window/system-status.tsx": 4,
-    "frontend/app/window/window-close-confirm.tsx": 1,
-    "frontend/app/window/window-controls.darwin.tsx": 6,
-    "frontend/app/window/window-controls.win32.tsx": 6,
-    "frontend/app/window/workspace-modals.tsx": 12
+    "frontend/app/view/warden-jobs/jobs-history.tsx": 1
 }

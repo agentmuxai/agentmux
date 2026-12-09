@@ -16,6 +16,7 @@ import { WindowGrip } from "./window-grip";
 import { WindowControlsRight } from "./window-controls.platform";
 import { hostHas } from "@/util/host-caps";
 import "./system-status.scss";
+import { t } from "@/app/i18n/i18n";
 
 
 const ConfigErrorMessage = (): JSX.Element => {
@@ -26,8 +27,8 @@ const ConfigErrorMessage = (): JSX.Element => {
             when={fullConfig()?.configerrors != null && fullConfig().configerrors.length > 0}
             fallback={
                 <div class="config-error-message">
-                    <h3>Configuration Clean</h3>
-                    <p>There are no longer any errors detected in your config.</p>
+                    <h3>{t("systemStatus.clean.title")}</h3>
+                    <p>{t("systemStatus.clean.body")}</p>
                 </div>
             }
         >
@@ -35,7 +36,7 @@ const ConfigErrorMessage = (): JSX.Element => {
                 when={fullConfig().configerrors.length === 1}
                 fallback={
                     <div class="config-error-message">
-                        <h3>Configuration Error</h3>
+                        <h3>{t("systemStatus.error.title")}</h3>
                         <ul>
                             <For each={fullConfig().configerrors}>
                                 {(error) => (
@@ -49,7 +50,7 @@ const ConfigErrorMessage = (): JSX.Element => {
                 }
             >
                 <div class="config-error-message">
-                    <h3>Configuration Error</h3>
+                    <h3>{t("systemStatus.error.title")}</h3>
                     <div>
                         {fullConfig().configerrors[0].file}: {fullConfig().configerrors[0].err}
                     </div>

@@ -9,7 +9,7 @@ refreshWorkspaceList
 -- dark, 100%
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor" data-placement="bottom-start" data-mirrored="false">
-    <button class="logo-menu-btn" title="Menu" data-drag-region="false">
+    <button class="logo-menu-btn" data-drag-region="false" title="Menu">
       <span class="logo-menu-mark" aria-hidden="true">
         <span class="logo-menu-mark-bar">
         <span class="logo-menu-mark-left">
@@ -54,7 +54,7 @@ refreshWorkspaceList
 -- light, 80%
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor" data-placement="bottom-start" data-mirrored="false">
-    <button class="logo-menu-btn" title="Menu" data-drag-region="false">
+    <button class="logo-menu-btn" data-drag-region="false" title="Menu">
       <span class="logo-menu-mark" aria-hidden="true">
         <span class="logo-menu-mark-bar">
         <span class="logo-menu-mark-left">
@@ -99,7 +99,7 @@ refreshWorkspaceList
 -- dragging to 50%
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor" data-placement="bottom-start" data-mirrored="false">
-    <button class="logo-menu-btn" title="Menu" data-drag-region="false">
+    <button class="logo-menu-btn" data-drag-region="false" title="Menu">
       <span class="logo-menu-mark" aria-hidden="true">
         <span class="logo-menu-mark-bar">
         <span class="logo-menu-mark-left">
@@ -150,7 +150,7 @@ press 5.0 100%
 -- no window label
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor" data-placement="bottom-start" data-mirrored="false">
-    <button class="logo-menu-btn" title="Menu" data-drag-region="false">
+    <button class="logo-menu-btn" data-drag-region="false" title="Menu">
       <span class="logo-menu-mark" aria-hidden="true">
         <span class="logo-menu-mark-bar">
         <span class="logo-menu-mark-left">
