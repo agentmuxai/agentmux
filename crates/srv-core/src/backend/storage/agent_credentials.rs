@@ -111,9 +111,11 @@ impl Store {
 
     /// Save a newly-provisioned client_id/client_secret (access_token/
     /// expires_at left at their defaults — the caller fetches a token
-    /// separately via agent_credential_save_token). Any token this row held
-    /// is cleared: it was minted from a previous client and must not outlive
-    /// it. Another agent's row of the same account client keeps its copy.
+    /// separately via agent_credential_save_token). A token this row held is
+    /// cleared when the (re)provisioning names a DIFFERENT client, so a token
+    /// minted from the old client cannot be served under the new one; the
+    /// same client again keeps it. Another agent's row of the account client
+    /// keeps its copy either way.
     pub fn agent_credential_save(
         &self,
         agent_id: &str,
@@ -132,8 +134,8 @@ impl Store {
                  client_id = excluded.client_id,
                  client_secret = excluded.client_secret,
                  token_endpoint = excluded.token_endpoint,
-                 access_token = '',
-                 expires_at = 0",
+                 access_token = CASE WHEN client_id <> excluded.client_id THEN '' ELSE access_token END,
+                 expires_at = CASE WHEN client_id <> excluded.client_id THEN 0 ELSE expires_at END",
             params![key, client_id, client_secret, token_endpoint, agentmux_common::time::now_secs()],
         )?;
         Ok(())
@@ -489,6 +491,22 @@ mod tests {
         assert_eq!(loaded.access_token, "");
         assert_eq!(loaded.expires_at, 0);
         assert_eq!(loaded.client_id, "client-2");
+    }
+
+    #[test]
+    fn saving_the_same_client_again_keeps_its_cached_token() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+        let future = agentmux_common::time::now_secs() + 3600;
+        store.agent_credential_save_token("agentx", "tok", future).unwrap();
+
+        // The idempotent provisioning path names the same client again: the
+        // valid cached token must survive, not force a billed refetch.
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+
+        let loaded = store.agent_credential_load("agentx").unwrap().unwrap();
+        assert_eq!(loaded.access_token, "tok");
+        assert_eq!(loaded.expires_at, future);
     }
 
     #[test]

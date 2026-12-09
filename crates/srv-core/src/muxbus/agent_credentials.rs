@@ -23,8 +23,7 @@
 //! access token is cached against that client, not the agent (see
 //! backend::storage::agent_credentials): the first agent of the account to
 //! need one fetches it, and every other agent is served from that cache for
-//! the token's 24-hour lifetime. A billing-tier change is picked up without
-//! waiting for the token to expire.
+//! the token's 24-hour lifetime.
 //!
 //! Callers (cloud_subscriber.rs) fall back to the shared MUXBUS_TOKEN
 //! whenever this returns None — provisioning failure must never block
