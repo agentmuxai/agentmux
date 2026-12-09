@@ -260,6 +260,15 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
         },
     },
     {
+        provider: "hermes",
+        local: {
+            how: claim(
+                "Point its custom provider at an OpenAI-compatible endpoint, such as Ollama, with `hermes model` or in config.yaml.",
+                "https://github.com/NousResearch/hermes-agent"
+            ),
+        },
+    },
+    {
         provider: "muse",
         plain: claim(
             "Not free: a subscription or pay-per-token. No local model support found.",

@@ -19,6 +19,7 @@ import githubSvg from "@lobehub/icons-static-svg/icons/github.svg?raw";
 import awsSvg from "@lobehub/icons-static-svg/icons/aws-color.svg?raw";
 import opencodeSvg from "@lobehub/icons-static-svg/icons/opencode.svg?raw";
 import grokSvg from "@lobehub/icons-static-svg/icons/grok.svg?raw";
+import hermesSvg from "@lobehub/icons-static-svg/icons/hermesagent.svg?raw";
 import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
 import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
@@ -95,6 +96,7 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
         if (p === "aws") return { html: awsSvg };
         if (p === "opencode") return { html: opencodeSvg };
         if (p === "grok") return { html: grokSvg };
+        if (p === "hermes") return { html: hermesSvg };
         const mark = markFor(p, (props.size ?? 24) <= 12);
         if (mark) return { html: mark };
         // Plandex only: Pi (pi-coding-agent) is a different project, and

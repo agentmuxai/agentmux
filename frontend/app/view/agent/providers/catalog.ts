@@ -444,6 +444,45 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         sessionIdField: "sessionId",
         controllerType: "acp",
     },
+    hermes: {
+        id: "hermes",
+        tier: "first_class",
+        displayName: "Hermes Agent",
+        // `hermes acp`: ACP over stdio. Not on npm: AgentMux installs the pinned PyPI wheel and its
+        // hash-locked dependencies into a private Python environment (managedInstall); the install commands
+        // below are the vendor's own, for a copy the person installs on their own. Only `hermes acp` runs:
+        // never the gateway, messaging platforms, cron or Kanban of Hermes. Mirrors
+        // crates/srv-core/src/backend/providers/hermes.rs.
+        cliCommand: "hermes",
+        defaultArgs: [],
+        styledArgs: [],
+        outputFormat: "acp",
+        styledOutputFormat: "acp",
+        // The person's own Nous Portal sign-in or a provider key, kept by Hermes under HERMES_HOME (a folder of
+        // AgentMux's per agent). No status command, so no check; `hermes setup` is its sign-in and model wizard.
+        authType: "cli-managed",
+        authCheckCommand: [],
+        authLoginCommand: ["setup"],
+        requiresLoginTty: true,
+        headlessLoginUrlUnsupported: true,
+        npmPackage: "",
+        managedInstall: true,
+        pinnedVersion: "0.19.0",
+        versionSource: { kind: "pypi", package: "hermes-agent" },
+        docsUrl: "https://github.com/NousResearch/hermes-agent",
+        windowsInstallCommand: "iex (irm https://hermes-agent.nousresearch.com/install.ps1)",
+        unixInstallCommand: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+        icon: "terminal",
+        authConfigDirEnvVar: "HERMES_HOME",
+        authDirName: "hermes",
+        authExtraEnv: { HERMES_DISABLE_LAZY_INSTALLS: "1" },
+        supportedVendors: ["hermes"],
+        startupInstructionsFilename: "AGENTS.md",
+        launchArgs: ["acp"],
+        resumeFlag: null,
+        sessionIdField: "sessionId",
+        controllerType: "acp",
+    },
     dsh: {
         id: "dsh",
         tier: "first_class",
@@ -538,6 +577,8 @@ const PROVIDER_ALIASES: Record<string, string> = {
     "grok-cli": "grok",
     "deepseek-harness": "dsh",
     "muse-code": "muse",
+    "hermes-agent": "hermes",
+    "hermes-cli": "hermes",
 };
 
 export function resolveProviderAlias(id: string): string {

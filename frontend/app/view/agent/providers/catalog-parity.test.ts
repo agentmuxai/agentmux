@@ -21,9 +21,9 @@ const source = readSrvProviders();
 const statics = srvStatics(source);
 const providersRs = read("crates/srv-core/src/backend/providers.rs");
 
-/** The providers srv installs itself: the `provider_id` of each entry in cli_download.rs (release downloads). */
+/** The providers srv installs itself: the `provider_id` of each entry in cli_download.rs (release downloads) and cli_uv.rs (a hash-locked Python venv). */
 const srvDownloads = new Set(
-    ["cli_download.rs"].flatMap((f) =>
+    ["cli_download.rs", "cli_uv.rs"].flatMap((f) =>
         [...read(`crates/srv-core/src/backend/${f}`).matchAll(/^\s{4,8}provider_id: "([^"]+)",/gm)].map((m) => m[1])
     )
 );
@@ -75,7 +75,7 @@ describe("srv ProviderConfig and the frontend catalog agree", () => {
 
     it("every harness is standard: no provider is a preview one", () => {
         for (const p of Object.values(PROVIDERS)) expect(p.tier, `${p.id} is not standard`).toBe("first_class");
-        expect(Object.keys(PROVIDERS).sort()).toEqual(["claude", "codex", "copilot", "dsh", "gemini", "grok", "muse", "opencode", "pi"]);
+        expect(Object.keys(PROVIDERS).sort()).toEqual(["claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
     });
 
     it("srv names no companion package or prompt flag for a provider the catalog lacks", () => {

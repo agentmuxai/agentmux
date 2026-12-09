@@ -103,9 +103,9 @@ describe("who gets which tag", () => {
         expect(freeTagFor(getProviderAccess("claude"), CHECKED)).toBeNull();
     });
 
-    it("gives Local to seven providers, Codex and Claude Code among them, and not to Gemini or Muse", () => {
+    it("gives Local to eight providers, Codex and Claude Code among them, and not to Gemini or Muse", () => {
         const local = tagged("Local");
-        expect(local).toHaveLength(7);
+        expect(local).toHaveLength(8);
         expect(local).toContain("codex");
         expect(local).toContain("claude");
         for (const none of ["gemini", "muse"]) expect(local).not.toContain(none);

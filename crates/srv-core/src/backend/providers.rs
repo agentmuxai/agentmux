@@ -317,6 +317,7 @@ pub mod copilot;
 pub mod dsh;
 pub mod grok;
 pub mod muse;
+pub mod hermes;
 pub mod opencode;
 
 use claude::CLAUDE;
@@ -327,6 +328,7 @@ use copilot::COPILOT;
 use dsh::DSH;
 use grok::GROK;
 use muse::MUSE;
+use hermes::HERMES;
 use opencode::OPENCODE;
 
 // ─── Static registry ─────────────────────────────────────────────────────────
@@ -342,6 +344,7 @@ static REGISTRY: LazyLock<HashMap<&'static str, &'static ProviderConfig>> = Lazy
     m.insert(GROK.id, &GROK);
     m.insert(DSH.id, &DSH);
     m.insert(MUSE.id, &MUSE);
+    m.insert(HERMES.id, &HERMES);
     m
 });
 
@@ -361,6 +364,8 @@ static ALIASES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     m.insert("grok-cli", "grok");
     m.insert("deepseek-harness", "dsh");
     m.insert("muse-code", "muse");
+    m.insert("hermes-agent", "hermes");
+    m.insert("hermes-cli", "hermes");
     m
 });
 
@@ -395,6 +400,7 @@ pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
                 .map(std::path::PathBuf::from),
             dirs::home_dir(),
         ),
+        "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
         _ => Vec::new(),
     }
 }
@@ -406,6 +412,21 @@ pub fn apply_terminal_pane_meta(provider: &ProviderConfig, meta: &mut crate::bac
         meta.insert("view".to_string(), serde_json::json!("term"));
         meta.insert("cmd:interactive".to_string(), serde_json::json!(true));
         meta.insert("cmd:runonstart".to_string(), serde_json::json!(true));
+    }
+}
+
+/// Where Hermes Agent's own installer puts its program: the venv of its checkout, `%LOCALAPPDATA%\hermes\hermes-agent`
+/// on Windows and `~/.hermes/hermes-agent` elsewhere, and on Linux and macOS the link it leaves in `~/.local/bin`.
+/// Used only for a copy the person installed themselves and chose to use.
+fn hermes_install_paths(local_app_data: Option<std::path::PathBuf>, home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    if cfg!(windows) {
+        local_app_data
+            .map(|d| d.join("hermes").join("hermes-agent").join("venv").join("Scripts").join("hermes.exe"))
+            .into_iter()
+            .collect()
+    } else {
+        home.map(|h| vec![h.join(".local").join("bin").join("hermes"), h.join(".hermes").join("hermes-agent").join("venv").join("bin").join("hermes")])
+            .unwrap_or_default()
     }
 }
 
