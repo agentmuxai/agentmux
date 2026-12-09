@@ -55,6 +55,13 @@ export const WINDOW_SETTINGS = {
         section: "window",
         keywords: ["close tab prompt", "confirm close", "tab:confirmclose"],
     }),
+    lightTabShow: settingEntry({
+        id: "window.light_tab_show",
+        labelKey: "settings.window.lightTabShow.label",
+        descriptionKey: "settings.window.lightTabShow.description",
+        section: "window",
+        keywords: ["tab switch", "switch tabs", "slow tab", "faster tabs", "lag", "transcript", "window:lighttabshow"],
+    }),
     confirmCloseWorking: settingEntry({
         id: "window.confirm_close_working",
         labelKey: "settings.window.confirmCloseWorking.label",
@@ -145,6 +152,18 @@ export function WindowPanesSection(): JSX.Element {
                     <ToggleControl
                         checked={(s()["tab:confirmclose"] ?? false) as boolean}
                         onChange={(v) => set("tab:confirmclose", v)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="window:lighttabshow"
+                id={WINDOW_SETTINGS.lightTabShow.id}
+                label={WINDOW_SETTINGS.lightTabShow.label}
+                description={WINDOW_SETTINGS.lightTabShow.description}
+                control={
+                    <ToggleControl
+                        checked={s()["window:lighttabshow"] !== false}
+                        onChange={(v) => set("window:lighttabshow", v)}
                     />
                 }
             />

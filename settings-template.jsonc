@@ -176,7 +176,7 @@
     // Switch to a window tab with less work up front: an agent pane waits until the tab is
     // drawn before it measures its transcript, and the live end of a transcript skips drawing
     // the rows that are off screen.
-    // "window:lighttabshow": false,
+    // "window:lighttabshow": true,
 
     // While the pointer rests on a window tab, draw the agent transcripts in it that changed
     // since you last saw it, one pane at a time, so the tab shows every pane at once when you
