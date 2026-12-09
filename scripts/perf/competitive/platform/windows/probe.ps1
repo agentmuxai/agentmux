@@ -66,7 +66,7 @@ public static class Probe {
         if (GetForegroundWindow() != h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); }
         return GetForegroundWindow() == h;
     }
-    // A picture of the window's client area, at most `maxWidth` wide, saved as a PNG; false when the window is gone.
+    // A picture of the window's client area, at most maxWidth wide, saved as a PNG; false when the window is gone.
     public static bool SavePng(long hwnd, string path, int maxWidth) {
         var h = new IntPtr(hwnd);
         RECT r; if (!GetClientRect(h, out r)) return false;
@@ -107,7 +107,7 @@ public static class Probe {
         return grid;
     }
     // One step of the settle test: how many cells changed since the last frame, and how many cells have been changing lately
-    // (`activity` fades by `decay` at each frame and a change adds one; above `noisy` a cell counts as changing lately).
+    // (activity fades by decay at each frame and a change adds one; above noisy a cell counts as changing lately).
     public static int[] Activity(byte[] a, byte[] b, float[] activity, int minDelta, float noisy, float decay) {
         int changed = 0, lately = 0;
         for (int i = 0; i < a.Length; i++) {
