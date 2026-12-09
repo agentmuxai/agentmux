@@ -759,8 +759,8 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         let store = state.identity_store.clone();
         let proven = pane.is_some();
         let uid = proven.then(|| state.reactive_handler.get_agent(&agent).and_then(|a| a.uid)).flatten();
-        let (who, kind, label, asked) = (agent.clone(), body.kind.clone(), label.clone(), fields.clone());
-        match tokio::task::spawn_blocking(move || vault::request_match::find(&store, proven.then_some(who.as_str()), uid.as_deref(), &kind, &label, &asked)).await {
+        let (who, kind, label, asked, in_vault) = (agent.clone(), body.kind.clone(), label.clone(), fields.clone(), vault_id.clone());
+        match tokio::task::spawn_blocking(move || vault::request_match::find(&store, proven.then_some(who.as_str()), uid.as_deref(), &in_vault, &kind, &label, &asked)).await {
             Ok(Ok(found)) => found,
             Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
             Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

@@ -7,14 +7,14 @@
 //! A request opens a form for the person only when nothing the agent may use fits. A login fits a request that names its
 //! site (and user name, when the request gives one) by the one comparison every matcher of a login uses
 //! ([`signins::same_site`]); anything else fits by the words of its label. A login the site refused, or one made on a
-//! sign-up and never sent, does not fit: asking for it again is asking for a new password. No value is read, and the user
+//! sign-up and never sent, or one that is only a link to a key kept elsewhere (it holds no value), does not fit: asking for it again is asking for a new password. No value is read, and the user
 //! name is masked.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::{shares, signins, signups, vaults};
+use super::{linked, shares, signins, signups, vaults};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 
@@ -53,26 +53,30 @@ fn words(text: &str) -> Vec<String> {
     out
 }
 
-/// Whether the login's saved fields fit the request's: its site, then its user name and realm when the request names them.
+/// Whether the login's saved fields fit the request's: its site and user name (when the request names one), and the same
+/// authentication context: a login for an HTTP prompt (it names a realm, or a proxy) is not one for a sign-in form, and the
+/// other way round, so a request names the realm and proxy it wants or means a form's login.
 fn login_fits(have: &BTreeMap<String, String>, asked: &BTreeMap<String, String>) -> bool {
     let site = asked.get(signins::SITE).map(String::as_str).unwrap_or("");
     if !have.get(signins::SITE).is_some_and(|s| signins::same_site(s, site)) {
         return false;
     }
-    let same = |key: &str, empty_fits: bool| match asked.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
-        None => true,
-        Some(want) => match have.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
-            Some(got) => got.eq_ignore_ascii_case(want),
-            None => empty_fits,
-        },
-    };
-    same(signins::USERNAME, false) && same(signins::REALM, true)
+    let value = |f: &BTreeMap<String, String>, key: &str| f.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    if let Some(want) = value(asked, signins::USERNAME) {
+        if !value(have, signins::USERNAME).is_some_and(|got| got.eq_ignore_ascii_case(&want)) {
+            return false;
+        }
+    }
+    // A saved login is for a proxy's prompt when it has the field at all; a request that names it "false" is not asking for one.
+    let wants_proxy = value(asked, signins::PROXY).is_some_and(|v| !v.eq_ignore_ascii_case("false"));
+    value(have, signins::REALM) == value(asked, signins::REALM) && have.contains_key(signins::PROXY) == wants_proxy
 }
 
 /// The entries `agent` may use that fit a request for a `kind` entry labelled `label` with `fields` (as
 /// [`super::requests::clean_fields`] left them), best first: shared with the agent's browser profile, then most recently
-/// changed. `agent` is `None` for one that did not prove who it is; `uid` is the asking agent's permanent id.
-pub fn find(store: &Store, agent: Option<&str>, uid: Option<&str>, kind: &str, label: &str, fields: &Option<BTreeMap<String, String>>) -> Result<Vec<Match>, String> {
+/// changed. `in_vault` is the Vault id the request asked the entry to go in (empty: any the agent may use), so a request for a
+/// particular Vault is never answered from another. `agent` is `None` for one that did not prove who it is; `uid` is the asking agent's permanent id.
+pub fn find(store: &Store, agent: Option<&str>, uid: Option<&str>, in_vault: &str, kind: &str, label: &str, fields: &Option<BTreeMap<String, String>>) -> Result<Vec<Match>, String> {
     let empty = BTreeMap::new();
     let asked = fields.as_ref().unwrap_or(&empty);
     let by_site = kind == "login" && asked.get(signins::SITE).is_some_and(|s| !s.is_empty());
@@ -84,7 +88,7 @@ pub fn find(store: &Store, agent: Option<&str>, uid: Option<&str>, kind: &str, l
     let mut open: BTreeMap<String, bool> = BTreeMap::new();
     let mut fit: Vec<(bool, i64, Match)> = Vec::new();
     for row in store.vault_list().map_err(|e| e.to_string())? {
-        if row.kind != kind {
+        if row.kind != kind || (!in_vault.is_empty() && row.vault_id != in_vault) {
             continue;
         }
         // An entry in a Vault that is gone counts as Personal's.
@@ -109,7 +113,8 @@ pub fn find(store: &Store, agent: Option<&str>, uid: Option<&str>, kind: &str, l
 fn push_if_fits(out: &mut Vec<(bool, i64, Match)>, row: &VaultRow, vault: &str, by_site: bool, asked: &BTreeMap<String, String>, want: &[String], uid: Option<&str>) {
     let have = signins::fields_of(row);
     let tags = signins::tags_of(row);
-    if tags.iter().any(|t| t == signins::REFUSED || t == signups::UNCONFIRMED) {
+    // A link-only entry holds no value an agent could use: it is not an answer, and the person can be asked.
+    if tags.iter().any(|t| t == signins::REFUSED || t == signups::UNCONFIRMED) || linked::no_value(row).is_some() {
         return;
     }
     let fits = if by_site {
