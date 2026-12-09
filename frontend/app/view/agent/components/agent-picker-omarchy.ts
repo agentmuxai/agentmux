@@ -98,7 +98,9 @@ export function createOmarchy(offered: Accessor<AgentDefinition[]>) {
     /** The card that takes the keyboard when the picker opens, so Enter starts the person's Omarchy default. */
     const defaultEntry = createMemo(() => omarchyDefaultEntry(entries()));
     const defaultNote = createMemo(() => omarchyDefaultNote(result(), entries()));
-    return { entries, providers, defaultEntry, defaultNote };
+    /** Omarchy's version, shown beside the group's name when pacman's record of it could be read. */
+    const version = createMemo(() => result()?.version ?? undefined);
+    return { entries, providers, defaultEntry, defaultNote, version };
 }
 
 export type OmarchyState = ReturnType<typeof createOmarchy>;

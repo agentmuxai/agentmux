@@ -1043,8 +1043,8 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         runsFromPath: true,
         ...over,
     });
-    const detect = (agents: Array<Record<string, unknown>>, defaultAgent: string | null = null) =>
-        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents, defaultAgent } as any);
+    const detect = (agents: Array<Record<string, unknown>>, defaultAgent: string | null = null, version: string | null = null) =>
+        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents, defaultAgent, version } as any);
     const group = () => screen.getByTestId("agent-omarchy-list");
     const theirs = () => group().querySelector("[data-testid='agent-card-tpl-claude']")!;
     const ours = () => screen.getByTestId("agent-templates-list").querySelector("[data-testid='agent-card-tpl-claude']")!;
@@ -1089,6 +1089,14 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         render(() => <AgentPicker model={model as any} />);
         await waitFor(() => expect(screen.queryByTestId("agent-omarchy-default-note")).not.toBeNull());
         expect(screen.getByTestId("agent-omarchy-default-note").textContent).toContain("amp");
+    });
+
+    it("names Omarchy's version in the group's heading when it is known", async () => {
+        detect([omarchyAgent("claude")], null, "4.6.0");
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        expect(screen.getByTestId("agent-omarchy-header").textContent).toContain("4.6.0");
     });
 
     it("lists only the agents Omarchy has that the picker has a harness for", async () => {

@@ -17,4 +17,9 @@ agents: Array<OmarchyAgent>,
  * Omarchy's default agent as Omarchy names it ("claude", "amp"), whether or not AgentMux can run it; `None` when the
  * person has not chosen one (Omarchy ships with none). The picker preselects it, or says how to choose one.
  */
-defaultAgent: string | null, };
+defaultAgent: string | null, 
+/**
+ * Omarchy's version ("4.6.0"), when pacman's record of it could be read. Shown beside the group's name; nothing is
+ * decided by it.
+ */
+version: string | null, };
