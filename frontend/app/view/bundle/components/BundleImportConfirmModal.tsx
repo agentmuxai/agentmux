@@ -51,6 +51,18 @@ function summaryLine(selection: BundleImportSelectionState): string {
     return parts.length > 0 ? t("bundleImport.confirm.importing", { list: parts.join(", ") }) : t("bundleImport.confirm.nothing");
 }
 
+type WidgetResult = NonNullable<BundleImportCommitResponse["widgets"]>[number];
+
+function widgetResultText(w: WidgetResult): string {
+    if (w.status === "waiting") return t("bundleImport.confirm.widgetWaiting", { id: w.id });
+    if (w.status === "unchanged") return t("bundleImport.confirm.widgetUnchanged", { id: w.id });
+    return t("bundleImport.confirm.widgetFailed", { id: w.id, error: w.error ?? t("bundleImport.confirm.itFailed") });
+}
+
+function WidgetResultLine(props: { w: WidgetResult }): JSX.Element {
+    return <div class={`bundle-import-hint${props.w.status === "failed" ? " bundle-import-hint-warn" : ""}`}>{widgetResultText(props.w)}</div>;
+}
+
 export const BundleImportConfirmModalPanel = (
     props: BundleImportConfirmModalPanelProps,
 ): JSX.Element => {
@@ -116,20 +128,7 @@ export const BundleImportConfirmModalPanel = (
                                     {t("bundleImport.confirm.skipped", { list: result()!.skipped_skills.join(", ") })}
                                 </div>
                             </Show>
-                            <For each={result()!.widgets ?? []}>
-                                {(w) => (
-                                    <div class={`bundle-import-hint${w.status === "failed" ? " bundle-import-hint-warn" : ""}`}>
-                                        {w.status === "waiting"
-                                            ? t("bundleImport.confirm.widgetWaiting", { id: w.id })
-                                            : w.status === "unchanged"
-                                              ? t("bundleImport.confirm.widgetUnchanged", { id: w.id })
-                                              : t("bundleImport.confirm.widgetFailed", {
-                                                    id: w.id,
-                                                    error: w.error ?? t("bundleImport.confirm.itFailed"),
-                                                })}
-                                    </div>
-                                )}
-                            </For>
+                            <For each={result()!.widgets ?? []}>{(w) => <WidgetResultLine w={w} />}</For>
                             <Show when={result()!.warnings.length > 0}>
                                 <div class="bundle-import-warnings-banner">
                                     <For each={result()!.warnings}>
