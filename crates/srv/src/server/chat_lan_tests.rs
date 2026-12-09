@@ -155,13 +155,20 @@ async fn a_message_that_cannot_reach_its_home_at_all_fails_at_once_and_is_not_le
 }
 
 #[tokio::test]
-async fn files_are_refused_in_a_conversation_another_machine_has_a_part_in() {
+async fn files_over_the_lan_limits_are_refused_in_a_conversation_another_machine_has_a_part_in() {
     let state = crate::server::tests::test_state();
     copy_of(&state, "COPY1", "install-home");
     let handle = crate::server::chat_handlers::ChatHandle::new(&state);
-    let cmd = post_cmd("COPY1", "here is the file");
-    let files = vec![crate::backend::chat::ChatAttachmentRef { hash: "abc123".into(), name: "a.txt".into() }];
-    assert!(matches!(handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, cmd, (files, Vec::new())), Err(ChatError::Forbidden(why)) if why.contains("files")));
+    let hash = sha(7);
+    let refs = vec![crate::backend::chat::ChatAttachmentRef { hash: hash.clone(), name: "a.bin".into() }];
+    let details = |size: i64| vec![ChatAttachment { hash: hash.clone(), name: "a.bin".into(), mime: String::new(), size, kind: ChatAttachmentKind::File }];
+    // Over what the LAN carries: refused, with the limit in the sentence, and nothing is stored.
+    let big = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs.clone(), details(60 * 1024 * 1024)));
+    assert!(matches!(big, Err(ChatError::Invalid(why)) if why.contains("limit")));
+    // Within it: taken, and waits for the home like any message of this machine's in a copy.
+    let (message, inserted) = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs, details(1_000))).unwrap();
+    assert!(inserted);
+    assert_eq!((message.attachments.len(), message.state), (1, ChatMessageState::Sending));
 }
 
 #[tokio::test]
