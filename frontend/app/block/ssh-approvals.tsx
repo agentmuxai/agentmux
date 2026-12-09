@@ -18,6 +18,7 @@ import { ConfirmPanel, Switch, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { parseSshApprovalMeta, sshApprovalAnswer, type SshApprovalMeta } from "@/app/view/ssh-approval/SshApprovalWindow";
 import { getApi } from "@/util/app-api";
+import { focusOnOpen } from "@/util/focusutil";
 
 import "./ssh-approvals.scss";
 
@@ -67,9 +68,11 @@ function SshAsk(props: { ask: Ask }): JSX.Element {
     const q = props.ask;
     const [checked, setChecked] = createSignal(false);
     const [failed, setFailed] = createSignal("");
-    // Where the person was typing before this appeared.
+    // Where the person was typing before this appeared. A terminal's own hidden textarea doesn't count: a pane's ssh
+    // asking for its password is the answer that terminal waits for.
     const before = document.activeElement as HTMLElement | null;
-    let root: HTMLDivElement | undefined;
+    const typing =
+        !!before && (before instanceof HTMLInputElement || before instanceof HTMLTextAreaElement || before.isContentEditable) && !before.classList.contains("xterm-helper-textarea");
     let input: HTMLInputElement | undefined;
 
     const answer = async (approve: boolean) => {
@@ -84,59 +87,55 @@ function SshAsk(props: { ask: Ask }): JSX.Element {
         }
     };
 
+    // A line being typed keeps the caret (the panel has just taken focus): a password box must not appear under the
+    // hands. Otherwise the secret's box takes it.
     onMount(() => {
-        queueMicrotask(() => {
-            const pane = root?.closest("[data-blockid]");
-            // Typing in another pane stays there: a password must not be typed into a box that appeared under the hands.
-            if (before && before !== document.body && pane && !pane.contains(before)) before.focus({ preventScroll: true });
-            else input?.focus({ preventScroll: true });
-        });
+        const target = typing ? before : input;
+        if (target) focusOnOpen(target);
     });
 
     const boxId = `ssh-approval-box-${q.approvalId}`;
     return (
-        <div ref={root}>
-            <ConfirmPanel
-                class="ssh-approval-panel"
-                title={q.title}
-                confirmLabel={q.okLabel}
-                cancelLabel={q.cancelLabel}
-                destructive={q.destructive}
-                onConfirm={() => answer(true)}
-                onCancel={() => void answer(false)}
-            >
-                <p class="ssh-approval-panel__message">{q.message}</p>
-                <Show when={q.kind === "secret" || q.kind === "yesno"}>
-                    <p class="ssh-approval-panel__note">{t("sshApproval.relayNote")}</p>
-                </Show>
-                <Show when={q.kind === "secret"}>
-                    <TextInput
-                        ref={input}
-                        type="password"
-                        autocomplete="off"
-                        spellcheck={false}
-                        maxLength={1024}
-                        aria-label={q.title}
-                        detached
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                                e.preventDefault();
-                                void answer(true);
-                            }
-                        }}
-                    />
-                </Show>
-                <Show when={q.checkbox}>
-                    <div class="ssh-approval-panel__box">
-                        <Switch id={boxId} checked={checked()} onChange={setChecked} density="compact" />
-                        <label for={boxId}>{q.checkbox}</label>
-                    </div>
-                </Show>
-                <Show when={failed()}>
-                    <p role="alert">{failed()}</p>
-                </Show>
-            </ConfirmPanel>
-        </div>
+        <ConfirmPanel
+            class="ssh-approval-panel"
+            title={q.title}
+            confirmLabel={q.okLabel}
+            cancelLabel={q.cancelLabel}
+            destructive={q.destructive}
+            onConfirm={() => answer(true)}
+            onCancel={() => void answer(false)}
+        >
+            <p class="ssh-approval-panel__message">{q.message}</p>
+            <Show when={q.kind === "secret" || q.kind === "yesno"}>
+                <p class="ssh-approval-panel__note">{t("sshApproval.relayNote")}</p>
+            </Show>
+            <Show when={q.kind === "secret"}>
+                <TextInput
+                    ref={input}
+                    type="password"
+                    autocomplete="off"
+                    spellcheck={false}
+                    maxLength={1024}
+                    aria-label={q.title}
+                    detached
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            e.preventDefault();
+                            void answer(true);
+                        }
+                    }}
+                />
+            </Show>
+            <Show when={q.checkbox}>
+                <div class="ssh-approval-panel__box">
+                    <Switch id={boxId} checked={checked()} onChange={setChecked} density="compact" />
+                    <label for={boxId}>{q.checkbox}</label>
+                </div>
+            </Show>
+            <Show when={failed()}>
+                <p role="alert">{failed()}</p>
+            </Show>
+        </ConfirmPanel>
     );
 }
 

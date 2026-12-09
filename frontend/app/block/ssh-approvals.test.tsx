@@ -89,6 +89,22 @@ describe("SSH approvals in the pane", () => {
         await waitFor(() => expect(decideSsh).toHaveBeenCalledWith("a4", false, "", false));
     });
 
+    it("puts the caret in the secret's box, and leaves it in a line being typed", async () => {
+        show();
+        ask(secret);
+        await waitFor(() => expect(document.activeElement).toBe(document.querySelector('input[type="password"]')));
+        cleanup();
+        __resetSshApprovals();
+        const composer = document.body.appendChild(document.createElement("textarea"));
+        composer.focus();
+        show();
+        ask({ ...secret, approval_id: "a5" });
+        await waitFor(() => expect(panels()).toHaveLength(1));
+        await Promise.resolve();
+        await waitFor(() => expect(document.activeElement).toBe(composer));
+        composer.remove();
+    });
+
     it("takes the question down when the host says it is over", () => {
         show();
         ask(consent);
