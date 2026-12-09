@@ -134,21 +134,7 @@ impl BrowserPaneManager {
             }
             let pane_hwnd = hwnd_raw.0 as *mut std::ffi::c_void;
 
-            // A floating window's overlays are logged once per pane: which top-level the window and the
-            // pane resolve to, and whether the filter below lets the pane through. A page drawn over a
-            // floater's palette is decided by these (`[browser-bounds]`).
-            if window_label.starts_with("floating-") {
-                let pane_top = unsafe { GetAncestor(pane_hwnd as _, GA_ROOT) };
-                tracing::info!(
-                    window_label,
-                    pane = %label,
-                    requesting_top_level = (requesting_top_level as isize),
-                    pane_top = (pane_top as isize),
-                    overlays = overlay_rects.len(),
-                    "[browser-bounds] floater overlay clip: pane considered"
-                );
-            }
-
+            trace_floater_pane(window_label, label, pane_hwnd, requesting_top_level, overlay_rects);
             // Window-scope filter. Skip panes whose top-level HWND differs
             // from the requesting window's. `null` requesting = legacy
             // caller / no-op filter (applies to all panes).
@@ -272,15 +258,7 @@ impl BrowserPaneManager {
                 if pane_w <= 0 || pane_h <= 0 {
                     continue;
                 }
-                if window_label.starts_with("floating-") {
-                    tracing::info!(
-                        window_label,
-                        pane = %label,
-                        pane_rect = ?(pane_rect.left, pane_rect.top, pane_w, pane_h),
-                        overlay_rects = ?overlay_rects,
-                        "[browser-bounds] floater overlay clip: region built from"
-                    );
-                }
+                trace_floater_region(window_label, label, &pane_rect, overlay_rects);
 
                 // Skip if the region we'd compute is identical to the one
                 // already applied to this HWND (same geometry + same overlays).
@@ -525,6 +503,53 @@ impl BrowserPaneManager {
             }
         }
     }
+}
+
+/// A floating window's overlays are logged once per pane: which top-level the window and the pane
+/// resolve to, and whether the filter lets the pane through. A page drawn over a floater's palette
+/// is decided by these (`[browser-bounds]`).
+#[cfg(target_os = "windows")]
+fn trace_floater_pane(
+    window_label: &str,
+    label: &str,
+    pane_hwnd: *mut std::ffi::c_void,
+    requesting_top_level: *mut std::ffi::c_void,
+    overlay_rects: &[(i32, i32, i32, i32)],
+) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
+    if !window_label.starts_with("floating-") {
+        return;
+    }
+    let pane_top = unsafe { GetAncestor(pane_hwnd as _, GA_ROOT) };
+    tracing::info!(
+        window_label,
+        pane = %label,
+        requesting_top_level = (requesting_top_level as isize),
+        pane_top = (pane_top as isize),
+        overlays = overlay_rects.len(),
+        "[browser-bounds] floater overlay clip: pane considered"
+    );
+}
+
+/// The pane rect (left, top, width, height) and the overlays a floater's region is built from.
+#[cfg(target_os = "windows")]
+fn trace_floater_region(
+    window_label: &str,
+    label: &str,
+    pane_rect: &windows_sys::Win32::Foundation::RECT,
+    overlay_rects: &[(i32, i32, i32, i32)],
+) {
+    if !window_label.starts_with("floating-") {
+        return;
+    }
+    let (w, h) = (pane_rect.right - pane_rect.left, pane_rect.bottom - pane_rect.top);
+    tracing::info!(
+        window_label,
+        pane = %label,
+        pane_rect = ?(pane_rect.left, pane_rect.top, w, h),
+        overlay_rects = ?overlay_rects,
+        "[browser-bounds] floater overlay clip: region built from"
+    );
 }
 
 /// The pane clip cache, which `clip_hwnd_panes` holds across `SetWindowRgn`. A worker thread may hold it while that
