@@ -5,7 +5,7 @@
 // interface; an RPC client maps it onto srv's chat.* RPCs and the chat:changed event, and the tests give it an
 // in-memory one (chat-fake-client.ts). Until a client is set the pane says Chat is not available, never shows made-up data.
 
-import type { ChatAttachmentRef, ChatChanged, ChatConversation, ChatMessage, ChatPrincipal } from "./chat-model";
+import type { ChatAttachmentRef, ChatChanged, ChatConversation, ChatConversationKind, ChatMessage, ChatPerson, ChatPrincipal } from "./chat-model";
 
 export interface ChatReadQuery {
     conversation: string;
@@ -42,6 +42,15 @@ export interface ChatSearchPage {
     has_more: boolean;
 }
 
+export interface ChatCreateRequest {
+    /** A direct message (one other member), a group (two or more others) or a channel (named). */
+    kind: Exclude<ChatConversationKind, "system">;
+    name?: string;
+    topic?: string;
+    /** The others: the signed-in person is always a member, and the owner of a channel. */
+    members: ChatPrincipal[];
+}
+
 export interface ChatClient {
     /** The signed-in person on this instance: whose messages are "yours". */
     whoami(): Promise<ChatPrincipal>;
@@ -53,6 +62,14 @@ export interface ChatClient {
     search(query: ChatSearchQuery): Promise<ChatSearchPage>;
     /** Marks the conversation read up to and including this message. */
     markRead(conversation: string, upTo: string): Promise<void>;
+    /** Makes a conversation; refused (ChatRefusal) when srv turns it down (a name taken, a member that cannot be sealed to). */
+    create(request: ChatCreateRequest): Promise<ChatConversation>;
+    addMember(conversation: string, member: ChatPrincipal): Promise<ChatConversation>;
+    /** `principalKey` is `kind:id`; the signed-in person's own key leaves the conversation. Null when the conversation is gone for this person (they left). */
+    removeMember(conversation: string, principalKey: string): Promise<ChatConversation | null>;
+    setMuted(conversation: string, muted: boolean): Promise<ChatConversation>;
+    /** The people of paired machines, for the member picker. */
+    people(): Promise<ChatPerson[]>;
     /** Calls back for every chat:changed; returns the way to stop. */
     subscribe(handler: (event: ChatChanged) => void): () => void;
 }
