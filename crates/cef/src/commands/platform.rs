@@ -1192,7 +1192,7 @@ mod layout_dialog_tests {
 
 #[cfg(test)]
 mod file_manager_tests {
-    use super::{file_manager_command, resolve_file_manager_target};
+    use super::{file_manager_command, link_for_log, resolve_file_manager_target};
 
     #[test]
     fn resolves_data_target_to_existing_dir() {
