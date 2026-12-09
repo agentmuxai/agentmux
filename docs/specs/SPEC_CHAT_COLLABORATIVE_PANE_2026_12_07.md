@@ -194,7 +194,16 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   a delete or a reaction goes the same way, by message id, and is made there under the store's rules. Nothing tells a copy of a direct
   message (there are none), so the direct message appears on the other machine with the first message. A message waits `sending` until a
   machine of that person takes it (then it stays delivered), is `held` while none answers, and fails after a day, or at once when no machine of that person is paired with this one. A direct message made while it still had a home keeps working as it did.
-- **Not yet (10c, later parts):** attachments over the LAN (they are not sent); proposing a new home.
+- **Files over the LAN (10c).** A message names its files (hash, name, size) and nothing else; each file is held to the LAN limits of a message
+  with files (at most ten, 50 MB each, 100 MB together), on the sender before the post and on the receiver before anything is stored. The
+  receiver shows the message at once, with each file as a file (name and size, never a picture shown inline, nothing decoded from it), and
+  fetches the bytes from the machine that sent the message, in the background, a chunk at a time over the same sealed route (no other
+  transport). Each chunk is only given to a person who is in a conversation the file was sent to (and was there when it was sent); the
+  assembled file is kept only if its bytes match the hash and size in the message. A machine that does not have the file yet is asked again
+  for about ten minutes; a file that does not arrive stays a name that does not open, and fetching starts again when the message is told again.
+  A machine of the conversation that did not get the message from its poster fetches from the home, which has fetched it first. An agent's files
+  are not sent.
+- **Not yet (10c, later parts):** proposing a new home (after beta).
 
 ### 3.5 Agents in chat (cost and loops)
 

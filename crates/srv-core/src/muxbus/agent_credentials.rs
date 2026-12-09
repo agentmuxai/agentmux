@@ -7,16 +7,23 @@
 //!
 //! Historically every agent under one AgentMux login shared the same
 //! account-level MUXBUS_TOKEN for every /reactive/* call. This module gets
-//! each agent its own bound Cognito client_credentials identity instead:
+//! each agent its own bound Cognito identity instead:
 //!   1. provision_agent_client(): calls POST /agents/provision using the
-//!      human's own PKCE token, receiving a Cognito client_id/client_secret
-//!      scoped to exactly this (account, agent_id) pair. One-time per agent
+//!      human's own PKCE token, receiving the account's Cognito
+//!      client_id/client_secret. One-time per account for the client itself
 //!      (idempotent server-side; cached locally in db_agent_credentials).
 //!   2. ensure_agent_credential(): returns a live access_token for that
 //!      agent, provisioning on first use and re-fetching via
 //!      client_credentials whenever the cached token has expired. A client
 //!      the cloud no longer recognizes is dropped and re-provisioned
 //!      (`CredentialFailure::Unrecognized`).
+//!
+//! The client is ACCOUNT-scoped: every agent of an account gets the same
+//! client_id/client_secret, and Cognito bills every token request. So the
+//! access token is cached against that client, not the agent (see
+//! backend::storage::agent_credentials): the first agent of the account to
+//! need one fetches it, and every other agent is served from that cache for
+//! the token's 24-hour lifetime.
 //!
 //! Callers (cloud_subscriber.rs) fall back to the shared MUXBUS_TOKEN
 //! whenever this returns None — provisioning failure must never block
@@ -110,16 +117,25 @@ fn provision_rejection_is_unrecognized(status: u16) -> bool {
 }
 
 /// Delete this agent's stored credential when the cloud no longer
-/// recognizes its client, so the next use re-provisions instead of retrying
-/// the dead one every cooldown forever.
-fn drop_unrecognized_credential(agent_id: &str, failure: &CredentialFailure, mstore: &Arc<Store>) {
+/// recognizes it, so the next use re-provisions instead of retrying the dead
+/// one every cooldown forever. With a `client_id`, the client itself is dead
+/// — it is account-scoped, so every agent row naming it goes, and the next
+/// use re-provisions one client for them all.
+fn drop_unrecognized_credential(agent_id: &str, client_id: &str, failure: &CredentialFailure, mstore: &Arc<Store>) {
     if !matches!(failure, CredentialFailure::Unrecognized(_)) {
         return;
     }
-    match mstore.agent_credential_delete(agent_id) {
-        Ok(()) => tracing::info!(
+    let result = if client_id.is_empty() {
+        mstore.agent_credential_delete(agent_id).map(|()| 0)
+    } else {
+        mstore.agent_credentials_delete_client(client_id)
+    };
+    match result {
+        Ok(rows) => tracing::info!(
             agent_id = %agent_id,
-            "muxbus: cloud no longer recognizes this agent's credential — dropped it; the next use re-provisions",
+            client_id = %client_id,
+            rows,
+            "muxbus: cloud no longer recognizes this credential — dropped it; the next use re-provisions",
         ),
         Err(e) => tracing::warn!(
             agent_id = %agent_id, error = %e,
@@ -177,7 +193,7 @@ async fn ensure_agent_credential_at(
                     "muxbus: agent credential provisioning failed, backing off {}s",
                     CREDENTIAL_RETRY_COOLDOWN.as_secs(),
                 );
-                drop_unrecognized_credential(&key, &e, mstore);
+                drop_unrecognized_credential(&key, "", &e, mstore);
                 record_credential_failure(&key);
                 return None;
             }
@@ -197,20 +213,22 @@ async fn ensure_agent_credential_at(
                 "muxbus: agent m2m token fetch failed, backing off {}s",
                 CREDENTIAL_RETRY_COOLDOWN.as_secs(),
             );
-            drop_unrecognized_credential(&key, &e, mstore);
+            drop_unrecognized_credential(&key, &creds.client_id, &e, mstore);
             record_credential_failure(&key);
             None
         }
     }
 }
 
-/// Clear a per-agent credential's cached access token — called by
+/// Clear the account client's cached access token — called by
 /// cloud_subscriber when a request using it comes back 401 even though the
 /// credential looked locally valid (revoked/rotated server-side out-of-band).
-/// Without this, the next InjectAvailable round retries the exact same
-/// rejected token forever. Best-effort: a store error here just means the
-/// stale token survives until its local expiry, matching the pre-existing
-/// failure mode rather than introducing a new one. reagentx P1 on PR #2342.
+/// The client is shared by every agent of the account, so the whole cache
+/// entry goes and the next InjectAvailable round fetches one fresh token
+/// instead of retrying the exact same rejected one for each agent.
+/// Best-effort: a store error here just means the stale token survives until
+/// its local expiry, matching the pre-existing failure mode rather than
+/// introducing a new one.
 pub fn invalidate_cached_token(agent_id: &str, mstore: &Arc<Store>) {
     if let Err(e) = mstore.agent_credential_invalidate_token(&agent_id.to_lowercase()) {
         tracing::warn!(
@@ -224,21 +242,16 @@ pub fn invalidate_cached_token(agent_id: &str, mstore: &Arc<Store>) {
 /// `CREDENTIAL_RETRY_COOLDOWN` failure record — for a 403 (binding
 /// mismatch) specifically, not a plain 401 (expired token).
 ///
-/// A 401 means the token expired; clearing just the cached token is enough,
-/// because the very same `client_id`/`client_secret` is still good and the
-/// next `ensure_agent_credential` call correctly mints a fresh token from
-/// it. A 403 means the CREDENTIAL ITSELF (not just its cached token) is
-/// bound to the wrong agent_id — clearing only the token doesn't fix that:
-/// `ensure_agent_credential` still finds the same `client_id` on file,
-/// happily mints ANOTHER token from it (token issuance does not check the
-/// binding; the mismatch only surfaces as a 403 from the relay), and the
-/// very next
-/// `/reactive/pending` or `/reactive/ack` call 403s again — repeating the
-/// exact same failed round trip on every subsequent `InjectAvailable`
-/// broadcast instead of falling back to the shared token (reagentx P2 on
-/// PR #2573, flagged by chatgpt-codex-connector originally). Reusing the
-/// existing cooldown here bounds that to once per
-/// `CREDENTIAL_RETRY_COOLDOWN` window instead of once per broadcast, same
+/// A 401 means the cached token expired or was revoked: clearing it is
+/// enough, because the very same `client_id`/`client_secret` is still good
+/// and the next `ensure_agent_credential` call mints a fresh token from it.
+/// A 403 means the relay refused this agent_id under the credential, which a
+/// new token from the same client does not fix: `ensure_agent_credential`
+/// still finds the same `client_id` on file, mints ANOTHER token from it
+/// (token issuance does not check the ownership the relay enforces), and the
+/// very next `/reactive/pending` or `/reactive/ack` call 403s again.
+/// Reusing the existing cooldown here bounds that to once per
+/// `CREDENTIAL_RETRY_COOLDOWN` window instead of once per broadcast, the same
 /// throttling this module already applies to a provisioning/fetch failure.
 pub fn invalidate_binding_mismatched_credential(agent_id: &str, mstore: &Arc<Store>) {
     let key = agent_id.to_lowercase();
@@ -461,6 +474,41 @@ mod tests {
         assert_eq!(ensure(&agent, &mstore, "http://127.0.0.1:9").await, None);
         assert_eq!(mstore.agent_credential_load(&agent).unwrap().unwrap().client_id, "old-client");
     }
+
+    /// `/agents/provision` hands one account-scoped client to every agent of
+    /// the account, and Cognito bills each token request: the first agent's
+    /// fetch mints the token, and the next agent is served from that cache
+    /// with no second token request.
+    #[tokio::test]
+    async fn two_agents_of_one_account_share_a_single_token_request() {
+        let (base, seen) = fake_cloud(|base| {
+            vec![
+                (
+                    "POST /agents/provision",
+                    200,
+                    serde_json::json!({
+                        "client_id": "account-client",
+                        "client_secret": "account-secret",
+                        "token_endpoint": format!("{base}/oauth2/token"),
+                    }),
+                ),
+                ("POST /oauth2/token", 200, serde_json::json!({ "access_token": "tok", "expires_in": 86_400 })),
+            ]
+        })
+        .await;
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let (a, b) = (unique_agent(), unique_agent());
+
+        assert_eq!(ensure(&a, &mstore, &base).await.as_deref(), Some("tok"));
+        assert_eq!(ensure(&b, &mstore, &base).await.as_deref(), Some("tok"));
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["POST /agents/provision", "POST /oauth2/token", "POST /agents/provision"],
+            "one token request for both agents of the account"
+        );
+        assert_eq!(mstore.agent_credential_load(&b).unwrap().unwrap().client_id, "account-client");
+    }
 }
 
 /// The human's own PKCE token, which provisioning is authenticated with.
@@ -536,9 +584,11 @@ async fn provision_agent_client(
     Ok(())
 }
 
-/// Fetches a fresh client_credentials access token and caches it.
-/// client_credentials tokens carry no refresh token — expiry just means
-/// re-fetching from scratch with the (already-provisioned) client secret.
+/// Fetches a fresh client_credentials access token and caches it against the
+/// account client, so every agent of the account is served from this one
+/// request. client_credentials tokens carry no refresh token — expiry just
+/// means re-fetching from scratch with the (already-provisioned) client
+/// secret.
 async fn fetch_m2m_token(
     agent_id: &str,
     client_id: &str,

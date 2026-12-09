@@ -37,6 +37,7 @@ pub mod pass;
 pub mod proposals;
 pub mod plain_export;
 pub mod prompt_match;
+pub mod request_match;
 pub mod requests;
 pub mod endpoint_key;
 pub mod route_key;

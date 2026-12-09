@@ -3,7 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { execute, planRuns } from "./campaign.mjs";
+import { readFileSync } from "node:fs";
+import { fakeAdapter, fakeDriver } from "./core/fakes.mjs";
+import { runLaunch } from "./core/runner.mjs";
+import { assertRun } from "./core/schema.mjs";
+import { args, DEFAULT_PROFILE, execute, PROFILES, planRuns } from "./campaign.mjs";
 
 const run = (id, over = {}) => ({ runId: id, valid: true, markers: { t1Ms: 1 }, invalidReasons: [], notes: [], ...over });
 
@@ -35,5 +39,24 @@ describe("execute", () => {
     });
     it("refuses to go on when the host is not quiet", async () => {
         await expect(execute({ plan: planRuns({ warm: 1, first: 0, memory: 0 }), make: async () => ({ skipped: "another agent is running" }), write: () => {}, log: () => {} })).rejects.toThrow(/not quiet: another agent/);
+    });
+});
+
+describe("the profile a campaign writes", () => {
+    const required = ["--product", "agentmux", "--host", "h", "--hosts", "hosts.json", "--out", "out"];
+    const schema = JSON.parse(readFileSync(new URL("./schema/run.schema.json", import.meta.url), "utf8"));
+    it("is one the run schema accepts, by default and by name", () => {
+        expect(PROFILES).toEqual(schema.properties.profile.enum);
+        expect(args(required).profile).toBe(DEFAULT_PROFILE);
+        expect(schema.properties.profile.enum).toContain(DEFAULT_PROFILE);
+        expect(args([...required, "--profile", "selfcheck"]).profile).toBe("selfcheck");
+    });
+    it("refuses a name the schema does not know", () => {
+        expect(() => args([...required, "--profile", "stage1"])).toThrow(/is not one of/);
+    });
+    it("gives a launch run the schema accepts (the run file is checked when it is written)", async () => {
+        const driver = fakeDriver();
+        const { run } = await runLaunch({ driver, adapter: fakeAdapter(driver), product: { id: "demo", client: "desktop", kind: "desktop" }, harness: { commit: "abc", configHash: "def" }, profile: args(required).profile, kind: "first", seq: 1, ctx: {} });
+        expect(() => assertRun(run)).not.toThrow();
     });
 });
