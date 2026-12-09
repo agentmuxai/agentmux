@@ -4,8 +4,9 @@
 //! A one-shot, locked-down container: a command that runs once, with nothing but what it is given,
 //! and whose output comes back (a Drone Run step, docs/specs/SPEC_DRONE_GENERAL_AUTOMATION_2026_11_11.md §3.6).
 //!
-//! It is not an agent's container. It has no network, no host mounts, a read-only root, no
-//! capabilities, no privilege gain, a non-root user, and limits on memory, processes and CPU. The
+//! It is not an agent's container. It has no network, no host mounts besides the folders it is given
+//! (read-only unless one is marked writable), a read-only root, no capabilities, no privilege gain, a
+//! non-root user, and limits on memory, processes and CPU. The
 //! command is an argv run directly (the image's entrypoint is replaced), never through a shell. The
 //! container is removed when the command ends, and when the caller gives up (a timeout, a stop).
 
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use bollard::container::{AttachContainerOptions, Config, CreateContainerOptions, LogOutput, RemoveContainerOptions, StartContainerOptions, WaitContainerOptions};
-use bollard::models::{HostConfig, HostConfigLogConfig};
+use bollard::models::{HostConfig, HostConfigLogConfig, Mount, MountTypeEnum};
 use bollard::Docker;
 use futures_util::StreamExt as _;
 
@@ -39,6 +40,19 @@ pub struct OneShot {
     pub env: Vec<(String, String)>,
     /// The working directory inside the container; the image's own when none.
     pub cwd: Option<String>,
+    /// The host folders it is given, and nothing else of the host.
+    pub mounts: Vec<OneShotMount>,
+}
+
+/// A host folder given to a command. The caller has already checked the source is one it may give.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OneShotMount {
+    /// The folder on the host.
+    pub source: String,
+    /// Where it appears in the container.
+    pub target: String,
+    /// Read-only unless the step said otherwise.
+    pub read_only: bool,
 }
 
 /// What came of it.
@@ -77,7 +91,8 @@ pub fn oneshot_config(spec: &OneShot) -> Config<String> {
             pids_limit: Some(PIDS),
             nano_cpus: Some(NANO_CPUS),
             init: Some(true),
-            // The only place it can write, and gone with the container.
+            mounts: (!spec.mounts.is_empty()).then(|| spec.mounts.iter().map(mount_of).collect()),
+            // The only place it can write besides a folder marked writable, and gone with the container.
             tmpfs: Some(HashMap::from([("/tmp".to_string(), "rw,noexec,nosuid,size=64m".to_string())])),
             // The output is read through an attach, not from a log: no log is written or rotated.
             log_config: Some(HostConfigLogConfig { typ: Some("none".to_string()), config: None }),
@@ -85,6 +100,10 @@ pub fn oneshot_config(spec: &OneShot) -> Config<String> {
         }),
         ..Default::default()
     }
+}
+
+fn mount_of(m: &OneShotMount) -> Mount {
+    Mount { target: Some(m.target.clone()), source: Some(m.source.clone()), typ: Some(MountTypeEnum::BIND), read_only: Some(m.read_only), ..Default::default() }
 }
 
 /// Removes the container when dropped, which is what happens to a run that is stopped or times out.
@@ -193,7 +212,22 @@ mod tests {
     use super::*;
 
     fn spec(argv: &[&str]) -> OneShot {
-        OneShot { image: "img:1".into(), argv: argv.iter().map(|s| s.to_string()).collect(), env: vec![("A".into(), "b".into())], cwd: None }
+        OneShot { image: "img:1".into(), argv: argv.iter().map(|s| s.to_string()).collect(), env: vec![("A".into(), "b".into())], cwd: None, mounts: Vec::new() }
+    }
+
+    #[test]
+    fn a_folder_it_is_given_is_a_bind_that_is_read_only_unless_marked_otherwise() {
+        let mut one = spec(&["true"]);
+        one.mounts = vec![
+            OneShotMount { source: "/work/a".into(), target: "/in".into(), read_only: true },
+            OneShotMount { source: "/work/b".into(), target: "/out".into(), read_only: false },
+        ];
+        let h = oneshot_config(&one).host_config.unwrap();
+        let got: Vec<_> = h.mounts.unwrap().into_iter().map(|m| (m.source.unwrap(), m.target.unwrap(), m.typ.unwrap(), m.read_only.unwrap())).collect();
+        assert_eq!(got, vec![("/work/a".to_string(), "/in".to_string(), MountTypeEnum::BIND, true), ("/work/b".to_string(), "/out".to_string(), MountTypeEnum::BIND, false)]);
+        assert!(h.binds.is_none(), "given as mounts, not as a bind string");
+        assert_eq!(h.readonly_rootfs, Some(true), "the root stays read-only");
+        assert_eq!(h.network_mode.as_deref(), Some("none"), "a folder is no network");
     }
 
     #[test]
@@ -234,7 +268,7 @@ mod tests {
         let image = super::super::image::resolve_container_image(super::super::image::DEFAULT_AGENT_IMAGE);
         let run = |argv: &[&str]| {
             let cm = cm.clone();
-            let s = OneShot { image: image.clone(), argv: argv.iter().map(|s| s.to_string()).collect(), env: vec![("GREETING".into(), "hello".into())], cwd: None };
+            let s = OneShot { image: image.clone(), argv: argv.iter().map(|s| s.to_string()).collect(), env: vec![("GREETING".into(), "hello".into())], cwd: None, mounts: Vec::new() };
             async move { cm.run_oneshot(&s).await.unwrap() }
         };
         let echo = run(&["printenv", "GREETING"]).await;

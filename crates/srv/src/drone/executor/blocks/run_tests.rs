@@ -90,7 +90,7 @@ fn a_host_command_and_the_things_not_given_yet_are_refused_with_a_reason() {
     assert!(host.contains("named allowance") && host.contains("`where: container`"), "{host}");
     assert!(parse(&node(json!({ "command": ["ls"], "where": "elsewhere" }))).is_err());
     assert!(parse(&node(json!({ "command": ["ls"], "where": "container" }))).is_ok());
-    for key in ["mounts", "hosts", "network", "stdin"] {
+    for key in ["hosts", "network", "stdin"] {
         let err = parse(&node(json!({ "command": ["ls"], key: [] }))).unwrap_err();
         assert!(err.contains(key) && err.contains("not supported yet"), "{key}: {err}");
     }
@@ -178,4 +178,17 @@ fn a_long_error_is_cut_to_its_end() {
     let err = outcome_of(&done(1, "", &long), &[0]).unwrap_err();
     assert!(err.ends_with("the end") && err.contains('…'), "{err}");
     assert!(err.chars().count() < 400, "{}", err.chars().count());
+}
+
+#[test]
+fn a_run_step_is_given_only_the_folders_it_names_and_they_are_read_only_by_default() {
+    let spec = parse(&node(json!({ "command": ["ls", "/work"], "mounts": [{ "path": "/srv/repo", "to": "/work" }, { "path": "/srv/out", "to": "/out", "write": true }] }))).unwrap();
+    assert_eq!(spec.mounts.iter().map(|m| (m.to.as_str(), m.write)).collect::<Vec<_>>(), [("/work", false), ("/out", true)]);
+    assert!(parse(&node(json!({ "command": ["ls"] }))).unwrap().mounts.is_empty(), "none unless named");
+    assert!(parse(&node(json!({ "command": ["ls"], "mounts": "/srv/repo" }))).is_err());
+    assert!(parse(&node(json!({ "command": ["ls"], "mounts": [{ "path": "/srv/{{trigger.dir}}", "to": "/w" }] }))).is_err(), "a folder is written in the graph");
+    // The folders are looked at on the disk when the step runs, so the composed command has none yet.
+    let scope = ExecutionScope::with_trigger(json!({}));
+    let (one, _) = compose(&node(json!({ "command": ["ls"], "mounts": [{ "path": "/srv/repo", "to": "/work" }] })), &scope).unwrap();
+    assert!(one.mounts.is_empty());
 }
