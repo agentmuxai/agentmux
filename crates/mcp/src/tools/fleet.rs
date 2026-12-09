@@ -536,6 +536,7 @@ mod broadcast_files_tests {
                     } else {
                         let req: Value = serde_json::from_slice(&body).unwrap();
                         let relay_only = req["target_agent"].as_str().is_some_and(|t| t.starts_with("relay-"));
+                        let old = req["target_agent"].as_str().is_some_and(|t| t.starts_with("old-"));
                         seen.lock().unwrap().push(req);
                         if relay_only {
                             // No receiving block: the relay took it, no pane has.
@@ -543,7 +544,6 @@ mod broadcast_files_tests {
                         } else {
                             let mut answer = json!({ "success": true, "block_id": "b1", "files_delivered": delivered });
                             // A receiver that counts the files and says why, unless it is the older kind.
-                            let old = req["target_agent"].as_str().is_some_and(|t| t.starts_with("old-"));
                             if delivered == 0 && !old {
                                 answer["files_note"] = json!("1 file sent with this message was withheld: the sender's signature failed verification.");
                             }
