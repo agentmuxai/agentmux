@@ -73,6 +73,7 @@ impl ChatHandle {
     }
 
     pub(crate) fn list(&self, me: &ChatPrincipal) -> Result<ChatListResult, ChatError> {
+        super::chat_system::ensure_repo_channels(&self.state);
         Ok(ChatListResult { me: me.clone(), conversations: self.store.chat_conversations(me)? })
     }
 
@@ -86,6 +87,11 @@ impl ChatHandle {
     }
 
     pub(crate) fn read(&self, me: &ChatPrincipal, cmd: CommandChatReadData) -> Result<ChatReadResult, ChatError> {
+        // A repository's channel is read from the channel's own table.
+        let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
+        if let Some(repo) = super::chat_system::repo_of(&conversation) {
+            return super::chat_system::read(&self.state, &conversation.id, repo, &cmd);
+        }
         let page = self.store.chat_read(&cmd.conversation, me, cmd.before.as_deref(), cmd.after.as_deref(), cmd.limit)?;
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
     }
@@ -116,6 +122,19 @@ impl ChatHandle {
         cmd: CommandChatPostData,
         attachments: CheckedAttachments,
     ) -> Result<(ChatMessage, bool), ChatError> {
+        let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
+        if conversation.kind == ChatConversationKind::System {
+            // A repository's channel takes a person's post as the channel's own; the System feed is read-only.
+            let Some(repo) = super::chat_system::repo_of(&conversation) else {
+                return Err(ChatError::Forbidden("the System feed is read-only".to_string()));
+            };
+            if !cmd.attachments.is_empty() || cmd.reply_to.is_some() {
+                return Err(ChatError::Forbidden("a repository's channel takes words only".to_string()));
+            }
+            let message = super::chat_system::post(&self.state, me, &conversation.id, repo, &cmd.body)?;
+            self.changed(me, &conversation.id, Some(&message.id), false);
+            return Ok((message, true));
+        }
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,

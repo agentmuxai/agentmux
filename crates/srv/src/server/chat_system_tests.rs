@@ -1,0 +1,93 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! A repository's channel as a Chat conversation (`chat_system.rs`): listed when it has posts, read from the channel's own table, posted to
+//! by a person under the channel's guard.
+
+use super::*;
+use crate::backend::chat::ChatConversationKind;
+
+fn post_of(id: &str, author: &str, at: i64, body: &str) -> CoordPost {
+    CoordPost { id: id.into(), repo: "o/r".into(), kind: "post".into(), author: author.into(), body: body.into(), created_at: at, expires_at: at + RETENTION_MS, ..Default::default() }
+}
+
+fn read_cmd(before: Option<&str>, after: Option<&str>, limit: Option<u32>) -> CommandChatReadData {
+    CommandChatReadData { conversation: "C".into(), before: before.map(String::from), after: after.map(String::from), limit }
+}
+
+fn five() -> Vec<CoordPost> {
+    (1..=5).map(|n| post_of(&format!("p{n}"), "Camper", n, &format!("note {n}"))).collect()
+}
+
+fn ids(page: &ChatReadResult) -> Vec<&str> {
+    page.messages.iter().map(|m| m.id.as_str()).collect()
+}
+
+#[test]
+fn a_page_of_the_channel_is_oldest_first_and_follows_the_cursor_the_caller_gives() {
+    let posts = five();
+    let newest = page_of("C", &posts, &read_cmd(None, None, Some(2)));
+    assert_eq!((ids(&newest), newest.has_older, newest.has_newer), (vec!["p4", "p5"], true, false));
+    let older = page_of("C", &posts, &read_cmd(Some("p4"), None, Some(2)));
+    assert_eq!((ids(&older), older.has_older, older.has_newer), (vec!["p2", "p3"], true, true));
+    let newer = page_of("C", &posts, &read_cmd(None, Some("p2"), Some(2)));
+    assert_eq!((ids(&newer), newer.has_older, newer.has_newer), (vec!["p3", "p4"], true, true));
+    let all = page_of("C", &posts, &read_cmd(None, None, None));
+    assert_eq!((ids(&all).len(), all.has_older, all.has_newer), (5, false, false));
+    // A cursor that is not one of the posts (it expired) reads as no cursor: the newest page.
+    assert_eq!(ids(&page_of("C", &posts, &read_cmd(Some("gone"), None, Some(1)))), vec!["p5"]);
+    assert!(page_of("C", &[], &read_cmd(None, None, None)).messages.is_empty());
+}
+
+#[test]
+fn a_post_is_an_agents_unless_it_was_made_from_the_pane_and_says_what_it_is_about() {
+    let mut agent = post_of("a", "Camper", 1, "ready");
+    agent.path = Some("crates/x.rs".into());
+    agent.pr = Some(12);
+    let message = message_of("C", &agent);
+    assert_eq!((message.author.kind, message.author.id.as_str()), (ChatPrincipalKind::Agent, "camper"));
+    assert!(message.body.starts_with("*crates/x.rs · PR #12*") && message.body.ends_with("ready"), "{}", message.body);
+    let mut mine = post_of("b", "Me", 2, "thanks");
+    mine.author_uid = FROM_CHAT.into();
+    assert_eq!(message_of("C", &mine).author.key(), local_person().key());
+    assert_eq!(message_of("C", &mine).body, "thanks", "nothing to say it is about: just the words");
+}
+
+#[test]
+fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_agents_post_shows_there() {
+    let state = crate::server::tests::test_state();
+    let repo = format!("o/{}", uuid::Uuid::new_v4().simple());
+    let now = now_ms();
+    let agents_post = CoordPost { repo: repo.clone(), ..post_of("a1", "Camper", now, "the build is green") };
+    state.work_store.coord_post_put(&agents_post, now).unwrap();
+    // Listed once it has a post, as a system conversation named after the repository.
+    ensure_repo_channels(&state);
+    let listed = state.mstore.chat_conversations(&local_person()).unwrap();
+    let want = format!("repo:{repo}");
+    let channel = listed.iter().find(|c| c.system_ref.as_deref() == Some(want.as_str())).expect("the channel is listed").clone();
+    assert_eq!((channel.kind, channel.name.as_str(), channel.retention_days), (ChatConversationKind::System, format!("#{repo}").as_str(), 7));
+    assert_eq!(repo_of(&channel), Some(repo.as_str()));
+    // Read from the channel's own table.
+    let page = read(&state, &channel.id, &repo, &read_cmd(None, None, None)).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["the build is green"]);
+    // The person posts: it is a post to the channel, which an agent's `ReadChannel` sees.
+    let me = ChatPrincipal { name: "Asaf".into(), ..local_person() };
+    let sent = post(&state, &me, &channel.id, &repo, "  heads up:   merging now  ").unwrap();
+    assert_eq!((sent.body.as_str(), sent.author.key()), ("heads up: merging now", local_person().key()));
+    let stored = state.work_store.coord_posts_in(&repo, now - 1_000, now_ms() + 1_000).unwrap();
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().any(|p| p.author_uid == FROM_CHAT && p.body == "heads up: merging now"));
+    assert_eq!(read(&state, &channel.id, &repo, &read_cmd(None, None, None)).unwrap().messages.len(), 2);
+}
+
+#[test]
+fn a_post_from_chat_is_held_to_the_channels_guard_and_only_a_person_makes_it() {
+    let state = crate::server::tests::test_state();
+    let repo = format!("o/{}", uuid::Uuid::new_v4().simple());
+    let me = local_person();
+    assert!(matches!(post(&state, &me, "C", &repo, "my password is hunter2"), Err(ChatError::Invalid(why)) if why.contains("password")));
+    assert!(matches!(post(&state, &me, "C", &repo, "   \n  "), Err(ChatError::Invalid(_))));
+    let agent = ChatPrincipal { kind: ChatPrincipalKind::Agent, id: "camper".into(), name: "Camper".into() };
+    assert!(matches!(post(&state, &agent, "C", &repo, "hello"), Err(ChatError::Forbidden(why)) if why.contains("Message post")));
+    assert!(state.work_store.coord_posts_in(&repo, 0, now_ms() + 1_000).unwrap().is_empty(), "nothing was posted");
+}

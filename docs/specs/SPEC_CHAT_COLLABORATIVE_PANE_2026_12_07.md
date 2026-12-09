@@ -55,6 +55,14 @@ How it sits next to what exists (recommendation: bridge, one path per thing):
 | **Swarm broadcasts, bulletins** | Shown in a read-only "System" feed in the list (bulletins never wake anyone, and still do not). |
 | **Third-party messaging bridges** (Discord, Teams, ...) | Out of scope; a later bridge can appear as a channel kind (section 8). |
 
+#### 3.1.1 Repository channels as built (PR 9)
+
+Each repository with a post in the last 7 days is a system conversation `#owner/repo` in the list. Reading it reads the channel's own posts
+(not copied: the channel's 7 days and 500 posts are what Chat shows); an agent's post with `Message post` shows there at once. A person's
+post from the pane is a post to the channel, with the channel's cleaning and its guard against credentials and destructive words (the
+sentence says which word); it takes words only (no files, no reply), and an agent posts with `Message post`, not `chat.post`. The channel has no
+read cursor, so it shows no unread count. The System feed stays read-only. It stays on this computer.
+
 ### 3.2 The conversations
 
 - **Channel:** named, public to its members, has an owner; members join by invitation (a person may also make a channel
