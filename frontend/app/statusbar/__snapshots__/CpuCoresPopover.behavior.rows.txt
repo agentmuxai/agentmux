@@ -7,9 +7,7 @@ sysinfo (unordered keys)
       <span class="cpu-cores-title">
         "CPU Usage"
       <span class="cpu-cores-aggregate" style="color: var(--error-text-color);">
-        "avg"
-        "96"
-        "%"
+        "avg 96%"
     <div class="cpu-cores-subtitle">
       <span>
         "3 cores"
@@ -48,9 +46,7 @@ readout after a tick: Core 2 — 71%
       <span class="cpu-cores-title">
         "CPU Usage"
       <span class="cpu-cores-aggregate" style="color: var(--warning-text-color);">
-        "avg"
-        "85"
-        "%"
+        "avg 85%"
     <div class="cpu-cores-subtitle">
       <span>
         "Core 2 — 71%"

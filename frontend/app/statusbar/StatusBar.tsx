@@ -32,6 +32,7 @@ import { HistoryUsageIndicator } from "./HistoryUsageIndicator";
 import { TokenUsageIndicator } from "./TokenUsageIndicator";
 import { UpdateStatus } from "./UpdateStatus";
 import { VersionSkewStatus } from "./VersionSkewStatus";
+import { t } from "@/app/i18n/i18n";
 import "./StatusBar.scss";
 
 /** The version chip at the right end of the status bar, and the instance
@@ -62,12 +63,12 @@ const VersionChip = (): JSX.Element => {
                         <span
                             ref={(el) => { versionRef = el; }}
                             class="status-version status-version-offline"
-                            data-tip="Backend offline"
-                            aria-label="Backend offline"
+                            data-tip={t("statusVersion.offline")}
+                            aria-label={t("statusVersion.offline")}
                         >
-                            v{version}
+                            {t("versionTag.v", { version })}
                             <Show when={isDev()}>
-                                <span class="status-version-dev">DEV</span>
+                                <span class="status-version-dev">{t("versionTag.dev")}</span>
                             </Show>
                         </span>
                     }
@@ -77,14 +78,14 @@ const VersionChip = (): JSX.Element => {
                         type="button"
                         class="status-version clickable"
                         onClick={() => setPanelOpen(!panelOpen())}
-                        data-tip="Click for instance panel"
-                        aria-label="AgentMux version — open instance panel"
+                        data-tip={t("statusVersion.tip")}
+                        aria-label={t("statusVersion.aria")}
                         aria-haspopup="dialog"
                         aria-expanded={panelOpen()}
                     >
-                        v{version}
+                        {t("versionTag.v", { version })}
                         <Show when={isDev()}>
-                            <span class="status-version-dev">DEV</span>
+                            <span class="status-version-dev">{t("versionTag.dev")}</span>
                         </Show>
                         <Show when={windowCount() > 1}>
                             <span class="instance-num"> ({windowCount()})</span>

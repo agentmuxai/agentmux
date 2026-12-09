@@ -6,6 +6,8 @@
 import { Button } from "@/app/element/ui";
 import { Show, type Accessor, type JSX } from "solid-js";
 import type { PairDeviceState } from "./PairDevicePanelState";
+import { PlaceText } from "@/app/element/PlaceLink";
+import { t } from "@/app/i18n/i18n";
 
 export function PairButtons(props: { s: PairDeviceState; lan: Accessor<boolean> }): JSX.Element {
     const { s, lan } = props;
@@ -15,18 +17,18 @@ export function PairButtons(props: { s: PairDeviceState; lan: Accessor<boolean> 
                 when={s.pairing()}
                 fallback={
                     <Button density="compact" disabled={!lan() || s.busy()} onClick={() => s.start()}>
-                        Pair a device
+                        {t("pairDevice.pair")}
                     </Button>
                 }
             >
                 <Button density="compact" onClick={s.hide}>
-                    Hide
+                    {t("pairDevice.hide")}
                 </Button>
                 <Button density="compact" disabled={s.busy()} onClick={() => s.start()}>
-                    New code
+                    {t("pairDevice.newCode")}
                 </Button>
                 <Button density="compact" disabled={!s.live()} onClick={s.copyLink}>
-                    {s.copied() ? "Copied" : "Copy link"}
+                    {s.copied() ? t("pairDevice.copied") : t("pairDevice.copyLink")}
                 </Button>
             </Show>
         </div>
@@ -39,8 +41,7 @@ export function PairNotes(props: { s: PairDeviceState; lan: Accessor<boolean> })
         <>
             <Show when={!lan()}>
                 <div class="status-bar-pair-note">
-                    Turn on LAN discovery to pair a device: AgentMux Mobile connects to this computer over your local
-                    network.
+                    {t("pairDevice.lanOff")}
                 </div>
             </Show>
             <Show when={s.error()}>
@@ -50,7 +51,7 @@ export function PairNotes(props: { s: PairDeviceState; lan: Accessor<boolean> })
             </Show>
             <Show when={s.paired()}>
                 <div class="status-bar-pair-note" role="status">
-                    Paired {s.paired()}. Settings › Paired devices lists it.
+                    <PlaceText k="pairDevice.paired" params={{ name: s.paired() }} />
                 </div>
             </Show>
         </>
@@ -61,22 +62,20 @@ function QrPanel(props: { s: PairDeviceState }): JSX.Element {
     const s = props.s;
     return (
         <div class="status-bar-qr-panel">
-            <canvas ref={s.setCanvas} class="status-bar-qr-canvas" aria-label="Pairing QR code" />
+            <canvas ref={s.setCanvas} class="status-bar-qr-canvas" aria-label={t("pairDevice.qrAria")} />
             <Show when={s.qrFailed()}>
                 <div class="status-bar-pair-note status-bar-pair-note--warn" role="alert">
-                    ⚠ The QR code couldn't be drawn. Copy link still works.{" "}
+                    {t("pairDevice.qrFailed")}{" "}
                     <Button density="compact" onClick={s.retryQr}>
-                        Try again
+                        {t("pairDevice.tryAgain")}
                     </Button>
                 </div>
             </Show>
             <div class="status-bar-qr-note" data-testid="pair-countdown">
-                Scan with AgentMux Mobile. Works once, for {s.left()}.
+                {t("pairDevice.scan", { left: s.left() })}
             </div>
             <div class="status-bar-qr-note">
-                Pairing lets that device watch this computer's agents, read-only (and its processes, if you share them
-                in Tower). Show this code only to your own devices. Another AgentMux computer pairs with the copied
-                link, in its Tower.
+                {t("pairDevice.explain")}
             </div>
         </div>
     );
@@ -91,7 +90,7 @@ export function PairCode(props: { s: PairDeviceState }): JSX.Element {
                 when={s.live()}
                 fallback={
                     <div class="status-bar-pair-note" role="status">
-                        This code expired. Choose New code to show another.
+                        {t("pairDevice.expired")}
                     </div>
                 }
             >

@@ -18,6 +18,7 @@ import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { gatewayNotice } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
 import { muxbusDelivery, muxbusIndicator } from "@/store/muxbus-delivery";
+import { t } from "@/app/i18n/i18n";
 
 /** How often the indicator re-reads the clock, for the reconnecting delay. */
 const INDICATOR_CLOCK_MS = 15_000;
@@ -93,7 +94,7 @@ export function MuxBusIndicator(): JSX.Element {
                     <span class="status-icon" aria-hidden="true">
                         <i class="fa fa-cloud" />
                     </span>
-                    <span>{muxbus.loading() ? "Signing in…" : ind().label}</span>
+                    <span>{muxbus.loading() ? t("muxBusIndicator.signingIn") : ind().label}</span>
                 </div>
             )}
         </Show>

@@ -103,20 +103,20 @@ export function MemReadouts(props: Reading): JSX.Element {
             <span
                 class="stat-mono stat-mem"
                 style={{ color: memColor(s().memUsed, s().memTotal) }}
-                data-tip="Memory used and total"
-                aria-label="Memory usage"
+                data-tip={t("systemStats.memTip")}
+                aria-label={t("systemStats.memAria")}
             >
-                Mem <MemFigure used={s().memUsed} total={s().memTotal} />
+                {t("systemStats.mem")} <MemFigure used={s().memUsed} total={s().memTotal} />
             </span>
             <Show when={s().commitTotal > 0}>
                 <span class="stat-separator">|</span>
                 <span
                     class="stat-mono stat-commit"
                     style={{ color: commitColor(s().commitUsed, s().commitTotal) }}
-                    data-tip="Commit charge used and total (RAM + page file budget)."
-                    aria-label="Commit charge"
+                    data-tip={t("systemStats.commitTip")}
+                    aria-label={t("systemStats.commitAria")}
                 >
-                    PF <MemFigure used={s().commitUsed} total={s().commitTotal} />
+                    {t("systemStats.commit")} <MemFigure used={s().commitUsed} total={s().commitTotal} />
                 </span>
             </Show>
         </>
@@ -137,8 +137,8 @@ export function RateReadouts(props: Reading): JSX.Element {
             <span
                 class="stat-mono stat-net"
                 classList={{ "stat-idle": s().netSent === 0 && s().netRecv === 0 }}
-                data-tip="Network upload and download"
-                aria-label="Network traffic"
+                data-tip={t("systemStats.netTip")}
+                aria-label={t("systemStats.netAria")}
             >
                 <span class="stat-disk-arrow">↑</span>
                 {formatRate(s().netSent)} <span class="stat-disk-arrow">↓</span>
@@ -154,11 +154,11 @@ export function RateReadouts(props: Reading): JSX.Element {
             <span
                 class="stat-mono stat-disk"
                 classList={{ "stat-idle": s().diskRead === 0 && s().diskWrite === 0 }}
-                data-tip="Disk read and write"
-                aria-label="Disk I/O"
+                data-tip={t("systemStats.ioTip")}
+                aria-label={t("systemStats.ioAria")}
             >
-                <span class="stat-disk-arrow stat-label">R</span>
-                {formatRate(s().diskRead)} <span class="stat-disk-arrow stat-label">W</span>
+                <span class="stat-disk-arrow stat-label">{t("systemStats.read")}</span>
+                {formatRate(s().diskRead)} <span class="stat-disk-arrow stat-label">{t("systemStats.write")}</span>
                 {formatRate(s().diskWrite)}
             </span>
         </>
