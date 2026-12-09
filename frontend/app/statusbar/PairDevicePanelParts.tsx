@@ -6,6 +6,7 @@
 import { Button } from "@/app/element/ui";
 import { Show, type Accessor, type JSX } from "solid-js";
 import type { PairDeviceState } from "./PairDevicePanelState";
+import { PlaceText } from "@/app/element/PlaceLink";
 import { t } from "@/app/i18n/i18n";
 
 export function PairButtons(props: { s: PairDeviceState; lan: Accessor<boolean> }): JSX.Element {
@@ -50,7 +51,7 @@ export function PairNotes(props: { s: PairDeviceState; lan: Accessor<boolean> })
             </Show>
             <Show when={s.paired()}>
                 <div class="status-bar-pair-note" role="status">
-                    {t("pairDevice.paired", { name: s.paired() })}
+                    <PlaceText k="pairDevice.paired" params={{ name: s.paired() }} />
                 </div>
             </Show>
         </>

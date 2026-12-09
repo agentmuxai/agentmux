@@ -14,7 +14,10 @@ toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":1
       <span data-stand="Button" data-density="compact" data-disabled="false">
         "Pair a device"
     <div class="status-bar-pair-note" role="status">
-      "Paired Pat's phone. Settings › Paired devices lists it."
+      "Paired Pat's phone."
+      <a class="place-link" data-place="agentmux://settings/devices" data-hover-tip="Settings › Paired devices" aria-description="Settings › Paired devices">
+        "Settings › Paired devices"
+      "lists it."
 Button "Pair a device" click
 ViewerPairStartCommand
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}

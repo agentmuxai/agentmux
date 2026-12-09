@@ -2284,7 +2284,7 @@
     "pairDevice.copied": "Copied",
     "pairDevice.copyLink": "Copy link",
     "pairDevice.lanOff": "Turn on LAN discovery to pair a device: AgentMux Mobile connects to this computer over your local network.",
-    "pairDevice.paired": "Paired {{name}}. Settings › Paired devices lists it.",
+    "pairDevice.paired": "Paired {{name}}. <place to=\"settings/devices\">Settings › Paired devices</place> lists it.",
     "pairDevice.qrAria": "Pairing QR code",
     "pairDevice.qrFailed": "⚠ The QR code couldn't be drawn. Copy link still works.",
     "pairDevice.tryAgain": "Try again",
