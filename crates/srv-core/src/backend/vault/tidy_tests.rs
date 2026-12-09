@@ -221,3 +221,14 @@ fn a_merge_needs_a_reason_and_only_what_the_agent_may_use() {
     merge(&s, &merge_req(&[&a, &b], Some(&a), true), "builder", &used).unwrap();
     assert!(s.vault_get(&b).unwrap().is_none());
 }
+
+#[test]
+fn a_new_entry_never_takes_the_id_of_an_archived_one() {
+    let s = store();
+    let old = login(&s, "Old staging", "alexander");
+    archive(&s, &archive_req(&old, Some(REASON), false), "builder", None, &[]).unwrap();
+    let fresh = login(&s, "Old staging", "alexander");
+    assert_ne!(fresh, old, "the archived entry keeps its id, so the same kind and label is given another");
+    restore(&s, &old).unwrap();
+    assert!(s.vault_get(&old).unwrap().is_some() && s.vault_get(&fresh).unwrap().is_some(), "both are there");
+}

@@ -360,7 +360,8 @@ fn new_id_besides(store: &Store, kind: &str, label: &str, taken: &[String]) -> R
     base = base.trim_end_matches('-').to_string();
     for n in 1..1000 {
         let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
-        if !taken.contains(&id) && store.vault_get(&id).map_err(|e| e.to_string())?.is_none() {
+        // An archived entry still holds its id: the new one must not take it.
+        if !taken.contains(&id) && store.vault_get_any(&id).map_err(|e| e.to_string())?.is_none() {
             return Ok(id);
         }
     }
