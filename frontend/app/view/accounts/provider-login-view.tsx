@@ -30,7 +30,7 @@ function LoginShell(p: {
             scope={p.scope ?? "window"}
             closeOnBackdropClick={!p.busy}
             size="md"
-            ariaLabel={`Connect ${p.brand}`}
+            ariaLabel={t("providerLogin.connect", { brand: p.brand })}
             // Over an agent pane, the dialog follows the pane's zoom, not the chrome's (accounts-gallery.scss).
             panelClass={p.scope === "pane" ? "accounts-chooser accounts-chooser--pane" : "accounts-chooser"}
         >
@@ -50,9 +50,9 @@ function LoginError(props: { s: LoginState; session: LoginSession }): JSX.Elemen
                     </Button>
                 </Show>
                 <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => void props.session.start()}>
-                    Retry
+                    {t("providerLogin.retry")}
                 </Button>
-                <CloseButton class="identity-btn identity-btn-secondary" text="Close" onClick={() => props.s.props.onClose()} />
+                <CloseButton class="identity-btn identity-btn-secondary" text={t("providerLogin.close")} onClick={() => props.s.props.onClose()} />
             </div>
         </div>
     );

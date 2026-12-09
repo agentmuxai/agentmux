@@ -24,6 +24,7 @@ import { Button as UiButton, TextInput } from "@/app/element/ui";
 import { Button } from "@/element/button";
 
 import "./ssh-approval-window.scss";
+import { t } from "@/app/i18n/i18n";
 
 export type SshApprovalKind = "consent" | "secret" | "yesno" | "info";
 
@@ -113,7 +114,7 @@ export const SshApprovalWindow = (): JSX.Element => {
     if (!meta) {
         return (
             <div class="ssh-approval-window ssh-approval-window-error">
-                <p>This window is missing its request and can't be used. Close it; the SSH request then fails.</p>
+                <p>{t("sshApproval.missingRequest")}</p>
             </div>
         );
     }
@@ -127,8 +128,7 @@ export const SshApprovalWindow = (): JSX.Element => {
                 <p class="ssh-approval-message">{meta.message}</p>
                 <Show when={meta.kind === "secret" || meta.kind === "yesno"}>
                     <p class="ssh-approval-note">
-                        AgentMux relays this prompt from ssh and cannot verify its text. Answer only if you expect ssh
-                        on this host to be asking.
+                        {t("sshApproval.relayNote")}
                     </p>
                 </Show>
                 <Show when={meta.kind === "secret"}>

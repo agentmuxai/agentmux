@@ -18,6 +18,7 @@ import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popo
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { diskFreeColor, formatDiskGb, parseDiskVolumes, type DiskVolume } from "./disk-volumes";
+import { t } from "@/app/i18n/i18n";
 
 interface DiskVolumesPopoverProps {
     /** The status bar's Disk readout. */
@@ -54,19 +55,19 @@ export const DiskVolumesPopover = (props: DiskVolumesPopoverProps): JSX.Element 
             onDismiss={props.onClose}
             class="disk-volumes-popover"
             role="dialog"
-            aria-label="Free space per disk drive"
+            aria-label={t("diskVolumes.aria")}
             style={{ width: "300px" }}
         >
             <div class="disk-volumes-header">
-                <span class="disk-volumes-title">Disk Space</span>
+                <span class="disk-volumes-title">{t("diskVolumes.title")}</span>
                 <span class="disk-volumes-count">
-                    {volumes().length} {volumes().length === 1 ? "drive" : "drives"}
+                    {t("diskVolumes.count", { count: volumes().length })}
                 </span>
             </div>
 
             <Show
                 when={volumes().length > 0}
-                fallback={<div class="disk-volumes-empty">Reading drives…</div>}
+                fallback={<div class="disk-volumes-empty">{t("diskVolumes.reading")}</div>}
             >
                 <div class="disk-volumes-list">
                     <Index each={volumes()}>
@@ -83,7 +84,7 @@ export const DiskVolumesPopover = (props: DiskVolumesPopoverProps): JSX.Element 
                                     class="disk-volume-free"
                                     style={{ color: diskFreeColor(v().freeGb, v().totalGb) }}
                                 >
-                                    {formatDiskGb(v().freeGb)} free of {formatDiskGb(v().totalGb)}
+                                    {t("diskVolumes.freeOf", { free: formatDiskGb(v().freeGb), total: formatDiskGb(v().totalGb) })}
                                 </span>
                             </div>
                         )}

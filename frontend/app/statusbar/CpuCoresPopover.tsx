@@ -20,6 +20,7 @@ import { Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { CoreHeatmap, CoreList, CpuHeader, CpuSubtitle } from "./CpuCoresPopoverParts";
 import { createCpuCores } from "./CpuCoresPopoverState";
+import { t } from "@/app/i18n/i18n";
 
 interface CpuCoresPopoverProps {
     /** The status bar's CPU readout. */
@@ -38,7 +39,7 @@ export const CpuCoresPopover = (props: CpuCoresPopoverProps): JSX.Element => {
             onDismiss={props.onClose}
             class={`cpu-cores-popover cpu-cores-popover--${s.tier()}`}
             role="dialog"
-            aria-label="Per-core CPU usage"
+            aria-label={t("cpuCores.aria")}
             style={{ width: `${s.panelWidth()}px` }}
         >
             <CpuHeader s={s} />
@@ -46,7 +47,7 @@ export const CpuCoresPopover = (props: CpuCoresPopoverProps): JSX.Element => {
 
             <Show
                 when={s.cores().length > 0}
-                fallback={<div class="cpu-cores-empty">Reading CPU…</div>}
+                fallback={<div class="cpu-cores-empty">{t("cpuCores.reading")}</div>}
             >
                 <CoreList s={s} />
                 <CoreHeatmap s={s} />

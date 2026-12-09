@@ -7,6 +7,7 @@ import { ConfigErrorMessage } from "@/app/window/system-status";
 import { atoms } from "@/store/global";
 import { Show, type JSX } from "solid-js";
 import { StatusChip } from "./StatusChip";
+import { t } from "@/app/i18n/i18n";
 
 const ConfigStatus = (): JSX.Element => {
     const fullConfig = atoms.fullConfigAtom;
@@ -17,11 +18,11 @@ const ConfigStatus = (): JSX.Element => {
 
     return (
         <Show when={fullConfig()?.configerrors != null && fullConfig().configerrors.length > 0}>
-            <StatusChip onClick={handleClick} data-tip="Config errors, click to view" aria-label="Config errors">
+            <StatusChip onClick={handleClick} data-tip={t("configStatus.tip")} aria-label={t("configStatus.aria")}>
                 <span class="status-icon" style={{ color: "var(--error-text-color)" }}>
                     ⚠
                 </span>
-                <span style={{ color: "var(--error-text-color)" }}>Config error</span>
+                <span style={{ color: "var(--error-text-color)" }}>{t("configStatus.label")}</span>
             </StatusChip>
         </Show>
     );

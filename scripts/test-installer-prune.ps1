@@ -48,6 +48,11 @@ foreach ($n in 'libcef.dll', 'agentmux-cef.exe', "agentmux-$version.exe", "agent
   Set-Content -Path (Join-Path $src "runtime\$n") -Value 'stub'
 }
 
+# The frontend: this version's bundle, and (in the installs) an earlier version's that setup must remove.
+New-Item -ItemType Directory -Force -Path (Join-Path $src 'runtime\frontend\assets') | Out-Null
+Set-Content -Path (Join-Path $src 'runtime\frontend\index.html') -Value 'new'
+Set-Content -Path (Join-Path $src 'runtime\frontend\assets\index-NEWHASH.js') -Value 'new'
+
 function Versioned([string]$v) { @("agentmux-$v.exe", "agentmux-$v.dll", "agentmux-srv-$v-windows.x64.exe") }
 
 # What a long-lived install holds before this setup runs. 0.60.9 vs 0.60.10 pins the numeric order; 0.61.0 is newer
@@ -80,6 +85,9 @@ function Install-Over([string]$setup, [string]$label, [bool]$lockOne) {
   New-Item -ItemType Directory -Force -Path $runtime | Out-Null
   foreach ($v in $old + $previous + $newer) { foreach ($n in Versioned $v) { Set-Content -Path (Join-Path $runtime $n) -Value 'old' } }
   foreach ($n in $others) { Set-Content -Path (Join-Path $runtime $n) -Value 'other' }
+  New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend\assets') | Out-Null
+  Set-Content -Path (Join-Path $runtime 'frontend\index.html') -Value 'old'
+  Set-Content -Path (Join-Path $runtime 'frontend\assets\index-OLDHASH.js') -Value 'old'
   $hold = $null
   if ($lockOne) { $hold = [IO.File]::Open((Join-Path $runtime $locked), 'Open', 'Read', 'None') }
   try {
@@ -94,6 +102,13 @@ function Install-Over([string]$setup, [string]$label, [bool]$lockOne) {
 
 function Present([string]$dir, [string]$name) { Test-Path (Join-Path $dir "runtime\$name") }
 
+# After any install: the earlier version's bundle is gone, this version's frontend is whole, and the other runtime files stay.
+function Check-Frontend([string]$dir, [string]$label) {
+  Check (-not (Present $dir 'frontend\assets\index-OLDHASH.js')) "${label}: an earlier version's frontend bundle is removed"
+  Check (Present $dir 'frontend\assets\index-NEWHASH.js') "${label}: this version's frontend bundle is installed"
+  Check ((Get-Content -Raw (Join-Path $dir 'runtime\frontend\index.html')).Trim() -eq 'new') "${label}: index.html is this version's"
+}
+
 try {
   Write-Host "work folder: $work"
 
@@ -101,6 +116,7 @@ try {
   $dir = Install-Over (Build-Installer 'shipped' $false) 'shipped' $false
   foreach ($v in $old + $previous + $newer) { foreach ($n in Versioned $v) { Check (Present $dir $n) "$n is still there" } }
   foreach ($n in Versioned $version) { Check (Present $dir $n) "$n was installed" }
+  Check-Frontend $dir 'shipped'
 
   Write-Host "`n2. the all-users path (admin condition removed), one old file held open"
   $dir = Install-Over (Build-Installer 'adminpath' $true) 'adminpath' $true
@@ -110,6 +126,7 @@ try {
     }
   }
   foreach ($n in (Versioned $previous) + (Versioned $newer) + (Versioned $version) + $others) { Check (Present $dir $n) "$n is untouched" }
+  Check-Frontend $dir 'adminpath'
   Check ((Get-Content -Raw (Join-Path $work 'setup-adminpath.log')) -match 'old versions: removed 11 files') 'setup log says 11 files removed (4 old versions x 3 files, minus the one held open)'
 }
 finally {
