@@ -32,9 +32,10 @@ const DEFAULT_SHARE_PERCENT: u64 = 30;
 /// limit) ended it. 18 GB held it; 16 GB is the floor.
 const DEFAULT_FLOOR: u64 = 16 * GB;
 
-/// The most the default may be of what the machine can commit, so the floor on a small machine
-/// is never a limit the machine itself would hit first (and take AgentMux's own processes down).
-const DEFAULT_CEILING_PERCENT: u64 = 75;
+/// The most the default may be of what the machine can commit, as a fraction (three quarters), so the
+/// floor on a small machine is never a limit the machine itself would hit first (and take AgentMux's own
+/// processes down). A fraction, not a percent, so the division is exact for a whole number of GB.
+const DEFAULT_CEILING: (u64, u64) = (3, 4);
 
 /// The limit in bytes for one agent's processes, or `None` for no limit.
 ///
@@ -45,7 +46,7 @@ pub fn limit_bytes(setting: Option<f64>, commit_limit: Option<u64>) -> Option<u6
         Some(gb) if gb == 0.0 => None,
         Some(gb) if gb.is_finite() && gb > 0.0 => Some((gb * GB as f64) as u64),
         // Unset, negative, not a number: the default.
-        _ => commit_limit.map(|c| (c / 100 * DEFAULT_SHARE_PERCENT).max(DEFAULT_FLOOR).min(c / 100 * DEFAULT_CEILING_PERCENT)),
+        _ => commit_limit.map(|c| (c / 100 * DEFAULT_SHARE_PERCENT).max(DEFAULT_FLOOR).min(c / DEFAULT_CEILING.1 * DEFAULT_CEILING.0)),
     }
 }
 
