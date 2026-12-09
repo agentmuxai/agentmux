@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
@@ -355,7 +356,7 @@ function WorkspaceElem(): JSX.Element {
                 />
                 <ErrorBoundary>
                     <div data-pin-area style={{ flex: "1 1 0", position: "relative", "min-width": 0, "min-height": 0 }}>
-                    <Show when={allTabIds().length > 0} fallback={<CenteredDiv>No Active Tab</CenteredDiv>}>
+                    <Show when={allTabIds().length > 0} fallback={<CenteredDiv>{t("workspaceShell.noActiveTab")}</CenteredDiv>}>
                         <For each={allTabIds()}>
                             {(tid) => {
                                 onCleanup(() => {

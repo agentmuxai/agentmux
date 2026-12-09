@@ -237,12 +237,37 @@ fi
 #     version's entry would stay in the launcher beside this one. AGENTMUX_PRUNE_OLD_ENTRIES=1 (the portable's
 #     agentmux.sh and install.sh set it) removes the other agentmux-*.desktop entries that start the very same file:
 #     they are this install's own older versions. An entry that starts another file (a dev build, an AppImage) stays.
+#     An AppImage is a new file for every version (AgentMux_<version>_amd64.AppImage), so the same-file rule never
+#     matches there and the launcher listed AgentMux once per version it had run. For an AppImage, an entry of the SAME
+#     channel is also an older version of this install when it starts another AppImage in the SAME folder, or starts a
+#     file that no longer exists. Another channel's entry, an entry that starts a program elsewhere (a dev build, another
+#     install) and one that starts a file that still exists outside this folder stay: each app id has its own entry on
+#     purpose, so two instances side by side keep their own dock icon.
 if [ "${AGENTMUX_PRUNE_OLD_ENTRIES:-}" = 1 ]; then
+    # `agentmux-<channel>-<x.y.z...>` -> `<channel>`; empty for an id that does not have that shape (the legacy "agentmux").
+    channel_of() { printf '%s' "$1" | sed -nE 's/^agentmux-(.+)-[0-9]+\.[0-9]+\.[0-9]+.*$/\1/p'; }
+    case "$EXEC_PATH" in *.AppImage | *.appimage) is_appimage=1 ;; *) is_appimage=0 ;; esac
+    my_channel="$(channel_of "$APP_ID")"
+    exec_dir_prefix="$(escape_for_desktop_exec "${EXEC_PATH%/*}/")"
+    exec_dir_prefix="Exec=${exec_dir_prefix%\"}"
     for old in "$APPS_DIR"/agentmux-*.desktop; do
         [ -f "$old" ] || continue
         [ "$old" = "$desktop" ] && continue
         [ "$old" = "$APPS_DIR/agentmux-links.desktop" ] && continue
-        if grep -qxF "Exec=$quoted_exec %F" "$old" 2>/dev/null; then rm -f "$old"; fi
+        if grep -qxF "Exec=$quoted_exec %F" "$old" 2>/dev/null; then rm -f "$old"; continue; fi
+        [ "$is_appimage" = 1 ] && [ -n "$my_channel" ] || continue
+        [ "$(channel_of "$(basename "$old" .desktop)")" = "$my_channel" ] || continue
+        line="$(grep -m1 '^Exec=' "$old" 2>/dev/null || true)"
+        # Another AppImage in this folder: the text after the folder is a bare file name ending in .AppImage.
+        rest="${line#"$exec_dir_prefix"}"
+        if [ "$rest" != "$line" ]; then
+            case "$rest" in */*) ;; *.AppImage\"\ * | *.appimage\"\ *) rm -f "$old"; continue ;; esac
+        fi
+        # A file that is gone: the path in the quoted Exec=, with the escapes undone.
+        target="${line#Exec=\"}"
+        [ "$target" != "$line" ] || continue
+        target="$(printf '%s' "${target%\" *}" | sed -e 's/\\\(["$`\\]\)/\1/g')"
+        case "$target" in /*) [ -e "$target" ] || rm -f "$old" ;; esac
     done
 fi
 

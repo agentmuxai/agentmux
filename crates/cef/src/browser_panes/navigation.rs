@@ -39,10 +39,7 @@ impl BrowserPaneManager {
                 .live_browser_pane_label(block_id)
                 .and_then(|label| crate::browser_pane::wrapper::peek_wrapper_hwnd(&label))
                 .map(|wrapper_hwnd| {
-                    crate::browser_pane::wrapper::resize_wrapper(
-                        wrapper_hwnd as *mut std::ffi::c_void,
-                        &rect,
-                    );
+                    super::placed::place_clipped(wrapper_hwnd, &rect, "per-pane resize");
                 })
                 .is_some();
             // Only notify CEF if we actually resized something — matches the

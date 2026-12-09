@@ -85,11 +85,11 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 value={m.draftAtom().name}
                 onInput={(e) => m.setName(e.currentTarget.value)}
                 onContextMenu={showTextInputContextMenu}
-                placeholder="Untitled Drone"
-                aria-label="Drone name"
+                placeholder={t("drone.view.untitled")}
+                aria-label={t("drone.view.name")}
             />
 
-            <div class="drone-bar-types" role="toolbar" aria-label="Node types">
+            <div class="drone-bar-types" role="toolbar" aria-label={t("drone.view.nodeTypes")}>
                 <For each={BLOCK_KINDS}>{(kind) => <NodeChip model={m} kind={kind} />}</For>
             </div>
 
@@ -104,13 +104,13 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                         focusWhenRendered(() => nameEl, { select: true });
                     }}
                 >
-                    New
+                    {t("drone.view.new")}
                 </Button>
                 <Button class="drone-btn" onClick={() => p.onTemplates()}>
                     {t("drone.templates.open")}
                 </Button>
                 <Button class="drone-btn" onClick={() => m.save()}>
-                    Save
+                    {t("drone.view.save")}
                 </Button>
                 <Button
                     tone="accent"
@@ -119,7 +119,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                     title={validation().errors.join(" · ")}
                     onClick={() => m.run()}
                 >
-                    {m.runningAtom() ? "Running…" : "▶ Run"}
+                    {m.runningAtom() ? t("drone.trigger.running") : t("drone.trigger.run")}
                 </Button>
             </div>
 
@@ -141,7 +141,7 @@ const NodeChip = (p: { model: DroneViewModel; kind: BlockKind }): JSX.Element =>
             style={{ "--block-color": meta.color }}
             draggable={true}
             title={meta.description}
-            aria-label={`${meta.label} node — drag onto the canvas, or click to add`}
+            aria-label={t("drone.view.chipLabel", { label: meta.label })}
             onDragStart={(e) => {
                 beginDrag("drone-kind", undefined, { droneKind: p.kind });
                 if (e.dataTransfer) {
@@ -546,9 +546,7 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
             </div>
             <Show when={m.draftAtom().graph.nodes.length === 0}>
                 <div class="drone-canvas-hint" style={{ zoom: m.zoom() }}>
-                    Drag a block from the top bar onto the canvas · drag nodes to move ·
-                    drag a right port → a left port to wire · scroll to zoom · drag the
-                    canvas to pan · Del removes the selection
+                    {t("drone.view.hint")}
                 </div>
             </Show>
             <CanvasControls s={s} />
@@ -620,7 +618,7 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
                 <span class="drone-node-label">{meta.label}</span>
                 <CloseButton
                     size="sm"
-                    label="Remove block"
+                    label={t("drone.view.removeBlock")}
                     class="drone-node-close"
                     onClick={(e) => {
                         e.stopPropagation();
@@ -678,13 +676,13 @@ const NodePorts = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
 
 const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
     <div class="drone-controls" style={{ zoom: p.s.m.zoom() }}>
-        <Button class="ui-icon-button drone-ctrl" density="compact" title="Zoom in" onClick={() => zoomByCenter(p.s, 1.2)}>
+        <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.zoomIn")} onClick={() => zoomByCenter(p.s, 1.2)}>
             +
         </Button>
-        <Button class="ui-icon-button drone-ctrl" density="compact" title="Zoom out" onClick={() => zoomByCenter(p.s, 1 / 1.2)}>
+        <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.zoomOut")} onClick={() => zoomByCenter(p.s, 1 / 1.2)}>
             −
         </Button>
-        <Button class="ui-icon-button drone-ctrl" density="compact" title="Fit view" onClick={() => fitView(p.s)}>
+        <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.fit")} onClick={() => fitView(p.s)}>
             ⤢
         </Button>
     </div>
@@ -760,48 +758,48 @@ export function nodeCopyEntries(n: FlowNode): CopyMenuEntry[] {
     const entries: CopyMenuEntry[] = [];
     switch (n.data.kind) {
         case "agent":
-            entries.push({ label: "Copy task", value: str("task") });
+            entries.push({ label: t("drone.copy.task"), value: str("task") });
             break;
         case "message":
-            entries.push({ label: "Copy message", value: str("body") });
+            entries.push({ label: t("drone.copy.message"), value: str("body") });
             break;
         case "task":
-            entries.push({ label: "Copy title", value: str("title") }, { label: "Copy task text", value: str("body") });
+            entries.push({ label: t("drone.copy.title"), value: str("title") }, { label: t("drone.copy.taskText"), value: str("body") });
             break;
         case "notify":
-            entries.push({ label: "Copy title", value: str("title") }, { label: "Copy text", value: str("body") });
+            entries.push({ label: t("drone.copy.title"), value: str("title") }, { label: t("drone.copy.text"), value: str("body") });
             break;
         case "app_query":
-            entries.push({ label: "Copy query", value: str("query") });
+            entries.push({ label: t("drone.copy.query"), value: str("query") });
             break;
         case "spawn":
-            entries.push({ label: "Copy brief", value: str("brief") });
+            entries.push({ label: t("drone.copy.brief"), value: str("brief") });
             break;
         case "api":
-            entries.push({ label: "Copy URL", value: str("url") }, { label: "Copy request body", value: str("body") });
+            entries.push({ label: t("drone.copy.url"), value: str("url") }, { label: t("drone.copy.requestBody"), value: str("body") });
             break;
         case "condition":
-            entries.push({ label: "Copy expression", value: str("expr") });
+            entries.push({ label: t("drone.copy.expression"), value: str("expr") });
             break;
         case "response":
-            entries.push({ label: "Copy template", value: str("template") });
+            entries.push({ label: t("drone.copy.template"), value: str("template") });
             break;
         case "variables": {
             const vars = (n.data["entries"] as Array<{ name: string; value: string }> | undefined) ?? [];
-            entries.push({ label: "Copy variables", value: vars.map((v) => `${v.name}=${v.value}`).join("\n") });
+            entries.push({ label: t("drone.copy.variables"), value: vars.map((v) => `${v.name}=${v.value}`).join("\n") });
             break;
         }
     }
-    entries.push({ label: "Copy node ID", value: n.id });
+    entries.push({ label: t("drone.copy.nodeId"), value: n.id });
     return entries;
 }
 
 /** "Copy …" entries for a run-panel row: the id is displayed truncated to 8 chars. */
 export function runCopyEntries(r: { id: string; output: string; error?: string | null }): CopyMenuEntry[] {
     return [
-        { label: "Copy run ID", value: r.id },
-        { label: "Copy error", value: r.error },
-        { label: "Copy output", value: r.output },
+        { label: t("drone.copy.runId"), value: r.id },
+        { label: t("drone.copy.error"), value: r.error },
+        { label: t("drone.copy.output"), value: r.output },
     ];
 }
 
@@ -856,7 +854,7 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
         <div class="drone-node-fields">
             <Show when={p.node.data.kind === "agent"}>
                 <AgentRefEditor node={p.node} update={update} />
-                <NodeField label="Task" description="{{...}} interpolation supported">
+                <NodeField label={t("drone.field.task")} description={t("drone.field.taskHint")}>
                     <TextArea
                         variant="plain" class="drone-input drone-input--grow nodrag nowheel"
                         ref={(el) => autoGrow(el)}
@@ -891,7 +889,7 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
                 <ApiFields node={p.node} update={update} />
             </Show>
             <Show when={p.node.data.kind === "condition"}>
-                <NodeField label="if" description="{{var.count}} > 0">
+                <NodeField label={t("drone.field.if")} description={t("drone.field.ifHint")}>
                     <TextInput
                         variant="plain" class="drone-input nodrag"
                         value={(p.node.data["expr"] as string) ?? ""}
@@ -907,7 +905,7 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
                 </NodeField>
             </Show>
             <Show when={p.node.data.kind === "response"}>
-                <NodeLongText node={p.node} update={update} label="Template" key="template" description="Hello {{var.name}}!" />
+                <NodeLongText node={p.node} update={update} label={t("drone.field.template")} key="template" description={t("drone.field.templateHint")} />
             </Show>
             <Show when={p.node.data.kind === "variables"}>
                 <VariablesEditor
@@ -949,7 +947,7 @@ const ApiFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>)
     const update = p.update;
     return (
         <>
-            <NodeField label="Method">
+            <NodeField label={t("drone.field.method")}>
                 <NodeSelect
                     
                     value={(p.node.data["method"] as string) ?? "GET"}
@@ -962,7 +960,7 @@ const ApiFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>)
                     <option>DELETE</option>
                 </NodeSelect>
             </NodeField>
-            <NodeField label="URL" description="https://…/{{var.path}}">
+            <NodeField label={t("drone.field.url")} description={t("drone.field.urlHint")}>
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={(p.node.data["url"] as string) ?? ""}
@@ -972,7 +970,7 @@ const ApiFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>)
             </NodeField>
             <GithubPresetPicker node={p.node} update={update} />
             <ApiAuthFieldsView node={p.node} update={update} />
-            <NodeField label="Body" description={'{"key": "{{var.x}}"}'}>
+            <NodeField label={t("drone.field.body")} description={t("drone.field.bodyHint")}>
                 <TextArea
                     variant="plain" class="drone-input drone-input--grow nodrag nowheel"
                     ref={(el) => autoGrow(el)}
@@ -1056,7 +1054,7 @@ const ApiAuthFieldsView = (p: { node: FlowNode; update: (patch: Record<string, u
     const write = (patch: Partial<ApiAuthFields>) => p.update(apiAuthPatch({ ...fields(), ...patch }));
     return (
         <>
-            <NodeField label="Vault entry" description="api-key-github (none)">
+            <NodeField label={t("drone.field.vaultEntry")} description={t("drone.field.vaultEntryHint")}>
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={fields().vault}
@@ -1065,18 +1063,18 @@ const ApiAuthFieldsView = (p: { node: FlowNode; update: (patch: Record<string, u
                 />
             </NodeField>
             <Show when={fields().vault.trim() !== ""}>
-                <NodeField label="Send as">
+                <NodeField label={t("drone.field.sendAs")}>
                     <NodeSelect
                         
                         value={fields().how}
                         onChange={(e) => write({ how: e.currentTarget.value as ApiAuthHow })}
                     >
                         <option value="bearer">Authorization: Bearer</option>
-                        <option value="header">A header</option>
+                        <option value="header">{t("drone.field.aHeader")}</option>
                     </NodeSelect>
                 </NodeField>
                 <Show when={fields().how === "header"}>
-                    <NodeField label="Header" description="X-Api-Key">
+                    <NodeField label={t("drone.field.header")} description={t("drone.field.headerHint")}>
                         <TextInput
                             variant="plain" class="drone-input nodrag"
                             value={fields().header}
@@ -1122,18 +1120,18 @@ const NodeLongText = (p: { node: FlowNode; update: (patch: Record<string, unknow
 /** The Message block's fields: who gets it, and the text. */
 const MessageFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="To" key="to" description="an agent's id (not a {{reference}})" />
-        <NodeLongText node={p.node} update={p.update} label="Message" key="body" description="Run {{trigger.run}} failed" />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.to")} key="to" description={t("drone.field.toHint")} />
+        <NodeLongText node={p.node} update={p.update} label={t("drone.field.message")} key="body" description={t("drone.field.messageHint")} />
     </>
 );
 
 /** The Task block's fields: the title, the text, who it is for, and the key that makes it one task per incident. */
 const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="Title" key="title" description="Nightly failed at {{a.step}}" />
-        <NodeLongText node={p.node} update={p.update} label="Text" key="body" description="What to look at" />
-        <NodeText node={p.node} update={p.update} label="For" key="target" description="an agent's id; empty is the backlog" />
-        <NodeText node={p.node} update={p.update} label="Key" key="dedupe" description="one task per key, e.g. {{a.workflow}}" />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.title")} key="title" description={t("drone.field.taskTitleHint")} />
+        <NodeLongText node={p.node} update={p.update} label={t("drone.field.text")} key="body" description={t("drone.field.taskTextHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.for")} key="target" description={t("drone.field.forHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.key")} key="dedupe" description={t("drone.field.keyHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" description={t("drone.node.noteTaskHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.node.noteHint")} />
     </>
@@ -1142,10 +1140,10 @@ const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>
 /** The Spawn block's fields: whose worker it is, the brief, and the model and account it runs on. */
 const SpawnFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="Leader" key="leader" description="an agent's name or id (not a {{reference}})" />
-        <NodeLongText node={p.node} update={p.update} label="Brief" key="brief" description="Find out why {{trigger.run}} failed" />
-        <NodeText node={p.node} update={p.update} label="Model" key="model" description="empty is the leader's own (not a {{reference}})" />
-        <NodeText node={p.node} update={p.update} label="Account" key="account" description="empty is the leader's own (not a {{reference}})" />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.leader")} key="leader" description={t("drone.field.leaderHint")} />
+        <NodeLongText node={p.node} update={p.update} label={t("drone.field.brief")} key="brief" description={t("drone.field.briefHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.model")} key="model" description={t("drone.field.ownHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.account")} key="account" description={t("drone.field.ownHint")} />
     </>
 );
 
@@ -1154,32 +1152,32 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
     const query = () => (p.node.data["query"] as string) || "muxbus";
     return (
         <>
-            <NodeField label="Query">
+            <NodeField label={t("drone.field.query")}>
                 <NodeSelect
                     
                     value={query()}
                     onChange={(e) => p.update({ query: e.currentTarget.value })}
                 >
                     <option value="muxbus">MuxBus</option>
-                    <option value="agents">All agents</option>
-                    <option value="agent">One agent</option>
-                    <option value="tasks">Kanban tasks</option>
-                    <option value="lan_peers">LAN peers</option>
-                    <option value="jobs">Job runs</option>
+                    <option value="agents">{t("drone.query.agents")}</option>
+                    <option value="agent">{t("drone.query.agent")}</option>
+                    <option value="tasks">{t("drone.query.tasks")}</option>
+                    <option value="lan_peers">{t("drone.query.lanPeers")}</option>
+                    <option value="jobs">{t("drone.query.jobs")}</option>
                     <option value="memory">{t("drone.node.queryMemory")}</option>
                     <option value="presence">{t("drone.node.queryPresence")}</option>
                 </NodeSelect>
             </NodeField>
             <Show when={query() === "agent"}>
-                <NodeText node={p.node} update={p.update} label="Agent" key="agent" description="an agent's name (not a {{reference}})" />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.agent")} key="agent" description={t("drone.field.agentHint")} />
             </Show>
             <Show when={query() === "tasks"}>
-                <NodeText node={p.node} update={p.update} label="Holder" key="holder" description="an agent's name; empty is anyone" />
-                <NodeText node={p.node} update={p.update} label="State" key="state" description="claimed, open, done...; empty is any" />
-                <NodeText node={p.node} update={p.update} label="PR link" key="pr" description="{{trigger.url}}; empty is any" />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.holder")} key="holder" description={t("drone.field.holderHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.state")} key="state" description={t("drone.field.stateHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.prLink")} key="pr" description={t("drone.field.prLinkHint")} />
             </Show>
             <Show when={query() === "jobs"}>
-                <NodeText node={p.node} update={p.update} label="Job" key="job" description="a job's name or id (not a {{reference}}); empty is every job's newest run" />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.job")} key="job" description={t("drone.field.jobHint")} />
             </Show>
             <Show when={query() === "memory"}>
                 <NodeText node={p.node} update={p.update} label={t("drone.node.memoryEntry")} key="entry" description={t("drone.node.memoryEntryHint")} />
@@ -1197,8 +1195,8 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
 /** The Notify block's fields: the heading (the graph's own words) and the text. */
 const NotifyFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="Title" key="title" description="Backup is late (not a {{reference}})" />
-        <NodeLongText node={p.node} update={p.update} label="Text" key="body" description="Last good run: {{a.finished}}" />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.title")} key="title" description={t("drone.field.notifyTitleHint")} />
+        <NodeLongText node={p.node} update={p.update} label={t("drone.field.text")} key="body" description={t("drone.field.notifyTextHint")} />
     </>
 );
 
@@ -1243,18 +1241,18 @@ const VariablesEditor = (p: {
                             value={entry.name}
                             onInput={(e) => update(i(), { name: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
-                            placeholder="name"
+                            placeholder={t("drone.view.varName")}
                         />
                         <TextInput
                             variant="plain" class="drone-input nodrag"
                             value={entry.value}
                             onInput={(e) => update(i(), { value: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
-                            placeholder="value"
+                            placeholder={t("drone.view.varValue")}
                         />
                         <CloseButton
                             size="sm"
-                            label="Remove variable"
+                            label={t("drone.view.removeVar")}
                             class="drone-btn drone-btn--small nodrag"
                             onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i()))}
                         />
@@ -1270,7 +1268,7 @@ const VariablesEditor = (p: {
                     focusWhenRendered(() => list?.querySelector<HTMLInputElement>(".drone-vars-row:last-of-type input"));
                 }}
             >
-                + Add
+                {t("drone.view.add")}
             </Button>
         </div>
     );
@@ -1341,14 +1339,14 @@ const AgentOutputField = (p: { node: FlowNode; update: (patch: Record<string, un
                 setProblem("");
                 p.update({ output_schema: parsed });
             } else {
-                setProblem("An object of field: type");
+                setProblem(t("drone.view.schemaObject"));
             }
         } catch {
-            setProblem("Not valid JSON yet");
+            setProblem(t("drone.view.schemaInvalid"));
         }
     };
     return (
-        <NodeField label="Reply fields" description={'{"verdict": {"enum": ["ok", "findings"]}, "cause": "string"}'}>
+        <NodeField label={t("drone.field.replyFields")} description={t("drone.field.replyFieldsHint")}>
             <TextArea
                 variant="plain" class="drone-input drone-input--grow nodrag nowheel"
                 ref={(el) => autoGrow(el)}
@@ -1380,13 +1378,13 @@ const AgentRefEditor = (p: {
 
     return (
         <>
-            <NodeField label="Bundle">
+            <NodeField label={t("drone.field.bundle")}>
                 <NodeSelect
                     
                     value={ref().memoryId}
                     onChange={(e) => setRef({ memoryId: e.currentTarget.value })}
                 >
-                    <option value="">— blank —</option>
+                    <option value="">{t("drone.field.blank")}</option>
                     {/* is_system entries are AgentMux-controlled workspace policy,
                         not a selectable per-agent bundle (reagent P1, PR #2782). */}
                     <For each={(bundles() ?? []).filter((m) => !m.is_blank && !m.is_system)}>
@@ -1394,7 +1392,7 @@ const AgentRefEditor = (p: {
                     </For>
                 </NodeSelect>
             </NodeField>
-            <NodeField label="Instance" description="blank = one-shot">
+            <NodeField label={t("drone.field.instance")} description={t("drone.field.instanceHint")}>
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={ref().instanceName}
@@ -1422,7 +1420,7 @@ const AgentResultPanel = (p: {
         <Show when={result()}>
             {(r) => (
                 <div class="drone-agent-result">
-                    <div class="drone-agent-result-label">Last run</div>
+                    <div class="drone-agent-result-label">{t("drone.view.lastRun")}</div>
                     <Show
                         when={r().error}
                         fallback={
@@ -1454,17 +1452,17 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
         <Show when={m.runsAtom().length > 0 || m.activeRunIdAtom()}>
             <footer class="drone-runpanel" style={{ zoom: m.zoom() }}>
                 <div class="drone-runpanel-title">
-                    Runs
+                    {t("drone.view.runs")}
                     <Show when={m.activeRunIdAtom()}>
                         <span class="drone-runpanel-active">
-                            active: {m.activeRunIdAtom()?.slice(0, 8)}
+                            {t("drone.view.active", { id: m.activeRunIdAtom()?.slice(0, 8) ?? "" })}
                         </span>
                     </Show>
                 </div>
                 <div class="drone-runpanel-list">
                     <Show
                         when={m.runsAtom().length > 0}
-                        fallback={<div class="drone-runpanel-empty">No runs yet.</div>}
+                        fallback={<div class="drone-runpanel-empty">{t("drone.view.noRuns")}</div>}
                     >
                         <For each={m.runsAtom()}>
                             {(r) => (

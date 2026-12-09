@@ -4,6 +4,7 @@
 
 /** The find bar's markup over a state from search-state.ts: the input, the result count and the buttons. */
 
+import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { Show, type JSX } from "solid-js";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
@@ -34,7 +35,7 @@ function AdditionalButtons(props: { s: SearchState }): JSX.Element {
     );
 }
 
-const closeLabel = (): string => `Close (${keyLabel("Escape")})`;
+const closeLabel = (): string => t("searchParts.close", { key: keyLabel("Escape") });
 
 export function SearchBar(props: { s: SearchState }): JSX.Element {
     const s = props.s;
@@ -53,7 +54,7 @@ export function SearchBar(props: { s: SearchState }): JSX.Element {
             data-search-owner={s.owner}
         >
             <Input
-                placeholder="Search"
+                placeholder={t("searchParts.placeholder")}
                 value={s.searchValue()}
                 onChange={s.setSearch}
                 onKeyDown={s.onKeyDown}
@@ -63,7 +64,7 @@ export function SearchBar(props: { s: SearchState }): JSX.Element {
             <div
                 class={clsx("search-results", { hidden: s.resultsCount() === 0 })}
                 aria-live="polite"
-                aria-label="Search Results"
+                aria-label={t("searchParts.results")}
             >
                 {s.resultsIndex() + 1}/{s.resultsCount()}
             </div>

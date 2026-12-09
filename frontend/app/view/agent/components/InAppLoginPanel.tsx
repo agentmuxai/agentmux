@@ -15,6 +15,7 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import "./InAppLoginPanel.scss";
 import { AuthorizeStep, LoginActions, PasteStep } from "./InAppLoginPanelParts";
 import {
@@ -32,7 +33,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
     return (
         <div class="in-app-login-waiting">
             <div class="in-app-login-waiting-title">
-                🔐 Sign in to {p.providerLabel}
+                {t("inAppLogin.signInTo", { provider: p.providerLabel })}
             </div>
             <div class="in-app-login-hint">{phaseText(p.phase, p.providerLabel)}</div>
             {/* reagent P1 on PR #2410: gate on phase too, not just authUrl's

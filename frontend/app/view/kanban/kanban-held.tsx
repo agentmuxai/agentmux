@@ -10,6 +10,7 @@
 import { createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { t as tr } from "@/app/i18n/i18n";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { openKanbanTask } from "@/app/util/open-kanban-task";
 import { onMuxEvent } from "@/app/store/mps";
@@ -129,7 +130,11 @@ export function HeldTaskChip(props: { blockId: string }): JSX.Element {
                     tone={t().waiting ? "attention" : "quiet"}
                     icon="table-columns"
                     class="kanban-held-chip"
-                    title={`${t().waiting ? "Waiting on your answer: " : "On task "}#${t().num} ${t().title} (open it on the Kanban)`}
+                    title={
+                        t().waiting
+                            ? tr("kanbanBoard.held.waitingTip", { num: String(t().num), title: t().title })
+                            : tr("kanbanBoard.held.onTaskTip", { num: String(t().num), title: t().title })
+                    }
                     onClick={(e) => {
                         e.stopPropagation();
                         // The held tasks are the default board's (the list names no board), so its number names it.

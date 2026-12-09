@@ -1,0 +1,4 @@
+{
+  "description": "AgentMux is a software factory, and more broadly a knowledge factory. People and agents work together in one place: agents take tasks from shared Kanban boards, write specs, build, test and review, and you see every agent, message and task live and decide what gets made. Every message says who sent it and whether that was proven, and a Vault gives agents the secrets they need without showing them. AgentMux is recursive: it is built inside AgentMux, so if you want to contribute, it is the IDE. It is just as much for work that is not software: research, reading, writing and analysis run on the same boards with the same checks. Free and open source, for Windows, macOS and Linux.",
+  "shortDescription": "AgentMux is a software factory, and more broadly a knowledge factory, where people and agents build and research together."
+}

@@ -73,6 +73,7 @@ impl ChatHandle {
     }
 
     pub(crate) fn list(&self, me: &ChatPrincipal) -> Result<ChatListResult, ChatError> {
+        super::chat_system::ensure_repo_channels(&self.state);
         Ok(ChatListResult { me: me.clone(), conversations: self.store.chat_conversations(me)? })
     }
 
@@ -86,6 +87,11 @@ impl ChatHandle {
     }
 
     pub(crate) fn read(&self, me: &ChatPrincipal, cmd: CommandChatReadData) -> Result<ChatReadResult, ChatError> {
+        // A repository's channel is read from the channel's own table.
+        let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
+        if let Some(repo) = super::chat_system::repo_of(&conversation) {
+            return super::chat_system::read(&self.state, &conversation.id, repo, &cmd);
+        }
         let page = self.store.chat_read(&cmd.conversation, me, cmd.before.as_deref(), cmd.after.as_deref(), cmd.limit)?;
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
     }
@@ -98,7 +104,11 @@ impl ChatHandle {
 
     /// One message, for a member of its conversation: what the pane reads after `chat:changed` names it.
     pub(crate) fn message(&self, me: &ChatPrincipal, cmd: CommandChatMessageData) -> Result<ChatMessage, ChatError> {
-        self.store.chat_message(&cmd.message_id, me)
+        match self.store.chat_message(&cmd.message_id, me) {
+            // A post of a repository's channel is read from the channel's table.
+            Err(ChatError::NotFound(_)) => super::chat_system::message(&self.state, &cmd.message_id).ok_or_else(|| ChatError::NotFound("that message".to_string())),
+            found => found,
+        }
     }
 
     /// Store `cmd` as `me`'s message and wake the agents it addresses. `sender` is what the route proved (the window's
@@ -116,6 +126,19 @@ impl ChatHandle {
         cmd: CommandChatPostData,
         attachments: CheckedAttachments,
     ) -> Result<(ChatMessage, bool), ChatError> {
+        let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
+        if conversation.kind == ChatConversationKind::System {
+            // A repository's channel takes a person's post as the channel's own; the System feed is read-only.
+            let Some(repo) = super::chat_system::repo_of(&conversation) else {
+                return Err(ChatError::Forbidden("the System feed is read-only".to_string()));
+            };
+            if !cmd.attachments.is_empty() || cmd.reply_to.is_some() {
+                return Err(ChatError::Forbidden("a repository's channel takes words only".to_string()));
+            }
+            let message = super::chat_system::post(&self.state, me, &conversation.id, repo, &cmd.body, cmd.client_id.as_deref())?;
+            self.changed(me, &conversation.id, Some(&message.id), false);
+            return Ok((message, true));
+        }
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
@@ -174,6 +197,11 @@ impl ChatHandle {
     }
 
     pub(crate) fn mark_read(&self, me: &ChatPrincipal, cmd: CommandChatMarkReadData) -> Result<ChatUnread, ChatError> {
+        // A repository's channel has no read cursor: nothing to move, nothing unread.
+        let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
+        if super::chat_system::repo_of(&conversation).is_some() {
+            return Ok(ChatUnread { conversation: conversation.id, unread: 0, mentions: 0 });
+        }
         let unread = self.store.chat_mark_read(&cmd.conversation, me, &cmd.up_to)?;
         self.changed(me, &cmd.conversation, None, false);
         Ok(unread)

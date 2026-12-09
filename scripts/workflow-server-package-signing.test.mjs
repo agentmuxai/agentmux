@@ -366,3 +366,53 @@ describe("build-server-package.yml: the Windows signing job", () => {
         expect(step).toContain("if: matrix.os == 'windows' && needs.plan.outputs.sign_windows == 'true'");
     });
 });
+
+// The Headless package also carries "AgentMux Headless.app", the stub macOS's Local Network answer is kept for (a launchd
+// agent is a new program with every upgrade; the app the agent's file names is not). It is built and signed in the same job as
+// the programs, from text in this file, and `pack-macos` binds it to our team before it is packed.
+describe("build-server-package.yml: the AgentMux Headless app", () => {
+    const sign = names("sign-macos");
+    const signAt = (re) => sign.findIndex((x) => re.test(x));
+
+    it("is built and signed after the programs and before the notarization, from text in this file, outside the programs folder", () => {
+        const build = signAt(/^Build and sign the AgentMux Headless app/);
+        expect(build).toBeGreaterThan(signAt(/^Sign the programs/));
+        expect(build).toBeLessThan(signAt(/^Notarize the programs/));
+        const step = stepsOf("sign-macos")[build];
+        expect(step).toMatch(/\/usr\/bin\/cc -x c - -o "\$app\/Contents\/MacOS\/agentmux-headless"/);
+        expect(step).toContain("<key>CFBundleIdentifier</key><string>ai.agentmux.headless</string>");
+        expect(step).toContain("<key>NSLocalNetworkUsageDescription</key>");
+        expect(step).toMatch(/codesign --force --timestamp --options runtime --sign "\$CERT" --keychain "\$KEYCHAIN_PATH" --identifier ai\.agentmux\.headless "\$app"/);
+        expect(step).toContain('app="app/AgentMux Headless.app"');
+        expect(step).not.toMatch(/programs\//);
+    });
+
+    it("goes to Apple with the programs, is stapled when it is accepted, and is handed on as one tar file after the notarization", () => {
+        const notarize = stepsOf("sign-macos")[signAt(/^Notarize the programs/)];
+        expect(notarize).toContain('/usr/bin/ditto "app/AgentMux Headless.app" "$zip_dir/payload/AgentMux Headless.app"');
+        expect(notarize.indexOf("status: Accepted")).toBeLessThan(notarize.indexOf("stapler staple"));
+        expect(notarize).toContain('/usr/bin/xcrun stapler validate "app/AgentMux Headless.app"');
+        const keep = signAt(/^Keep the signed app in one file/);
+        expect(keep).toBeGreaterThan(signAt(/^Notarize the programs/));
+        expect(stepsOf("sign-macos")[keep]).toContain('COPYFILE_DISABLE=1 /usr/bin/tar -C app -cf app-tar/AgentMux-Headless-app.tar "AgentMux Headless.app"');
+        expect(jobText("sign-macos")).toContain("name: server-app-signed-${{ matrix.os }}-${{ matrix.arch }}");
+    });
+
+    it("is bound to our team and its identifier, and stapled, before it is packed; and the package is packed with it and checked", () => {
+        const pack = names("pack-macos");
+        const at = (re) => pack.findIndex((x) => re.test(x));
+        const check = at(/^The app is signed by our team/);
+        expect(check).toBeGreaterThan(at(/^The programs are signed by our team/));
+        expect(check).toBeLessThan(at(/^Pack/));
+        const step = stepsOf("pack-macos")[check];
+        expect(step).toContain("TEAM: ${{ vars.APPLE_TEAM_ID }}");
+        expect(step).toContain("req='identifier \"ai.agentmux.headless\" and anchor apple generic and");
+        expect(step).toMatch(/codesign --verify --strict --deep -R "=\$req" "app-check\/AgentMux Headless\.app"/);
+        expect(step).toContain('xcrun stapler validate "app-check/AgentMux Headless.app"');
+        expect(stepsOf("pack-macos")[at(/^Pack/)]).toContain('--app-dir "app-check/AgentMux Headless.app"');
+        expect(stepsOf("pack-macos")[at(/^Run the package/)]).toContain('test -x "unpacked/$top/AgentMux Headless.app/Contents/MacOS/agentmux-headless"');
+        const packed = stepsOf("pack-macos")[at(/^Check the signature of the packed app/)];
+        expect(packed).toContain('grep -q "^Identifier=ai.agentmux.headless$"');
+        expect(packed).toContain("spctl -a -t exec -vv");
+    });
+});

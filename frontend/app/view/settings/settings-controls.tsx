@@ -265,10 +265,10 @@ export function MaskedKeyField(p: {
                     />
                     <div class="setting-masked-key-actions">
                         <Show when={hasValue()}>
-                            <Button onClick={cancel}>Cancel</Button>
+                            <Button onClick={cancel}>{t("settingsControls.cancel")}</Button>
                         </Show>
                         <Button tone="accent" disabled={p.disabled || !draft().trim()} onClick={save}>
-                            Save
+                            {t("settingsControls.save")}
                         </Button>
                     </div>
                 </div>
@@ -277,7 +277,7 @@ export function MaskedKeyField(p: {
             <div class="setting-masked-key setting-masked-key--locked">
                 <span class="setting-masked-key-dots">••••••••</span>
                 <Button disabled={p.disabled} onClick={() => setReplacing(true)}>
-                    Replace
+                    {t("settingsControls.replace")}
                 </Button>
             </div>
         </Show>
@@ -308,15 +308,15 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
             <For each={keys()}>
                 {(k) => (
                     <div class="setting-kv-row">
-                        <TextInput detached class="setting-kv-key" aria-label="Name" value={k} disabled />
+                        <TextInput detached class="setting-kv-key" aria-label={t("settingsControls.envName")} value={k} disabled />
                         <TextInput
                             detached
                             class="setting-kv-val"
-                            aria-label={`Value of ${k}`}
+                            aria-label={t("settingsControls.envValueOf", { name: k })}
                             value={p.value[k] ?? ""}
                             onBlur={(e) => updateEntry(k, e.currentTarget.value)}
                         />
-                        <CloseButton label={`Remove ${k}`} tooltip={false} onClick={() => removeEntry(k)} />
+                        <CloseButton label={t("settingsControls.envRemove", { name: k })} tooltip={false} onClick={() => removeEntry(k)} />
                     </div>
                 )}
             </For>
@@ -324,7 +324,7 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                 <TextInput
                     detached
                     class="setting-kv-key"
-                    aria-label="New variable name"
+                    aria-label={t("settingsControls.envNewName")}
                     placeholder="KEY"
                     value={newKey()}
                     onInput={(e) => setNewKey(e.currentTarget.value)}
@@ -332,13 +332,13 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                 <TextInput
                     detached
                     class="setting-kv-val"
-                    aria-label="New variable value"
-                    placeholder="value"
+                    aria-label={t("settingsControls.envNewValue")}
+                    placeholder={t("settingsControls.envValuePlaceholder")}
                     value={newVal()}
                     onInput={(e) => setNewVal(e.currentTarget.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") addEntry(); }}
                 />
-                <IconButton icon="plus" tone="accent" label="Add environment variable" tooltip={false} onClick={addEntry} />
+                <IconButton icon="plus" tone="accent" label={t("settingsControls.envAdd")} tooltip={false} onClick={addEntry} />
             </div>
         </div>
     );

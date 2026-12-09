@@ -168,14 +168,14 @@ function RowBadges({ s }: { s: RowState }) {
                 )}
             </Show>
             <Show when={s.noPane()}>
-                <Tag class="agent-no-pane-tag">no pane</Tag>
+                <Tag class="agent-no-pane-tag">{t("myAgentsList.noPane")}</Tag>
             </Show>
             <Show when={s.isActive()}>
                 <Tooltip
                     content={s.openWhere().charAt(0).toUpperCase() + s.openWhere().slice(1)}
                     divClassName="agent-active-badge-anchor"
                 >
-                    <span class="agent-active-badge" aria-label="Active" />
+                    <span class="agent-active-badge" aria-label={t("myAgentsList.active")} />
                 </Tooltip>
             </Show>
             <Show when={parseRuntimeKind(row.agent_type) !== undefined}>
@@ -246,8 +246,7 @@ function RowDetails({ s }: { s: RowState }) {
             <Show when={row.node_count > 0}>
                 <span class="agent-recent-sessions-line3">
                     <span class="agent-recent-sessions-nodes">
-                        {row.node_count} message
-                        {row.node_count === 1 ? "" : "s"}
+                        {t("myAgentsList.messages", { count: row.node_count })}
                     </span>
                 </span>
             </Show>
@@ -268,19 +267,19 @@ function RowTimestamps({ s }: { s: RowState }) {
         <span class="agent-recent-sessions-timestamps">
             <Show when={row.has_snapshot && row.started_at > 0 && row.last_active_at > row.started_at}>
                 <span class="agent-recent-sessions-ts">
-                    <span class="agent-recent-sessions-ts-label">Last Active</span>
+                    <span class="agent-recent-sessions-ts-label">{t("myAgentsList.lastActive")}</span>
                     <span class="agent-recent-sessions-ts-value">{formatTimeAgo(row.last_active_at, props.now())}</span>
                 </span>
             </Show>
             <Show when={row.started_at > 0}>
                 <span class="agent-recent-sessions-ts">
-                    <span class="agent-recent-sessions-ts-label">Last Launch</span>
+                    <span class="agent-recent-sessions-ts-label">{t("myAgentsList.lastLaunch")}</span>
                     <span class="agent-recent-sessions-ts-value">{formatTimeAgo(row.started_at, props.now())}</span>
                 </span>
             </Show>
             <Show when={row.agent_created_at > 0}>
                 <span class="agent-recent-sessions-ts">
-                    <span class="agent-recent-sessions-ts-label">Created</span>
+                    <span class="agent-recent-sessions-ts-label">{t("myAgentsList.created")}</span>
                     <span class="agent-recent-sessions-ts-value">
                         {formatTimeAgo(row.agent_created_at, props.now())}
                     </span>
@@ -298,7 +297,7 @@ function RowChevron({ s }: { s: RowState }) {
     return (
         <IconButton
             icon="chevron-down"
-            label={`Actions for ${row.instance_name || row.definition_name}`}
+            label={t("myAgentsList.actionsFor", { name: row.instance_name || row.definition_name })}
             tooltip={false}
             density="compact"
             class={clsx("agent-recent-sessions-menu-toggle", props.isExpanded() && "is-open")}

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=AgentMux
-Comment=AgentMux — AI-native terminal multiplexer
+Comment=AgentMux is a software factory, and more broadly a knowledge factory, where people and agents build and research together.
 Exec=__EXEC__ %F
 Icon=agentmux
 Categories=Development;TerminalEmulator;
