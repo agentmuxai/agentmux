@@ -92,13 +92,19 @@ pub(crate) fn is_channel_post(state: &AppState, message_id: &str) -> bool {
     state.work_store.coord_post_by_id(id, now).ok().flatten().is_some_and(|p| p.kind == "post") || state.work_store.bulletin_fleet_get(id, now).ok().flatten().is_some()
 }
 
-/// A bulletin for the whole fleet was just posted: the System feed is made if it is the first, and the windows are told which message to read.
+/// A bulletin was just posted: the System feed is made if it is the first for the whole fleet, and the windows are told which message to read.
+/// One for named agents is not shown, but it may have replaced one that was (the same key), so the event still goes, with no message, and an
+/// open pane reads the feed again.
 pub(crate) fn feed_posted(state: &AppState, bulletin: &Bulletin) {
-    if !bulletin.targets.is_empty() {
-        return;
-    }
-    if let Ok(id) = state.mstore.chat_system_ensure(FEED_REF, "System", KEEP_DAYS, now_ms()) {
-        crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), &id, Some(&bulletin_view_id(bulletin)), true);
+    let Ok(id) = state.mstore.chat_system_ensure(FEED_REF, "System", KEEP_DAYS, now_ms()) else { return };
+    let shown = bulletin.targets.is_empty().then(|| bulletin_view_id(bulletin));
+    crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), &id, shown.as_deref(), true);
+}
+
+/// The list without the System feed while no bulletin for the whole fleet is live: the conversation stays stored, but there is nothing to show.
+pub(crate) fn hide_idle_feed(state: &AppState, conversations: &mut Vec<ChatConversation>) {
+    if state.work_store.bulletins_fleet(now_ms()).is_ok_and(|live| live.is_empty()) {
+        conversations.retain(|c| !is_feed(c));
     }
 }
 
