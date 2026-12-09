@@ -16,6 +16,7 @@ import { CopyDetailsButton, useCopyFeedback } from "./copy-details-button";
 import { ToastCountdownLine, useToastHold } from "./toast-countdown";
 import "./notificationitem.scss";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 interface NotificationItemProps {
     notification: NotificationType;
@@ -32,7 +33,7 @@ interface NotificationItemProps {
 
 /** The pin on a toast that stays until it is closed. */
 const PinBadge = (): JSX.Element => (
-    <span class="pin-btn" {...tip("Stays until you close it")} aria-label="Stays until you close it">
+    <span class="pin-btn" {...tip(t("notificationItem.pinned"))} aria-label={t("notificationItem.pinned")}>
         <i class={makeIconClass("thumbtack", false)}></i>
     </span>
 );

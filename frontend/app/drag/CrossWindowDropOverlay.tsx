@@ -18,6 +18,7 @@ import { Logger } from "@/util/logger";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import "./cross-window-drop-overlay.scss";
+import { t } from "@/app/i18n/i18n";
 
 interface CrossDragUpdateEvent {
     dragId: string;
@@ -153,7 +154,7 @@ function CrossWindowDropOverlay(): JSX.Element {
             <div class="cross-drag-overlay">
                 <div class="cross-drag-overlay-content">
                     <i class={dragType() === "tab" ? "fa fa-window-maximize" : "fa fa-th-large"} />
-                    <span>Drop {dragType() === "tab" ? "tab" : "pane"} here</span>
+                    <span>{dragType() === "tab" ? t("crossWindowDrop.tab") : t("crossWindowDrop.pane")}</span>
                 </div>
             </div>
         </Show>

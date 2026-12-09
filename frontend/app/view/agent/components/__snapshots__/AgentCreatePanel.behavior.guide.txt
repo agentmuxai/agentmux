@@ -3,9 +3,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"
@@ -22,9 +20,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
       <h4 class="agent-free-guide-title">
         "Use OpenCode for free"
@@ -64,9 +60,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"
@@ -81,9 +75,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"
@@ -98,9 +90,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"
@@ -115,9 +105,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"
@@ -132,9 +120,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
       <h4 class="agent-free-guide-title">
         "Use OpenCode for free"
@@ -175,9 +161,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
     <div data-testid="agent-create-form" data-template="Codex" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"

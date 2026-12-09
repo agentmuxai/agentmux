@@ -34,6 +34,7 @@ import { ResultImages, resultImagesOf } from "../ResultImages";
 import { capText, MAX_TOOL_OUTPUT_LINES } from "../output-cap";
 import { terminalText } from "../terminal-text";
 import { anyTool, byKind, type ToolRendererEntry } from "./registry";
+import { t } from "@/app/i18n/i18n";
 
 // Per-tool result renderers, registered through BUILTIN_RENDERERS so the open-ended tool universe can be routed by name/shape rather than
 // a closed switch — these are the built-in (coarse-kind) entries. The bodies are
@@ -204,18 +205,18 @@ function renderRead(node: ToolNode): JSX.Element {
                         <Button
                             density="compact"
                             class="agent-tool-read-open"
-                            title="Open with the default app"
+                            title={t("builtinTools.openWithDefault")}
                             onClick={() => openWithTheSystemsApp(filePath)}
                         >
-                            Open
+                            {t("builtinTools.open")}
                         </Button>
                         <Button
                             density="compact"
                             class="agent-tool-read-open"
-                            title="Show the file in the OS file manager"
+                            title={t("builtinTools.showInFileManager")}
                             onClick={() => void Promise.resolve(window.api?.revealInFileExplorer(filePath)).catch(console.error)}
                         >
-                            Show in folder
+                            {t("builtinTools.showInFolder")}
                         </Button>
                     </Show>
                 </div>
@@ -263,7 +264,7 @@ function renderWrite(node: ToolNode): JSX.Element {
                     <span class="agent-tool-write-bytes">{formatBytes(bytes!)}</span>
                 </Show>
             </div>
-            <Show when={doc} fallback={<div class="agent-tool-write-info">No content written.</div>}>
+            <Show when={doc} fallback={<div class="agent-tool-write-info">{t("builtinTools.noContentWritten")}</div>}>
                 <FilePreview
                     path={filePath}
                     // No gutter: Write content has no CLI-added line numbers,

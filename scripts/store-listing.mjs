@@ -121,6 +121,8 @@ export function validateAssets(assets, read = readFileSync) {
 // The listing text this script sets, from <dir>/<listing language>.json (for example en-us.json). Limits are the Store's
 // ("Description": 10,000 characters; "Short description": 1,000).
 export const TEXT_FIELDS = { description: 10000, shortDescription: 1000 };
+// `features` is the listing's bullet list: an array of lines, at most 20, each at most 200 characters.
+export const FEATURES = { count: 20, length: 200 };
 
 /** The listing text files, <dir>/<language>.json: [{language, fields}]. Throws on a field it does not set, or one that is empty, not text or too long. */
 export function collectText(dir) {
@@ -138,7 +140,13 @@ export function collectText(dir) {
         }
         const fields = {};
         for (const [field, value] of Object.entries(data ?? {})) {
-            if (!(field in TEXT_FIELDS)) problems.push(`${name}: "${field}" is not a field this script sets (${Object.keys(TEXT_FIELDS).join(", ")})`);
+            if (field === "features") {
+                const lines = Array.isArray(value) ? value : null;
+                if (!lines || lines.length === 0 || lines.some((l) => typeof l !== "string" || l.trim() === "")) problems.push(`${name}: "features" must be a list of text lines that are not empty`);
+                else if (lines.length > FEATURES.count) problems.push(`${name}: "features" has ${lines.length} lines, the Store takes ${FEATURES.count}`);
+                else if (lines.some((l) => [...l].length > FEATURES.length)) problems.push(`${name}: a "features" line is over ${FEATURES.length} characters`);
+                else fields.features = lines.map((l) => l.trim());
+            } else if (!(field in TEXT_FIELDS)) problems.push(`${name}: "${field}" is not a field this script sets (${[...Object.keys(TEXT_FIELDS), "features"].join(", ")})`);
             else if (typeof value !== "string" || value.trim() === "") problems.push(`${name}: "${field}" must be text that is not empty`);
             else if ([...value].length > TEXT_FIELDS[field]) problems.push(`${name}: "${field}" is ${[...value].length} characters, the Store takes ${TEXT_FIELDS[field]}`);
             else fields[field] = value.trim();
@@ -161,7 +169,13 @@ export function applyText(submission, texts) {
         const key = findListingKey(next, language);
         const base = (next.listings[key].baseListing ??= {});
         for (const [field, value] of Object.entries(fields)) {
-            if (field === "shortDescription" && !(field in base)) {
+            if (field === "features") {
+                if (JSON.stringify(base.features ?? []) === JSON.stringify(value)) lines.push(`${key} features: already these ${value.length} lines`);
+                else {
+                    base.features = value;
+                    lines.push(`${key} features: set (${value.length} lines)`);
+                }
+            } else if (field === "shortDescription" && !(field in base)) {
                 lines.push(`${key} ${field}: skipped, the draft's listing has no such field`);
             } else if (base[field] === value) {
                 lines.push(`${key} ${field}: already this text`);

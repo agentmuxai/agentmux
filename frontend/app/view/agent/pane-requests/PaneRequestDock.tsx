@@ -23,6 +23,7 @@ import { Button } from "@/app/element/ui";
 
 import { paneRequests, type PaneRequest } from "@/app/store/pane-requests";
 import "./pane-requests.scss";
+import { t } from "@/app/i18n/i18n";
 
 function Drawn(props: { request: PaneRequest }): JSX.Element {
     return <Dynamic component={props.request.Component} {...props.request.props} close={() => paneRequests.close(props.request.id)} />;
@@ -35,13 +36,13 @@ export function PaneRequestDock(props: { blockId: string }): JSX.Element {
     const rest = createMemo(() => cards().filter((r) => r !== shown()));
     return (
         <Show when={shown()}>
-            <div class="pane-request-dock" data-testid="pane-request-dock" data-toast-avoid data-operator-only={shown()?.operatorOnly ? "" : undefined} role="region" aria-label="Waiting for you">
+            <div class="pane-request-dock" data-testid="pane-request-dock" data-toast-avoid data-operator-only={shown()?.operatorOnly ? "" : undefined} role="region" aria-label={t("paneRequestDock.aria")}>
                 <Show when={shown()} keyed>
                     {(r) => <Drawn request={r} />}
                 </Show>
                 <Show when={rest().length > 0}>
                     <div class="pane-request-more" data-testid="pane-request-more">
-                        <span class="pane-request-more-count">{rest().length} more:</span>
+                        <span class="pane-request-more-count">{t("paneRequestDock.more", { n: rest().length })}</span>
                         <For each={rest()}>
                             {(r) => (
                                 <Button tone="quiet" class="pane-request-more-item" data-request-source={r.source} data-operator-only={r.operatorOnly ? "" : undefined} onClick={() => setPicked(r.id)}>

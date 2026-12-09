@@ -2592,6 +2592,107 @@ async fn bypass_is_granted_only_through_the_host_and_lifts_approvals_on_its_site
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
 }
 
+/// What `request_bypass` answers for each way the request can be refused and for each answer the
+/// person gives: bad powers, no reason, Allow but ask each line, Always, and a take-over during the banner.
+#[tokio::test]
+async fn a_bypass_request_is_refused_or_answered_by_what_the_person_chooses() {
+    use axum::http::StatusCode;
+    let state = test_state();
+    let ws_id = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() })
+        .await
+        .iter()
+        .find_map(|e| match e {
+            Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let tab_id = dispatch_apply(&state, Command::CreateTab { workspace_id: ws_id, name: "t".into() })
+        .await
+        .iter()
+        .find_map(|e| match e {
+            Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let own = stand_in_pane(&state, &tab_id).await;
+    let (agent, auth) = signed_agent_on(&state, &own);
+    let fake = BypassFakeHost::default();
+    *fake.url.lock().unwrap() = "https://github.com/example/repo/issues/1".into();
+    let port = fake.serve().await;
+    *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port, token: "host-ipc-token".into() });
+    let app = crate::server::build_router(state.clone());
+    let host = [("X-Host-Token", "host-ipc-token")];
+    let (s, body) = post_json(&app, "/api/v1/ui/browser/open", merged(&auth, serde_json::json!({ "url": "https://github.com/" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let pane = body["data"]["pane"].as_str().unwrap().to_string();
+    let request = |extra: serde_json::Value| {
+        let mut base = serde_json::json!({ "pane": pane, "reason": "Delete 75 old drafts" });
+        base.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        merged(&auth, base)
+    };
+    // The person's answer to the banner, then the agent's reply.
+    let ask_and_answer = |extra: serde_json::Value, decision: &'static str| {
+        let (app, state, pane, host, req) = (app.clone(), state.clone(), pane.clone(), host, request(extra));
+        async move {
+            let asking = {
+                let (app, req) = (app.clone(), req.clone());
+                tokio::spawn(async move { post_json(&app, "/api/v1/ui/browser/request_bypass", req).await })
+            };
+            let banner = wait_for_banner(&state, &pane).await;
+            let answer = serde_json::json!({ "block_id": pane, "id": banner["id"], "decision": decision });
+            let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer, &host).await;
+            assert_eq!(s, StatusCode::OK);
+            asking.await.unwrap()
+        }
+    };
+
+    // A power that does not exist, and no reason, are refused before anyone is asked.
+    let (s, body) = post_json(&app, "/api/v1/ui/browser/request_bypass", request(serde_json::json!({ "powers": ["no-such-power"] }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap_or_default().contains("unknown power"), "{body}");
+    let (s, body) = post_json(&app, "/api/v1/ui/browser/request_bypass", request(serde_json::json!({ "reason": "   " }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap_or_default().contains("what you need it for"), "{body}");
+
+    // Allow, but ask on each terminal line: the grant carries the asking form of the power.
+    let (s, body) = ask_and_answer(serde_json::json!({ "powers": ["terminal"] }), "approve_ask").await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["answer"], "granted");
+    let asking_form = crate::server::browser_powers::names(&[crate::server::browser_powers::Power::Clicks, crate::server::browser_powers::Power::TerminalAsk]);
+    assert_eq!(body["data"]["powers"], serde_json::json!(asking_form));
+    assert_eq!(body["data"]["always"], false);
+    let (s, _) = post_json(&app, "/api/v1/ui/browser/end_bypass", merged(&auth, serde_json::json!({ "pane": pane }))).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Always: the sites on the banner become a standing row, and the grant is made from it.
+    let (s, body) = ask_and_answer(serde_json::json!({}), "approve_always").await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["answer"], "granted");
+    assert_eq!(body["data"]["always"], true);
+    let (s, _) = post_json(&app, "/api/v1/ui/browser/end_bypass", merged(&auth, serde_json::json!({ "pane": pane }))).await;
+    assert_eq!(s, StatusCode::OK);
+    for row in crate::server::browser_standing::list().into_iter().filter(|r| r.agent == agent) {
+        let _ = crate::server::browser_standing::revoke(&state, &row.id);
+    }
+
+    // A take-over while the banner is up ends it: the agent is told it was declined and holds no grant.
+    let asking = {
+        let (app, req) = (app.clone(), request(serde_json::json!({})));
+        tokio::spawn(async move { post_json(&app, "/api/v1/ui/browser/request_bypass", req).await })
+    };
+    let banner = wait_for_banner(&state, &pane).await;
+    let oref = format!("block:{pane}");
+    let mut clear = crate::backend::obj::MetaMapType::new();
+    clear.insert("browser:owner_agent".into(), serde_json::Value::Null);
+    crate::server::browser_owner::guard_client_meta_write(&oref, &clear).unwrap();
+    crate::server::service::update_object_meta(&state.mstore, &oref, &clear).unwrap();
+    let _ = banner;
+    let (s, body) = tokio::time::timeout(std::time::Duration::from_secs(5), asking).await.expect("the request ends").unwrap();
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["answer"], "declined");
+    assert!(crate::server::browser_bypass::active_for(&pane, &agent).is_none());
+}
+
 /// The entries of `pane`'s action log, as the header reads them.
 fn logged(state: &AppState, pane: &str) -> Vec<serde_json::Value> {
     let block = state.mstore.must_get::<crate::backend::obj::Block>(pane).unwrap();

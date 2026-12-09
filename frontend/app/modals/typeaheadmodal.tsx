@@ -7,6 +7,7 @@ import { makeIconClass } from "@/util/util";
 import clsx from "clsx";
 import { createEffect, createSignal, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
+import { usePaneOverlay } from "@/app/platform/pane-overlay";
 
 import "./typeaheadmodal.scss";
 
@@ -248,6 +249,9 @@ const TypeAheadModal = (props: TypeAheadModalProps) => {
     createEffect(() => fitHeight(s));
     createEffect(() => placeModal(s));
     onMount(() => exposeFocusAndPosition(s));
+    // The picker is drawn over its pane: over a browser pane, the page is cut away (or hidden whole) under it,
+    // on every platform, and it takes the keyboard like a menu. The backdrop only catches clicks and paints nothing.
+    usePaneOverlay(() => s.refs.modal, { keys: true });
 
     const renderBackdrop = (onClick: () => void) => <div class="type-ahead-modal-backdrop" onClick={onClick}></div>;
 

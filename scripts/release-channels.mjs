@@ -28,6 +28,7 @@ const versionOfTag = (tag) => tag.replace(/^v/, "");
 
 export const SITE = "https://agentmux.ai";
 export const PACKAGES = "https://packages.agentmux.ai";
+export const AUR_INFO = "https://aur.archlinux.org/rpc/v5/info?arg[]=agentmux-bin";
 export const TAP_CASK = "https://raw.githubusercontent.com/agentmuxai/homebrew-tap/main/Casks/agentmux.rb";
 /** The files besides the manifest's own that a release holds: the signed envelope and its signatures. */
 const signedNames = (v) => [`AgentMux-${v}-manifest.json`, `AgentMux-${v}-envelope.json`, `AgentMux-${v}-envelope.json.sig`, `AgentMux-${v}-envelope.json.sshsig`];
@@ -188,6 +189,15 @@ const PROBES = {
         if (!dmg) return wrong("the manifest has no macOS disk image to check the cask against");
         const digest = /^\s*sha256 "([0-9a-f]{64})"/m.exec(cask)?.[1];
         return digest === dmg.sha256 ? ok() : wrong("the cask's digest is not the manifest's");
+    },
+
+    // The Arch User Repository package agentmux-bin (publish-aur.yml). Its version is `<release>-<pkgrel>`. Advisory in the release run:
+    // the AUR is a third party's server, and a package that lags is named, not a failed release.
+    async aur(ctx) {
+        const res = await ctx.get(AUR_INFO);
+        if (res.status !== 200) throw new Error(`the AUR answered ${res.status}`);
+        const served = JSON.parse(text(res)).results?.[0]?.Version;
+        return served?.replace(/-\d+$/, "") === ctx.version ? ok() : behind(served?.replace(/-\d+$/, ""), ctx.version);
     },
 
     // The documentation states no version yet (spec item 5): until it does there is nothing to read.

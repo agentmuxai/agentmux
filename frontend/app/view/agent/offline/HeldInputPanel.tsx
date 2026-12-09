@@ -4,6 +4,7 @@
 import { Button, CloseButton } from "@/app/element/ui";
 import { For, Show, type JSX } from "solid-js";
 import type { HeldInput, OfflineNotice } from "./offline-input";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Messages typed while the model API was unreachable, with Send now and
@@ -24,9 +25,9 @@ export function HeldInputPanel(props: {
             <Show when={props.held.length > 0}>
                 <div class="agent-pending-zone agent-held-zone" role="status">
                     <div class="agent-pending-header">
-                        <span class="agent-pending-header-text">Held: will send when the API is reachable</span>
+                        <span class="agent-pending-header-text">{t("heldInput.held")}</span>
                         <Button density="compact" icon="paper-plane" onClick={() => props.onSendNow()}>
-                            Send now
+                            {t("heldInput.sendNow")}
                         </Button>
                     </div>
                     <For each={props.held}>
@@ -35,10 +36,10 @@ export function HeldInputPanel(props: {
                                 <pre>{msg.text}</pre>
                                 <span class="agent-held-time">
                                     {props.clockTime(msg.heldAt)}
-                                    {msg.unconfirmed ? " · may have gone already" : ""}
+                                    {msg.unconfirmed ? ` ${t("heldInput.mayHaveGone")}` : ""}
                                 </span>
                                 <Button density="compact" tone="quiet" onClick={() => props.onCancel(msg.id)}>
-                                    Cancel
+                                    {t("heldInput.cancel")}
                                 </Button>
                             </div>
                         )}
@@ -52,11 +53,11 @@ export function HeldInputPanel(props: {
                         <Show when={n.retry}>
                             {(retry) => (
                                 <Button density="compact" icon="rotate-right" disabled={n.retryDisabled} onClick={() => retry()()}>
-                                    Retry
+                                    {t("heldInput.retry")}
                                 </Button>
                             )}
                         </Show>
-                        <CloseButton size="sm" label="Dismiss" onClick={() => props.onDismissNotice(n.id)} />
+                        <CloseButton size="sm" label={t("heldInput.dismiss")} onClick={() => props.onDismissNotice(n.id)} />
                     </div>
                 )}
             </For>

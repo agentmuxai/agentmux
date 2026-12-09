@@ -275,6 +275,23 @@ jobs:
       - name: Build the web UI
         run: node scripts/build-web.mjs --out dist/web
 
+      # The package leaves the web UI's source maps out (package-server.sh --strip-maps), as the desktop portables do, and they
+      # are packed here, from the build the package takes its web UI from, into this leg's own archive (each platform builds its
+      # own web UI, so a chunk's hash can differ between legs). The pack checks every map first and fails the leg on a hole.
+      - name: Pack the web UI's source maps
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
+          bash scripts/pack-frontend-maps.sh "headless-${{ matrix.os }}-${{ matrix.arch }}" "$version" dist-maps dist/web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-web-maps-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-maps/AgentMux_*_headless-*-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 14
+
       # The build's own time stamp, from the release commit (the same on every leg and on a rebuild), in the form the
       # server's own build label has (`20261020.101010`): `agentmux version --json` and the server's start-up line say
       # which build it is, and "dev" when this is not set.
@@ -387,7 +404,7 @@ jobs:
         shell: bash
         run: |
           bash scripts/package-server.sh --os "${{ matrix.os }}" --arch "${{ matrix.arch }}" \
-            --bin-dir target/fast-release --web-dir dist/web --out dist-server
+            --bin-dir target/fast-release --web-dir dist/web --out dist-server --strip-maps
           ls -l dist-server
 
       # What was packed, not what was built: unpack it and run it as a user would.
@@ -920,7 +937,7 @@ jobs:
         run: |
           chmod +x signed/*
           bash scripts/package-server.sh --os "${{ matrix.os }}" --arch "${{ matrix.arch }}" \
-            --bin-dir signed --web-dir dist/web --out dist-server --app-dir "app-check/AgentMux Headless.app"
+            --bin-dir signed --web-dir dist/web --out dist-server --app-dir "app-check/AgentMux Headless.app" --strip-maps
           ls -l dist-server
 
       - name: Run the package

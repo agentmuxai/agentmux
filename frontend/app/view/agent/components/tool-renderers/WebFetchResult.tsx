@@ -26,6 +26,7 @@ import {
 import { byName, type ToolRendererEntry } from "./registry";
 import { faviconSrc as faviconFor, hostname, openUrl, prettyUrl } from "./url";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 function WebFetchResult(props: { node: ToolNode }): JSX.Element {
     const data = extractFetchResult(props.node.result);
@@ -99,7 +100,7 @@ function FetchResultView(props: { data: FetchResultData }): JSX.Element {
 
             <Show when={props.data.truncated}>
                 <div class="agent-fetch-truncated">
-                    ⚠ Content truncated
+                    {t("webFetchResult.truncated")}
                 </div>
             </Show>
         </div>

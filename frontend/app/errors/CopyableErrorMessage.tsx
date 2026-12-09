@@ -5,6 +5,7 @@ import { createSignal, type JSX } from "solid-js";
 import { IconButton } from "@/element/ui";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { redactSecrets } from "./redact";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * An inline error message with its own small copy button — for a message
@@ -39,11 +40,11 @@ export function CopyableErrorMessage(props: { message: string; class: string }):
             <span class={`${props.class}-text`}>{props.message}</span>
             <IconButton
                 icon={copied() ? "check" : "copy"}
-                label="Copy error message"
+                label={t("copyableError.copy")}
                 tooltip={false}
                 class={`${props.class}-copy-btn`}
                 onClick={copy}
-                title={copied() ? "Copied!" : "Copy error message"}
+                title={copied() ? t("copyableError.copied") : t("copyableError.copy")}
             />
         </div>
     );

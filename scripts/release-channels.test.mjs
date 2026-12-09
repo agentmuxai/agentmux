@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { CHANNELS, checkChannels, decompress, failing, highest, line, PACKAGES, SITE, TAP_CASK, waitForChannels } from "./release-channels.mjs";
+import { AUR_INFO, CHANNELS, checkChannels, decompress, failing, highest, line, PACKAGES, SITE, TAP_CASK, waitForChannels } from "./release-channels.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const TAG = "v0.60.55";
@@ -51,6 +51,7 @@ function world(change = () => {}) {
         "https://ghcr.io/token?scope=repository:agentmuxai/agent-base:pull": r(200, JSON.stringify({ token: "t" })),
         [`https://ghcr.io/v2/agentmuxai/agent-base/manifests/${V}`]: r(200, "", { "docker-content-digest": BASE_DIGEST }),
         [`https://ghcr.io/v2/agentmuxai/agent-base/manifests/${V}-developer`]: r(200, "", { "docker-content-digest": DEV_DIGEST }),
+        [AUR_INFO]: r(200, JSON.stringify({ resultcount: 1, results: [{ Name: "agentmux-bin", Version: `${V}-1` }] })),
         [TAP_CASK]: r(200, `cask "agentmux" do\n  version "${V}"\n  sha256 "${sha(files[`AgentMux_${V}_arm64.dmg`])}"\nend\n`),
     };
     change(pages, r);
@@ -76,6 +77,7 @@ describe("release channel ledger", () => {
             "linux-repositories": "ok",
             "container-image": "ok",
             homebrew: "ok",
+            aur: "ok",
             documentation: "off",
         });
         expect(failing(results)).toEqual([]);
@@ -211,6 +213,19 @@ end
         // once it is ok it carries no mark
         const fine = await checkChannels({ tag: TAG, repo: REPO, get: world(), advisory: ["homebrew"] });
         expect(fine.homebrew.advisory).toBeUndefined();
+    });
+
+    it("the AUR channel reads the package's version without its release number, and a missing or older package is behind", async () => {
+        const aur = (body) => world((p, r) => (p[AUR_INFO] = r(200, JSON.stringify(body))));
+        const older = await checkChannels({ tag: TAG, repo: REPO, get: aur({ results: [{ Version: "0.60.54-2" }] }), only: ["aur"] });
+        expect(older.aur).toEqual({ status: "behind", detail: "serves 0.60.54, release is 0.60.55" });
+        const none = await checkChannels({ tag: TAG, repo: REPO, get: aur({ resultcount: 0, results: [] }), only: ["aur"] });
+        expect(none.aur).toEqual({ status: "behind", detail: "serves none, release is 0.60.55" });
+        const rebuilt = await checkChannels({ tag: TAG, repo: REPO, get: aur({ results: [{ Version: `${V}-3` }] }), only: ["aur"] });
+        expect(rebuilt.aur.status).toBe("ok");
+        const down = await checkChannels({ tag: TAG, repo: REPO, get: world((p, r) => (p[AUR_INFO] = r(503))), only: ["aur"], advisory: ["aur"] });
+        expect(down.aur).toMatchObject({ status: "unreachable", detail: "the AUR answered 503", advisory: true });
+        expect(failing(down)).toEqual([]);
     });
 
     it("reads only the channels it is asked for", async () => {
