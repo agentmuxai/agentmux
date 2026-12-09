@@ -11,11 +11,11 @@
 //!
 //! The Cognito app client behind those rows is ACCOUNT-scoped, not per
 //! agent: `/agents/provision` returns the same client_id/client_secret for
-//! every agent of an account (the cloud records which agent_ids the account
-//! owns separately). Cognito bills every `client_credentials` request, so
-//! the access token is cached against that client, not against an agent: a
-//! lookup reads whichever of the client's rows holds it, and a fetch is
-//! written to all of them. One token per account per token lifetime.
+//! every agent of an account. Cognito bills every `client_credentials`
+//! request, so the access token is cached against that client, not against
+//! an agent: a lookup reads whichever of the client's rows holds it, and a
+//! fetch is written to all of them. One token per account per token
+//! lifetime.
 
 use rusqlite::params;
 

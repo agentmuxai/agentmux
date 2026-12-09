@@ -9,10 +9,9 @@
 //! account-level MUXBUS_TOKEN for every /reactive/* call. This module gets
 //! each agent its own bound Cognito identity instead:
 //!   1. provision_agent_client(): calls POST /agents/provision using the
-//!      human's own PKCE token, receiving a Cognito client_id/client_secret
-//!      for this account (the cloud records that the account owns this
-//!      agent_id). One-time per account for the client itself (idempotent
-//!      server-side; cached locally in db_agent_credentials).
+//!      human's own PKCE token, receiving the account's Cognito
+//!      client_id/client_secret. One-time per account for the client itself
+//!      (idempotent server-side; cached locally in db_agent_credentials).
 //!   2. ensure_agent_credential(): returns a live access_token for that
 //!      agent, provisioning on first use and re-fetching via
 //!      client_credentials whenever the cached token has expired. A client
@@ -24,9 +23,8 @@
 //! access token is cached against that client, not the agent (see
 //! backend::storage::agent_credentials): the first agent of the account to
 //! need one fetches it, and every other agent is served from that cache for
-//! the token's 24-hour lifetime. The account's billing tier is still re-read
-//! by the relay from the account registry on each request (its own 5-minute
-//! cache), so a tier change does not wait for the token to expire.
+//! the token's 24-hour lifetime. A billing-tier change is picked up without
+//! waiting for the token to expire.
 //!
 //! Callers (cloud_subscriber.rs) fall back to the shared MUXBUS_TOKEN
 //! whenever this returns None — provisioning failure must never block
