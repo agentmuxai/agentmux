@@ -46,7 +46,7 @@ const procs = (list) => JSON.stringify(list.map(([pid, ppid, name, startedAt]) =
 describe("the Windows driver", () => {
     it("has every method of the driver contract", () => {
         expect(() => assertDriver(setup(() => "").driver)).not.toThrow();
-        expect(setup(() => "").driver.metric).toBe("private_working_set");
+        expect(setup(() => "").driver.metric).toBe("private_bytes");
     });
 
     it("reads every process with its start time as epoch milliseconds, and accepts a lone object", async () => {
@@ -57,7 +57,7 @@ describe("the Windows driver", () => {
         expect(many.state.calls[0].script).toMatch(/Win32_Process/);
     });
 
-    it("reads the private working set with the process list in one call when asked", async () => {
+    it("reads the private bytes and the working set with the process list in one call when asked", async () => {
         const { driver, state } = setup(() => JSON.stringify([{ pid: 100, ppid: 1, name: "app.exe", exe: "C:/x/app.exe", startedAt: 5, privateBytes: 1234 }, { pid: 4, ppid: 0, name: "System", exe: null, startedAt: 1, privateBytes: null }]));
         const list = await driver.processSnapshot({ memory: true });
         expect(list.map((p) => p.privateBytes)).toEqual([1234, null]);
@@ -74,10 +74,10 @@ describe("the Windows driver", () => {
         expect(given).toMatchObject({ echo: false, evidenceDir: "C:/out/evidence/run-1" });
         await driver.disarm();
     });
-    it("sums the private working set of the asked pids, and says when one could not be read", async () => {
+    it("sums the private bytes of the asked pids, and says when one could not be read", async () => {
         const { driver, state } = setup(() => JSON.stringify([{ pid: 10, bytes: 100 }, { pid: 11, bytes: 50 }]));
         expect(await driver.memory([10, 11])).toEqual({ bytes: 150, byPid: { 10: 100, 11: 50 }, partial: false });
-        expect(state.calls[0].script).toMatch(/WorkingSetPrivate/);
+        expect(state.calls[0].script).toMatch(/PrivateBytes/);
         expect(state.calls[0].script).toMatch(/IDProcess=10 OR IDProcess=11/);
         expect((await driver.memory([10, 11, 12])).partial).toBe(true);
         expect(await driver.memory([])).toEqual({ bytes: 0, byPid: {}, partial: false });
@@ -169,6 +169,11 @@ describe("the Windows driver", () => {
         expect(await driver.firstContent({ timeoutMs: 1000 })).toBe(3000);
         h.emit({ event: "echo", t: null, error: "the window could not be brought to the front, so nothing was typed" });
         expect(await driver.firstEcho({ timeoutMs: 1000 })).toBeNull();
+        expect(driver.echoNote()).toBe("no echo: the window could not be brought to the front, so nothing was typed");
+        h.emit({ event: "echo", t: 4000, attempts: 3 });
+        expect(driver.echoNote()).toBe("the echo was answered at attempt 3");
+        h.emit({ event: "echo", t: 4000, attempts: 1 });
+        expect(driver.echoNote()).toBeNull();
     });
     it("gives the helper the launched process at once, before the tree's first full list", async () => {
         const h = fakeHelper();
@@ -203,6 +208,12 @@ describe("the Windows driver", () => {
 describe("the screen helper's script", () => {
     // The C# source sits in a double-quoted here-string, where PowerShell reads a backtick as an escape (`a is a bell, `n a newline) and a
     // dollar sign as a variable: either one breaks the compile on a Windows host, and nothing else here compiles it.
+    it("asks for the character twice, retries once the window settles again, and keeps the pointer out of the picture", () => {
+        const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8");
+        expect(text.match(/SendWait\("x"\)/g)).toHaveLength(2);
+        expect(text).toContain("did not follow the character a second time");
+        expect(text).toContain("[System.Windows.Forms.Cursor]::Position");
+    });
     it("accepts an echo only when erasing the character puts the changed cells back", () => {
         const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8");
         expect(text).toContain("{BACKSPACE}");

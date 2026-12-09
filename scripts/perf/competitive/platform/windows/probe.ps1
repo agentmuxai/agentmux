@@ -7,6 +7,7 @@
 # Each answer is one JSON line on standard output: {"event": "ready" | "window" | "content" | "echo", "t": <epoch ms or null>, ...}.
 # With -EvidenceDir it also saves a small picture of the window at each step, so a person can check the markers by eye.
 # With -StopAfter content it stops once content is seen and never types (a memory run must not type into the product).
+# The echo limit is shorter than the driver's own wait for the marker, so the reason for a missing echo reaches the run's notes.
 # The processes that count are read from a file the driver keeps current, so the tree can grow while the helper watches.
 # Times are the system clock in epoch milliseconds, the same clock the driver reads process start times on.
 # Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md section 4.1.
@@ -14,7 +15,7 @@ param(
     [Parameter(Mandatory = $true)][string]$PidsFile,
     [int]$TimeoutMs = 600000,
     [int]$ContentTimeoutMs = 120000,
-    [int]$EchoTimeoutMs = 120000,
+    [int]$EchoTimeoutMs = 90000,
     [int]$Cols = 96,
     [int]$Rows = 54,
     [double]$ContentFraction = 0.02,
@@ -157,6 +158,12 @@ function Shot($name) {
     if (-not $EvidenceDir -or $hwnd -eq 0) { return }
     try { [void](New-Item -ItemType Directory -Force -Path $EvidenceDir); [void][Probe]::SavePng($hwnd, (Join-Path $EvidenceDir ("{0}-{1}.png" -f $name, (Now-Ms))), 640) } catch { }
 }
+# The pointer is moved to the right edge of the screen, so no button under it shows a tooltip or a hover colour in the frames compared.
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($screen.Right - 1), [int]($screen.Top + $screen.Height / 2))
+} catch { }
 Say "ready" (Now-Ms) $null
 
 # 1. The first window of the tree. The process list is read again on every pass: the tree grows while the product starts.
@@ -203,66 +210,103 @@ if ($null -eq $content) { Say "echo" $null $null; exit 0 }
 if ($StopAfter -eq "content") { exit 0 }
 
 # 3. Interactive. The window is settled when it has not changed for QuietMs: not one change in more than a few cells, and no cell that has
-# been changing lately (a progress panel that ticks, a splash that animates). A clock or a graph that changes once a second leaves quiet
-# gaps between its ticks, so it does not stop the window settling. The marker is the moment the last change ended. Then the cells that
-# change by themselves are learned for a moment, a marker character is typed, and the window must answer it in a cell that does not.
+# been changing lately (a progress panel that ticks, a splash that animates). Then the cells that change by themselves are learned for a
+# moment, and a marker character must be answered twice: typed, erased, typed again, erased, with the same cells changing and going back
+# each time. A splash that closes, a tooltip or a screen that is still loading cannot follow two keystrokes. When it does not answer, the
+# helper waits for the window to settle again and retries. The marker is the first moment the window settled, or the end of the last
+# large change before the attempt that was answered, whichever is later.
 $cells = $Cols * $Rows
 $limitCells = [Math]::Max(3, [int]($cells * $QuietFraction))
-$activity = New-Object single[] $cells
-$prev = [Probe]::Grid($hwnd, $Cols, $Rows)
-$quietFrom = $null; $settled = $null
+$script:previous = $null
+$script:bigChange = $null
+
+# A frame of the window; remembers when a frame last differed from the one before it in more than a few cells.
+function Grab {
+    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
+    if ($null -ne $g) {
+        if ($null -ne $script:previous -and [Probe]::Changed($script:previous, $g, $null, 0, $Cols, 12) -gt $limitCells) { $script:bigChange = Now-Ms }
+        $script:previous = $g
+    }
+    return , $g
+}
+
+# The first frame within 1.5 s that passes the test, or nothing.
+function Await($test) {
+    $by = (Now-Ms) + 1500
+    while ((Now-Ms) -lt $by) {
+        $g = Grab
+        if ($null -ne $g -and (& $test $g)) { return , $g }
+    }
+    return $null
+}
+
+# Types the character twice, erasing it each time, and says whether the window followed every keystroke.
+function Test-Echo($mask) {
+    $before = Grab
+    [System.Windows.Forms.SendKeys]::SendWait("x")
+    $typed = Await { param($g) [Probe]::Changed($before, $g, $mask, 0, $Cols, 20) -ge 2 }
+    if ($null -eq $typed) {
+        # Take back a character the product may be holding until it is ready.
+        [System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
+        $script:problem = "the window settled but did not answer the typed character"
+        return $false
+    }
+    Shot "echo"
+    $isBack = { param($g) $r = [Probe]::Reverted($before, $typed, $g, $mask, 20); $r[0] -ge 2 -and $r[1] -ge [Math]::Ceiling($r[0] / 2.0) }
+    $isThere = { param($g) $r = [Probe]::Reverted($before, $typed, $g, $mask, 20); $r[0] -ge 2 -and ($r[0] - $r[1]) -ge [Math]::Ceiling($r[0] / 2.0) }
+    [System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
+    if ($null -eq (Await $isBack)) {
+        $script:problem = "the window changed after the character was typed, but the change did not go back when it was erased, so it was not taken for an echo"
+        return $false
+    }
+    [System.Windows.Forms.SendKeys]::SendWait("x")
+    $again = Await $isThere
+    [System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
+    if ($null -eq $again -or $null -eq (Await $isBack)) {
+        $script:problem = "the window did not follow the character a second time, so the first change was not taken for an echo"
+        return $false
+    }
+    return $true
+}
+
+$echo = $null; $attempts = 0; $firstSettled = $null; $lastBig = $null
+$script:problem = "the window never settled: it kept changing until the wait ended"
 $until = (Now-Ms) + $EchoTimeoutMs
 $nextShot = (Now-Ms) + 10000
-while ((Now-Ms) -lt $until -and $null -eq $settled) {
-    if ((Now-Ms) -ge $nextShot) { Shot "settling"; $nextShot += 10000 }
-    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-    $t = Now-Ms
-    if ($null -eq $g -or $null -eq $prev) { $prev = $g; $quietFrom = $null; continue }
-    $r = [Probe]::Activity($prev, $g, $activity, 12, 0.3, 0.8)
-    $prev = $g
-    if ($r[0] -le $limitCells -and $r[1] -le $limitCells) {
-        if ($null -eq $quietFrom) { $quietFrom = $t } elseif (($t - $quietFrom) -ge $QuietMs) { $settled = $quietFrom }
-    } else { $quietFrom = $null }
-}
-if ($null -eq $settled) { Say "echo" $null @{ error = "the window never settled: it kept changing until the wait ended" }; exit 0 }
-Shot "settled"
-if (-not [Probe]::Foreground($hwnd)) { Say "echo" $null @{ error = "the window could not be brought to the front, so nothing was typed"; settledAt = $settled }; exit 0 }
-Add-Type -AssemblyName System.Windows.Forms
-$mask = New-Object bool[] $cells
-$prev = [Probe]::Grid($hwnd, $Cols, $Rows)
-$learn = (Now-Ms) + 1200
-while ((Now-Ms) -lt $learn) {
-    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-    if ($null -eq $g -or $null -eq $prev) { $prev = $g; continue }
-    [Probe]::Mark($prev, $g, $mask, 12)
-    $prev = $g
-}
-$echo = $null
-$problem = "the window settled but did not answer the typed character"
-for ($try = 0; $try -lt 3 -and $null -eq $echo; $try++) {
-    $before = [Probe]::Grid($hwnd, $Cols, $Rows)
-    [System.Windows.Forms.SendKeys]::SendWait("x")
-    $answerBy = (Now-Ms) + 1500
-    $detected = $false
-    while ((Now-Ms) -lt $answerBy -and -not $detected) {
-        $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-        if ($null -ne $g -and [Probe]::Changed($before, $g, $mask, 0, $Cols, 20) -ge 2) {
-            # Something changed. It is the answer to the character only if erasing the character puts the cells back.
-            $detected = $true
-            $typed = $g
-            [System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
-            $proofBy = (Now-Ms) + 1500
-            $proved = $false
-            while ((Now-Ms) -lt $proofBy -and -not $proved) {
-                $e = [Probe]::Grid($hwnd, $Cols, $Rows)
-                if ($null -ne $e) {
-                    $r = [Probe]::Reverted($before, $typed, $e, $mask, 20)
-                    if ($r[0] -ge 2 -and $r[1] -ge [Math]::Ceiling($r[0] / 2.0)) { $proved = $true }
-                }
-            }
-            if ($proved) { $echo = $settled } else { $problem = "the window changed after the character was typed, but the change did not go back when it was erased, so it was not taken for an echo" }
-        }
+while ((Now-Ms) -lt $until -and $null -eq $echo) {
+    $activity = New-Object single[] $cells
+    $prev = Grab
+    $quietFrom = $null; $settled = $null
+    while ((Now-Ms) -lt $until -and $null -eq $settled) {
+        if ((Now-Ms) -ge $nextShot) { Shot "settling"; $nextShot += 10000 }
+        $g = Grab
+        $t = Now-Ms
+        if ($null -eq $g -or $null -eq $prev) { $prev = $g; $quietFrom = $null; continue }
+        $r = [Probe]::Activity($prev, $g, $activity, 12, 0.3, 0.8)
+        $prev = $g
+        if ($r[0] -le $limitCells -and $r[1] -le $limitCells) {
+            if ($null -eq $quietFrom) { $quietFrom = $t } elseif (($t - $quietFrom) -ge $QuietMs) { $settled = $quietFrom }
+        } else { $quietFrom = $null }
+    }
+    if ($null -eq $settled) { break }
+    if ($null -eq $firstSettled) { $firstSettled = $settled }
+    if ($attempts -lt 3) { Shot "settled" }
+    if (-not [Probe]::Foreground($hwnd)) { $script:problem = "the window could not be brought to the front, so nothing was typed"; break }
+    $mask = New-Object bool[] $cells
+    $prev = Grab
+    $learn = (Now-Ms) + 1200
+    while ((Now-Ms) -lt $learn) {
+        $g = Grab
+        if ($null -eq $g -or $null -eq $prev) { $prev = $g; continue }
+        [Probe]::Mark($prev, $g, $mask, 12)
+        $prev = $g
+    }
+    $attempts++
+    $bigBeforeTyping = $script:bigChange
+    if (Test-Echo $mask) {
+        $echo = [Math]::Max([Math]::Max([long]$firstSettled, [long]$lastBig), [long]$bigBeforeTyping)
+    } else {
+        $lastBig = $script:bigChange
     }
 }
-Shot "echo"
-if ($null -eq $echo) { Say "echo" $null @{ error = $problem; settledAt = $settled } } else { Say "echo" $echo $null }
+if ($null -eq $echo) { Shot "echo-failed"; Say "echo" $null @{ error = $script:problem; attempts = $attempts; settledAt = $firstSettled } } else { Say "echo" $echo @{ attempts = $attempts } }

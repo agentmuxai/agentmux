@@ -144,9 +144,16 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
         async firstContent({ timeoutMs }) {
             return armed ? eventTime("content", timeoutMs) : null;
         },
-        /** Types the marker character every 50 ms and waits for any cell of the lower part of the window, outside the ones that change by themselves, to change. */
+        /** The moment the window settled and then followed a typed character, as the helper proves it. */
         async firstEcho({ timeoutMs }) {
             return armed ? eventTime("echo", timeoutMs) : null;
+        },
+        /** What the helper said about the echo, for the run's notes: why there is none, or how many attempts it took; null when there is nothing to say. */
+        echoNote() {
+            const e = armed?.events.echo;
+            if (!e) return null;
+            if (e.error) return `no echo: ${e.error}${e.attempts ? ` (${e.attempts} attempts)` : ""}`;
+            return e.attempts > 1 ? `the echo was answered at attempt ${e.attempts}` : null;
         },
     };
     return watcher;
