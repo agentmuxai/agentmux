@@ -626,7 +626,13 @@ impl AcpStdoutReader {
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
             let request = harness_options::switch_request(id, session, &config_id, &value);
+            // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
+            if config_id == harness_options::MODELS_BLOCK_ID {
+                let (nobody, _) = tokio::sync::oneshot::channel();
+                self.inner_clone.lock().unwrap().option_switches.insert(id, (nobody, Some(value.clone())));
+            }
             if tx.try_send(request.to_string()).is_err() {
+                self.inner_clone.lock().unwrap().option_switches.remove(&id);
                 tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
             }
         }

@@ -825,3 +825,31 @@ async fn a_refused_set_model_leaves_the_shown_model_as_it_was() {
     assert_eq!(result, Err("unknown model".to_string()));
     assert_eq!(shown_model(&c).as_deref(), Some("openrouter:a/one"));
 }
+
+/// A pane whose picked model is not the one the session opens on is moved to it with `session/set_model`, and the pane then
+/// shows the model it moved to (the answer carries no options), so a later pick of the first one is not skipped as current.
+#[tokio::test]
+async fn a_picked_model_applied_at_session_open_is_shown_once_the_harness_takes_it() {
+    let block_id = uuid::Uuid::new_v4().to_string();
+    let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    block.meta.insert("agentProvider".into(), json!("hermes"));
+    block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "openrouter:b/two" }));
+    store.insert(&mut block).unwrap();
+    let c = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    c.set_session_for_test(tx, "sess-h");
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block_id.clone();
+    r.mstore_clone = Some(store.clone());
+
+    let listed = json!([{ "modelId": "openrouter:a/one", "name": "a/one" }, { "modelId": "openrouter:b/two", "name": "b/two" }]);
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "sess-h", "models": { "availableModels": listed, "currentModelId": "openrouter:a/one" } } }).to_string());
+    let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("the picked model was sent")).unwrap();
+    assert_eq!((sent["method"].as_str(), sent["params"]["modelId"].as_str()), (Some("session/set_model"), Some("openrouter:b/two")));
+    assert_eq!(shown_model(&c).as_deref(), Some("openrouter:a/one"), "not shown as moved before the harness answers");
+
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": sent["id"], "result": {} }).to_string());
+    assert_eq!(shown_model(&c).as_deref(), Some("openrouter:b/two"));
+    assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
+}
