@@ -51,7 +51,7 @@ function WorkspaceElem(): JSX.Element {
     const ws = atoms.workspace;
     // Keep inactive tabs laid out, the way pane tabs keep hidden members
     // (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.1):
-    // `visibility: hidden` instead of `content-visibility: hidden`, so a
+    // `opacity: 0` and `inert` instead of `content-visibility: hidden`, so a
     // returning tab has no layout to catch up on. The default; set
     // `window:keepinactivetabslaidout` to `false` for the old behavior.
     const keepLaidOut = keepInactiveTabsLaidOut;
@@ -452,9 +452,8 @@ function WorkspaceElem(): JSX.Element {
                                         // above. Only the active tab may receive pointer events;
                                         // every inactive one lets clicks pass through to it.
                                         "pointer-events": shown()["pointer-events"],
-                                        // A tab kept laid out but not shown: opacity 0 too,
-                                        // so nothing inside can paint through visibility:hidden
-                                        // (window-tab-visibility.ts).
+                                        // A tab kept laid out but not shown: opacity 0, with `inert`
+                                        // below for focus and clicks (window-tab-visibility.ts).
                                         opacity: shown().opacity ?? undefined,
                                         // The displayed tab sits above one still leaving
                                         // (content-visibility: hidden, not yet pointer-events: none).
@@ -488,6 +487,7 @@ function WorkspaceElem(): JSX.Element {
                                     // Overlays in a hidden tab cut no hole through the
                                     // shown tab's browser panes (pane-overlay.ts HIDDEN_TAB_ATTR).
                                     data-window-tab-hidden={tid === displayTabId() ? undefined : ""}
+                                    inert={shown().inert} // no focus, clicks or accessibility tree for a tab kept laid out and not shown
                                 >
                                     <WindowTabDisplayedProvider value={() => tid === displayTabId()}>
                                         <WindowTabIdProvider value={tid}>

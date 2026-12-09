@@ -13,19 +13,34 @@ describe("tabContainerVisibility", () => {
             "pointer-events": "none",
             "z-index": null,
             hiddenLaidOut: false,
+            inert: false,
         });
     });
 
-    it("kept laid out, hides an inactive tab with visibility and keeps it laid out", () => {
+    it("kept laid out, hides an inactive tab with opacity and inert and keeps it laid out", () => {
         expect(tabContainerVisibility(false, true, false)).toEqual({
             "content-visibility": "visible",
-            visibility: "hidden",
+            // No inherited property changes between shown and hidden: flipping `visibility` or `pointer-events` on the
+            // container restyled every element in the tab (570 to 750 ms of a 20-pane tab's switch).
+            visibility: null,
             // Nothing inside can paint through (a `visibility` transition would).
             opacity: "0",
-            "pointer-events": "none",
+            "pointer-events": "auto",
             "z-index": null,
             hiddenLaidOut: true,
+            // No focus, no clicks, out of the accessibility tree.
+            inert: true,
         });
+    });
+
+    it("changes no inherited property between a tab kept laid out being shown and hidden", () => {
+        const shown = tabContainerVisibility(true, true, false);
+        for (const hidden of [tabContainerVisibility(false, true, false), tabContainerVisibility(false, true, false, true), tabContainerVisibility(false, true, false, false, true)]) {
+            expect(hidden.visibility).toBe(shown.visibility);
+            expect(hidden["pointer-events"]).toBe(shown["pointer-events"]);
+            expect(hidden.inert).toBe(true);
+        }
+        expect(shown.inert).toBe(false);
     });
 
     it("shows the displayed tab the same way in both modes", () => {
@@ -37,6 +52,7 @@ describe("tabContainerVisibility", () => {
                 "pointer-events": "auto",
                 "z-index": "1",
                 hiddenLaidOut: false,
+                inert: false,
             });
         }
     });
@@ -52,6 +68,7 @@ describe("tabContainerVisibility", () => {
             "pointer-events": "auto",
             "z-index": null,
             hiddenLaidOut: true,
+            inert: true,
         });
         expect(tabContainerVisibility(true, true, false, false)["z-index"]).toBe("1");
     });

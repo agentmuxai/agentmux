@@ -433,6 +433,14 @@
 // Declaring it only on the wrapper silently stopped every `@container
 // agent-pane` rule (_responsive.scss, _shell-node.scss, _composer-strip.scss)
 // from matching in the History tab and the Picker — caught by review on #3456.
+// Registered so it does not inherit: only `.agent-view` itself reads it. Unregistered, a custom property is inherited, and
+// setting it on a pane's root as the pane is shown again (the watermark comes back when its tab does) restyled every
+// element below it: one forced style recalculation of about 750 ms for 20 panes on a tab switch (measured on a 20-pane tab).
+@property --agent-watermark {
+    syntax: "*";
+    inherits: false;
+}
+
 .agent-view {
     container-type: inline-size;
     container-name: agent-pane;
