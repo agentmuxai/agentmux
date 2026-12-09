@@ -674,6 +674,8 @@
     "settings.window.showStatusBar.description": "The bar along the bottom with the backend dot, system stats, token and history totals, and the version. Hiding it frees a row of space; it comes back by itself if the backend goes down, and \"Toggle Status Bar\" in the command palette flips it",
     "settings.window.confirmTabClose.label": "Confirm before closing a tab",
     "settings.window.confirmTabClose.description": "Ask before closing a tab, instead of closing it at once",
+    "settings.window.lightTabShow.label": "Switch window tabs with less work up front",
+    "settings.window.lightTabShow.description": "A window tab opens with less work in the click itself: an agent pane measures its transcript once the tab is drawn, and the live end of a transcript skips drawing the rows that are off screen. Turn it off if a transcript looks wrong for a moment right after you switch tabs",
     "settings.window.confirmCloseWorking.label": "Warn before closing a window with working agents",
     "settings.window.confirmCloseWorking.description": "Ask before closing a window while an agent in it is mid-turn. Closing stops its agents; the window stays in the workspace, to reopen from the version panel",
     "settings.browser.profiles.label": "Browser profiles",

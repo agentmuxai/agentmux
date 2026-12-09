@@ -26,12 +26,12 @@ export function keepInactiveTabsLaidOut(): boolean {
 }
 
 /**
- * `window:lighttabshow`: off unless `true`. Showing a window tab does less in the click's own task: an agent
+ * `window:lighttabshow`: on unless set to `false`. Showing a window tab does less in the click's own task: an agent
  * pane's layout reads wait until the shown frame is drawn (`OneWayFlow.settleOnShow`), and the rows of its
  * live tail skip drawing while off screen (`content-visibility: auto`, set on the root by `workspace.tsx`).
  */
 export function lightTabShow(): boolean {
-    return getSettingsKeyAtom("window:lighttabshow")() === true;
+    return getSettingsKeyAtom("window:lighttabshow")() !== false;
 }
 
 /**
