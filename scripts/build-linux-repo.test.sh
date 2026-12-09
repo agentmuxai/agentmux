@@ -4,14 +4,15 @@
 #   scripts/build-linux-repo.test.sh
 #
 # Needs Docker. Builds a repository from two versions of a tiny `agentmux` .deb and .rpm, then checks that
-# real apt (Ubuntu 24.04), dnf (Fedora 42) and zypper (openSUSE Tumbleweed) install from it with the signature
-# checks on, that they refuse a tampered index, and that an upgrade finds the newer version.
+# real apt (Ubuntu 24.04), dnf (Fedora 42), zypper (openSUSE Tumbleweed) and pacman (Arch) install from it with the signature
+# checks on, that they refuse a tampered index, and that an upgrade finds the newer version. The Arch packages are stand-ins
+# too: a tar with a .PKGINFO, which is all pacman reads; the database is built by scripts/build-arch-repo-db.sh, in an Arch container.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d)"
 mkdir -p "$WORK/repo"
-cp "$HERE/build-linux-repo.sh" "$WORK/"
+cp "$HERE/build-linux-repo.sh" "$HERE/build-arch-repo-db.sh" "$WORK/"
 
 # MSYS_NO_PATHCONV: Git Bash must not rewrite the container paths below.
 export MSYS_NO_PATHCONV=1
@@ -27,7 +28,23 @@ trap cleanup EXIT
 
 # The three images come from a mirror that needs no Docker Hub sign-in, with retries (Docker Hub limits
 # anonymous pulls per address and CI runners share addresses); the runs below then find them on this machine.
-bash "$HERE/ci-docker-pull.sh" ubuntu:24.04 fedora:42 opensuse/tumbleweed
+bash "$HERE/ci-docker-pull.sh" ubuntu:24.04 fedora:42 opensuse/tumbleweed archlinux:base
+
+echo "== two stand-in pacman packages and the database (Arch) =="
+docker run --rm -v "$MOUNT:/w" archlinux:base bash -euc '
+mkdir -p /w/repo/arch/x86_64
+for v in 1.0.0 1.1.0; do
+    d=/tmp/pkg-$v; mkdir -p $d/opt/agentmux; echo $v >$d/opt/agentmux/version
+    printf "pkgname = agentmux\npkgbase = agentmux\npkgver = $v-1\npkgdesc = stand-in\nurl = https://example.invalid\nbuilddate = 1790000000\npackager = t <t@example.invalid>\nsize = 8\narch = x86_64\n" >$d/.PKGINFO
+    (cd $d && bsdtar --zstd -cf /w/repo/arch/x86_64/agentmux-$v-1-x86_64.pkg.tar.zst .PKGINFO opt)
+done
+bash /w/build-arch-repo-db.sh /w/repo/arch/x86_64
+# the database lists the newest version only, and its names are files, not links
+[ "$(bsdtar -xOf /w/repo/arch/x86_64/agentmux.db.tar.zst --include "agentmux-*/desc" | grep -c "^1.1.0-1$")" = 1 ]
+! bsdtar -tf /w/repo/arch/x86_64/agentmux.db.tar.zst | grep -q "agentmux-1.0.0-1"
+[ ! -L /w/repo/arch/x86_64/agentmux.db ] && [ ! -L /w/repo/arch/x86_64/agentmux.files ]
+cmp /w/repo/arch/x86_64/agentmux.db /w/repo/arch/x86_64/agentmux.db.tar.zst
+'
 
 echo "== build the repository (Ubuntu 24.04) =="
 docker run --rm -v "$MOUNT:/w" ubuntu:24.04 bash -euc '
@@ -72,6 +89,12 @@ gpg --batch --yes --verify /w/repo/apt/dists/stable/InRelease
 for f in /w/repo/rpm/x86_64/*.rpm; do
     [ "$(rpm -qp --queryformat "%{RSAHEADER:pgpsig}" $f)" != "(none)" ] || { echo "UNSIGNED $f"; exit 1; }
 done
+# pacman: every package and the database have a detached signature that verifies, and the section for pacman.conf is written
+for f in /w/repo/arch/x86_64/agentmux-*.pkg.tar.zst /w/repo/arch/x86_64/agentmux.db.tar.zst; do
+    gpg --batch --yes --verify $f.sig $f 2>/dev/null || { echo "BAD SIGNATURE $f"; exit 1; }
+done
+cmp /w/repo/arch/x86_64/agentmux.db.sig /w/repo/arch/x86_64/agentmux.db.tar.zst.sig
+grep -q "^SigLevel = Required DatabaseOptional" /w/repo/agentmux.pacman.conf
 echo "$KEY" >/w/key.fpr
 '
 
@@ -114,6 +137,33 @@ zypper --non-interactive addrepo --gpgcheck --refresh file:///srv/repo/rpm/x86_6
 zypper --non-interactive --gpg-auto-import-keys refresh >/dev/null
 zypper --non-interactive install -y agentmux >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.1.0 ]
 echo "zypper installs the signed rpm without --allow-unsigned-rpm"
+'
+
+echo "== pacman (Arch): install 1.0.0, upgrade, refuse a tampered package, database and unsigned package =="
+docker run --rm -v "$MOUNT:/w:ro" archlinux:base bash -euc '
+rm -rf /srv/repo; mkdir -p /srv; cp -r /w/repo /srv/repo
+pacman-key --init >/dev/null 2>&1
+pacman-key --add /srv/repo/agentmux.asc 2>/dev/null
+pacman-key --lsign-key "$(cat /w/key.fpr)" >/dev/null 2>&1
+# only this repository: the container has no network use here
+{ printf "[options]\nHoldPkg = pacman\nArchitecture = auto\nSigLevel = Required DatabaseOptional\nDisableSandbox\n"
+  sed "s#^Server = .*#Server = file:///srv/repo/arch/\$arch#" /srv/repo/agentmux.pacman.conf; } >/tmp/pacman.conf
+P="pacman --config /tmp/pacman.conf --noconfirm"
+A=/srv/repo/arch/x86_64
+$P -U $A/agentmux-1.0.0-1-x86_64.pkg.tar.zst >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.0.0 ]
+$P -Sy agentmux >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.1.0 ]
+echo "pacman installs from the signed package and upgrades from the signed database"
+$P -R agentmux >/dev/null
+# a package changed after it was signed
+cp $A/agentmux-1.0.0-1-x86_64.pkg.tar.zst /tmp/t-1.0.0-1-x86_64.pkg.tar.zst; cp $A/agentmux-1.0.0-1-x86_64.pkg.tar.zst.sig /tmp/t-1.0.0-1-x86_64.pkg.tar.zst.sig
+echo tampered >>/tmp/t-1.0.0-1-x86_64.pkg.tar.zst
+if $P -U /tmp/t-1.0.0-1-x86_64.pkg.tar.zst >/dev/null 2>&1; then echo "pacman accepted a tampered package"; exit 1; else echo "pacman refuses a tampered package"; fi
+# a package with no signature
+cp $A/agentmux-1.0.0-1-x86_64.pkg.tar.zst /tmp/u-1.0.0-1-x86_64.pkg.tar.zst
+if $P -U /tmp/u-1.0.0-1-x86_64.pkg.tar.zst >/dev/null 2>&1; then echo "pacman accepted an unsigned package"; exit 1; else echo "pacman refuses an unsigned package"; fi
+# a database changed after it was signed
+echo tampered >>$A/agentmux.db; rm -rf /var/lib/pacman/sync
+if $P -Sy >/dev/null 2>&1; then echo "pacman accepted a tampered database"; exit 1; else echo "pacman refuses a tampered database"; fi
 '
 
 echo "ALL PASSED"

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Decide which versions of the AgentMux packages the apt and dnf repository keeps.
+# Decide which versions of the AgentMux packages the apt, dnf and pacman repository keeps.
 #
 #   scripts/linux-repo-prune.sh --count 5 [--add 0.60.50] < keys.txt
 #
 # Reads the object keys of the repository's packages, one per line, from stdin: `.deb` files under apt/pool
-# (`AgentMux_<version>_amd64.deb`) and `.rpm` files under rpm/x86_64 (`AgentMux-<version>-1.x86_64.rpm`).
+# (`AgentMux_<version>_amd64.deb`), `.rpm` files under rpm/x86_64 (`AgentMux-<version>-1.x86_64.rpm`) and Arch
+# packages under arch/x86_64 (`agentmux-<version>-1-x86_64.pkg.tar.zst`, each with its `.sig`, which stays or goes with it).
 # Prints one line per key:
 #
 #   keep <key>      one of the newest --count versions of its kind
@@ -42,10 +43,11 @@ version_of() { # kind key
     case "$1" in
         deb) [[ "$2" =~ (^|/)AgentMux_([0-9][0-9A-Za-z.+~-]*)_amd64\.deb$ ]] && echo "${BASH_REMATCH[2]}" || true ;;
         rpm) [[ "$2" =~ (^|/)AgentMux-([0-9][0-9A-Za-z.+~-]*)-1\.x86_64\.rpm$ ]] && echo "${BASH_REMATCH[2]}" || true ;;
+        arch) [[ "$2" =~ (^|/)agentmux-([0-9][0-9A-Za-z.+~-]*)-1-x86_64\.pkg\.tar\.zst(\.sig)?$ ]] && echo "${BASH_REMATCH[2]}" || true ;;
     esac
 }
 
-for kind in deb rpm; do
+for kind in deb rpm arch; do
     versions="$(
         while IFS= read -r key; do version_of "$kind" "$key"; done < "$keys"
         [ -z "$add" ] || echo "$add"
@@ -63,7 +65,7 @@ for kind in deb rpm; do
     done < "$keys"
 done
 
-# Whatever is neither kind of package.
+# Whatever is no kind of package (the Arch database files among it).
 while IFS= read -r key; do
-    [ -z "$(version_of deb "$key")" ] && [ -z "$(version_of rpm "$key")" ] && [ -n "$key" ] && echo "other $key" || true
+    [ -z "$(version_of deb "$key")" ] && [ -z "$(version_of rpm "$key")" ] && [ -z "$(version_of arch "$key")" ] && [ -n "$key" ] && echo "other $key" || true
 done < "$keys"
