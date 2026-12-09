@@ -8,6 +8,7 @@
 import { createEffect, createMemo, createSignal, on, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { Button, CloseButton, Notice, TextArea } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { focusWhenRendered } from "@/util/focusutil";
 import { actionsFor, clearCompose, composeTarget, startCompose, type ComposeTarget } from "./chat-compose-state";
 import { createMentionCompletion, MentionList } from "./chat-mention-completion";
 import { authorLabel, snippetOf } from "./chat-message-actions";
@@ -115,7 +116,7 @@ function createBoxText(props: ChatComposerProps, conversationId: Accessor<string
         ),
     );
     // Choosing reply or edit on a message puts the caret in the box.
-    createEffect(on(() => composeTarget(conversationId())?.message.id, (id) => id && queueMicrotask(() => box()?.focus()), { defer: true }));
+    createEffect(on(() => composeTarget(conversationId())?.message.id, (id) => id && focusWhenRendered(box), { defer: true }));
     return { text, setText, editing: () => editedId() !== null };
 }
 
