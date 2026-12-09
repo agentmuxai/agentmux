@@ -93,6 +93,17 @@ describe("the person's Omarchy default", () => {
 });
 
 describe("omarchyTags", () => {
+    const title = (a: OmarchyAgent) => omarchyTags(a).at(-1)!.title as string;
+
+    it("says an agent of Claude Code, Codex or Grok uses the sign-in the person already has", () => {
+        for (const id of ["claude", "codex", "grok"]) {
+            expect(title(agent(id, { signedIn: true }))).toBe("agentPicker.omarchy.signedInHomeTitle");
+            expect(title(agent(id))).toBe("agentPicker.omarchy.signInNeededHomeTitle");
+        }
+        expect(title(agent("pi", { signedIn: true }))).toBe("agentPicker.omarchy.signedInTitle");
+        expect(title(agent("pi"))).toBe("agentPicker.omarchy.signInNeededTitle");
+    });
+
     const ids = (a: OmarchyAgent) => omarchyTags(a).map((t) => t.id);
 
     it("stars the default and says whether Omarchy has the agent signed in", () => {
