@@ -75,8 +75,10 @@ export class AcpTranslator implements OutputTranslator {
             const message = typeof error.message === "string" && error.message ? error.message : "the agent returned an error";
             // JSON-RPC's `data` often holds the reason a generic message hides:
             // goose answers "Internal error" with "Failed to resolve provider:
-            // … GOOSE_PROVIDER" in `data`.
-            const data = typeof error.data === "string" ? error.data.trim() : "";
+            // … GOOSE_PROVIDER" in `data`; Hermes answers "Internal error" with
+            // `data: { details: "No LLM provider configured. Run `hermes model` …" }`.
+            const raw = typeof error.data === "string" ? error.data : error.data?.details;
+            const data = typeof raw === "string" ? raw.trim() : "";
             const detail = data && !message.includes(data) ? `: ${data}` : "";
             // ACP's auth_required (-32000), as Grok Build and Cline send it
             // signed out: the agent's own sign-in, which `/login` runs.
