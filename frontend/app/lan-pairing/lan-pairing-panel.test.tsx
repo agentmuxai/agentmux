@@ -132,6 +132,28 @@ describe("the pairing section", () => {
         await waitFor(() => expect(calls.filter((c) => c.action === "answer").pop()).toMatchObject({ relation: "other" }));
     });
 
+    it("leads with my own computer, and says why, only when both computers are signed in to the same account", async () => {
+        const acct = "acct:0123456789abcdef";
+        machine({ me: { ...ME, person_id: acct }, sessions: [session({ role: "asking", phase: "relation", person_id: acct })] });
+        expect((await screen.findByTestId("lan-pair-recommended")).textContent).toBe("Recommended: both computers are signed in to the same account.");
+        expect(screen.getByRole("button", { name: "My own computer" }).className).toContain("ui-tone-accent");
+        expect(screen.getByRole("button", { name: "Another person's computer" }).className).not.toContain("ui-tone-accent");
+    });
+
+    it("recommends nothing for another account, for a computer that is signed out, or when only one side has an account id", async () => {
+        for (const [mine, theirs] of [
+            ["acct:0123456789abcdef", "acct:fedcba9876543210"],
+            ["loc:1", "loc:1"],
+            ["acct:0123456789abcdef", "loc:2"],
+        ]) {
+            machine({ me: { ...ME, person_id: mine }, sessions: [session({ role: "asking", phase: "relation", person_id: theirs })] });
+            await screen.findByTestId("lan-pair-own-line");
+            expect(screen.queryByTestId("lan-pair-recommended")).toBeNull();
+            expect(screen.getByRole("button", { name: "My own computer" }).className).not.toContain("ui-tone-accent");
+            cleanup();
+        }
+    });
+
     it("says in one line that a pairing did not match, so a failed attempt is never silent", async () => {
         machine({ sessions: [session({ phase: "failed", failed: "the code was wrong three times" })] });
         const line = await screen.findByTestId("lan-pair-failed");

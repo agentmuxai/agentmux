@@ -68,6 +68,16 @@ export function openSessionWith(list: PairingList, installId: string): PairSessi
     return list.sessions.find((s) => s.install_id === installId && isOpen(s));
 }
 
+/**
+ * Whether the other computer is signed in to the same account as this one. A person id is `acct:` and a hash of the account's id, the same
+ * on every install of one account and never the account's id or email, and each side sends its own in the pairing: so equal `acct:` ids
+ * are one account, and nothing about the account is sent beyond what pairing already sends. A signed-out computer's id is `loc:` and
+ * matches nothing. It decides only what the screen leads with; the answer is still the person's, and the lower of the two is the one recorded.
+ */
+export function sameAccount(mine: string | undefined, theirs: string | undefined): boolean {
+    return !!mine && mine === theirs && mine.startsWith("acct:");
+}
+
 /** The machines on the network the person can ask: they announce an install id and are neither paired nor in a session. */
 export function askable(peers: readonly LanInstance[], list: PairingList): LanInstance[] {
     const paired = new Set(list.pairings.map((p) => p.install_id));

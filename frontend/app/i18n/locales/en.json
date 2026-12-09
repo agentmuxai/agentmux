@@ -5878,6 +5878,7 @@
     "lanPairing.theySaidOther": "They answered: this is another person's computer.",
     "lanPairing.myOwn": "My own computer",
     "lanPairing.anotherPersons": "Another person's computer",
+    "lanPairing.sameAccount": "Recommended: both computers are signed in to the same account.",
     "lanPairing.myOwnLine": "Your agents on both computers see and message each other and run work across them, like one fleet.",
     "lanPairing.anotherPersonsLine": "Only the agents you choose to share. Nothing else is visible to them.",
     "lanPairing.lowerAnswer": "If either of you says another person's, it is kept as another person's.",

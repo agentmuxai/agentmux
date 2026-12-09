@@ -74,6 +74,8 @@ Every install seen on the LAN is in exactly one state, shown by that name:
 
 Each person answers on their own screen at the end of pairing. The pairing records **the lower answer**: if one side says "my own" and the other says "another person's", it is `paired-person` on both, and each is told which side said what. This stops a machine from putting itself in the fleet by its own word.
 
+When both installs carry the same `acct:` person id (3.1), they are signed in to one account: the screen then leads with "my own computer" (the accent button) and says "Recommended: both computers are signed in to the same account". The id is the hash 3.1 already sends, so nothing new crosses the network, and it only decides what the screen leads with: the answer is still the person's.
+
 ## 4. The pairing
 
 Pairing is done by a person on each machine, in the app. Nothing in it can be started or answered by an agent: the routes below accept only the person's own session (the host's token on the desktop; the cookie and tab token of a Headless page, as in `SPEC_HEADLESS_UPGRADES_ITSELF` section 7), and MuxAPI has no action for it.
