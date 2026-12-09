@@ -323,7 +323,7 @@ function ViewNameEditor(props: { name: string; onSave: (v: string) => void }): J
             }
         >
             <input
-                class="block-frame-view-type block-frame-view-type--input" aria-label={`Rename ${props.name}`}
+                class="block-frame-view-type block-frame-view-type--input" aria-label={t("blockFrame.rename", { name: props.name })}
                 data-raw-text-field="the pane header's inline name editor: it replaces the label in place and ends on Enter, Escape or blur, not a form field"
                 value={draft()}
                 onInput={(e) => setDraft(e.currentTarget.value)}
@@ -989,18 +989,18 @@ function ConnStatusOverlay({
                     <div class={clsx("connstatus-status-icon-wrapper", { "has-error": showError() })}>
                         <i class="fa-solid fa-triangle-exclamation"></i>
                         <div class="connstatus-status ellipsis">
-                            <div class="connstatus-status-text">Disconnected from "{connName()}"</div>
+                            <div class="connstatus-status-text">{t("blockFrame.disconnectedFrom", { name: connName() })}</div>
                             <Show when={showError()}>
                                 <div class="connstatus-error" style={{ "overflow-y": "auto" }}>
-                                    <CopyButton className="copy-button" onClick={handleCopy} title="Copy" />
-                                    <div>error: {connStatus()?.error}</div>
+                                    <CopyButton className="copy-button" onClick={handleCopy} title={t("blockFrame.copy")} />
+                                    <div>{t("blockFrame.connError", { error: connStatus()?.error ?? "" })}</div>
                                 </div>
                             </Show>
                         </div>
                     </div>
                     <div class="connstatus-actions">
                         <Button className={reconClassName()} onClick={handleTryReconnect}>
-                            <Show when={width() && width() < 350} fallback="Reconnect">
+                            <Show when={width() && width() < 350} fallback={t("blockFrame.reconnect")}>
                                 <i class="fa-solid fa-rotate-right"></i>
                             </Show>
                         </Button>

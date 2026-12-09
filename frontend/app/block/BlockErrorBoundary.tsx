@@ -30,6 +30,8 @@ import { copyErrorReport } from "@/app/errors/CopyErrorButton";
 import { DURATION_LINGER_MS } from "@/app/motion/tokens";
 import { ErrorBoundary as SolidErrorBoundary, createSignal, Show } from "solid-js";
 import type { JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 /** Structured log line to the host. Fire-and-forget; never throws. */
 function logStructured(entry: { level: string; module: string; message: string; data: Record<string, any> | null }) {
@@ -191,17 +193,18 @@ function BlockErrorFallback(props: {
         <div class="block-error-fallback" role="alert" data-testid="block-error-fallback" data-blockid={props.blockId} onMouseUp={handleMouseUp}>
             <div class="block-error-fallback-header">
                 <i class="fa-solid fa-triangle-exclamation block-error-fallback-icon" aria-hidden="true" />
-                <div class="block-error-fallback-title">This pane crashed</div>
+                <div class="block-error-fallback-title">{t("blockCrash.title")}</div>
             </div>
             <div class="block-error-fallback-body">
                 <div class="block-error-fallback-message">
                     <strong>{errName()}:</strong> {errMessage()}
                 </div>
                 <div class="block-error-fallback-meta">
-                    pane <code>{shortId()}</code>
-                    <Show when={props.viewType}>
-                        {" · view "}
-                        <code>{props.viewType}</code>
+                    <Show
+                        when={props.viewType}
+                        fallback={<Rich k="blockCrash.pane" params={{ id: shortId() }} />}
+                    >
+                        <Rich k="blockCrash.paneView" params={{ id: shortId(), view: props.viewType ?? "" }} />
                     </Show>
                 </div>
                 <Show when={errStack()}>
@@ -211,7 +214,7 @@ function BlockErrorFallback(props: {
                         onClick={() => setStackOpen((v) => !v)}
                         aria-expanded={stackOpen()}
                     >
-                        {stackOpen() ? "Hide stack" : "Show stack"}
+                        {stackOpen() ? t("blockCrash.hideStack") : t("blockCrash.showStack")}
                     </Button>
                     <Show when={stackOpen()}>
                         <pre class="block-error-fallback-stack">{errStack()}</pre>
@@ -220,11 +223,11 @@ function BlockErrorFallback(props: {
             </div>
             <div class="block-error-fallback-footer">
                 <Button onClick={() => props.reset()} data-testid="block-error-fallback-reload">
-                    Reload pane
+                    {t("blockCrash.reload")}
                 </Button>
                 <Show when={props.onClose}>
                     <Button onClick={() => props.onClose?.()} data-testid="block-error-fallback-close">
-                        Close pane
+                        {t("blockCrash.close")}
                     </Button>
                 </Show>
             </div>
@@ -234,7 +237,7 @@ function BlockErrorFallback(props: {
                         class="block-error-fallback-copied"
                         style={{ left: `${pos.x + 12}px`, top: `${pos.y - 28}px` }}
                     >
-                        Copied
+                        {t("blockCrash.copied")}
                     </div>
                 )}
             </Show>
