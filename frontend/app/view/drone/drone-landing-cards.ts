@@ -59,6 +59,12 @@ export function touches(info: JobTemplateInfo): string[] {
     return out.slice(0, 3);
 }
 
+/** The class of one "what it touches" fact on a card: what changes something outside, or reads a credential, stands out; telling an agent or filing a task reads as the usual. */
+export function touchClass(label: string): string {
+    const careful = [t("drone.landing.touches.changes"), t("drone.landing.touches.credential")];
+    return careful.includes(label) ? "drone-meta-careful" : "drone-meta-tells";
+}
+
 /** The state of a template as its card's dot: an approved one is ready, one that waits for approval says so. */
 export function templateStatus(info: JobTemplateInfo): { tone: StatusTone; label: string } {
     switch (info.state) {
