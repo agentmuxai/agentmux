@@ -249,7 +249,7 @@ pub(super) async fn wrap_for_peer(
     let Some(seed) = state.mstore.agent_lan_key_ensure(&signer).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
         return req;
     };
-    let Some(instance_id) = crate::backend::storage::wan_identity::global().and_then(|w| w.instance_get().ok().flatten()).map(|i| i.instance_id) else {
+    let Some(instance) = crate::backend::storage::wan_identity::global().and_then(|w| w.instance_get().ok().flatten()) else {
         return req;
     };
     let (msgid, ts) = msgid_and_ts(&req);
@@ -257,7 +257,7 @@ pub(super) async fn wrap_for_peer(
         msgid: &msgid,
         source: &signer,
         target: &req.target_agent,
-        instance_id: &instance_id,
+        instance_id: &instance.instance_id,
         created: ts,
         text: &req.message,
         priority: req.priority.as_deref(),
@@ -267,6 +267,7 @@ pub(super) async fn wrap_for_peer(
     let Some(wire) = jekt_v2::wrap(&outgoing, &seed) else {
         return req;
     };
+    let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
     req.request_id = Some(msgid);
     req.ts_secs = Some(ts);
     req.message = wire;

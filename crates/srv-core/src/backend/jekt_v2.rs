@@ -167,6 +167,22 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     Some(format!("{PREFIX}{line}"))
 }
 
+/// `text` (what [`wrap`] made) with the certificate this install makes for the sending agent's key beside the envelope (the
+/// wire's optional `cert` member, which the envelope signature does not cover): a peer that pinned this install, the standalone
+/// `jekt` command among them, checks the chain from it. `text` unchanged when the certificate can't be made or would not fit.
+pub fn with_cert(text: &str, agent_seed: &[u8], instance_seed: &[u8], agent: &str, issued: i64) -> String {
+    let made = || -> Option<String> {
+        let agent_key = SigningKey::from_bytes(agent_seed.try_into().ok()?);
+        let instance_key = SigningKey::from_bytes(instance_seed.try_into().ok()?);
+        let cert = jekt_core::cert::make_cert(&instance_key, agent, &agent_key.verifying_key().to_bytes(), issued);
+        let mut wire: serde_json::Value = serde_json::from_str(text.strip_prefix(PREFIX)?).ok()?;
+        wire.as_object_mut()?.insert("cert".to_string(), cert.to_value());
+        let line = serde_json::to_string(&wire).ok()?;
+        (line.len() <= jekt_core::MAX_WIRE_BYTES).then(|| format!("{PREFIX}{line}"))
+    };
+    made().unwrap_or_else(|| text.to_string())
+}
+
 /// What the receiving machine knows about a message that arrived.
 pub struct Expect<'a> {
     pub msgid: &'a str,
@@ -243,6 +259,22 @@ mod tests {
 
     fn expect<'a>(key: Option<&'a [u8]>) -> Expect<'a> {
         Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600 }
+    }
+
+    #[test]
+    fn a_wrapped_message_carries_the_install_certificate_for_the_agents_key_and_still_opens() {
+        let instance = SigningKey::from_bytes(&[9; 32]);
+        let id = keys::instance_id(&instance.verifying_key().to_bytes());
+        let o = Outgoing { instance_id: &id, ..out("hello") };
+        let plain = wrap(&o, &seed()).unwrap();
+        let wire = with_cert(&plain, &seed(), &[9; 32], "beeb", NOW);
+        let body: serde_json::Value = serde_json::from_str(wire.strip_prefix(PREFIX).unwrap()).unwrap();
+        let cert = jekt_core::cert::check_cert(&body["cert"], &instance.verifying_key(), "beeb", &keys::key_id(&public())).expect("the cert checks");
+        assert_eq!(cert.instance, id);
+        let pk = public();
+        assert!(matches!(open(&wire, &expect(Some(&pk))), Inbound::V2 { .. }), "an envelope with a cert opens as before");
+        assert_eq!(with_cert(&plain, &[1; 5], &[9; 32], "beeb", NOW), plain, "a key of the wrong size leaves the text alone");
+        assert_eq!(with_cert("not an envelope", &seed(), &[9; 32], "beeb", NOW), "not an envelope");
     }
 
     #[test]
