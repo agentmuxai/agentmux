@@ -87,7 +87,7 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def("needs-key-1", "Waiter", "claude", "host", 1, "");
         state.mstore.agent_def_insert(&mut def).unwrap();
         let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
-        let pending = Pending { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
+        let pending = Pending { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
         pending_route::set_pending(&state.mstore, "needs-key-1", &pending).unwrap();
         settle_all(&state);
         assert_eq!(pending_route::pending_of(&state.mstore, "needs-key-1"), Some(pending), "no key here: it keeps waiting");
@@ -99,7 +99,7 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 1, "");
         state.mstore.agent_def_insert(&mut def).unwrap();
         let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
-        let pending = Pending { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
+        let pending = Pending { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
         pending_route::set_pending(&state.mstore, id, &pending).unwrap();
         def
     }
@@ -110,7 +110,7 @@ mod tests {
         let (took, still, chose) = (waiting(&state, "restart-took"), waiting(&state, "restart-still"), waiting(&state, "restart-chose"));
         // The person chose a route of their own for the third meanwhile: its pending one is dropped, not taken.
         let first = crate::backend::model_gateway::catalog::ROUTES.first().unwrap();
-        crate::backend::model_gateway::launch::set_choice(&state.mstore, "restart-chose", first.harness, first.id, first.default_model).unwrap();
+        crate::backend::model_gateway::launch::set_choice(&state.mstore, "restart-chose", first.harnesses()[0], first.id, first.default_model).unwrap();
         let (changed, relaunch) = settle_each(&state, &[took], |_| true);
         assert!(changed);
         assert_eq!(relaunch, vec!["restart-took".to_string()], "taken: its panes restart");

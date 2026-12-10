@@ -123,8 +123,8 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     let Some(route) = catalog::gateway_route(&route_id).filter(|r| r.id == grant.route) else {
         return denied(Some(&grant), &route_id, StatusCode::FORBIDDEN, "permission_error", "this token is not for that model route");
     };
-    if !gw::path_allowed(route.harness, &tail) {
-        return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the harness's own model paths");
+    if !gw::path_allowed(route.protocols, &tail) {
+        return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the model paths of this route");
     }
     // Bedrock's Messages path has no count call and no models list: a harness's question about either is answered here.
     if route.id == bedrock::ROUTE_ID && bedrock_chat::answered_here(&tail) {
@@ -170,6 +170,12 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
                 return bedrock_chat::forward(&grant, route, forwarded, profile, &region, &key, &bytes).await;
             }
             (bedrock::with_profile_model(&served, profile), forwarded)
+        }
+        // Chat Completions: the body is made safe to send, and what is counted is the model it then names.
+        Some(m) if tail == gw::CHAT_PATH => {
+            let sent = gw::chat_body(&bytes, m.id, |named| route.model(named).is_some());
+            let counted = gw::named_model(&sent).and_then(|named| route.model(&named)).unwrap_or(m);
+            (sent, counted)
         }
         Some(m) => (gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), m),
         None => {

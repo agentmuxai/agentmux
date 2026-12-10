@@ -15,6 +15,8 @@ const OWN_LOGIN: &[&str] = &["anthropic", "login", "default"];
 pub struct Picked {
     pub route: &'static Route,
     pub model: &'static Model,
+    /// The harness that will run it.
+    pub harness: String,
 }
 
 /// The route and model a new agent runs on.
@@ -42,7 +44,7 @@ pub fn resolve(harness: &str, route: Option<&str>, model: Option<&str>, inherite
             route.id, route.key_label
         ));
     }
-    Ok(Some(Picked { route, model }))
+    Ok(Some(Picked { route, model, harness: harness.to_string() }))
 }
 
 /// The line the person's approval names: where the agent's model traffic goes and who pays.
@@ -50,7 +52,7 @@ pub fn consent_line(picked: &Picked) -> String {
     format!(
         " It runs {} on {} through the \"{}\" route, billed to the \"{}\" key in the Vault, not to a plan; \
          that costs money for every turn until it is stopped.",
-        picked.route.harness, picked.model.label, picked.route.label, picked.route.key_label
+        picked.harness, picked.model.label, picked.route.label, picked.route.key_label
     )
 }
 
@@ -58,7 +60,7 @@ pub fn consent_line(picked: &Picked) -> String {
 pub fn listing(harness: Option<&str>, key_present: impl Fn(&Route) -> bool) -> Value {
     let routes: Vec<Value> = catalog::ROUTES
         .iter()
-        .filter(|r| harness.is_none_or(|h| r.harness == h))
+        .filter(|r| harness.is_none_or(|h| r.serves(h)))
         .map(|r| {
             let models: Vec<Value> = r
                 .models
@@ -70,7 +72,7 @@ pub fn listing(harness: Option<&str>, key_present: impl Fn(&Route) -> bool) -> V
                     })
                 })
                 .collect();
-            json!({ "route": r.id, "label": r.label, "harness": r.harness, "paid": true, "key_label": r.key_label, "key_present": key_present(r), "models": models })
+            json!({ "route": r.id, "label": r.label, "harnesses": r.harnesses(), "paid": true, "key_label": r.key_label, "key_present": key_present(r), "models": models })
         })
         .collect();
     json!({

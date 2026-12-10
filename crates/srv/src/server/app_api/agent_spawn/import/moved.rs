@@ -71,7 +71,7 @@ pub(crate) fn route_call(state: &AppState, named: Option<&crate::backend::agent_
                     route.label, route.key_label
                 ));
             }
-            RouteCall::Keep(ask::consent_line(&ask::Picked { route, model }).trim().to_string())
+            RouteCall::Keep(ask::consent_line(&ask::Picked { route, model, harness: r.harness.clone() }).trim().to_string())
         }
     }
 }
