@@ -258,18 +258,22 @@ pub(super) fn opencode_container_env(env: &mut HashMap<String, String>) {
 }
 
 /// Pi in a container (`pub(super)` for its tests): its folder is one of the agent's own volume. An agent on a model route gets
-/// Pi's two files there (`pi_route`): `models.json`, the config the route names the gateway in (its address is the container's by
-/// the time the files are written), and `settings.json`, the route's model as the only one enabled, with the sessions kept in
-/// the folder. An agent that is not on a route gets neither: Pi runs on the keys its own environment carries.
+/// Pi's two files in a folder of that (`route`, which is then Pi's own folder, as the host's `agents/<id>` is; `pi_route`):
+/// `models.json`, the config the route names the gateway in (its address is the container's by the time the files are written),
+/// and `settings.json`, the route's model as the only one enabled, with the sessions kept in the folder above. An agent that is
+/// not on a route has Pi's own folder, which holds no route file, and runs on the keys its environment carries; one that was on a
+/// route and left it never reads the route folder again.
 pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeConfig> {
     use crate::backend::model_gateway::launch::{ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
     let home = acp_start::provider_home("pi");
-    env.insert("PI_CODING_AGENT_DIR".to_string(), home.clone());
     let named = |env: &[(String, String)], key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+    let on_route = env.get(ROUTE_FILE_VAR).is_some_and(|v| !v.trim().is_empty());
+    let own = if on_route { format!("{home}/route") } else { home.clone() };
+    env.insert("PI_CODING_AGENT_DIR".to_string(), own);
     vec![
-        HomeConfig { file: "models.json".to_string(), edit: Box::new(move |_, env| named(env, ROUTE_FILE_VAR)) },
+        HomeConfig { file: "route/models.json".to_string(), edit: Box::new(move |_, env| named(env, ROUTE_FILE_VAR)) },
         HomeConfig {
-            file: "settings.json".to_string(),
+            file: "route/settings.json".to_string(),
             edit: Box::new(move |existing, env| {
                 named(env, ROUTE_FILE_VAR)?;
                 let model = named(env, ROUTE_MODEL_VAR)?;

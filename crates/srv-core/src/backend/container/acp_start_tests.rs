@@ -61,6 +61,14 @@ fn a_config_file_goes_in_the_home_private_to_the_agent_user() {
 }
 
 #[test]
+fn a_file_in_a_folder_of_the_home_has_the_folder_made_as_the_agents_own() {
+    let tar = home_tar("/home/agent/.claude/pi", &[("route/models.json", "{}"), ("route/settings.json", "{}")]).unwrap();
+    let got = entries(&tar);
+    assert_eq!(got.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["pi/", "pi/route/", "pi/route/models.json", "pi/route/settings.json"]);
+    assert_eq!((got[1].1, got[1].2), (AGENT_UID, 0o700), "the folder is the agent's, not the extraction's root");
+}
+
+#[test]
 fn a_harness_with_two_config_files_gets_both_in_its_home() {
     let tar = home_tar("/home/agent/.claude/pi", &[("models.json", "{}"), ("settings.json", "{\"a\":1}")]).unwrap();
     let got = entries(&tar);

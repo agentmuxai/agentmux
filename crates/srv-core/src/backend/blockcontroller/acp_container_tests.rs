@@ -33,8 +33,8 @@ fn pi_on_a_route_gets_its_two_files_in_the_agents_own_volume() {
     use crate::backend::model_gateway::launch::{ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
     let mut e = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi"), (ROUTE_FILE_VAR, "{\"providers\":{}}"), (ROUTE_MODEL_VAR, "a/model")]);
     let files = pi_container_env(&mut e);
-    assert_eq!(e["PI_CODING_AGENT_DIR"], "/home/agent/.claude/pi", "the host's folder means nothing in the container");
-    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["models.json", "settings.json"]);
+    assert_eq!(e["PI_CODING_AGENT_DIR"], "/home/agent/.claude/pi/route", "the host's folder means nothing in the container; a route has a folder of its own");
+    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["route/models.json", "route/settings.json"]);
     // The files are made from the environment the harness ends up with.
     let mut finals = pairs(&e);
     finals.retain(|(k, _)| k != ROUTE_FILE_VAR);
@@ -50,7 +50,7 @@ fn pi_on_a_route_gets_its_two_files_in_the_agents_own_volume() {
 fn pi_off_a_route_gets_no_files_and_keeps_its_own_keys() {
     let mut e = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi"), ("ANTHROPIC_API_KEY", "k")]);
     let files = pi_container_env(&mut e);
-    assert_eq!(e["PI_CODING_AGENT_DIR"], "/home/agent/.claude/pi");
+    assert_eq!(e["PI_CODING_AGENT_DIR"], "/home/agent/.claude/pi", "off a route Pi's own folder holds no route file, so a route the agent left is not read");
     assert_eq!(e["ANTHROPIC_API_KEY"], "k");
     for f in &files {
         assert_eq!((f.edit)(None, &pairs(&e)), None, "{}", f.file);

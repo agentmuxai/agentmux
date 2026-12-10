@@ -134,6 +134,26 @@ fn home_tar(home: &str, files: &[(&str, &str)]) -> std::io::Result<Vec<u8>> {
         dir.set_mtime(0);
         builder.append_data(&mut dir, &path, std::io::empty())?;
     }
+    // A file in a folder of the home (`route/models.json`) has that folder made as the agent's too, not left to the extraction.
+    let mut made: Vec<String> = Vec::new();
+    for (name, _) in files {
+        let mut folder = String::new();
+        for part in name.split('/').rev().skip(1).collect::<Vec<_>>().into_iter().rev() {
+            folder = format!("{folder}{part}/");
+            if made.contains(&folder) {
+                continue;
+            }
+            let mut dir = tar::Header::new_gnu();
+            dir.set_entry_type(tar::EntryType::Directory);
+            dir.set_mode(0o700);
+            dir.set_uid(AGENT_UID);
+            dir.set_gid(AGENT_UID);
+            dir.set_size(0);
+            dir.set_mtime(0);
+            builder.append_data(&mut dir, format!("{rel}/{folder}"), std::io::empty())?;
+            made.push(folder.clone());
+        }
+    }
     for (name, text) in files {
         let mut header = tar::Header::new_gnu();
         header.set_size(text.len() as u64);
