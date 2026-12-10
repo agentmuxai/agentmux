@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getSettingsKeyAtom } from "@/app/store/global";
-import { errorText, modeOf, MODES, type DreamMode } from "./dreams-model";
+import { errorText, modeOf, MODES, shownMode, type DreamMode } from "./dreams-model";
 
 export interface DreamAgent {
     id: string;
@@ -21,9 +21,32 @@ export interface DreamAgent {
     slug: string;
 }
 
-export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => void }): JSX.Element {
+/** The mode select with its note, and the line that says why dreams wait when no second model can check them. */
+function ModeRows(props: { chosen: DreamMode; secondModel: boolean | null; disabled: boolean; onChange: (value: string) => void }): JSX.Element {
+    const mode = () => shownMode(props.chosen, props.secondModel);
+    return (
+        <>
+            <div class="dreams-control-row">
+                <Select
+                    ariaLabel={t("memory.dreams.mode.label")}
+                    value={mode()}
+                    disabled={props.disabled}
+                    options={MODES.map((m) => ({ value: m.id, label: t(m.labelKey) }))}
+                    onChange={props.onChange}
+                />
+                <span class="dreams-control-note">{t(MODES.find((m) => m.id === mode())?.noteKey ?? "memory.dreams.mode.offNote")}</span>
+            </div>
+            <Show when={props.secondModel === false && props.chosen !== "off"}>
+                <p class="dreams-control-note">{t("memory.dreams.mode.noSecondModel")}</p>
+            </Show>
+        </>
+    );
+}
+
+/** `secondModel`: srv says a second model can check a pass (`null`: not read yet). */
+export function DreamControls(props: { agents: DreamAgent[]; secondModel: boolean | null; onQueued: () => void }): JSX.Element {
     const enabled = () => getSettingsKeyAtom("dreams:enabled")() === true;
-    const mode = () => modeOf(getSettingsKeyAtom("dreams:mode")());
+    const chosen = () => modeOf(getSettingsKeyAtom("dreams:mode")());
     const [agent, setAgent] = createSignal("");
     const [switching, setSwitching] = createSignal(false);
     const [asking, setAsking] = createSignal(false);
@@ -83,16 +106,7 @@ export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => voi
                     </span>
                 </span>
             </div>
-            <div class="dreams-control-row">
-                <Select
-                    ariaLabel={t("memory.dreams.mode.label")}
-                    value={mode()}
-                    disabled={switching()}
-                    options={MODES.map((m) => ({ value: m.id, label: t(m.labelKey) }))}
-                    onChange={setMode}
-                />
-                <span class="dreams-control-note">{t(MODES.find((m) => m.id === mode())?.noteKey ?? "memory.dreams.mode.offNote")}</span>
-            </div>
+            <ModeRows chosen={chosen()} secondModel={props.secondModel} disabled={switching()} onChange={setMode} />
             <div class="dreams-control-row">
                 <Select
                     ariaLabel={t("memory.dreams.now.agent")}

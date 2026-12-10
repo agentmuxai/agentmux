@@ -84,6 +84,13 @@ mkdir -p "$PKGROOT/usr/share/polkit-1/actions"
 cp assets/linux/ai.agentmux.install-update.policy "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.install-update.policy"
 chmod 644 "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.install-update.policy"
 
+# --- 1d. The Vault's "confirm it is you" — identical to build-deb-linux.sh's step 1d. ---
+cp assets/linux/ai.agentmux.vault-confirm.policy "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy"
+chmod 644 "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy"
+mkdir -p "$PKGROOT/etc/pam.d"
+cp assets/linux/agentmux.pam "$PKGROOT/etc/pam.d/agentmux"
+chmod 644 "$PKGROOT/etc/pam.d/agentmux"
+
 # --- 2. /usr/bin wrapper — identical to build-deb-linux.sh's step 2,
 #        including the LD_LIBRARY_PATH export (Codex P1 on PR #3236 caught
 #        this missing from the .deb's wrapper originally; same fix applies

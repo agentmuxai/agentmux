@@ -10,6 +10,7 @@ import { createSignal, onMount, Show, type JSX } from "solid-js";
 
 import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { writeText } from "@/util/clipboard";
 import { MIN_PASSPHRASE, replyText, waitText } from "./vault-confirm-panel";
 import { confirmStatus, passphraseStep, type ConfirmStatus } from "./vault-store";
 
@@ -29,6 +30,27 @@ function ForgotWait(props: { left: number; busy: boolean; onSetNew: () => void; 
                 {t("vault.passphrase.remembered")}
             </Button>
         </div>
+    );
+}
+
+/** Whether the desktop's own password prompt can be used, and where no package installed its policy, the command that does. */
+function DesktopPromptNote(props: { status: ConfirmStatus | null; onCopied: () => void }): JSX.Element {
+    const copyInstall = async () => {
+        await writeText(props.status?.polkit_install_command ?? "");
+        props.onCopied();
+    };
+    return (
+        <>
+            <div>{props.status?.way === "polkit" ? t("vault.passphrase.desktopReady") : t("vault.passphrase.desktopNot", { why: props.status?.polkit_unavailable ?? "" })}</div>
+            <Show when={props.status?.polkit_install_command}>
+                <div>
+                    {t("vault.passphrase.desktopInstall")}{" "}
+                    <Button density="compact" onClick={() => copyInstall()}>
+                        {t("vault.passphrase.desktopCopy")}
+                    </Button>
+                </div>
+            </Show>
+        </>
     );
 }
 
@@ -85,6 +107,7 @@ export function VaultPassphraseRow(): JSX.Element {
     return (
         <Show when={status() && status()?.way !== "os"}>
             <div class="vault-passphrase" data-testid="vault-passphrase">
+                <DesktopPromptNote status={status()} onCopied={() => setSaid(t("vault.passphrase.desktopCopied"))} />
                 <Show when={status()?.way === "password" || status()?.password_unavailable}>
                     <div>
                         {status()?.way === "password"
@@ -93,7 +116,7 @@ export function VaultPassphraseRow(): JSX.Element {
                     </div>
                 </Show>
                 <div>
-                    {status()?.set ? t("vault.passphrase.set") : t(status()?.way === "password" ? "vault.passphrase.notSetFallback" : "vault.passphrase.notSet")}{" "}
+                    {status()?.set ? t("vault.passphrase.set") : t(status()?.way === "password" || status()?.way === "polkit" ? "vault.passphrase.notSetFallback" : "vault.passphrase.notSet")}{" "}
                     {status()?.display ? t(status()?.display === "wayland" ? "vault.passphrase.wayland" : "vault.passphrase.x11") : ""}
                 </div>
                 <Show when={status()?.set}>

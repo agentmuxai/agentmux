@@ -285,7 +285,7 @@ export async function copyVaultPart(id: string, part: string, label: string): Pr
 export type ConfirmUse = "revealed" | "copied";
 
 /** How the person is confirmed: the system's own prompt (`os`), the login password checked through PAM (`password`), or the Vault passphrase. */
-export type ConfirmWay = "os" | "password" | "passphrase";
+export type ConfirmWay = "os" | "polkit" | "password" | "passphrase";
 
 /** What the host said when a Reveal or Copy began: the system confirmed the person (`os`), or the panel is to ask. */
 export interface ConfirmStart {
@@ -313,6 +313,10 @@ export interface ConfirmReply {
 /** What confirms the person on this computer, for Settings and the pane's note. */
 export interface ConfirmStatus {
     way: ConfirmWay;
+    /** Why the desktop's own password prompt (polkit) can't be used, when it can't. */
+    polkit_unavailable?: string | null;
+    /** The shell command that installs its policy where no package did; null once installed. */
+    polkit_install_command?: string | null;
     /** The PAM service the login password is checked through, or why it can't be. */
     password_service?: string | null;
     password_unavailable?: string | null;

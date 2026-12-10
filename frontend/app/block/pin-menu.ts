@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The pane menu's "Pin to window" / "Unpin from window" (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9).
+// The pane menu's "Pin to window tab" / "Unpin from window tab" (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9).
 
 import { atoms } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
@@ -29,7 +29,7 @@ export function pinMenuItems(blockId: string): ContextMenuItem[] {
     const pinned = paneIsPinned(blockId);
     return [
         {
-            label: pinned ? "Unpin from window" : "Pin to window",
+            label: pinned ? "Unpin from window tab" : "Pin to window tab",
             icon: pinned ? MENU_ICON.unpin : MENU_ICON.pin,
             sublabel: shortcutFor("pane:togglePin") || undefined,
             click: () => void togglePin(blockId),

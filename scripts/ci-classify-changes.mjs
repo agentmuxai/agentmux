@@ -180,6 +180,8 @@ const CEF_BUILT_FROM = [
     /^\.cargo\//,
     /^settings-template\.jsonc$/,
     /^assets\/linux\/icons\//,
+    // Compiled into the host (vault_confirm/polkit.rs `include_str!`), which the Settings copy command prints.
+    /^assets\/linux\/ai\.agentmux\.vault-confirm\.policy$/,
     /^frontend\/app\/keybindings\/host-keys\.json$/,
     /^frontend\/app\/store\/low-disk-levels\.json$/,
     /^\.github\/workflows\/ci-pr\.yml$/,

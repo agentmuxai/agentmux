@@ -7,7 +7,9 @@ import { Show, type JSX } from "solid-js";
 import { devModeOn } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
-import { set, SettingRow, ToggleControl } from "../settings-controls";
+import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import { t } from "@/app/i18n/i18n";
+import { WORKSPACE_TRANSFER_SETTINGS, WorkspaceTransferRows } from "./workspace-transfer";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
@@ -69,6 +71,7 @@ export const WINDOW_SETTINGS = {
         section: "window",
         keywords: ["close window prompt", "running agents", "quit warning", "window:confirmcloseworking"],
     }),
+    ...WORKSPACE_TRANSFER_SETTINGS,
 } satisfies Record<string, SettingsIndexEntry>;
 
 /** The toggle for `window:lighttabshow`: on unless set to false. */
@@ -195,6 +198,8 @@ export function WindowPanesSection(): JSX.Element {
             />
             <LightTabShowRow />
             <ConfirmCloseWorkingRow />
+            <SectionHeader label={t("settings.window.group.workspaces")} />
+            <WorkspaceTransferRows />
         </div>
     );
 }

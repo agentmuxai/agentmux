@@ -142,6 +142,8 @@ Each step ships alone and is safe on its own: steps 1 and 3 change no visible be
 - **D1. Default models.** Haiku on Bedrock proposes, gpt-oss-120B on Bedrock checks, confirmed by step 0. Recommend yes.
 - **D2. Autonomous by default.** Recommend: default `autonomous` after step 0 passes; until then v1's review-first stays.
 - **D3. People without AgentMux Cloud's private route.** Recommend: history dreaming off for them until they configure a private or local route; memory dreaming asks once which route to use. The alternative is to bill the private route to AgentMux Corp for everyone, which is a cost the operator sets.
+
+  **Decided (2026-12-10, relayed by AgentY):** a mode the person has not chosen (`dreams:mode` empty) is `autonomous` wherever a second model can check a pass, and `off` (wait for the person) where none can; the panel says so in one line; never autonomous without a second check. `off` is now a value a person can choose, and the Dreams controls write it for "Wait for me". **Built:** a second model counts when the private cloud route's key is in the Vault (`second_model_ready`), and the list RPC says so (`second_model`). A sign-in to another provider or a third-party route key does not count yet: the checker reads the person's notes, and a route whose data terms AgentMux Corp does not hold needs the privacy classes of step 3 first. Open for AgentY: whether a third-party route the person has put a key in themselves should count, and with what disclosure.
 - **D4. Budget.** Recommend $0.25 per pass, $0.50 per agent per day, $5 per night for the fleet. These are settings.
 - **D5. A tight limit on Global Memory.** Recommend 12 operations, a spotless checker verdict, and refusal on any disclosure-scan hit (§2.5).
 

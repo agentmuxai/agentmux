@@ -57,11 +57,13 @@ export function ActionLogStrip(props: { model: BrowserViewModel }): JSX.Element 
     return (
         <>
             <div class="browser-driven-by browser-driven-by--ended" role="status">
-                <i class="fa-solid fa-list" aria-hidden="true" />
-                <div class="browser-driven-by-message">
-                    <span>
-                        <Rich k="browserDriven.actionsHere" params={{ agent: agent() }} />
-                    </span>
+                <div class="browser-driven-by-who">
+                    <i class="fa-solid fa-list" aria-hidden="true" />
+                    <div class="browser-driven-by-message">
+                        <span>
+                            <Rich k="browserDriven.actionsHere" params={{ agent: agent() }} />
+                        </span>
+                    </div>
                 </div>
                 <div class="browser-driven-by-actions">
                     <Button

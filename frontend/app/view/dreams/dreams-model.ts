@@ -205,17 +205,29 @@ export function opDecisionsFor(
     return [];
 }
 
-/** How the person has Dreams applied (the `dreams:mode` setting): empty waits for them with no second check. */
-export type DreamMode = "" | "review" | "autonomous";
+/**
+ * How the person has Dreams applied (the `dreams:mode` setting). Empty is not chosen: dreams are applied on their own where a
+ * second model can check them, and wait for the person where none can. `off` is chosen: wait for me, with no second check.
+ */
+export type DreamMode = "" | "off" | "review" | "autonomous";
 
-export const MODES: readonly { id: DreamMode; labelKey: string; noteKey: string }[] = [
-    { id: "", labelKey: "memory.dreams.mode.off", noteKey: "memory.dreams.mode.offNote" },
+export const MODES: readonly { id: Exclude<DreamMode, "">; labelKey: string; noteKey: string }[] = [
+    { id: "off", labelKey: "memory.dreams.mode.off", noteKey: "memory.dreams.mode.offNote" },
     { id: "review", labelKey: "memory.dreams.mode.review", noteKey: "memory.dreams.mode.reviewNote" },
     { id: "autonomous", labelKey: "memory.dreams.mode.autonomous", noteKey: "memory.dreams.mode.autonomousNote" },
 ];
 
 export function modeOf(value: unknown): DreamMode {
-    return value === "review" || value === "autonomous" ? value : "";
+    return value === "off" || value === "review" || value === "autonomous" ? value : "";
+}
+
+/**
+ * The mode a setting means, as srv reads it: a chosen mode is itself, and one not chosen follows the second model. Until
+ * srv has said whether there is one (`null`), it is shown as waiting, the safe reading.
+ */
+export function shownMode(setting: DreamMode, secondModel: boolean | null): Exclude<DreamMode, ""> {
+    if (setting !== "") return setting;
+    return secondModel === true ? "autonomous" : "off";
 }
 
 

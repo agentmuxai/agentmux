@@ -17,10 +17,10 @@ const rpc = vi.hoisted(() => ({
     SetConfigCommand: vi.fn(),
     DreamNowCommand: vi.fn(),
 }));
-const setting = vi.hoisted(() => ({ on: false }));
+const setting = vi.hoisted(() => ({ on: false, mode: undefined as string | undefined }));
 vi.mock("@/app/store/global", async (orig) => ({
     ...(await orig<object>()),
-    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? setting.on : undefined),
+    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? setting.on : key === "dreams:mode" ? setting.mode : undefined),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -77,6 +77,7 @@ function op(over: Record<string, unknown> = {}) {
 beforeEach(() => {
     Object.values(rpc).forEach((f) => f.mockReset().mockResolvedValue(undefined));
     setting.on = false;
+    setting.mode = undefined;
     rpc.ListAgentDefinitionsCommand.mockResolvedValue([
         { id: "agent-1", name: "Wren", slug: "wren", is_seeded: 0 },
         { id: "template-1", name: "Template", slug: "template", is_seeded: 1 },
@@ -461,8 +462,37 @@ describe("Memory → Dreams: how a dream is applied", () => {
         const select = await screen.findByRole("combobox", { name: "How a dream is applied" });
         fireEvent.change(select, { target: { value: "autonomous" } });
         await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({}, { "dreams:mode": "autonomous" }));
-        fireEvent.change(select, { target: { value: "" } });
-        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenLastCalledWith({}, { "dreams:mode": "" }));
+        fireEvent.change(select, { target: { value: "off" } });
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenLastCalledWith({}, { "dreams:mode": "off" }));
+    });
+
+    it("shows a mode the person has not chosen as applying on its own where a second model can check, and says why when none can", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        render(() => <DreamsManager />);
+        const select = (await screen.findByRole("combobox", { name: "How a dream is applied" })) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe("autonomous"));
+        expect(screen.queryByText(/No second model to check dreams/)).toBeNull();
+        cleanup();
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: false });
+        render(() => <DreamsManager />);
+        const waiting = (await screen.findByRole("combobox", { name: "How a dream is applied" })) as HTMLSelectElement;
+        expect(await screen.findByText(/No second model to check dreams\. Connect AgentMux Cloud/)).toBeTruthy();
+        expect(waiting.value).toBe("off");
+    });
+
+    it("keeps a mode the person chose whatever a second model can do, and says nothing about one for off", async () => {
+        setting.mode = "off";
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: false });
+        render(() => <DreamsManager />);
+        const select = (await screen.findByRole("combobox", { name: "How a dream is applied" })) as HTMLSelectElement;
+        await waitFor(() => expect(select.value).toBe("off"));
+        expect(screen.queryByText(/No second model to check dreams/)).toBeNull();
+        cleanup();
+        setting.mode = "review";
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        render(() => <DreamsManager />);
+        const review = (await screen.findByRole("combobox", { name: "How a dream is applied" })) as HTMLSelectElement;
+        await waitFor(() => expect(review.value).toBe("review"));
     });
 
     it("says what each mode does with the notes", async () => {

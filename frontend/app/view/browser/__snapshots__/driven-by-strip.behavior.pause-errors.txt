@@ -2,14 +2,15 @@ model.setPaused true
 -- pause failed
 <div>
   <div class="browser-driven-by" role="status">
-    <i aria-hidden="true" class="fa-solid fa-robot">
-    <div class="browser-driven-by-message">
-      <span>
-        "Driven by"
-        <strong>
-          "Naki"
-      <span class="browser-bypass-strip-error" role="alert">
-        "Couldn't pause: srv said no"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-robot">
+      <div class="browser-driven-by-message">
+        <span>
+          "Driven by"
+          <strong>
+            "Naki"
+        <span class="browser-bypass-strip-error" role="alert">
+          "Couldn't pause: srv said no"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -23,12 +24,13 @@ model.setPaused true
 -- trying again
 <div>
   <div class="browser-driven-by" role="status">
-    <i aria-hidden="true" class="fa-solid fa-robot">
-    <div class="browser-driven-by-message">
-      <span>
-        "Driven by"
-        <strong>
-          "Naki"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-robot">
+      <div class="browser-driven-by-message">
+        <span>
+          "Driven by"
+          <strong>
+            "Naki"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -42,16 +44,17 @@ model.setPaused false
 -- resume failed
 <div>
   <div class="browser-driven-by browser-driven-by--held" role="status">
-    <i aria-hidden="true" class="fa-solid fa-pause">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Paused:"
-        <strong>
-          "Naki"
-        "'s actions here wait until you resume"
-      <span class="browser-bypass-strip-error" role="alert">
-        "Couldn't resume: could not resume"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-pause">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Paused:"
+          <strong>
+            "Naki"
+          "'s actions here wait until you resume"
+        <span class="browser-bypass-strip-error" role="alert">
+          "Couldn't resume: could not resume"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -65,16 +68,17 @@ model.setPaused false
 -- resume failed, unreachable
 <div>
   <div class="browser-driven-by browser-driven-by--held" role="status">
-    <i aria-hidden="true" class="fa-solid fa-pause">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Paused:"
-        <strong>
-          "Naki"
-        "'s actions here wait until you resume"
-      <span class="browser-bypass-strip-error" role="alert">
-        "AgentMux didn't answer in time when asked to resume the agent, so it isn't certain it was done. Check this pane before trying again."
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-pause">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Paused:"
+          <strong>
+            "Naki"
+          "'s actions here wait until you resume"
+        <span class="browser-bypass-strip-error" role="alert">
+          "AgentMux didn't answer in time when asked to resume the agent, so it isn't certain it was done. Check this pane before trying again."
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"

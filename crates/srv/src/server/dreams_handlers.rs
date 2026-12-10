@@ -40,7 +40,7 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
         .id_store
         .dream_list(cmd.memory_kind.as_deref(), cmd.agent_id.as_deref(), before, cmd.limit.unwrap_or(PAGE).min(PAGE) as usize)
         .map_err(|e| format!("agent:memory:dreams_list: {e}"))?;
-    Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect() })
+    Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect(), second_model: super::app_api::dream_run::second_model_ready(state) })
 }
 
 fn dream_get(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGetData) -> Result<DreamGetResult, String> {

@@ -30,7 +30,9 @@ use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
 pub(crate) const SETTING_MODEL: &str = "dreams:model";
 pub(crate) const SETTING_MAX_TOKENS: &str = "dreams:maxtokens";
-/// `autonomous` or `review`: with either, a pass is checked by a second model (SPEC_DREAMS_V2 §2.4). Unset, a pass is v1's.
+/// `autonomous` or `review`: with either, a pass is checked by a second model (SPEC_DREAMS_V2 §2.4). `off`: a pass is v1's,
+/// with no second check, and waits for the person. Empty or unset: `autonomous` wherever a second model can check a pass
+/// (`second_model_ready`), and `off` where none can: never a pass applied on its own without a second check.
 pub(crate) const SETTING_MODE: &str = "dreams:mode";
 /// `cli` (the machine's login to the provider's CLI, v1) or `bedrock` (our private route).
 pub(crate) const SETTING_ROUTE: &str = "dreams:route";
@@ -84,7 +86,13 @@ impl Default for Settings {
     }
 }
 
+/// The settings as set, with no second model to fall back on: what an unset mode means where none can check a pass.
 pub(crate) fn settings_from_extra(extra: &std::collections::HashMap<String, serde_json::Value>) -> Settings {
+    settings_from_extra_with(extra, false)
+}
+
+/// The settings, where `second_ready` says whether a second model can check a pass (it decides what an unset mode means).
+pub(crate) fn settings_from_extra_with(extra: &std::collections::HashMap<String, serde_json::Value>, second_ready: bool) -> Settings {
     let d = Settings::default();
     let text = |key: &str| extra.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty()).map(str::to_string);
     let via = if text(SETTING_ROUTE).as_deref() == Some("bedrock") { Via::Bedrock } else { Via::Cli };
@@ -96,7 +104,9 @@ pub(crate) fn settings_from_extra(extra: &std::collections::HashMap<String, serd
         mode: match text(SETTING_MODE).as_deref() {
             Some("autonomous") => Some(Mode::Autonomous),
             Some("review") => Some(Mode::Review),
-            _ => None,
+            Some("off") => None,
+            // Not chosen: applied on its own wherever a second model can check it, waiting for the person where none can.
+            _ => second_ready.then_some(Mode::Autonomous),
         },
         via,
         check_model: text(SETTING_CHECK_MODEL).unwrap_or(d.check_model),
@@ -104,7 +114,15 @@ pub(crate) fn settings_from_extra(extra: &std::collections::HashMap<String, serd
 }
 
 fn settings(state: &AppState) -> Settings {
-    settings_from_extra(&state.config_watcher.get_settings().extra)
+    settings_from_extra_with(&state.config_watcher.get_settings().extra, second_model_ready(state))
+}
+
+/// Whether a second model can check a pass: the private cloud route has its key in the Vault and serves the checker. The key
+/// is not opened. A sign-in to another provider does not count here: the check goes through the private route only, because
+/// it reads the person's notes and that route is the one AgentMux Corp holds to its privacy terms.
+pub(crate) fn second_model_ready(state: &AppState) -> bool {
+    let Some(route) = crate::backend::model_gateway::catalog::route("bedrock") else { return false };
+    family_of("bedrock", BEDROCK_CHECKER).is_some() && crate::backend::vault::route_key::present(&state.identity_store, route.key_label)
 }
 
 /// Queue a dream of an agent's personal memory. One at a time per agent: an agent that has a dream queued or running

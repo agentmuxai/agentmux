@@ -113,6 +113,10 @@ export function useBodyContextMenu(opts: {
         const region = resolveContextMenuRegion(e.target, frameEl());
         const omit = new Set<PaneMenuSection>(typeof region?.omit === "function" ? region.omit() : region?.omit);
         for (const section of pinnedMenuOmit(blockData().oid)) omit.add(section);
+        // A view with its own layout (the agent conversation) drops pane sections and adds its last rows, with its
+        // own items: a region that leaves the view's items out (the shell drawer) leaves its layout out too.
+        const layout = omit.has("viewItems") ? undefined : viewModel?.bodyMenuLayout?.();
+        for (const section of layout?.omit ?? []) omit.add(section as PaneMenuSection);
         const menu = joinMenuGroups([
             region?.items?.() ?? [],
             omit.has("viewItems") ? [] : (viewModel?.getBodyContextMenuItems?.(browserCtx) ?? []),
@@ -124,6 +128,7 @@ export function useBodyContextMenu(opts: {
                     onClose: nodeModel.onClose,
                     onMinimizeToHeader: minimizeToHeader(nodeModel),
                     pinItems: pinMenuItems(blockData().oid),
+                    tail: layout?.tail,
                     inspectAt: { x: e.clientX, y: e.clientY },
                     omit,
                 },

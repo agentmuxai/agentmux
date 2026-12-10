@@ -478,6 +478,25 @@ pub fn resolve_params(m: &JobTemplateManifest, given: &Map<String, Value>) -> Re
     Ok(out)
 }
 
+/// `given` with each required parameter that has neither a value nor a default added blank, for a drone made to be filled in on
+/// the canvas: a text is left empty and a list has no items. A parameter that cannot be blank (a choice, a number, a Vault
+/// entry) is left out, so the usual "is required" refusal stands for it.
+pub fn blank_required(m: &JobTemplateManifest, given: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = given.clone();
+    for name in &m.params.required {
+        let Some(p) = m.params.properties.get(name) else { continue };
+        if out.contains_key(name) || p.default.is_some() {
+            continue;
+        }
+        match param_kind(name, p) {
+            Ok(ParamKind::String) => out.insert(name.clone(), Value::String(String::new())),
+            Ok(ParamKind::StringList) => out.insert(name.clone(), Value::Array(Vec::new())),
+            _ => None,
+        };
+    }
+    out
+}
+
 /// A value as it reads in a brief.
 pub(super) fn as_text(v: &Value) -> String {
     match v {

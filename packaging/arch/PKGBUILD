@@ -23,6 +23,8 @@ optdepends=('polkit: asks for your password when the app applies an update'
 # The runtime is built and stripped upstream: makepkg must not strip the patched CEF library, and there is no
 # debug package for it.
 options=('!strip' '!debug' '!lto' '!buildflags' '!emptydirs')
+# An administrator's edit of the PAM service (for example, leaving out a fingerprint reader) survives an upgrade.
+backup=('etc/pam.d/agentmux')
 source=("AgentMux_${pkgver}_amd64-portable.tar.xz::https://github.com/agentmuxai/agentmux/releases/download/v${pkgver}/AgentMux_${pkgver}_amd64-portable.tar.xz"
         'agentmux-install-update.sh'
         'install-userns-apparmor-fix.sh')
@@ -43,6 +45,12 @@ package() {
     install -Dm755 "$srcdir/agentmux-install-update.sh" "$pkgdir/opt/agentmux/bin/agentmux-install-update"
     install -Dm644 assets/linux/ai.agentmux.install-update.policy \
         "$pkgdir/usr/share/polkit-1/actions/ai.agentmux.install-update.policy"
+
+    # The Vault's "confirm it is you": its polkit policy (the person's own password) and the PAM service its
+    # login-password way checks against. Keep both equal to the .deb's (scripts/build-deb-linux.sh, step 1d).
+    install -Dm644 assets/linux/ai.agentmux.vault-confirm.policy \
+        "$pkgdir/usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy"
+    install -Dm644 assets/linux/agentmux.pam "$pkgdir/etc/pam.d/agentmux"
 
     # The `agentmux` command: agentmux-cef is built without an RPATH, so the wrapper sets the library path; a
     # start-at-login entry must run this wrapper, not the raw launcher. Keep it equal to the .deb's

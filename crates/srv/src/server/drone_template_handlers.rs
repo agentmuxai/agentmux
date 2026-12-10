@@ -37,6 +37,10 @@ pub struct MakeDroneReq {
     #[serde(default)]
     #[ts(optional)]
     pub name: Option<String>,
+    /// Build the drone although a required text is not given: the field is left empty, to be filled in on the canvas.
+    #[serde(default)]
+    #[ts(optional)]
+    pub fill_on_canvas: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -63,7 +67,8 @@ pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(Drone
         return Err(format!("{id} is not a Drone template"));
     }
     let graph = approved.graph.as_ref().ok_or_else(|| format!("{id} has no graph"))?;
-    let rendered = jt::graph::render(graph, &approved.manifest, &req.params)?;
+    let given = if req.fill_on_canvas == Some(true) { jt::manifest::blank_required(&approved.manifest, &req.params) } else { req.params.clone() };
+    let rendered = jt::graph::render(graph, &approved.manifest, &given)?;
     let name = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&approved.manifest.name);
     let drone = DroneDefinition {
         id: String::new(),
@@ -139,7 +144,7 @@ mod tests {
     }
 
     fn req(params: Value) -> MakeDroneReq {
-        MakeDroneReq { id: "acme.report".into(), version: None, params: params.as_object().cloned().unwrap(), name: None }
+        MakeDroneReq { id: "acme.report".into(), version: None, params: params.as_object().cloned().unwrap(), name: None, fill_on_canvas: None }
     }
 
     #[tokio::test]
@@ -177,6 +182,25 @@ mod tests {
         // A name the caller gives is kept as given.
         let named = make_drone(&state, &svc, &MakeDroneReq { name: Some("Report".into()), ..r.clone() }).unwrap();
         assert_eq!(named.drone.name, "Report");
+    }
+
+    #[tokio::test]
+    async fn a_drone_to_fill_in_on_the_canvas_is_built_with_its_required_texts_empty() {
+        let state = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service(tmp.path());
+        let hash = svc.get("acme.report").unwrap().0.hash;
+        svc.approve("acme.report", &hash, "").unwrap();
+        let none = req(json!({}));
+        assert!(make_drone(&state, &svc, &none).unwrap_err().contains("required"), "the settings form still needs it");
+        let made = make_drone(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..none.clone() }).unwrap();
+        // The text is left empty, where a person fills it in; what has a default keeps it.
+        let data = &made.drone.graph.nodes[0].data;
+        assert_eq!(data["to"], "loap");
+        assert_eq!(data["body"], "Look at : {{trigger.kind}}");
+        // A value that is given is still used.
+        let given = make_drone(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..req(json!({ "repo": "acme/site" })) }).unwrap();
+        assert_eq!(given.drone.graph.nodes[0].data["body"], "Look at acme/site: {{trigger.kind}}");
     }
 
     #[tokio::test]
