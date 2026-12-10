@@ -74,7 +74,15 @@ pub(crate) const SCHEMA: &str = "
         problems      TEXT NOT NULL DEFAULT '[]',
         checker_model TEXT NOT NULL DEFAULT ''
     );
-    CREATE INDEX IF NOT EXISTS idx_ids_dream_checks_dream ON db_dream_checks(dream_id);";
+    CREATE INDEX IF NOT EXISTS idx_ids_dream_checks_dream ON db_dream_checks(dream_id);
+    CREATE TABLE IF NOT EXISTS db_dream_undos (
+        op_id      TEXT PRIMARY KEY,
+        dream_id   TEXT NOT NULL,
+        undone_by  TEXT NOT NULL DEFAULT '',
+        undone_at_ms INTEGER NOT NULL,
+        restored   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_ids_dream_undos_dream ON db_dream_undos(dream_id);";
 
 /// Columns added after the tables' first shape, run on every open as the other stores' are: a table an earlier build
 /// created gains them, and "duplicate column" is the column already being there.
@@ -130,6 +138,8 @@ pub mod state {
             CHECKING => matches!(to, READY | APPLIED | PARTLY | REFUSED | FAILED),
             HELD => matches!(to, QUEUED),
             READY => matches!(to, APPLIED | PARTLY | REJECTED),
+            // A person applying a refused operation anyway.
+            REFUSED => matches!(to, PARTLY),
             APPLIED | PARTLY => matches!(to, REVERTED),
             _ => false,
         }
@@ -500,6 +510,25 @@ impl Store {
         let rows = stmt.query_map(params![dream_id], |r| {
             Ok(OpCheck { op_id: r.get(0)?, outcome: r.get(1)?, by: r.get(2)?, why: r.get(3)?, problems: r.get(4)?, checker_model: r.get(5)? })
         })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Note that an applied operation was undone, by whom and whether by a restore (a new version over later edits). One
+    /// undo per operation: `Ok(false)` when it already has one.
+    pub fn dream_op_set_undone(&self, op_id: &str, dream_id: &str, by: &str, restored: bool, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO db_dream_undos (op_id, dream_id, undone_by, undone_at_ms, restored) VALUES (?1,?2,?3,?4,?5)",
+            params![op_id, dream_id, by, now_ms, restored as i64],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The operations of a dream that were undone, by their ids.
+    pub fn dream_undone(&self, dream_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT op_id FROM db_dream_undos WHERE dream_id = ?1")?;
+        let rows = stmt.query_map(params![dream_id], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 

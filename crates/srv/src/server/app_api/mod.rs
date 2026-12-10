@@ -124,6 +124,8 @@ mod identity;
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
+pub(crate) mod dream_target;
+pub(crate) mod dream_undo;
 pub(crate) mod dream_run;
 mod global_memory;
 // MuxAPI bodies live with the submodule that registers them; these

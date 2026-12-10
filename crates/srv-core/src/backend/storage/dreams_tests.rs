@@ -497,3 +497,19 @@ fn a_line_added_to_the_entry_keeps_what_was_there() {
     assert_eq!(s.dream_get("d1").unwrap().unwrap().caps_hit, r#"["first","second"]"#);
     assert!(!s.dream_note("nope", "x").unwrap());
 }
+
+#[test]
+fn an_undo_is_kept_once_per_operation_and_a_refused_dream_can_become_partly_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    assert!(s.dream_op_set_undone("o1", "d1", "person", false, NOW).unwrap());
+    assert!(s.dream_op_set_undone("o2", "d1", "person", true, NOW).unwrap());
+    assert!(!s.dream_op_set_undone("o1", "d1", "someone else", true, NOW + 1).unwrap(), "one undo per operation");
+    let mut undone = s.dream_undone("d1").unwrap();
+    undone.sort();
+    assert_eq!(undone, ["o1", "o2"]);
+    assert!(s.dream_undone("nope").unwrap().is_empty());
+    assert!(state::can_move(state::REFUSED, state::PARTLY), "a person applying one operation anyway");
+    assert!(!state::can_move(state::REFUSED, state::APPLIED) && !state::can_move(state::REFUSED, state::READY));
+}

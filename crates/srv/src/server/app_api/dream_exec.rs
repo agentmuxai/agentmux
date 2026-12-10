@@ -2,39 +2,40 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Apply, reject and revert a personal-memory dream (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md
-//! §2.6, §9; build step 3). The plan, what each file must be like and what to do to it, is `memory::dream_apply`; this
-//! runs it.
+//! §2.6, §9; build step 3; SPEC_DREAMS_V2 §2). The plan, what each file must be like and what to do to it, is
+//! `memory::dream_apply`; this runs it on a `Target` (`dream_target`: the agent's memory folder), and `dream_undo` does the
+//! same for one operation at a time.
 //!
-//! Each file write is the ordinary versioned write, with the version recorded first and the label `dream` set here by
-//! srv (a caller can never name it: `source_for_caller`), so the drift detector finds the file matching its latest
-//! version and records nothing, history and diff show the dream's change as a version, and a revert is one more version.
-//! A removal deletes the file and its mirror row; the memory record notes it at the next reconcile, as it does a file
-//! the agent removed. Global Memory is not here: its entries are rows, not files.
+//! Each file write is the ordinary versioned write, labelled `dream` here (a caller can never name it:
+//! `source_for_caller`), so history and diff show the dream's change as a version, and a revert is one more version.
+//! Global Memory is not here: its entries are rows, not files.
 //!
 //! The plan is checked before anything runs and each file again just before it is touched. A step whose file is already
 //! as the step leaves it is not run again, so an apply or a revert that stops half way (an I/O error) is finished by
 //! running it again. An operation is noted as applied as soon as its files are done; a half-applied dream cannot be
-//! rejected.
+//! rejected. An operation a check refused is never applied by a pass.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::json;
 
-use super::{AppState, SelfOwner};
+use super::dream_target::{MemoryTarget, Target};
+use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
-use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, verdict, Dream, DreamOp};
 
 /// The sentinel an operation that only removed files notes as the version it wrote (it wrote none).
 pub(crate) const REMOVED: &str = "removed";
 
+/// Who decided a dream no person decided.
+pub(crate) const AUTO: &str = "auto";
+
 /// One decision about a dream at a time. The RPC engine runs requests at once (two windows, a double click), and an
 /// apply that is checked as `ready`, writes files and only then moves the dream must not meet a reject that sees no
 /// applied operation yet: the files would change under a rejected dream, which a revert (it needs `applied`) cannot undo.
 /// The guard is held to the end of the apply, reject or revert.
-fn decision_lock(dream_id: &str) -> Arc<Mutex<()>> {
+pub(super) fn decision_lock(dream_id: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let mut held = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
     // A dream nobody is deciding about holds no lock: the map keeps only those in use.
@@ -42,7 +43,7 @@ fn decision_lock(dream_id: &str) -> Arc<Mutex<()>> {
     held.entry(dream_id.to_string()).or_default().clone()
 }
 
-fn guard(lock: &Arc<Mutex<()>>) -> MutexGuard<'_, ()> {
+pub(super) fn guard(lock: &Arc<Mutex<()>>) -> MutexGuard<'_, ()> {
     lock.lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -55,7 +56,7 @@ pub(crate) enum Ran {
     Stale(Vec<String>),
 }
 
-fn load(state: &AppState, dream_id: &str, label: &str) -> Result<(Dream, Vec<DreamOp>), String> {
+pub(super) fn load(state: &AppState, dream_id: &str, label: &str) -> Result<(Dream, Vec<DreamOp>), String> {
     let dream = state
         .id_store
         .dream_get(dream_id)
@@ -69,7 +70,7 @@ fn load(state: &AppState, dream_id: &str, label: &str) -> Result<(Dream, Vec<Dre
 }
 
 /// Move the dream, or say why not. A false answer means another call moved it first.
-fn move_to(state: &AppState, d: &Dream, from: &str, to: &str, by: &str, now_ms: i64, label: &str) -> Result<(), String> {
+pub(super) fn move_to(state: &AppState, d: &Dream, from: &str, to: &str, by: &str, now_ms: i64, label: &str) -> Result<(), String> {
     match state.id_store.dream_move(&d.id, from, to, "", by, now_ms) {
         Ok(true) => Ok(()),
         Ok(false) => Err(format!("{label}: the dream is no longer {from}")),
@@ -77,88 +78,23 @@ fn move_to(state: &AppState, d: &Dream, from: &str, to: &str, by: &str, now_ms: 
     }
 }
 
-/// The hash of a live memory file, `None` when it does not exist. Never the mirror: the files are what apply changes.
-fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
-    let path = dir.join(file);
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_file() => {
-            use std::io::Read;
-            let mut buf = Vec::new();
-            std::fs::File::open(&path)
-                .and_then(|f| f.take(crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES).read_to_end(&mut buf))
-                .map_err(|e| format!("{file}: {e}"))?;
-            Ok(Some(content_hash(&String::from_utf8_lossy(&buf))))
-        }
-        Ok(_) => Err(format!("{file} is not a regular file")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{file}: {e}")),
-    }
-}
-
 /// Every file the operations name, as it is now.
-fn read_heads(dir: &Path, ops: &[DreamOp]) -> Result<std::collections::HashMap<String, Option<String>>, String> {
-    let mut heads = std::collections::HashMap::new();
+pub(super) fn read_heads(target: &dyn Target, ops: &[DreamOp]) -> Result<HashMap<String, Option<String>>, String> {
+    let mut heads = HashMap::new();
     for o in ops {
         let merged: Vec<String> = serde_json::from_str(&o.merged_from).unwrap_or_default();
         for f in std::iter::once(&o.filename).chain(merged.iter()) {
             if !heads.contains_key(f) {
-                crate::server::native_memory_handlers::validate_memory_filename(f)?;
-                heads.insert(f.clone(), live_hash(dir, f)?);
+                heads.insert(f.clone(), target.head(f)?);
             }
         }
     }
     Ok(heads)
 }
 
-/// Write `content` as `file`'s next version and into the folder; returns the version's id.
-fn put(state: &AppState, owner_id: &str, dir: &Path, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{file}: mkdir: {e}"))?;
-    // The version first, as the write path does: the drift detector then finds the file matching its latest version.
-    let version = state
-        .id_store
-        .agent_native_memory_version_insert(owner_id, file, content, source, detail, "")
-        .map_err(|e| format!("{file}: version: {e}"))?;
-    crate::backend::memory::reconcile::record_agentmux_write(owner_id, dir, file, content.as_bytes(), source, detail);
-    let dest = dir.join(file);
-    let tmp = dir.join(format!(".{}.{}.tmp", file, uuid::Uuid::new_v4()));
-    if let Err(e) = std::fs::write(&tmp, content) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{file}: write: {e}"));
-    }
-    if let Err(e) = std::fs::rename(&tmp, &dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{file}: rename: {e}"));
-    }
-    let meta = std::fs::metadata(&dest).ok();
-    let size = meta.as_ref().map(|m| m.len() as i64).unwrap_or(content.len() as i64);
-    let mtime = meta
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let kind = crate::server::native_memory_handlers::parse_memory_frontmatter_type(content);
-    if let Err(e) = state.id_store.agent_native_memory_upsert(owner_id, file, content, kind.as_deref(), &dest.to_string_lossy(), size, mtime) {
-        tracing::warn!(file, error = %e, "dream: mirror upsert failed (non-fatal)");
-    }
-    Ok(())
-}
-
-/// Remove `file` and its mirror row. A file already gone is not an error.
-fn take_away(state: &AppState, owner_id: &str, dir: &Path, file: &str) -> Result<(), String> {
-    match std::fs::remove_file(dir.join(file)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{file}: remove: {e}")),
-    }
-    if let Err(e) = state.id_store.agent_native_memory_delete(owner_id, file) {
-        tracing::warn!(file, error = %e, "dream: mirror delete failed (non-fatal)");
-    }
-    Ok(())
-}
-
 /// Run one step after checking its file once more.
-fn run_step(state: &AppState, owner_id: &str, dir: &Path, s: &Step, source: &str, detail: &str) -> Result<(), String> {
-    let now = live_hash(dir, &s.file)?;
+fn run_step(target: &dyn Target, s: &Step, source: &str, detail: &str) -> Result<(), String> {
+    let now = target.head(&s.file)?;
     let as_planned = match &s.expect {
         Expect::Absent => now.is_none(),
         Expect::Hash(h) => now.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(h)),
@@ -167,27 +103,22 @@ fn run_step(state: &AppState, owner_id: &str, dir: &Path, s: &Step, source: &str
         return Err(format!("{} changed while the dream was being applied", s.file));
     }
     match &s.change {
-        Change::Write(text) => put(state, owner_id, dir, &s.file, text, source, detail),
-        Change::Delete => take_away(state, owner_id, dir, &s.file),
+        Change::Write(text) => target.write(&s.file, text, source, detail),
+        Change::Delete => target.remove(&s.file),
     }
 }
 
 /// What an applied operation notes: the version that wrote its file, else that it only removed files.
-fn note_for(state: &AppState, owner_id: &str, o: &DreamOp) -> String {
+pub(super) fn note_for(target: &dyn Target, o: &DreamOp) -> String {
     if o.op == crate::backend::storage::dreams::op::REMOVE {
         return REMOVED.to_string();
     }
-    match state.id_store.agent_native_memory_version_latest(owner_id, &o.filename) {
-        Ok(Some(v)) if v.content_hash == content_hash(&o.new_text) => v.id,
-        _ => REMOVED.to_string(),
-    }
+    target.version_of(&o.filename, &o.new_text).unwrap_or_else(|| REMOVED.to_string())
 }
 
 /// Run `steps`, one operation's steps after another's. `after_op` is told as each operation's steps finish.
-fn run_steps(
-    state: &AppState,
-    owner_id: &str,
-    dir: &Path,
+pub(super) fn run_steps(
+    target: &dyn Target,
     steps: &[Step],
     source: &str,
     detail_of: &dyn Fn(&str) -> String,
@@ -197,27 +128,12 @@ fn run_steps(
     while i < steps.len() {
         let op_id = steps[i].op_id.clone();
         while i < steps.len() && steps[i].op_id == op_id {
-            run_step(state, owner_id, dir, &steps[i], source, &detail_of(&op_id))?;
+            run_step(target, &steps[i], source, &detail_of(&op_id))?;
             i += 1;
         }
         after_op(&op_id)?;
     }
     Ok(())
-}
-
-fn publish(state: &AppState, owner_id: &str) {
-    state.broker.publish_event_for::<crate::backend::mps_events::AgentMemoryChanged>(owner_id, &(), vec![], 0);
-}
-
-/// The owner and the folder a dream's files are in.
-fn place(state: &AppState, d: &Dream, label: &str) -> Result<(String, std::path::PathBuf), String> {
-    if d.agent_id.is_empty() {
-        return Err(format!("{label}: the dream names no agent"));
-    }
-    let owner = SelfOwner::Uid(&d.agent_id);
-    let owner_id = owner.owner_id(&state.mstore).map_err(|e| format!("{label}: {e}"))?;
-    let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("{label}: {e}"))?;
-    Ok((owner_id, dir))
 }
 
 /// Apply a `ready` dream's approved operations, whole or not at all. `Stale` when a file is not as the pass read it:
@@ -231,9 +147,6 @@ pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &st
 pub(crate) fn dream_apply_checked_impl(state: &AppState, dream_id: &str, now_ms: i64) -> Result<Ran, String> {
     apply_core(state, dream_id, AUTO, now_ms, dstate::CHECKING)
 }
-
-/// Who decided a dream no person decided.
-pub(crate) const AUTO: &str = "auto";
 
 fn apply_core(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, from: &str) -> Result<Ran, String> {
     let mut wrote = false;
@@ -267,7 +180,7 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     if dream.state != from {
         return Err(format!("{L}: the dream is {}, not {from}", dream.state));
     }
-    let (owner_id, dir) = place(state, &dream, L)?;
+    let target = MemoryTarget::of(state, &dream, L)?;
     // An operation a check refused is recorded and never applied by a pass.
     let checks = state.id_store.dream_checks(dream_id).map_err(|e| format!("{L}: store: {e}"))?;
     let is_refused = |op_id: &str| checks.iter().any(|c| c.op_id == op_id && c.outcome == verdict::REFUSED);
@@ -277,7 +190,7 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     if todo.is_empty() && !ops.is_empty() && ops.iter().all(|o| o.applied_version_id.is_empty()) {
         return Err(format!("{L}: no operation of this dream may be applied"));
     }
-    let heads = read_heads(&dir, &todo).map_err(|e| format!("{L}: {e}"))?;
+    let heads = read_heads(&target, &todo).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_apply(&todo, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => {
@@ -293,26 +206,20 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     // From here files may change: an error is no longer "nothing happened".
     *wrote = n > 0;
     let result = run_steps(
-        state,
-        &owner_id,
-        &dir,
+        &target,
         &steps,
         "dream",
         &|op_id| json!({ "dream_id": dream.id, "op_id": op_id }).to_string(),
         |op_id| match todo.iter().find(|o| o.id == op_id) {
-            Some(o) => state
-                .id_store
-                .dream_op_set_applied(op_id, &note_for(state, &owner_id, o))
-                .map(|_| ())
-                .map_err(|e| format!("store: {e}")),
+            Some(o) => state.id_store.dream_op_set_applied(op_id, &note_for(&target, o)).map(|_| ()).map_err(|e| format!("store: {e}")),
             None => Ok(()),
         },
     );
-    publish(state, &owner_id);
+    target.publish();
     result.map_err(|e| format!("{L}: stopped part way ({e}); apply again to finish"))?;
     // An operation whose steps were all done already (by the run that stopped) has none left to run: note it now.
     for o in &todo {
-        state.id_store.dream_op_set_applied(&o.id, &note_for(state, &owner_id, o)).map_err(|e| format!("{L}: store: {e}"))?;
+        state.id_store.dream_op_set_applied(&o.id, &note_for(&target, o)).map_err(|e| format!("{L}: store: {e}"))?;
     }
     let to = if ops.iter().any(|o| is_refused(&o.id)) { dstate::PARTLY } else { dstate::APPLIED };
     move_to(state, &dream, from, to, decided_by, now_ms, L)?;
@@ -342,8 +249,15 @@ fn load_any(state: &AppState, dream_id: &str, label: &str) -> Result<(Dream, Vec
     Ok((dream, ops))
 }
 
-/// Revert an `applied` dream: each file back as the pass read it, as new versions (`revert`), while each file is still
-/// what the dream left. `Stale` names a file that was edited since: nothing is changed.
+/// The operations of a dream that are applied and not undone since.
+pub(super) fn standing(state: &AppState, dream_id: &str, ops: &[DreamOp], label: &str) -> Result<Vec<DreamOp>, String> {
+    let undone = state.id_store.dream_undone(dream_id).map_err(|e| format!("{label}: store: {e}"))?;
+    Ok(ops.iter().filter(|o| !o.applied_version_id.is_empty() && !undone.contains(&o.id)).cloned().collect())
+}
+
+/// Revert an `applied` or `partly_applied` dream: each file its operations still stand on back as the pass read it, as new
+/// versions (`revert`), while each file is still what the dream left. An operation already undone alone stays undone.
+/// `Stale` names a file that was edited since: nothing is changed.
 pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64) -> Result<Ran, String> {
     const L: &str = "dream.revert";
     let lock = decision_lock(dream_id);
@@ -352,25 +266,21 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     if !dstate::is_applied(&dream.state) {
         return Err(format!("{L}: the dream is {}, not applied", dream.state));
     }
-    let (owner_id, dir) = place(state, &dream, L)?;
-    let heads = read_heads(&dir, &ops).map_err(|e| format!("{L}: {e}"))?;
-    let steps = match plan_revert(&ops, &|f| heads.get(f).cloned().flatten()) {
+    let target = MemoryTarget::of(state, &dream, L)?;
+    let standing = standing(state, dream_id, &ops, L)?;
+    let heads = read_heads(&target, &standing).map_err(|e| format!("{L}: {e}"))?;
+    let steps = match plan_revert(&standing, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     let n = steps.len();
-    let result = run_steps(
-        state,
-        &owner_id,
-        &dir,
-        &steps,
-        "revert",
-        &|_| json!({ "reverted_dream": dream.id }).to_string(),
-        |_| Ok(()),
-    );
-    publish(state, &owner_id);
+    let result = run_steps(&target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
+    target.publish();
     result.map_err(|e| format!("{L}: stopped part way ({e}); revert again to finish"))?;
+    for o in &standing {
+        state.id_store.dream_op_set_undone(&o.id, &dream.id, decided_by, false, now_ms).map_err(|e| format!("{L}: store: {e}"))?;
+    }
     move_to(state, &dream, &dream.state, dstate::REVERTED, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
 }

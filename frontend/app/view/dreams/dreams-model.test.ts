@@ -10,6 +10,9 @@ import {
     DREAMS_PAGE,
     dreamableAgents,
     filesTouched,
+    modeOf,
+    opDecisionsFor,
+    problemsOf,
     hasOpenDream,
     mergeFresh,
     find,
@@ -34,7 +37,19 @@ describe("the names a dream's record is shown under", () => {
     });
 
     it("names the states and triggers srv records", () => {
-        expect(STATES.map((s) => s.id)).toEqual(["queued", "running", "ready", "applied", "rejected", "reverted", "held", "failed"]);
+        expect(STATES.map((s) => s.id)).toEqual([
+            "queued",
+            "running",
+            "checking",
+            "ready",
+            "applied",
+            "partly_applied",
+            "refused",
+            "rejected",
+            "reverted",
+            "held",
+            "failed",
+        ]);
         expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person"]);
         expect(OPS.map((s) => s.id)).toEqual(["add", "merge", "rewrite", "remove"]);
     });
@@ -141,5 +156,42 @@ describe("keeping the list current while a dream waits for its pass", () => {
         const merged = mergeFresh([d("a", "queued"), older], [d("n", "queued"), d("a", "queued")]);
         expect(merged.map((x: { id: string }) => x.id)).toEqual(["n", "a", "old"]);
         expect(merged[2]).toBe(older);
+    });
+});
+
+describe("what the checks said", () => {
+    it("reads the checker's problems from the JSON srv kept, and nothing from anything else", () => {
+        const json = JSON.stringify([{ kind: "invented_fact", quote: "a quote that is long", checked: true, note: "not in the notes" }, { kind: 3 }]);
+        expect(problemsOf(json)).toEqual([
+            { kind: "invented_fact", quote: "a quote that is long", checked: true, note: "not in the notes" },
+            { kind: "", quote: "", checked: false, note: "" },
+        ]);
+        expect(problemsOf("not json")).toEqual([]);
+        expect(problemsOf('{"kind":"x"}')).toEqual([]);
+        expect(problemsOf("[]")).toEqual([]);
+    });
+
+    it("offers undo for an applied operation that stands, and apply anyway for a refused one that was not applied", () => {
+        const o = (over: object) => ({ applied_version_id: "", check: "", undone: false, ...over });
+        expect(opDecisionsFor("applied", o({ applied_version_id: "v1" }))).toEqual(["undo"]);
+        expect(opDecisionsFor("partly_applied", o({ applied_version_id: "v1", check: "approved" }))).toEqual(["undo"]);
+        expect(opDecisionsFor("applied", o({ applied_version_id: "v1", undone: true }))).toEqual([]);
+        expect(opDecisionsFor("partly_applied", o({ check: "refused" }))).toEqual(["applyAnyway"]);
+        expect(opDecisionsFor("refused", o({ check: "refused" }))).toEqual(["applyAnyway"]);
+        expect(opDecisionsFor("ready", o({ check: "refused" }))).toEqual([]);
+        expect(opDecisionsFor("ready", o({ check: "refused" }), false)).toEqual(["applyAnyway"]);
+        expect(opDecisionsFor("refused", o({ check: "approved" }))).toEqual([]);
+        expect(opDecisionsFor("held", o({ check: "refused" }))).toEqual([]);
+        expect(opDecisionsFor("failed", o({ applied_version_id: "v1" }))).toEqual([]);
+    });
+
+    it("lets a partly applied dream be reverted and gives a refused one no whole decision", () => {
+        expect(decisionsFor({ state: "partly_applied", memory_kind: "personal" })).toEqual(["revert"]);
+        expect(decisionsFor({ state: "refused", memory_kind: "personal" })).toEqual([]);
+        expect(decisionsFor({ state: "checking", memory_kind: "personal" })).toEqual([]);
+    });
+
+    it("reads a mode setting as one of the three, and anything else as no second check", () => {
+        expect(["", "review", "autonomous", "whenever", undefined, 3].map(modeOf)).toEqual(["", "review", "autonomous", "", "", ""]);
     });
 });
