@@ -43,7 +43,7 @@ pub(crate) struct Outgoing<'r> {
 pub(crate) type EnvelopeSend<'a> = (&'a EnvelopeSigner, i64, &'a str);
 
 /// The message as a signed Jekt v2 envelope, when it can be one: it has an id, no files, and its words and id fit the envelope.
-fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>) -> Option<String> {
+fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>, seal_to: Option<&jekt_v2::SealTo>) -> Option<String> {
     if req.cloud_files.is_some() || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
         return None;
     }
@@ -62,7 +62,7 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>)
         terms: jekt_v2::Terms { quote: quote.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
-    jekt_v2::wrap(&out, &signer.seed)
+    jekt_v2::wrap_sealed(&out, &signer.seed, seal_to)
 }
 
 /// How `req` goes to the relay, from its target's lease. `Err` is the sentence to tell the sender, when it can't be sent
@@ -98,16 +98,21 @@ where
     let has = |feature: &str| held.features.iter().any(|f| f == feature);
     let priority_signed = has(WAN_V2_FEATURE);
     // An envelope for a receiver that opens one, signed here; whatever it would not fit through goes as written.
-    let envelope = v2.filter(|_| has(jekt_v2::FEATURE)).and_then(|v2| envelope_text(req, v2));
+    let envelope = |seal_to: Option<&jekt_v2::SealTo>| v2.filter(|_| has(jekt_v2::FEATURE)).and_then(|v2| envelope_text(req, v2, seal_to));
     let Some(offer) = held.seal.as_ref().filter(|_| has(body_seal::FEATURE)) else {
-        return match envelope.filter(|text| text.len() <= crate::muxbus::relay::MAX_RELAY_MESSAGE_BYTES) {
+        return match envelope(None).filter(|text| text.len() <= crate::muxbus::relay::MAX_RELAY_MESSAGE_BYTES) {
             Some(text) => Ok(Outgoing { message: Cow::Owned(text.clone()), priority_signed, signed_text: Some(text) }),
             None => plain(priority_signed),
         };
     };
     let target = &req.target_agent;
     let to = recipient(held.clone(), offer.clone()).await.map_err(|why| format!("{target} {why}; nothing was sent"))?;
-    if let Some(text) = envelope {
+    // A receiver that opens a sealed body gets the envelope's own body sealed to its install (part 5), inside the sealing of the whole
+    // message: the relay and a hold see the routing fields and ciphertext either way. An envelope that would not fit that way goes as
+    // written, sealed as a whole as before; it is never sent with its words in the clear.
+    let seal_to = to.install.as_ref().filter(|_| has(jekt_v2::FEATURE_SEALED)).map(|i| jekt_v2::SealTo { instance: i.id.clone(), public: i.public });
+    let made = envelope(seal_to.as_ref());
+    if let Some(text) = made {
         if let Ok(sealed) = body_seal::seal(&text, &to, target) {
             return Ok(Outgoing { message: Cow::Owned(sealed), priority_signed, signed_text: Some(text) });
         }
@@ -187,6 +192,43 @@ mod tests {
         // What the receiver opens is what the WAN signature covers, and its envelope checks out.
         assert_eq!(body_seal::open(&out.message, &keys.0, &keys.1, "lazo").as_deref(), Ok(signed.as_str()));
         assert!(matches!(opened(&signed), jekt_v2::Inbound::V2 { ref text, .. } if text == "the plan, as written"));
+    }
+
+    fn with_sealed(offer: Option<SealOffer>) -> Holder {
+        let mut holder = with_v2(offer);
+        if let Holder::Other(held) = &mut holder {
+            held.features.push(jekt_v2::FEATURE_SEALED.into());
+        }
+        holder
+    }
+
+    #[tokio::test]
+    async fn a_lease_that_opens_sealed_bodies_gets_an_envelope_whose_body_is_sealed_to_its_install() {
+        let (keys, offer, to) = receiver();
+        let (s, request) = (signer(), envelope_request("the plan, as written"));
+        let send = |holder: Holder, to: Recipient| {
+            let (s, request) = (signer(), request.clone());
+            async move {
+                let out = wire_message(&request, &holder, Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| std::future::ready(Ok(to))).await.unwrap();
+                (out.signed_text, out.message.into_owned())
+            }
+        };
+        let (signed, message) = send(with_sealed(Some(offer.clone())), to.clone()).await;
+        let signed = signed.expect("the WAN signature covers the envelope");
+        let body = envelope_of(&signed)["body"].clone();
+        assert!(body.get("text").is_none() && body.get("sealed").is_some(), "{body}");
+        assert!(!signed.contains("plan"), "the envelope holds a ciphertext, not the words");
+        // The whole message is sealed too, as before; what the receiver opens from it is the envelope.
+        assert_eq!(body_seal::open(&message, &keys.0, &keys.1, "lazo").as_deref(), Ok(signed.as_str()));
+        // The install the lease's key record is for opens the body; an install with no secret refuses it.
+        let secret = jekt_v2::seal_secret_of(&[9; 32]);
+        let agent_key = ed25519_dalek::SigningKey::from_bytes(&s.seed).verifying_key().to_bytes();
+        let expect = |secret| jekt_v2::Expect { msgid: "msg-0001-abcd", source: "beeb", target: "lazo", key: Some(&agent_key), now: 1_792_000_100, window_secs: 2100, quote_tie: None, seal_secret: secret };
+        assert!(matches!(jekt_v2::open(&signed, &expect(Some(&secret))), jekt_v2::Inbound::V2 { ref text, .. } if text == "the plan, as written"));
+        assert!(matches!(jekt_v2::open(&signed, &expect(None)), jekt_v2::Inbound::Refused(_)));
+        // A lease that does not say it opens sealed bodies gets the words in the envelope, as before.
+        let older = send(with_v2(Some(offer)), to).await.0.expect("an envelope");
+        assert_eq!(envelope_of(&older)["body"]["text"], "the plan, as written");
     }
 
     /// The envelope object inside a wire text.

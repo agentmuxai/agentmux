@@ -30,7 +30,12 @@ pub const FEATURE_SEALED: &str = "jekt-v2-sealed";
 pub fn install_seal_secret() -> Option<[u8; 32]> {
     let wan = super::storage::wan_identity::global()?;
     let me = wan.instance_ensure(&super::reactive::registry::local_host_label()).ok()?;
-    Some(jekt_core::seal::secret_of(&SigningKey::from_bytes(&me.private_key)))
+    Some(seal_secret_of(&me.private_key))
+}
+
+/// The secret a body sealed to the install with key seed `seed` is opened with.
+pub fn seal_secret_of(seed: &[u8; 32]) -> [u8; 32] {
+    jekt_core::seal::secret_of(&SigningKey::from_bytes(seed))
 }
 
 /// The Jekt versions this build speaks, as a peer advertises them (`jekt_versions`).
@@ -179,9 +184,23 @@ pub struct Outgoing<'a> {
     pub in_reply_to: Option<&'a str>,
 }
 
+/// The install a body is sealed to (part 5): its id, which the envelope names as `to.instance`, and its Ed25519 public key, which
+/// the key to seal to is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealTo {
+    pub instance: String,
+    pub public: [u8; 32],
+}
+
 /// The text to send in place of `out.text`, signed with the sending agent's 32-byte key seed; `None` when the message can't
 /// be a v2 envelope (a key of the wrong size, an id or text outside the envelope's bounds), in which case it goes as v1.
 pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
+    wrap_sealed(out, seed, None)
+}
+
+/// [`wrap`], with the body sealed to `seal_to` when one is given (part 5): the wire then holds the routing fields and a ciphertext.
+/// `None` also when the body can't be sealed to it, so a message that was to be sealed is never made plain here.
+pub fn wrap_sealed(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>) -> Option<String> {
     let seed: [u8; 32] = seed.try_into().ok()?;
     let key = SigningKey::from_bytes(&seed);
     let from = Sender { agent: out.source.to_string(), key: keys::key_id(&key.verifying_key().to_bytes()), instance: out.instance_id.to_string() };
@@ -199,6 +218,10 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     env.quote = out.terms.quote.cloned();
     // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
     env.receipt = Some(true);
+    if let Some(to) = seal_to {
+        env.to.instance = Some(to.instance.clone());
+        env.seal_body(&jekt_core::seal::seal_key_of(&VerifyingKey::from_bytes(&to.public).ok()?))?;
+    }
     let signed = envelope::sign(&env, &key).ok()?;
     let line = serde_json::to_string(&signed.to_value()).ok()?;
     if line.len() > jekt_core::MAX_WIRE_BYTES {

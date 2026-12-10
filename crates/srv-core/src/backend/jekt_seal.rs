@@ -60,12 +60,22 @@ pub struct SealOffer {
     pub sig: String,
 }
 
+/// The install a checked key record is for: its id and Ed25519 public key (the record's chain ties the two), which is what a
+/// body sealed inside an envelope is sealed to (Jekt v2 part 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Install {
+    pub id: String,
+    pub public: [u8; 32],
+}
+
 /// Where a sender seals to: the receiver's X25519 key, checked, and the
 /// fingerprint of the WAN key it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recipient {
     pub key: [u8; 32],
     pub key_fp: String,
+    /// The install the key's record is for, when the record gives its key.
+    pub install: Option<Install>,
 }
 
 struct Len32;
@@ -133,7 +143,8 @@ pub fn check_offer(offer: &SealOffer, record: &WanKeyRecord, agent_id: &str) -> 
         .ok()
         .and_then(|k| k.try_into().ok())
         .ok_or("offered a malformed sealing key")?;
-    Ok(Recipient { key, key_fp: offer.key_fp.clone() })
+    let install = agentmux_common::jekt_sign::decode_public_key_b64(&record.instance_pubkey).map(|public| Install { id: record.instance_id.clone(), public });
+    Ok(Recipient { key, key_fp: offer.key_fp.clone(), install })
 }
 
 /// The AES key that wraps one file's key: HKDF over the shared secret and
@@ -302,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_low_order_key_is_refused() {
-        let to = Recipient { key: [0u8; 32], key_fp: "x".repeat(43) };
+        let to = Recipient { key: [0u8; 32], key_fp: "x".repeat(43), install: None };
         assert_eq!(wrap(&[7; 32], &to, SHA, BLOB), None);
     }
 }
