@@ -133,8 +133,10 @@ fn in_current_zone(s: &RecordSession) -> bool {
 }
 
 /// The session the current conversation is running now: the last one with a line in it. The others in it have ended.
+/// `sessions_of` lists newest last activity first, and the later session first when two share a time (one receive time
+/// can stamp several lines), so the first one in the current zone is the one running.
 fn open_session(all: &[RecordSession]) -> Option<String> {
-    all.iter().filter(|s| in_current_zone(s)).max_by_key(|s| s.last_ms).map(|s| s.session_id.clone())
+    all.iter().find(|s| in_current_zone(s)).map(|s| s.session_id.clone())
 }
 
 #[cfg(test)]

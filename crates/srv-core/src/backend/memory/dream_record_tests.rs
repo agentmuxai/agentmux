@@ -172,3 +172,15 @@ fn another_agents_record_is_not_read() {
     assert!(h.sessions(other, 0, i64::MAX).0.is_empty());
     assert!(h.read(other, "s1", 0, i64::MAX).unwrap().lines.is_empty());
 }
+
+#[test]
+fn two_sessions_with_one_receive_time_leave_the_later_one_open() {
+    let fs = store();
+    // One append, one receive time for every line: the two sessions end at the same time.
+    append(&fs, &zone(), &[init("first", "/w"), assistant("first", "one"), init("second", "/w"), assistant("second", "two")]);
+    stamp(&fs, &zone(), 0, 7_000);
+    let records = handle_over(&fs);
+    let (all, _) = RecordHandle::new(&records).sessions(UID, 0, i64::MAX);
+    let got: Vec<(&str, bool)> = all.iter().map(|s| (s.session_id.as_str(), s.ended)).collect();
+    assert_eq!(got, vec![("second", false), ("first", true)]);
+}
