@@ -1,0 +1,47 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Run a vendor's own installer for a CLI AgentMux doesn't install itself (Antigravity CLI), at the person's click and where they
+ * can read it: an ordinary terminal pane that runs the vendor's command, shown beside the panel. AgentMux does not fetch, pin or
+ * keep the vendor's file; the vendor's script does that, and the person sees what it prints. Only a provider that sets
+ * `vendorInstallerRunnable` gets the button.
+ */
+
+import { createBlock } from "@/app/store/block-layout-actions";
+import { currentPlatform } from "@/app/store/toolchain-catalog";
+import type { ProviderDefinition } from "../providers/types";
+
+type Platform = ReturnType<typeof currentPlatform>;
+
+/** The vendor's command for this platform, or "" when the provider has none or may not be run by AgentMux. */
+export function runnableVendorCommand(provider: ProviderDefinition | undefined, platform: Platform): string {
+    if (!provider?.vendorInstallerRunnable) return "";
+    return (platform === "windows" ? provider.windowsInstallCommand : provider.unixInstallCommand) ?? "";
+}
+
+/** The terminal pane's metadata: the system shell running the vendor's command as written, and left open when it ends. */
+export function vendorInstallerMeta(command: string, platform: Platform, title: string): Record<string, unknown> {
+    const shell =
+        platform === "windows"
+            ? { cmd: "powershell.exe", args: ["-NoProfile", "-Command", command] }
+            : { cmd: "/bin/sh", args: ["-c", command] };
+    return {
+        view: "term",
+        controller: "cmd",
+        cmd: shell.cmd,
+        "cmd:args": shell.args,
+        "cmd:interactive": true,
+        "cmd:runonstart": true,
+        "frame:title": title,
+    };
+}
+
+/** Open the terminal pane running `provider`'s installer. False when there is nothing it may run. */
+export async function runVendorInstaller(provider: ProviderDefinition | undefined): Promise<boolean> {
+    const platform = currentPlatform();
+    const command = runnableVendorCommand(provider, platform);
+    if (!provider || !command) return false;
+    await createBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
+    return true;
+}

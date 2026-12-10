@@ -96,6 +96,9 @@ export interface ProviderDefinition {
     docsUrl: string;
     windowsInstallCommand: string;  // official installer for Windows (powershell)
     unixInstallCommand: string;      // official installer for macOS/Linux (bash)
+    // The install step may run that command for the person, in a terminal pane they can read, when they click (the vendor's
+    // own installer, which AgentMux neither fetches nor pins). Off: the step shows the command to copy.
+    vendorInstallerRunnable?: boolean;
     icon: string;
     unsetEnv?: string[];         // env vars to unset before launching (e.g. nested-session guards)
     // Auth isolation — each provider gets its own versioned config dir

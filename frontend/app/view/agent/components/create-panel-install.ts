@@ -7,6 +7,7 @@ import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 
 import { currentPlatform } from "@/app/store/toolchain-catalog";
 import { agentInstallSession, onAgentInstallDone, watchAgentInstall } from "../install-sessions";
+import { runnableVendorCommand, runVendorInstaller } from "../flows/run-vendor-installer";
 import type { PanelState } from "./create-panel-state";
 
 export function useInstallStep(s: PanelState) {
@@ -46,7 +47,11 @@ export function useInstallStep(s: PanelState) {
         return currentPlatform() === "windows" ? p.windowsInstallCommand : p.unixInstallCommand;
     };
 
-    return { session, checkingAgain, installDone, setInstallDone, checkAgain, vendorCommand };
+    // The vendor's installer AgentMux may run at the person's click, in a terminal pane (empty when it only shows the command).
+    const runnableCommand = () => runnableVendorCommand(s.provider(), currentPlatform());
+    const runVendor = () => runVendorInstaller(s.provider());
+
+    return { session, checkingAgain, installDone, setInstallDone, checkAgain, vendorCommand, runnableCommand, runVendor };
 }
 
 export type InstallStep = ReturnType<typeof useInstallStep>;

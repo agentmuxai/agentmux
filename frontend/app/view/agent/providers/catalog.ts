@@ -506,6 +506,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         docsUrl: "https://antigravity.google/docs",
         windowsInstallCommand: "irm https://antigravity.google/cli/install.ps1 | iex",
         unixInstallCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        // Google's own installer, run at the person's click in a terminal pane they can read.
+        vendorInstallerRunnable: true,
         icon: "terminal",
         authConfigDirEnvVar: "AGENTMUX_AGY_HOME",
         authDirName: "agy",
