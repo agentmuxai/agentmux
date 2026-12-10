@@ -277,15 +277,14 @@
     }
 }
 
-// A row's title: the kind chip, the label and the status pills, wrapping together. The chip takes its section's colour
+// A row's first line: the kind chip and the label, side by side at every width (a long label wraps beside its chip). The chip takes its section's colour
 // (`--vault-type`, set by `.vault-section--*`): a wash of it with a line, and the icon in the colour mixed toward the text, so the
 // icon is what says the kind and the hue only repeats the section. Colour never carries a status: that is the pills, with words.
 .vault-entry-title {
-    display: inline-flex;
-    flex-wrap: wrap;
+    display: flex;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
-    vertical-align: middle;
+    gap: var(--space-2);
 }
 
 .vault-kind-chip {
@@ -304,6 +303,7 @@
 .vault-entry-label {
     font-weight: 600;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .vault-status-pills {
@@ -666,9 +666,9 @@
     }
 }
 
-// An entry's row: the title block (chip, label, pills, subtitle), the masked tail with the agents count, and the buttons it keeps. One grid at
-// every width, so a row reads the same in any pane: wide, they sit on one line; in a narrow list (about 36em of room, which is where a pane lands
-// at 200% zoom) the tail, the count and the buttons wrap to a second line. The details are in the panel (`.vault-details`).
+// An entry's row is two lines at every width: the chip and the label across the first, left; everything else on the second, right:
+// the subtitle, the pills, the masked tail with the agents count, and the buttons it keeps. The second line wraps only when the list
+// has no room left for the next piece. The details are in the panel (`.vault-details`).
 .vault-table.vault-entry-table {
     display: block;
 
@@ -682,35 +682,47 @@
     }
 
     tr {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 12em auto;
-        grid-template-areas: "main value actions";
+        display: flex;
+        flex-wrap: wrap;
         align-items: center;
+        justify-content: flex-end;
         gap: var(--space-1) var(--space-3);
         padding: var(--space-2);
         border-bottom: 1px solid var(--border-color);
     }
 
     tbody td {
+        flex: 0 1 auto;
         min-width: 0;
         padding: 0;
         border-bottom: 0;
     }
 
-    td.vault-entry-main {
-        grid-area: main;
+    tbody td.vault-entry-main {
+        flex: 1 0 100%;
+    }
+
+    // No box of its own: the subtitle and the pill groups wrap one by one with the tail and the buttons.
+    tbody td.vault-entry-meta {
+        display: contents;
+    }
+
+    // A group wider than the line wraps inside itself, against the right edge like the rest of the second line.
+    .vault-status-pills,
+    .vault-linked-badges {
+        justify-content: flex-end;
     }
 
     td.vault-value {
-        grid-area: value;
         display: flex;
         align-items: center;
         flex-wrap: wrap;
+        justify-content: flex-end;
         gap: var(--space-1) var(--space-2);
     }
 
-    td.vault-actions {
-        grid-area: actions;
+    tbody td.vault-actions {
+        flex: 0 0 auto;
         display: flex;
         flex-wrap: nowrap;
         align-items: center;
@@ -720,39 +732,22 @@
     }
 }
 
-@container vault (max-width: 36em) {
-    .vault-table.vault-entry-table tr {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas:
-            "main main"
-            "value actions";
-    }
-}
-
-// A list this narrow (about 20em, a pane at 200% zoom and more) has no room for the tail and the buttons side by side: the tail gets a line
-// of its own, and a brand pill that is wider than the line wraps its words.
+// A list this narrow (about 20em, a pane at 200% zoom and more): a card's brand pill wider than the line wraps its words.
 @container vault (max-width: 20em) {
-    .vault-table.vault-entry-table tr {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-areas:
-            "main"
-            "value"
-            "actions";
-    }
-
     .vault-table.vault-entry-table td.vault-value .ui-pill {
         max-width: 100%;
         white-space: normal;
     }
 }
 
-// The label block: what the pointer rests on to open the panel. The subtitle is one muted line that wraps between words rather than cutting.
+// What the pointer rests on to open the panel: the first line, and the subtitle. The subtitle wraps between words rather than cutting.
 .vault-entry-zone {
     min-width: 0;
 }
 
 .vault-entry-subtitle {
-    margin-top: var(--space-1);
+    min-width: 0;
+    text-align: right;
     overflow-wrap: anywhere;
 }
 
@@ -1081,7 +1076,6 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: var(--space-1);
-    margin-left: var(--space-1);
     vertical-align: middle;
 }
 
