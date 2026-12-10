@@ -456,6 +456,16 @@ describe("createTileLayout: a tile", () => {
         expect(h.markBehind).toHaveBeenCalledWith("n1");
     });
 
+    it("makes a pane behind a maximized one inert, so its controls leave the tab order as display: none would", () => {
+        // `inert` is set as the DOM property (Solid's boolean-attribute path), so read it there.
+        const { el } = mountWithTile(makePlatform());
+        expect(el.inert).toBe(false);
+        h.model.set.setMagnifiedId("other");
+        expect(el.inert).toBe(true);
+        h.model.set.setMagnifiedId(undefined);
+        expect(el.inert).toBe(false);
+    });
+
     it("hides a leaf that is mid-remount", () => {
         h.gating = new Set(["n1"]);
         const { el } = mountWithTile(makePlatform());

@@ -169,19 +169,25 @@ also throws away the layout tree of every pane in the tab. Restoring turned nine
 virtualised transcripts, terminals, an editor) back into layout and painted them in one frame — the 301 ms. Maximizing
 was cheap (17 to 30 ms) because collapsing is cheap.
 
-**Built, with tests:** a hidden tile keeps its layout. Its content is hidden with `visibility: hidden` on the tile's
-leaf (`tilelayout.scss`), which leaves layout untouched — the same reason a minimized pane's content is hidden that way
-(`REPORT_MINIMIZED_PANE_CHROME_ZOOM_DESYNC_2026_10_10.md`). A browser pane cannot be hidden by CSS, so every tab behind a
-maximized pane is now dormant in the one visibility signal (`pane-magnify-hidden.ts` folded into `pane-tab-visibility.ts`,
-set by `pane-leaf-state.ts`'s `useOffscreenMembers`), which collapses its native page to 0×0 exactly as a minimized
-pane's does. Only the leaf is targeted (`.tile-node.tile-hidden > .tile-leaf`), so the maximized pane's own leaf, moved
-into the magnify overlay, is not hidden with the tiles it left. The hidden leaf is also transparent with the pointer off:
-a descendant that sets `visibility: visible` (a settings Reset button does) would otherwise paint and take the pointer
-through it — the escape the keep-alive slots already pair `visibility` with `opacity` for (`pane-leaf-members.tsx`). Two
-panes stay on screen while another is maximized and stay active: the maximized pane itself, and a pinned pane the pin
-layer draws while a pane of its own tab is maximized (`drawnInLayer`, pin-layer.tsx), whose leaf the pin layer holds.
-Restore is now a visibility toggle on boxes that never moved; nothing behind the restored pane is laid out or resized,
-so the `ScrollFollow` observers do not fire either.
+**Built, with tests:** a hidden tile keeps its layout, and only its leaf is hidden: `opacity: 0`, `pointer-events: none`
+and the `inert` attribute on the tile (`tilelayout.scss`, `TileLayout.core.tsx`). Opacity is a group property — nothing
+inside paints through it, so a descendant that sets `visibility: visible` (a settings Reset button does) cannot escape
+it, only the leaf is recomputed, and a restore is one compositor change — and `inert` keeps the hidden pane's controls
+out of the tab order and off the pointer, which `display: none` used to do. Only the leaf is targeted
+(`.tile-node.tile-hidden > .tile-leaf`), so the maximized pane's own leaf, moved into the magnify overlay, is not hidden
+with the tiles it left. A browser pane cannot be hidden by CSS, so every tab behind a maximized pane is dormant in the
+one visibility signal (`pane-magnify-hidden.ts` folded into `pane-tab-visibility.ts`, set by `pane-leaf-state.ts`'s
+`useOffscreenMembers`), which collapses its native page to 0×0 exactly as a minimized pane's does. Two panes stay on
+screen while another is maximized and stay active: the maximized pane itself, and a pinned pane the pin layer draws while
+a pane of its own tab is maximized (`drawnInLayer`, pin-layer.tsx), whose leaf the pin layer holds. Restore is now a
+compositor change on boxes that never moved; nothing behind the restored pane is laid out or resized, so the
+`ScrollFollow` observers do not fire either.
+
+`visibility: hidden` was the first hiding tried: it also keeps the layout, but it is inherited, so hiding thirteen tiles
+recomputed the style of every descendant in them, and the layout read that moves the magnified leaf (`moveLeaf` /
+`scrollPositions`) paid for all of it — 21 → 120 ms in that read, and maximizing became slower than with `display: none`
+(worst frame 84 → 167 ms). Opacity does not inherit, which is why the build hides with it. The click lab's before/after
+numbers for this design are in the PR that built it (#9805).
 
 Keeping their layout means a pane behind a maximized one would lay out on every frame of a window resize, the starvation
 a minimized pane's content is already spared (`window-resize.ts`). Such a pane takes the same path: it is marked

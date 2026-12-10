@@ -446,19 +446,20 @@
     // While a pane is magnified, the content of every other tile is hidden, but the tile keeps its layout. It used to
     // be `display: none` on the tile, which collapses it to 0×0: restoring then had to lay out and render every pane in
     // the tab again in the frame that followed the click — 301 ms for a nine-pane tab, against 17 ms to maximize
-    // (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md §5.4). `visibility` (unlike
-    // `display: none`) leaves layout untouched, as a minimized pane's does above, so a restore only turns the panes
-    // back on. A browser pane's native page is not hidden by CSS: the pane is dormant while hidden
-    // (pane-magnify-hidden.ts), which collapses its page to 0×0 and the host hides it — the same way a minimized
-    // pane's does. Only the leaf is hidden: a maximized pane's leaf is moved out of its tile into the magnify overlay,
-    // and would otherwise be hidden with the tiles it left.
+    // (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md §5.4). Hiding the leaf (which keeps its
+    // layout) is what makes a restore only turn the panes back on. A browser pane's native page is not hidden by CSS:
+    // the pane is dormant while hidden (pane-magnify-hidden.ts), which collapses its page to 0×0 and the host hides it.
+    // Only the leaf is hidden: a maximized pane's leaf is moved out of its tile into the magnify overlay, and would
+    // otherwise be hidden with the tiles it left.
+    //
+    // Opacity, not `visibility`: `visibility` is inherited, so hiding thirteen tiles recomputes the style of every
+    // descendant in them, and the layout read that moves the magnified leaf (`moveLeaf`/`scrollPositions`,
+    // TileLayout.core.tsx) then pays for all of it — measured 21 → 120 ms in that read, which made maximizing slower
+    // (worst frame 84 → 167 ms) than it was with `display: none`. Opacity is a group property: the leaf alone is
+    // recomputed, nothing inside paints through it, and the restore is one compositor change. The `inert` attribute the
+    // tile gets with this class (`TileLayout.core.tsx`) keeps the hidden controls out of the tab order and off the
+    // pointer, which `display: none` used to do.
     .tile-node.tile-hidden > .tile-leaf {
-        visibility: hidden;
-        // A descendant can keep painting through `visibility: hidden` — an explicit `visibility: visible` escapes it, and
-        // a transition on it holds it visible for its duration — which once showed the Help tab's content as a ghost over
-        // a newly selected tab in the keep-alive slots (`pane-leaf-members.tsx`, which pairs visibility with opacity for
-        // this). Nothing escapes a container's opacity, and it keeps the leaf's real size; the pointer is off too, so an
-        // escaped control behind a maximized pane cannot be clicked.
         opacity: 0;
         pointer-events: none;
     }

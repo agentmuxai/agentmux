@@ -799,6 +799,10 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
             ref={tileNodeRef}
             id={props.node.id}
             style={tileStyle()}
+            // A pane behind a maximized one keeps its layout but is transparent (`tile-hidden`); `inert` keeps what is
+            // inside it out of the tab order and off the pointer, which `display: none` used to do (and an explicit
+            // `visibility: visible` could escape — that is also why the hiding is opacity, not visibility).
+            inert={magnifyHidden()}
             onPointerLeave={previewIntent.leave}
             onPointerUp={previewIntent.release}
             onPointerCancel={previewIntent.leave}
