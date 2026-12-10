@@ -13,7 +13,7 @@
       "shell": "pwsh",
       "agent_bus_id": "claude",
       "content": {
-        "env": "AGENT_NAME=claude\nAGENTMUX_AGENT_ID=Claude",
+        "env": "AGENT_NAME=claude\nAGENTMUX_AGENT_ID=Claude Code",
         "startup": "__SKIP__"
       },
       "skills": [
@@ -40,7 +40,7 @@
       "shell": "pwsh",
       "agent_bus_id": "codex",
       "content": {
-        "env": "AGENT_NAME=codex\nAGENTMUX_AGENT_ID=Codex",
+        "env": "AGENT_NAME=codex\nAGENTMUX_AGENT_ID=Codex CLI",
         "startup": "__SKIP__"
       },
       "skills": [
@@ -121,7 +121,7 @@
       "shell": "pwsh",
       "agent_bus_id": "copilot",
       "content": {
-        "env": "AGENT_NAME=copilot\nAGENTMUX_AGENT_ID=Copilot",
+        "env": "AGENT_NAME=copilot\nAGENTMUX_AGENT_ID=GitHub Copilot CLI",
         "startup": "__SKIP__"
       },
       "skills": [

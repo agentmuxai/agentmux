@@ -41,7 +41,7 @@ const SKILL = {
 const CLI_DEFS = [
     {
         id: "claude",
-        name: "Claude",
+        name: "Claude Code",
         provider: "claude",
         icon: "\u2716",                  // ✖
         description: "Anthropic's coding agent",
@@ -51,7 +51,7 @@ const CLI_DEFS = [
     },
     {
         id: "codex",
-        name: "Codex",
+        name: "Codex CLI",
         provider: "codex",
         icon: "\u2726",                  // ✦
         description: "OpenAI's coding agent",
@@ -81,7 +81,7 @@ const CLI_DEFS = [
     },
     {
         id: "copilot",
-        name: "Copilot",
+        name: "GitHub Copilot CLI",
         provider: "copilot",
         icon: "\u26F6",                  // ⛶
         description: "Microsoft's coding agent",
@@ -132,6 +132,15 @@ const CLI_DEFS = [
         icon: "H",
         description: "Nous Research's open-source agent",
         bus: "hermes",
+        containerSupported: false,
+    },
+    {
+        id: "agy",
+        name: "Antigravity CLI",
+        provider: "agy",
+        icon: "A",
+        description: "Google's coding agent",
+        bus: "agy",
         containerSupported: false,
     },
 ];
@@ -251,7 +260,7 @@ const SEED_MEMORIES = [
 ];
 
 const manifest = {
-    version: 14,
+    version: 15,
     agents: CLI_DEFS.map((d) => ({
         id: d.id,
         name: d.name,
