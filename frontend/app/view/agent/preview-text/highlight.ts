@@ -27,6 +27,23 @@ export interface CodeToken {
     vars?: Record<string, string>;
 }
 
+/** Whether two rows draw the same runs: the same text, in the same colours and weights. */
+export function sameTokens(a: readonly CodeToken[] | null, b: readonly CodeToken[] | null): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i].content !== b[i].content) return false;
+        const va = a[i].vars;
+        const vb = b[i].vars;
+        if (va === vb) continue;
+        if (!va || !vb) return false;
+        const keys = Object.keys(va);
+        if (keys.length !== Object.keys(vb).length) return false;
+        for (const k of keys) if (va[k] !== vb[k]) return false;
+    }
+    return true;
+}
+
 /** Only Shiki's own variables reach the DOM. */
 function shikiVars(style: Record<string, string> | undefined): Record<string, string> | undefined {
     if (!style) return undefined;
