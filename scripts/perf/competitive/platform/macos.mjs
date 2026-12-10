@@ -21,7 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROBE_SOURCE = join(here, "macos", "probe.swift");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts (a helper process of one counts too). */
-export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
+export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "agy", "opencode", "copilot", "hermes"];
 
 /**
  * Compiles the helper into a folder named by the source's hash (so a changed helper is a new build and an unchanged one is

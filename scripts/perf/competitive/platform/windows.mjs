@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(here, "windows", "probe.ps1");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts. */
-export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
+export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claude", "codex", "gemini", "agy", "opencode", "copilot", "hermes"];
 
 /** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. */
 function startProbe({ pidsFile, echo = true, evidenceDir = null }) {

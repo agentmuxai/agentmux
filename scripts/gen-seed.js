@@ -60,16 +60,6 @@ const CLI_DEFS = [
         containerSupported: false,
     },
     {
-        id: "gemini",
-        name: "Gemini",
-        provider: "gemini",
-        icon: "\u26A1",                  // ⚡
-        description: "Google's coding agent",
-        bus: "gemini",
-        // No container image built yet — host-only until agentmux/gemini ships.
-        containerSupported: false,
-    },
-    {
         id: "pi",
         name: "Pi",
         provider: "pi",
@@ -260,7 +250,7 @@ const SEED_MEMORIES = [
 ];
 
 const manifest = {
-    version: 15,
+    version: 16,
     agents: CLI_DEFS.map((d) => ({
         id: d.id,
         name: d.name,
