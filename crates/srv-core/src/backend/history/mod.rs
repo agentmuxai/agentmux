@@ -267,6 +267,11 @@ pub struct HistoryService {
 }
 
 impl HistoryService {
+    /// A read-only handle to the agents' condensed record, for a pass that reads what was said (`memory::dream_record`).
+    pub fn record_handle(&self) -> crate::backend::memory::dream_record::RecordHandle<'_> {
+        crate::backend::memory::dream_record::RecordHandle::new(&self.records)
+    }
+
     pub fn new() -> Self {
         let adapters: Vec<Box<dyn HistoryAdapter>> =
             vec![Box::new(ClaudeHistoryAdapter::new())];
