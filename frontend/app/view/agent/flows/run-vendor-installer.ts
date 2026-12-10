@@ -9,6 +9,8 @@
  */
 
 import { createBlock } from "@/app/store/block-layout-actions";
+import { pushNotification } from "@/app/store/flash-notifications";
+import { t } from "@/app/i18n/i18n";
 import { currentPlatform } from "@/app/store/toolchain-catalog";
 import type { ProviderDefinition } from "../providers/types";
 
@@ -20,7 +22,13 @@ export function runnableVendorCommand(provider: ProviderDefinition | undefined, 
     return (platform === "windows" ? provider.windowsInstallCommand : provider.unixInstallCommand) ?? "";
 }
 
-/** The terminal pane's metadata: the system shell running the vendor's command as written, and left open when it ends. */
+/** How long the pane stays after the installer ends, to read what it printed. */
+const READ_MS = 60_000;
+
+/**
+ * The terminal pane's metadata: the system shell running the vendor's command as written. The pane closes a minute after
+ * the installer ends, so a pane saved with the tab is never restored and runs the remote script again without a click.
+ */
 export function vendorInstallerMeta(command: string, platform: Platform, title: string): Record<string, unknown> {
     const shell =
         platform === "windows"
@@ -33,15 +41,29 @@ export function vendorInstallerMeta(command: string, platform: Platform, title: 
         "cmd:args": shell.args,
         "cmd:interactive": true,
         "cmd:runonstart": true,
+        "cmd:closeonexit": true,
+        "cmd:closeonexitdelay": READ_MS,
         "frame:title": title,
     };
 }
 
-/** Open the terminal pane running `provider`'s installer. False when there is nothing it may run. */
+/** Open the terminal pane running `provider`'s installer. False when there is nothing it may run or the pane did not open. */
 export async function runVendorInstaller(provider: ProviderDefinition | undefined): Promise<boolean> {
     const platform = currentPlatform();
     const command = runnableVendorCommand(provider, platform);
     if (!provider || !command) return false;
-    await createBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
-    return true;
+    try {
+        await createBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
+        return true;
+    } catch (e) {
+        pushNotification({
+            icon: "fa-triangle-exclamation",
+            title: t("createPanel.install.vendorRunFailed", { name: provider.displayName }),
+            message: e instanceof Error ? e.message : String(e),
+            timestamp: new Date().toISOString(),
+            type: "error",
+            expiration: Date.now() + 30_000,
+        });
+        return false;
+    }
 }

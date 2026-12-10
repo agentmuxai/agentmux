@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createBlock = vi.hoisted(() => vi.fn(async () => "block-1"));
 const getPlatform = vi.hoisted(() => vi.fn(() => "linux"));
+const pushNotification = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/flash-notifications", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/app/store/flash-notifications")>()),
+    pushNotification,
+}));
 vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/block-layout-actions")>()),
     createBlock,
@@ -19,7 +24,9 @@ import { runnableVendorCommand, runVendorInstaller, vendorInstallerMeta } from "
 
 describe("running a vendor's own installer", () => {
     beforeEach(() => {
-        createBlock.mockClear();
+        createBlock.mockReset();
+        createBlock.mockResolvedValue("block-1");
+        pushNotification.mockClear();
         getPlatform.mockReturnValue("linux");
     });
 
@@ -45,7 +52,9 @@ describe("running a vendor's own installer", () => {
             "cmd:runonstart": true,
             "frame:title": "Antigravity CLI",
         });
-        expect(unix["cmd:closeonexit"]).toBeUndefined();
+        // Closed a while after it ends, so a saved pane is never restored and run again without a click.
+        expect(unix["cmd:closeonexit"]).toBe(true);
+        expect(unix["cmd:closeonexitdelay"]).toBe(60_000);
         const win = vendorInstallerMeta("irm https://x.test/i.ps1 | iex", "windows", "Antigravity CLI");
         expect(win).toMatchObject({ cmd: "powershell.exe", "cmd:args": ["-NoProfile", "-Command", "irm https://x.test/i.ps1 | iex"] });
     });
@@ -59,5 +68,11 @@ describe("running a vendor's own installer", () => {
         createBlock.mockClear();
         expect(await runVendorInstaller(PROVIDERS.opencode)).toBe(false);
         expect(createBlock).not.toHaveBeenCalled();
+    });
+
+    it("says so when the pane could not be opened", async () => {
+        createBlock.mockRejectedValueOnce(new Error("no tab"));
+        expect(await runVendorInstaller(PROVIDERS.agy)).toBe(false);
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: "no tab" }));
     });
 });

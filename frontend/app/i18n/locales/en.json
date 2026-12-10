@@ -4927,6 +4927,7 @@
     "createPanel.install.vendor": "AgentMux doesn't install {{name}}: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again.",
     "createPanel.install.vendorRun": "Or run {{name}}'s installer here: it opens in a terminal pane, so you see everything it does. Then check again.",
     "createPanel.install.vendorRunButton": "Run the installer",
+    "createPanel.install.vendorRunFailed": "{{name}}'s installer didn't open",
     "createPanel.install.copy": "Copy",
     "createPanel.install.instructions": "{{name}}'s install instructions",
     "createPanel.install.cancel": "Cancel",
