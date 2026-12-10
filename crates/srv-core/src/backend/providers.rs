@@ -494,12 +494,12 @@ pub fn is_pi_acp(cmd: &str) -> bool {
 
 /// A harness AgentMux no longer offers, with the one sentence an agent that used it is told. Such an agent is kept (its
 /// definition and history stay) and does not start; a pane that is still running it is refused at its next turn.
-/// `None` for every provider that is offered. Antigravity: Google's terms do not allow third-party tools on its login,
-/// and an account that does it can be suspended. The nine removed for the beta (Aider, Cline, Crush, Goose, Kilo, Kimi,
+/// `None` for every provider that is offered. The earlier Antigravity integration (`antigravity`): it used Google's login
+/// outside Google's own program, which its terms do not allow; Antigravity CLI (`agy`) runs Google's own program and is offered. The nine removed for the beta (Aider, Cline, Crush, Goose, Kilo, Kimi,
 /// MuxCode, OpenClaw, Qwen Code) are narrowed to the harnesses AgentMux keeps working.
 pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
     match provider_id.trim().to_ascii_lowercase().as_str() {
-        "antigravity" | "agy" | "antigravity-cli" | "antigravity_cli" => Some(RETIRED_ANTIGRAVITY),
+        "antigravity" | "antigravity_cli" => Some(RETIRED_ANTIGRAVITY),
         "aider" | "aider-chat" => Some(RETIRED_AIDER),
         "cline" | "cline-cli" => Some(RETIRED_CLINE),
         "crush" | "crush-cli" => Some(RETIRED_CRUSH),
@@ -544,7 +544,7 @@ pub fn retired_reason_for_output_format(format: &str) -> Option<&'static str> {
     }
 }
 
-const RETIRED_ANTIGRAVITY: &str = "Antigravity is no longer available in AgentMux: Google's terms do not allow third-party tools to use its login, so use Gemini with a Google AI Studio or Gemini Enterprise API key, or another harness.";
+const RETIRED_ANTIGRAVITY: &str = "The earlier Antigravity integration is no longer available in AgentMux: it ran Google's login outside Google's own program, which its terms do not allow. Change this agent to Antigravity CLI (it runs Google's own agy), or to another harness.";
 const RETIRED_AIDER: &str = "Aider is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
 const RETIRED_CLINE: &str = "Cline is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
 const RETIRED_CRUSH: &str = "Crush is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";

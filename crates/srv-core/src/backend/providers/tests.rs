@@ -46,20 +46,22 @@ fn every_provider_reads_its_prompt_from_stdin() {
 /// A harness AgentMux no longer offers is not a provider under any name; an agent that used it is told why, and a pane
 /// that was opened with it is recognised by its output format.
 #[test]
-fn antigravity_is_not_a_provider_and_is_refused_with_why() {
-    let old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
+fn the_earlier_antigravity_integration_is_not_a_provider_and_is_refused_with_why() {
+    let old = ["antigravity", "antigravity_cli", "Antigravity"];
     for id in old {
         assert!(get_provider(id).is_none(), "{id}");
         let why = retired_reason(id).unwrap_or_else(|| panic!("{id} has no reason"));
-        assert!(why.contains("Google's terms") && why.contains("API key") && why.contains("another harness"), "{why}");
+        assert!(why.contains("Google's own") && why.contains("Antigravity CLI") && why.contains("another harness"), "{why}");
         assert!(known_install_paths(id).is_empty(), "{id}");
         assert!(crate::backend::cli_download::download_spec(id).is_none(), "{id}");
     }
     for p in all_providers() {
         assert!(retired_reason(p.id).is_none(), "{} is offered", p.id);
-        assert_ne!(p.cli_command, "agy");
         assert_ne!(p.styled_output_format, "agy-stream-json");
     }
+    // Antigravity CLI (`agy`) is offered, runs over ACP, and is not the retired integration.
+    assert_eq!(get_provider("agy").map(|p| p.styled_output_format), Some("acp"));
+    assert!(retired_reason("agy").is_none() && retired_reason("antigravity-cli").is_none());
     assert!(retired_reason_for_output_format("agy-stream-json").is_some());
     assert!(retired_reason_for_output_format("kimi-stream-json").is_some());
     assert!(retired_reason_for_output_format("qwen-stream-json").is_some());
@@ -69,7 +71,7 @@ fn antigravity_is_not_a_provider_and_is_refused_with_why() {
     assert_eq!((g.auth_config_dir_env_var, g.auth_dir_name), ("GEMINI_CLI_HOME", "gemini"));
     for p in all_providers() {
         let (a, b) = (p.auth_config_dir_env_var.to_ascii_lowercase(), p.auth_dir_name.to_ascii_lowercase());
-        assert!(!a.contains("antigravity") && !b.contains("antigravity") && !b.contains("agy"), "{} reads its store", p.id);
+        assert!(!a.contains("antigravity") && !b.contains("antigravity"), "{} reads its store", p.id);
     }
     // The seed lists no such agent either, so a new install never offers it.
     let seed = include_str!("../../../agent-seed.json").to_ascii_lowercase();
