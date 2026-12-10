@@ -228,6 +228,9 @@ enum Cmd {
         json: bool,
     },
     /// AgentMux Headless as a Windows service: install, uninstall, start, stop and status.
+    // Hidden on a Mac and on Linux, where there is no such service: there `--help` should list only what the person
+    // can use. It is still a command, so a script that asks for it is told what to do instead (winsvc_cli::manage).
+    #[cfg_attr(not(windows), command(hide = true))]
     Service {
         #[command(subcommand)]
         command: ServiceCmd,
@@ -1464,5 +1467,15 @@ mod tests {
     fn the_sign_in_client_gets_only_what_it_was_asked_to_carry() {
         assert!(client_args(false, None).is_empty());
         assert_eq!(client_args(true, Some("http://127.0.0.1:8080".into())), vec!["--print", "--origin", "http://127.0.0.1:8080"]);
+    }
+
+    /// `--help` on a Mac or on Linux lists no Windows service command. It is hidden there rather than removed, so a
+    /// script that asks for it gets the sentence saying what to do instead, not "unrecognized subcommand".
+    #[test]
+    fn the_windows_service_command_is_in_help_only_on_windows() {
+        let cmd = <Cli as clap::CommandFactory>::command();
+        let service = cmd.get_subcommands().find(|c| c.get_name() == "service").expect("service is still a command");
+        assert_eq!(service.is_hide_set(), cfg!(not(windows)), "listed in help on Windows, hidden elsewhere");
+        assert!(parse(&["service", "status", "--json"]).is_ok(), "the command still parses, and says what to do instead");
     }
 }
