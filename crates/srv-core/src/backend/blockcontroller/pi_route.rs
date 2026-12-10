@@ -36,7 +36,7 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> Result<(), Stri
 }
 
 /// The account's `settings.json` (`own`) with the route's model picked and the account's session folder named.
-fn settings(own: Option<&str>, model: &str, shared: &Path) -> String {
+pub(super) fn settings(own: Option<&str>, model: &str, shared: &Path) -> String {
     let mut settings = own.and_then(|text| serde_json::from_str::<Value>(text).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     // A session folder the person set is kept; Pi reads a relative one from the settings' own folder, which moves here.
     let sessions = match settings["sessionDir"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
