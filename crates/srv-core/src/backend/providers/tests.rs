@@ -73,9 +73,13 @@ fn the_earlier_antigravity_integration_is_not_a_provider_and_is_refused_with_why
         let (a, b) = (p.auth_config_dir_env_var.to_ascii_lowercase(), p.auth_dir_name.to_ascii_lowercase());
         assert!(!a.contains("antigravity") && !b.contains("antigravity"), "{} reads its store", p.id);
     }
-    // The seed lists no such agent either, so a new install never offers it.
-    let seed = include_str!("../../../agent-seed.json").to_ascii_lowercase();
-    assert!(!seed.contains("antigravity") && !seed.contains("\"agy\""), "agent-seed.json still names it");
+    // The seed lists no agent on a retired harness, so a new install never offers one; Antigravity CLI (`agy`) is seeded.
+    let seed: serde_json::Value = serde_json::from_str(include_str!("../../../agent-seed.json")).unwrap();
+    for agent in seed["agents"].as_array().unwrap() {
+        let provider = agent["provider"].as_str().unwrap();
+        assert!(retired_reason(provider).is_none(), "agent-seed.json seeds the retired {provider}");
+    }
+    assert!(seed["agents"].as_array().unwrap().iter().any(|a| a["provider"] == "agy"), "Antigravity CLI is seeded");
 }
 
 /// A provider's own installer folder is found before AgentMux restarts and picks up the new PATH.

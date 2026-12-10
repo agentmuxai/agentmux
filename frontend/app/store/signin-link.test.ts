@@ -30,7 +30,7 @@ describe("acceptSigninLink", () => {
         acceptSigninLink({ provider: "claude", machine: "charlie", url: LINK });
         expect(pushed).toHaveLength(1);
         const n = pushed[0];
-        expect(n.title).toBe("Sign charlie in to Claude");
+        expect(n.title).toBe("Sign charlie in to Claude Code");
         expect(n.persistent).toBe(true);
         expect(n.actions?.map((a) => a.label)).toEqual(["Open"]);
         actions[n.actions![0].actionKey]();
@@ -39,7 +39,7 @@ describe("acceptSigninLink", () => {
 
     it("tells the person the code to enter when the sign-in has one", () => {
         acceptSigninLink({ provider: "codex", machine: "charlie", url: "https://auth.openai.com/codex/device", code: "RC63-52E85" });
-        expect(pushed[0].title).toBe("Sign charlie in to Codex");
+        expect(pushed[0].title).toBe("Sign charlie in to Codex CLI");
         expect(pushed[0].message).toContain("RC63-52E85");
     });
 
