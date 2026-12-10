@@ -447,6 +447,15 @@ describe("createTileLayout: a tile", () => {
         expect(h.markBehind).not.toHaveBeenCalled();
     });
 
+    it("skips laying out a pane behind a maximized one while the window resizes, and says it is behind", () => {
+        h.resizing = true;
+        h.model.set.setMagnifiedId("other");
+        const { el } = mountWithTile(makePlatform());
+        expect(el.classList.contains("tile-magnified-away")).toBe(true);
+        expect(el.classList.contains("tile-resize-skip")).toBe(true);
+        expect(h.markBehind).toHaveBeenCalledWith("n1");
+    });
+
     it("hides a leaf that is mid-remount", () => {
         h.gating = new Set(["n1"]);
         const { el } = mountWithTile(makePlatform());

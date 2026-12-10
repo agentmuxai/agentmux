@@ -456,6 +456,14 @@
         visibility: hidden;
     }
 
+    // A pane behind a maximized one keeps its layout, so a window resize would lay it out on every frame of the drag:
+    // the same starvation the minimized pane's content is spared above. It catches up after the resize settles, one pane
+    // per idle period (window-resize.ts, TileLayout.core.tsx `useTileStyle`). A chip behind the maximized pane is hidden
+    // anyway (the tile's leaf), so skipping its layout costs nothing either; it keeps its own `.block-content` rule.
+    .tile-node.tile-magnified-away.tile-resize-skip > .tile-leaf {
+        content-visibility: hidden;
+    }
+
     // A pane that came or was restored (settlingPass.ts): it fades in at its rect, over the length of its
     // neighbours' glide (the shorter one under reduced motion, set on the tile).
     .tile-node.tile-entering {

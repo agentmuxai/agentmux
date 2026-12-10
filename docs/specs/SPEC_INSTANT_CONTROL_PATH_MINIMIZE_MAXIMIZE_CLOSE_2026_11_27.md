@@ -179,6 +179,11 @@ pane's does. Only the leaf is targeted (`.tile-node.tile-hidden > .tile-leaf`), 
 into the magnify overlay, is not hidden with the tiles it left. Restore is now a visibility toggle on boxes that never
 moved; nothing behind the restored pane is laid out or resized, so the `ScrollFollow` observers do not fire either.
 
+Keeping their layout means a pane behind a maximized one would lay out on every frame of a window resize, the starvation
+a minimized pane's content is already spared (`window-resize.ts`). Such a pane takes the same path: it is marked
+`tile-magnified-away.tile-resize-skip`, which hides its layout with `content-visibility` while the window resizes, and it
+catches up one pane per idle period after the resize settles.
+
 **Not changed:** the restore's handler (`restoreMaximizedNode`, already local in the click and not dimmed, §5.3), the
 geometry, the focus move, and the layout send after paint. The fix is the hiding technique, not the control path.
 `tilelayout.magnify-restore.test.ts` keeps the hiding rule a visibility toggle.

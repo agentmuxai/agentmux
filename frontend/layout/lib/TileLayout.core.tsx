@@ -588,15 +588,18 @@ function useLeafMount(
     });
 }
 
-function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
+function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf, magnifyHidden: () => boolean) {
     const addlProps = () => nodeModel.additionalProps();
     const tileTransform = () => addlProps()?.transform;
 
-    // A minimized pane does not lay its content out while the window is resized, nor until it is its turn to catch up
-    // afterwards (window-resize.ts): ten of them laid out in one frame is a long frame of its own.
-    const skipsLayout = () => nodeModel.isMinimized() && (windowResizing() || layoutBehind(props.node.id));
+    // A pane that is not on screen does not lay its content out while the window is resized, nor until it is its turn
+    // to catch up afterwards (window-resize.ts): ten of them laid out in one frame is a long frame of its own. That is
+    // a minimized pane, and since a tile behind a maximized pane keeps its layout (`tile-hidden`), a pane behind a
+    // maximized one too.
+    const waitsForResize = () => nodeModel.isMinimized() || magnifyHidden();
+    const skipsLayout = () => waitsForResize() && (windowResizing() || layoutBehind(props.node.id));
     createEffect(() => {
-        if (nodeModel.isMinimized() && windowResizing()) markLayoutBehind(props.node.id);
+        if (waitsForResize() && windowResizing()) markLayoutBehind(props.node.id);
     });
 
     // SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22 — hide this leaf while
@@ -736,11 +739,12 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
     useLeafGeometryNotify(platform, props.layoutModel, nodeModel);
 
     const isMagnified = () => nodeModel.isMagnified();
-    // True when any pane is magnified. Every tile node is then hidden
-    // (display:none) so nothing inside AgentMux — DOM panes or native browser
-    // panes — shows behind the magnified pane. The magnified pane itself is
-    // reparented into the magnify overlay, outside the tile nodes.
+    // True when any pane is magnified. Every other tile node's content is then hidden (its leaf is
+    // `visibility: hidden`, tilelayout.scss) so nothing inside AgentMux shows behind the magnified pane — DOM panes, and
+    // a browser pane's native page through the pane's dormant state. The tiles keep their layout, so a restore only
+    // turns them back on. The magnified pane itself is reparented into the magnify overlay, outside the tile nodes.
     const magnifyActive = () => !!props.layoutModel.magnifiedNodeIdAtom();
+    const magnifyHidden = () => magnifyActive() && !isMagnified();
     const [isDragging, setIsDragging] = createSignal(false);
 
     // Clear isDragging when activeDrag goes false without onDrop having
@@ -769,7 +773,7 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
 
     const previewElement = () => tilePreview(props.layoutModel, nodeModel, previewSize, (el) => (previewRef = el));
 
-    const { skipsLayout, tileStyle, entering } = useTileStyle(props, nodeModel);
+    const { skipsLayout, tileStyle, entering } = useTileStyle(props, nodeModel, magnifyHidden);
     const { tearOffOffered, tabTearOffOffered, bodyTop } = useTearOffOffer(props, isDragging, () => tileNodeRef);
 
     return (
@@ -782,6 +786,8 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
                 "tear-off-offered": tearOffOffered(),
                 "tab-tear-off-offered": tabTearOffOffered(),
                 "tile-hidden": magnifyActive(),
+                // This pane is behind a maximized one (its content is hidden and it does not lay out during a resize).
+                "tile-magnified-away": magnifyHidden(),
                 "tile-minimized": nodeModel.isMinimized(),
                 // Its close has passed the guards: the pane fades from this frame (opacity only), and the layout change follows.
                 "tile-leaving": nodeModel.isLeaving?.() ?? false,
