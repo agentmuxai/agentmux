@@ -140,6 +140,12 @@ pub(super) async fn admit_host_agent(grant: crate::backend::host_grant::HostGran
         tracing::warn!(block_id = %grant.block_id, path = %req.uri().path(), "host agent request refused");
         return (StatusCode::FORBIDDEN, Json(json!({"error": format!("this route is not available to a host agent's credential: {why}")}))).into_response();
     }
+    // From the grant's own processes ([`super::grant_origin`]).
+    let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);
+    if !super::grant_origin::admit(conn, &grant, req.uri().path()).await {
+        let error = format!("FORBIDDEN: {}", super::grant_origin::REFUSED_TEXT);
+        return (StatusCode::FORBIDDEN, Json(json!({"error": error}))).into_response();
+    }
     req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
     req.extensions_mut().insert(grant);
     next.run(req).await
