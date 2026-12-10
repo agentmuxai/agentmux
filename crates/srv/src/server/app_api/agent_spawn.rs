@@ -4,7 +4,8 @@
 //! `POST /api/v1/agent/spawn`, the `Agents` tool's `spawn`
 //! (docs/specs/SPEC_AGENT_WORKERS_2026_10_15.md §3.1, Phase A): the calling
 //! agent, the leader, opens a worker: a new agent built from its own
-//! definition, on the model it names, in a pane to the right of its own.
+//! definition, on the model it names, with no pane by default (parked, as a start makes
+//! it) and in a pane to the right of its own when it asks for `pane: true`.
 //! A worker is not a fork (the pane's Fork, an exact copy that carries the
 //! conversation): it isn't among the leader's forks, and starts without the
 //! leader's conversation or Personal Memory, with the leader's definition
@@ -174,6 +175,7 @@ async fn spawn_with(
     }
     let (provider, mut runtime) = route::choose(state, &leader, &req.route, req.model.as_deref(), req.effort.as_deref())?;
     runtime.placement = container::decide_here(state, &req.container, &leader.def, &leader.def, &provider).await?;
+    runtime.pane = req.pane;
     let tab_id = super::agent_block::resolve_tab_id_or_active(&state.mstore, &leader.block_id)
         .map_err(|e| refuse(StatusCode::CONFLICT, format!("NO_TAB: your pane isn't in a tab: {e}")))?;
     // Held until the worker's pane exists (or nothing was made), so a second
@@ -186,7 +188,7 @@ async fn spawn_with(
             StatusCode::CONFLICT,
             format!(
                 "TOO_MANY_WORKERS: you have {live} workers open, the most at once is {MAX_LIVE_WORKERS}; close one \
-                 (Stop pane) when its work is done, then spawn again"
+                 (Agents stop, then Agents delete; Stop pane for one with a pane) when its work is done, then spawn again"
             ),
         ));
     }
@@ -203,7 +205,7 @@ async fn spawn_with(
         Some(n) => n.to_string(),
         None => next_worker_name(&state.mstore, &leader.def.name, &std::collections::HashSet::new()),
     };
-    let tab_id = team::team_tab(state, &leader, &tab_id).await;
+    let tab_id = team::tab_for(state, &leader, &tab_id, runtime.pane).await;
     let (worker, opened) = launch(state, &leader, &name, &tab_id, &runtime, &account, None).await?;
     tracing::info!(
         leader = %leader.def.name,
@@ -390,6 +392,8 @@ async fn spawn_beside_leader(
         brief: brief.to_string(),
         container: Default::default(),
         route: Default::default(),
+        // A job's or a drone's worker is the operator's own setup, not an agent's call: it keeps its pane.
+        pane: true,
         user_instruction: String::new(),
     };
     spawn_with(state, leader, &req, operator_approved).await.map_err(|e| e.message)
@@ -426,6 +430,9 @@ pub(crate) struct WorkerRuntime {
     route_asked: bool,
     /// Its harness, when that is not its leader's.
     harness: Option<String>,
+    /// Shown in a pane beside its leader's. Not the default: an agent that starts another gets it running with no pane (parked)
+    /// unless it asks for one (`pane: true`).
+    pane: bool,
 }
 
 pub(crate) fn worker_runtime(
@@ -855,6 +862,28 @@ fn one_line(s: &str, max: usize) -> String {
     }
 }
 
+/// What opening a worker asks of `agent.open`: its command and the pane's mark. With no pane (the default) the open is a start, as
+/// `Agents start` makes one: the worker's block is parked and nothing is placed in the layout. With a pane it goes right of the
+/// leader's, when that pane is in the tab (a team tab has its own layout). Either way the block is marked as the leader's worker
+/// from the moment it exists.
+fn worker_open_plan(leader: &Leader, worker: &AgentDefinition, tab_id: &str, pane: bool, leader_in_tab: bool) -> (CommandAgentOpenData, MetaMapType) {
+    let mut meta = MetaMapType::new();
+    meta.insert(COACHED_BY_META_KEY.to_string(), json!({ "agent": leader.def.name, "id": leader.def.id, "block_id": leader.block_id }));
+    if !pane {
+        meta.extend(super::agent_attach::start_markers());
+    }
+    let beside = pane && leader_in_tab;
+    let cmd = CommandAgentOpenData {
+        agent_id: worker.id.clone(),
+        tab_id: Some(tab_id.to_string()),
+        split_direction: beside.then(|| "right".to_string()),
+        split_reference_block_id: beside.then(|| leader.block_id.clone()),
+        focus: Some(false),
+        into_block_id: None,
+    };
+    (cmd, meta)
+}
+
 /// Remember the worker's runtime, then open it in `tab_id` (right of the leader's pane when that pane
 /// is in the tab), marked as the leader's worker from the moment its block exists.
 async fn open_worker(
@@ -870,27 +899,9 @@ async fn open_worker(
             .agent_last_runtime_set(&worker.id, &runtime.stored)
             .map_err(|e| format!("remember its model: {e}"))?;
     }
-    let mut meta = MetaMapType::new();
-    meta.insert(
-        COACHED_BY_META_KEY.to_string(),
-        json!({ "agent": leader.def.name, "id": leader.def.id, "block_id": leader.block_id }),
-    );
-    let beside = resolve_tab_id_for_block(&state.mstore, &leader.block_id).is_ok_and(|t| t == tab_id);
-    super::agent_open::open_agent_inner(
-        state,
-        CommandAgentOpenData {
-            agent_id: worker.id.clone(),
-            tab_id: Some(tab_id.to_string()),
-            // Beside the leader's pane only when it is in the tab: a team tab has its own layout.
-            split_direction: beside.then(|| "right".to_string()),
-            split_reference_block_id: beside.then(|| leader.block_id.clone()),
-            focus: Some(false),
-            into_block_id: None,
-        },
-        None,
-        meta,
-    )
-    .await
+    let leader_in_tab = resolve_tab_id_for_block(&state.mstore, &leader.block_id).is_ok_and(|t| t == tab_id);
+    let (cmd, meta) = worker_open_plan(leader, worker, tab_id, runtime.pane, leader_in_tab);
+    super::agent_open::open_agent_inner(state, cmd, None, meta).await
 }
 
 /// Remove a worker whose open failed: the pane the open may have made in

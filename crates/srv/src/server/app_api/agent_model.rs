@@ -281,7 +281,7 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
     let current = launch::choice_of(&state.mstore, &def.id);
     let routes = catalog::ROUTES
         .iter()
-        .filter(|r| r.harness == harness)
+        .filter(|r| harness == "claude" && r.serves(&harness))
         .map(|route| {
             let key_present = route_key::present(&state.identity_store, route.key_label);
             AgentModelPanelRoute {

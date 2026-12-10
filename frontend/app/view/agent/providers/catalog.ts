@@ -329,7 +329,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // URL capture would only burn its timeout before the terminal opens.
         headlessLoginUrlUnsupported: true,
         npmPackage: "pi-acp",
-        pinnedVersion: "0.0.35",
+        pinnedVersion: "0.0.36",
         companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: "1.8.0" }],
         docsUrl: "https://github.com/badlogic/pi-mono",
         windowsInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",

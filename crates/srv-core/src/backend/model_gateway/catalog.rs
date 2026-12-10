@@ -58,13 +58,26 @@ pub fn window_of_model(id: &str) -> Option<u64> {
     ROUTES.iter().flat_map(|r| r.models.iter()).find(|m| m.id == id).map(|m| u64::from(m.context))
 }
 
-/// A way to reach models for one harness.
+/// The wire protocol a harness speaks to the gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    /// Anthropic's Messages API.
+    Messages,
+    /// OpenAI's Chat Completions API.
+    ChatCompletions,
+}
+
+/// The harnesses AgentMux can point at a route, and the protocol each speaks. A harness is here once its spawn is given
+/// the gateway's address ([`super::launch`]).
+const HARNESSES: &[(&str, Protocol)] = &[("claude", Protocol::Messages), ("hermes", Protocol::ChatCompletions)];
+
+/// A way to reach models for the harnesses that speak one of its protocols.
 #[derive(Debug, Clone, Copy)]
 pub struct Route {
     pub id: &'static str,
     pub label: &'static str,
-    /// The harness it serves; its protocol decides the paths the gateway forwards.
-    pub harness: &'static str,
+    /// The protocols it serves; they decide the paths the gateway forwards.
+    pub protocols: &'static [Protocol],
     /// Where the gateway forwards to, with no trailing slash.
     pub base_url: &'static str,
     /// The start of the label of the Vault `api-key` entry that holds the route's key.
@@ -223,7 +236,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         id: "openrouter",
         label: "OpenRouter",
-        harness: "claude",
+        protocols: &[Protocol::Messages, Protocol::ChatCompletions],
         base_url: "https://openrouter.ai/api",
         key_label: "OpenRouter API key",
         models: OPENROUTER_MODELS,
@@ -232,7 +245,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         id: super::bedrock::ROUTE_ID,
         label: "Bedrock",
-        harness: "claude",
+        protocols: &[Protocol::Messages],
         // The region is the person's setting (`model:bedrock_region`): `{region}` is filled at each request.
         base_url: "https://bedrock-runtime.{region}.amazonaws.com/anthropic",
         key_label: "Bedrock API key",
@@ -265,7 +278,7 @@ const KEY_ROUTE_PRICES: &[Model] = &[
 const KEY_ROUTE: Route = Route {
     id: KEY_ROUTE_ID,
     label: "Anthropic API key",
-    harness: "claude",
+    protocols: &[Protocol::Messages],
     base_url: "https://api.anthropic.com",
     key_label: "",
     models: KEY_ROUTE_PRICES,
@@ -322,6 +335,16 @@ pub fn key_route_price(model: &str) -> &'static Model {
 pub static TEST_BASE_URL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 impl Route {
+    /// The harnesses that can run on it.
+    pub fn harnesses(&self) -> Vec<&'static str> {
+        HARNESSES.iter().filter(|(_, p)| self.protocols.contains(p)).map(|(h, _)| *h).collect()
+    }
+
+    /// Whether `harness` can run on it.
+    pub fn serves(&self, harness: &str) -> bool {
+        self.harnesses().contains(&harness)
+    }
+
     /// Where the gateway forwards to: the route's own address, fixed in this file, with the person's region where the address
     /// has one (`region` is a validated name, [`super::bedrock::region`]).
     pub fn base_in(&self, region: &str) -> String {
@@ -350,8 +373,8 @@ pub fn validate(harness: &str, route_id: &str, model: &str) -> Result<(&'static 
         let known: Vec<&str> = ROUTES.iter().map(|r| r.id).collect();
         format!("unknown model route {route_id:?}; the routes are {}", known.join(", "))
     })?;
-    if route.harness != harness {
-        return Err(format!("route {} serves {}, not {harness}", route.id, route.harness));
+    if !route.serves(harness) {
+        return Err(format!("route {} serves {}, not {harness}", route.id, route.harnesses().join(" and ")));
     }
     let wanted = if model.trim().is_empty() { route.default_model } else { model };
     let model = route.model(wanted).ok_or_else(|| {

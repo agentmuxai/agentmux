@@ -502,7 +502,7 @@ impl AcpController {
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
         self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(child, kill_rx);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())
@@ -821,6 +821,8 @@ pub(super) fn session_agent_env(
     crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
+        // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
+        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);

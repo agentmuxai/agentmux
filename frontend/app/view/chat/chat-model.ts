@@ -41,6 +41,8 @@ export interface ChatMessage {
     edited?: number;
     /** A tombstone: the body is gone and the timeline says so. */
     deleted: boolean;
+    /** Written by someone you blocked: the timeline folds it until you ask to see it. */
+    collapsed?: boolean;
     state: ChatMessageState;
     reactions: ChatReaction[];
     /** How it came (a bridge, an agent's tool); absent for a message typed in a Chat pane. */

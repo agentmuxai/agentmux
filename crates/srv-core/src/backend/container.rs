@@ -31,6 +31,7 @@ pub(crate) use self::mounts::container_memory_dir;
 pub mod pull;
 pub mod reap;
 pub mod argv;
+pub mod acp_channel;
 pub mod cli;
 pub mod cli_release;
 pub mod upload;
@@ -280,39 +281,7 @@ fn parse_id_output(out: &str) -> Option<(u64, u64)> {
 }
 
 #[cfg(test)]
-mod exec_identity_tests {
-    use super::parse_id_output;
-
-    #[test]
-    fn parses_the_ordinary_two_line_form() {
-        assert_eq!(parse_id_output("1000\n1000\n"), Some((1000, 1000)));
-    }
-
-    #[test]
-    fn parses_root_and_a_split_uid_gid() {
-        assert_eq!(parse_id_output("0\n0\n"), Some((0, 0)));
-        assert_eq!(parse_id_output("1000\n2000\n"), Some((1000, 2000)));
-    }
-
-    /// Docker multiplexes frames, so the two numbers may arrive however they
-    /// arrive — whitespace splitting must not care.
-    #[test]
-    fn tolerates_arbitrary_whitespace_and_framing() {
-        assert_eq!(parse_id_output("  1000 \r\n  1000  \r\n"), Some((1000, 1000)));
-        assert_eq!(parse_id_output("1000 1000"), Some((1000, 1000)));
-    }
-
-    /// The whole point of returning Option: a failed or truncated probe must
-    /// NOT silently become root (reagent P1, PR #2883).
-    #[test]
-    fn a_missing_or_malformed_probe_is_none_not_root() {
-        assert_eq!(parse_id_output(""), None);
-        assert_eq!(parse_id_output("1000"), None, "gid missing");
-        assert_eq!(parse_id_output("id: command not found"), None);
-        assert_eq!(parse_id_output("uid=1000(agent)"), None, "not the -u form");
-        assert_eq!(parse_id_output("-1\n-1\n"), None, "negative is not a uid");
-    }
-}
+mod exec_identity_tests;
 
 /// Errors from container operations.
 #[derive(Debug, thiserror::Error)]
@@ -629,6 +598,20 @@ impl ContainerManager {
         env_vars: &[(String, String)],
         attach_stdin: bool,
     ) -> Result<ExecSession, ContainerError> {
+        self.exec_as(container_name, cmd, working_dir, env_vars, attach_stdin, None).await
+    }
+
+    /// [`ContainerManager::exec`] as a named user (`None`: the container's own, the image's `agent`). A caller that must
+    /// not run as root whatever the image says (the ACP session process and its stop) names the user.
+    pub async fn exec_as(
+        &self,
+        container_name: &str,
+        cmd: &[String],
+        working_dir: Option<&str>,
+        env_vars: &[(String, String)],
+        attach_stdin: bool,
+        user: Option<&str>,
+    ) -> Result<ExecSession, ContainerError> {
         let env: Vec<String> = env_vars.iter()
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
@@ -640,6 +623,7 @@ impl ContainerManager {
                 attach_stderr: Some(true),
                 tty: Some(false), // NO tty — preserves NDJSON newlines
                 cmd: Some(cmd.iter().map(String::as_str).collect()),
+                user,
                 working_dir,
                 env: if env.is_empty() { None } else { Some(env.iter().map(String::as_str).collect()) },
                 ..Default::default()

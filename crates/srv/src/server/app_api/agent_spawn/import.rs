@@ -231,7 +231,7 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
     }
     if let Some(r) = &definition.route {
         match crate::backend::model_gateway::catalog::validate(&definition.harness, &r.route, &r.model) {
-            Ok((route, model)) => route_line = crate::backend::model_gateway::ask::consent_line(&crate::backend::model_gateway::ask::Picked { route, model }),
+            Ok((route, model)) => route_line = crate::backend::model_gateway::ask::consent_line(&crate::backend::model_gateway::ask::Picked { route, model, harness: definition.harness.clone() }),
             Err(e) => warnings.push(format!("its route {}/{} is not available here ({e}); it will use its harness's own sign-in until a route is chosen", r.route, r.model)),
         }
     }

@@ -122,9 +122,35 @@ async function reloadFeed(conversation: string): Promise<void> {
     });
 }
 
+/**
+ * Reads the shown messages again for which of them are folded: a block or an unblock changes that and names no message.
+ * Only that flag is taken, so a change that arrives during the read is not undone.
+ */
+async function rereadFolded(conversation: string): Promise<void> {
+    const c = client();
+    const oldest = messages()[conversation]?.find((m) => !isLocalOnly(m))?.id;
+    if (!c || !oldest) return;
+    const folded = new Map<string, boolean | undefined>();
+    let before: string | undefined;
+    do {
+        const page = await c.read({ conversation, before, limit: CHAT_PAGE });
+        for (const m of page) folded.set(m.id, m.collapsed);
+        before = page.length >= CHAT_PAGE ? page[0].id : undefined;
+    } while (before && before > oldest);
+    const stale = (m: ChatMessage) => folded.has(m.id) && !!folded.get(m.id) !== !!m.collapsed;
+    setMessages((all) =>
+        all[conversation]?.some(stale)
+            ? { ...all, [conversation]: all[conversation].map((m) => (stale(m) ? { ...m, collapsed: folded.get(m.id) } : m)) }
+            : all,
+    );
+}
+
 function onChanged(event: ChatChanged): void {
     const feed = conversations().find((c) => c.id === event.conversation)?.system_ref === FEED_REF;
-    if (feed && event.conversation_changed && messages()[event.conversation]) void reloadFeed(event.conversation);
+    if (event.conversation_changed && messages()[event.conversation]) {
+        if (feed) void reloadFeed(event.conversation);
+        else if (!event.message) void rereadFolded(event.conversation);
+    }
     batch(() => {
         const known = conversations().some((c) => c.id === event.conversation);
         if (!known || event.conversation_changed) {

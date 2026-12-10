@@ -87,6 +87,19 @@ pub fn env_for(route: &Route, model: &Model, token: &str, local_url: &str) -> Ve
     env
 }
 
+/// The variables that point Hermes Agent at the gateway on `route`: its address as an OpenAI-compatible endpoint (written
+/// into the agent's own `config.yaml` at spawn, `blockcontroller::hermes_model_block`), the token as that endpoint's key,
+/// and the model. `OPENROUTER_API_KEY` is emptied so no other key is used.
+fn env_for_hermes(route: &Route, model: &Model, token: &str, local_url: &str) -> Vec<(String, String)> {
+    let var = |k: &str, v: String| (k.to_string(), v);
+    vec![
+        var("OPENAI_BASE_URL", format!("{}{PATH_PREFIX}{}/v1", local_url.trim_end_matches('/'), route.id)),
+        var("OPENAI_API_KEY", token.to_string()),
+        var("HERMES_MODEL", model.id.to_string()),
+        var("OPENROUTER_API_KEY", String::new()),
+    ]
+}
+
 /// The variables that point Claude Code at the gateway's key route: its address and the agent's token. No model is
 /// named (the harness asks for the models it always does and the key's account answers), and `ANTHROPIC_API_KEY` is
 /// emptied so no other key is used. The key is not among them: it stays in the keychain.
@@ -139,7 +152,11 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
         return;
     };
     let token = token::token_for(&def.slug, &def.id, route.id);
-    merge_route_env(env_vars, route, model, &token, &local_url);
+    if def.provider == "hermes" {
+        env_vars.extend(env_for_hermes(route, model, &token, &local_url));
+    } else {
+        merge_route_env(env_vars, route, model, &token, &local_url);
+    }
     clear_refusal_on_launch(mstore, block_id);
 }
 
@@ -249,6 +266,16 @@ mod tests {
         block_with(limited, FailureClass::UsageLimit);
         clear_refusal_on_launch(&store, limited);
         assert_eq!(failure_of(limited), Some(FailureClass::UsageLimit), "another failure is not the launch's to clear");
+    }
+
+    #[test]
+    fn hermes_is_pointed_at_openrouters_chat_completions_with_the_token_and_no_other_key() {
+        let (route, model) = catalog::validate("hermes", "openrouter", "").unwrap();
+        let env: HashMap<_, _> = env_for_hermes(route, model, "amxg_t", "http://127.0.0.1:1234/").into_iter().collect();
+        assert_eq!(env["OPENAI_BASE_URL"], format!("http://127.0.0.1:1234{PATH_PREFIX}openrouter/v1"));
+        assert_eq!((env["OPENAI_API_KEY"].as_str(), env["HERMES_MODEL"].as_str()), ("amxg_t", model.id));
+        assert_eq!(env["OPENROUTER_API_KEY"], "");
+        assert!(catalog::validate("hermes", "bedrock", "").unwrap_err().contains("serves claude"), "Bedrock has no Chat Completions path yet");
     }
 
     #[test]

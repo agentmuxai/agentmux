@@ -56,6 +56,49 @@ struct LineState {
     turn_over: bool,
 }
 
+/// The agent's process, on whichever side of Docker it runs: the three pipes of either are read and written by the same
+/// controller code, and the waiter ends either the same way (`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md` section 3).
+pub(super) enum AcpProcess {
+    /// A child of srv, in the block's process tracker.
+    Host(tokio::process::Child),
+    /// One long-lived exec in the agent's container (`container::acp_channel`). The controller starts one for a container
+    /// agent in a later part of the build; until then only its tests do.
+    #[allow(dead_code)]
+    Container(crate::backend::container::acp_channel::ContainerAcpProcess),
+}
+
+impl AcpProcess {
+    /// The pid whose descendants are ended with it: a host process's own; a container's is not a pid of this machine.
+    fn root_pid(&self) -> Option<u32> {
+        match self {
+            AcpProcess::Host(child) => child.id(),
+            AcpProcess::Container(_) => None,
+        }
+    }
+
+    /// Ends the process and what it started.
+    async fn kill(&mut self) {
+        match self {
+            AcpProcess::Host(child) => {
+                let _ = agentmux_common::process::kill_child_and_group(child).await;
+            }
+            AcpProcess::Container(process) => process.kill().await,
+        }
+    }
+
+    /// Waits for the process to end: its exit code (`-1` when none was reported) and, when the code alone does not say why,
+    /// the reason.
+    async fn wait(&mut self) -> (i32, Option<String>) {
+        match self {
+            AcpProcess::Host(child) => (child.wait().await.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1), None),
+            AcpProcess::Container(process) => {
+                let exit = process.wait().await;
+                (exit.code, exit.reason)
+            }
+        }
+    }
+}
+
 impl AcpController {
     /// Start the child with its three pipes; it is in the block's process tracker before it runs.
     pub(super) fn launch_child(
@@ -109,7 +152,7 @@ impl AcpController {
     }
 
     /// Drain stderr with explicit error/EOF logging.
-    pub(super) fn spawn_stderr_drain(&self, stderr_pipe: tokio::process::ChildStderr) {
+    pub(super) fn spawn_stderr_drain<R: tokio::io::AsyncRead + Send + Unpin + 'static>(&self, stderr_pipe: R) {
         let block_id_stderr = self.block_id.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr_pipe).lines();
@@ -146,7 +189,7 @@ impl AcpController {
         msg_rx
     }
 
-    pub(super) fn spawn_stdin_writer(&self, stdin: tokio::process::ChildStdin, mut msg_rx: mpsc::Receiver<String>) {
+    pub(super) fn spawn_stdin_writer<W: tokio::io::AsyncWrite + Send + Unpin + 'static>(&self, stdin: W, mut msg_rx: mpsc::Receiver<String>) {
         let block_id_stdin = self.block_id.clone();
         tokio::spawn(async move {
             let mut stdin = tokio::io::BufWriter::new(stdin);
@@ -168,7 +211,7 @@ impl AcpController {
     }
 
     /// Reads NDJSON lines from the agent and broadcasts them via MPS.
-    pub(super) fn spawn_stdout_reader(&self, stdout: tokio::process::ChildStdout) {
+    pub(super) fn spawn_stdout_reader<R: tokio::io::AsyncRead + Send + Unpin + 'static>(&self, stdout: R) {
         let block_id_stdout = self.block_id.clone();
         let broker_clone = self.broker.clone();
         let filestore_clone = self.filestore.clone();
@@ -217,18 +260,18 @@ impl AcpController {
         });
     }
 
-    pub(super) fn spawn_process_waiter(&self, mut child: tokio::process::Child, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
+    pub(super) fn spawn_process_waiter(&self, mut process: AcpProcess, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
         let generation = self.begin_process();
         let block_id_wait = self.block_id.clone();
         let inner_wait = self.inner.clone();
         let broker_wait = self.broker.clone();
         let health_wait = self.health_monitor.clone();
         let outstanding_prompt_ids_wait = self.outstanding_prompt_ids.clone();
-        let root_pid = child.id();
+        let root_pid = process.root_pid();
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
-                    let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
+                    process.kill().await;
                     tracing::info!(block_id = %block_id_wait, "ACP process killed");
                     reap_children_of(&block_id_wait, root_pid);
 
@@ -265,11 +308,11 @@ impl AcpController {
                         super::super::publish_controller_status(broker, &status);
                     }
                 }
-                status = child.wait() => {
-                    let exit_code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+                (exit_code, reason) = process.wait() => {
                     tracing::info!(
                         block_id = %block_id_wait,
                         exit_code = exit_code,
+                        reason = reason.as_deref().unwrap_or(""),
                         "ACP process exited"
                     );
                     reap_children_of(&block_id_wait, root_pid);

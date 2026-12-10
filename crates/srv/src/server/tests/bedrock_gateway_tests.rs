@@ -297,7 +297,7 @@ fn the_route_is_listed_under_openrouter_with_what_a_row_needs() {
     let ids: Vec<&str> = catalog::ROUTES.iter().map(|r| r.id).collect();
     assert_eq!(ids, ["openrouter", "bedrock"], "the panel lists routes in catalog order: Bedrock is the second row");
     let route = catalog::route("bedrock").unwrap();
-    assert_eq!((route.harness, route.key_label), ("claude", "Bedrock API key"));
+    assert_eq!((route.harnesses(), route.key_label), (vec!["claude"], "Bedrock API key"));
     assert_eq!(route.models.len(), 6);
     assert_eq!(route.models[0].id, "amazon.ergo-1.0", "Ergo is first in the list");
     assert!(route.models.iter().all(|m| m.tools));

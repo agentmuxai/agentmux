@@ -160,3 +160,50 @@ describe("mention completion", () => {
         expect(box().value).toBe("@");
     });
 });
+
+describe("Escape on an open emoji row", () => {
+    it("closes it from the button that opened it, and the pane does not also hear the key", async () => {
+        await open([{ author: jory, body: "from jory" }]);
+        const react = screen.getByRole("button", { name: "Add a reaction" });
+        fireEvent.click(react);
+        expect(screen.getByRole("group", { name: "Add a reaction" })).toBeTruthy();
+        const pane = vi.fn();
+        window.addEventListener("keydown", pane);
+        fireEvent.keyDown(react, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByRole("group", { name: "Add a reaction" })).toBeNull());
+        expect(pane).not.toHaveBeenCalled();
+        fireEvent.keyDown(react, { key: "Escape" });
+        expect(pane).toHaveBeenCalledTimes(1);
+        window.removeEventListener("keydown", pane);
+    });
+});
+
+describe("a message from someone you blocked", () => {
+    it("is one line until you ask to see it, in the timeline and where a reply quotes it", async () => {
+        await open([{ author: ME, body: "mine" }]);
+        const theirs = fake.arrive({ conversation: "g1", author: jory, body: "from jory", collapsed: true });
+        fake.arrive({ conversation: "g1", author: ME, body: "answering", reply_to: theirs.id });
+        await screen.findByText("answering");
+        expect(screen.queryByText("from jory")).toBeNull();
+        // Once for the message, once in the quote above the reply.
+        expect(screen.getAllByText("Hidden: you blocked this sender")).toHaveLength(2);
+        fireEvent.click(screen.getByRole("button", { name: "Show" }));
+        await waitFor(() => expect(screen.getAllByText("from jory")).toHaveLength(2));
+        fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+        await waitFor(() => expect(screen.queryByText("from jory")).toBeNull());
+    });
+
+    it("folds and unfolds what is already shown when a block changes", async () => {
+        await open([{ author: jory, body: "from jory" }]);
+        const block = (collapsed: boolean) => {
+            fake.messages.set("g1", stored().map((m) => ({ ...m, collapsed })));
+            fake.emit({ conversation: "g1", conversation_changed: true, unread: 0, mentions: 0 });
+        };
+        block(true);
+        await waitFor(() => expect(screen.queryByText("from jory")).toBeNull());
+        expect(screen.getByText("Hidden: you blocked this sender")).toBeTruthy();
+        block(false);
+        await screen.findByText("from jory");
+        expect(screen.queryByText("Hidden: you blocked this sender")).toBeNull();
+    });
+});

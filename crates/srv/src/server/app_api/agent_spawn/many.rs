@@ -63,6 +63,7 @@ async fn plan(state: &AppState, leader: &Leader, specs: &[SpawnWorkerSpec]) -> R
         }
         let (provider, mut runtime) = route::choose(state, leader, &spec.route, spec.model.as_deref(), spec.effort.as_deref()).map_err(|e| of_worker(n, e))?;
         runtime.placement = container::decide_here(state, &spec.container, &leader.def, &leader.def, &provider).await.map_err(|e| of_worker(n, e))?;
+        runtime.pane = spec.pane;
         let account = route::account(state, leader, &provider, &runtime, spec.account.as_deref()).map_err(|e| of_worker(n, e))?;
         planned.push(Planned { name: name.map(str::to_string), brief: brief.to_string(), runtime, account });
     }
@@ -113,7 +114,7 @@ pub(super) async fn spawn_many(
             StatusCode::CONFLICT,
             format!(
                 "TOO_MANY_WORKERS: you have {live} workers open and asked for {n}; at most {MAX_LIVE_WORKERS} at once (room for {room}). \
-                 Close some (Stop pane) when their work is done, or ask for fewer"
+                 Close some (Agents stop, then Agents delete; Stop pane for one with a pane) when their work is done, or ask for fewer"
             ),
         ));
     }
@@ -136,7 +137,7 @@ pub(super) async fn spawn_many(
     // that has to be started for its brief is charged when the brief is delivered, as for one worker.
     crate::server::agent_lifecycle::admit_batch(state, &wanted, true).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
 
-    let tab_id = super::team::team_tab(state, &leader, &tab_id).await;
+    let tab_id = super::team::tab_for(state, &leader, &tab_id, planned.iter().any(|p| p.runtime.pane)).await;
     let mut launched: Vec<(AgentDefinition, AgentOpenResult)> = Vec::with_capacity(n);
     // The names the batch asked for: a generated name must not take one a later worker named.
     let asked: std::collections::HashSet<String> = planned.iter().filter_map(|p| p.name.as_ref()).map(|n| n.to_lowercase()).collect();
