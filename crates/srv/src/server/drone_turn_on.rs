@@ -64,16 +64,13 @@ fn does(node: &FlowNode, kind: BlockKind) -> String {
 /// shown when they turn the drone on. Empty when it has none.
 fn folders_of(node: &FlowNode) -> String {
     let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).unwrap_or("?").to_string();
-    node.data
-        .get("mounts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|m| {
-            let mode = if m.get("write").and_then(Value::as_bool) == Some(true) { "it may WRITE there" } else { "read-only" };
-            format!(", with the folder {} as {} ({mode})", text(m, "path"), text(m, "to"))
-        })
-        .collect()
+    let list = |key: &str| node.data.get(key).and_then(Value::as_array).into_iter().flatten();
+    let folders = list("mounts").map(|m| {
+        let mode = if m.get("write").and_then(Value::as_bool) == Some(true) { "it may WRITE there" } else { "read-only" };
+        format!(", with the folder {} as {} ({mode})", text(m, "path"), text(m, "to"))
+    });
+    let pins = list("pin").map(|p| format!(", {} pinned to sha256 {}", text(p, "path"), text(p, "sha256").chars().take(12).collect::<String>()));
+    folders.chain(pins).collect()
 }
 
 /// When the job starts, in words.
@@ -251,6 +248,21 @@ mod tests {
         assert!(run.contains("the folder /srv/repo as /work (read-only)"), "{run}");
         assert!(run.contains("the folder /srv/out as /out (it may WRITE there)"), "{run}");
         assert!(lines.iter().any(|l| l == "build: gives the Vault entry api-key-deploy to the command as TOKEN"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_run_step_shows_the_files_it_is_pinned_to() {
+        let g = graph(json!([node(
+            "build",
+            json!({
+                "kind": "run", "command": ["sh", "/work/build.sh"],
+                "mounts": [{ "path": "/srv/repo", "to": "/work" }],
+                "pin": [{ "path": "/work/build.sh", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }],
+            })
+        )]));
+        let lines = prompt_lines(&g, &job(json!({ "kind": "manual" })));
+        let run = lines.iter().find(|l| l.starts_with("build: runs the command ")).expect("the command is listed");
+        assert!(run.contains("/work/build.sh pinned to sha256 0123456789ab"), "{run}");
     }
 
     #[test]

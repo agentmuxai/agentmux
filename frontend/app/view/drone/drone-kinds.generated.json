@@ -710,6 +710,14 @@
         },
         {
           "choices": [],
+          "description": "Up to 8 files inside the mounts that must be exactly what the step was written against: [{ \"path\": \"/work/build.sh\", \"sha256\": \"<64 lowercase hex>\" }]. The file is read once and hashed; the container is given a read-only copy of those same bytes in its place, so a changed file stops the step before it starts. A program in the image is pinned by naming the image by digest (name@sha256:...).",
+          "fixed": false,
+          "name": "pin",
+          "required": false,
+          "title": "Pinned files"
+        },
+        {
+          "choices": [],
           "description": "A directory inside the container.",
           "fixed": false,
           "name": "cwd",

@@ -192,3 +192,19 @@ fn a_run_step_is_given_only_the_folders_it_names_and_they_are_read_only_by_defau
     let (one, _) = compose(&node(json!({ "command": ["ls"], "mounts": [{ "path": "/srv/repo", "to": "/work" }] })), &scope).unwrap();
     assert!(one.mounts.is_empty());
 }
+
+#[test]
+fn a_run_step_may_pin_files_inside_its_folders() {
+    let good = "a".repeat(64);
+    let spec = parse(&node(json!({
+        "command": ["sh", "/work/build.sh"],
+        "mounts": [{ "path": "/srv/repo", "to": "/work" }],
+        "pin": [{ "path": "/work/build.sh", "sha256": good }],
+    })))
+    .unwrap();
+    assert_eq!(spec.pins.len(), 1);
+    assert!(parse(&node(json!({ "command": ["ls"] }))).unwrap().pins.is_empty());
+    // A pin names a file in a folder the step is given, so one with no folder is refused.
+    let err = parse(&node(json!({ "command": ["ls"], "pin": [{ "path": "/work/build.sh", "sha256": good }] }))).unwrap_err();
+    assert!(err.contains("mounts"), "{err}");
+}
