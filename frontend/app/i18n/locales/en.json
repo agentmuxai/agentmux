@@ -5850,6 +5850,7 @@
     "drone.view.zoomIn": "Zoom in",
     "drone.view.zoomOut": "Zoom out",
     "drone.view.fit": "Fit view",
+    "drone.agentPicker.label": "Your agents",
     "drone.field.label": "Label",
     "drone.field.labelHint": "A name for this step, shown on the canvas. Left empty, it shows the kind of step.",
     "drone.field.task": "Task",

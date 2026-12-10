@@ -10,6 +10,7 @@ import { showCopyContextMenu, showTextInputContextMenu, type CopyMenuEntry } fro
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import { MoreFields } from "./drone-more-fields";
+import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
 
 export { nodeLabel, nodeSummary };
@@ -1061,6 +1062,25 @@ const NodeText = (p: { node: FlowNode; update: (patch: Record<string, unknown>) 
     </NodeField>
 );
 
+/** A field that names one of the person's agents: a text box that suggests them as the person types. */
+const NodeAgent = (p: {
+    node: FlowNode;
+    update: (patch: Record<string, unknown>) => void;
+    label: string;
+    key: string;
+    description: string;
+    writes?: "slug" | "name";
+}): JSX.Element => (
+    <NodeField label={p.label} description={p.description}>
+        <AgentPicker
+            value={(p.node.data[p.key] as string) ?? ""}
+            onChange={(v) => p.update({ [p.key]: v })}
+            writes={p.writes ?? "slug"}
+            onContextMenu={showTextInputContextMenu}
+        />
+    </NodeField>
+);
+
 /** A multi-line text field of a node, written to `key` as it is typed. */
 const NodeLongText = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void; label: string; key: string; description: string }): JSX.Element => (
     <NodeField label={p.label} description={p.description}>
@@ -1081,7 +1101,7 @@ const NodeLongText = (p: { node: FlowNode; update: (patch: Record<string, unknow
 /** The Message block's fields: who gets it, and the text. */
 const MessageFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label={t("drone.field.to")} key="to" description={t("drone.field.toHint")} />
+        <NodeAgent node={p.node} update={p.update} label={t("drone.field.to")} key="to" description={t("drone.field.toHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.field.message")} key="body" description={t("drone.field.messageHint")} />
     </>
 );
@@ -1091,7 +1111,7 @@ const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>
     <>
         <NodeText node={p.node} update={p.update} label={t("drone.field.title")} key="title" description={t("drone.field.taskTitleHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.field.text")} key="body" description={t("drone.field.taskTextHint")} />
-        <NodeText node={p.node} update={p.update} label={t("drone.field.for")} key="target" description={t("drone.field.forHint")} />
+        <NodeAgent node={p.node} update={p.update} label={t("drone.field.for")} key="target" description={t("drone.field.forHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.field.key")} key="dedupe" description={t("drone.field.keyHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" description={t("drone.node.noteTaskHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.node.noteHint")} />
@@ -1101,7 +1121,7 @@ const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>
 /** The Spawn block's fields: whose worker it is, the brief, and the model and account it runs on. */
 const SpawnFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label={t("drone.field.leader")} key="leader" description={t("drone.field.leaderHint")} />
+        <NodeAgent node={p.node} update={p.update} label={t("drone.field.leader")} key="leader" description={t("drone.field.leaderHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.field.brief")} key="brief" description={t("drone.field.briefHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.field.model")} key="model" description={t("drone.field.ownHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.field.account")} key="account" description={t("drone.field.ownHint")} />
@@ -1130,7 +1150,7 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                 </NodeSelect>
             </NodeField>
             <Show when={query() === "agent"}>
-                <NodeText node={p.node} update={p.update} label={t("drone.field.agent")} key="agent" description={t("drone.field.agentHint")} />
+                <NodeAgent node={p.node} update={p.update} label={t("drone.field.agent")} key="agent" description={t("drone.field.agentHint")} />
             </Show>
             <Show when={query() === "tasks"}>
                 <NodeText node={p.node} update={p.update} label={t("drone.field.holder")} key="holder" description={t("drone.field.holderHint")} />
@@ -1323,10 +1343,10 @@ const AgentRefEditor = (p: {
                 </NodeSelect>
             </NodeField>
             <NodeField label={t("drone.field.instance")} description={t("drone.field.instanceHint")}>
-                <TextInput
-                    variant="plain" class="drone-input nodrag"
+                <AgentPicker
                     value={ref().instanceName}
-                    onInput={(e) => setRef({ instanceName: e.currentTarget.value })}
+                    onChange={(v) => setRef({ instanceName: v })}
+                    writes="name"
                     onContextMenu={showTextInputContextMenu}
                 />
             </NodeField>

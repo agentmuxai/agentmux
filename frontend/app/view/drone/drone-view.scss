@@ -794,3 +794,49 @@
     border-bottom: 1px solid var(--border-color);
     background: var(--hover-bg-color);
 }
+
+
+// The agent field's suggestions: under the box, over the node below it, in the node's own text size.
+.drone-agent-picker {
+    position: relative;
+}
+
+.drone-agent-list {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: var(--z-over-badge);
+    margin: 2px 0 0;
+    padding: var(--space-0-5) 0;
+    list-style: none;
+    max-height: 220px;
+    overflow-y: auto;
+    // The menu's own opaque surface: the node and pane under the list never show through it.
+    @include menu-frame.menu-surface;
+}
+
+.drone-agent-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--main-text-color);
+    cursor: pointer;
+
+    &--active {
+        background: color-mix(in srgb, var(--accent-color) var(--ui-tint-hover), transparent);
+    }
+}
+
+.drone-agent-option-name {
+    font-weight: 600;
+    @include mixins.truncate;
+}
+
+.drone-agent-option-id {
+    margin-left: auto;
+    color: var(--secondary-text-color);
+    @include mixins.truncate;
+}
