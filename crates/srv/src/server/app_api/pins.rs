@@ -486,7 +486,7 @@ mod tests {
     async fn an_agent_reads_the_pins_over_http_and_a_request_with_no_agent_identity_is_refused() {
         use axum::body::Body;
         use axum::http::{Method, Request, StatusCode};
-        use tower::ServiceExt;
+        use ::tower::ServiceExt;
 
         let state = crate::server::tests::test_state();
         state.mstore.lan_peer_pubkey_pin_get_or_set("pinread", "key-a").unwrap();
