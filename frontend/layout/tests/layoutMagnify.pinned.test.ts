@@ -10,7 +10,17 @@ import { magnifyNodeToggle } from "../lib/layoutMagnify";
 
 function fakeModel(magnifiedNodeId: string) {
     const treeReducer = vi.fn();
-    return { model: { magnifiedNodeId, treeReducer, lastEphemeralNodeId: "x", pinnedNodeId: h.pinned ? "n1" : null } as unknown as LayoutModel, treeReducer };
+    const atom = <T,>(value: T) => Object.assign(() => value, { _set: vi.fn() });
+    const model = {
+        magnifiedNodeId,
+        treeReducer,
+        lastEphemeralNodeId: "x",
+        pinnedNodeId: h.pinned ? "n1" : null,
+        leafs: atom([]),
+        ephemeralNode: atom(undefined),
+        getter: (a: () => unknown) => a(),
+    } as unknown as LayoutModel;
+    return { model, treeReducer };
 }
 
 beforeEach(() => {

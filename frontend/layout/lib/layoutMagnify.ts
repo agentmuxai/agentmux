@@ -16,10 +16,11 @@ import { effectiveStack, removeMemberFromStack } from "./stackMembers";
 import { setTransform } from "./utils";
 import type { LayoutModel } from "./layoutModel";
 import { clearLeafRevealGate } from "@/app/store/tab-reveal";
+import { markLayoutBehindMany, settleLayoutBehind } from "@/app/platform/window-resize";
 import { sendViewIntent } from "./layoutIntents";
 import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
-import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
+import { afterControlPaint, controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
 
 /**
  * Toggle magnification of a given node.
@@ -32,6 +33,7 @@ import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./co
 export function magnifyNodeToggle(model: LayoutModel, nodeId: string, setState = true, focused = true) {
     // The pinned pane is not maximized, from any control: it is drawn at its own place in every tab.
     if (model.magnifiedNodeId !== nodeId && model.pinnedNodeId === nodeId) return;
+    const maximizing = model.magnifiedNodeId !== nodeId;
     const action: LayoutTreeMagnifyNodeToggleAction = {
         type: LayoutTreeActionType.MagnifyNodeToggle,
         nodeId: nodeId,
@@ -41,7 +43,29 @@ export function magnifyNodeToggle(model: LayoutModel, nodeId: string, setState =
     // Unset the last ephemeral node id to ensure the magnify animation sits on top of the layout.
     model.lastEphemeralNodeId = undefined;
 
+    if (maximizing) {
+        // Every other pane of the tab goes behind the maximized one. Keep their content out of the forced layout the
+        // magnified leaf's move makes (`scrollPositions`/`moveLeaf` reads every moved element's scroll): with the panes
+        // in the layout tree that read lays all of them out, which is what made maximizing slower than with
+        // `display: none` (15 → 76 ms, task #49800). They keep their boxes; the class makes their content skip layout.
+        const excluded = new Set<string>([nodeId]);
+        if (model.pinnedNodeId) excluded.add(model.pinnedNodeId);
+        const ephemeral = model.getter(model.ephemeralNode);
+        if (ephemeral) excluded.add(ephemeral.id);
+        const behind = model.getter(model.leafs)
+            .map((leaf) => leaf.id)
+            .filter((id) => !excluded.has(id));
+        if (behind.length > 0) markLayoutBehindMany(behind);
+    }
+
     model.treeReducer(action, setState);
+
+    if (maximizing) {
+        // After the frame that draws the maximized pane, let the hidden panes lay out again one per idle period, as a
+        // window resize's behind panes do: invisible behind the maximized pane, and laid out before a restore needs
+        // them, so the restore stays a visibility change.
+        afterControlPaint(model, "magnify-catch-up", () => settleLayoutBehind());
+    }
 }
 
 /**

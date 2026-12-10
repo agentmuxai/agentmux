@@ -5,6 +5,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { setChromeZoomSignal } from "@/app/store/chrome-zoom";
+import { layoutBehind, resetWindowResizeForTests } from "@/app/platform/window-resize";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { isInResizeHandleZone } from "@/layout/lib/layoutGeometry";
 import { newLayoutNode } from "@/layout/lib/layoutNode";
@@ -259,6 +260,43 @@ describe("LayoutModel", () => {
         expect(view.command).toBe("layout.applyIntent");
         expect(view.data.magnified_node_id).toBe("");
         expect(requestNodeFocusCaptures).toHaveLength(0);
+    });
+
+    // Task #49800: the panes behind a maximized one keep their boxes (so a restore is a visibility change) but their
+    // content must not be laid out by the forced layout the magnified leaf's move makes (`scrollPositions`). They skip
+    // it for the frame and catch up one per idle period after it.
+    it("a maximize puts the panes behind it out of layout until they catch up", () => {
+        const model = createLayoutModel();
+        const first = newLayoutNode(undefined, undefined, undefined, { blockId: "left" });
+        model.treeReducer({
+            type: LayoutTreeActionType.InsertNode,
+            node: first,
+            magnified: false,
+            focused: true,
+        } as LayoutTreeInsertNodeAction);
+        const second = newLayoutNode(undefined, undefined, undefined, { blockId: "right" });
+        model.treeReducer(
+            {
+                type: LayoutTreeActionType.SplitHorizontal,
+                targetNodeId: model.treeState.rootNode!.id,
+                newNode: second,
+                position: "after",
+                focused: false,
+            } as LayoutTreeSplitHorizontalAction,
+            false
+        );
+        model.updateTree();
+
+        model.magnifyNodeToggle(second.id);
+        expect(model.magnifiedNodeId).toBe(second.id);
+        expect(layoutBehind(first.id)).toBe(true);
+        // The maximized pane is the one on screen: it keeps its layout.
+        expect(layoutBehind(second.id)).toBe(false);
+
+        // They catch up in the idle periods after the frame, not in it.
+        vi.advanceTimersByTime(100);
+        expect(layoutBehind(first.id)).toBe(false);
+        resetWindowResizeForTests();
     });
 
     // SPEC_PANE_CONTROLS_TILED_RESTORE_ICON_AND_MINIMIZE_FROM_MAXIMIZED_2026_10_12 §5:

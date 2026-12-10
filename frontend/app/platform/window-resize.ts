@@ -55,6 +55,15 @@ export function markLayoutBehind(id: string): void {
     setBehind(new Set(untrack(behind)).add(id));
 }
 
+/** Several panes skipped layout at once (a magnify toggle puts every pane behind the maximized one out of layout):
+ *  one update, not one per pane. */
+export function markLayoutBehindMany(ids: readonly string[]): void {
+    const current = untrack(behind);
+    const next = new Set(current);
+    for (const id of ids) next.add(id);
+    if (next.size !== current.size) setBehind(next);
+}
+
 /** True while the pane has skipped layout and not yet caught up. */
 export function layoutBehind(id: string): boolean {
     return behind().has(id);
