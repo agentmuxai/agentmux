@@ -17,6 +17,10 @@
 //! `forget` drops a pin so the next key or install shown for the name is
 //! pinned; `adopt` pins the key or install that was last refused for it.
 
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use serde_json::json;
 
 use super::*;
@@ -24,6 +28,7 @@ use crate::backend::rpc_types::{
     CommandPinsChangeData, CommandPinsListData, LanPinInfo, PinnedSendersResult, RefusedInstanceInfo, RefusedKeyInfo, WanPinInfo,
     COMMAND_PINS_ADOPT, COMMAND_PINS_FORGET, COMMAND_PINS_LIST,
 };
+use crate::server::caller::Caller;
 use crate::server::reactive::lan_continuity::{self, fingerprint};
 use crate::server::reactive::lan_refusals;
 
@@ -64,6 +69,24 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             list(&state)
         }
     });
+}
+
+/// `GET /api/v1/agent/pins` (the `Agents pins` action): what this machine has pinned to agent names, read-only, as the
+/// person's pins screen lists it — a fingerprint of the pinned key or the pinned install's label, what was last refused
+/// for the name, and when — never a key. An agent's own token is required: this is the same list the RPC `pins.list`
+/// serves an agent's connection, so an agent can read what `ask_pin_change` must be asked with; the person reads the screen.
+pub(crate) async fn handle_pins_list(State(state): State<AppState>, caller: Option<Extension<Caller>>) -> Response {
+    if caller.as_deref().and_then(Caller::uid).is_none() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "pins: this request carries no agent identity (X-Agent-Token): Agents pins is an agent's read of this machine's pins; the person reads the pins screen" })),
+        )
+            .into_response();
+    }
+    match list(&state) {
+        Ok(pins) => Json(pins).into_response(),
+        Err(message) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": message }))).into_response(),
+    }
 }
 
 /// An agent's `adopt` of a refused LAN key: done only if the install that hosts the
@@ -455,5 +478,54 @@ mod tests {
         let (err, _) = call(&state, agent(), COMMAND_PINS_ADOPT, stale).await;
         assert!(err.contains("has changed since the list"), "{err}");
         assert!(state.mstore.lan_peer_pubkey_pin_load("pinfirst-c").unwrap().is_none());
+    }
+
+    /// `Agents pins`: an agent's token reads the same list the screen draws, fingerprints and refused values only; a
+    /// request carrying only the instance key (the window, or a process that holds it) is refused.
+    #[tokio::test]
+    async fn an_agent_reads_the_pins_over_http_and_a_request_with_no_agent_identity_is_refused() {
+        use axum::body::Body;
+        use axum::http::{Method, Request, StatusCode};
+        use ::tower::ServiceExt;
+
+        let state = crate::server::tests::test_state();
+        state.mstore.lan_peer_pubkey_pin_get_or_set("pinread", "key-a").unwrap();
+        lan_refusals::pin_mismatch("pinread", "key-b");
+        let token = crate::server::tests::token_for(&state, "pinreader");
+        let app = crate::server::build_router(state.clone());
+
+        let listed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/agent/pins")
+                    .header("X-AuthKey", "test-secret-key")
+                    .header("X-Agent-Token", token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(listed.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let row = body["lan"].as_array().unwrap().iter().find(|r| r["agent_id"] == "pinread").cloned().expect("the pin is listed");
+        assert_eq!(row["key_fp"], fingerprint("key-a"));
+        assert_eq!(row["refused"]["key_fp"], fingerprint("key-b"), "{row}");
+        assert!(!body.to_string().contains("key-a"), "never the key itself: {body}");
+
+        let refused = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/agent/pins")
+                    .header("X-AuthKey", "test-secret-key")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     }
 }

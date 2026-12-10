@@ -204,12 +204,25 @@ async fn a_call_with_its_own_limit_waits_longer_than_the_client_does() {
     assert_eq!(said, json!({ "shell_id": "s-1" }));
 }
 
+/// The `pins` read asks its own address and words srv's refusal like the other calls. It has its own test because
+/// `calls()` also drives every row against a freshly closed port (`no_srv`); this read is checked against a live stub,
+/// which pins the same words without another closed-port connection in that loop.
+#[tokio::test]
+async fn the_pins_read_asks_its_address_and_words_a_refusal() {
+    let srv = stub_srv_saying("403 Forbidden", "{\"error\": \"pins: only the person\"}".to_string());
+    let fx = Fixture::new(&srv);
+    let err = agents_tool::call("Agents", &json!({ "action": "pins" }), &fx.cx()).await.unwrap_err().to_string();
+    assert_eq!(err, "pins failed: HTTP 403 Forbidden — {\"error\": \"pins: only the person\"}");
+    assert_eq!(srv.seen.lock().unwrap().first().map(|(path, _)| path.as_str()), Some("/api/v1/agent/pins"));
+}
+
 /// The two GETs whose query depends on the arguments ask the address they always did.
 #[tokio::test]
 async fn a_get_with_a_query_asks_the_address_it_always_did() {
     for (tool, args, address) in [
         ("Agents", json!({ "action": "message_stats" }), "/api/v1/message-stats"),
         ("Agents", json!({ "action": "message_stats", "days": 3 }), "/api/v1/message-stats?days=3"),
+        ("Agents", json!({ "action": "pins" }), "/api/v1/agent/pins"),
         ("FleetList", json!({}), "/agentmux/discovery"),
         ("FleetList", json!({ "state": "working now", "limit": 5 }), "/agentmux/discovery?state=working+now&limit=5"),
     ] {
