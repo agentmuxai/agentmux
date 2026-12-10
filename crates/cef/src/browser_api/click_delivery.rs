@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::act::call_on;
 use super::cdp::CdpSession;
+use super::layout_note;
 
 /// Before a click: whether the page is being shown, and start counting the mouse events that reach its window.
 const CLICK_WATCH: &str = include_str!("scripts/click_watch.js");
@@ -41,6 +42,10 @@ pub(super) const NOT_DELIVERED: &str = "the click was sent but the page never re
 pub(super) async fn begin(cdp: &mut CdpSession, object_id: &str) -> Result<bool, String> {
     match call_on(cdp, object_id, CLICK_WATCH, vec![]).await {
         Ok(v) if v.get("hidden").and_then(|h| h.as_bool()) == Some(true) => Err(PAGE_HIDDEN.to_string()),
+        Ok(v) if v.get("unsized").and_then(|h| h.as_bool()) == Some(true) => {
+            let side = |k: &str| v.get(k).and_then(|n| n.as_f64()).unwrap_or(0.0);
+            Err(layout_note::click_refusal(side("width"), side("height")))
+        }
         Ok(_) => Ok(true),
         Err(_) => Ok(false),
     }

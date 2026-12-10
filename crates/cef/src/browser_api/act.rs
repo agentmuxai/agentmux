@@ -804,7 +804,7 @@ pub async fn snapshot_route(
         None => frames::read_frames_asking(&state, &req.block_id, &mut cdp, &mut describes_left).await,
     };
     let mut rendered = snapshot::with_text_limit(req.max_text, || snapshot::render_with_frames(&nodes, &facts, scope, &prefix, &frame_trees));
-    visibility::add_note(&mut rendered.text, cut);
+    super::layout_note::add_to_snapshot(&mut cdp, &mut rendered.text, cut).await;
     // A scoped snapshot adds its references to the full snapshot's table, so
     // those stay usable; but never across a navigation. It reads no frames.
     let kept = match scope {
@@ -885,7 +885,8 @@ pub async fn find_route(
     }
     let url = page_url(&mut cdp).await;
     let prefix = state.browser_api.ref_tables.next_find_prefix(&req.block_id);
-    let found = snapshot::find(&nodes, &facts, q, &prefix);
+    let mut found = snapshot::find(&nodes, &facts, q, &prefix);
+    super::layout_note::put_on_top(&mut found.text, super::layout_note::read(&mut cdp).await);
     if !state.browser_api.ref_tables.merge_at(&req.block_id, Some(find_epoch), &url, &found.refs) {
         return fail("the page closed while this was being read; take a new snapshot");
     }
