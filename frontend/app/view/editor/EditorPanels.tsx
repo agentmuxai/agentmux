@@ -3,9 +3,11 @@
 
 /** What the Editor draws around an open file: the Markdown mode toolbar and preview, the panel for a file that would not open, the language server's install banner and its status chip. */
 
-import type { Accessor, JSX } from "solid-js";
+import { createMemo, type Accessor, type JSX } from "solid-js";
 import { Show } from "solid-js";
 import { Markdown } from "@/app/element/markdown";
+import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { useWindowHidden } from "@/app/view/agent/render-dormant";
 import { Button, CloseButton, SegmentedControl } from "@/app/element/ui";
 import { redactSecrets } from "@/app/errors/redact";
 import { t } from "@/app/i18n/i18n";
@@ -128,6 +130,14 @@ export function EditorLspBanner(props: {
 /** The preview beside (or in place of) the source of a Markdown file. */
 export function EditorMarkdownPreview(props: { model: EditorViewModel; text: Accessor<string> }): JSX.Element {
     const model = props.model;
+    const visibility = usePaneTabVisibility(model.blockId);
+    const windowHidden = useWindowHidden();
+    // A document's images load only while its pane is on screen: a heavy preview in a hidden tab must never put its
+    // image reads on the visible tab's main thread.
+    const media = createMemo(() => {
+        const m = previewMedia(model.filePathAtom(), model.connection(), !!model.activeTabAtom()?.isScratch);
+        return m ? { ...m, visible: () => visibility() === "active" && !windowHidden() } : undefined;
+    });
     return (
         <div
             class="editor-preview-pane"
@@ -143,7 +153,7 @@ export function EditorMarkdownPreview(props: { model: EditorViewModel; text: Acc
                     contentClass="editor-preview-markdown-content"
                     // Local images in the document render, relative to its
                     // folder; none for a document on an SSH host.
-                    media={previewMedia(model.filePathAtom(), model.connection(), !!model.activeTabAtom()?.isScratch)}
+                    media={media()}
                 />
             </div>
         </div>

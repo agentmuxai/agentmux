@@ -183,6 +183,21 @@ export interface FetchMediaOpts {
     signal?: AbortSignal;
     /** The pane asking: one confined to a folder is served only files inside it. */
     blockId?: string;
+    /**
+     * Ask srv to answer `304` when the file still matches this validator (the `etag` of an earlier read). srv's
+     * `stream-local-file` sends one and honours `If-None-Match`; a cached copy can then be kept without its bytes
+     * being sent again, while a rewritten file is noticed on the next read.
+     */
+    ifNoneMatch?: string;
+}
+
+/** A local file's bytes, or srv's word that a cached copy is still current. */
+export interface MediaBlobResult {
+    /** `null` when srv answered `304` (only for a request with `ifNoneMatch`). */
+    blob: Blob | null;
+    /** srv's validator for these bytes, for a later conditional read; `null` when it sent none. */
+    etag: string | null;
+    notModified: boolean;
 }
 
 // `<img src>`/`<video src>` can't attach the `X-AuthKey` header
@@ -192,9 +207,8 @@ export interface FetchMediaOpts {
 // comment in crates/srv/src/server/mod.rs). Fetch the bytes ourselves
 // with the header (same pattern as fetchMuxFile in mux-file.ts) and
 // hand the element a blob object URL instead. Caller owns revoking it.
-export async function fetchMediaBlob(path: string, opts: FetchMediaOpts = {}): Promise<Blob> {
-    const headers = authHeaders();
-    const resp = await fetch(streamUrl(path, opts.blockId), { headers, signal: opts.signal });
+/** Checks an OK response and reads its bytes, applying the size cap and the forced MIME type. */
+async function bytesOf(resp: Response, opts: FetchMediaOpts): Promise<Blob> {
     if (!resp.ok) throw await fetchFailed(resp);
     if (opts.maxBytes != null) {
         const declared = Number(resp.headers.get("Content-Length"));
@@ -206,6 +220,28 @@ export async function fetchMediaBlob(path: string, opts: FetchMediaOpts = {}): P
     const blob = await resp.blob();
     if (opts.maxBytes != null && blob.size > opts.maxBytes) throw new MediaTooLargeError(blob.size);
     return opts.type && blob.type !== opts.type ? new Blob([blob], { type: opts.type }) : blob;
+}
+
+/**
+ * The bytes of a local file, and srv's validator for them, or `notModified` when a conditional read (`ifNoneMatch`)
+ * confirmed the bytes it already has. A caller that keeps bytes can present the validator on its next read.
+ */
+export async function fetchMediaBlobResult(path: string, opts: FetchMediaOpts = {}): Promise<MediaBlobResult> {
+    const headers = authHeaders(opts.ifNoneMatch ? { "If-None-Match": opts.ifNoneMatch } : {});
+    const resp = await fetch(streamUrl(path, opts.blockId), { headers, signal: opts.signal });
+    const etag = resp.headers.get("ETag");
+    if (resp.status === 304) {
+        void resp.body?.cancel().catch(() => {});
+        return { blob: null, etag, notModified: true };
+    }
+    return { blob: await bytesOf(resp, opts), etag, notModified: false };
+}
+
+/** The bytes of a local file. Throws over `maxBytes`, or srv's refusal. */
+export async function fetchMediaBlob(path: string, opts: FetchMediaOpts = {}): Promise<Blob> {
+    const headers = authHeaders();
+    const resp = await fetch(streamUrl(path, opts.blockId), { headers, signal: opts.signal });
+    return bytesOf(resp, opts);
 }
 
 export interface MediaRange {

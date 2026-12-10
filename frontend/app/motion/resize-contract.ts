@@ -128,6 +128,12 @@ const inFlight = new WeakMap<HTMLElement, () => void>();
  * Reading the computed style directly has no such lag.
  */
 function isMeasurable(el: HTMLElement): boolean {
+    // One call, not a computed-style read per ancestor: a page with hundreds of animated boxes paid that walk on every
+    // one of them. `checkVisibility` is false for an element whose box is not rendered (display/visibility/content-
+    // visibility:hidden, or a skipped subtree), which is exactly what there is nothing to FLIP from.
+    if (typeof el.checkVisibility === "function") {
+        return el.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true });
+    }
     for (let node: Element | null = el; node; node = node.parentElement) {
         if (getComputedStyle(node).contentVisibility === "hidden") return false;
     }

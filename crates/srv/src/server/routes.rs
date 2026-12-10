@@ -193,6 +193,10 @@ fn cors_layer() -> CorsLayer {
             // SPEC_AGENT_PANE_RICH_OUTPUT_2026_09_27.md §5). The request also
             // carries X-AuthKey, so it's preflighted and Range must be listed.
             header::RANGE,
+            // The Markdown preview revalidates a cached image with the validator
+            // stream-local-file sent (local-media.ts). Also preflighted (X-AuthKey),
+            // so the conditional request's header must be listed too.
+            header::IF_NONE_MATCH,
         ])
         // Custom response headers are invisible to cross-origin `fetch()`
         // callers (Response.headers.get(...) silently returns null) unless
@@ -215,7 +219,15 @@ fn cors_layer() -> CorsLayer {
         // `X-ZoneFileOffset` says where that response's body starts in the
         // file (later than asked once a terminal's output was trimmed);
         // `fetchMuxFile` reads it to resume at the file's absolute end.
-        .expose_headers(vec!["X-ZoneFileInfo".parse().unwrap(), "X-ZoneFileOffset".parse().unwrap(), header::CONTENT_RANGE])
+        // `ETag` is stream-local-file's validator: the Markdown preview keeps a
+        // cached image's bytes and revalidates them with it, which needs the
+        // header readable here (and `If-None-Match` allowed above).
+        .expose_headers(vec![
+            "X-ZoneFileInfo".parse().unwrap(),
+            "X-ZoneFileOffset".parse().unwrap(),
+            header::CONTENT_RANGE,
+            header::ETAG,
+        ])
 }
 
 declared_routes! {

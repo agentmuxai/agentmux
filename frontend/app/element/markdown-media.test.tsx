@@ -13,7 +13,9 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __resetImageBlobCache } from "./markdown-media-images";
 
 const h = vi.hoisted(() => ({
     fetch: vi.fn(),
@@ -49,6 +51,7 @@ beforeEach(() => {
     h.fetch.mockReset();
     h.createBlock.mockClear();
     h.fetch.mockImplementation(async () => okResponse());
+    __resetImageBlobCache();
     urls = 0;
     revoked.length = 0;
     vi.stubGlobal("URL", Object.assign(URL, {
@@ -62,7 +65,7 @@ afterEach(() => {
 });
 
 /** `null`: media off, as in a tool result or file preview. */
-const mount = (text: string, media: { baseDir: string } | null = { baseDir: BASE }) =>
+const mount = (text: string, media: { baseDir: string; visible?: () => boolean } | null = { baseDir: BASE }) =>
     render(() => <Markdown text={text} scrollable={false} media={media ?? undefined} />);
 
 const requestedPath = (call = 0) => new URL(h.fetch.mock.calls[call][0] as string).searchParams.get("path");
@@ -169,30 +172,53 @@ describe("a local image in an agent message", () => {
         await waitFor(() => expect(c.querySelector(".am-muted")?.textContent).toBe("[image not found: C:/pics/gone.png]"));
     });
 
-    it("sets the image's aspect ratio from its natural size, so the row settles once", async () => {
+    it("reserves the row from the size a previous load learned, and marks the image lazy and async", async () => {
         const proto = HTMLImageElement.prototype as any;
         vi.spyOn(proto, "naturalWidth", "get").mockReturnValue(400);
         vi.spyOn(proto, "naturalHeight", "get").mockReturnValue(300);
-        proto.decode = () => Promise.resolve();
         try {
-            const c = mount("![x](ratio.png)").container;
-            await waitFor(() => expect(c.querySelector("img")).not.toBeNull());
-            expect(c.querySelector<HTMLElement>("img")!.style.aspectRatio).toBe("400 / 300");
+            const first = mount("![x](learn.png)");
+            await waitFor(() => expect(first.container.querySelector("img")).not.toBeNull());
+            const img = first.container.querySelector("img")!;
+            expect(img.getAttribute("loading")).toBe("lazy");
+            expect(img.getAttribute("decoding")).toBe("async");
+            fireEvent.load(img);
+            expect(img.getAttribute("width")).toBe("400");
+            expect(img.getAttribute("height")).toBe("300");
+            first.unmount();
+            // The next mount reserves the real box straight away instead of a guessed one.
+            const second = mount("![x](learn.png)").container;
+            const ph = second.querySelector<HTMLElement>(".am-media-placeholder")!;
+            expect(ph.style.width).toBe("100%");
+            expect(ph.style.maxWidth).toBe("400px");
+            expect(ph.style.aspectRatio).toBe("400 / 300");
         } finally {
-            delete proto.decode;
             vi.restoreAllMocks();
         }
     });
 
-    it("shows the image anyway when decoding never finishes", async () => {
-        const proto = HTMLImageElement.prototype as any;
-        proto.decode = () => new Promise(() => {});
-        try {
-            const c = mount("![x](slow.png)").container;
-            await waitFor(() => expect(c.querySelector("img")).not.toBeNull(), { timeout: 3000 });
-        } finally {
-            delete proto.decode;
-        }
+    it("reserves 1.5em, not a full-width 16:9 box, while an image's size is unknown", () => {
+        const c = mount("![x](unknown.png)").container;
+        const ph = c.querySelector<HTMLElement>(".am-media-placeholder")!;
+        expect(ph.style.width).toBe("1.5em");
+        expect(ph.style.height).toBe("1.5em");
+        expect(ph.style.aspectRatio).toBe("");
+    });
+
+    it("does not start loading while its surface is off screen, and starts when it is shown", async () => {
+        const [visible, setVisible] = createSignal(false);
+        const c = mount("![x](hidden.png)", { baseDir: BASE, visible }).container;
+        await Promise.resolve();
+        expect(h.fetch).not.toHaveBeenCalled();
+        setVisible(true);
+        await waitFor(() => expect(h.fetch).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(c.querySelector("img")).not.toBeNull());
+    });
+
+    it("fetches a file the document references twice once", async () => {
+        const c = mount("![a](same.png)\n\n![b](same.png)").container;
+        await waitFor(() => expect(c.querySelectorAll("img").length).toBe(2));
+        expect(h.fetch).toHaveBeenCalledTimes(1);
     });
 
     it("revokes the blob URL as soon as the image fails to decode (muxreview P2 on #4064)", async () => {
