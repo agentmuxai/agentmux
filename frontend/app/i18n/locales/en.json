@@ -125,6 +125,7 @@
     "removedHarness.move": "Move to another harness",
     "removedHarness.delete": "Delete",
     "removedHarness.cancel": "Cancel",
+    "removedHarness.moveReplaced": "Move to {{name}}",
     "removedHarness.moveTitle": "Move {{name}} to another harness?",
     "removedHarness.moveBody": "This makes a copy of the agent on the harness you choose. The agent and its history stay here until you delete it.",
     "removedHarness.moveTo": "Harness to move to",
