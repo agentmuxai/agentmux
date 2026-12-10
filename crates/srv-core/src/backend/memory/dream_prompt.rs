@@ -18,6 +18,7 @@
 //! - the size of the prompt is counted at the measured rate of memory text (`BYTES_PER_TOKEN_TENTHS`), so the cap is a
 //!   count of real tokens, not a guess that a pass then overruns.
 
+use super::dream_index;
 use super::dream_proposal::{label, MemoryFile, Source};
 
 /// The index file: always read first, because every other file is reached through it.
@@ -35,11 +36,24 @@ pub struct Caps {
     pub session_share_pct: u64,
     /// The most operations an answer may carry.
     pub max_ops: usize,
+    /// The bytes one token takes in this route's count, in tenths (`22` is 2.2). A route never measured keeps
+    /// `BYTES_PER_TOKEN_TENTHS`; one that has been measured is set from `learned_rate_tenths`, so the cap is a count of
+    /// real tokens (SPEC_DREAMS_V2 §6).
+    pub bytes_per_token_tenths: u64,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Self { max_input_tokens: 120_000, max_output_tokens: 12_000, session_share_pct: 33, max_ops: 24 }
+        Self { max_input_tokens: 120_000, max_output_tokens: 12_000, session_share_pct: 33, max_ops: 24, bytes_per_token_tenths: BYTES_PER_TOKEN_TENTHS }
+    }
+}
+
+impl Caps {
+    /// The caps for a model with a context window of `context_tokens`: the prompt may fill 90% of it, less the room the
+    /// answer needs.
+    pub fn for_window(context_tokens: u64, max_output_tokens: u64, bytes_per_token_tenths: u64) -> Self {
+        let max_input_tokens = (context_tokens * 90 / 100).saturating_sub(max_output_tokens);
+        Self { max_input_tokens, max_output_tokens, bytes_per_token_tenths: bytes_per_token_tenths.clamp(RATE_FLOOR_TENTHS, RATE_CEILING_TENTHS), ..Self::default() }
     }
 }
 
@@ -87,9 +101,31 @@ pub enum Refused {
 /// twice its size, which keeps a cap safe.
 pub const BYTES_PER_TOKEN_TENTHS: u64 = 22;
 
+/// The lowest and highest rate a route may be set to, in tenths of a byte per token. The floor is the rate measured on
+/// the first real memory, so a rate never goes below what is known to be safe.
+pub const RATE_FLOOR_TENTHS: u64 = 22;
+pub const RATE_CEILING_TENTHS: u64 = 45;
+
 /// The estimate of a text's tokens at the measured rate, rounded up.
 pub fn tokens(text: &str) -> u64 {
-    (text.len() as u64 * 10).div_ceil(BYTES_PER_TOKEN_TENTHS)
+    tokens_at(text, BYTES_PER_TOKEN_TENTHS)
+}
+
+/// The estimate of a text's tokens at `rate_tenths` bytes per token (in tenths), rounded up.
+pub fn tokens_at(text: &str, rate_tenths: u64) -> u64 {
+    (text.len() as u64 * 10).div_ceil(rate_tenths.max(1))
+}
+
+/// A route's rate after one more call: the provider counted `counted_tokens` for a prompt of `bytes`. The measured rate,
+/// less a 5% margin, is averaged with the one the route had, and kept between the floor and the ceiling, so one odd
+/// prompt moves it halfway at most and it never goes below what is known to be safe. No count (`0`) leaves it as it was.
+pub fn learned_rate_tenths(previous: u64, bytes: u64, counted_tokens: u64) -> u64 {
+    if bytes == 0 || counted_tokens == 0 {
+        return previous;
+    }
+    let measured = bytes * 10 / counted_tokens;
+    let safe = measured * 95 / 100;
+    ((previous + safe) / 2).clamp(RATE_FLOOR_TENTHS, RATE_CEILING_TENTHS)
 }
 
 /// A block marker found in none of the carried text.
@@ -146,6 +182,11 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
     )
 }
 
+/// A file that is carried before the others: an index, or a conflict copy.
+fn pinned(f: &MemoryFile) -> bool {
+    dream_index::is_index(&f.name) || dream_index::is_conflict_copy(&f.name)
+}
+
 fn file_block(mark: &str, f: &MemoryFile) -> String {
     format!("\n{mark} FILE name={} version={}\n{}\n{mark} END\n", f.name, f.hash, f.text.trim_end())
 }
@@ -167,13 +208,27 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     let texts: Vec<&str> = input.files.iter().map(|f| f.text.as_str()).chain(input.sessions.iter().map(|s| s.text.as_str())).collect();
     let mark = marker(input.dream_id, &texts);
     let head = instructions(input, caps, &mark);
+    let tk = |text: &str| tokens_at(text, caps.bytes_per_token_tenths);
 
-    let head_tokens = tokens(&head);
+    let head_tokens = tk(&head);
     if head_tokens >= caps.max_input_tokens {
         return Err(Refused::HeadTooLarge);
     }
     let budget = caps.max_input_tokens - head_tokens;
-    let session_budget = budget * caps.session_share_pct.min(100) / 100;
+
+    // The files, pinned ones first: the index, then every other index and conflict copy. What a merge is about is never
+    // left out for being old (the first real test lost the one file the index said to merge to the cap). The rest follow
+    // newest change first, as given.
+    let ordered: Vec<&MemoryFile> = input
+        .files
+        .iter()
+        .filter(|f| f.name == INDEX_NAME)
+        .chain(input.files.iter().filter(|f| f.name != INDEX_NAME && pinned(f)))
+        .chain(input.files.iter().filter(|f| !pinned(f)))
+        .collect();
+    let pin_cost: u64 = ordered.iter().filter(|f| pinned(f)).map(|f| tk(&file_block(&mark, f))).sum();
+    // Session text yields to the pinned files: it takes its share, but never what they need.
+    let session_budget = (budget * caps.session_share_pct.min(100) / 100).min(budget.saturating_sub(pin_cost));
     let mut caps_hit = Vec::new();
 
     // Sessions: the most recent text wins, so walk from the newest and keep what fits, whole parts only, with the
@@ -187,35 +242,34 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
         }
         let left = session_budget.saturating_sub(used);
         // What the block's own lines cost, counted with the text so the cap holds for the whole prompt.
-        let wrapper = tokens(&session_block(&mark, s.label, &s.name, ""));
+        let wrapper = tk(&session_block(&mark, s.label, &s.name, ""));
         if left <= wrapper {
             caps_hit.push(format!("session omitted: {}", s.name));
             continue;
         }
-        if tokens(text) + wrapper <= left {
-            used += tokens(text) + wrapper;
+        if tk(text) + wrapper <= left {
+            used += tk(text) + wrapper;
             kept.push(Source { label: s.label, name: s.name.clone(), text: text.to_string() });
         } else {
             // The newest end of the text, from a character boundary.
-            let fits = ((left - wrapper) * BYTES_PER_TOKEN_TENTHS / 10) as usize;
+            let fits = ((left - wrapper) * caps.bytes_per_token_tenths / 10) as usize;
             let from = text.len().saturating_sub(fits);
             let from = (from..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
             let cut = text[from..].trim_start().to_string();
-            used += tokens(&cut) + wrapper;
+            used += tk(&cut) + wrapper;
             caps_hit.push(format!("session cut: {} (oldest part left out)", s.name));
             kept.push(Source { label: s.label, name: s.name.clone(), text: cut });
         }
     }
     kept.reverse();
 
-    // Files: the index first, then newest change first, while the budget holds. A file that does not fit is named,
-    // and a later, smaller one may still fit.
+    // Files, in the order above, while the budget holds. A file that does not fit is named, and a later, smaller one may
+    // still fit.
     let file_budget = budget.saturating_sub(used);
     let mut included: Vec<MemoryFile> = Vec::new();
     let mut file_used = 0u64;
-    let ordered = input.files.iter().filter(|f| f.name == INDEX_NAME).chain(input.files.iter().filter(|f| f.name != INDEX_NAME));
     for f in ordered {
-        let cost = tokens(&file_block(&mark, f));
+        let cost = tk(&file_block(&mark, f));
         if file_used + cost <= file_budget {
             file_used += cost;
             included.push(f.clone());
@@ -234,7 +288,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
         prompt.push_str(&session_block(&mark, s.label, &s.name, &s.text));
     }
     sources.extend(kept);
-    let input_tokens = tokens(&prompt);
+    let input_tokens = tk(&prompt);
     Ok(Built { prompt, included, sources, caps_hit, input_tokens })
 }
 

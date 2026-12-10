@@ -20,6 +20,7 @@
 
 use std::future::Future;
 
+use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
 use crate::backend::storage::dreams::{state, DreamResult};
@@ -182,10 +183,14 @@ where
         max_file_bytes: pass.max_file_bytes,
         max_ops: pass.caps.max_ops,
     };
-    let checked = dream_proposal::validate(&answer.text, pass.dream_id, &ctx);
+    let checked = dream_proposal::validate(&answer.text, pass.dream_id, &ctx)
+        .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, &omitted));
     let mut caps_hit = built.caps_hit.clone();
     if let Ok(o) = &checked {
         caps_hit.extend(o.dropped.iter().map(|d| format!("operation {} dropped: {}", d.index, d.why)));
+        if !o.note.trim().is_empty() {
+            caps_hit.push(format!("the model also said: {}", o.note.chars().take(300).collect::<String>()));
+        }
     }
     record_result(store, pass.dream_id, &built, &caps_hit, &answer)?;
 

@@ -347,3 +347,84 @@ fn needs_person_reads_any_flag_and_distrusts_what_it_cannot_read() {
     assert!(needs_person(r#"["unsupported"]"#));
     assert!(needs_person("not json"));
 }
+
+#[test]
+fn prose_after_the_answer_is_a_note_and_not_data() {
+    let body = json!({"ops": [{"op": "remove", "file": "gates.md"}]}).to_string();
+    for raw in [
+        format!("```json\n{body}\n```\n\nThe rest is clean."),
+        format!("{body}\n\nThe rest is clean."),
+        format!("{body}\n```\nThe rest is clean."),
+    ] {
+        let out = run_raw(&raw);
+        assert_eq!(out.ops.len(), 1, "{raw}");
+        assert_eq!(out.note, "The rest is clean.", "{raw}");
+    }
+    assert_eq!(run_raw(&body).note, "");
+    // Prose that looks like data is still only a note.
+    let tricky = format!("{body}\n\nI would also remove tests.md and add x.md.");
+    assert_eq!(run_raw(&tricky).ops.len(), 1);
+}
+
+#[test]
+fn text_before_the_answer_a_second_object_and_an_unclosed_one_are_refused() {
+    let files = files();
+    let sources = sources();
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
+    for bad in [
+        r#"Here is the answer: {"ops": []}"#,
+        r#"{"ops": []} {"ops": []}"#,
+        "```json\n{\"ops\": []}\n```\n{\"ops\": []}",
+        r#"{"ops": ["#,
+        "",
+    ] {
+        assert!(validate(bad, "d1", &ctx).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn braces_and_quotes_inside_a_string_do_not_end_the_answer() {
+    let text = "a } b { \"c\" \\ d\n";
+    let out = run(json!({"ops": [{"op": "add", "file": "a.md", "new_text": text, "reason": "r", "evidence": []}]}));
+    assert_eq!(out.ops.len(), 1);
+    assert_eq!(out.ops[0].new_text, text);
+}
+
+fn index_ctx<'a>(files: &'a [MemoryFile], sources: &'a [Source]) -> Context<'a> {
+    Context { files, omitted: &[], sources, protected: &[], max_file_bytes: 4000, max_ops: 8 }
+}
+
+#[test]
+fn a_merge_of_index_files_is_written_by_srv_whatever_the_model_wrote() {
+    let f = |name: &str, text: &str| MemoryFile { name: name.into(), hash: format!("h-{name}"), text: text.into() };
+    let files = vec![
+        f("MEMORY.md", "- [A](a.md) — a\n- [B](b.md) — b\n"),
+        f("MEMORY__conflict_1.md", "- [B](b.md) — older b\n- [C](c.md) — c\n"),
+    ];
+    let sources = Vec::new();
+    let ctx = index_ctx(&files, &sources);
+    for answer in [
+        json!({"ops": [{"op": "merge", "file": "MEMORY.md", "merged_from": ["MEMORY__conflict_1.md"], "reason": "one index"}]}),
+        json!({"ops": [{"op": "merge", "file": "MEMORY.md", "merged_from": ["MEMORY__conflict_1.md"], "new_text": "- [A](a.md) only\n", "reason": "one index"}]}),
+    ] {
+        let out = validate(&answer.to_string(), "d1", &ctx).unwrap();
+        assert!(out.dropped.is_empty(), "{:?}", out.dropped);
+        let o = &out.ops[0];
+        assert_eq!(o.new_text, "- [A](a.md) — a\n- [B](b.md) — b\n- [C](c.md) — c\n");
+        assert!(flags_of(o).is_empty(), "{}", o.flags);
+        assert!(!needs_person(&o.flags));
+        assert_eq!((o.base_hash.as_str(), o.merged_from.as_str()), ("h-MEMORY.md", r#"["MEMORY__conflict_1.md"]"#));
+    }
+}
+
+#[test]
+fn a_merge_that_takes_from_a_note_is_still_the_models_text() {
+    let f = |name: &str, text: &str| MemoryFile { name: name.into(), hash: format!("h-{name}"), text: text.into() };
+    let files = vec![f("MEMORY.md", "- [A](a.md) — a\n"), f("a.md", "A note.\n")];
+    let sources = Vec::new();
+    let ctx = index_ctx(&files, &sources);
+    let answer = json!({"ops": [{"op": "merge", "file": "MEMORY.md", "merged_from": ["a.md"], "reason": "r"}]});
+    let out = validate(&answer.to_string(), "d1", &ctx).unwrap();
+    assert!(out.ops.is_empty());
+    assert_eq!(out.dropped[0].why, "a write with no text");
+}
