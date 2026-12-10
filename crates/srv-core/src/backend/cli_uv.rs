@@ -53,7 +53,7 @@ pub struct UvSpec {
 
 pub static UV_SPECS: &[UvSpec] = &[
     // Hermes Agent: the one wheel its publisher puts on PyPI (0.19.0, 2026-07-20, py3-none-any, Python 3.11 to 3.13) with
-    // its `acp` extra. The 1.x line is a source tree its own installer stamps and updates, not a package, so it is not a
+    // its `acp` and `mcp` extras (the second is how it uses the MCP servers a session gives it). The 1.x line is a source tree its own installer stamps and updates, not a package, so it is not a
     // pin here (SPEC_HERMES_AGENT_HARNESS_2026_12_09.md §2).
     UvSpec {
         provider_id: "hermes",
@@ -64,6 +64,13 @@ pub static UV_SPECS: &[UvSpec] = &[
         build_from_sdist: &[],
     },
 ];
+
+/// The first eight hex digits of the SHA-256 of `spec`'s lock: what names an install made from this lock, so a copy made from
+/// an earlier lock of the same pin is not taken for it.
+pub fn lock_digest(spec: &UvSpec) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(spec.lock.as_bytes()))[..8].to_string()
+}
 
 pub fn uv_spec(provider_id: &str) -> Option<&'static UvSpec> {
     UV_SPECS.iter().find(|s| s.provider_id == provider_id)
