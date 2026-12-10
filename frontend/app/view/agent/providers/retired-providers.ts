@@ -85,6 +85,18 @@ export function withoutErrorCode(message: string): string {
     return message.replace(/^[A-Z][A-Z_]+: /, "");
 }
 
+/**
+ * A harness that still runs but is not offered for a new agent, and the one that replaces it: Gemini CLI reaches only a Gemini
+ * API key or an enterprise licence now, so Antigravity CLI (`agy`) takes its place. Agents already on it are kept and work.
+ * Mirrors `superseded_by` in crates/srv-core/src/backend/providers.rs.
+ */
+const SUPERSEDED: Record<string, string> = { gemini: "agy", "gemini-cli": "agy" };
+
+/** The harness that replaces `provider` for a new agent, or undefined when `provider` is not superseded. */
+export function supersededProvider(provider: string | undefined): string | undefined {
+    return SUPERSEDED[(provider ?? "").trim().toLowerCase()];
+}
+
 /** Why `provider` is no longer offered, or undefined for a harness that is. */
 export function retiredProviderReason(provider: string | undefined): string | undefined {
     return RETIRED[(provider ?? "").trim().toLowerCase()];

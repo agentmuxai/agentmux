@@ -323,12 +323,27 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(screen.queryByTestId("agent-card-user-maks")).toBeNull();
     });
 
+    it("offers no template on a harness another has replaced, and keeps the others", async () => {
+        const template = (id: string, provider: string) => baseDef({ id, slug: id, name: id, provider, is_seeded: 1 });
+        vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
+            template("tpl-claude", "claude"),
+            template("tpl-gemini", "gemini"),
+            template("tpl-agy", "agy"),
+        ]);
+        vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: true, version: null } as any);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.getByTestId("agent-card-tpl-agy")).toBeTruthy());
+        expect(screen.getByTestId("agent-card-tpl-claude")).toBeTruthy();
+        expect(screen.queryByTestId("agent-card-tpl-gemini")).toBeNull();
+    });
+
     it("lists the harnesses whose CLI is installed first, each group in its own order", async () => {
         const template = (id: string, provider: string) => baseDef({ id, slug: id, name: id, provider, is_seeded: 1 });
         vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
             template("tpl-a", "claude"),
             template("tpl-b", "codex"),
-            template("tpl-c", "gemini"),
+            template("tpl-c", "pi"),
             template("tpl-d", "codex"),
         ]);
         vi.mocked(RpcApi.InstallCheckCommand).mockImplementation(

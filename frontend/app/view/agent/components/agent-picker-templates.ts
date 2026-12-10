@@ -5,7 +5,7 @@
 // Installed chips and the order of the cards, and the right-click Hide menu. Split out of AgentPicker.tsx
 // (#13044 S6).
 
-import { retiredProviderReason } from "@/app/view/agent/providers/retired-providers";
+import { retiredProviderReason, supersededProvider } from "@/app/view/agent/providers/retired-providers";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -15,11 +15,11 @@ import { createCreateDraft, type CreateDraft } from "./AgentCreateForm";
 import type { InstallStates } from "./agent-picker-install";
 
 /**
- * A seeded template the New Agent grid offers. One on a harness that was removed is not: this only hides the template
- * (the person's own agents on that harness stay in My Agents, with their history).
+ * A seeded template the New Agent grid offers. One on a harness that was removed, or that another has replaced, is not: this
+ * only hides the template (the person's own agents on that harness stay in My Agents, with their history).
  */
 function isOfferedTemplate(a: AgentDefinition): boolean {
-    return a.is_seeded === 1 && !retiredProviderReason(a.provider);
+    return a.is_seeded === 1 && !retiredProviderReason(a.provider) && !supersededProvider(a.provider);
 }
 
 /** Where a card's panel opens: under the New Agent cards, or under the Omarchy group's. One template shows in both. */

@@ -80,6 +80,12 @@ fn the_earlier_antigravity_integration_is_not_a_provider_and_is_refused_with_why
         assert!(retired_reason(provider).is_none(), "agent-seed.json seeds the retired {provider}");
     }
     assert!(seed["agents"].as_array().unwrap().iter().any(|a| a["provider"] == "agy"), "Antigravity CLI is seeded");
+    // Gemini CLI is superseded by agy: a new install is not seeded with it, yet an agent on it still runs.
+    assert!(seed["agents"].as_array().unwrap().iter().all(|a| a["provider"] != "gemini"), "Gemini CLI is not seeded");
+    assert_eq!(superseded_by("gemini"), Some("agy"));
+    assert_eq!(superseded_by("Gemini-CLI"), Some("agy"));
+    assert_eq!(superseded_by("claude"), None);
+    assert!(retired_reason("gemini").is_none() && get_provider("gemini").is_some(), "an agent on it is not refused");
 }
 
 /// A provider's own installer folder is found before AgentMux restarts and picks up the new PATH.

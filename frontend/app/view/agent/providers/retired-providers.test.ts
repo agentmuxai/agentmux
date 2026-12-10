@@ -14,7 +14,7 @@ import { getCliCatalogEntry } from "@/app/view/agent/defaults/cli-catalog";
 import { getProviderAccess, PROVIDER_ACCESS } from "@/app/view/agent/defaults/provider-access";
 import { PROVIDERS } from "./catalog";
 import { getProvider } from "./index";
-import { retiredProviderFormat, retiredProviderReason, withoutErrorCode } from "./retired-providers";
+import { retiredProviderFormat, retiredProviderReason, supersededProvider, withoutErrorCode } from "./retired-providers";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 // The earlier Antigravity integration. Antigravity CLI (`agy`) is offered and is not here.
@@ -66,5 +66,20 @@ describe("a harness AgentMux no longer offers", () => {
     it("reads a refusal without the code srv puts in front", () => {
         expect(withoutErrorCode("INVALID_PROVIDER: Kimi is no longer available in AgentMux.")).toBe("Kimi is no longer available in AgentMux.");
         expect(withoutErrorCode("Start one, or run this agent on this computer instead.")).toBe("Start one, or run this agent on this computer instead.");
+    });
+});
+
+describe("a harness another has replaced", () => {
+    it("is not offered for a new agent, is not retired, and names its replacement", () => {
+        expect(supersededProvider("gemini")).toBe("agy");
+        expect(supersededProvider(" Gemini-CLI ")).toBe("agy");
+        expect(supersededProvider("claude")).toBeUndefined();
+        // An agent on it still starts: it has a provider and a catalog entry, and no retirement sentence.
+        expect(retiredProviderReason("gemini")).toBeUndefined();
+        expect(getProvider("gemini")).toBeDefined();
+        expect(getCliCatalogEntry("gemini")).not.toBeNull();
+        // A new install is not seeded with it.
+        const seed = JSON.parse(readFileSync(join(ROOT, "crates/srv-core/agent-seed.json"), "utf8"));
+        expect(seed.agents.map((a: { provider: string }) => a.provider)).not.toContain("gemini");
     });
 });
