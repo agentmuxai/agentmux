@@ -228,6 +228,9 @@ enum Cmd {
         json: bool,
     },
     /// AgentMux Headless as a Windows service: install, uninstall, start, stop and status.
+    // A Windows-only installer. On macOS and Linux the command still parses (a script may call it, and it refuses in
+    // words there), but help does not offer it: a person on another OS has no Windows service to install (wish#72).
+    #[cfg_attr(not(windows), command(hide = true))]
     Service {
         #[command(subcommand)]
         command: ServiceCmd,
@@ -1190,6 +1193,16 @@ mod tests {
         }
         assert!(parse(&[]).is_err(), "a command is required");
         assert!(parse(&["nonsense"]).is_err());
+    }
+
+    /// The Windows service installer is a Windows program: `--help` offers it there and nowhere else (wish#72). Checked
+    /// on the subcommand itself, not on the rendered help: other texts legitimately say "service" (setup's login service).
+    #[test]
+    fn the_service_installer_is_offered_only_on_windows() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let service = cmd.get_subcommands().find(|c| c.get_name() == "service").expect("the service subcommand exists");
+        assert_eq!(service.is_hide_set(), !cfg!(windows), "hidden on every OS but Windows, where it installs the service");
     }
 
     /// The server's channel is its own, whatever the shell this runs in carries: a terminal inside a
