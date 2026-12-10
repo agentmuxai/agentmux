@@ -144,16 +144,16 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
         async firstContent({ timeoutMs }) {
             return armed ? eventTime("content", timeoutMs) : null;
         },
-        /** The moment the window settled and then followed a typed character, as the helper proves it. */
+        /** The third marker as the helper reports it (see the driver contract's firstEcho). */
         async firstEcho({ timeoutMs }) {
             return armed ? eventTime("echo", timeoutMs) : null;
         },
-        /** What the helper said about the echo, for the run's notes: why there is none, or how many attempts it took; null when there is nothing to say. */
+        /** What the helper said about the third marker, for the run's notes: why there is none, or how much of the window it left out as moving by itself; null when there is nothing to say. */
         echoNote() {
             const e = armed?.events.echo;
             if (!e) return null;
-            if (e.error) return `no echo: ${e.error}${e.attempts ? ` (${e.attempts} attempts)` : ""}`;
-            return e.attempts > 1 ? `the echo was answered at attempt ${e.attempts}` : null;
+            if (e.error) return `no third marker: ${e.error}`;
+            return e.maskedCells > 0 ? `${e.maskedCells} cells of the window were left out of the third marker as moving by themselves` : null;
         },
     };
     return watcher;
