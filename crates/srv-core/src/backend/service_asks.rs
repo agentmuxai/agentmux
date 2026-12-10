@@ -135,6 +135,13 @@ impl Asks {
         Asked::Waiting { ask, new: true }
     }
 
+    /// Whether the person allowed this very proposal (the same agent, name, key, kinds, tier and recipients) and it is still
+    /// remembered: the agent that asks again for its answer is told so even though the service is by now in the registry.
+    pub fn was_allowed(&self, ask: &ServiceAsk, now_ms: u64) -> bool {
+        let id = identity(ask);
+        self.lock(now_ms).settled.iter().any(|s| s.identity == id && s.outcome == Outcome::Allowed)
+    }
+
     /// The proposals waiting for the person.
     pub fn list(&self, now_ms: u64) -> Vec<ServiceAsk> {
         self.lock(now_ms).open.clone()

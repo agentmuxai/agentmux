@@ -116,8 +116,19 @@ fn checked(req: &AskRequest, asker: &Asker, now_ms: u64) -> Result<ServiceAsk, R
 
 /// Where a proposal stands, asking the person when they have not been asked.
 pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64) -> Result<Value, Refusal> {
+    ask_with(state, asker, req, now_ms, &|name| crate::backend::jekt_services::FileRegistry.entry(name).is_some())
+}
+
+/// How long until a proposal asked at `requested_ms` has ended, at `now_ms`: when the windows are told it is gone.
+fn until_deadline(requested_ms: u64, now_ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(OPEN_MS.saturating_sub(now_ms.saturating_sub(requested_ms)).saturating_add(1000))
+}
+
+/// [`ask`], with the way a name is found already in the registry.
+fn ask_with(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64, registered: &dyn Fn(&str) -> bool) -> Result<Value, Refusal> {
     let card = checked(req, asker, now_ms)?;
-    if crate::backend::jekt_services::FileRegistry.entry(&card.name).is_some() {
+    // A name already in the registry is refused, unless it is this very proposal the person allowed: that agent is asking for the answer.
+    if registered(&card.name) && !asks().was_allowed(&card, now_ms) {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is already in the registry: changing a service's keys is the person's, in the registry itself", card.name)));
     }
     match asks().ask(card, now_ms) {
@@ -125,6 +136,7 @@ pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64
             publish_asks(state);
             if new {
                 audit(state, Some(&asker.slug), AUDIT_ASK, &kept);
+                publish_at_deadline(state, kept.requested_ms, now_ms);
             }
             Ok(json!({
                 "status": "asked",
@@ -143,6 +155,19 @@ pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64
             "note": "nobody answered in time, which is a no; ask again if the service is still needed",
         })),
     }
+}
+
+/// Tells every window the proposals waiting once the one asked at `requested_ms` has ended, so its card goes without anything else
+/// happening: the windows read the list once and then only hear of changes.
+fn publish_at_deadline(state: &AppState, requested_ms: u64, now_ms: u64) {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let (state, wait) = (state.clone(), until_deadline(requested_ms, now_ms));
+    tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        publish_asks(&state);
+    });
 }
 
 /// Tells every window the proposals now waiting.

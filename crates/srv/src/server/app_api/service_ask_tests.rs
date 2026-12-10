@@ -148,3 +148,28 @@ async fn a_yes_that_cannot_be_written_is_an_error_and_the_proposal_stays_to_show
     assert_eq!(answer_with(&state, CommandServicesAskAnswerData { id, allow: false }, &add_to(dir.path())).unwrap().outcome, "declined");
     assert!(waiting("svc-d").is_empty());
 }
+
+#[tokio::test]
+async fn an_agent_asking_again_after_the_person_allowed_is_told_so_though_the_name_is_now_registered() {
+    let state = crate::server::tests::test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let registered = |_: &str| true;
+    ask_with(&state, &asker(), &proposal("svc-e"), now(), &|_| false).unwrap();
+    let id = waiting("svc-e")[0].id.clone();
+    assert_eq!(answer_with(&state, CommandServicesAskAnswerData { id, allow: true }, &add_to(dir.path())).unwrap().outcome, "added");
+    let Value::Object(again) = ask_with(&state, &asker(), &proposal("svc-e"), now(), &registered).unwrap() else { panic!("object") };
+    assert_eq!(again["status"], "allowed");
+    // Any other proposal for that name is still refused: the registry's entry is the person's.
+    let other: AskRequest = serde_json::from_value(json!({ "name": "svc-e", "key": key(8), "kinds": ["info"], "max_tier": "info", "to": ["*"], "reason": "a different key" })).unwrap();
+    assert_eq!(ask_with(&state, &asker(), &other, now(), &registered).err().unwrap().status, StatusCode::CONFLICT);
+    assert_eq!(ask_with(&state, &asker(), &proposal("svc-never-asked"), now(), &registered).err().unwrap().status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn the_windows_are_told_when_a_proposal_ends_and_not_before() {
+    let asked = 1_000_000;
+    assert_eq!(until_deadline(asked, asked), std::time::Duration::from_millis(OPEN_MS + 1000));
+    assert_eq!(until_deadline(asked, asked + 60_000), std::time::Duration::from_millis(OPEN_MS - 60_000 + 1000));
+    // Already ended (a proposal found late): told almost at once.
+    assert_eq!(until_deadline(asked, asked + OPEN_MS + 5), std::time::Duration::from_millis(1000));
+}
