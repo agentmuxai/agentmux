@@ -59,10 +59,14 @@ export class AcpTranslator implements OutputTranslator {
         // call it made (an agent may reuse ids such as `call_001` next turn).
         const stopReason = rawEvent.result?.stopReason;
         if (typeof stopReason === "string") {
+            // A call the agent never reported finished is over with the turn: Hermes 0.19.0 sends the end of a patch,
+            // write_file or read_file call in a step callback that fails on the call's arguments (a JSON string where
+            // it reads a dict), so those rows would stay on "Thinking…" for good. Ended here, with no output.
+            const ended = this.endOpenCalls(stopReason === "end_turn" || stopReason === "max_tokens" ? "success" : "failed");
             this.ended.clear();
             this.calls.clear();
             const stats = this.opts.readsPromptUsage ? promptUsageStats(rawEvent.result.usage) : {};
-            return [{ type: "session_end", stats }];
+            return [...ended, { type: "session_end", stats }];
         }
 
         // A JSON-RPC error: a failed prompt, or a session the agent refused to
@@ -147,6 +151,17 @@ export class AcpTranslator implements OutputTranslator {
             default:
                 return [];
         }
+    }
+
+    /** A result with no output for every call still open, `success` when the turn ended as the agent meant it to. */
+    private endOpenCalls(status: "success" | "failed"): StreamEvent[] {
+        const events: StreamEvent[] = [];
+        for (const [toolId, call] of this.calls) {
+            if (this.ended.has(toolId)) continue;
+            this.ended.add(toolId);
+            events.push(this.tools.result(toolId, status, wrapOutput(""), call.name));
+        }
+        return events;
     }
 
     /** The tool result for a call whose status is `completed` or `failed`. */
