@@ -133,7 +133,7 @@ struct Quote {
 /// after it (a model often explains itself): the prose is returned as a note and is not read as data, so it cannot change
 /// what the pass does. Text before the object, an object that is not closed, and a second object after the first are
 /// refused: those are not "one JSON object" any more.
-fn split_answer(raw: &str) -> Result<(&str, String), String> {
+pub fn split_answer(raw: &str) -> Result<(&str, String), String> {
     let t = raw.trim();
     let body = match t.strip_prefix("```") {
         Some(rest) => rest.split_once('\n').map_or(rest, |(_, body)| body),
