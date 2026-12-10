@@ -261,9 +261,57 @@ describe("LayoutModel", () => {
         expect(requestNodeFocusCaptures).toHaveLength(0);
     });
 
-    // SPEC_PANE_CONTROLS_TILED_RESTORE_ICON_AND_MINIMIZE_FROM_MAXIMIZED_2026_10_12 §5:
-    // minimizing a maximized pane ends the maximize and sets the flag in one commit,
-    // with no focus request, and leaves the tree's shape and sizes alone.
+    // Task #49800: a magnify toggle must not republish the tree's geometry. The republished additionalProps rewrite
+    // every tile's style, and the layout read that moves the maximized leaf then lays out every pane behind it (15 → 76
+    // ms measured), which made maximizing slower than with `display: none`. The geometry does not change on a magnify.
+    it("a magnify toggle leaves the published geometry alone", () => {
+        const model = createLayoutModel();
+        const first = newLayoutNode(undefined, undefined, undefined, { blockId: "left" });
+        model.treeReducer({
+            type: LayoutTreeActionType.InsertNode,
+            node: first,
+            magnified: false,
+            focused: true,
+        } as LayoutTreeInsertNodeAction);
+        const second = newLayoutNode(undefined, undefined, undefined, { blockId: "right" });
+        model.treeReducer(
+            {
+                type: LayoutTreeActionType.SplitHorizontal,
+                targetNodeId: model.treeState.rootNode!.id,
+                newNode: second,
+                position: "after",
+                focused: false,
+            } as LayoutTreeSplitHorizontalAction,
+            false
+        );
+        model.updateTree();
+        const published = model.getter(model.additionalProps);
+
+        model.magnifyNodeToggle(second.id);
+        expect(model.magnifiedNodeId).toBe(second.id);
+        // Same object: no tile's style was rewritten for the maximize.
+        expect(model.getter(model.additionalProps)).toBe(published);
+
+        // A real tree change still publishes a fresh geometry.
+        model.updateTree();
+        expect(model.getter(model.additionalProps)).not.toBe(published);
+    });
+
+    it("a magnify toggle on the tab's only pane does nothing (the reducer refuses the root pane)", () => {
+        const model = createLayoutModel();
+        const only = newLayoutNode(undefined, undefined, undefined, { blockId: "solo" });
+        model.treeReducer({
+            type: LayoutTreeActionType.InsertNode,
+            node: only,
+            magnified: false,
+            focused: true,
+        } as LayoutTreeInsertNodeAction);
+        model.updateTree();
+        model.magnifyNodeToggle(only.id);
+        expect(model.magnifiedNodeId).toBeUndefined();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+    });
+
     it("minimizeNodeToggle on the maximized pane ends the maximize and minimizes it in one intent", async () => {
         const model = createLayoutModel();
         const first = newLayoutNode(undefined, undefined, undefined, { blockId: "left" });

@@ -721,20 +721,7 @@ export class LayoutModel {
             this.lastEphemeralNodeId = undefined;
             this.magnifiedNodeId = this.treeState.magnifiedNodeId;
         }
-        if (setState) {
-            if (action.type !== LayoutTreeActionType.FocusNode) {
-                this.updateTree();
-            } else if (this.treeState.focusedNodeId) {
-                // FocusNode skips updateTree() (topology/transforms unchanged),
-                // but validateFocusedNode — which syncs focusedNodeIdStack with
-                // treeState.focusedNodeId — lives inside updateTree. Inline the
-                // stack update here so the guard in focusNode() doesn't fire
-                // stale on the next click.
-                const newId = this.treeState.focusedNodeId;
-                this.focusedNodeIdStack = [newId, ...this.focusedNodeIdStack.filter((id) => id !== newId)];
-            }
-            this.commitTreeState();
-        }
+        if (setState) this.commitAction(action);
         // Fires only once state has actually committed above — see this
         // function's leading comment. Gated on setState too: with
         // setState=false, treeState was mutated in-place but never
@@ -744,6 +731,35 @@ export class LayoutModel {
             // The model is passed so a selection in the pin band's layout moves the caret there, not to the showing tab.
             afterControlPaint(this, "focus", () => focusManager.requestNodeFocus(this));
         }
+    }
+
+    /**
+     * Publishes a reducer action's result. A change to the tree is laid out (`updateTree`) before the commit; the two
+     * actions that cannot change the tree's geometry skip it, and keep the focus stack in step themselves
+     * (`validateFocusedNode` lives inside `updateTree`).
+     */
+    private commitAction(action: LayoutTreeAction): void {
+        if (action.type === LayoutTreeActionType.MagnifyNodeToggle) {
+            // Magnify is a display layer over the tree, not a change to it: every pane keeps its rect. A full
+            // updateTree() here republishes additionalProps, which rewrites every tile's style, and the layout read that
+            // moves the maximized leaf (`moveLeaf`/`scrollPositions`) then lays out every pane behind it — measured
+            // 15 → 76 ms in that read, which made maximizing slower than with `display: none` (task #49800). The tab's
+            // only pane cannot be maximized at all (the reducer refuses the root), so nothing is left maximized without
+            // a pane to come back to.
+            if (this.treeState.focusedNodeId) {
+                const newId = this.treeState.focusedNodeId;
+                this.focusedNodeIdStack = [newId, ...this.focusedNodeIdStack.filter((id) => id !== newId)];
+            }
+        } else if (action.type !== LayoutTreeActionType.FocusNode) {
+            this.updateTree();
+        } else if (this.treeState.focusedNodeId) {
+            // FocusNode skips updateTree() (topology/transforms unchanged), but validateFocusedNode — which syncs
+            // focusedNodeIdStack with treeState.focusedNodeId — lives inside updateTree. Inline the stack update here so
+            // the guard in focusNode() doesn't fire stale on the next click.
+            const newId = this.treeState.focusedNodeId;
+            this.focusedNodeIdStack = [newId, ...this.focusedNodeIdStack.filter((id) => id !== newId)];
+        }
+        this.commitTreeState();
     }
 
     /**
