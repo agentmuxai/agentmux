@@ -4,7 +4,8 @@
 //! `POST /api/v1/agent/spawn`, the `Agents` tool's `spawn`
 //! (docs/specs/SPEC_AGENT_WORKERS_2026_10_15.md §3.1, Phase A): the calling
 //! agent, the leader, opens a worker: a new agent built from its own
-//! definition, on the model it names, in a pane to the right of its own.
+//! definition, on the model it names, with no pane by default (parked, as a start makes
+//! it) and in a pane to the right of its own when it asks for `pane: true`.
 //! A worker is not a fork (the pane's Fork, an exact copy that carries the
 //! conversation): it isn't among the leader's forks, and starts without the
 //! leader's conversation or Personal Memory, with the leader's definition
@@ -187,7 +188,7 @@ async fn spawn_with(
             StatusCode::CONFLICT,
             format!(
                 "TOO_MANY_WORKERS: you have {live} workers open, the most at once is {MAX_LIVE_WORKERS}; close one \
-                 (Stop pane) when its work is done, then spawn again"
+                 (Agents stop, then Agents delete; Stop pane for one with a pane) when its work is done, then spawn again"
             ),
         ));
     }
@@ -204,7 +205,8 @@ async fn spawn_with(
         Some(n) => n.to_string(),
         None => next_worker_name(&state.mstore, &leader.def.name, &std::collections::HashSet::new()),
     };
-    let tab_id = team::team_tab(state, &leader, &tab_id).await;
+    // The leader's team tab holds the workers' panes: a worker with no pane (the default) has none to put there.
+    let tab_id = if runtime.pane { team::team_tab(state, &leader, &tab_id).await } else { tab_id };
     let (worker, opened) = launch(state, &leader, &name, &tab_id, &runtime, &account, None).await?;
     tracing::info!(
         leader = %leader.def.name,
