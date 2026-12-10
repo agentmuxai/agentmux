@@ -155,14 +155,30 @@ async fn an_answer_that_is_not_json_fails_only_a_call_that_reads_it() {
     }
 }
 
-/// No srv at the address: the plain transport words, not the longer ones other tools use.
-#[tokio::test]
-async fn no_srv_at_all_is_a_failed_request_in_plain_words() {
-    for call in calls() {
+/// No srv at the address: the plain transport words, not the longer ones other tools use. In three tests, each its own
+/// process under nextest: a refused connection takes about a second on Windows, and one test for the whole table
+/// outgrows its time limit.
+async fn no_srv_says_plain_words(part: usize) {
+    for call in calls().into_iter().skip(part).step_by(3) {
         let err = run(&call, &no_srv()).await.expect_err(call.tool).to_string();
         assert!(err.starts_with("request failed: error sending request"), "{}: {err}", call.tool);
         assert!(!err.contains("AgentMux"), "{}: {err}", call.tool);
     }
+}
+
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words() {
+    no_srv_says_plain_words(0).await;
+}
+
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words_second_third() {
+    no_srv_says_plain_words(1).await;
+}
+
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words_last_third() {
+    no_srv_says_plain_words(2).await;
 }
 
 /// A JSON string as the refusal's body keeps its quotes, as the other tests of these tools pin.
