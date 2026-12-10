@@ -427,6 +427,19 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         cmd.message
     };
     let block_id = cmd.blockid.clone();
+    // The person's `/new` or `/reset` in a Hermes pane starts a new session: Hermes's own would clear its history inside the one session.
+    if cmd.hidden != Some(true)
+        && cmd.system != Some(true)
+        && cmd.attachments.as_ref().is_none_or(Vec::is_empty)
+        && crate::server::app_api::agent_context::asks_for_new_session(&deps.mstore, &block_id, &message)
+        && crate::server::app_api::agent_context::start_new_session_for_person(
+            deps,
+            &block_id,
+            crate::server::app_api::agent_context::TypedNew { message_id: cmd.message_id.clone(), text: message.clone() },
+        )
+    {
+        return Ok(());
+    }
     run_agent_turn_joining(
         deps,
         cmd.blockid,
