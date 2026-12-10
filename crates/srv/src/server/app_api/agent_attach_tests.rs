@@ -105,6 +105,19 @@ fn a_container_agents_pane_runs_a_subprocess_controller_whatever_its_provider_de
     assert_eq!(agent_attach::controller_type_of(&def("host"), provider), provider.controller_type_str());
 }
 
+/// A restart of a container ACP harness (Swarm Stop, then Start) resynced it as a subprocess agent: the harness then ran as a
+/// per-turn exec and died at once ("Pipe transport is for pipes/sockets only").
+#[test]
+fn a_container_acp_harness_keeps_the_acp_controller_when_its_pane_is_resynced() {
+    let hermes = providers::get_provider("hermes").unwrap();
+    let def = |provider: &str, agent_type: &str| crate::backend::storage::agents::test_agent_def("a1", "A One", provider, agent_type, 1, "");
+    assert_eq!(agent_attach::controller_type_of(&def("hermes", "container"), hermes), "acp");
+    assert_eq!(agent_attach::controller_type_of(&def("hermes", "host"), hermes), hermes.controller_type_str());
+    // An ACP harness not yet run in containers keeps the per-turn exec path it had.
+    let other = providers::get_provider("opencode").unwrap();
+    assert_eq!(agent_attach::controller_type_of(&def("opencode", "container"), other), "subprocess");
+}
+
 #[test]
 fn the_desired_state_is_block_meta_and_a_block_without_it_has_none() {
     let mut block = Block::default();
