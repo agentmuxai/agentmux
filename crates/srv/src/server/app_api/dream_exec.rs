@@ -25,7 +25,7 @@ use serde_json::json;
 use super::{AppState, SelfOwner};
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
-use crate::backend::storage::dreams::{memory_kind, state as dstate, Dream, DreamOp};
+use crate::backend::storage::dreams::{memory_kind, state as dstate, verdict, Dream, DreamOp};
 
 /// The sentinel an operation that only removed files notes as the version it wrote (it wrote none).
 pub(crate) const REMOVED: &str = "removed";
@@ -220,23 +220,49 @@ fn place(state: &AppState, d: &Dream, label: &str) -> Result<(String, std::path:
     Ok((owner_id, dir))
 }
 
-/// Apply a `ready` dream, whole or not at all. `Stale` when a file is not as the pass read it: nothing is changed.
+/// Apply a `ready` dream's approved operations, whole or not at all. `Stale` when a file is not as the pass read it:
+/// nothing is changed. An operation a check refused is left out: with one the dream ends `partly_applied`.
 pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64) -> Result<Ran, String> {
+    apply_core(state, dream_id, decided_by, now_ms, dstate::READY)
+}
+
+/// Apply a `checking` dream's approved operations, as the pass that has just passed its checks (autonomous mode). A file
+/// that is no longer as the pass read it refuses the dream; an error part way leaves it `ready`, for a person to finish.
+pub(crate) fn dream_apply_checked_impl(state: &AppState, dream_id: &str, now_ms: i64) -> Result<Ran, String> {
+    apply_core(state, dream_id, AUTO, now_ms, dstate::CHECKING)
+}
+
+/// Who decided a dream no person decided.
+pub(crate) const AUTO: &str = "auto";
+
+fn apply_core(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, from: &str) -> Result<Ran, String> {
     const L: &str = "dream.apply";
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
     let (dream, ops) = load(state, dream_id, L)?;
-    if dream.state != dstate::READY {
-        return Err(format!("{L}: the dream is {}, not ready for review", dream.state));
+    if dream.state != from {
+        return Err(format!("{L}: the dream is {}, not {from}", dream.state));
     }
     let (owner_id, dir) = place(state, &dream, L)?;
+    // An operation a check refused is recorded and never applied by a pass.
+    let checks = state.id_store.dream_checks(dream_id).map_err(|e| format!("{L}: store: {e}"))?;
+    let is_refused = |op_id: &str| checks.iter().any(|c| c.op_id == op_id && c.outcome == verdict::REFUSED);
     // An apply that stopped half way is resumed: only the operations not yet applied are planned, and of those only the
     // steps not yet done run.
-    let todo: Vec<DreamOp> = ops.iter().filter(|o| o.applied_version_id.is_empty()).cloned().collect();
+    let todo: Vec<DreamOp> = ops.iter().filter(|o| o.applied_version_id.is_empty() && !is_refused(&o.id)).cloned().collect();
+    if todo.is_empty() && !ops.is_empty() && ops.iter().all(|o| o.applied_version_id.is_empty()) {
+        return Err(format!("{L}: no operation of this dream may be applied"));
+    }
     let heads = read_heads(&dir, &todo).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_apply(&todo, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
-        Plan::Stale(files) => return Ok(Ran::Stale(files)),
+        Plan::Stale(files) => {
+            if from == dstate::CHECKING {
+                let why = format!("files changed since the pass read them: {}", files.join(", "));
+                let _ = state.id_store.dream_move(&dream.id, dstate::CHECKING, dstate::REFUSED, &why, decided_by, now_ms);
+            }
+            return Ok(Ran::Stale(files));
+        }
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     let n = steps.len();
@@ -257,12 +283,20 @@ pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &st
         },
     );
     publish(state, &owner_id);
-    result.map_err(|e| format!("{L}: stopped part way ({e}); apply again to finish"))?;
+    if let Err(e) = result {
+        if from == dstate::CHECKING {
+            // Nothing else will finish it: hand it to a person, who can apply it again to finish or revert it.
+            let _ = state.id_store.dream_note(&dream.id, &format!("the automatic apply stopped part way ({e}); apply again to finish, or revert"));
+            let _ = state.id_store.dream_move(&dream.id, dstate::CHECKING, dstate::READY, "", "", now_ms);
+        }
+        return Err(format!("{L}: stopped part way ({e}); apply again to finish"));
+    }
     // An operation whose steps were all done already (by the run that stopped) has none left to run: note it now.
     for o in &todo {
         state.id_store.dream_op_set_applied(&o.id, &note_for(state, &owner_id, o)).map_err(|e| format!("{L}: store: {e}"))?;
     }
-    move_to(state, &dream, dstate::READY, dstate::APPLIED, decided_by, now_ms, L)?;
+    let to = if ops.iter().any(|o| is_refused(&o.id)) { dstate::PARTLY } else { dstate::APPLIED };
+    move_to(state, &dream, from, to, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
 }
 
@@ -296,7 +330,7 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
     let (dream, ops) = load(state, dream_id, L)?;
-    if dream.state != dstate::APPLIED {
+    if !dstate::is_applied(&dream.state) {
         return Err(format!("{L}: the dream is {}, not applied", dream.state));
     }
     let (owner_id, dir) = place(state, &dream, L)?;
@@ -318,7 +352,7 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     );
     publish(state, &owner_id);
     result.map_err(|e| format!("{L}: stopped part way ({e}); revert again to finish"))?;
-    move_to(state, &dream, dstate::APPLIED, dstate::REVERTED, decided_by, now_ms, L)?;
+    move_to(state, &dream, &dream.state, dstate::REVERTED, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
 }
 
