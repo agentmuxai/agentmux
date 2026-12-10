@@ -327,7 +327,7 @@ jobs:
     name: report a night that did not finish
     needs: compare
     if: ${{ always() && github.ref == 'refs/heads/main' && needs.compare.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read

@@ -62,7 +62,7 @@ jobs:
         # srv-core's test binary on macOS: its cold build ran past the old 20-minute cap, and the
         # nightly is where that cost is paid once and then served from the cache.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     # The nightly's first macOS run is cold and builds srv-core's whole test binary (the filter
     # below); 20 minutes was set before this job ran srv-core and is not enough for that, so the cap
     # leaves room for a cold macOS build. Later runs restore the cache the successful one saves.
@@ -111,7 +111,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ["3.2a", "3.3a", "3.4", "latest"]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       # Two compiler jobs is plenty for tmux's own few hundred files, and keeps the runner's memory for cargo.

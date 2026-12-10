@@ -50,7 +50,7 @@ concurrency:
 jobs:
   verify:
     name: The tag's signed manifest and files
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: ${{ github.ref == 'refs/heads/main' }}
     outputs:
@@ -106,7 +106,7 @@ jobs:
     name: The channel, read again
     needs: [verify, linux-repositories]
     if: ${{ !cancelled() && needs.verify.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-repositories.result) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}

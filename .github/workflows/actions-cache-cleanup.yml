@@ -42,7 +42,7 @@ jobs:
   cleanup:
     # Of the CI runs that trigger it, only a push to main saves main's big caches (a pull request's run is covered by the schedule).
     if: github.event_name != 'workflow_run' || github.event.workflow_run.name != 'CI (PR) — compile tests + run' || github.event.workflow_run.event == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

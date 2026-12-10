@@ -32,7 +32,7 @@ jobs:
   publish:
     name: Add the release to the apt, dnf and pacman repository
     if: ${{ vars.LINUX_REPO_ROLE != '' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       # yes when the repository has Arch packages after this run: the live check for pacman only runs then.
@@ -353,7 +353,7 @@ jobs:
   verify:
     name: The live repository on ${{ matrix.image }}
     needs: publish
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read

@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Main only (the Environment's deployment branches); the check is repeated here
     # so a copy of this file with the Environment removed still does nothing off main.
     if: ${{ github.ref == 'refs/heads/main' }}

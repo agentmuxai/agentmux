@@ -77,7 +77,7 @@ jobs:
           - os: macos-latest
             mode: test
             group: rest
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     # Windows AND ubuntu block; macOS stays advisory.
     #
     # This was `!= 'windows-latest'`, i.e. ubuntu was advisory too — which
@@ -489,7 +489,7 @@ jobs:
 
   frontend:
     name: vitest
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -524,7 +524,7 @@ jobs:
   #     cannot fail: see the `doc-link-report` job below.
   gates:
     name: PR-parity gates
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -578,7 +578,7 @@ jobs:
   # only, and only when the findings changed since the last one.
   doc-link-report:
     name: Doc link report (non-blocking)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true
     permissions:
@@ -619,7 +619,7 @@ jobs:
   # the advisory sources are public. Tool versions are pinned.
   advisories:
     name: known-vulnerability check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -650,7 +650,7 @@ jobs:
     name: nightly status
     needs: [build-and-test, frontend, gates, advisories]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read

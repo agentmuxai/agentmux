@@ -31,7 +31,7 @@ permissions: {}
 jobs:
   agent-title:
     name: PR title names the agent
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: In a merge queue

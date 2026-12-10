@@ -39,7 +39,7 @@ permissions:
 jobs:
   script-test:
     name: The script's own test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/smoke-developer-image.test.sh
@@ -47,7 +47,7 @@ jobs:
   smoke:
     name: Smoke (${{ inputs.stage || 'check' }})
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   watch:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       ISSUE_TITLE: 'A release has not reached every channel (auto-updated)'

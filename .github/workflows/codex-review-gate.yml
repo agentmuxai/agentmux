@@ -61,7 +61,7 @@ jobs:
          contains(github.event.comment.body, 'muxreview:codex-error'))) ||
       (github.event_name == 'pull_request_review' &&
         github.event.review.user.login == 'chatgpt-codex-connector[bot]')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Job-level, not workflow-level: a run whose `if:` skips this job (every
     # non-Codex review or comment) must not join the group. At workflow level

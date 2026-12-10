@@ -42,7 +42,7 @@ jobs:
   publish:
     name: Bring agentmux-bin to the release
     if: ${{ vars.AUR_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Two pushes at once would race on the AUR's one branch.
     concurrency:

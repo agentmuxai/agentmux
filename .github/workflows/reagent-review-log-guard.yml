@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   guard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write   # read the run's logs, and delete them on a hit

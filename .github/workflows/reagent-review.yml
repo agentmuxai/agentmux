@@ -46,7 +46,7 @@ jobs:
         contains(github.event.comment.body, '@muxreview') ||
         endsWith(github.event.comment.user.login, '[bot]') ||
         startsWith(github.event.comment.user.login, 'GenericAgentX-')))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # Job-level: a run the `if:` skips must not occupy the group. A synchronize
     # mid-review doesn't cancel the review in flight; the reviewer handles a

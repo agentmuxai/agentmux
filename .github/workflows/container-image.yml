@@ -70,7 +70,7 @@ jobs:
   gate:
     name: Release gate (a release commit on main)
     if: ${{ github.ref_type == 'tag' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -101,7 +101,7 @@ jobs:
     # A release (the gate passed), or a manual run from main.
     needs: gate
     if: ${{ always() && (needs.gate.result == 'success' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -265,7 +265,7 @@ jobs:
     name: Developer image source
     needs: build-and-push
     if: ${{ always() && needs.build-and-push.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -297,7 +297,7 @@ jobs:
         include:
           - arch: amd64
             platform: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: arm64
             platform: linux/arm64
             runner: ubuntu-24.04-arm
@@ -371,7 +371,7 @@ jobs:
     needs: [gate, developer-source, developer-image]
     if: ${{ always() && needs.gate.result != 'cancelled' && needs.developer-source.outputs.present == 'true' && needs.developer-image.result != 'skipped' }}
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write

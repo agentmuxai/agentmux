@@ -61,7 +61,7 @@ jobs:
     # Skipped only in a Store-listing-only run (see `ms-store`): nothing downstream of the gate then runs, `suite` first, so the
     # run builds, signs and publishes nothing. Skipping can only remove work, never add any.
     if: ${{ vars.MSSTORE_LISTING_ONLY != github.ref_name }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -98,7 +98,7 @@ jobs:
   suite:
     name: Full test suite on the tagged commit (${{ matrix.os }})
     needs: gate
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     permissions:
       contents: read
     strategy:
@@ -271,7 +271,7 @@ jobs:
   cef-runtime-pins:
     name: CEF runtime tags (single source of truth + milestone check)
     needs: [gate, check-macos]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       windows-tag: ${{ steps.pins.outputs.windows-tag }}
       linux-tag: ${{ steps.pins.outputs.linux-tag }}
@@ -398,7 +398,7 @@ jobs:
   check-macos:
     name: Check macOS build availability
     needs: gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       available: ${{ steps.check.outputs.available }}
     steps:
@@ -624,7 +624,7 @@ jobs:
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: release-signing
     permissions:
       contents: read
@@ -784,7 +784,7 @@ jobs:
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write   # the OIDC token the actions broker checks (landing dispatch)
@@ -1118,7 +1118,7 @@ jobs:
     name: WinGet line of the run summary
     needs: [gate, publish, winget]
     if: ${{ always() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1402,7 +1402,7 @@ jobs:
     name: Microsoft Store line of the run summary
     needs: [gate, publish, ms-store]
     if: ${{ always() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1455,7 +1455,7 @@ jobs:
     name: Ask the Homebrew tap and the docs to follow
     needs: [gate, publish]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1558,7 +1558,7 @@ jobs:
     name: Every channel serves this release
     needs: [gate, publish, publish-linux-repo, publish-aur, follow]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read

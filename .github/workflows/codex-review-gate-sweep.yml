@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   sweep:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       # Always the default branch's script, and the default branch's gate

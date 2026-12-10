@@ -139,7 +139,7 @@ jobs:
   # GitHub's own docs say not to use path filtering on required workflows.
   changes:
     name: classify changed files
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -272,7 +272,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.rust_os || '["windows-latest", "ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
     # large test binaries goes (docs/specs/SPEC_CI_MERGE_QUEUE_AND_FAST_GATES_2026_10_19.md
@@ -892,7 +892,7 @@ jobs:
     needs: changes
     # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
     if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true
     timeout-minutes: 40
     steps:
@@ -933,7 +933,7 @@ jobs:
     name: Vault login password through real PAM (ubuntu-latest)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -950,7 +950,7 @@ jobs:
     # exactly what a documentation-only PR needs checked — making this one
     # conditional on "did docs change" would invert the intent, and skipping
     # it on a docs PR would leave that PR with no gate at all.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1369,7 +1369,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.docs_index_os || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1400,7 +1400,7 @@ jobs:
     name: known-vulnerability check
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.deps != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -1430,7 +1430,7 @@ jobs:
     needs: changes
     # See the `rust` job's note — same inversion, same reason.
     if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -1613,7 +1613,7 @@ jobs:
     name: CI required
     needs: [changes, docs, docs-index, rust, frontend, advisories]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1647,7 +1647,7 @@ jobs:
     name: main status
     needs: [ci-required]
     if: ${{ always() && github.event_name == 'push' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read

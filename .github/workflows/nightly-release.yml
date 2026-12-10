@@ -57,7 +57,7 @@ concurrency:
 
 jobs:
   detect-and-tag:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write   # the OIDC token the actions broker checks

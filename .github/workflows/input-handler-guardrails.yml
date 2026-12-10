@@ -28,7 +28,7 @@ jobs:
     # rule #3: "Never read layout after touching style on the keystroke path."
     # Catches the 22 ms-per-keystroke reflow regression (see
     # docs/analysis/agent-typing-lag-trace-2026-04-12.md for the prior incident).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
     # A keystroke handler may DISPATCH host work (fire-and-forget invokeCommand)
     # but must never BLOCK on it before paint. See
     # docs/analysis/ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29.md for the audit baseline.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4

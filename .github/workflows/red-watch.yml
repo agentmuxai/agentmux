@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   watch:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       ISSUE_TITLE: 'A scheduled workflow is red (auto-updated)'
