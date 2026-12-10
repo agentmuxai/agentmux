@@ -148,6 +148,24 @@ export async function guarded(
     }
 }
 
+/**
+ * Make the drone and open it on the canvas; what is wrong with the settings is returned instead. `onCanvas` leaves a
+ * setting that is not given empty, to fill in there.
+ */
+async function makeAndOpen(
+    p: { model: DroneViewModel; onClose: () => void },
+    info: JobTemplateInfo,
+    values: Record<string, ParamValue>,
+    onCanvas: boolean
+): Promise<Record<string, string> | null> {
+    const made = await makeDroneFrom(info, values, { onCanvas });
+    if ("problems" in made) return made.problems;
+    await p.model.openDrone(made.droneId);
+    void p.model.refreshList();
+    p.onClose();
+    return null;
+}
+
 /** The panel's state and what its buttons do: list, approve, choose, make. */
 export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
     const [templates, setTemplates] = createSignal<JobTemplateInfo[]>([]);
@@ -196,16 +214,9 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
         });
     };
 
-    /** Make the drone and open it on the canvas; `onCanvas` leaves a setting that is not given empty, to fill in there. */
     const build = async (info: JobTemplateInfo, onCanvas: boolean) => {
-        const made = await makeDroneFrom(info, values(), { onCanvas });
-        if ("problems" in made) {
-            setErrors(made.problems);
-            return;
-        }
-        await p.model.openDrone(made.droneId);
-        void p.model.refreshList();
-        p.onClose();
+        const problems = await makeAndOpen(p, info, values(), onCanvas);
+        if (problems) setErrors(problems);
     };
 
     /** From the settings form: every setting checked first. */
