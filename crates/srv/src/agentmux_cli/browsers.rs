@@ -191,7 +191,12 @@ mod tests {
         let entry = Live { id: "3f9a1c2b".into(), confirmed_unix: 1000, last_used_unix: 1000, ends_unix: 1000 + 11 * 3600 };
         let said = live_line(&entry, 1000 + 3600);
         assert!(said.contains("3f9a1c2b"), "{said}");
-        assert!(said.contains("signed in 1h ago") && said.contains("last used 1h ago"), "{said}");
+        // `human_duration` counts minutes up to 90, so an hour of it is "60m".
+        assert!(said.contains("signed in 60m ago") && said.contains("last used 60m ago"), "{said}");
         assert!(said.contains("ends in 10h"), "{said}");
+        // Past 90 minutes it counts hours.
+        let later = live_line(&entry, 1000 + 5400);
+        assert!(later.contains("signed in 1h ago") && later.contains("last used 1h ago"), "{later}");
+        assert!(later.contains("ends in 9h"), "{later}");
     }
 }
