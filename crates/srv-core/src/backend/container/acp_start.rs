@@ -26,7 +26,7 @@ use super::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, 
 use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 
 /// The harnesses that run in a container over ACP today.
-const HARNESSES: &[&str] = &["hermes"];
+const HARNESSES: &[&str] = &["hermes", "opencode"];
 
 /// Whether `provider_id` (an alias is resolved) runs in a container as an ACP harness.
 pub fn runs_in_container(provider_id: &str) -> bool {

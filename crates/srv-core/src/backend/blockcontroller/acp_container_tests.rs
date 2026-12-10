@@ -29,6 +29,14 @@ fn the_config_is_written_from_the_environment_the_harness_ends_up_with() {
 }
 
 #[test]
+fn opencode_keeps_its_data_in_the_agents_own_volume() {
+    let mut e = env(&[("XDG_DATA_HOME", "C:/Users/u/AppData/xdg"), ("OPENCODE_CONFIG_CONTENT", "{}")]);
+    opencode_container_env(&mut e);
+    assert_eq!(e["XDG_DATA_HOME"], "/home/agent/.claude/opencode", "the host's folder means nothing in the container");
+    assert_eq!(e["OPENCODE_CONFIG_CONTENT"], "{}", "the config is not touched here");
+}
+
+#[test]
 fn hermes_has_its_home_in_the_agents_volume_and_an_endpoint_the_container_reaches() {
     let mut e = env(&[("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1"), ("HERMES_MODEL", "qwen3"), ("HERMES_HOME", "C:/Users/u/.hermes")]);
     let config = hermes_container_env(&mut e);
