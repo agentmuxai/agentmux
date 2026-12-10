@@ -38,6 +38,9 @@ vi.mock("@/app/element/local-media", async () => {
             log(`fetchMediaBlob ${path} max=${opts?.maxBytes} type=${opts?.type} aborted=${opts?.signal?.aborted}`),
             h.blob()
         ),
+        fetchMediaBlobResult: (path: string, opts: { maxBytes?: number; type?: string; signal?: AbortSignal }) =>
+            (log(`fetchMediaBlob ${path} max=${opts?.maxBytes} type=${opts?.type} aborted=${opts?.signal?.aborted}`),
+            Promise.resolve({ blob: h.blob(), etag: null, notModified: false })),
         describeMediaError: (el: HTMLMediaElement | undefined) => `media error on ${el?.tagName?.toLowerCase()}`,
     };
 });

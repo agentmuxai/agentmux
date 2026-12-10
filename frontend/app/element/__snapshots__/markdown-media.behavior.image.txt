@@ -7,7 +7,7 @@ observe figure.am-media
     <figcaption>
       "clip"
 io.disconnect
-fetchMediaBlob C:/work/shots/a.png max=26214400 type=undefined aborted=false
+fetchMediaBlob C:/work/shots/a.png max=26214400 type=undefined aborted=undefined
 createObjectURL blob:test/1
 -- image ready
 <div>
@@ -21,7 +21,7 @@ revokeObjectURL blob:test/1
 IntersectionObserver rootMargin=600px 0px
 observe figure.am-media
 io.disconnect
-fetchMediaBlob C:/work/shots/gone.png max=26214400 type=undefined aborted=false
+fetchMediaBlob C:/work/shots/gone.png max=26214400 type=undefined aborted=undefined
 -- image missing
 <div>
   <span class="am-muted">

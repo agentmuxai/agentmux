@@ -17,7 +17,10 @@ vi.mock("@/app/element/local-media", async (importOriginal) => {
     const orig = await importOriginal<typeof import("@/app/element/local-media")>();
     return {
         ...orig,
-        fetchMediaBlob: () => new Promise<Blob>((resolve) => pending.push(() => resolve(new Blob(["x"])))),
+        fetchMediaBlobResult: () =>
+            new Promise<{ blob: Blob; etag: null; notModified: false }>((resolve) =>
+                pending.push(() => resolve({ blob: new Blob(["x"]), etag: null, notModified: false }))
+            ),
     };
 });
 
