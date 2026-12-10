@@ -131,7 +131,8 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert_eq!(body["started"], json!(false));
     let made = w.state.mstore.agent_def_get(&id).unwrap().expect("it is in My Agents");
     assert_eq!((made.name.as_str(), made.provider.as_str()), ("Wanderer", "claude"));
-    assert!(made.working_directory.is_empty() && made.shell.is_empty() && made.environment.is_empty(), "nothing a computer decides is taken");
+    assert!(made.shell.is_empty() && made.environment.is_empty(), "nothing a computer decides is taken");
+    assert_eq!(made.working_directory, crate::backend::storage::agents::default_agent_working_dir("Wanderer"), "its folder is named, so its memory is written to it");
 
     let current = zone_text(&w.state, &format!("agent:{id}:current"));
     assert!(current.contains("fix the build") && current.contains("on it"), "{current}");
