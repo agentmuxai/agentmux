@@ -631,6 +631,20 @@ async fn a_compact_command_during_a_turn_is_refused_not_queued() {
     assert!(rx.try_recv().is_err());
 }
 
+/// A harness is told it is ending with the `exit` notice only: ACP has no `shutdown` request, and a harness answers one
+/// "Method not found" (Hermes does), which the pane keeps and shows as an error at the next open.
+#[tokio::test]
+async fn stopping_sends_the_exit_notice_and_no_shutdown_request() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.stop(true, "done").unwrap();
+    let sent: Vec<serde_json::Value> = std::iter::from_fn(|| rx.try_recv().ok()).map(|l| serde_json::from_str(&l).unwrap()).collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["method"], "exit");
+    assert!(sent[0].get("id").is_none(), "a notice has no id: it is never answered");
+}
+
 /// `/compact` before the session is open is refused, not queued: it would sit behind the startup text as plain prompt text.
 #[tokio::test]
 async fn a_compact_command_before_the_session_is_open_is_refused_not_queued() {
