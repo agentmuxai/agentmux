@@ -886,7 +886,12 @@ impl Controller for AcpController {
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
-        let mcp_json = crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd));
+        // A container agent's harness starts them in its container: it reads what its launch wrote, not the host agents' config.
+        let mcp_json = if in_container {
+            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd))
+        } else {
+            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd))
+        };
         let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         if in_container {
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
