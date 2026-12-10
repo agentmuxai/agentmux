@@ -163,10 +163,9 @@ enum Cmd {
     },
     /// Disconnect every browser from this server; `open` connects one again.
     Logout,
-    /// The browsers signed in to this server: each one's label, when it was signed in and when it ends. `--end <label>` ends
-    /// one of them; `logout` ends them all.
+    /// The browsers signed in to this server: each session's label and when it ends. `--end <label>` ends one.
     Sessions {
-        /// End the one session this label names (from a `sessions` listing) instead of listing them.
+        /// End the one session this label names, instead of listing them.
         #[arg(long, value_name = "LABEL")]
         end: Option<String>,
     },
@@ -1453,15 +1452,6 @@ mod tests {
             assert_eq!(browsers::sessions(paths, None), 1);
             assert_eq!(browsers::sessions(paths, Some("3f9a1c2b")), 1, "ending one needs the server too");
         });
-    }
-
-    #[test]
-    fn sessions_lists_or_ends_the_one_label_it_is_given() {
-        assert!(matches!(parse(&["sessions"]).unwrap().command, Cmd::Sessions { end: None }));
-        assert!(matches!(
-            parse(&["sessions", "--end", "3f9a1c2b"]).unwrap().command,
-            Cmd::Sessions { end: Some(label) } if label == "3f9a1c2b"
-        ));
     }
 
     #[test]

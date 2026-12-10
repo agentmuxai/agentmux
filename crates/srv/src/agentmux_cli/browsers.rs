@@ -176,6 +176,17 @@ mod tests {
     }
 
     #[test]
+    fn the_sessions_command_lists_or_ends_the_one_label_it_is_given() {
+        use clap::Parser;
+        let parse = |args: &[&str]| crate::Cli::try_parse_from([&["agentmux"], args].concat()).unwrap().command;
+        assert!(matches!(parse(&["sessions"]), crate::Cmd::Sessions { end: None }));
+        assert!(matches!(
+            parse(&["sessions", "--end", "3f9a1c2b"]),
+            crate::Cmd::Sessions { end: Some(label) } if label == "3f9a1c2b"
+        ));
+    }
+
+    #[test]
     fn a_live_line_names_the_session_and_says_when_it_ends() {
         let entry = Live { id: "3f9a1c2b".into(), confirmed_unix: 1000, last_used_unix: 1000, ends_unix: 1000 + 11 * 3600 };
         let said = live_line(&entry, 1000 + 3600);
