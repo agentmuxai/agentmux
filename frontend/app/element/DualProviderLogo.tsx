@@ -48,6 +48,7 @@ const HARNESS_NAMES: Record<string, string> = {
     dsh: "DeepSeek Harness",
     muse: "Muse Code",
     hermes: "Hermes Agent",
+    agy: "Antigravity CLI",
 };
 
 const VENDOR_NAMES: Record<string, string> = {

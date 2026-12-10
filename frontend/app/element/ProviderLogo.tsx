@@ -20,6 +20,7 @@ import awsSvg from "@lobehub/icons-static-svg/icons/aws-color.svg?raw";
 import opencodeSvg from "@lobehub/icons-static-svg/icons/opencode.svg?raw";
 import grokSvg from "@lobehub/icons-static-svg/icons/grok.svg?raw";
 import hermesSvg from "@lobehub/icons-static-svg/icons/hermesagent.svg?raw";
+import antigravitySvg from "@lobehub/icons-static-svg/icons/antigravity-color.svg?raw";
 import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
 import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
@@ -61,6 +62,8 @@ const MAKER_MARKS = new Map<string, string>([
     ["muse", museColorSvg],
     // The Hermes Agent harness (Nous Research).
     ["hermes", hermesSvg],
+    // The Antigravity CLI harness (Google): its own mark, not Gemini's.
+    ["agy", antigravitySvg],
 ]);
 
 // At badge size (8-10 px) a dark colour mark is a blob on the dark theme: the

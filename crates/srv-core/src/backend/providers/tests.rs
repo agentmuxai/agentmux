@@ -31,7 +31,7 @@ fn canonical_ids_resolve() {
 fn every_built_in_harness_is_standard_and_there_is_no_preview_tier() {
     let mut standard: Vec<&str> = all_providers().filter(|p| p.tier == Tier::FirstClass).map(|p| p.id).collect();
     standard.sort_unstable();
-    assert_eq!(standard, ["claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
+    assert_eq!(standard, ["agy", "claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
     assert_eq!((Tier::FirstClass.as_str(), Tier::Custom.as_str()), ("first_class", "custom"));
 }
 
@@ -46,20 +46,22 @@ fn every_provider_reads_its_prompt_from_stdin() {
 /// A harness AgentMux no longer offers is not a provider under any name; an agent that used it is told why, and a pane
 /// that was opened with it is recognised by its output format.
 #[test]
-fn antigravity_is_not_a_provider_and_is_refused_with_why() {
-    let old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
+fn the_earlier_antigravity_integration_is_not_a_provider_and_is_refused_with_why() {
+    let old = ["antigravity", "antigravity_cli", "Antigravity"];
     for id in old {
         assert!(get_provider(id).is_none(), "{id}");
         let why = retired_reason(id).unwrap_or_else(|| panic!("{id} has no reason"));
-        assert!(why.contains("Google's terms") && why.contains("API key") && why.contains("another harness"), "{why}");
+        assert!(why.contains("Google's own") && why.contains("Antigravity CLI") && why.contains("another harness"), "{why}");
         assert!(known_install_paths(id).is_empty(), "{id}");
         assert!(crate::backend::cli_download::download_spec(id).is_none(), "{id}");
     }
     for p in all_providers() {
         assert!(retired_reason(p.id).is_none(), "{} is offered", p.id);
-        assert_ne!(p.cli_command, "agy");
         assert_ne!(p.styled_output_format, "agy-stream-json");
     }
+    // Antigravity CLI (`agy`) is offered, runs over ACP, and is not the retired integration.
+    assert_eq!(get_provider("agy").map(|p| p.styled_output_format), Some("acp"));
+    assert!(retired_reason("agy").is_none() && retired_reason("antigravity-cli").is_none());
     assert!(retired_reason_for_output_format("agy-stream-json").is_some());
     assert!(retired_reason_for_output_format("kimi-stream-json").is_some());
     assert!(retired_reason_for_output_format("qwen-stream-json").is_some());
@@ -69,7 +71,7 @@ fn antigravity_is_not_a_provider_and_is_refused_with_why() {
     assert_eq!((g.auth_config_dir_env_var, g.auth_dir_name), ("GEMINI_CLI_HOME", "gemini"));
     for p in all_providers() {
         let (a, b) = (p.auth_config_dir_env_var.to_ascii_lowercase(), p.auth_dir_name.to_ascii_lowercase());
-        assert!(!a.contains("antigravity") && !b.contains("antigravity") && !b.contains("agy"), "{} reads its store", p.id);
+        assert!(!a.contains("antigravity") && !b.contains("antigravity"), "{} reads its store", p.id);
     }
     // The seed lists no such agent either, so a new install never offers it.
     let seed = include_str!("../../../agent-seed.json").to_ascii_lowercase();
@@ -95,6 +97,10 @@ fn installer_folders_are_found_before_a_restart() {
         assert_eq!(hermes[1], home.join(".hermes").join("hermes-agent").join("venv").join("bin").join("hermes"));
     }
     assert!(super::hermes_install_paths(None, None).is_empty());
+    // Google's installer puts the Antigravity CLI in ~/.local/bin.
+    let agy = super::agy_install_paths(Some(home.clone()));
+    assert_eq!(agy, vec![home.join(".local").join("bin").join(if cfg!(windows) { "agy.exe" } else { "agy" })]);
+    assert!(super::agy_install_paths(None).is_empty());
 }
 
 #[test]
@@ -135,6 +141,8 @@ fn aliases_resolve() {
     assert_eq!(get_provider("gemini-cli").unwrap().id, "gemini");
     assert_eq!(get_provider("hermes-agent").unwrap().id, "hermes");
     assert_eq!(get_provider("hermes-cli").unwrap().id, "hermes");
+    assert_eq!(get_provider("agy-cli").unwrap().id, "agy");
+    assert_eq!(get_provider("antigravity-cli").unwrap().id, "agy");
     // The names of a removed harness resolve to nothing: its agents are told why instead.
     for gone in ["qwen-code", "qwen3-coder", "kimi-cli", "openclaw-cli", "mux-code", "kilocode", "cline-cli", "goose-cli", "aider-chat", "crush-cli"] {
         assert!(get_provider(gone).is_none(), "{gone}");
@@ -161,6 +169,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
         "dsh",
         "muse",
         "hermes",
+        "agy",
     ] {
         assert_eq!(
             ids.iter().filter(|id| **id == expected).count(),
@@ -168,7 +177,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
             "expected exactly one entry for {expected}, got {ids:?}"
         );
     }
-    assert_eq!(ids.len(), 10, "must not silently gain/lose a provider: {ids:?}");
+    assert_eq!(ids.len(), 11, "must not silently gain/lose a provider: {ids:?}");
 }
 
 #[test]

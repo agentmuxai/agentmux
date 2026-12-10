@@ -483,6 +483,39 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         sessionIdField: "sessionId",
         controllerType: "acp",
     },
+    agy: {
+        id: "agy",
+        tier: "first_class",
+        displayName: "Antigravity CLI",
+        // `agy acp`: ACP over stdio. A closed binary from Google that AgentMux neither bundles nor pins: the person's own copy,
+        // or one Google's own installer puts in place at their click. Mirrors crates/srv-core/src/backend/providers/agy.rs.
+        cliCommand: "agy",
+        defaultArgs: [],
+        styledArgs: [],
+        outputFormat: "acp",
+        styledOutputFormat: "acp",
+        // The person's own Google account or a Google Cloud project, kept by agy under its own folder (`~/.gemini`). `agy login`
+        // is its sign-in.
+        authType: "cli-managed",
+        authCheckCommand: [],
+        authLoginCommand: ["login"],
+        requiresLoginTty: true,
+        headlessLoginUrlUnsupported: true,
+        npmPackage: "",
+        pinnedVersion: "",
+        docsUrl: "https://antigravity.google/docs",
+        windowsInstallCommand: "irm https://antigravity.google/cli/install.ps1 | iex",
+        unixInstallCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        icon: "terminal",
+        authConfigDirEnvVar: "AGENTMUX_AGY_HOME",
+        authDirName: "agy",
+        supportedVendors: ["google"],
+        startupInstructionsFilename: "AGENTS.md",
+        launchArgs: ["acp", "--disable-telemetry"],
+        resumeFlag: null,
+        sessionIdField: "sessionId",
+        controllerType: "acp",
+    },
     dsh: {
         id: "dsh",
         tier: "first_class",
@@ -579,6 +612,8 @@ const PROVIDER_ALIASES: Record<string, string> = {
     "muse-code": "muse",
     "hermes-agent": "hermes",
     "hermes-cli": "hermes",
+    "agy-cli": "agy",
+    "antigravity-cli": "agy",
 };
 
 export function resolveProviderAlias(id: string): string {

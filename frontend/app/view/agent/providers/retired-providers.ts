@@ -7,7 +7,7 @@
  * refuses with (`retired-providers.test.ts` fails when the two sentences differ). A provider that is offered is never here.
  */
 const ANTIGRAVITY =
-    "Antigravity is no longer available in AgentMux: Google's terms do not allow third-party tools to use its login, so use Gemini with a Google AI Studio or Gemini Enterprise API key, or another harness.";
+    "The earlier Antigravity integration is no longer available in AgentMux: it ran Google's login outside Google's own program, which its terms do not allow. Change this agent to Antigravity CLI (it runs Google's own agy), or to another harness.";
 
 const removed = (name: string) => `${name} is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.`;
 const AIDER = removed("Aider");
@@ -22,8 +22,6 @@ const QWEN = removed("Qwen Code");
 
 const RETIRED: Record<string, string> = {
     antigravity: ANTIGRAVITY,
-    agy: ANTIGRAVITY,
-    "antigravity-cli": ANTIGRAVITY,
     antigravity_cli: ANTIGRAVITY,
     aider: AIDER,
     "aider-chat": AIDER,
@@ -65,8 +63,6 @@ const RETIRED_FORMAT: Record<string, string> = {
 };
 
 const RETIRED_CANONICAL: Record<string, string> = {
-    agy: "antigravity",
-    "antigravity-cli": "antigravity",
     antigravity_cli: "antigravity",
     "aider-chat": "aider",
     "cline-cli": "cline",

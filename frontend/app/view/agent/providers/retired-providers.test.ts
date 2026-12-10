@@ -17,16 +17,15 @@ import { getProvider } from "./index";
 import { retiredProviderFormat, retiredProviderReason, withoutErrorCode } from "./retired-providers";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
-const old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
+// The earlier Antigravity integration. Antigravity CLI (`agy`) is offered and is not here.
+const old = ["antigravity", "antigravity_cli", "Antigravity"];
 
 describe("a harness AgentMux no longer offers", () => {
     it("is not a provider under any of its names", () => {
         for (const id of old) expect(getProvider(id), id).toBeUndefined();
-        expect(Object.keys(PROVIDERS).filter((id) => /antigravity|agy/i.test(id))).toEqual([]);
-        for (const p of Object.values(PROVIDERS)) {
-            expect(p.cliCommand).not.toBe("agy");
-            expect(p.styledOutputFormat).not.toBe("agy-stream-json");
-        }
+        expect(Object.keys(PROVIDERS).filter((id) => /antigravity/i.test(id))).toEqual([]);
+        for (const p of Object.values(PROVIDERS)) expect(p.styledOutputFormat).not.toBe("agy-stream-json");
+        expect(getProvider("agy")?.styledOutputFormat).toBe("acp");
     });
 
     it("is in no card catalog and no free-access guide", () => {
@@ -34,8 +33,8 @@ describe("a harness AgentMux no longer offers", () => {
             expect(getCliCatalogEntry(id), id).toBeNull();
             expect(getProviderAccess(id), id).toBeUndefined();
         }
-        for (const id of Object.keys(PROVIDERS)) expect(getCliCatalogEntry(id)?.popoverMarkdown ?? "").not.toMatch(/antigravity/i);
-        expect(PROVIDER_ACCESS.filter((e) => /antigravity|agy/i.test(e.provider))).toEqual([]);
+        for (const id of Object.keys(PROVIDERS).filter((p) => p !== "agy")) expect(getCliCatalogEntry(id)?.popoverMarkdown ?? "").not.toMatch(/antigravity/i);
+        expect(PROVIDER_ACCESS.filter((e) => /antigravity/i.test(e.provider))).toEqual([]);
         expect(JSON.stringify(PROVIDER_ACCESS).toLowerCase()).not.toContain("antigravity");
     });
 
@@ -45,7 +44,7 @@ describe("a harness AgentMux no longer offers", () => {
     });
 
     it("has a reason for an agent that used it, and none for a harness that is offered", () => {
-        for (const id of old) expect(retiredProviderReason(id), id).toMatch(/Google's terms.*API key.*another harness/);
+        for (const id of old) expect(retiredProviderReason(id), id).toMatch(/Google's own.*Antigravity CLI.*another harness/);
         for (const id of Object.keys(PROVIDERS)) expect(retiredProviderReason(id), id).toBeUndefined();
         expect(retiredProviderReason(undefined)).toBeUndefined();
     });
