@@ -144,6 +144,11 @@ pub(crate) async fn caller_middleware(
         )
             .into_response();
     }
+    // Whether a host grant's sender is a process AgentMux gave it to: reported, not yet refused.
+    if let (Some(grant), Caller::Agent { uid }) = (&host_grant, &caller) {
+        let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);
+        super::grant_origin::observe(conn, grant, uid, req.uri().path()).await;
+    }
     // A token is honoured only when its sender is identified as inside its agent's process tree. A container's token is its own grant
     // (`pinned`), carried by its own credential, and is not read from here.
     if let (Caller::Agent { uid }, None, None) = (&caller, &pinned, &host_grant) {

@@ -321,6 +321,8 @@ pub type MemoryLimitHook = Arc<dyn Fn(&str, u64, u64) + Send + Sync>;
 
 struct RegistryEntry {
     tracker: Arc<dyn TrackerHandle>,
+    /// Each process srv started into this block (its CLI or shell, and what it ran for the agent), with its start identity.
+    started: Vec<agentmux_procstats::ProcKey>,
     /// An agent's block (its tree is the agent's), not a terminal a person types in.
     agent: bool,
     /// Last-known PID set from the most recent poll. Used to diff
@@ -416,6 +418,7 @@ impl AgentProcessRegistry {
             block_id.to_string(),
             RegistryEntry {
                 tracker: tracker.clone(),
+                started: Vec::new(),
                 agent,
                 last_pids: HashSet::new(),
                 ancestry: super::ancestry::Ancestry::default(),
@@ -441,7 +444,29 @@ impl AgentProcessRegistry {
         if let Some(entry) = self.inner.lock().get_mut(block_id) {
             entry.roots.insert(pid);
         }
+        self.note_started(block_id, pid);
         Ok(())
+    }
+
+    /// Remember that srv started `pid` into `block_id`, dropping what has exited since.
+    fn note_started(&self, block_id: &str, pid: u32) {
+        let Some(key) = agentmux_procstats::key_of(pid) else { return };
+        if let Some(entry) = self.inner.lock().get_mut(block_id) {
+            entry.started.retain(|k| agentmux_procstats::is_running(*k));
+            entry.started.push(key);
+        }
+    }
+
+    /// Whether any of `blocks` holds a process of `chain` (a process and its ancestors): one srv started there that is still
+    /// the same process, or one the block's tree holds because of how it was started. Never by a process's environment.
+    pub fn started_by_any(&self, blocks: &[String], chain: &[u32]) -> bool {
+        let held: Vec<(Arc<dyn TrackerHandle>, Vec<agentmux_procstats::ProcKey>)> = {
+            let map = self.inner.lock();
+            blocks.iter().filter_map(|b| map.get(b)).map(|e| (e.tracker.clone(), e.started.clone())).collect()
+        };
+        held.iter().any(|(tracker, started)| {
+            started.iter().any(|k| chain.contains(&k.pid) && agentmux_procstats::is_running(*k)) || tracker.holds_by_origin(chain)
+        })
     }
 
     /// Add `pid` to `block_id`'s tracker if it has one, without marking it a
@@ -452,6 +477,7 @@ impl AgentProcessRegistry {
             None => return Ok(false),
         };
         tracker.assign_process(pid)?;
+        self.note_started(block_id, pid);
         Ok(true)
     }
 
@@ -754,6 +780,26 @@ mod tests {
         #[cfg(not(windows))]
         cmd.arg("30");
         cmd.stdout(std::process::Stdio::null()).spawn().expect("a process to track")
+    }
+
+    #[test]
+    fn only_what_was_started_into_a_block_counts_for_it() {
+        let reg = AgentProcessRegistry::new(None);
+        let (mut shell, mut other) = (sleeper(), sleeper());
+        reg.assign_kind("held-terminal", shell.id(), false).unwrap();
+        reg.assign_kind("held-other", other.id(), false).unwrap();
+        let blocks = vec!["held-terminal".to_string()];
+        assert!(reg.started_by_any(&blocks, &[shell.id()]));
+        assert!(!reg.started_by_any(&blocks, &[other.id()]));
+        assert!(!reg.started_by_any(&[], &[shell.id()]));
+        // A record of an earlier process under the same id does not count for the one running there now.
+        let earlier = agentmux_procstats::ProcKey { pid: other.id(), start_key: 1 };
+        reg.inner.lock().get_mut("held-terminal").unwrap().started.push(earlier);
+        assert!(!reg.started_by_any(&blocks, &[other.id()]));
+        for child in [&mut shell, &mut other] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 
     /// A process in an agent's tree is found, with the block it belongs to; one in a terminal a person types in, or in no tree, is not.
