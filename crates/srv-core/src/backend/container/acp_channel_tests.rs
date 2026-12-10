@@ -183,6 +183,33 @@ async fn a_line_over_the_cap_ends_the_session_and_stops_the_process() {
 }
 
 #[tokio::test]
+async fn a_stderr_line_over_the_cap_ends_the_session_too() {
+    let (api, ends) = fake(Some(0));
+    let mut launched = launch(api.clone(), spec()).await.unwrap();
+    let mut stderr = launched.stderr;
+    let drain = tokio::spawn(async move {
+        let mut sink = vec![0u8; 64 * 1024];
+        while stderr.read(&mut sink).await.map(|n| n > 0).unwrap_or(false) {}
+    });
+    let chunk = "e".repeat(1024 * 1024);
+    for _ in 0..9 {
+        ends.output.send(stderr_frame(&chunk)).unwrap();
+    }
+    let exit = launched.process.wait().await;
+    assert_eq!(exit.reason.as_deref(), Some("the agent's output was too large"));
+    assert!(api.shorts.lock().unwrap().iter().any(|r| r.argv.last().map(String::as_str) == Some("KILL")), "the process was stopped");
+    drain.abort();
+}
+
+#[test]
+fn the_launch_script_scopes_its_umask_to_the_pid_file() {
+    // The harness must keep the mask it would have had: the umask is inside a subshell, before the `exec`.
+    let umask = LAUNCH_SCRIPT.find("umask 077").unwrap();
+    let close = LAUNCH_SCRIPT.find(')').unwrap();
+    assert!(LAUNCH_SCRIPT.starts_with('(') && umask < close && close < LAUNCH_SCRIPT.find("exec").unwrap());
+}
+
+#[tokio::test]
 async fn long_output_made_of_short_lines_is_not_a_long_line() {
     let (api, ends) = fake(Some(0));
     let mut launched = launch(api, spec()).await.unwrap();

@@ -48,7 +48,8 @@ pub const PID_DIR: &str = "/tmp/agentmux-acp";
 pub const SESSION_ENV: &str = "AGENTMUX_ACP_ID";
 
 /// Runs the session's process: records its pid, then becomes the harness. `$1` is the pid file, the rest the argument vector.
-const LAUNCH_SCRIPT: &str = r#"umask 077; mkdir -p "${1%/*}" && echo $$ > "$1" && shift && exec "$@""#;
+/// The `umask` is only for the pid file and its folder (a subshell), so the harness keeps the mask it would have had.
+const LAUNCH_SCRIPT: &str = r#"(umask 077; mkdir -p "${1%/*}" && echo $$ > "$1") && shift && exec "$@""#;
 
 /// Signals a session's process group, after checking that the pid file still names this session's process. The pid file is in
 /// a folder the agent can write, so it is not trusted: the pid must be above 1, be the leader of its own process group and
@@ -247,6 +248,21 @@ pub async fn launch(api: Arc<dyn ExecApi>, spec: AcpExecSpec) -> Result<Launched
     })
 }
 
+/// Adds a frame to the length of the line in progress (`line`); true when that line is over [`MAX_LINE_BYTES`].
+fn line_too_large(line: &mut usize, frame: &[u8]) -> bool {
+    for piece in frame.split_inclusive(|b| *b == b'\n') {
+        if piece.ends_with(b"\n") {
+            *line = 0;
+        } else {
+            *line += piece.len();
+            if *line > MAX_LINE_BYTES {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Copies the exec's output frames to the two pipes and says how it ended. Reading stops when the controller's reader is slow
 /// (the pipe is full), so a flood waits in Docker's stream and not in memory.
 async fn pump(
@@ -255,25 +271,14 @@ async fn pump(
     mut err: DuplexStream,
     end: watch::Sender<Option<PumpEnd>>,
 ) {
-    let mut line_bytes = 0usize;
+    let mut out_line = 0usize;
+    let mut err_line = 0usize;
     let result = loop {
         match output.next().await {
             None => break PumpEnd::StreamEnded,
             Some(Err(e)) => break PumpEnd::Error(e.to_string()),
             Some(Ok(LogOutput::StdOut { message })) => {
-                let mut too_large = false;
-                for piece in message.split_inclusive(|b| *b == b'\n') {
-                    if piece.ends_with(b"\n") {
-                        line_bytes = 0;
-                    } else {
-                        line_bytes += piece.len();
-                        if line_bytes > MAX_LINE_BYTES {
-                            too_large = true;
-                            break;
-                        }
-                    }
-                }
-                if too_large {
+                if line_too_large(&mut out_line, &message) {
                     break PumpEnd::LineTooLarge;
                 }
                 if out.write_all(&message).await.is_err() {
@@ -281,6 +286,10 @@ async fn pump(
                 }
             }
             Some(Ok(LogOutput::StdErr { message })) => {
+                // The controller's stderr drain buffers a whole line, so a line without an end is capped like stdout's.
+                if line_too_large(&mut err_line, &message) {
+                    break PumpEnd::LineTooLarge;
+                }
                 // Nobody reading stderr is not an error: the harness logs there.
                 let _ = err.write_all(&message).await;
             }
