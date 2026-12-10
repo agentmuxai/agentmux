@@ -98,8 +98,9 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
     }
     let paths = agentmux_common::DataPaths::from_env()
         .ok_or_else(|| "DataPaths::from_env() failed".to_string())?;
-    let npm_bin = crate::backend::cli_install::npm_bin(
+    let npm_bin = crate::backend::cli_install::expected_bin(
         &crate::backend::cli_install::install_dir(&paths, &provider.id, provider.pinned_version),
+        provider.id,
         provider.cli_command,
     )
     .to_string_lossy()
@@ -112,16 +113,27 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
         .map(|l| l.path)
         .unwrap_or_else(|| npm_bin.clone());
     if !std::path::Path::new(&resolved_cli_path).exists() {
-        // An npm-backed provider whose pinned CLI isn't there yet
-        // (a fresh install, or the minute or two after an upgrade
-        // moved the pin): install it, as the UI's launch flow does,
-        // instead of making the caller go and do that first.
-        if provider.npm_package.is_empty() || provider.pinned_version.is_empty() {
-            return Err(format!(
-                "CLI_NOT_AVAILABLE: {} not found at {}. Install it, then try again.",
-                provider.cli_command, npm_bin
-            ));
-        }
+        resolved_cli_path = install_missing_cli(&paths, provider, &npm_bin).await?;
+    }
+    Ok(resolved_cli_path)
+}
+
+/// Install the provider's pinned CLI because it is not on disk: the path of the new install, or why it could not be had.
+async fn install_missing_cli(paths: &agentmux_common::DataPaths, provider: &providers::ProviderConfig, npm_bin: &str) -> Result<String, String> {
+    // A provider whose pinned CLI isn't there yet (a fresh install, or the minute or two after an upgrade moved
+    // the pin): install it, as the UI's launch flow does, instead of making the caller go and do that first. An
+    // npm package, a release download (Grok, Muse) and a uv venv (Hermes) are all AgentMux's own installs.
+    let wait = std::time::Duration::from_secs(AGENT_OPEN_INSTALL_WAIT_SECS);
+    let managed = crate::backend::cli_download::is_managed_install(provider.id);
+    if !managed && (provider.npm_package.is_empty() || provider.pinned_version.is_empty()) {
+        return Err(format!(
+            "CLI_NOT_AVAILABLE: {} not found at {}. Install it, then try again.",
+            provider.cli_command, npm_bin
+        ));
+    }
+    let ensured = if managed {
+        crate::backend::cli_download::ensure_managed_installed(paths.clone(), provider.id, wait).await
+    } else {
         let req = crate::backend::cli_install::NpmInstallRequest {
             provider_id: provider.id.to_string(),
             npm_package: provider.npm_package.to_string(),
@@ -129,30 +141,24 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
             cli_command: provider.cli_command.to_string(),
             background: false,
         };
-        match crate::backend::cli_install::ensure_installed(
-            paths.clone(),
-            req,
-            std::time::Duration::from_secs(AGENT_OPEN_INSTALL_WAIT_SECS),
-        )
-        .await
-        {
-            Ok(bin) => resolved_cli_path = bin.to_string_lossy().to_string(),
-            Err(crate::backend::cli_install::EnsureError::StillInstalling) => {
-                return Err(format!(
-                    "CLI_INSTALLING: {} {} is still being installed. Try again in a minute; \
-                     the install carries on in the background.",
-                    provider.cli_command, provider.pinned_version
-                ));
-            }
-            Err(crate::backend::cli_install::EnsureError::Failed(why)) => {
-                return Err(format!(
-                    "CLI_NOT_AVAILABLE: {} {} could not be installed: {why}",
-                    provider.cli_command, provider.pinned_version
-                ));
-            }
+        crate::backend::cli_install::ensure_installed(paths.clone(), req, wait).await
+    };
+    match ensured {
+        Ok(bin) => Ok(bin.to_string_lossy().to_string()),
+        Err(crate::backend::cli_install::EnsureError::StillInstalling) => {
+            Err(format!(
+                "CLI_INSTALLING: {} {} is still being installed. Try again in a minute; \
+                 the install carries on in the background.",
+                provider.cli_command, provider.pinned_version
+            ))
+        }
+        Err(crate::backend::cli_install::EnsureError::Failed(why)) => {
+            Err(format!(
+                "CLI_NOT_AVAILABLE: {} {} could not be installed: {why}",
+                provider.cli_command, provider.pinned_version
+            ))
         }
     }
-    Ok(resolved_cli_path)
 }
 
 /// The CLI args for the pane: catalog args, the runtime the menu shows, then the definition's own flags.
