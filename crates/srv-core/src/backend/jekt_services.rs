@@ -5,8 +5,7 @@
 //! keys, kinds, tier and recipients the person gave it. A machine with no entry accepts no service.
 //!
 //! The registry is `jekt_services.json` in the AgentMux root: `{ "services": [ { "name", "keys", "kinds", "max_tier", "to" } ] }`.
-//! srv reads it and no route an agent can call writes it; an entry that does not parse is left out, so a mistake in the file
-//! admits nothing.
+//! An entry that does not parse is left out, so a mistake in the file admits nothing.
 
 use ed25519_dalek::VerifyingKey;
 use jekt_core::service::{self, Entry};
