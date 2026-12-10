@@ -114,6 +114,10 @@ impl AcpController {
         let mut env: HashMap<String, String> = adapter.credentials(&self.block_id, &host).into_iter().collect();
         let home_config = match provider {
             "hermes" => Some(hermes_container_env(&mut env)),
+            "opencode" => {
+                opencode_container_env(&mut env);
+                None
+            }
             _ => None,
         };
         (env, home_config)
@@ -242,6 +246,14 @@ pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeCon
             }
         }),
     }
+}
+
+/// OpenCode in a container (`pub(super)` for its tests): it keeps its sign-in and its session database under `XDG_DATA_HOME`, which
+/// is the host's folder in the environment it comes with, and so becomes a folder of the agent's own volume. Its route (a
+/// model route's whole config, in `OPENCODE_CONFIG_CONTENT`) needs no file: the gateway's address in it is already the
+/// container's, as for every gateway variable (`credential::point_gateway_at_srv`).
+pub(super) fn opencode_container_env(env: &mut HashMap<String, String>) {
+    env.insert("XDG_DATA_HOME".to_string(), acp_start::provider_home("opencode"));
 }
 
 #[cfg(test)]

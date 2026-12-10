@@ -134,8 +134,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "The most-used open-source coding agent. Works with 75+ model providers and comes with free models, so it runs before you sign in. Sign in with `opencode auth login` to use your own providers.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "grok",
