@@ -284,8 +284,6 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             sessions.push((part.path.clone(), part.size));
         }
     }
-    // The parts of a long conversation go in by the order of their names.
-    sessions.sort();
     Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source })
 }
 
@@ -316,6 +314,27 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
     Ok(())
 }
 
+/// Puts the archive's conversations into the store, a long one part by part in the order of the part names; `zones` is every
+/// conversation made so far, for the caller to take back on an error.
+fn place_conversations(gfs: &crate::backend::storage::filestore::FileStore, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, zones: &mut Vec<String>) -> Result<(), String> {
+    let mut parts: Vec<&String> = plan.sessions.iter().map(|(part, _)| part).collect();
+    parts.sort();
+    for part in parts {
+        let Some(zone) = place::session_zone(&plan.uid, part) else { continue };
+        let mut bytes = Vec::new();
+        reader.read_part(part, &mut bytes).map_err(|e| e.to_string())?;
+        // The first part of a conversation makes it; the parts after it, which a long one has, are added at its end.
+        let first = !zones.contains(&zone);
+        let stripped = place::strip_foreign_marks(&bytes);
+        let placed = if first { place::place_session(gfs, &zone, &stripped) } else { place::append_session(gfs, &zone, &stripped) };
+        if first {
+            zones.push(zone);
+        }
+        placed.map_err(|e| format!("{part}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
 fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
@@ -338,24 +357,9 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
     };
 
     if let Some(gfs) = state.global_transcript_store.as_deref() {
-        for (part, _) in &plan.sessions {
-            let Some(zone) = place::session_zone(&plan.uid, part) else { continue };
-            let mut bytes = Vec::new();
-            if let Err(e) = reader.read_part(part, &mut bytes) {
-                undo(&zones, &[]);
-                return Err(fail(e.to_string()));
-            }
-            // The first part of a conversation makes it; the parts after it, which a long one has, are added at its end.
-            let first = !zones.contains(&zone);
-            let stripped = place::strip_foreign_marks(&bytes);
-            let placed = if first { place::place_session(gfs, &zone, &stripped) } else { place::append_session(gfs, &zone, &stripped) };
-            if first {
-                zones.push(zone);
-            }
-            if let Err(e) = placed {
-                undo(&zones, &[]);
-                return Err(fail(format!("{part}: {e}")));
-            }
+        if let Err(e) = place_conversations(gfs, &mut reader, &plan, &mut zones) {
+            undo(&zones, &[]);
+            return Err(fail(e));
         }
         extra.sessions_placed = zones.len();
     }
