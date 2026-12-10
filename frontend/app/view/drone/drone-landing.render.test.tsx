@@ -173,14 +173,17 @@ describe("the template cards", () => {
         expect(line?.compareDocumentPosition(container.querySelector('[data-testid="drone-landing-mine"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
-    it("open the settings under the card, and making the copy opens it on the canvas without running anything", async () => {
+    it("make the copy at once and open it on the canvas without running anything", async () => {
         const { container } = render(() => <DroneView model={model!} />);
         await waitFor(() => expect(cardOf(container, briefing.id)).toBeTruthy());
         fireEvent.click(cardOf(container, briefing.id));
-        await waitFor(() => expect(button(container, "Make the drone")).toBeTruthy());
-        fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(rpc.makeDrone).toHaveBeenCalled());
-        expect(rpc.makeDrone).toHaveBeenCalledWith({ id: briefing.id, version: briefing.manifest!.version, params: {} });
+        expect(rpc.makeDrone).toHaveBeenCalledWith({
+            id: briefing.id,
+            version: briefing.manifest!.version,
+            params: {},
+            fill_on_canvas: true,
+        });
         await waitFor(() => expect(container.querySelector(".drone-bar")).toBeTruthy());
         expect(rpc.getDrone).toHaveBeenCalledWith({ id: "d-new" });
     });
