@@ -61,16 +61,14 @@ export function JektInstallCard(): JSX.Element {
                             <code data-testid="jekt-card-fingerprint">{c().fingerprint}</code>
                         </div>
                         <TextArea mono readOnly rows={6} aria-label={t("settings.jektCard.cardAria")} value={c().card} />
-                        <div class="setting-presence">
-                            <span class="setting-jekt-card-buttons">
-                                <Button onClick={() => copy(c().card, t("settings.jektCard.copiedCard"))}>{t("settings.jektCard.copyCard")}</Button>
-                                <Button onClick={() => copy(c().fingerprint, t("settings.jektCard.copiedFingerprint"))}>
-                                    {t("settings.jektCard.copyFingerprint")}
-                                </Button>
-                            </span>
-                            <span class="setting-presence-note" role="status" aria-live="polite">
-                                {note()}
-                            </span>
+                        <div class="setting-jekt-card-buttons">
+                            <Button onClick={() => copy(c().card, t("settings.jektCard.copiedCard"))}>{t("settings.jektCard.copyCard")}</Button>
+                            <Button onClick={() => copy(c().fingerprint, t("settings.jektCard.copiedFingerprint"))}>
+                                {t("settings.jektCard.copyFingerprint")}
+                            </Button>
+                        </div>
+                        <div class="setting-jekt-card-status" role="status" aria-live="polite">
+                            {note()}
                         </div>
                     </>
                 )}
