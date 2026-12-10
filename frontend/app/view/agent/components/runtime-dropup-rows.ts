@@ -28,6 +28,7 @@ import {
     FREE_GROUP_NOTE,
     freshRow,
     FRESH_VALUE,
+    GROK_SESSIONS_NOTE,
     parseCompactValue,
     parseDisclosureValue,
     parseRouteValue,
@@ -113,10 +114,13 @@ function addModelSection(s: DropupState, rows: Row[], options: OptionRow[], sele
  */
 function addRoutesSection(s: DropupState, rows: Row[], options: OptionRow[]) {
     const panel = s.routes.panel();
-    if (!panel) return;
+    if (!panel || panel.routes.length === 0) return;
     const add = adder(rows, options);
     add(freshRow(s.routes.fresh()));
-    for (const { route, rows: routeModels, firstFree } of routeRows(panel, s.props.contextTokens)) {
+    // Grok Build keeps a route's sessions in a home of their own, so the resume the row above offers can't cross.
+    if (s.props.providerId === "grok") rows.push({ kind: "note", section: "model", text: GROK_SESSIONS_NOTE });
+    // AgentMux sees a compaction end only in Claude Code and Codex.
+    for (const { route, rows: routeModels, firstFree } of routeRows(panel, s.props.contextTokens, !s.isHarness(), s.routes.fresh())) {
         const expanded = s.routes.isExpanded(route.id);
         add(disclosureRow(route, expanded));
         if (!expanded) continue;
@@ -127,20 +131,21 @@ function addRoutesSection(s: DropupState, rows: Row[], options: OptionRow[]) {
     }
 }
 
-/** An ACP harness's panel: its own models, then the effort levels the running model takes. No mode, and no model routes. */
+/** An ACP harness's panel: its own models, the effort levels the running model takes, then the model routes. No mode. */
 function buildHarnessRows(s: DropupState): { rows: Row[]; options: OptionRow[] } {
     const rows: Row[] = [];
     const options: OptionRow[] = [];
     const add = adder(rows, options);
-    rows.push({ kind: "header", section: "model" });
-    const running = s.runningModel();
-    for (const o of s.modelOptions()) add({ section: "model", value: o.value, label: o.label, description: o.description, current: o.value === running });
+    const route = s.routeModel();
+    addModelSection(s, rows, options, s.runningModel());
+    if (route) rows.push({ kind: "note", section: "model", text: `Running: ${route.label} on ${route.route_label}` });
     const levels = s.harnessLevels();
     if (levels.length > 0) {
         rows.push({ kind: "header", section: "effort" });
         const effort = s.runningEffort();
         for (const l of levels) add({ section: "effort", value: l.value, label: l.label, current: l.value === effort });
     }
+    addRoutesSection(s, rows, options);
     return { rows, options };
 }
 
@@ -213,17 +218,8 @@ function createRouteOpening(s: DropupState, build: () => { options: OptionRow[] 
     return { setRouteOpen, expandActive };
 }
 
-/** Moving the active row, applying it, and opening the panel. */
-export function createDropupActions(s: DropupState, a: DropupAgreement) {
-    const build = () => buildRows(s, a);
-    const { setRouteOpen, expandActive } = createRouteOpening(s, build);
-
-    const move = (delta: number) => {
-        const { options } = build();
-        if (options.length === 0) return;
-        s.setSelectedOptIndex((i) => (i + delta + options.length) % options.length);
-    };
-
+/** Applying a row of the Model section. */
+function createModelPick(s: DropupState) {
     // A route model or Back moves the agent through srv; a harness model off a route is the runtime setting it always was,
     // and from a route it first leaves the route (without a restart of its own: the runtime change restarts).
     const pickModel = async (value: string) => {
@@ -256,6 +252,12 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
             }
         } else if (value === BACK_VALUE && panel?.previous) moved = await move(panel.previous.route, panel.previous.model, true, fresh);
         else if (target) moved = await move(target.route, target.model, true, fresh);
+        // An ACP harness's own model: moved onto its open session. From a route that session is the route's, so the pick is
+        // saved first and the restart that leaves the route opens with it.
+        else if (s.isHarness()) {
+            if (!(s.routeModel() || s.routes.onSavedRoute())) moved = await s.pickHarness("model", value);
+            else moved = (await s.pickHarness("model", value, false)) && (await move("", "", true));
+        }
         // A harness model: the runtime setting it always was (which shows its own failure), from a route after leaving it.
         else if (!(s.routeModel() || s.routes.onSavedRoute()) || (await move("", "", false))) {
             await s.updateRuntime({ model: value });
@@ -265,6 +267,21 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
         if (moved && s.props.blockId) await dismissModelUndone(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.
         if (moved && fresh && (compactTarget || target || value === BACK_VALUE)) s.routes.resetFresh();
+    };
+
+    return pickModel;
+}
+
+/** Moving the active row, applying it, and opening the panel. */
+export function createDropupActions(s: DropupState, a: DropupAgreement) {
+    const build = () => buildRows(s, a);
+    const { setRouteOpen, expandActive } = createRouteOpening(s, build);
+    const pickModel = createModelPick(s);
+
+    const move = (delta: number) => {
+        const { options } = build();
+        if (options.length === 0) return;
+        s.setSelectedOptIndex((i) => (i + delta + options.length) % options.length);
     };
 
     // Enter applies and keeps the panel open — deliberate departure from
@@ -284,9 +301,9 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
             s.routes.setFresh(!s.routes.fresh());
             return;
         }
-        if (s.isHarness()) await s.pickHarness(choice.section === "effort" ? "effort" : "model", choice.value);
-        else if (choice.section === "mode") await s.updateRuntime({ permissionMode: choice.value as PermissionMode });
+        if (choice.section === "mode") await s.updateRuntime({ permissionMode: choice.value as PermissionMode });
         else if (choice.section === "model") await pickModel(choice.value);
+        else if (s.isHarness()) await s.pickHarness("effort", choice.value);
         else await s.updateRuntime({ effort: choice.value as EffortLevel });
     };
 
@@ -307,7 +324,7 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
         if (s.isCodex()) refreshCodexModels();
         if (s.props.providerId === "claude") refreshClaudeModels();
         if (s.isHarness()) refreshHarnessModels(s.props.providerId);
-        else void s.routes.refresh();
+        void s.routes.refresh();
         s.setOpen(true);
     };
 

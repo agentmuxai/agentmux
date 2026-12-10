@@ -108,7 +108,8 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const compactSummary = (): string => {
         if (isHarness()) {
             const effort = runningEffort();
-            return [runningModel() ? modelLabel(runningModel()) : "Model", ...(effort ? [effortLabel(effort)] : [])].join(" · ");
+            const model = routeModel()?.label ?? (runningModel() ? modelLabel(runningModel()) : "Model");
+            return [model, ...(effort ? [effortLabel(effort)] : [])].join(" · ");
         }
         const r = shown();
         // Effort is left out when it does nothing for this pane: the label says

@@ -132,6 +132,9 @@ export function topRouteModels(models: ReadonlyArray<AgentModelPanelModel>): Age
 /** The line above a route's free models: what the person gives up, since they cost nothing. */
 export const FREE_GROUP_NOTE = "Free models: no charge, limited requests per minute and per day";
 
+/** Under the fresh-session row for Grok Build, whose sessions on a route are kept apart from the account's. */
+export const GROK_SESSIONS_NOTE = "Grok Build: moving onto or off a route starts a new session";
+
 /** The route's own row at the bottom of the panel: it names the route and who pays, and says which of its models the agent is on while the list is closed. */
 export function disclosureRow(route: AgentModelPanelRoute, expanded: boolean): OptionRow {
     const current = route.models.find((m) => m.current);
@@ -146,16 +149,25 @@ export function disclosureRow(route: AgentModelPanelRoute, expanded: boolean): O
     };
 }
 
-/** The option rows of one route, as its list shows them. */
-export function routeRows(panel: AgentModelPanel, conversationTokens: number | null | undefined) {
+/**
+ * A model too small for the conversation in a harness whose compaction AgentMux can't watch: it can only be picked for a
+ * fresh session, which doesn't read the conversation.
+ */
+function tooSmallRow(row: OptionRow, m: AgentModelPanelModel, fresh: boolean, conversationTokens: number | null | undefined): OptionRow {
+    const description = fresh ? routeModelNote({ ...m, compact_first: null }, conversationTokens) : `${m.compact_first}: start a fresh session to switch`;
+    return { ...row, label: m.label, description, disabled: m.unavailable != null || !fresh };
+}
+
+/** The option rows of one route, as its list shows them. `compacts`: whether the harness can be compacted before a switch. */
+export function routeRows(panel: AgentModelPanel, conversationTokens: number | null | undefined, compacts = true, fresh = false) {
     return panel.routes.map((route) => {
         const shown = topRouteModels(route.models);
         return {
             route,
             /** Where the free models start in `rows`, or -1 when the route has none: the list says so on a line above them. */
             firstFree: shown.findIndex((m) => m.free),
-            rows: shown.map(
-                (m): OptionRow => ({
+            rows: shown.map((m): OptionRow => {
+                const row: OptionRow = {
                     section: "model",
                     value: m.compact_first ? compactValue(route.id, m.id) : routeValue(route.id, m.id),
                     label: m.compact_first ? `${m.label} · Compact, then switch` : m.label,
@@ -164,8 +176,9 @@ export function routeRows(panel: AgentModelPanel, conversationTokens: number | n
                     current: m.current,
                     disabled: m.unavailable != null,
                     nested: true,
-                })
-            ),
+                };
+                return m.compact_first && !compacts ? tooSmallRow(row, m, fresh, conversationTokens) : row;
+            }),
         };
     });
 }
@@ -205,7 +218,7 @@ export function createRoutePanel(props: AgentRuntimeDropupProps) {
     const [fresh, setFresh] = createSignal(false);
 
     const refresh = async () => {
-        if (props.providerId !== "claude" || !props.blockId) return;
+        if (!props.blockId) return;
         try {
             setPanel(
                 await RpcApi.AgentModelPanelCommand(TabRpcClient, {
