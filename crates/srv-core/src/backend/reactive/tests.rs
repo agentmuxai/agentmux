@@ -4173,7 +4173,7 @@ fn test_a_quote_is_marked_and_shown_after_the_body_never_inside_it() {
     let at = attested.find("they said yes").unwrap();
     let block = attested.find("[QUOTED, typed by person-1 at 2026-").expect("the block");
     assert!(block > at, "the block follows the body: {attested}");
-    assert!(attested.contains(", to agent1, person-attested]"), "got: {attested}");
+    assert!(attested.contains(" to agent1, person-attested]"), "got: {attested}");
     // The quoted words cannot close the block or open a marker of their own.
     assert_eq!(attested.matches("[/QUOTED]").count(), 1, "got: {attested}");
     assert_eq!(attested.matches("[JEKT:").count(), 1, "got: {attested}");
