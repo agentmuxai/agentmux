@@ -92,6 +92,19 @@ pub fn make(seed: &[u8; 32], msg: &str, env: &str, state: State, refusal: Option
     Some(format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).ok()?))
 }
 
+/// The message that carries a receipt `line` from the agent the message was for (`from`) to the agent that sent it (`to`). It
+/// asks for no answer (a receipt for a receipt is never wanted) and is never held or counted.
+pub fn request(from: &str, to: &str, line: String) -> crate::backend::reactive::types::InjectionRequest {
+    crate::backend::reactive::types::InjectionRequest {
+        target_agent: to.to_string(),
+        source_agent: Some(from.to_string()),
+        message: line,
+        reply: Some("none".to_string()),
+        delivery_tier: Some("host".to_string()),
+        ..Default::default()
+    }
+}
+
 /// The latest state a checked receipt gave a message sent from here, if any.
 pub fn state_of(msg: &str) -> Option<Kept> {
     ledger().kept.get(msg).cloned()

@@ -174,6 +174,13 @@ async function withTimeout<T>(p: Promise<T>, ms: number, reason: () => Promise<s
  * page's readiness and its answer all draw on it, so a fixture that blocks its
  * renderer fails by this deadline (and the `finally` below still stops the
  * browser) instead of leaving the test runner to give up on its own.
+ *
+ * A browser that does not start listening within its startup share of the
+ * budget is stopped and started once more on a fresh profile: two layout tests
+ * in one shard can start a browser each, and under that contention Chrome has
+ * been seen to hang before printing its DevTools port (the CI shard-2 flake,
+ * Kanban #49705). A browser that exits is not retried: what it printed is the
+ * answer, once.
  */
 export async function measureInBrowser<T>(
     browser: string,
@@ -186,12 +193,39 @@ export async function measureInBrowser<T>(
     const timeoutMs = opts.timeoutMs ?? 60_000;
     const deadline = Date.now() + timeoutMs;
     const remaining = () => Math.max(1, deadline - Date.now());
-    const { child, port, stderr } = startBrowser(browser, file, dir, opts, timeoutMs, ["--hide-scrollbars"]);
+    // Startup alone, so a hung launch fails fast enough to leave the page its budget for a second try.
+    const startBudget = Math.min(25_000, Math.max(3_000, Math.round(timeoutMs * 0.4)));
+    let child!: ChildProcess;
+    let stderr!: () => string;
+    let devtoolsPort = 0;
+    for (let attempt = 1; ; attempt++) {
+        const handle = startBrowser(
+            browser,
+            file,
+            join(dir, `attempt-${attempt}`),
+            opts,
+            Math.min(startBudget, remaining()),
+            ["--hide-scrollbars"]
+        );
+        try {
+            devtoolsPort = await handle.port;
+            child = handle.child;
+            stderr = handle.stderr;
+            break;
+        } catch (e) {
+            handle.child.kill("SIGKILL");
+            const hung = /did not start listening/.test((e as Error).message);
+            if (!hung || attempt >= 2 || remaining() < 1_500) {
+                throw new Error(`could not start measuring the page: ${(e as Error).message}\n${await failureReason(undefined, handle.child, handle.stderr)}`);
+            }
+            await sleep(250);
+        }
+    }
     let close: (() => void) | undefined;
     try {
         let conn;
         try {
-            conn = await connectPage(await port, remaining());
+            conn = await connectPage(devtoolsPort, remaining());
         } catch (e) {
             // The browser never reached a page: its own exit code and stderr are the answer.
             throw new Error(`could not start measuring the page: ${(e as Error).message}\n${await failureReason(undefined, child, stderr)}`);

@@ -9,18 +9,10 @@ use crate::backend::reactive::types::InjectionRequest;
 
 
 /// The message that carries a receipt line from the agent the message was for to the agent that sent it. `None` when `req`
-/// is not one that is owed a receipt: no signed envelope asked for one, no sender is named, or it is itself a receipt.
+/// is not one that is owed a receipt: no sender is named.
 fn receipt_request(req: &InjectionRequest, line: String) -> Option<InjectionRequest> {
-    let sender = req.source_agent.clone().filter(|s| !s.is_empty() && s != "cron")?;
-    Some(InjectionRequest {
-        target_agent: sender,
-        source_agent: Some(req.target_agent.clone()),
-        message: line,
-        // The answer to a receipt would be a receipt for a receipt: none is wanted, and the text is never held or counted.
-        reply: Some("none".to_string()),
-        delivery_tier: Some("host".to_string()),
-        ..Default::default()
-    })
+    let sender = req.source_agent.as_deref().filter(|s| !s.is_empty() && *s != "cron")?;
+    Some(jekt_receipts::request(&req.target_agent, sender, line))
 }
 
 /// Whether `req` was delivered here and its signed envelope asked for a receipt: the receipt it is owed.
@@ -42,9 +34,22 @@ pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
         let Ok(me) = super::lan_pairing::me(&state).await else { return };
         let at = agentmux_common::time::now_secs();
         let Some(line) = jekt_receipts::make(&me.seed, &msg, &env, State::Delivered, None, at) else { return };
-        let out = InjectionRequest { message: line, ..shell };
-        let answer = Box::pin(super::reactive::deliver(&state, super::ReactiveAuthVia::FullAuthKey, "", out)).await;
-        tracing::debug!(msg, success = answer.get("success").and_then(|v| v.as_bool()), "a delivered receipt was sent");
+        send(&state, InjectionRequest { message: line, ..shell }, &msg).await;
+    });
+}
+
+async fn send(state: &AppState, out: InjectionRequest, msg: &str) {
+    let answer = Box::pin(super::reactive::deliver(state, super::ReactiveAuthVia::FullAuthKey, "", out)).await;
+    tracing::debug!(msg, success = answer.get("success").and_then(|v| v.as_bool()), "a delivered receipt was sent");
+}
+
+/// Send a receipt the relay's delivery path made (a message that came by the cloud relay), in the background. Nothing is
+/// sent before the relay has been given the server's state.
+pub(super) fn send_relayed(req: InjectionRequest) {
+    let Some(state) = super::jekt_cold::relay_state() else { return };
+    let state = state.clone();
+    tokio::spawn(async move {
+        send(&state, req, "relayed").await;
     });
 }
 
