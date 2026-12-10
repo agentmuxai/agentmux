@@ -27,6 +27,36 @@ use super::overlay_holes;
 #[cfg(target_os = "windows")]
 static HWND_OVERLAYS: LazyLock<parking_lot::Mutex<HashMap<String, Vec<(i32, i32, i32, i32)>>>> = LazyLock::new(Default::default);
 
+/// The args of `browser_panes_set_overlay_clip`: the window the rects belong to, the rects themselves (in that
+/// window's client pixels), and which of them are passive (a toast). Shared by the HTTP handler (`ipc.rs`) and the
+/// process-message lane (`ipc_query.rs`), so both read the same shape.
+pub(crate) fn parse_overlay_clip_args(
+    args: &serde_json::Value,
+) -> (String, Vec<(i32, i32, i32, i32)>, Vec<bool>) {
+    let window_label = args
+        .get("window_label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("main")
+        .to_string();
+    let (rects, passive): (Vec<(i32, i32, i32, i32)>, Vec<bool>) = args
+        .get("rects")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let x = item.get("x")?.as_i64()? as i32;
+                    let y = item.get("y")?.as_i64()? as i32;
+                    let w = item.get("w")?.as_i64()? as i32;
+                    let h = item.get("h")?.as_i64()? as i32;
+                    let passive = item.get("passive").and_then(|v| v.as_bool()).unwrap_or(false);
+                    Some(((x, y, w, h), passive))
+                })
+                .unzip()
+        })
+        .unwrap_or_default();
+    (window_label, rects, passive)
+}
+
 impl BrowserPaneManager {
     /// Tell every live pane browser it has lost focus, at the Chromium level.
     /// Panes in `Closing` are skipped — their HWND may be mid-destruction and
@@ -621,121 +651,168 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            // Snapshot the (pane label, parent window label, controller) tuples,
-            // filter by parent-window-label matching the requesting window,
-            // drop the mutex before any FFI call (snapshot-and-drop discipline
-            // per docs/specs/SPEC_PHASE_F_HOST_REDUCER §6).
-            let live: Vec<(String, cef::OverlayController)> = self
-                .state
-                .browser_pane_overlays
-                .lock()
-                .iter()
-                .filter(|(_, (win_label, _))| win_label == &self.window_label)
-                .map(|(k, (_, c))| (k.clone(), c.clone()))
-                .collect();
-            if live.is_empty() {
-                return;
-            }
-            for (label, controller) in live {
-                #[cfg(target_os = "macos")]
-                use cef::ImplOverlayController;
-                // On macOS, `controller.bounds()` cannot be trusted here — CEF
-                // Views' own set_size/set_position are permanent no-ops on
-                // NativeWidgetMacNSWindow, so bounds() reflects a stale,
-                // wrong-scale (DIP, not physical-px) rect rather than the real
-                // on-screen frame we committed via raw ObjC setFrame:. Using it
-                // made the intersection test silently miss real overlaps —
-                // visible stayed `true` while a DOM menu was drawn on top, so
-                // the pane kept intercepting clicks meant for the DOM even
-                // though it painted correctly underneath. Use the maintained
-                // physical-rect cache instead; see
-                // `AppState::browser_pane_physical_rects`. Fall back to
-                // bounds() if the cache somehow has no entry yet (shouldn't
-                // happen — creation seeds it before any overlay-clip can run).
-                #[cfg(target_os = "macos")]
-                {
-                    let pane_rect = self
-                        .state
-                        .browser_pane_physical_rects
-                        .lock()
-                        .get(&label)
-                        .copied()
-                        .unwrap_or_else(|| {
-                            let pb = controller.bounds();
-                            (pb.x, pb.y, pb.width, pb.height)
-                        });
-                    let (px, py, pw, ph) = pane_rect;
-                    if pw <= 0 || ph <= 0 {
-                        // Tab inactive (placeholder collapsed) — keep hidden.
-                        controller.set_visible(0);
-                        continue;
-                    }
-                    // Hole punch (Windows SetWindowRgn parity): mask out the
-                    // overlay∩pane rects instead of hiding the whole pane. The
-                    // pane stays LIVE and visible around the holes; the DOM
-                    // overlay shows through them, and transparent pixels
-                    // click-through to the main window. Whole-pane hide (and
-                    // the frontend freeze-frame that compensated for it) only
-                    // remains as the fallback when the overlay NSWindow can't
-                    // be found. See ui_tasks/pane_hole_mask.rs.
-                    let holes = overlay_holes::holes_in_pane(pane_rect, &self.overlay_rects, &self.passive);
-                    let hole_rects: Vec<(i32, i32, i32, i32)> = holes.iter().map(|h| h.rect).collect();
-                    let wnum = self
-                        .state
-                        .browser_pane_overlay_wnums
-                        .lock()
-                        .get(&label)
-                        .copied()
-                        .unwrap_or(0);
-                    let masked = crate::ui_tasks::pane_hole_mask::apply_pane_overlay_hole_mask(
-                        wnum,
-                        pane_rect,
-                        &hole_rects,
-                        overlay_holes::mouse_routing(&holes),
-                    );
-                    if overlay_holes::takes_keys(&holes) {
-                        // A DOM menu/popover is open over this pane and the
-                        // whole overlay now ignores the mouse: the keyboard
-                        // belongs to that DOM overlay too (Escape to close,
-                        // typing into a popover field), not the page under it.
-                        // Only when THIS pane holds the keyboard — an overlay
-                        // over pane A must not take it from pane B's page.
-                        // A passive overlay (a toast) takes nothing: the page
-                        // keeps the keyboard while it is shown over it.
-                        crate::ui_tasks::reclaim_key_from_pane(&label);
-                    }
-                    if masked {
-                        controller.set_visible(1);
-                    } else {
-                        // Fallback: window lookup failed — old whole-pane hide.
-                        let visible = holes.is_empty();
-                        controller.set_visible(if visible { 1 } else { 0 });
-                    }
-                    tracing::debug!(
-                        label = %label,
-                        window_label = %self.window_label,
-                        masked, hole_count = holes.len(),
-                        pane_x = px, pane_y = py, pane_w = pw, pane_h = ph,
-                        overlay_count = self.overlay_rects.len(),
-                        "[pane-airspace] views: applied hole mask"
-                    );
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    // The same cut as the resize path makes (`resize_browser_pane_view`), from
-                    // the overlay rects just published in AppState, so the two agree.
-                    let visible = super::views_clip::refresh(&self.state, &label, &self.window_label, &controller, None);
-                    tracing::debug!(
-                        label = %label,
-                        window_label = %self.window_label,
-                        visible,
-                        overlay_count = self.overlay_rects.len(),
-                        "[pane-airspace] views: applied the cut"
-                    );
-                }
-            }
+            apply_overlay_clip_views(&self.state, &self.window_label, &self.overlay_rects, &self.passive);
         }
     }
+}
+
+/// The Views clip itself, on the CEF UI thread: for each live OverlayController of the window, cut the overlay
+/// rects out of it (`views_clip` on Windows and Linux, the hole mask on macOS) — the equivalent of the Windows
+/// `SetWindowRgn` airspace dance for HWND panes. Called by `SetPaneOverlayClipViewsTask` (the HTTP handler) and
+/// inline by `apply_overlay_clip_on_ui_thread` (the process-message lane), so both apply exactly the same cut.
+fn apply_overlay_clip_views(
+    state: &Arc<AppState>,
+    window_label: &str,
+    overlay_rects: &[(i32, i32, i32, i32)],
+    passive: &[bool],
+) {
+    // Snapshot the (pane label, parent window label, controller) tuples,
+    // filter by parent-window-label matching the requesting window,
+    // drop the mutex before any FFI call (snapshot-and-drop discipline
+    // per docs/specs/SPEC_PHASE_F_HOST_REDUCER §6).
+    let live: Vec<(String, cef::OverlayController)> = state
+        .browser_pane_overlays
+        .lock()
+        .iter()
+        .filter(|(_, (win_label, _))| win_label == window_label)
+        .map(|(k, (_, c))| (k.clone(), c.clone()))
+        .collect();
+    for (label, controller) in live {
+        apply_views_clip_to_pane(state, window_label, &label, &controller, overlay_rects, passive);
+    }
+}
+
+/// One pane's cut on macOS: a hole mask over the overlay rects, so the page stays live around them. The pane is
+/// hidden whole only as the fallback when the window lookup fails.
+#[cfg(target_os = "macos")]
+fn apply_views_clip_to_pane(
+    state: &Arc<AppState>,
+    window_label: &str,
+    label: &str,
+    controller: &cef::OverlayController,
+    overlay_rects: &[(i32, i32, i32, i32)],
+    passive: &[bool],
+) {
+    use cef::ImplOverlayController;
+    // On macOS, `controller.bounds()` cannot be trusted here — CEF
+    // Views' own set_size/set_position are permanent no-ops on
+    // NativeWidgetMacNSWindow, so bounds() reflects a stale,
+    // wrong-scale (DIP, not physical-px) rect rather than the real
+    // on-screen frame we committed via raw ObjC setFrame:. Using it
+    // made the intersection test silently miss real overlaps —
+    // visible stayed `true` while a DOM menu was drawn on top, so
+    // the pane kept intercepting clicks meant for the DOM even
+    // though it painted correctly underneath. Use the maintained
+    // physical-rect cache instead; see
+    // `AppState::browser_pane_physical_rects`. Fall back to
+    // bounds() if the cache somehow has no entry yet (shouldn't
+    // happen — creation seeds it before any overlay-clip can run).
+    let pane_rect = state
+        .browser_pane_physical_rects
+        .lock()
+        .get(label)
+        .copied()
+        .unwrap_or_else(|| {
+            let pb = controller.bounds();
+            (pb.x, pb.y, pb.width, pb.height)
+        });
+    let (px, py, pw, ph) = pane_rect;
+    if pw <= 0 || ph <= 0 {
+        // Tab inactive (placeholder collapsed) — keep hidden.
+        controller.set_visible(0);
+        return;
+    }
+    // Hole punch (Windows SetWindowRgn parity): mask out the
+    // overlay∩pane rects instead of hiding the whole pane. The
+    // pane stays LIVE and visible around the holes; the DOM
+    // overlay shows through them, and transparent pixels
+    // click-through to the main window. Whole-pane hide (and
+    // the frontend freeze-frame that compensated for it) only
+    // remains as the fallback when the overlay NSWindow can't
+    // be found. See ui_tasks/pane_hole_mask.rs.
+    let holes = overlay_holes::holes_in_pane(pane_rect, overlay_rects, passive);
+    let hole_rects: Vec<(i32, i32, i32, i32)> = holes.iter().map(|h| h.rect).collect();
+    let wnum = state
+        .browser_pane_overlay_wnums
+        .lock()
+        .get(label)
+        .copied()
+        .unwrap_or(0);
+    let masked = crate::ui_tasks::pane_hole_mask::apply_pane_overlay_hole_mask(
+        wnum,
+        pane_rect,
+        &hole_rects,
+        overlay_holes::mouse_routing(&holes),
+    );
+    if overlay_holes::takes_keys(&holes) {
+        // A DOM menu/popover is open over this pane and the
+        // whole overlay now ignores the mouse: the keyboard
+        // belongs to that DOM overlay too (Escape to close,
+        // typing into a popover field), not the page under it.
+        // Only when THIS pane holds the keyboard — an overlay
+        // over pane A must not take it from pane B's page.
+        // A passive overlay (a toast) takes nothing: the page
+        // keeps the keyboard while it is shown over it.
+        crate::ui_tasks::reclaim_key_from_pane(label);
+    }
+    if masked {
+        controller.set_visible(1);
+    } else {
+        // Fallback: window lookup failed — old whole-pane hide.
+        let visible = holes.is_empty();
+        controller.set_visible(if visible { 1 } else { 0 });
+    }
+    tracing::debug!(
+        label = %label,
+        window_label = %window_label,
+        masked, hole_count = holes.len(),
+        pane_x = px, pane_y = py, pane_w = pw, pane_h = ph,
+        overlay_count = overlay_rects.len(),
+        "[pane-airspace] views: applied hole mask"
+    );
+}
+
+/// One pane's cut on the other Views platforms (and Windows in Views pane mode): the same cut the resize path
+/// makes (`resize_browser_pane_view`), from the overlay rects just published in AppState, so the two agree.
+#[cfg(not(target_os = "macos"))]
+fn apply_views_clip_to_pane(
+    state: &Arc<AppState>,
+    window_label: &str,
+    label: &str,
+    controller: &cef::OverlayController,
+    overlay_rects: &[(i32, i32, i32, i32)],
+    _passive: &[bool],
+) {
+    let visible = super::views_clip::refresh(state, label, window_label, controller, None);
+    tracing::debug!(
+        label = %label,
+        window_label = %window_label,
+        visible,
+        overlay_count = overlay_rects.len(),
+        "[pane-airspace] views: applied the cut"
+    );
+}
+
+/// Apply a clip inline, on the CEF UI thread the process-message lane runs on (`ipc_query.rs`). The tab-switch
+/// cover uses this: over HTTP the clip also waits for a round trip and a `post_task` hop, and a native page that
+/// was on screen stays over the cover for a frame or two (task #49761). False when the window's panes are not
+/// Views panes (Windows child windows): their clip is applied by the HTTP handler itself.
+pub(crate) fn apply_overlay_clip_on_ui_thread(
+    state: &Arc<AppState>,
+    window_label: &str,
+    overlay_rects: &[(i32, i32, i32, i32)],
+    passive: &[bool],
+) -> bool {
+    if !crate::pane_backend::window_is_views(state, window_label) {
+        return false;
+    }
+    // The same publication `set_pane_overlay_clip_views` makes, so `resize_browser_pane_view` agrees with this clip.
+    state
+        .pane_overlay_rects
+        .lock()
+        .insert(window_label.to_string(), overlay_rects.to_vec());
+    apply_overlay_clip_views(state, window_label, overlay_rects, passive);
+    true
 }
 
 /// What a clip's `window_label` scopes it to. A clip carries overlay rects in ONE window's client

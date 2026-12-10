@@ -62,6 +62,10 @@ mod navigation;
 pub(crate) mod views_clip;
 mod zoom;
 
+// The overlay clip's args and its UI-thread-direct application: read by the HTTP handler (`ipc.rs`) and by the
+// process-message lane (`ipc_query.rs`), whose handler already runs on the CEF UI thread (task #49761).
+pub(crate) use clip::{apply_overlay_clip_on_ui_thread, parse_overlay_clip_args};
+
 /// Abstraction over the CEF-side operations `close()` performs on the host
 /// process. Production implements this over `&Arc<AppState>` and Win32;
 /// tests implement it with a recording mock so the close-path state machine
