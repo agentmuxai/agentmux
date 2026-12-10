@@ -64,6 +64,17 @@ fn only_the_agents_agentmux_can_run_are_in_the_list() {
 }
 
 #[test]
+fn the_install_command_is_omarchys_own_and_only_where_omarchy_has_one() {
+    let (_dir, roots) = computer(true, true);
+    assert_eq!(install_command(&roots, "claude").as_deref(), Some("omarchy install ai cli claude"));
+    for provider in ["pi", "hermes", "gemini"] {
+        assert_eq!(install_command(&roots, provider), None, "{provider}");
+    }
+    let (_dir, elsewhere) = computer(false, true);
+    assert_eq!(install_command(&elsewhere, "claude"), None);
+}
+
+#[test]
 fn an_agent_is_listed_only_when_its_command_is_on_path() {
     let (_dir, roots) = computer(true, true);
     let found = detect(&roots, |id| id == "claude" || id == "dsh", everything);
