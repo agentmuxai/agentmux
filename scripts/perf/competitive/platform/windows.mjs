@@ -78,7 +78,7 @@ $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizo
 export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, startHelper = startProbe, writePids = (file, list) => writeFileSync(file, list.join("\n")) } = {}) {
     const run = (script, options) => exec("powershell.exe", [...POWERSHELL, ...encoded(script)], options);
     const snapshot = async ({ memory = false } = {}) =>
-        asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null } : {}) }));
+        asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null, workingSetBytes: p.workingSetBytes ?? null } : {}) }));
     const watcher = createWatcher({ now, sleep, startHelper, writePids });
 
     return {
