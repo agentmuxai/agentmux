@@ -278,7 +278,7 @@ pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeCon
                 named(env, ROUTE_FILE_VAR)?;
                 let model = named(env, ROUTE_MODEL_VAR)?;
                 // The container's paths use `/`, whatever joined them on the host this runs on.
-                let text = super::pi_route::settings(existing, &model, std::path::Path::new(&home));
+                let text = super::super::pi_route::settings(existing, &model, std::path::Path::new(&home));
                 let mut settings: serde_json::Value = serde_json::from_str(&text).ok()?;
                 if let Some(dir) = settings["sessionDir"].as_str().map(|d| d.replace('\\', "/")) {
                     settings["sessionDir"] = serde_json::json!(dir);
