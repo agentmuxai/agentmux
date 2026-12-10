@@ -435,6 +435,36 @@ pub(super) fn take_receipt(inj: &PendingInj, checked: &Checked) -> bool {
     true
 }
 
+/// A receipt owed for a relayed message that is about to be delivered: its id and the hash of its signed bytes, and the two
+/// agents (the one it was for, the one that sent it). Only for an envelope that asked for one (`receipt: true`).
+pub(super) struct Owed {
+    msg: String,
+    env: String,
+    from: String,
+    to: String,
+}
+
+/// The receipt `req` is owed, if its signed envelope asked for one. Never for a receipt, and never without a named sender.
+pub(super) fn owed_receipt(req: &InjectionRequest) -> Option<Owed> {
+    if req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
+        return None;
+    }
+    let due = req.v2.as_ref()?.due.as_deref()?;
+    let to = req.source_agent.clone().filter(|s| !s.is_empty())?;
+    Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to })
+}
+
+/// The message was delivered to its agent: send its sender the `delivered` receipt, signed with this install's key (the one
+/// the sender's machine checks it against). Quiet when it can't be made; it never fails the delivery.
+pub(super) fn send_delivered(owed: Option<Owed>) {
+    use crate::backend::jekt_receipts::{self, State};
+    let Some(o) = owed else { return };
+    let Some(wan) = crate::backend::storage::wan_identity::global() else { return };
+    let Ok(me) = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()) else { return };
+    let Some(line) = jekt_receipts::make(&me.private_key, &o.msg, &o.env, State::Delivered, None, now_unix_secs()) else { return };
+    crate::muxbus::server_hooks::hooks().send_receipt(jekt_receipts::request(&o.from, &o.to, line));
+}
+
 /// A claimed message's words and what its Jekt v2 envelope proved (`backend::jekt_v2`).
 pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 
@@ -873,5 +903,41 @@ mod tests {
         let undated: PendingInj = serde_json::from_value(serde_json::json!({ "id": "x", "message": text, "flow": flow })).unwrap();
         assert!(!set_aside_if_overtaken(&undated, &checked(true), "lazo", &mut set_aside));
         assert!(set_aside.is_empty());
+    }
+
+    fn arrived(asked: bool, text: &str, from: Option<&str>) -> InjectionRequest {
+        use crate::backend::jekt_v2::{Delivery, Due};
+        InjectionRequest {
+            target_agent: "lazo".into(),
+            source_agent: from.map(str::to_string),
+            message: text.into(),
+            delivery_tier: Some("wan".into()),
+            v2: Some(Delivery {
+                kind: "work",
+                reply: "optional",
+                priority: "normal",
+                expires: None,
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_receipt_is_owed_for_a_relayed_message_only_when_its_envelope_asked_and_names_a_sender() {
+        let owed = owed_receipt(&arrived(true, "hello", Some("beeb"))).unwrap();
+        assert_eq!((owed.msg.as_str(), owed.env.as_str(), owed.from.as_str(), owed.to.as_str()), ("msg-owed-0001", "hash", "lazo", "beeb"));
+        assert!(owed_receipt(&arrived(false, "hello", Some("beeb"))).is_none(), "the sender did not ask");
+        assert!(owed_receipt(&arrived(true, "hello", None)).is_none(), "no sender to answer");
+        let text = format!("{}x", crate::backend::jekt_receipts::PREFIX);
+        assert!(owed_receipt(&arrived(true, &text, Some("beeb"))).is_none(), "no receipt for a receipt");
+        assert!(owed_receipt(&InjectionRequest { source_agent: Some("beeb".into()), ..Default::default() }).is_none(), "a version 1 message");
+    }
+
+    #[test]
+    fn the_receipt_made_for_a_relayed_message_goes_from_its_agent_to_its_sender_and_wants_no_answer() {
+        let out = crate::backend::jekt_receipts::request("lazo", "beeb", "line".into());
+        assert_eq!((out.source_agent.as_deref(), out.target_agent.as_str(), out.message.as_str()), (Some("lazo"), "beeb", "line"));
+        assert_eq!((out.reply.as_deref(), out.delivery_tier.as_deref()), (Some("none"), Some("host")));
     }
 }
