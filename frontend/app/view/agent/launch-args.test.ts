@@ -211,6 +211,15 @@ describe("launchController", () => {
         }
     });
 
+    it("starts an ACP harness that srv runs in the container on the ACP controller", () => {
+        expect(launchController({ ...acp, id: "hermes" }, "container")).toBe("acp");
+        // An ACP harness with no container route, and one the catalog does not know, stay on the subprocess path.
+        expect(launchController({ ...acp, id: "pi" }, "container")).toBe("subprocess");
+        expect(launchController({ ...acp, id: "nobody" }, "container")).toBe("subprocess");
+        // Only an ACP provider: a persistent one with the same id is not.
+        expect(launchController({ ...persistent, id: "hermes" }, "container")).toBe("subprocess");
+    });
+
     it("otherwise follows the provider", () => {
         expect(launchController(persistent, "host")).toBe("persistent");
         expect(launchController(subprocess, "host")).toBe("subprocess");

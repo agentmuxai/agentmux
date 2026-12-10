@@ -1,0 +1,310 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Starting an ACP harness in an agent's container (SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md sections 3 and 4).
+//!
+//! What the controller asks for is one [`AcpContainer`]; [`ContainerManager::prepare_acp_container`] makes everything it needs and
+//! [`ContainerManager::launch_acp`] runs the harness behind an [`acp_channel`] session:
+//!
+//! 1. the shared, read-only copy of the harness's CLI (`shared_cli`), installed by a helper the first time;
+//! 2. the agent's container, with that copy mounted where the CLI expects to be (the same path the helper installed it at);
+//! 3. the harness's home folder in the agent's own volume, with its config file when the agent names an endpoint;
+//! 4. (the launch) the session itself.
+//!
+//! The pane is told each step that takes a while, as a container agent's pane always was.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::acp_channel::{self, AcpExecSpec, DockerExec, LaunchedExec};
+use super::image::{resolve_container_image, CONTAINER_CLI_DIR};
+use super::shared_cli::{SharedCli, AGENT_UID};
+use super::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, StartEvent, CONTAINER_CLAUDE_DIR, CONTAINER_WORKSPACE_DIR};
+use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
+
+/// The harnesses that run in a container over ACP today.
+const HARNESSES: &[&str] = &["hermes"];
+
+/// Whether `provider_id` (an alias is resolved) runs in a container as an ACP harness.
+pub fn runs_in_container(provider_id: &str) -> bool {
+    HARNESSES.contains(&crate::backend::providers::resolve_provider_alias(provider_id))
+}
+
+/// Where a harness keeps its own files in the container: inside the agent's own volume (the one at [`CONTAINER_CLAUDE_DIR`],
+/// which the image makes the agent's), so it lasts as long as the agent and no other agent's reaches it.
+pub fn provider_home(provider_id: &str) -> String {
+    format!("{CONTAINER_CLAUDE_DIR}/{provider_id}")
+}
+
+/// The pane a start reports to.
+#[derive(Clone)]
+pub struct PaneReport {
+    pub broker: Arc<crate::backend::mps::Broker>,
+    pub filestore: Arc<crate::backend::storage::filestore::FileStore>,
+    pub mstore: Arc<crate::backend::storage::store::Store>,
+}
+
+/// A config file of the harness's home, edited from what is there: `edit` gets the file's text (`None` when there is none) and
+/// answers the text to write, or `None` to leave the file as it is.
+pub struct HomeConfig {
+    /// The file's path under the harness's home folder.
+    pub file: String,
+    pub edit: Box<dyn Fn(Option<&str>) -> Option<String> + Send + Sync>,
+}
+
+/// What the controller needs started.
+pub struct AcpContainer {
+    pub block_id: String,
+    pub container_name: String,
+    /// The image stored for the agent; empty means the default.
+    pub image: String,
+    /// The agent's own volumes (`source:target[:ro]`).
+    pub volumes: Vec<String>,
+    pub mount_spec: ContainerMountSpec,
+    pub provider_id: String,
+    /// The harness's command as the image names it, and its arguments.
+    pub command: String,
+    pub args: Vec<String>,
+    /// The session's environment, as the container is to see it.
+    pub env: Vec<(String, String)>,
+    pub home_config: Option<HomeConfig>,
+    pub report: Option<PaneReport>,
+}
+
+/// Ends a pane row that was left open when a stop dropped the start.
+struct IfDropped<F: Fn()> {
+    armed: AtomicBool,
+    f: F,
+}
+
+impl<F: Fn()> IfDropped<F> {
+    fn new(f: F) -> Self {
+        Self { armed: AtomicBool::new(true), f }
+    }
+
+    fn disarm(&self) {
+        self.armed.store(false, Ordering::Relaxed);
+    }
+}
+
+impl<F: Fn()> Drop for IfDropped<F> {
+    fn drop(&mut self) {
+        if self.armed.load(Ordering::Relaxed) {
+            (self.f)();
+        }
+    }
+}
+
+impl AcpContainer {
+    fn say(&self, frame: &Value) {
+        if let Some(r) = &self.report {
+            cli_notice::append_to_pane(&r.broker, &r.filestore, &r.mstore, &self.block_id, frame);
+        }
+    }
+}
+
+/// The argument vector of the harness: it runs through `sh` so the install's folders are on `PATH` after the image's own, whichever
+/// way the CLI was installed (its entry point may be a script that finds its interpreter by `PATH`).
+pub fn harness_argv(command: &str, args: &[String]) -> Vec<String> {
+    let script = format!(r#"PATH="$PATH:{}"; export PATH; exec "$@""#, super::cli::cli_path_dirs());
+    let mut argv: Vec<String> = ["sh", "-c", script.as_str(), "agentmux-harness", command].iter().map(|s| s.to_string()).collect();
+    argv.extend(args.iter().cloned());
+    argv
+}
+
+/// The tar that makes `home` (a folder under [`CONTAINER_CLAUDE_DIR`]) and, when given, one file in it, owned by the agent user.
+fn home_tar(home: &str, file: Option<(&str, &str)>) -> std::io::Result<Vec<u8>> {
+    let rel = home.strip_prefix(&format!("{CONTAINER_CLAUDE_DIR}/")).unwrap_or(home).trim_matches('/');
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut path = String::new();
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        path.push_str(part);
+        path.push('/');
+        let mut dir = tar::Header::new_gnu();
+        dir.set_entry_type(tar::EntryType::Directory);
+        dir.set_mode(0o700);
+        dir.set_uid(AGENT_UID);
+        dir.set_gid(AGENT_UID);
+        dir.set_size(0);
+        dir.set_mtime(0);
+        builder.append_data(&mut dir, &path, std::io::empty())?;
+    }
+    if let Some((name, text)) = file {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o600);
+        header.set_uid(AGENT_UID);
+        header.set_gid(AGENT_UID);
+        header.set_mtime(0);
+        builder.append_data(&mut header, format!("{}/{name}", rel), text.as_bytes())?;
+    }
+    builder.into_inner()
+}
+
+impl ContainerManager {
+    /// The volume mounted at the CLI folder of `container`, `None` when it has none or is not there.
+    async fn cli_volume_of(&self, container: &str) -> Option<String> {
+        let details = self.inner.docker.inspect_container(container, None::<bollard::container::InspectContainerOptions>).await.ok()?;
+        details
+            .mounts?
+            .into_iter()
+            .find(|m| m.destination.as_deref() == Some(CONTAINER_CLI_DIR))
+            .and_then(|m| m.name)
+    }
+
+    /// Makes what the harness of `req` needs (the module's doc, steps 1 to 3). Dropping it part-way leaves nothing half-made that
+    /// the next call does not finish.
+    pub async fn prepare_acp_container(&self, req: &AcpContainer) -> Result<(), String> {
+        let image = resolve_container_image(&req.image);
+        if let Some(dir) = req.mount_spec.workspace_host_dir.clone() {
+            // The folder is mounted into a container: signing keys an earlier launch wrote into its `.mcp.json` come out, and it is marked.
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::backend::mcp_folder_rule::mark(&dir);
+                crate::backend::mcp_json_identity::strip_workspace_signing_keys(&dir);
+            })
+            .await;
+        }
+        let arch = self.daemon_arch().await.ok_or_else(|| "Docker did not say which processor it runs on".to_string())?;
+        let cli = SharedCli::for_provider(&req.provider_id, &req.command, arch)
+            .ok_or_else(|| format!("AgentMux has no copy of {} it can install for a container on this machine yet", req.command))?;
+        self.provision_shared(req, &cli, &image).await?;
+
+        let mut volumes = req.volumes.clone();
+        volumes.push(format!("{}:{CONTAINER_CLI_DIR}:ro", cli.volume_name()));
+        self.run_container(req, &cli, &image, &volumes).await?;
+        self.put_home(req).await
+    }
+
+    /// Starts the harness of `req` in its container, which [`prepare_acp_container`](Self::prepare_acp_container) made. Short, and
+    /// not to be dropped part-way: a session it had started would run on with nobody to stop it.
+    pub async fn launch_acp(&self, req: &AcpContainer) -> Result<LaunchedExec, String> {
+        let spec = AcpExecSpec { argv: harness_argv(&req.command, &req.args), env: req.env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
+        acp_channel::launch(Arc::new(DockerExec::new(self.clone(), req.container_name.clone())), spec)
+            .await
+            .map_err(|e| e.user_message())
+    }
+
+    /// The shared copy of the CLI, with an install row in the pane when it takes an install.
+    async fn provision_shared(&self, req: &AcpContainer, cli: &SharedCli, image: &str) -> Result<(), String> {
+        let install_id = uuid::Uuid::new_v4().to_string();
+        let notice = |state: InstallState, seconds: Option<f64>, error: Option<&str>| {
+            req.say(&cli_notice::install_frame(&install_id, &cli.provider_id, &cli.version, state, seconds, error));
+        };
+        let started = AtomicBool::new(false);
+        let open = IfDropped::new(|| {
+            if started.load(Ordering::Relaxed) {
+                notice(InstallState::Failed, None, Some("Stopped before the install finished"));
+            }
+        });
+        let outcome = self
+            .ensure_shared_cli(cli, image, &|_: &str| {}, || {
+                started.store(true, Ordering::Relaxed);
+                notice(InstallState::Installing, None, None);
+            })
+            .await;
+        open.disarm();
+        match outcome {
+            Ok(CliProvision::Present) => Ok(()),
+            Ok(CliProvision::Installed { seconds }) => {
+                notice(InstallState::Installed, Some(seconds), None);
+                Ok(())
+            }
+            Err(e) => {
+                let detail = match &e {
+                    ContainerError::CliInstall { detail, .. } => detail.clone(),
+                    other => other.to_string(),
+                };
+                if started.load(Ordering::Relaxed) {
+                    notice(InstallState::Failed, None, Some(&detail));
+                }
+                tracing::warn!(block_id = %req.block_id, error = %e, "the shared CLI for a container agent could not be made");
+                Err(e.user_message())
+            }
+        }
+    }
+
+    /// The agent's container, running with the shared CLI volume at the CLI folder. A container that has another volume there (the
+    /// pin moved on, or it was made before this agent used the shared copy) is made again: Docker cannot change a mount.
+    async fn run_container(&self, req: &AcpContainer, cli: &SharedCli, image: &str, volumes: &[String]) -> Result<(), String> {
+        let began = Instant::now();
+        let start_id = uuid::Uuid::new_v4().to_string();
+        let shown = AtomicBool::new(false);
+        let row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| {
+            let seconds = matches!(state, ContainerStartState::Ready).then(|| began.elapsed().as_secs_f64());
+            req.say(&cli_notice::container_start_frame(&start_id, &req.provider_id, image, state, percent, seconds, error));
+        };
+        let open = IfDropped::new(|| {
+            if shown.load(Ordering::Relaxed) {
+                row(ContainerStartState::Failed, None, image, Some("Stopped before the container was ready"));
+            }
+        });
+        let observe = |event: StartEvent<'_>| {
+            shown.store(true, Ordering::Relaxed);
+            match event {
+                StartEvent::Pulling { image, progress } => row(ContainerStartState::Pulling, progress.map(|p| p.percent()), image, None),
+                StartEvent::Starting => row(ContainerStartState::Starting, None, image, None),
+            }
+        };
+        let name = req.container_name.as_str();
+        let made: Result<(), ContainerError> = async {
+            self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
+            if self.cli_volume_of(name).await.is_some_and(|v| v != cli.volume_name()) {
+                tracing::info!(container = name, "the container's CLI volume is not the shared one: making the container again");
+                let _ = self.stop(name, 10).await;
+                self.remove(name, true).await?;
+                self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
+            }
+            self.check_image_tools(name, image).await
+        }
+        .await;
+        open.disarm();
+        match made {
+            Ok(()) => {
+                if shown.load(Ordering::Relaxed) {
+                    row(ContainerStartState::Ready, None, image, None);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                tracing::warn!(block_id = %req.block_id, container = name, error = %e, "container agent could not start");
+                if shown.load(Ordering::Relaxed) {
+                    row(ContainerStartState::Failed, None, image, Some(&e.user_message()));
+                }
+                Err(e.user_message())
+            }
+        }
+    }
+
+    /// The harness's home folder in the container, with its config file made from what is there.
+    async fn put_home(&self, req: &AcpContainer) -> Result<(), String> {
+        let home = provider_home(&req.provider_id);
+        let mut file: Option<(String, String)> = None;
+        if let Some(config) = &req.home_config {
+            let path = format!("{home}/{}", config.file);
+            let existing = match self.exec_read(&req.container_name, &["cat".to_string(), path], &[], Duration::from_secs(10), 1 << 20).await {
+                Ok(out) if out.exit == Some(0) => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
+                _ => None,
+            };
+            if let Some(text) = (config.edit)(existing.as_deref()) {
+                file = Some((config.file.clone(), text));
+            }
+        }
+        let tar = home_tar(&home, file.as_ref().map(|(n, t)| (n.as_str(), t.as_str()))).map_err(|e| format!("could not pack the harness's files: {e}"))?;
+        self.inner
+            .docker
+            .upload_to_container(
+                &req.container_name,
+                Some(bollard::container::UploadToContainerOptions { path: CONTAINER_CLAUDE_DIR, no_overwrite_dir_non_dir: "true" }),
+                tar.into(),
+            )
+            .await
+            .map_err(|e| ContainerError::from(e).user_message())
+    }
+}
+
+#[cfg(test)]
+#[path = "acp_start_tests.rs"]
+mod tests;

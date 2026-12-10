@@ -32,6 +32,7 @@ pub mod pull;
 pub mod reap;
 pub mod argv;
 pub mod acp_channel;
+pub mod acp_start;
 pub mod cli;
 pub mod cli_release;
 pub mod upload;
@@ -1284,7 +1285,10 @@ impl ContainerManager {
                 ..Default::default()
             });
         }
-        all_mounts.push(cli_dir_mount(container_name));
+        // A volume the caller mounts there (the shared, read-only copy of an ACP harness's CLI) replaces the per-agent one.
+        if !volumes.iter().any(|v| parse_volume_spec(v).is_some_and(|(_, target, _)| target == CONTAINER_CLI_DIR)) {
+            all_mounts.push(cli_dir_mount(container_name));
+        }
         all_mounts.extend(mounts);
         all_mounts.extend(self.cache_mounts_for_new(container_name, image, &all_mounts).await);
 

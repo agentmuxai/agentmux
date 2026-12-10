@@ -1,0 +1,203 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The start of an ACP harness that runs in its agent's container (SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md section 3).
+//!
+//! The controller's `start` is synchronous and the container is not ready for seconds (an image to pull, a CLI to install), so
+//! the session is registered at once, with its `initialize` waiting in the channel, and a task makes the container and starts the
+//! harness. Messages that come in meanwhile wait in the same channel. A stop that comes first ends the task before it starts
+//! anything.
+
+use super::*;
+use crate::backend::container::acp_start::{self, AcpContainer, HomeConfig, PaneReport};
+use crate::backend::container::{ContainerMountSpec, CONTAINER_WORKSPACE_DIR};
+use crate::backend::runtime_adapter::{RuntimeAdapter, RuntimeKind};
+
+impl AcpController {
+    /// A second handle on the same controller state, for the task that finishes the start: every field that is shared is shared.
+    fn task_view(&self) -> AcpController {
+        AcpController {
+            tab_id: self.tab_id.clone(),
+            block_id: self.block_id.clone(),
+            inner: Arc::clone(&self.inner),
+            broker: self.broker.clone(),
+            event_bus: self.event_bus.clone(),
+            mstore: self.mstore.clone(),
+            identity_store: self.identity_store.clone(),
+            filestore: self.filestore.clone(),
+            health_monitor: Arc::clone(&self.health_monitor),
+            next_rpc_id: Arc::clone(&self.next_rpc_id),
+            outstanding_prompt_ids: Arc::clone(&self.outstanding_prompt_ids),
+            srv_cancelled_prompts: Arc::clone(&self.srv_cancelled_prompts),
+            start_lock: Mutex::new(()),
+            auth_key: self.auth_key.clone(),
+        }
+    }
+
+    /// Starts the harness of the agent on `meta` in its container. Everything but the container itself is done here: the session is
+    /// registered, `initialize` is queued, and what the container needs is handed to a task.
+    pub(super) fn start_in_container(
+        &self,
+        meta: &crate::backend::obj::MetaMapType,
+        provider: &str,
+        cwd: &str,
+        args: Vec<String>,
+        mcp_json: Option<String>,
+    ) -> Result<(), String> {
+        let provider = crate::backend::providers::resolve_provider_alias(provider).to_string();
+        if !acp_start::runs_in_container(&provider) {
+            return Err(format!("{provider} does not run in a container yet. Run it on the host."));
+        }
+        let container_name = crate::backend::container::container_of_meta(meta).ok_or("this pane's agent has no id to name a container by")?;
+        // The harness as the image names it: the pane's own word, else the provider's usual command.
+        let command = crate::backend::obj::meta_get_string(meta, "agent:container_command", "");
+        let command = if command.is_empty() {
+            crate::backend::providers::get_provider(&provider).map(|p| p.cli_command.to_string()).unwrap_or_default()
+        } else {
+            command
+        };
+
+        let host_env = self.spawn_env(meta);
+        let (env, home_config) = self.container_env(&host_env, &provider);
+        let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd);
+        // A harness other than Claude Code has no Claude login or memory to bring in.
+        mount_spec.staged_login_config_dir = None;
+        mount_spec.memory_host_dir = None;
+        let agent_id = crate::backend::obj::meta_get_string(meta, "agentId", "");
+        if let Some(store) = &self.mstore {
+            mount_spec.limits = crate::backend::container::limits::ContainerLimits::of_agent(store, &agent_id);
+        }
+        // What `set_files` may upload from: the folder the container sees as /workspace.
+        crate::backend::spawn_env::workspaces::record_container_workspace(&self.block_id, mount_spec.workspace_host_dir.as_deref());
+        let volumes: Vec<String> = serde_json::from_str(&crate::backend::obj::meta_get_string(meta, "agent:container_volumes", "[]")).unwrap_or_default();
+        let report = match (&self.broker, &self.filestore, &self.mstore) {
+            (Some(broker), Some(filestore), Some(mstore)) => Some(PaneReport { broker: broker.clone(), filestore: filestore.clone(), mstore: mstore.clone() }),
+            _ => None,
+        };
+        let request = AcpContainer {
+            block_id: self.block_id.clone(),
+            container_name,
+            image: crate::backend::obj::meta_get_string(meta, "agent:container_image", ""),
+            volumes,
+            mount_spec,
+            provider_id: provider,
+            command,
+            args,
+            env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            home_config,
+            report,
+        };
+
+        let generation = self.begin_process();
+        let (kill_tx, kill_rx) = tokio::sync::oneshot::channel::<bool>();
+        let msg_rx = self.register_running(0, kill_tx);
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.in_container = true;
+            inner.mcp_json = mcp_json;
+            inner.mcp_env = env;
+        }
+        self.send_initialize_at(CONTAINER_WORKSPACE_DIR.to_string());
+        tokio::spawn(self.task_view().finish_container_start(generation, request, msg_rx, kill_rx));
+        Ok(())
+    }
+
+    /// The environment the harness is given in the container: this pane's own, as a container agent gets it (the token in the
+    /// place of the instance key, host-only names left out), with what is the container's own for the harness, and the config
+    /// file the harness's endpoint is written into.
+    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str) -> (HashMap<String, String>, Option<HomeConfig>) {
+        let mut host = host_env.clone();
+        let adapter = RuntimeKind::Container.adapter();
+        if let Ok(local) = std::env::var("AGENTMUX_LOCAL_URL") {
+            host.insert("AGENTMUX_LOCAL_URL".to_string(), adapter.srv_endpoint(&local));
+        }
+        let mut env: HashMap<String, String> = adapter.credentials(&self.block_id, &host).into_iter().collect();
+        let home_config = match provider {
+            "hermes" => Some(hermes_container_env(&mut env)),
+            _ => None,
+        };
+        (env, home_config)
+    }
+
+    /// Makes the container and starts the harness in it, then connects the session's pipes; a failure ends the session.
+    async fn finish_container_start(
+        self,
+        generation: u64,
+        request: AcpContainer,
+        msg_rx: mpsc::Receiver<String>,
+        mut kill_rx: tokio::sync::oneshot::Receiver<bool>,
+    ) {
+        let made = tokio::select! {
+            made = async {
+                let manager = crate::backend::container::mounts::read_exec::installed_manager().await?;
+                manager.prepare_acp_container(&request).await?;
+                Ok::<_, String>(manager)
+            } => made,
+            _ = &mut kill_rx => return,
+        };
+        let launched = match made {
+            Ok(manager) => manager.launch_acp(&request).await,
+            Err(e) => Err(e),
+        };
+        match launched {
+            Ok(session) => {
+                self.spawn_stderr_drain(session.stderr);
+                self.spawn_stdin_writer(session.stdin, msg_rx);
+                self.spawn_stdout_reader(session.stdout);
+                self.wait_for_process(generation, spawn_steps::AcpProcess::Container(session.process), kill_rx);
+            }
+            Err(e) => self.fail_container_start(generation, &request, &e),
+        }
+    }
+
+    /// The start did not get as far as a session: say why in the pane and end the session as an exit does.
+    fn fail_container_start(&self, generation: u64, request: &AcpContainer, error: &str) {
+        tracing::warn!(block_id = %self.block_id, error, "ACP harness could not start in its container");
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.generation != generation {
+                return;
+            }
+            inner.proc_exit_code = -1;
+            inner.stdin_tx = None;
+            inner.kill_tx = None;
+            Self::set_status(&mut inner, STATUS_DONE);
+        }
+        self.health_monitor.set_active_turn(false);
+        if let Some(report) = &request.report {
+            let frame = crate::backend::cli_notice::container_start_frame(
+                &uuid::Uuid::new_v4().to_string(),
+                &request.provider_id,
+                "",
+                crate::backend::cli_notice::ContainerStartState::Failed,
+                None,
+                None,
+                Some(error),
+            );
+            crate::backend::cli_notice::append_to_pane(&report.broker, &report.filestore, &report.mstore, &self.block_id, &frame);
+        }
+        self.publish_status();
+    }
+}
+
+/// Hermes in a container (`pub(super)` for its tests): its home is a folder of the agent's own volume, and an endpoint the agent names is written into that
+/// home's `config.yaml` (`hermes_model_block`), with a loopback address changed to the one a container reaches this machine by.
+pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeConfig {
+    env.insert("HERMES_HOME".to_string(), acp_start::provider_home("hermes"));
+    let url = env.get("OPENAI_BASE_URL").map(|u| crate::backend::container::rewrite_local_url_for_container(u.trim())).filter(|u| !u.is_empty());
+    if let Some(url) = &url {
+        env.insert("OPENAI_BASE_URL".to_string(), url.clone());
+    }
+    let model = env.get("HERMES_MODEL").map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    HomeConfig {
+        file: "config.yaml".to_string(),
+        edit: Box::new(move |existing| match super::super::hermes_model_block::edit(existing, url.as_deref(), model.as_deref()) {
+            super::super::hermes_model_block::Edit::Write(text) => Some(text),
+            super::super::hermes_model_block::Edit::Keep => None,
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "acp_container_tests.rs"]
+mod tests;

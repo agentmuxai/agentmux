@@ -600,6 +600,10 @@ pub(super) fn open_controller_type(agent: &AgentDefinition, provider: &providers
     let runtime = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&agent.agent_type).adapter();
     if !runtime.can_host(provider.controller_type) { return Err(format!("{} runs on the host, not in a container", provider.id)); }
     let controller_type = provider.controller_type_str();
+    // An ACP harness that runs in a container is driven by the ACP controller, which starts it there.
+    if runtime.kind().is_container() && controller_type == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
+        return Ok("acp");
+    }
     // Container agents use per-turn docker exec; the subprocess controller
     // is required regardless of what the provider defaults to (claude returns
     // "persistent", which causes AgentInput to skip the container exec path).

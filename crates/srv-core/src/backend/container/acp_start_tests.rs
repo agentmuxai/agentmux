@@ -1,0 +1,59 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+#[test]
+fn hermes_runs_in_a_container_and_the_others_do_not_yet() {
+    assert!(runs_in_container("hermes"));
+    assert!(runs_in_container("hermes-agent"), "an alias is the same harness");
+    for other in ["claude", "codex", "gemini", "grok", "pi", "opencode", "dsh", "muse", "copilot", ""] {
+        assert!(!runs_in_container(other), "{other}");
+    }
+}
+
+#[test]
+fn a_harness_keeps_its_files_under_the_agents_own_volume() {
+    assert_eq!(provider_home("hermes"), "/home/agent/.claude/hermes");
+}
+
+#[test]
+fn the_harness_runs_through_sh_with_the_install_folders_after_the_images_path() {
+    let argv = harness_argv("hermes", &["acp".to_string()]);
+    assert_eq!(&argv[..2], ["sh", "-c"]);
+    assert!(argv[2].starts_with(r#"PATH="$PATH:/home/agent/.agentmux/cli/node_modules/.bin:"#), "{}", argv[2]);
+    assert!(argv[2].ends_with(r#"export PATH; exec "$@""#), "{}", argv[2]);
+    assert_eq!(&argv[4..], ["hermes", "acp"], "the command and its arguments go through as they are");
+}
+
+fn entries(tar_bytes: &[u8]) -> Vec<(String, u64, u32, String)> {
+    let mut archive = tar::Archive::new(tar_bytes);
+    archive
+        .entries()
+        .unwrap()
+        .map(|e| {
+            let mut e = e.unwrap();
+            let path = e.path().unwrap().to_string_lossy().into_owned();
+            let (uid, mode) = (e.header().uid().unwrap(), e.header().mode().unwrap());
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut e, &mut text).unwrap();
+            (path, uid, mode, text)
+        })
+        .collect()
+}
+
+#[test]
+fn the_home_is_made_as_folders_owned_by_the_agent_user() {
+    let tar = home_tar("/home/agent/.claude/hermes", None).unwrap();
+    let got = entries(&tar);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].0.as_str(), got[0].1, got[0].2), ("hermes/", AGENT_UID, 0o700));
+}
+
+#[test]
+fn a_config_file_goes_in_the_home_private_to_the_agent_user() {
+    let tar = home_tar("/home/agent/.claude/hermes", Some(("config.yaml", "model:\n"))).unwrap();
+    let got = entries(&tar);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[1], ("hermes/config.yaml".to_string(), AGENT_UID, 0o600, "model:\n".to_string()));
+}

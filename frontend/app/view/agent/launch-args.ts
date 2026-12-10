@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isContainerAgentMode } from "@/util/runtime-kind";
+import { getCliCatalogEntry } from "./defaults/cli-catalog";
 
 /**
  * Which launch args a pane spawns with — the one rule that decides whether an
@@ -34,6 +35,7 @@ import { isContainerAgentMode } from "@/util/runtime-kind";
 
 /** The subset of a provider definition this decision needs. */
 export interface LaunchArgsProvider {
+    id?: string;
     controllerType?: string;
     launchArgs: string[];
     persistentLaunchArgs?: string[];
@@ -53,13 +55,17 @@ export function isPersistentLaunch(provider: LaunchArgsProvider, agentMode: stri
  * The block controller a launch runs under. A container agent always runs on
  * the per-turn subprocess path, which execs into its container: the
  * persistent and ACP controllers spawn on the host, so either would escape the
- * sandbox. Matches srv's `agent_open.rs`.
+ * sandbox. The one exception is an ACP harness that srv starts in the container
+ * itself (the catalog's `containerSupported`). Matches srv's `agent_open.rs`.
  */
 export function launchController(
     provider: LaunchArgsProvider & { controllerType?: string },
     agentMode: string | undefined,
 ): "persistent" | "subprocess" | "acp" | "msp" | "cmd" {
-    if (isContainerAgentMode(agentMode)) return "subprocess";
+    if (isContainerAgentMode(agentMode)) {
+        const runsInContainer = provider.controllerType === "acp" && getCliCatalogEntry(provider.id ?? "")?.containerSupported;
+        return runsInContainer ? "acp" : "subprocess";
+    }
     if (provider.controllerType === "terminal") return "cmd";
     if (provider.controllerType === "acp") return "acp";
     if (provider.controllerType === "msp") return "msp";

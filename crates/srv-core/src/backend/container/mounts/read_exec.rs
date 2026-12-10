@@ -102,6 +102,14 @@ pub fn install(handle: &Arc<ContainerRuntimeHandle>) {
     let _ = RUNTIME.set(Arc::clone(handle));
 }
 
+/// The container manager of the runtime named at start-up, or the plain-language reason there is none.
+pub async fn installed_manager() -> Result<ContainerManager, String> {
+    match RUNTIME.get() {
+        Some(handle) => handle.get_or_explain().await,
+        None => Err("No container runtime is running.".to_string()),
+    }
+}
+
 /// Whether the containers' status says `container` is there and not running.
 fn known_not_running(container: &str) -> bool {
     crate::backend::container_status::hub()
