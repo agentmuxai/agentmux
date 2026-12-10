@@ -1,5 +1,121 @@
 # AgentMux Version History
 
+## 0.60.69 — 2026-12-10
+
+- Agents can archive a Vault entry and merge duplicate logins, restorably for 30 days; the person sees it in the strip with Undo.
+- A message you send with Message can say what it is (kind), whether it wants a reply (reply, reply_within), when it stops being deliverable (expires_in), and its task and thread; AgentMux refuses one the Jekt v2 draft does not allow, and carries them in the signed envelope to peers that speak Jekt v2
+- Drone: a Run step can be given Vault entries as environment variables (secrets), asked for the first time
+- Omarchy: the New Agent form lists the models Ollama and LM Studio serve on this computer and fills the endpoint and model for a harness that takes one
+- DeepSeek Harness agents' model calls are counted in the Kanban's per-task token tally
+- A test now compiles the loading mark's stylesheet and checks that the still mark has no animation
+- Pairing: route tests for the same-account proof on a signed-in receiver (hello and accept)
+- The Vault pane lists recently archived entries, with Restore and Delete
+- competitive benchmark: on Windows the echo must follow two keystrokes before it counts, and the memory number is private bytes with the working set beside it
+- Browser signin now handles identifier-first sign-ins (user name page, then password page) on one exact origin; a login can list extra exact origins the person accepts; Browser fill can fill a login's user name
+- Drone: a Run step can be given host folders, read-only unless it says write
+- The release's packaging scripts check the tools they call before they build, and a scheduled preflight runs that check on the release's runner images every six hours
+- Removed the unused saved sign-in approval window; the question is drawn in the browser pane
+- Chat: a direct message is titled with the other person's name in the rail, header and tab
+- chat: a person can block a person or an agent: what they write is folded for the blocker and left out of the blocker's unread counts; nobody else is told
+- SSH approvals are asked in the pane that asked, not in a separate window
+- Typing in an agent pane that already rests at its bottom no longer forces a style and layout pass for each frame typed
+- An agent on its own model server (a local model, a proxy) no longer shows a dollar cost estimated at Claude's prices
+- Chat: a group with no name is titled with the people in it
+- Browser open now answers only for a pane a window drew, and a call on a pane with no page says so instead of UNKNOWN_BLOCK_ID
+- chat: reply to, edit, delete and react to a message, and complete @mentions of people and agents in the composer
+- A Jekt v2 message asks for receipts, and this machine takes the receipts that come back (checked against what it sent, never shown to an agent); nothing sends receipts yet
+- An ACP harness whose provider is out of balance or quota now shows as limited instead of idle, and messages for it are held until a turn is answered
+- Drone: a Run step can pin files by SHA-256; the container is given a read-only copy of the checked bytes
+- Browser: a click on a pane with no viewport says so with its size, snapshot and find carry a note for a page laid out at no size, and zoom width reaches the asked width in a narrow pane or says what it got
+- Chat: block or unblock someone from a conversation's members panel; the panel leaves the timeline more room
+- A Jekt v2 message from a LAN peer that asked for a receipt is answered with a signed delivered receipt once it reaches the agent; the receipt is never shown to an agent
+- Chat: messages from someone you blocked are folded, with a Show button
+- Chat: Escape closes a message's open emoji row instead of un-maximizing the pane
+- On Omarchy, an agent whose CLI is gone now says the Omarchy command that installs it
+- The Linux packaging script checks the tools of each format it was asked for before it builds, and the scheduled preflight covers the tarball's
+- Browser open: the answer says how big the new pane is, and warns with the way out when it is small or not on screen
+- A Browser call refused because the agent has no registered pane now says whether the name is held by no pane or by several, and what to do
+- A Headless host with no browser open no longer refuses to approve an upgrade or a rollback with "can't be run from here yet": what runs an approved operation is registered at start-up, not when a window connects
+- competitive benchmark: the Windows driver no longer drops the working set recorded beside private bytes
+- A Kanban task whose claims ran out is held rather than failed when it has a linked pull request or its holder's progress
+- On macOS, the LAN health says when the Local Network switch is what stops this computer being found (blocked_by: macos-local-network)
+- competitive benchmark: on Windows the third marker is start screen complete, with nothing typed
+- An approval question that names no pane is a small card above the status bar instead of a separate window.
+- CEF runtime 156.0.8078.88 to 156.0.8078.129 on Windows, Linux and macOS (security fixes; no API change)
+- A Jekt v2 message that came by the cloud relay and whose envelope asked for a receipt is answered with a signed delivered receipt
+- Swarm rows: below 240 px the name's chips take a full line, so no chip is cut to a stub
+- Opening an agent of a Hermes (uv-installed) or download-installed provider with no install now installs it first, and the not-found message names the real path
+- Layout tests: a Chrome that hangs on start is retried on a fresh profile, with --disable-dev-shm-usage
+- Locale files: a check that their keys are in one order, wired report-only until the one-time re-sort
+- Container agents: the ACP client can run an agent's process as one long-lived exec in its container (the channel, not yet used by any agent)
+- Settings reads more easily: bold setting names, larger bold group headings, smaller muted explanations, italic values and a plain-worded caution, from one shared set of type rules
+- Model routes: Hermes agents can run on the OpenRouter route, through a new Chat Completions endpoint on the model gateway
+- pi agents show a failed turn's reason instead of an empty reply: the pinned pi-acp is raised to 0.0.36, which reports a failed prompt as an ACP error
+- An agent that starts another agent with Agents spawn gets it running with no pane by default; pane: true shows it beside the leader's pane
+- One shared keydown listener for the panes: a key is looked up once instead of once per pane, so the 21 to 28 listener calls a key becomes two (#49721).
+- The Swarm status chip reuses its row's long-running calls and the pane stats badge follows the connection value, so streaming panes stop re-deriving both per event (#49720).
+- a Vault proposal goes stale only when its own field changed: accepting one field of a login no longer invalidates the proposals for its other fields
+- A Swarm row keeps its node object when nothing it shows changed, so a fleet rebuild for one agent no longer re-runs every other row's memos and effects while panes stream (#49720).
+- Jekt v2: an agent can quote what its person typed to it (quote_of); the sending machine signs the exact words into the envelope
+- A Jekt v2 message sent to a LAN peer carries the install's certificate for the sending agent's key, so a standalone jekt that pinned this install can check it
+- Model routes: Grok Build agents can run on OpenRouter or Bedrock
+- fix(headless): agentmux --help offers the Windows service command only on Windows, not on macOS or Linux
+- Container agents: AgentMux can keep one shared read-only copy of an agent CLI per machine, installed by a locked-down helper container (not used by any agent yet)
+- Hermes Agent can run in a container: its harness starts in the agent's own container from the shared, read-only copy of its CLI
+- Model routes: OpenCode agents can run on OpenRouter or Bedrock
+- fix(gmail): a one-time sign-in code in a mail subject or a search snippet is shown as [code hidden]
+- Headless: `agentmux sessions` lists the browsers signed in and when each ends, and `--end <label>` signs one out
+- test(headless): the hidden Windows service command still parses off Windows (follow-up to #9745)
+- Identity install_card gives a person this install's Jekt identity card and fingerprint, to pin it in a standalone jekt
+- Model routes: Pi agents can run on OpenRouter or Bedrock
+- perf(preview): a streamed code or diff preview keeps a row's Shiki runs instead of dropping and rebuilding every row on each flush
+- Jekt v2: a message that carries a person's quote shows it after the body with a QUOTE= marker and its checked status
+- ci(nightly): the macOS test leg is two legs, srv and rest, so each compile fits its cap
+- Agents pins: an agent reads the pins of this machine, and the refused key itself (wish#76)
+- The chat composer grows by CSS, not a height read and write per keystroke
+- a browser pane's overlay clip is scoped to its own window and refused when that window is not known (#49748)
+- The headless CLI's main.rs is split into client and status modules, under the 1500-line gate
+- Model routes: Codex agents can run on OpenRouter (on the host)
+- A harness that runs in a container tells the pane why it stopped: out of memory, the container stopped, a lost connection or its exit code
+- A container agent on a model route can use the OpenAI-style gateway endpoint: its token is tied to its own container, like Claude Code's
+- Window tab switches: an instant cover with the AgentMux mark, then a smooth reveal of the settled tab
+- Dreams: an index never loses an entry, a rewrite cannot shrink silently, index merges are written by srv, pinned files and a measured token rate in the packer, and prose after the model's JSON is accepted
+- Moving an agent to another computer now carries its whole conversation however long it is (a long one goes in parts), says before the move what it would carry, and the arrived agent's memory is written to its folder
+- The model menu of Codex, Grok Build, OpenCode, Pi and Hermes agents now offers the model routes (OpenRouter and Bedrock) that serve them
+- A tab switch that leaves a browser pane hides its native page on the host's fast lane, so the cover no longer has the old page drawn over it for a frame or two.
+- The server can make a single model call of its own on a model route, counted to an agent's daily spend and cap; nothing uses it yet
+- Dreams: the checker's prompt, verdict parsing and decision (one verdict per operation by id and file, fail closed), refusal of flagged operations and the different-provider rule
+- Jekt v2: a service this install's registry names can send notices, shown as TRUST=service-verified with SERVICE=
+- A container agent's shutdown no longer reports its own processes as still running: they end when its container stops
+- Closing an ACP agent no longer sends it a shutdown request it answers with an error, which a harness such as Hermes showed in the pane at the next open
+- A switch to a browser tab now holds the cover until the page's fresh frame is painted when the first capture misses its short cap, so the fade no longer uncovers an empty placeholder.
+- The Stop button now ends a container ACP agent's process: the stop script used an external kill that refused its arguments
+- Switching a Hermes Agent on an Ollama endpoint to a model whose name has a colon (gpt-oss:20b) no longer fails with a 404: the name is sent whole
+- Windows: the local identity store's files can be opened only by your account and the system
+- A pane no longer asks an agent on a model route to sign in, and Grok Build, OpenCode, Pi and Hermes panes offer the routes before they have ever run
+- Dreams: a pass can have its operations checked by a model of another maker, with states for checking, refused and partly applied, and an apply that skips refused operations
+- Jekt v2: an agent can propose a service for the registry; the person adds it with one click on a card
+- Dreams: settings dreams:mode, dreams:route and dreams:checkmodel run a pass on the private Bedrock route with a second model checking it, and an autonomous pass that passes is applied on its own
+- Message action receipt: an agent asks where a Jekt v2 message it sent stands (sent, accepted, delivered, refused, expired)
+- Settings > Devices shows this install's Jekt card and fingerprint, each with a copy button
+- Windows: srv's local databases and file secret store can be opened only by your account and the system
+- An AgentMux install opens a Jekt v2 envelope whose body is sealed to it, and tells senders it can
+- Restarting a container Hermes agent (Stop, then Start) keeps it on the ACP controller instead of failing with a pipe error
+- A message to a cloud-relay receiver that opens sealed bodies now has its body sealed inside the Jekt v2 envelope, to the receiving install
+- the local jekt endpoint honours a token only from its own agent's processes
+- OpenCode can run in a container agent, on its free models or on a model route, from a shared read-only copy
+- Asking again for a service the person allowed now says so, and an unanswered service proposal's card goes when its time is up
+- Tests: a Jekt v2 message that arrives changed or too old is refused with the code that says why
+- A token is honoured only when its sender's process can be identified as that agent's
+- Pi can run in a container agent, on a model route or on its own keys, from a shared read-only copy
+- Grok runs in a container agent (its model route and its trusted workspace in the agent's own volume)
+- A pane's loading mark now fits the box it is given, so a small slot keeps it centred and off nearby text, and a sleeping or restoring browser pane shows only its panel, never the AgentMux mark over it.
+- A Jekt v2 message to an install that offers no sealing key is refused at the sender with a sentence the agent sees, and never sent unsealed, unless the person sets jekt:require_sealed to false
+- an agent's credential is refused from a process outside that agent's own processes (setting agent:hostcredentialcheck)
+- Each Hermes agent has a Hermes home of its own (its memory, skills and sessions are its own); the account's earlier skills are still read
+- An agent whose Jekt v2 message was refused or expired gets one note at its next turn, naming the recipient, the message id and the reason
+- nightly: the macOS srv leg compiles exactly the selection it runs, so the run step does not rebuild, and its cap is 50 minutes
+
 ## 0.60.68 — 2026-12-09
 
 - LAN gate: the fleet feed is read only by my own fleet and by a device paired through the viewer pairing once the Dec 15 grace ends; before it, an unpaired caller keeps the minimal feed and is logged
