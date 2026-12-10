@@ -69,6 +69,19 @@ pub(super) fn served_body(request: &[u8], chosen: &str, route: &catalog::Route) 
     gw::with_served_model(request, chosen, |named| route.model(named).is_some())
 }
 
+/// The body a route is sent on `tail` (Bedrock's has its own steps), and the model the answer is counted at.
+fn body_for(route: &'static catalog::Route, tail: &str, chosen: &'static catalog::Model, request: &[u8]) -> (Vec<u8>, &'static catalog::Model) {
+    let serves = |named: &str| route.model(named).is_some();
+    // Chat Completions and Responses: the body is made safe to send, and what is counted is the model it then names.
+    let sent = match tail {
+        gw::CHAT_PATH => gw::chat_body(request, chosen.id, serves),
+        gw::RESPONSES_PATH => gw::responses_body(request, chosen.id, serves),
+        _ => return (served_body(request, chosen.id, route), chosen),
+    };
+    let counted = gw::named_model(&sent).and_then(|named| route.model(&named)).unwrap_or(chosen);
+    (sent, counted)
+}
+
 /// A header value marked sensitive, so no log of the request prints it.
 pub(super) fn sensitive(key: &str) -> header::HeaderValue {
     let mut value = header::HeaderValue::from_str(key).unwrap_or_else(|_| header::HeaderValue::from_static(""));
@@ -171,13 +184,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             }
             (bedrock::with_profile_model(&served, profile), forwarded)
         }
-        // Chat Completions: the body is made safe to send, and what is counted is the model it then names.
-        Some(m) if tail == gw::CHAT_PATH => {
-            let sent = gw::chat_body(&bytes, m.id, |named| route.model(named).is_some());
-            let counted = gw::named_model(&sent).and_then(|named| route.model(&named)).unwrap_or(m);
-            (sent, counted)
-        }
-        Some(m) => (gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), m),
+        Some(m) => body_for(route, &tail, m, &bytes),
         None => {
             let model = catalog::key_route_price(&super::model_gateway_key::requested_model(&bytes));
             (bytes.to_vec(), model)

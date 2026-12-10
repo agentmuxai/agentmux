@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(peer_label("claude", Some(&on_route)).as_deref(), Some("DeepSeek V4.1 Flash via OpenRouter"));
         // No choice, or a saved one that no longer validates (another harness, an unknown model): the harness's own sign-in.
         assert_eq!(peer_label("claude", None), None);
-        assert_eq!(peer_label("codex", Some(&on_route)), None);
+        assert_eq!(peer_label("gemini", Some(&on_route)), None);
         let gone = Choice { route: "openrouter".into(), model: "nobody/retired".into() };
         assert_eq!(peer_label("claude", Some(&gone)), None);
     }

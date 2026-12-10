@@ -65,11 +65,20 @@ pub enum Protocol {
     Messages,
     /// OpenAI's Chat Completions API.
     ChatCompletions,
+    /// OpenAI's Responses API.
+    Responses,
 }
 
 /// The harnesses AgentMux can point at a route, and the protocol each speaks. A harness is here once its spawn is given
 /// the gateway's address ([`super::launch`]).
-const HARNESSES: &[(&str, Protocol)] = &[("claude", Protocol::Messages), ("grok", Protocol::Messages), ("opencode", Protocol::Messages), ("pi", Protocol::Messages), ("hermes", Protocol::ChatCompletions)];
+const HARNESSES: &[(&str, Protocol)] = &[
+    ("claude", Protocol::Messages),
+    ("codex", Protocol::Responses),
+    ("grok", Protocol::Messages),
+    ("opencode", Protocol::Messages),
+    ("pi", Protocol::Messages),
+    ("hermes", Protocol::ChatCompletions),
+];
 
 /// A way to reach models for the harnesses that speak one of its protocols.
 #[derive(Debug, Clone, Copy)]
@@ -236,7 +245,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         id: "openrouter",
         label: "OpenRouter",
-        protocols: &[Protocol::Messages, Protocol::ChatCompletions],
+        protocols: &[Protocol::Messages, Protocol::ChatCompletions, Protocol::Responses],
         base_url: "https://openrouter.ai/api",
         key_label: "OpenRouter API key",
         models: OPENROUTER_MODELS,
@@ -400,7 +409,7 @@ mod tests {
         assert!(validate("claude", "openrouter", "").is_ok());
         assert!(validate("claude", "openrouter", "deepseek/deepseek-v4-pro-0813[1m]").is_ok());
         assert!(validate("claude", "nowhere", "").unwrap_err().contains("openrouter"));
-        assert!(validate("codex", "openrouter", "").unwrap_err().contains("serves claude"));
+        assert!(validate("gemini", "openrouter", "").unwrap_err().contains("serves claude"));
         assert!(validate("claude", "openrouter", "gpt-5").unwrap_err().contains("deepseek/deepseek-v4.1-flash-1017"));
     }
 

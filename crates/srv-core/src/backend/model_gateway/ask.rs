@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn a_route_that_cannot_be_used_says_why() {
         assert!(resolve("claude", Some("nowhere"), None, None, has_key).unwrap_err().contains("openrouter"));
-        assert!(resolve("codex", Some("openrouter"), None, None, has_key).unwrap_err().contains("serves claude"));
+        assert!(resolve("gemini", Some("openrouter"), None, None, has_key).unwrap_err().contains("serves claude"));
         let missing = resolve("claude", Some("openrouter"), None, None, |_| false).unwrap_err();
         assert!(missing.starts_with("KEY_MISSING") && missing.contains("OpenRouter API key"), "{missing}");
     }
@@ -137,6 +137,6 @@ mod tests {
         assert_eq!(all["routes"][0]["key_present"], false);
         assert_eq!(all["routes"][0]["models"][0]["default"], true);
         assert!(all["routes"][0]["models"][0]["price_in_per_million"].as_f64().unwrap() > 0.0);
-        assert!(listing(Some("codex"), has_key)["routes"].as_array().unwrap().is_empty());
+        assert!(listing(Some("gemini"), has_key)["routes"].as_array().unwrap().is_empty());
     }
 }

@@ -53,7 +53,7 @@ mod tests {
         let all = listed(&state, serde_json::json!({})).await;
         assert_eq!(all["routes"][0]["key_present"], true);
         assert!(!serde_json::to_string(&all).unwrap().contains("sk-or-test"));
-        assert!(listed(&state, serde_json::json!({ "harness": "codex" })).await["routes"].as_array().unwrap().is_empty());
+        assert!(listed(&state, serde_json::json!({ "harness": "gemini" })).await["routes"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]

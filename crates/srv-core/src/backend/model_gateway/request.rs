@@ -10,6 +10,8 @@ use serde_json::Value;
 
 /// The path a Chat Completions harness posts to.
 pub const CHAT_PATH: &str = "v1/chat/completions";
+/// The Responses path.
+pub const RESPONSES_PATH: &str = "v1/responses";
 
 /// The model paths of a route's protocols. Anything else is refused, so the gateway is not a way to
 /// reach the rest of the upstream's API with the person's key.
@@ -17,19 +19,32 @@ pub fn path_allowed(protocols: &[Protocol], tail: &str) -> bool {
     let of = |protocol: &Protocol| match protocol {
         Protocol::Messages => matches!(tail, "v1/messages" | "v1/messages/count_tokens"),
         Protocol::ChatCompletions => tail == CHAT_PATH,
+        Protocol::Responses => tail == RESPONSES_PATH,
     };
     protocols.iter().any(of) || (tail == "v1/models" && !protocols.is_empty())
 }
 
-/// A Chat Completions body as the route may be sent it. The model is one the route serves (`chosen` when it names none
-/// that does). `models`, a list of fallbacks, is taken out: it could name models the route does not serve. A streamed
-/// answer is asked for its usage, without which nothing is counted against the daily caps. The body is written again from
-/// what was read, so what goes upstream is what was checked; one that is not a JSON object goes on as it is.
-pub fn chat_body(body: &[u8], chosen: &str, serves: impl Fn(&str) -> bool) -> Vec<u8> {
-    let Ok(Value::Object(mut json)) = serde_json::from_slice::<Value>(body) else { return body.to_vec() };
+/// The body as an object naming one model the route serves (`chosen` when it names none that does) and no `models`, a
+/// list of fallbacks, which could name models the route does not serve. `None` when the body is not a JSON object.
+fn with_own_model(body: &[u8], chosen: &str, serves: impl Fn(&str) -> bool) -> Option<serde_json::Map<String, Value>> {
+    let Ok(Value::Object(mut json)) = serde_json::from_slice::<Value>(body) else { return None };
     let model = json.get("model").and_then(Value::as_str).filter(|m| serves(m)).unwrap_or(chosen).to_string();
     json.insert("model".to_string(), Value::String(model));
     json.remove("models");
+    Some(json)
+}
+
+/// A Responses body as the route may be sent it ([`with_own_model`]), written again from what was read. A streamed
+/// answer carries its usage without being asked.
+pub fn responses_body(body: &[u8], chosen: &str, serves: impl Fn(&str) -> bool) -> Vec<u8> {
+    with_own_model(body, chosen, serves).and_then(|json| serde_json::to_vec(&json).ok()).unwrap_or_else(|| body.to_vec())
+}
+
+/// A Chat Completions body as the route may be sent it ([`with_own_model`]). A streamed answer is asked for its usage,
+/// without which nothing is counted against the daily caps. The body is written again from what was read, so what goes
+/// upstream is what was checked; one that is not a JSON object goes on as it is.
+pub fn chat_body(body: &[u8], chosen: &str, serves: impl Fn(&str) -> bool) -> Vec<u8> {
+    let Some(mut json) = with_own_model(body, chosen, serves) else { return body.to_vec() };
     if json.get("stream").and_then(Value::as_bool) == Some(true) {
         let options = json.entry("stream_options").or_insert_with(|| Value::Object(Default::default()));
         if !options.is_object() {
@@ -171,6 +186,18 @@ mod tests {
         assert!(out.get("authorization").is_none() && out.get("x-api-key").is_none());
         assert_eq!(out.get("anthropic-version").unwrap(), "2023-06-01");
         assert_eq!(out.get("accept-encoding").unwrap(), "identity");
+    }
+
+    #[test]
+    fn a_responses_body_names_a_served_model_and_no_fallbacks() {
+        let serves = |m: &str| m == "a/chosen";
+        let sent: Value = serde_json::from_slice(&responses_body(br#"{"model":"x/dear","models":["x/dearer"],"stream":true,"input":[]}"#, "a/chosen", serves)).unwrap();
+        assert_eq!((sent["model"].as_str(), sent.get("models"), sent["stream"].as_bool()), (Some("a/chosen"), None, Some(true)));
+        assert!(sent.get("stream_options").is_none());
+        assert_eq!(responses_body(b"not json", "a/chosen", serves), b"not json");
+        assert!(path_allowed(&[Protocol::Responses], RESPONSES_PATH));
+        assert!(!path_allowed(&[Protocol::Messages], RESPONSES_PATH));
+        assert!(!path_allowed(&[Protocol::Responses], "v1/responses/resp_1"), "nothing stored upstream is reached");
     }
 
     #[test]

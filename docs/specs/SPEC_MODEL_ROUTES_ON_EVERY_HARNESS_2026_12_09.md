@@ -1,6 +1,6 @@
 # Spec: model routes (OpenRouter, Bedrock) on every harness that can use them
 
-**Status:** active — approved 2026-12-09. PR 1 (the Chat Completions endpoint and Hermes) is #9735; Grok Build is #9747 (a config in the agent's own `GROK_HOME`); OpenCode is #9753 (its config handed over in `OPENCODE_CONFIG_CONTENT`); Pi follows it (`models.json` in the agent's own `PI_CODING_AGENT_DIR`). Codex and the model menu for them remain. Build order changed at approval: the gateway's Chat Completions endpoint and Hermes come first (the first PR), because running ACP agents in containers needs them; the order of section 6 follows.
+**Status:** active — approved 2026-12-09. PR 1 (the Chat Completions endpoint and Hermes) is #9735; Grok Build is #9747 (a config in the agent's own `GROK_HOME`); OpenCode is #9753 (its config handed over in `OPENCODE_CONFIG_CONTENT`); Pi is #9761 (`models.json` in the agent's own `PI_CODING_AGENT_DIR`); Codex follows it (a Responses pass-through on OpenRouter, and `-c` options on its command line; not yet in containers). The model menu for these harnesses remains. Build order changed at approval: the gateway's Chat Completions endpoint and Hermes come first (the first PR), because running ACP agents in containers needs them; the order of section 6 follows.
 **Author:** Mirin, 2026-12-09.
 
 **Requirement (2026-12-09):** OpenRouter and Bedrock become extended model options on every harness that can use them, not only Claude Code.
