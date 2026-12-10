@@ -38,9 +38,11 @@ describe("a harness AgentMux no longer offers", () => {
         expect(JSON.stringify(PROVIDER_ACCESS).toLowerCase()).not.toContain("antigravity");
     });
 
-    it("is not in the agent seed", () => {
-        const seed = readFileSync(join(ROOT, "crates/srv-core/agent-seed.json"), "utf8").toLowerCase();
-        expect(seed).not.toContain("antigravity");
+    it("is not in the agent seed, which has Antigravity CLI (agy) instead", () => {
+        const seed = JSON.parse(readFileSync(join(ROOT, "crates/srv-core/agent-seed.json"), "utf8"));
+        const providers: string[] = seed.agents.map((a: { provider: string }) => a.provider);
+        for (const id of old) expect(providers, id).not.toContain(id);
+        expect(providers).toContain("agy");
     });
 
     it("has a reason for an agent that used it, and none for a harness that is offered", () => {
