@@ -3,7 +3,7 @@
 
 /**
  * The runtime menu of an ACP harness (Grok Build): the models and effort levels the harness reported, the model it runs, and
- * a pick that is moved onto the open session. It is the one menu Claude and Codex use, with no Mode and no model routes.
+ * a pick that is moved onto the open session. It is the one menu Claude and Codex use, with no Mode, and the model routes that serve the harness.
  */
 
 import { cleanup, render, screen } from "@solidjs/testing-library";
@@ -24,11 +24,13 @@ const GROK_REPORTED = vi.hoisted(() => {
 const setMeta = vi.fn();
 const switchOption = vi.fn();
 const modelPanel = vi.fn();
+const moveAgent = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         SetMetaCommand: (...a: unknown[]) => setMeta(...a),
         AgentHarnessSwitchCommand: (...a: unknown[]) => switchOption(...a),
         AgentModelPanelCommand: (...a: unknown[]) => modelPanel(...a),
+        AgentModelSwitchCommand: (...a: unknown[]) => moveAgent(...a),
         // What srv last recorded of the harness, which the menu asks for as it opens.
         ProvidersModelsCommand: async () => ({ models: GROK_REPORTED }),
     },
@@ -80,6 +82,7 @@ beforeEach(() => {
     setMeta.mockReset().mockResolvedValue(undefined);
     switchOption.mockReset().mockResolvedValue(undefined);
     modelPanel.mockReset().mockResolvedValue({ harness: "grok", current: null, previous: null, routes: [] });
+    moveAgent.mockReset().mockResolvedValue({ changed: true, restarted: 1, failed: [], fresh: 0 });
     reportGrokModels();
 });
 afterEach(() => cleanup());
@@ -90,12 +93,12 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
         expect(screen.getByRole("button", { name: /Runtime settings: Grok 4\.7 · High/ })).toBeInTheDocument();
     });
 
-    it("lists the models the harness reported and the levels of the running model, with no Mode and no routes", async () => {
+    it("lists the models the harness reported and the levels of the running model, with no Mode, and no routes when none serve it", async () => {
         renderDropup(paneMeta("grok-4.7", "high"));
         await open();
         expect(labels()).toEqual(["Grok 4.7", "Grok 4.7 Fast", "Grok 4.5", "Extra High", "High", "Medium", "Low"]);
         expect(screen.queryByText("mode")).toBeNull();
-        expect(modelPanel).not.toHaveBeenCalled();
+        expect(screen.queryByText(/fresh session/i)).not.toBeInTheDocument();
         const [current] = screen.getAllByRole("option", { selected: true });
         expect(current.textContent).toContain("Grok 4.7");
     });
@@ -167,5 +170,73 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
         await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
         expect(screen.queryByRole("button", { name: /failed to apply/ })).toBeNull();
         expect(setMeta).toHaveBeenCalled();
+    });
+});
+
+const GLM = "z-ai/glm-5";
+
+/** What srv answers for a Grok agent that a route serves; `on` marks the model as the one the agent is on. */
+function routed(extra: Record<string, unknown> = {}, on = false) {
+    const model = { id: GLM, label: "GLM 5", free: true, context: 200_000, price_in: 0, price_out: 0, tools: true, thinking: false, images: false, current: on, unavailable: null, compact_first: null, reread_cost_usd: null, ...extra };
+    return {
+        harness: "grok",
+        current: on ? { route: "openrouter", model: GLM } : null,
+        previous: null,
+        routes: [{ id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models: [model] }],
+    };
+}
+
+const onRoute = () => ({
+    ...paneMeta("agentmux-route", "high"),
+    "agent:route_model": { route: "openrouter", route_label: "OpenRouter", model: GLM, label: "GLM 5" },
+});
+
+async function openRoute() {
+    await open();
+    await userEvent.click(await screen.findByRole("option", { name: /^OpenRouter/ }));
+}
+
+describe("AgentRuntimeDropup model routes for an ACP harness", () => {
+    it("moves the agent to a route's model through srv, leaving the harness's session alone", async () => {
+        modelPanel.mockResolvedValue(routed());
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await openRoute();
+        expect(screen.getByText(/moving onto or off a route starts a new session/)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("option", { name: /GLM 5/ }));
+        expect(moveAgent).toHaveBeenCalledWith({}, { blockid: "block-1", route: "openrouter", model: GLM, restart: true, fresh: false, handoff: null }, { timeout: 120_000 });
+        expect(switchOption).not.toHaveBeenCalled();
+    });
+
+    it("names the route's model, not the harness's alias for it, and marks no model of the harness's own", async () => {
+        modelPanel.mockResolvedValue(routed({}, true));
+        renderDropup(onRoute());
+        expect(screen.getByRole("button", { name: /Runtime settings: GLM 5 · High/ })).toBeInTheDocument();
+        await open();
+        expect(await screen.findByText("Running: GLM 5 on OpenRouter")).toBeInTheDocument();
+        expect(screen.queryByRole("option", { name: /agentmux-route/ })).toBeNull();
+        expect(screen.getByRole("option", { name: /Grok 4\.7 Fast/ })).toHaveAttribute("aria-selected", "false");
+    });
+
+    it("leaves a route for the harness's own model by saving the pick and restarting off the route", async () => {
+        modelPanel.mockResolvedValue(routed({}, true));
+        renderDropup(onRoute());
+        await open();
+        await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
+        expect(setMeta).toHaveBeenCalledWith({}, { oref: "block:block-1", meta: { "agent:harness-choice": { model: "grok-4.5" } } });
+        expect(moveAgent).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "", restart: true, fresh: false, handoff: null }, { timeout: 120_000 });
+        // The open session is the route's: it can't take the harness's own model.
+        expect(switchOption).not.toHaveBeenCalled();
+    });
+
+    it("takes a model too small for the conversation only with a fresh session, as the harness can't be compacted here", async () => {
+        modelPanel.mockResolvedValue(routed({ compact_first: "Holds 200K and the conversation is 300K" }));
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await openRoute();
+        const small = () => screen.getByRole("option", { name: /GLM 5/ });
+        expect(small()).toHaveAttribute("aria-disabled", "true");
+        expect(small().textContent).toContain("start a fresh session to switch");
+        await userEvent.click(screen.getByRole("option", { name: /Start a fresh session/ }));
+        await userEvent.click(small());
+        expect(moveAgent).toHaveBeenCalledWith({}, { blockid: "block-1", route: "openrouter", model: GLM, restart: true, fresh: true, handoff: null }, { timeout: 120_000 });
     });
 });

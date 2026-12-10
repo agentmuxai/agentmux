@@ -48,11 +48,12 @@ pub struct PaneReport {
 }
 
 /// A config file of the harness's home, edited from what is there: `edit` gets the file's text (`None` when there is none) and
-/// answers the text to write, or `None` to leave the file as it is.
+/// the environment the harness will run with (the gateway's address may be the forwarder's by then), and answers the text to
+/// write, or `None` to leave the file as it is.
 pub struct HomeConfig {
     /// The file's path under the harness's home folder.
     pub file: String,
-    pub edit: Box<dyn Fn(Option<&str>) -> Option<String> + Send + Sync>,
+    pub edit: Box<dyn Fn(Option<&str>, &[(String, String)]) -> Option<String> + Send + Sync>,
 }
 
 /// What the controller needs started.
@@ -155,9 +156,10 @@ impl ContainerManager {
             .and_then(|m| m.name)
     }
 
-    /// Makes what the harness of `req` needs (the module's doc, steps 1 to 3). Dropping it part-way leaves nothing half-made that
-    /// the next call does not finish.
-    pub async fn prepare_acp_container(&self, req: &AcpContainer) -> Result<(), String> {
+    /// Makes what the harness of `req` needs (the module's doc, steps 1 to 3) and answers the environment it is to run with. A
+    /// harness on a model route has its gateway token tied to this container here, so no other container can use it. Dropping
+    /// this part-way leaves nothing half-made that the next call does not finish.
+    pub async fn prepare_acp_container(&self, req: &AcpContainer) -> Result<Vec<(String, String)>, String> {
         let image = resolve_container_image(&req.image);
         if let Some(dir) = req.mount_spec.workspace_host_dir.clone() {
             // The folder is mounted into a container: signing keys an earlier launch wrote into its `.mcp.json` come out, and it is marked.
@@ -167,6 +169,9 @@ impl ContainerManager {
             })
             .await;
         }
+        // Whose gateway token this is, taken before the container is readied: readying it can recreate the container, which ends
+        // the token the start made.
+        let claim = super::key_route::claim(&req.env).map_err(|e| e.user_message())?;
         let arch = self.daemon_arch().await.ok_or_else(|| "Docker did not say which processor it runs on".to_string())?;
         let cli = SharedCli::for_provider(&req.provider_id, &req.command, arch)
             .ok_or_else(|| format!("AgentMux has no copy of {} it can install for a container on this machine yet", req.command))?;
@@ -175,13 +180,21 @@ impl ContainerManager {
         let mut volumes = req.volumes.clone();
         volumes.push(format!("{}:{CONTAINER_CLI_DIR}:ro", cli.volume_name()));
         self.run_container(req, &cli, &image, &volumes).await?;
-        self.put_home(req).await
+        let mut env = req.env.clone();
+        // Starting the container is what binds the listener on the first start after srv restarts: the address the harness
+        // and its token's tie use is the listener's from here on, as for a Claude Code turn.
+        super::listener::point_env_at_listener(&mut env);
+        if let Some(claim) = claim {
+            super::key_route::bind(self, &req.container_name, &mut env, &claim).await.map_err(|e| e.user_message())?;
+        }
+        self.put_home(req, &env).await?;
+        Ok(env)
     }
 
     /// Starts the harness of `req` in its container, which [`prepare_acp_container`](Self::prepare_acp_container) made. Short, and
     /// not to be dropped part-way: a session it had started would run on with nobody to stop it.
-    pub async fn launch_acp(&self, req: &AcpContainer) -> Result<LaunchedExec, String> {
-        let spec = AcpExecSpec { argv: harness_argv(&req.command, &req.args), env: req.env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
+    pub async fn launch_acp(&self, req: &AcpContainer, env: Vec<(String, String)>) -> Result<LaunchedExec, String> {
+        let spec = AcpExecSpec { argv: harness_argv(&req.command, &req.args), env, working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
         acp_channel::launch(Arc::new(DockerExec::new(self.clone(), req.container_name.clone())), spec)
             .await
             .map_err(|e| e.user_message())
@@ -279,7 +292,7 @@ impl ContainerManager {
     }
 
     /// The harness's home folder in the container, with its config file made from what is there.
-    async fn put_home(&self, req: &AcpContainer) -> Result<(), String> {
+    async fn put_home(&self, req: &AcpContainer, env: &[(String, String)]) -> Result<(), String> {
         let home = provider_home(&req.provider_id);
         let mut file: Option<(String, String)> = None;
         if let Some(config) = &req.home_config {
@@ -288,7 +301,7 @@ impl ContainerManager {
                 Ok(out) if out.exit == Some(0) => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
                 _ => None,
             };
-            if let Some(text) = (config.edit)(existing.as_deref()) {
+            if let Some(text) = (config.edit)(existing.as_deref(), env) {
                 file = Some((config.file.clone(), text));
             }
         }

@@ -54,6 +54,8 @@ const LAUNCH_SCRIPT: &str = r#"(umask 077; mkdir -p "${1%/*}" && echo $$ > "$1")
 /// Signals a session's process group, after checking that the pid file still names this session's process. The pid file is in
 /// a folder the agent can write, so it is not trusted: the pid must be above 1, be the leader of its own process group and
 /// session, and carry this session's marker in its environment. `$1` pid file, `$2` session id, `$3` signal name.
+/// The last line is the shell's own `kill`, not `exec kill`: the image's external `kill` (procps) refuses `-s NAME -- -PGID`
+/// with its usage text, found by the first Linux run, and left the harness running.
 const STOP_SCRIPT: &str = r#"pid=$(cat "$1" 2>/dev/null) || exit 0
 case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$pid" -gt 1 ] || exit 0
@@ -61,7 +63,7 @@ ids=$(ps -o pgid= -o sid= -p "$pid" 2>/dev/null) || exit 0
 set -- $ids "$pid" "$2" "$3"
 [ "$1" = "$3" ] && [ "$2" = "$3" ] || exit 0
 tr '\0' '\n' < "/proc/$3/environ" 2>/dev/null | grep -qx "AGENTMUX_ACP_ID=$4" || exit 0
-exec kill -s "$5" -- "-$3""#;
+kill -s "$5" -- "-$3""#;
 
 /// One exec to start in the agent's container.
 #[derive(Debug, Clone, PartialEq, Eq)]

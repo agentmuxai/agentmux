@@ -1,6 +1,6 @@
 # Spec: model routes (OpenRouter, Bedrock) on every harness that can use them
 
-**Status:** active — approved 2026-12-09. PR 1 (the Chat Completions endpoint and Hermes) is #9735; Grok Build is #9747 (a config in the agent's own `GROK_HOME`); OpenCode is #9753 (its config handed over in `OPENCODE_CONFIG_CONTENT`); Pi is #9761 (`models.json` in the agent's own `PI_CODING_AGENT_DIR`); Codex follows it (a Responses pass-through on OpenRouter, and `-c` options on its command line; not yet in containers). The model menu for these harnesses remains. Build order changed at approval: the gateway's Chat Completions endpoint and Hermes come first (the first PR), because running ACP agents in containers needs them; the order of section 6 follows.
+**Status:** active — approved 2026-12-09. PR 1 (the Chat Completions endpoint and Hermes) is #9735; Grok Build is #9747 (a config in the agent's own `GROK_HOME`); OpenCode is #9753 (its config handed over in `OPENCODE_CONFIG_CONTENT`); Pi is #9761 (`models.json` in the agent's own `PI_CODING_AGENT_DIR`); Codex is #9768 (a Responses pass-through on OpenRouter, and `-c` options on its command line; not yet in containers). The model menu then offers the routes to each of them. Build order changed at approval: the gateway's Chat Completions endpoint and Hermes come first (the first PR), because running ACP agents in containers needs them; the order of section 6 follows.
 **Author:** Mirin, 2026-12-09.
 
 **Requirement (2026-12-09):** OpenRouter and Bedrock become extended model options on every harness that can use them, not only Claude Code.
@@ -56,7 +56,7 @@ The route stops being "one harness" and becomes "one upstream with a list of pro
 
 ## 6. Tests and order
 
-0. **Done first:** the Chat Completions endpoint on OpenRouter, with Hermes as its harness. The model menu offers routes to Claude Code only until a switch from the menu is built for the others; `Agents create` and `Agents spawn` take a route for Hermes.
+0. **Done first:** the Chat Completions endpoint on OpenRouter, with Hermes as its harness. `Agents create` and `Agents spawn` take a route for Hermes; the model menu followed once every harness above could take one. In the menu, a harness other than Claude Code and Codex takes a model too small for the conversation only with a fresh session, and Grok Build starts a new session when it moves onto or off a route.
 1. **Per harness:** a recorded request fixture (no host names or ids) and a gateway test that the right path is served, the token is checked, the route key goes upstream, and spend is recorded. A config-writer test per harness (the file's shape, never a real key).
 2. **One $0 run per harness** on a free model, in the style of #49674: a read, an edit and a shell task, one run each, a 30 minute cap, on a testbed host. The result goes in the PR.
 3. **Order (cheapest and widest first):** (1) Grok Build, which already speaks Messages, so it needs only the config writer and the path rule; (2) OpenCode; (3) Pi; (4) Codex on OpenRouter (the Responses pass-through); (5) Copilot CLI; then Bedrock for Codex and Gemini CLI if asked.

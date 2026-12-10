@@ -273,15 +273,28 @@ fn images_known(def: &AgentDefinition) -> u32 {
     crate::backend::transcript::images::counted(&zone).unwrap_or(0)
 }
 
+/// Whether the pane's agent can run on a route where it runs. A Codex agent in a container can't yet: the route's address
+/// is this computer's loopback, which the container doesn't reach, so its launch is refused.
+fn routes_reach_pane(state: &AppState, block_id: &str, harness: &str) -> bool {
+    harness != "codex"
+        || !state
+            .mstore
+            .get::<crate::backend::obj::Block>(block_id)
+            .ok()
+            .flatten()
+            .is_some_and(|b| crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&b.meta).is_container())
+}
+
 fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, String> {
     let def = agent_of_block(state, &req.blockid)?;
     let harness = state.id_store.resolve_effective_provider_id(&def);
     // The pane's count is a hint: the larger of the two is the one to go by. The switch counts exactly before it moves.
     let req = &AgentModelPanelReq { images: Some(req.images.unwrap_or(0).max(images_known(&def))), ..req.clone() };
     let current = launch::choice_of(&state.mstore, &def.id);
+    let reaches = routes_reach_pane(state, &req.blockid, &harness);
     let routes = catalog::ROUTES
         .iter()
-        .filter(|r| harness == "claude" && r.serves(&harness))
+        .filter(|r| reaches && r.serves(&harness))
         .map(|route| {
             let key_present = route_key::present(&state.identity_store, route.key_label);
             AgentModelPanelRoute {
@@ -370,6 +383,9 @@ pub(crate) fn switch_model(state: &AppState, req: &AgentModelSwitchReq) -> Resul
     let route = req.route.trim();
     let target = if route.is_empty() { Target::OwnLogin } else { Target::Route { route, model: req.model.trim() } };
     if let Target::Route { route, model } = target {
+        if !routes_reach_pane(state, &req.blockid, &harness) {
+            return Err("a Codex agent that runs in a container can't use a model route yet".to_string());
+        }
         refuse_unreadable(&harness, route, model, images_in_conversation(&def))?;
         // One payer: an agent on an API key is not also put on a model route, which would bill the route and leave the key linked.
         if crate::server::spend_watch::on_a_key(&state.mstore, &state.identity_store, &def.id) {

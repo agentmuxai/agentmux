@@ -240,6 +240,13 @@ const BEDROCK_MODELS: &[Model] = &[
     Model { id: "deepseek.v3.2", label: "DeepSeek V3.2", context: 164_000, tools: true, thinking: false, images: false, price_in: 0.62, price_out: 1.85, price_cache_read: 0.62 },
 ];
 
+/// Bedrock models that srv calls itself, one request at a time, and that no agent is set to: they are in no menu. OpenAI's
+/// gpt-oss-120b answers in its own region with no profile, on Chat Completions; its card lists a 128K-token context and text
+/// only, and AWS's price list its price in US East (N. Virginia), with no cached price. Read on 2026-12-10.
+const BEDROCK_CALL_MODELS: &[Model] = &[
+    Model { id: "openai.gpt-oss-120b-1:0", label: "gpt-oss-120b", context: 128_000, tools: false, thinking: true, images: false, price_in: 0.15, price_out: 0.6, price_cache_read: 0.15 },
+];
+
 /// The routes, in the order the model panel lists them: OpenRouter, then Bedrock under it.
 pub const ROUTES: &[Route] = &[
     Route {
@@ -367,6 +374,12 @@ impl Route {
     /// Whether the route's key goes upstream as `x-api-key` (the key route, and Bedrock's Messages path), and not as a bearer.
     pub fn key_in_x_api_key(&self) -> bool {
         self.id == KEY_ROUTE_ID || self.id == super::bedrock::ROUTE_ID
+    }
+
+    /// A model for a call srv makes itself: one the route serves agents, or one only such calls use.
+    pub fn call_model(&self, id: &str) -> Option<&'static Model> {
+        let only_calls = (self.id == super::bedrock::ROUTE_ID).then_some(BEDROCK_CALL_MODELS);
+        self.model(id).or_else(|| only_calls?.iter().find(|m| m.id == id.trim()))
     }
 
     pub fn model(&self, id: &str) -> Option<&'static Model> {

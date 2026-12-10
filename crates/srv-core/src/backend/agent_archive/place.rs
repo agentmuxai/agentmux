@@ -24,11 +24,24 @@ pub fn session_zone(uid: &str, part: &str) -> Option<String> {
     if !is_valid_definition_id(uid) {
         return None;
     }
+    let whole = whole_name(part)?;
+    let part = whole.as_str();
     if part == "history/current.jsonl" {
         return Some(agent_current_zone(uid));
     }
     let at = part.strip_prefix("history/archive-")?.strip_suffix(".jsonl")?;
     at.parse::<u64>().ok().map(|ms| agent_archive_zone(uid, ms))
+}
+
+/// The name of the whole conversation a part belongs to: a part of a long one is `history/<name>.part-NNNN.jsonl` (a whole
+/// conversation, or its first segment, is `history/<name>.jsonl`). `None` for a name that is neither.
+pub fn whole_name(part: &str) -> Option<String> {
+    let stem = part.strip_suffix(".jsonl")?;
+    match stem.rsplit_once(".part-") {
+        Some((base, n)) if n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()) => Some(format!("{base}.jsonl")),
+        Some(_) => None,
+        None => Some(part.to_string()),
+    }
 }
 
 /// `ndjson` with the `amx` mark of every line taken off. A line that is not a JSON object, or has no mark, is kept as it
@@ -74,6 +87,13 @@ pub fn place_session(gfs: &FileStore, zone: &str, ndjson: &[u8]) -> Result<(), S
     gfs.write_file(zone, OUTPUT_FILE, ndjson).map_err(|e| format!("write {zone}: {e}"))?;
     // The pane opens from line positions: the file is counted now rather than when it is first opened.
     gfs.init_line_counter(zone, OUTPUT_FILE).map_err(|e| format!("count {zone}: {e}"))?;
+    Ok(())
+}
+
+/// Adds the next segment of a long conversation after what `place_session` wrote: the segments are placed in the order of their
+/// names, each at the end of the file.
+pub fn append_session(gfs: &FileStore, zone: &str, ndjson: &[u8]) -> Result<(), String> {
+    gfs.append_lines(zone, OUTPUT_FILE, ndjson).map_err(|e| format!("append {zone}: {e}"))?;
     Ok(())
 }
 

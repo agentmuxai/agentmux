@@ -62,6 +62,13 @@ struct Loaded {
     parsed: ParsedDefinition,
 }
 
+impl Plan {
+    /// How many conversations the archive holds: a long one is several parts of one.
+    fn conversations(&self) -> usize {
+        self.sessions.iter().filter_map(|(part, _)| place::session_zone(&self.uid, part)).collect::<std::collections::HashSet<_>>().len()
+    }
+}
+
 /// What an import would make here.
 struct Plan {
     mode: Mode,
@@ -130,7 +137,7 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         one_line(&loaded.manifest.source.os, 12),
         origin_line(&plan, &loaded),
         plan.memory.len(),
-        plan.sessions.len(),
+        plan.conversations(),
         (size >> 20).max(1),
         one_line(&plan.name, 60),
     ) + &plan.route_line;
@@ -147,7 +154,7 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     match outcome {
         Ok((loaded, plan, extra)) => {
             state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
-            audit(state, &leader, &plan.name, true, None, &format!("imported {} ({} memory files, {} conversations)", plan.uid, plan.memory.len(), plan.sessions.len()));
+            audit(state, &leader, &plan.name, true, None, &format!("imported {} ({} memory files, {} conversations)", plan.uid, plan.memory.len(), plan.conversations()));
             Ok(report(&loaded, &plan, false, Some(extra)))
         }
         Err(e) => {
@@ -307,6 +314,27 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
     Ok(())
 }
 
+/// Puts the archive's conversations into the store, a long one part by part in the order of the part names; `zones` is every
+/// conversation made so far, for the caller to take back on an error.
+fn place_conversations(gfs: &crate::backend::storage::filestore::FileStore, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, zones: &mut Vec<String>) -> Result<(), String> {
+    let mut parts: Vec<&String> = plan.sessions.iter().map(|(part, _)| part).collect();
+    parts.sort();
+    for part in parts {
+        let Some(zone) = place::session_zone(&plan.uid, part) else { continue };
+        let mut bytes = Vec::new();
+        reader.read_part(part, &mut bytes).map_err(|e| e.to_string())?;
+        // The first part of a conversation makes it; the parts after it, which a long one has, are added at its end.
+        let first = !zones.contains(&zone);
+        let stripped = place::strip_foreign_marks(&bytes);
+        let placed = if first { place::place_session(gfs, &zone, &stripped) } else { place::append_session(gfs, &zone, &stripped) };
+        if first {
+            zones.push(zone);
+        }
+        placed.map_err(|e| format!("{part}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
 fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
@@ -329,18 +357,9 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
     };
 
     if let Some(gfs) = state.global_transcript_store.as_deref() {
-        for (part, _) in &plan.sessions {
-            let Some(zone) = place::session_zone(&plan.uid, part) else { continue };
-            let mut bytes = Vec::new();
-            if let Err(e) = reader.read_part(part, &mut bytes) {
-                undo(&zones, &[]);
-                return Err(fail(e.to_string()));
-            }
-            if let Err(e) = place::place_session(gfs, &zone, &place::strip_foreign_marks(&bytes)) {
-                undo(&zones, &[]);
-                return Err(fail(format!("{part}: {e}")));
-            }
-            zones.push(zone);
+        if let Err(e) = place_conversations(gfs, &mut reader, &plan, &mut zones) {
+            undo(&zones, &[]);
+            return Err(fail(e));
         }
         extra.sessions_placed = zones.len();
     }
@@ -360,7 +379,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         signature: origin_line(&plan, loaded),
         dropped: loaded.parsed.dropped.clone(),
         memory_files: plan.memory.len(),
-        sessions: plan.sessions.len(),
+        sessions: plan.conversations(),
     };
     let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
@@ -428,8 +447,10 @@ fn set_seat(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) -> bool {
     }
 }
 
-/// The definition this import makes: the archive's allowlisted fields, and nothing a computer decides (no working folder,
-/// accounts, shell, flags, environment, container image or ambient login).
+/// The definition this import makes: the archive's allowlisted fields, and nothing a computer decides (no accounts, shell, flags,
+/// environment, container image or ambient login). The working folder is this computer's own default for the agent's name, named
+/// outright: a blank one makes the memory record treat the folder as shared, so the agent's memory would never be written to it.
+/// A container agent has none (its folder is in its container).
 fn definition_of(plan: &Plan) -> AgentDefinition {
     let d = &plan.definition;
     let slug = match plan.mode {
@@ -453,6 +474,7 @@ fn definition_of(plan: &Plan) -> AgentDefinition {
         "agent_type": runtime::agent_type(plan.container),
         "environment": runtime::environment(plan.container),
         "container_image": runtime::image(plan.container),
+        "working_directory": if plan.container { String::new() } else { crate::backend::storage::agents::default_agent_working_dir(&plan.name) },
         "branch_label": d.branch_label,
         "conversation_visibility": d.conversation_visibility,
         "is_seeded": 0,
@@ -490,7 +512,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
             "signature": origin_line(plan, loaded),
             "verified": plan.origin.verified(),
         },
-        "carries": { "memory_files": plan.memory.len(), "memory_bytes": sum(&plan.memory), "conversations": plan.sessions.len(), "conversation_bytes": sum(&plan.sessions) },
+        "carries": { "memory_files": plan.memory.len(), "memory_bytes": sum(&plan.memory), "conversations": plan.conversations(), "conversation_bytes": sum(&plan.sessions) },
         "dropped_settings": loaded.parsed.dropped,
         "blockers": plan.blockers,
         "warnings": warnings,
