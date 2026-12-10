@@ -18,7 +18,7 @@ import { Show, type Accessor, type JSX } from "solid-js";
 import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-format";
 import { SeatTag } from "../../../agent-model/seat-tag";
 import { resolveEffectiveVendor } from "../providers/catalog";
-import { retiredProviderReason } from "../providers/retired-providers";
+import { retiredProviderReason, supersededProvider } from "../providers/retired-providers";
 import { RemovedHarnessActions } from "./RemovedHarnessActions";
 import { AgentRuntimeChip } from "./AgentRuntimeChip";
 import { handoverDetail, handoverLabel } from "./my-agents-computer";
@@ -231,6 +231,9 @@ function RowDetails({ s }: { s: RowState }) {
             </Show>
             <Show when={retiredProviderReason(row.provider)}>
                 <RemovedHarnessActions agentId={row.definition_id} name={row.instance_name || row.definition_name} />
+            </Show>
+            <Show when={supersededProvider(row.provider)}>
+                {(replacedBy) => <RemovedHarnessActions agentId={row.definition_id} name={row.instance_name || row.definition_name} replacedBy={replacedBy()} />}
             </Show>
             <Show
                 when={row.preview}
