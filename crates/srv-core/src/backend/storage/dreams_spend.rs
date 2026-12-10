@@ -11,14 +11,15 @@ use super::StoreError;
 impl Store {
     /// What the dreams that ran at or after `since_ms` cost, in millionths of a dollar: those of `agent_id`, or of every agent
     /// when `None`. A dream is dated by when it started to run, and by when it was queued if it never did: one that waited
-    /// days for a budget is spent when it runs, not when it was queued. Only a pass whose whole price is known counts
-    /// (`cost_known`): a pass on a person's plan has no price and is limited by tokens, not by this. A pass that was held or
-    /// failed after a call counts for what it cost.
+    /// days for a budget is spent when it runs, not when it was queued. A pass counts for the calls whose price is known:
+    /// `cost_usd` adds only priced calls, so a pass on a person's plan adds nothing (it is limited by tokens, not by this), and
+    /// a pass whose proposer ran on a plan and whose checker ran on the private route counts for the checker. A pass that was
+    /// held or failed after a call counts for what it cost.
     pub fn dream_spent_micro_usd(&self, agent_id: Option<&str>, since_ms: i64) -> Result<u64, StoreError> {
         let conn = self.conn.lock().unwrap();
         let micro: i64 = conn.query_row(
             "SELECT CAST(ROUND(COALESCE(SUM(cost_usd), 0) * 1000000) AS INTEGER) FROM db_dreams
-             WHERE COALESCE(started_at_ms, created_at_ms) >= ?1 AND cost_known = 1 AND (?2 IS NULL OR agent_id = ?2)",
+             WHERE COALESCE(started_at_ms, created_at_ms) >= ?1 AND (?2 IS NULL OR agent_id = ?2)",
             params![since_ms, agent_id],
             |r| r.get(0),
         )?;
@@ -61,12 +62,15 @@ mod tests {
         spent(&s, "b1", "agent-b", NOW + 2_000, Some(0.05));
         spent(&s, "a-old", "agent-a", NOW - 1, Some(9.0));
         spent(&s, "a-plan", "agent-a", NOW + 3_000, None);
+        // The proposer ran on a plan (no price) and the checker on the private route: the checker's price counts.
+        spent(&s, "a-mixed", "agent-a", NOW + 3_500, None);
+        assert!(s.dream_add_usage("a-mixed", 10, 5, Some(0.04)).unwrap());
         // Queued two days before the window and held for its budget, it ran inside it: it is spent now.
         spent(&s, "a-late", "agent-a", NOW - 2 * 24 * 60 * 60 * 1000, Some(0.07));
         assert!(s.dream_move("a-late", "queued", "running", "", "", NOW + 4_000).unwrap());
-        assert_eq!(s.dream_spent_micro_usd(Some("agent-a"), NOW).unwrap(), 220_000, "the earlier pass is outside the window, the plan pass has no price, the late one counts");
+        assert_eq!(s.dream_spent_micro_usd(Some("agent-a"), NOW).unwrap(), 260_000, "the earlier pass is outside the window, the plan pass has no price, the late one and the mixed one count");
         assert_eq!(s.dream_spent_micro_usd(Some("agent-b"), NOW).unwrap(), 50_000);
-        assert_eq!(s.dream_spent_micro_usd(None, NOW).unwrap(), 270_000);
+        assert_eq!(s.dream_spent_micro_usd(None, NOW).unwrap(), 310_000);
         assert_eq!(s.dream_spent_micro_usd(Some("nobody"), NOW).unwrap(), 0);
         assert_eq!(s.dream_spent_micro_usd(None, NOW + 10_000).unwrap(), 0);
     }
