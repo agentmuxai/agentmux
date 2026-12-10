@@ -9,6 +9,8 @@
 //! The address is derived from the data home (`agentmux_common::jekt_local`), never from `AGENTMUX_*`, and
 //! the instance key is neither used nor accepted.
 //!
+//! A token is honoured only from the process tree of the agent it was issued to, as on srv's HTTP API (`token_origin`).
+//!
 //! It serves two calls and nothing else:
 //!
 //! * `{"op":"send","to":"<agent>","message":"<text>","token":<string|null>}` — with a token (the agent's
@@ -32,6 +34,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+use super::token_origin::{self, Sender, Verdict};
 use super::AppState;
 use crate::backend::reactive::types::InjectionRequest;
 
@@ -146,25 +149,32 @@ fn error(message: &str) -> Value {
     json!({ "ok": false, "error": message })
 }
 
-/// The agent a token this AgentMux issued belongs to, or `None`.
-fn resolve_token(state: &AppState, token: &str) -> Option<String> {
-    state.mstore.token_index()?.uid_for(token)
+/// The agent `token` belongs to, when this AgentMux issued it and `sender` is in that agent's process tree; otherwise why
+/// not.
+async fn resolve_token(state: &AppState, token: &str, sender: &Sender) -> Result<String, &'static str> {
+    let Some(uid) = state.mstore.token_index().and_then(|index| index.uid_for(token)) else {
+        return Err("the token is not one this AgentMux issued (or it belongs to another channel)");
+    };
+    match token_origin::check_sender(state, sender, &uid).await {
+        Verdict::Refuse => Err(token_origin::REFUSED_TEXT),
+        Verdict::Honour | Verdict::AdmitUndetermined => Ok(uid),
+    }
 }
 
 /// Handle one request line and answer with the reply object (the connection writes it as one line).
-pub(crate) async fn handle_line(ctx: &EndpointCtx, line: &[u8]) -> Answer {
+pub(crate) async fn handle_line(ctx: &EndpointCtx, line: &[u8], sender: &Sender) -> Answer {
     let request: Request = match serde_json::from_slice(line) {
         Ok(request) => request,
         Err(e) => return Answer::reply(error(&format!("bad request: {e}"))),
     };
     match request.op.as_str() {
-        "send" => send(ctx, request).await,
-        "inbox" => inbox(ctx, request).await,
+        "send" => send(ctx, request, sender).await,
+        "inbox" => inbox(ctx, request, sender).await,
         other => Answer::reply(error(&format!("unknown op {other:?}: this endpoint serves \"send\" and \"inbox\" only"))),
     }
 }
 
-async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
+async fn send(ctx: &EndpointCtx, request: Request, sender: &Sender) -> Answer {
     let Some(to) = request.to.as_deref().map(str::trim).filter(|to| !to.is_empty()) else {
         return Answer::reply(error("send needs \"to\": the agent's name"));
     };
@@ -178,17 +188,17 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
     if request.from.as_deref().is_some_and(|from| !from.trim().is_empty()) {
         return Answer::reply(error("a send does not name its sender: with a token the sender is that agent, and without one it is unproven"));
     }
-    // A token that is present must name an agent this AgentMux issued; unknown or empty is an error,
-    // never a silent downgrade to unproven.
+    // A token that is present must name an agent this AgentMux issued, to this sender; unknown, empty or someone else's
+    // is an error, never a silent downgrade to unproven.
     let uid = match request.token.as_deref() {
         Some(raw) => {
             let token = raw.trim();
             if token.is_empty() {
                 return Answer::reply(error("the token is empty; nothing was sent"));
             }
-            match resolve_token(&ctx.state, token) {
-                Some(uid) => uid,
-                None => return Answer::reply(error("the token is not one this AgentMux issued (or it belongs to another channel); nothing was sent")),
+            match resolve_token(&ctx.state, token, sender).await {
+                Ok(uid) => uid,
+                Err(why) => return Answer::reply(error(&format!("{why}; nothing was sent"))),
             }
         }
         None => String::new(),
@@ -247,12 +257,13 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
     }
 }
 
-async fn inbox(ctx: &EndpointCtx, request: Request) -> Answer {
+async fn inbox(ctx: &EndpointCtx, request: Request, sender: &Sender) -> Answer {
     let Some(token) = request.token.as_deref().map(str::trim).filter(|token| !token.is_empty()) else {
         return Answer::reply(error("inbox needs the agent's token (--token-file or --token-fd); without one there is no agent to read for"));
     };
-    let Some(uid) = resolve_token(&ctx.state, token) else {
-        return Answer::reply(error("the token is not one this AgentMux issued (or it belongs to another channel); the inbox was not read"));
+    let uid = match resolve_token(&ctx.state, token, sender).await {
+        Ok(uid) => uid,
+        Err(why) => return Answer::reply(error(&format!("{why}; the inbox was not read"))),
     };
     let inbox = match super::jekt_inbox::inbox(&ctx.state, &uid, request.peek).await {
         Ok(inbox) => inbox,
@@ -404,18 +415,35 @@ async fn serve_pipe(name: String, first: tokio::net::windows::named_pipe::NamedP
             }
         }
         let accepted: NamedPipeServer = current;
+        let sender = Sender::Process(client_of_pipe(&accepted));
         match create_pipe(&name, false) {
             Ok(next) => {
                 current = next;
-                tokio::spawn(handle_connection(accepted, ctx.clone()));
+                tokio::spawn(handle_connection(accepted, ctx.clone(), sender));
             }
             Err(e) => {
                 tracing::error!(error = %e, "jekt endpoint: could not create the next pipe instance; the endpoint stops");
-                tokio::spawn(handle_connection(accepted, ctx));
+                tokio::spawn(handle_connection(accepted, ctx, sender));
                 return;
             }
         }
     }
+}
+
+/// The process at the other end of a connected pipe.
+#[cfg(target_os = "windows")]
+fn client_of_pipe(pipe: &tokio::net::windows::named_pipe::NamedPipeServer) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    let mut pid = 0u32;
+    // SAFETY: the handle is this connected pipe's, alive for the call, and `pid` is ours to be written.
+    let ok = unsafe { windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId(pipe.as_raw_handle() as _, &mut pid) } != 0;
+    (ok && pid != 0).then_some(pid)
+}
+
+/// The process at the other end of a connected socket.
+#[cfg(unix)]
+fn client_of_socket(stream: &tokio::net::UnixStream) -> Option<u32> {
+    stream.peer_cred().ok()?.pid().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| *pid != 0)
 }
 
 #[cfg(unix)]
@@ -459,7 +487,8 @@ async fn serve_socket(listener: tokio::net::UnixListener, ctx: Arc<EndpointCtx>)
                     tracing::warn!("jekt endpoint: refused a connection from another user");
                     continue;
                 }
-                tokio::spawn(handle_connection(stream, ctx.clone()));
+                let sender = Sender::Process(client_of_socket(&stream));
+                tokio::spawn(handle_connection(stream, ctx.clone(), sender));
             }
             Err(e) => {
                 tracing::warn!(error = %e, "jekt endpoint: accept failed");
@@ -495,7 +524,7 @@ fn is_our_uid(uid: u32) -> bool {
 }
 
 /// One request and one answer on a connection. Nothing of the request is logged: it may be a message.
-async fn handle_connection<S>(stream: S, ctx: Arc<EndpointCtx>)
+async fn handle_connection<S>(stream: S, ctx: Arc<EndpointCtx>, sender: Sender)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -503,7 +532,7 @@ where
     let mut reader = BufReader::new(read_half);
     let mut line = Vec::new();
     let answer = match tokio::time::timeout(REQUEST_TIMEOUT, read_line_capped(&mut reader, &mut line)).await {
-        Ok(Ok(())) => handle_line(&ctx, &line).await,
+        Ok(Ok(())) => handle_line(&ctx, &line, &sender).await,
         Ok(Err(e)) => Answer::reply(error(&format!("the request could not be read: {e}"))),
         Err(_) => Answer::reply(error("the request timed out")),
     };
