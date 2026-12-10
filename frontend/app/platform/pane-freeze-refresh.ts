@@ -8,10 +8,10 @@
  * in that placeholder the fade shows the page itself, and the live pane replaces an identical picture when the
  * cover goes — otherwise the page pops in after an empty fade (Linux look check, PR #9763).
  *
- * The frame has to be taken once the destination is displayed, not when the cover goes up: the destination pane
- * may have just been created or made active, and its page has only rendered once the tab has shown. The switch
- * starts this as soon as the tab is on screen, so the capture overlaps the settle wait; the reveal awaits the
- * same promise (`workspace.tsx`).
+ * The frame has to be taken once the destination has settled, not when the cover goes up: the destination pane may
+ * have just been created or made active, and its page has only rendered once the tab has settled. The reveal asks
+ * here (workspace.tsx) and, when no frame came back inside the short cap, asks once more and holds the cover for
+ * it rather than fade over an empty placeholder.
  *
  * Panes in a hidden window tab are not under the cover on screen and do not answer (use-freeze-frame.ts).
  */
@@ -22,9 +22,9 @@ export const PANE_FREEZE_REFRESH_CAP_MS = 150;
 
 /**
  * Dispatch the refresh and resolve once every answer is in, or the cap runs out. `null` when no browser pane
- * answers — there is no page under the cover, or (for a dispatch at first display) its pane has not mounted yet;
- * `true` when at least one pane painted a fresh frame; `false` when panes answered but none painted before the cap.
- * The reveal asks once more when it did not get `true`, rather than fade over an empty placeholder (task #49764).
+ * answers (there is no page under the cover, or its pane has not mounted yet); `true` when at least one pane
+ * painted a fresh frame; `false` when panes answered but none painted before the cap. The reveal asks once more
+ * when it did not get `true`, so it never fades over an empty placeholder (task #49764).
  */
 export function refreshPaneFreezeFrames(capMs = PANE_FREEZE_REFRESH_CAP_MS): Promise<boolean | null> {
     const waits: Promise<boolean>[] = [];

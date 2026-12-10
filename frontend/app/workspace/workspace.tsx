@@ -116,12 +116,6 @@ async function whenTabSwitchSettled(
  */
 function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Map<string, HTMLDivElement>): void {
     let seq = 0;
-    // The fresh-frame capture of the panes under the cover, started the moment the destination is displayed
-    // (task #49764): the capture costs more than the reveal's own cap on a slow host, so starting it only at the
-    // reveal left the fade running over an empty placeholder. One per cover generation; the effect re-runs on
-    // every displayed-tab change.
-    let earlyGen = -1;
-    let early: Promise<boolean | null> = Promise.resolve(null);
     createEffect(
         on(
             () => [tabSwitchCover().gen, displayedTabId()] as const,
@@ -130,25 +124,22 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                 if (cover.phase !== "covered" || cover.target == null) return;
                 if (displayedTabId() !== cover.target) return;
                 const gen = cover.gen;
-                if (earlyGen !== gen) {
-                    earlyGen = gen;
-                    early = refreshPaneFreezeFrames(TAB_SWITCH_COVER_CAP_MS);
-                }
-                const started = early;
                 const mine = ++seq;
                 const stillCurrent = () => mine === seq && tabSwitchCover().gen === gen && tabSwitchCover().phase === "covered";
                 void whenTabSwitchSettled(cover.target, tabEls, stillCurrent).then(async (settled) => {
                     if (!settled) return;
                     // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
-                    // uncovers the settled page instead of an empty placeholder that pops when the cover goes.
-                    const earlyPainted = await started;
+                    // uncovers the settled page instead of an empty placeholder that pops when the cover goes. Asked
+                    // here rather than when the tab was first displayed: started during the switch's own work, the
+                    // capture took longer than the settle wait it overlapped and every switch waited for it (bookee,
+                    // task #49764), and the tab is settled now, so it is the fastest place to ask.
+                    const painted = await refreshPaneFreezeFrames();
                     if (!stillCurrent()) return;
-                    // The early capture missed: it answered `false` (panes answered, no frame before its cap), or
-                    // `null` because no pane could answer yet — a cold tab mounts its panes during the settle wait.
-                    // Now that the tab has settled, take one more and hold the cover for it rather than fade over an
-                    // empty page. A tab with no browser pane at all answers `null` again at once, adding no wait, and
-                    // the store's own cap still lifts the cover on its own.
-                    if (earlyPainted !== true) {
+                    // It answered `false` (panes answered, no frame before the short cap) or `null` (no pane could
+                    // answer, e.g. one still mounting on a cold tab): ask once more and hold the cover for that frame
+                    // rather than fade over an empty page. A tab with no browser pane answers at once again, adding
+                    // no wait, and the store's own cap still lifts the cover on its own.
+                    if (painted !== true) {
                         await refreshPaneFreezeFrames(TAB_SWITCH_COVER_CAP_MS);
                         if (!stillCurrent()) return;
                     }
