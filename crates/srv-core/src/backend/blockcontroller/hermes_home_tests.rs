@@ -108,9 +108,28 @@ fn an_agent_that_names_no_endpoint_has_its_own_home_on_the_accounts_settings_and
 
 #[test]
 fn the_account_env_is_read_as_dotenv_reads_a_plain_file() {
-    let got = parse_dotenv("# c\n\nA=1\nexport B = two  \nC=\"x y\" # t\nD='q'\nE=v # note\n1BAD=x\nF G=h\nNOEQUALS\nH=\"open\n");
-    let want: Vec<(String, String)> = [("A", "1"), ("B", "two"), ("C", "x y"), ("D", "q"), ("E", "v")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let got = parse_dotenv("# c\n\nA=1\nexport B = two  \nC=\"x y\" # t\nD='q'\nE=v # note\n1BAD=x\nF G=h\nNOEQUALS\nH=\"open\nK=\"a\\\"b\"\nL=\"l1\\nl2\"\nM='it\\'s'\n");
+    let want: Vec<(String, String)> = [("A", "1"), ("B", "two"), ("C", "x y"), ("D", "q"), ("E", "v"), ("K", "a\"b"), ("L", "l1\nl2"), ("M", "it's")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     assert_eq!(got, want);
+}
+
+#[test]
+fn a_moved_home_that_holds_copies_of_the_sign_in_has_them_taken_out_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    let earlier = shared.join("agents").join("u");
+    std::fs::create_dir_all(&earlier).unwrap();
+    std::fs::write(earlier.join(".account-copy"), "this home holds copies of the account's settings and sign-in\n").unwrap();
+    std::fs::write(earlier.join("auth.json"), "{}").unwrap();
+    std::fs::write(earlier.join(".env"), "OPENAI_API_KEY=account\n").unwrap();
+    let launch = || prepare_home(&mut env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")])).unwrap();
+    launch();
+    let own = shared.join("profiles").join("u");
+    assert!(!own.join("auth.json").exists() && !own.join(".env").exists());
+    // A sign-in file of Hermes's own for the agent, made after that, is left alone.
+    std::fs::write(own.join("auth.json"), "{\"own\":1}").unwrap();
+    launch();
+    assert_eq!(read(&own.join("auth.json")), "{\"own\":1}");
 }
 
 #[test]
@@ -154,7 +173,7 @@ fn an_agent_that_changes_between_the_account_and_an_endpoint_never_carries_one_i
     // An earlier build copied them into the agent's home: they are taken out when the agent names an endpoint.
     let own = shared.join("profiles").join("u");
     std::fs::create_dir_all(&own).unwrap();
-    std::fs::write(own.join(".account-copy"), "").unwrap();
+    std::fs::write(own.join(".account-copy"), "this home holds copies of the account's settings and sign-in\n").unwrap();
     std::fs::write(own.join("auth.json"), "{}").unwrap();
     std::fs::write(own.join(".env"), "OPENAI_API_KEY=account\n").unwrap();
     std::fs::write(own.join("config.yaml"), "model:\n  default: account-model\n").unwrap();
@@ -165,6 +184,7 @@ fn an_agent_that_changes_between_the_account_and_an_endpoint_never_carries_one_i
     };
     launch(None);
     assert!(read(&own.join("config.yaml")).contains("account-model"));
+    assert!(!own.join("auth.json").exists() && !own.join(".env").exists(), "the copies an earlier build made are taken out, on an account launch too");
     std::fs::write(own.join("config.yaml"), "model:\n  default: mine\n").unwrap();
     // It now names an endpoint: nothing of the account's is in its home, and the endpoint is the model.
     launch(Some(URL));

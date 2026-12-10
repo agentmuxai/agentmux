@@ -33,10 +33,12 @@ use std::path::Path;
 const BEGIN: &str = "# agentmux:skills begin (the skills this sign-in had before each agent had a home of its own; delete these lines to stop reading them)";
 const END: &str = "# agentmux:skills end";
 const BEGIN_PREFIX: &str = "# agentmux:skills begin";
-/// Copies of the account's sign-in that an earlier build made in an agent's home: taken out when the agent names an endpoint.
+/// Copies of the account's sign-in that an earlier build made in an agent's home: taken out once (`drop_copied_sign_in`).
 const SIGN_IN: [&str; 2] = ["auth.json", ".env"];
 /// In a home that holds a copy of the account's settings.
 const MARKER: &str = ".account-copy";
+/// What the marker says. An earlier build's said "settings and sign-in": a marker with those words means copies of both are there.
+const MARKER_TEXT: &str = "this home holds a copy of the account's settings\n";
 /// The agent's settings from when it ran on the account, kept aside while it names an endpoint.
 const ACCOUNT_SETTINGS: &str = "config.yaml.account";
 /// The agent's own file from when it named an endpoint, kept aside while it runs on the account.
@@ -67,6 +69,7 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     let url = named(env, "OPENAI_BASE_URL");
     let model = named(env, "HERMES_MODEL");
     std::fs::create_dir_all(&home)?;
+    drop_copied_sign_in(&home)?;
     // Named first: a step below that fails must not leave the agent on the account's home (the launch is stopped by the error).
     env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
     if url.is_none() {
@@ -83,14 +86,25 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     write_config(&home, url.as_deref(), model.as_deref(), &skills)
 }
 
-/// An agent that names an endpoint: a home that holds the account's copies has them taken out, so the account's keys and `model:`
-/// never reach the endpoint. Its settings are kept aside, and the file it had for an endpoint is put back.
-fn leave_account(home: &Path) -> std::io::Result<()> {
-    if !home.join(MARKER).exists() {
+/// A home an earlier build made holds copies of the account's `auth.json` and `.env`, which its marker says in words. They are
+/// taken out once, for an agent with an endpoint or not, and the marker rewritten: a sign-in file there afterwards is Hermes's own
+/// for the agent (a `hermes auth login` in its home), and is left alone. Two copies of one refresh token break each other.
+fn drop_copied_sign_in(home: &Path) -> std::io::Result<()> {
+    let marker = home.join(MARKER);
+    if !std::fs::read_to_string(&marker).is_ok_and(|t| t.contains("sign-in")) {
         return Ok(());
     }
     for name in SIGN_IN {
         remove(&home.join(name))?;
+    }
+    std::fs::write(&marker, MARKER_TEXT)
+}
+
+/// An agent that names an endpoint: a home that holds the account's settings has them put aside, so the account's `model:` never
+/// reaches the endpoint. Its settings are kept aside, and the file it had for an endpoint is put back.
+fn leave_account(home: &Path) -> std::io::Result<()> {
+    if !home.join(MARKER).exists() {
+        return Ok(());
     }
     rename_if_there(&home.join("config.yaml"), &home.join(ACCOUNT_SETTINGS))?;
     rename_if_there(&home.join(ENDPOINT_SETTINGS), &home.join("config.yaml"))?;
@@ -121,7 +135,7 @@ fn seed(shared: &Path, home: &Path) -> std::io::Result<()> {
         if !home.join("config.yaml").exists() && shared.join("config.yaml").is_file() {
             std::fs::copy(shared.join("config.yaml"), home.join("config.yaml"))?;
         }
-        std::fs::write(home.join(MARKER), "this home holds a copy of the account's settings\n")?;
+        std::fs::write(home.join(MARKER), MARKER_TEXT)?;
     }
     Ok(())
 }
@@ -136,7 +150,8 @@ fn account_env(shared: &Path, env: &mut HashMap<String, String>) {
 }
 
 /// `KEY=VALUE` lines as python-dotenv reads the plain ones: blank lines and `#` lines skipped, an optional `export `, a value in
-/// single or double quotes with the quotes taken off, an unquoted one cut at ` #`. A line that is not that is left out.
+/// single or double quotes with the quotes taken off and a backslash escape read (`\\"`, `\\'`, `\\\\`, and `\\n`, `\\t`, `\\r` in
+/// double quotes), an unquoted one cut at ` #`. A line that is not that is left out.
 pub(super) fn parse_dotenv(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -152,8 +167,8 @@ pub(super) fn parse_dotenv(text: &str) -> Vec<(String, String)> {
         }
         let value = value.trim();
         let value = match value.chars().next() {
-            Some(q @ ('"' | '\'')) => match value[1..].find(q) {
-                Some(end) => value[1..1 + end].to_string(),
+            Some('"' | '\'') => match unquote(value) {
+                Some(v) => v,
                 None => continue,
             },
             _ => value.split(" #").next().unwrap_or("").trim_end().to_string(),
@@ -161,6 +176,36 @@ pub(super) fn parse_dotenv(text: &str) -> Vec<(String, String)> {
         out.push((key.to_string(), value));
     }
     out
+}
+
+/// The text of a quoted value (`value` starts with its quote), up to the closing quote that no backslash escapes; `None` when it
+/// never closes.
+fn unquote(value: &str) -> Option<String> {
+    let mut chars = value.chars();
+    let quote = chars.next()?;
+    let (mut out, mut escaped) = (String::new(), false);
+    for c in chars {
+        if escaped {
+            match (quote, c) {
+                ('"', 'n') => out.push('\n'),
+                ('"', 't') => out.push('\t'),
+                ('"', 'r') => out.push('\r'),
+                (_, '\\' | '"' | '\'') => out.push(c),
+                _ => {
+                    out.push('\\');
+                    out.push(c);
+                }
+            }
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == quote {
+            return Some(out);
+        } else {
+            out.push(c);
+        }
+    }
+    None
 }
 
 /// `<home>/config.yaml` made as the agent names: its endpoint's `model:` block and the archive's skills folder. Written once,
