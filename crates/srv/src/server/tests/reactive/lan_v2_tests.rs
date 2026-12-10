@@ -585,3 +585,94 @@ fn a_receipt_is_taken_and_never_delivered_whether_or_not_it_counts() {
     let plain = InjectionRequest { target_agent: "lark".into(), message: "plain".into(), ..Default::default() };
     assert!(super::super::take_receipt(&plain).is_ok(), "a message that is not a receipt goes on");
 }
+
+// A message that arrives changed, or too old, is refused with the code that says why (draft part 2, section 1.3). The text
+// is carried by a transport whose own signature is made over it as it is, so what is checked here is the envelope.
+
+/// A LAN jekt from `korp` whose text is `wire`, LAN-signed as it is.
+fn carrying(name_private: &[u8; 32], wire: &str) -> InjectionRequest {
+    let ts = now();
+    let mut req = InjectionRequest {
+        target_agent: "lark".into(),
+        message: wire.into(),
+        source_agent: Some("korp".into()),
+        delivery_tier: Some("lan".into()),
+        request_id: Some("req-lan-v2".into()),
+        ts_secs: Some(ts),
+        ..Default::default()
+    };
+    req.lan_sig = sign_lan_jekt(name_private, "req-lan-v2", "korp", "lark", ts, wire);
+    req
+}
+
+/// A wrapped message from `korp` made `age_secs` ago, asking to be dropped `expires_in` seconds after that.
+fn made(seed: &[u8; 32], age_secs: i64, expires_in: Option<u64>, seal_to: Option<&crate::backend::jekt_v2::SealTo>) -> String {
+    let outgoing = crate::backend::jekt_v2::Outgoing {
+        msgid: "req-lan-v2",
+        source: "korp",
+        target: "lark",
+        instance_id: "abcdefghijklmnopqrstuvwxyz",
+        created: now() - age_secs,
+        text: "the words",
+        priority: None,
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), expires_in, ..Default::default() },
+        in_reply_to: None,
+    };
+    crate::backend::jekt_v2::wrap_sealed(&outgoing, seed, seal_to).unwrap()
+}
+
+/// `wire` with `change` made to its JSON.
+fn changed(wire: &str, change: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut json: serde_json::Value = serde_json::from_str(wire.strip_prefix(crate::backend::jekt_v2::PREFIX).unwrap()).unwrap();
+    change(&mut json);
+    format!("{}{}", crate::backend::jekt_v2::PREFIX, serde_json::to_string(&json).unwrap())
+}
+
+/// What the receiving machine makes of `wire` from a peer it has pinned: `Ok` for what it delivers, `Err` for the refusal's code.
+async fn arrives(wire: &str) -> Result<String, String> {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = carrying(&name_private, wire);
+    verify_lan_signature(&state, &mut req).await;
+    assert_eq!(req.lan_verified, Some(true), "the transport's own signature is fine");
+    super::super::open_envelope(&mut req).map(|()| req.message.clone()).map_err(|refusal| refusal["refused_reason"].as_str().unwrap().to_string())
+}
+
+fn korp_seed() -> [u8; 32] {
+    generate_lan_keypair([1u8; 32]).1
+}
+
+#[tokio::test]
+async fn a_changed_body_a_changed_ciphertext_and_a_changed_signature_are_each_refused_as_a_bad_signature() {
+    let plain = made(&korp_seed(), 0, None, None);
+    assert_eq!(arrives(&plain).await, Ok("the words".to_string()));
+    assert_eq!(arrives(&changed(&plain, |w| w["envelope"]["body"]["text"] = "other words".into())).await, Err("jekt_v2_signature_invalid".into()));
+    // The signature itself, changed in its first character.
+    let flipped = changed(&plain, |w| {
+        let sig = w["sig"]["sig"].as_str().unwrap().to_string();
+        let first = if sig.starts_with('A') { 'B' } else { 'A' };
+        w["sig"]["sig"] = format!("{first}{}", &sig[1..]).into();
+    });
+    assert_eq!(arrives(&flipped).await, Err("jekt_v2_signature_invalid".into()));
+    // A body sealed to an install, its ciphertext changed in one character: the signature covers the sealed form.
+    let to = crate::backend::jekt_v2::SealTo { instance: "mnopqrstuvwxyzabcdefghijkl".into(), public: ed25519_dalek::SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes() };
+    let sealed = made(&korp_seed(), 0, None, Some(&to));
+    assert!(arrives(&sealed).await.is_err(), "this machine has no secret to open it with");
+    let tampered = changed(&sealed, |w| {
+        let ct = w["envelope"]["body"]["sealed"]["ct"].as_str().unwrap().to_string();
+        let first = if ct.starts_with('A') { 'B' } else { 'A' };
+        w["envelope"]["body"]["sealed"]["ct"] = format!("{first}{}", &ct[1..]).into();
+    });
+    assert_eq!(arrives(&tampered).await, Err("jekt_v2_signature_invalid".into()));
+}
+
+#[tokio::test]
+async fn an_old_message_is_refused_as_too_old_and_one_past_its_expiry_as_expired() {
+    // Older than the transport's window, sent again as it was.
+    assert_eq!(arrives(&made(&korp_seed(), 86_400, None, None)).await, Err("jekt_v2_too_old".into()));
+    // Inside the window, past the time its sender gave it.
+    assert_eq!(arrives(&made(&korp_seed(), 30, Some(5), None)).await, Err("jekt_v2_expired".into()));
+    // The same, not yet past it.
+    assert_eq!(arrives(&made(&korp_seed(), 30, Some(600), None)).await, Ok("the words".to_string()));
+}
