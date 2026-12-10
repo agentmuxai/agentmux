@@ -206,3 +206,163 @@ fn the_notes_are_read_newest_first_and_only_notes() {
     assert_eq!(files[0].hash, content_hash("new"));
     assert!(memory_files(&tmp.path().join("missing")).unwrap().is_empty());
 }
+
+// ---- the second check and the autonomous apply (SPEC_DREAMS_V2 §2, §3.2) ----
+
+fn check_says(word: &str) -> String {
+    let problems = if word == "reject" { json!([{ "kind": "other", "quote": "x", "note": "loses a fact" }]) } else { json!([]) };
+    json!({ "verdicts": [{ "op": "1", "file": "tests__conflict_ab12.md", "verdict": word, "problems": problems }] }).to_string()
+}
+
+fn checker_answer(text: String) -> ModelAnswer {
+    ModelAnswer { text, model: BEDROCK_CHECKER.into(), account_id: "bedrock".into(), input_tokens: 400, output_tokens: 30, cost_usd: Some(0.0001) }
+}
+
+fn second_model<K>(autonomous: bool, call: K) -> Second<K> {
+    Second { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: BEDROCK_CHECKER.into(), autonomous, call }
+}
+
+fn conflict_copy_exists(state: &AppState) -> bool {
+    crate::server::app_api::memory_read_impl(state, AGENT, "tests__conflict_ab12.md").is_ok()
+}
+
+#[test]
+fn the_checking_settings_are_off_until_set_and_the_private_route_has_its_own_models() {
+    let d = settings_from_extra(&Default::default());
+    assert_eq!((d.mode, d.via, d.check_model.as_str()), (None, Via::Cli, BEDROCK_CHECKER));
+    let extra = |pairs: &[(&str, serde_json::Value)]| pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<std::collections::HashMap<_, _>>();
+    let s = settings_from_extra(&extra(&[(SETTING_MODE, json!("autonomous")), (SETTING_ROUTE, json!("bedrock"))]));
+    assert_eq!((s.mode, s.via, s.model.as_str()), (Some(Mode::Autonomous), Via::Bedrock, BEDROCK_PROPOSER), "the private route has its own default proposer");
+    let s = settings_from_extra(&extra(&[(SETTING_MODE, json!(" review ")), (SETTING_MODEL, json!("anthropic.claude-haiku-4-5")), (SETTING_CHECK_MODEL, json!("other-model"))]));
+    assert_eq!((s.mode, s.via, s.model.as_str(), s.check_model.as_str()), (Some(Mode::Review), Via::Cli, "anthropic.claude-haiku-4-5", "other-model"));
+    let s = settings_from_extra(&extra(&[(SETTING_MODE, json!("whenever")), (SETTING_ROUTE, json!("somewhere"))]));
+    assert_eq!((s.mode, s.via), (None, Via::Cli), "a word that is not a mode is no mode");
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_that_both_models_pass_is_applied_without_a_person() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let seen = std::sync::Mutex::new(None);
+    let second = second_model(true, |agent: String, prompt: String| {
+        *seen.lock().unwrap() = Some((agent, prompt.contains("OPERATION id=1")));
+        async { Ok(checker_answer(check_says("approve"))) }
+    });
+    let got = run_next_with(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }, Some(second)).await.unwrap();
+    assert_eq!(got, Some((id.clone(), End::Checked { approved: 1, refused: 0, dropped: 0 })));
+    assert_eq!(seen.lock().unwrap().clone(), Some((AGENT.to_string(), true)), "the checker is asked about the dreamed agent");
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.decided_by.as_str()), ("applied", "auto"));
+    assert!(!conflict_copy_exists(&state), "the approved removal was applied");
+    assert_eq!(state.id_store.dream_checks(&id).unwrap()[0].outcome, "approved");
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_the_checker_rejects_changes_nothing() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let second = second_model(true, |_: String, _: String| async { Ok(checker_answer(check_says("reject"))) });
+    let got = run_next_with(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }, Some(second)).await.unwrap();
+    assert!(matches!(got, Some((_, End::Refused(_)))), "{got:?}");
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "refused");
+    assert!(conflict_copy_exists(&state));
+}
+
+#[tokio::test]
+async fn a_pass_for_review_waits_for_a_person_with_the_verdicts_shown() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let second = second_model(false, |_: String, _: String| async { Ok(checker_answer(check_says("approve"))) });
+    let got = run_next_with(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }, Some(second)).await.unwrap();
+    assert_eq!(got, Some((id.clone(), End::Ready { ops: 1, dropped: 0 })));
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "ready");
+    assert!(conflict_copy_exists(&state), "nothing is applied before a person decides");
+    assert_eq!(state.id_store.dream_checks(&id).unwrap()[0].outcome, "approved");
+}
+
+#[tokio::test]
+async fn a_file_edited_between_the_read_and_the_apply_refuses_an_autonomous_pass() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let second = second_model(true, |_: String, _: String| async { Ok(checker_answer(check_says("approve"))) });
+    let edit = &state;
+    let got = run_next_with(
+        &state,
+        &on(),
+        NOW,
+        own(&state),
+        move |_, _| async move {
+            // The agent writes the file while the model is thinking.
+            memory_write_impl(edit, AGENT, "tests__conflict_ab12.md", "Run cargo tests one at a time. Edited.", None).unwrap();
+            Ok(answer(remove_conflict_copy()))
+        },
+        Some(second),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(got, Some((_, End::Checked { .. }))), "{got:?}");
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(d.state, "refused");
+    assert!(d.error.contains("tests__conflict_ab12.md"), "{}", d.error);
+    assert!(conflict_copy_exists(&state), "the edited file is kept");
+}
+
+#[tokio::test]
+async fn two_models_of_one_maker_hold_the_pass_and_nothing_is_sent() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let mut second = second_model(true, |_: String, _: String| async { Ok(checker_answer(String::new())) });
+    second.checker_family = "anthropic".into();
+    let calls = AtomicUsize::new(0);
+    let got = run_next_with(
+        &state,
+        &on(),
+        NOW,
+        own(&state),
+        |c, p| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            must_not_be_called(c, p)
+        },
+        Some(second),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(got, Some((_, End::Held(ref why))) if why.contains("no second provider")), "{got:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "held");
+}
+
+#[tokio::test]
+async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person() {
+    let (_tmp, state) = seeded();
+    let stuck = |id: &str| {
+        state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, AGENT, trigger::NIGHTLY, NOW)).unwrap();
+        state.id_store.dream_move(id, "queued", "running", "", "", NOW).unwrap();
+        state.id_store.dream_move(id, "running", "checking", "", "", NOW).unwrap();
+    };
+    stuck("c-none");
+    stuck("c-begun");
+    let op = crate::backend::storage::dreams::DreamOp {
+        id: "o1".into(),
+        dream_id: "c-begun".into(),
+        seq: 0,
+        op: "add".into(),
+        filename: "x.md".into(),
+        merged_from: "[]".into(),
+        base_hash: String::new(),
+        base_text: String::new(),
+        new_text: "X".into(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+        merged_bases: "[]".into(),
+    };
+    state.id_store.dream_ops_insert("c-begun", std::slice::from_ref(&op)).unwrap();
+    assert!(state.id_store.dream_op_set_applied("o1", "v1").unwrap());
+    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 2);
+    assert_eq!(state.id_store.dream_get("c-none").unwrap().unwrap().state, "failed");
+    let begun = state.id_store.dream_get("c-begun").unwrap().unwrap();
+    assert_eq!(begun.state, "ready", "files were written: a person finishes or reverts it");
+    assert!(begun.caps_hit.contains("interrupted"), "{}", begun.caps_hit);
+}

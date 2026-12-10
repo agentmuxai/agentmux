@@ -1349,6 +1349,26 @@
           "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Memory pane says which.",
           "x-section": "Agents"
         },
+        "dreams:mode": {
+          "type": "string",
+          "enum": ["", "review", "autonomous"],
+          "default": "",
+          "description": "Have a Dreams pass checked by a second model from another maker. \"review\": the checker's verdicts are shown and a pass still waits for you to apply it. \"autonomous\": a pass that passes both checks is applied on its own, and any pass can be undone. Empty: no second check, a pass waits for you.",
+          "x-section": "Agents"
+        },
+        "dreams:route": {
+          "type": "string",
+          "enum": ["cli", "bedrock"],
+          "default": "cli",
+          "description": "Where a Dreams pass's model call goes. \"cli\": the sign-in of the agent whose memory it reads. \"bedrock\": AgentMux's private cloud route.",
+          "x-section": "Agents"
+        },
+        "dreams:checkmodel": {
+          "type": "string",
+          "default": "openai.gpt-oss-120b-1:0",
+          "description": "The model that checks a Dreams pass, on the private cloud route. It must be from another maker than the model that proposed the pass, or the pass is held.",
+          "x-section": "Agents"
+        },
         "history:sessionfilesweep": {
           "type": "boolean",
           "default": true,

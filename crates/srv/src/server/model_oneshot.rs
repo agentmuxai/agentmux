@@ -6,9 +6,6 @@
 //! caps and day's spend, counted to the agent the caller names. It is no part of that agent's own session. Every call
 //! costs money on the route's key unless the model is free.
 
-// The first caller is the memory pass that proposes a change and has it checked; until it is wired in, only tests call this.
-#![allow(dead_code)]
-
 use super::model_gateway_handlers::{gateway_client, sensitive, used};
 use super::AppState;
 use crate::agents::types::TokenCounts;
@@ -43,6 +40,13 @@ pub(crate) struct Answer {
     /// Who makes the model: the first part of its id ("anthropic", "openai").
     pub family: &'static str,
     pub model: &'static str,
+}
+
+/// Who makes a model of a route, by the model's catalog id, before any call is made: `None` for a route or model the catalog
+/// does not have.
+pub(crate) fn family_of(route: &str, model: &str) -> Option<&'static str> {
+    let model = catalog::route(route)?.call_model(model)?;
+    model.id.split(['.', '/']).next()
 }
 
 /// Makes the call. The error is a sentence a person can read: no such model, no key, the cap, a refusal or a timeout.
