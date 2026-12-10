@@ -12,7 +12,6 @@
 
 use crate::backend::model_gateway::launch::{ROUTE_CONTEXT_VAR, ROUTE_MODEL_VAR, ROUTE_NAME_VAR, ROUTE_TOKEN_VAR, ROUTE_URL_VAR};
 use std::collections::HashMap;
-use std::path::Path;
 
 /// The id Grok knows the route's model by.
 const MODEL_KEY: &str = "agentmux-route";
@@ -28,14 +27,10 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> Result<(), Stri
     let failed = |why: &str| format!("This agent runs on a model route, and Grok's setup for it could not be written: {why}.");
     let model = named(ROUTE_MODEL_VAR).ok_or_else(|| failed("no model is named"))?;
     let shared = named("GROK_HOME").ok_or_else(|| failed("GROK_HOME is not set"))?;
-    let uid = named("AGENTMUX_AGENT_UID").unwrap_or_default();
-    let key: String = uid.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
-    if key.is_empty() {
-        return Err(failed("the agent has no id to keep it under"));
-    }
+    let home = super::route_home::of_agent(&shared, &named("AGENTMUX_AGENT_UID").unwrap_or_default())
+        .ok_or_else(|| failed("the agent has no id to keep it under"))?;
     let name = named(ROUTE_NAME_VAR).unwrap_or_else(|| model.clone());
     let context = named(ROUTE_CONTEXT_VAR).and_then(|v| v.parse::<u32>().ok());
-    let home = Path::new(&shared).join("agents").join(key);
     std::fs::create_dir_all(&home)
         .and_then(|()| agentmux_common::settings_file::write_atomic(&home.join("config.toml"), config(&url, &model, &name, context).as_bytes()))
         .map_err(|e| failed(&e.to_string()))?;
@@ -76,6 +71,7 @@ fn config(url: &str, model: &str, name: &str, context: Option<u32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn route_env(shared: &Path) -> HashMap<String, String> {
         [
