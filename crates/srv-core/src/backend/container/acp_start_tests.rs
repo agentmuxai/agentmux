@@ -4,12 +4,22 @@
 use super::*;
 
 #[test]
-fn hermes_opencode_and_pi_run_in_a_container_and_the_others_do_not_yet() {
+fn a_harness_that_signs_in_with_an_account_is_not_put_in_a_container_unasked() {
+    for harness in ["hermes", "opencode", "pi"] {
+        assert!(container_by_default(harness), "{harness}");
+    }
+    assert!(runs_in_container("grok") && !container_by_default("grok"), "Grok's account sign-in is not carried into a container");
+    assert!(!container_by_default("copilot") && !container_by_default(""));
+}
+
+#[test]
+fn hermes_opencode_pi_and_grok_run_in_a_container_and_the_others_do_not_yet() {
     assert!(runs_in_container("hermes"));
     assert!(runs_in_container("hermes-agent"), "an alias is the same harness");
     assert!(runs_in_container("opencode"));
     assert!(runs_in_container("pi"));
-    for other in ["claude", "codex", "gemini", "grok", "dsh", "muse", "copilot", ""] {
+    assert!(runs_in_container("grok"));
+    for other in ["claude", "codex", "gemini", "dsh", "muse", "copilot", ""] {
         assert!(!runs_in_container(other), "{other}");
     }
 }

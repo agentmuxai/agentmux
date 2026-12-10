@@ -47,6 +47,40 @@ fn pi_on_a_route_gets_its_two_files_in_the_agents_own_volume() {
 }
 
 #[test]
+fn grok_on_a_route_has_a_home_of_its_own_with_the_route_and_the_trusted_workspace() {
+    use crate::backend::model_gateway::launch::{ROUTE_MODEL_VAR, ROUTE_TOKEN_VAR, ROUTE_URL_VAR};
+    let mut e = env(&[("GROK_HOME", "C:/Users/u/.grok"), (ROUTE_URL_VAR, "http://127.0.0.1:4000/api/v1/model/openrouter/v1"), (ROUTE_MODEL_VAR, "a/model")]);
+    let files = grok_container_env(&mut e);
+    assert_eq!(e["GROK_HOME"], "/home/agent/.claude/grok/route", "the host's folder means nothing in the container");
+    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["route/config.toml", "route/trusted_folders.toml"]);
+    // The file is made from the environment the harness ends up with: the address is the forwarder's by then.
+    let finals = vec![
+        (ROUTE_URL_VAR.to_string(), "http://agentmux-gateway-fwd:4799/api/v1/model/openrouter/v1".to_string()),
+        (ROUTE_MODEL_VAR.to_string(), "a/model".to_string()),
+        (ROUTE_TOKEN_VAR.to_string(), "amxg_secret".to_string()),
+    ];
+    let config = (files[0].edit)(Some("old"), &finals).unwrap();
+    assert!(config.lines().any(|l| l == "base_url = \"http://agentmux-gateway-fwd:4799/api/v1/model/openrouter/v1\""), "{config}");
+    assert!(!config.contains("amxg_secret"), "the token stays in the environment");
+    let trusted = (files[1].edit)(Some("[folders.'/other']\ntrusted = false\n"), &finals).unwrap();
+    assert!(trusted.starts_with("[folders.'/other']\ntrusted = false\n"), "{trusted}");
+    assert!(trusted.contains("[folders.'/workspace']\ntrusted = true\n"), "{trusted}");
+    // A folder already decided on is left as it was.
+    assert_eq!((files[1].edit)(Some("[folders.'/workspace']\ntrusted = false\n"), &finals), None);
+}
+
+#[test]
+fn grok_off_a_route_has_its_own_folder_with_no_route_file() {
+    let mut e = env(&[("GROK_HOME", "C:/Users/u/.grok"), ("XAI_API_KEY", "k")]);
+    let files = grok_container_env(&mut e);
+    assert_eq!(e["GROK_HOME"], "/home/agent/.claude/grok", "off a route Grok's own folder holds no route file, so a route the agent left is not read");
+    assert_eq!(e["XAI_API_KEY"], "k");
+    assert_eq!((files[0].edit)(None, &pairs(&e)), None);
+    assert_eq!(files[1].file, "trusted_folders.toml");
+    assert!((files[1].edit)(None, &pairs(&e)).unwrap().contains("[folders.'/workspace']"));
+}
+
+#[test]
 fn pi_off_a_route_gets_no_files_and_keeps_its_own_keys() {
     let mut e = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi"), ("ANTHROPIC_API_KEY", "k")]);
     let files = pi_container_env(&mut e);

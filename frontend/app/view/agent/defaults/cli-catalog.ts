@@ -50,6 +50,12 @@ export interface CliCatalogEntry {
     containerSupported: boolean;
     /** Default container image tag when containerSupported is true. */
     containerImage?: string;
+    /**
+     * False for a CLI whose usual sign-in is an account's, which a container does not carry: a new agent is then in a
+     * container only when the person or the template asks for one, not by the setting. Absent counts as true. Matches
+     * srv's `acp_start::container_by_default`.
+     */
+    containerByDefault?: boolean;
 }
 
 const CLI_CATALOG: CliCatalogEntry[] = [
@@ -148,8 +154,10 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "xAI's coding agent. AgentMux installs it for you; then sign in with `grok login` (a Grok or X account: a SuperGrok or X Premium subscription on it is used; without one, it is free to try, with limits) or set XAI_API_KEY.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
+        // Its account sign-in is not carried into a container.
+        containerByDefault: false,
     },
     {
         provider: "hermes",
