@@ -37,16 +37,18 @@ export function GiveBackStrip(props: { model: BrowserViewModel; agent: string })
     };
     return (
         <div class="browser-driven-by browser-driven-by--ended" role="status">
-            <i class="fa-solid fa-hand" aria-hidden="true" />
-            <div class="browser-driven-by-message">
-                <span>
-                    <Rich k="browserGiveBack.driving" params={{ agent: who() }} />
-                </span>
-                <Show when={error()}>
-                    <span class="browser-bypass-strip-error" role="alert">
-                        {error()}
+            <div class="browser-driven-by-who">
+                <i class="fa-solid fa-hand" aria-hidden="true" />
+                <div class="browser-driven-by-message">
+                    <span>
+                        <Rich k="browserGiveBack.driving" params={{ agent: who() }} />
                     </span>
-                </Show>
+                    <Show when={error()}>
+                        <span class="browser-bypass-strip-error" role="alert">
+                            {error()}
+                        </span>
+                    </Show>
+                </div>
             </div>
             <div class="browser-driven-by-actions">
                 <Button

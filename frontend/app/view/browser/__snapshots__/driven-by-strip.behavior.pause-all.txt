@@ -1,14 +1,15 @@
 -- paused for every pane
 <div>
   <div class="browser-driven-by browser-driven-by--held" role="status">
-    <i aria-hidden="true" class="fa-solid fa-pause">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Paused for every pane:"
-        <strong>
-          "Naki"
-        "'s actions here wait until you resume"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-pause">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Paused for every pane:"
+          <strong>
+            "Naki"
+          "'s actions here wait until you resume"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -23,16 +24,17 @@ setAgentBrowsingPaused false
 -- lifting it failed
 <div>
   <div class="browser-driven-by browser-driven-by--held" role="status">
-    <i aria-hidden="true" class="fa-solid fa-pause">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Paused for every pane:"
-        <strong>
-          "Naki"
-        "'s actions here wait until you resume"
-      <span class="browser-bypass-strip-error" role="alert">
-        "Couldn't resume: srv said no"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-pause">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Paused for every pane:"
+          <strong>
+            "Naki"
+          "'s actions here wait until you resume"
+        <span class="browser-bypass-strip-error" role="alert">
+          "Couldn't resume: srv said no"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
