@@ -6,7 +6,7 @@ import { getApi } from "@/util/app-api";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { hidesPaneUnderOverlay, watchPaneClip } from "@/app/platform/pane-backend";
 import { isInHiddenPaneTab } from "@/app/platform/pane-overlay";
-import { PANE_FREEZE_REFRESH_EVENT } from "@/app/platform/pane-freeze-refresh";
+import { WpsDomEvent } from "@/app/store/mps-events";
 import { tabSwitchCoverHoldsPanes } from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
@@ -270,11 +270,11 @@ export function useFreezeFrame(params: FreezeParams): FreezeFrame {
         window.addEventListener("pane-overlay-clip-changed", onOverlayClipChanged);
         watchPaneClip();
         window.addEventListener("pane-freeze-prewarm", onFreezePrewarm);
-        window.addEventListener(PANE_FREEZE_REFRESH_EVENT, onFreezeRefresh);
+        window.addEventListener(WpsDomEvent.PaneFreezeRefresh, onFreezeRefresh);
         onCleanup(() => {
             window.removeEventListener("pane-overlay-clip-changed", onOverlayClipChanged);
             window.removeEventListener("pane-freeze-prewarm", onFreezePrewarm);
-            window.removeEventListener(PANE_FREEZE_REFRESH_EVENT, onFreezeRefresh);
+            window.removeEventListener(WpsDomEvent.PaneFreezeRefresh, onFreezeRefresh);
             cancelFreezeClear(f);
         });
     });

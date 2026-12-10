@@ -21,7 +21,8 @@ import {
 } from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
-import { PANE_FREEZE_REFRESH_EVENT, refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
+import { WpsDomEvent } from "@/app/store/mps-events";
+import { refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
 
 const env = vi.hoisted(() => ({ screenshot: vi.fn(), views: { on: false }, clip: { on: false } }));
 
@@ -630,7 +631,7 @@ describe("under the window-tab switch cover", () => {
         env.screenshot.mockResolvedValueOnce({ png_base64: "BBBB" });
         const waits: Promise<unknown>[] = [];
         window.dispatchEvent(
-            new CustomEvent(PANE_FREEZE_REFRESH_EVENT, { detail: { wait: (p: Promise<unknown>) => waits.push(p) } })
+            new CustomEvent(WpsDomEvent.PaneFreezeRefresh, { detail: { wait: (p: Promise<unknown>) => waits.push(p) } })
         );
         await flush();
         expect(env.screenshot).toHaveBeenCalledTimes(2);

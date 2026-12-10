@@ -13,7 +13,7 @@
  *
  * Panes in a hidden window tab are not under the cover on screen and do not answer (use-freeze-frame.ts).
  */
-export const PANE_FREEZE_REFRESH_EVENT = "pane-freeze-refresh";
+import { WpsDomEvent } from "@/store/mps-events";
 
 /** A slow capture may only delay the fade this long; the cover still lifts for the person who already clicked. */
 export const PANE_FREEZE_REFRESH_CAP_MS = 150;
@@ -25,7 +25,7 @@ export const PANE_FREEZE_REFRESH_CAP_MS = 150;
 export function refreshPaneFreezeFrames(): Promise<void> {
     const waits: Promise<unknown>[] = [];
     window.dispatchEvent(
-        new CustomEvent(PANE_FREEZE_REFRESH_EVENT, {
+        new CustomEvent(WpsDomEvent.PaneFreezeRefresh, {
             detail: { wait: (p: Promise<unknown>) => waits.push(p) },
         })
     );
