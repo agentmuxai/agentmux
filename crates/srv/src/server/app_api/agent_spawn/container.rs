@@ -122,10 +122,11 @@ pub(crate) fn default_is_container(extra: &std::collections::HashMap<String, ser
     }
 }
 
-/// Whether the harness has a container image. The same list as `containerSupported` in the frontend's
-/// `defaults/cli-catalog.ts`: only Claude Code has an image built, so every other harness stays native.
+/// Whether the harness runs in a container. The same list as `containerSupported` in the frontend's
+/// `defaults/cli-catalog.ts`: Claude Code, which the image carries, and the ACP harnesses AgentMux runs from a shared copy of
+/// their CLI (`acp_start::runs_in_container`); every other harness stays native.
 pub(crate) fn has_container_image(provider: &str) -> bool {
-    provider == "claude"
+    provider == "claude" || crate::backend::container::acp_start::runs_in_container(provider)
 }
 
 /// [`decide`] for a caller `caller` and a source defined by `source`, asking this machine whether Docker is there.

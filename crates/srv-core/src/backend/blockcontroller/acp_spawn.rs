@@ -61,9 +61,7 @@ struct LineState {
 pub(super) enum AcpProcess {
     /// A child of srv, in the block's process tracker.
     Host(tokio::process::Child),
-    /// One long-lived exec in the agent's container (`container::acp_channel`). The controller starts one for a container
-    /// agent in a later part of the build; until then only its tests do.
-    #[allow(dead_code)]
+    /// One long-lived exec in the agent's container (`container::acp_channel`), started by `acp_container`.
     Container(crate::backend::container::acp_channel::ContainerAcpProcess),
 }
 
@@ -260,8 +258,13 @@ impl AcpController {
         });
     }
 
-    pub(super) fn spawn_process_waiter(&self, mut process: AcpProcess, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
+    pub(super) fn spawn_process_waiter(&self, process: AcpProcess, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
         let generation = self.begin_process();
+        self.wait_for_process(generation, process, kill_rx);
+    }
+
+    /// The waiter of the process that began `generation` (`begin_process`).
+    pub(super) fn wait_for_process(&self, generation: u64, mut process: AcpProcess, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
         let block_id_wait = self.block_id.clone();
         let inner_wait = self.inner.clone();
         let broker_wait = self.broker.clone();
@@ -345,6 +348,11 @@ impl AcpController {
     /// ACP v1 handshake: `initialize` only. Its result decides between
     /// `session/new` and `session/load`; the stdout reader sends that.
     pub(super) fn send_initialize(&self, working_dir: &str) {
+        self.send_initialize_at(session_cwd(working_dir));
+    }
+
+    /// [`send_initialize`](Self::send_initialize) for a session whose folder is `cwd` as the harness sees it.
+    pub(super) fn send_initialize_at(&self, cwd: String) {
         let init_id = self.next_id();
         let init_req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -355,7 +363,7 @@ impl AcpController {
         .to_string();
         let mut inner = self.inner.lock().unwrap();
         inner.init_request_id = Some(init_id);
-        inner.session_cwd = session_cwd(working_dir);
+        inner.session_cwd = cwd;
         if let Some(ref tx) = inner.stdin_tx {
             if tx.try_send(init_req).is_err() {
                 tracing::error!(block_id = %self.block_id, "[acp] initialize dropped — channel full or closed; agent will not start");
@@ -526,12 +534,13 @@ impl AcpStdoutReader {
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false)
                 };
+                let in_container = inner.in_container;
                 let env = &inner.mcp_env;
-                let lookup = |k: &str| env.get(k).cloned().or_else(|| std::env::var(k).ok());
+                let lookup = |k: &str| env.get(k).cloned().or_else(|| if in_container { None } else { std::env::var(k).ok() });
                 let servers = inner.mcp_json.as_deref().map_or_else(Vec::new, |raw| {
                     let (http, sse) = (takes("http"), takes("sse"));
                     let path = env.get("PATH").map(String::as_str);
-                    let resolve = |c: &str| super::super::acp_mcp::resolve_command(c, path);
+                    let resolve = |c: &str| if in_container { None } else { super::super::acp_mcp::resolve_command(c, path) };
                     let mut servers = super::super::acp_mcp::acp_mcp_servers(raw, http, sse, resolve, lookup);
                     // dsh starts the MCP server with only the env listed here, not the agent's own.
                     super::super::acp_mcp::carry_agentmux_env(&mut servers, env);

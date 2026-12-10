@@ -161,8 +161,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "Nous Research's open-source agent. AgentMux installs it for you; then sign in with `hermes setup` (your own Nous Portal account or a provider key such as OpenRouter), or name an OpenAI-compatible endpoint in the agent's environment (`OPENAI_BASE_URL`, and `HERMES_MODEL` for the model it serves). Only its coding agent runs: its messaging gateway, cron and Kanban are never started.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "dsh",

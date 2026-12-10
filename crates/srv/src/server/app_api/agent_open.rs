@@ -393,7 +393,12 @@ pub(super) async fn open_agent_inner(
     };
 
     // 5. Resolve the CLI path (see `resolve_cli_path`).
-    let resolved_cli_path = steps::resolve_cli_path(&mstore, &agent.id, provider).await?;
+    // An ACP harness in a container is the container's own copy: nothing is looked up or installed on this computer.
+    let resolved_cli_path = if agent.runtime().is_container() && crate::backend::container::acp_start::runs_in_container(provider.id) {
+        String::new()
+    } else {
+        steps::resolve_cli_path(&mstore, &agent.id, provider).await?
+    };
 
     // 6. Build metadata
     let controller_type = steps::open_controller_type(&agent, provider)?;

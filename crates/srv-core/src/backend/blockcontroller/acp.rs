@@ -261,6 +261,9 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+    /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
+    /// of this machine's environment expands into them.
+    in_container: bool,
     /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
@@ -398,6 +401,7 @@ impl AcpController {
                 mcp_json: None,
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
+                in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
             })),
@@ -857,7 +861,9 @@ impl Controller for AcpController {
         // Extract spawn config from block metadata
         let cmd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD, "");
         let cwd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
-        if cmd.is_empty() {
+        // A container agent's harness is the image's own: its pane names no command of this computer's.
+        let in_container = crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block_meta).is_container();
+        if cmd.is_empty() && !in_container {
             return Err("ACP controller: no cmd specified in block meta".to_string());
         }
 
@@ -884,11 +890,14 @@ impl Controller for AcpController {
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
         let mcp_json = crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd));
+        let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
+        if in_container {
+            return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
+        }
         let mut env_vars = self.spawn_env(&block_meta);
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
-        let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
@@ -976,6 +985,9 @@ impl Controller for AcpController {
 
 #[path = "acp_spawn.rs"]
 pub mod spawn_steps;
+
+#[path = "acp_container.rs"]
+mod container_start;
 
 #[cfg(test)]
 #[path = "acp_tests.rs"]
