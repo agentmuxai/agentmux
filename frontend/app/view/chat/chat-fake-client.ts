@@ -21,7 +21,7 @@ export interface FakeChat extends ChatClient {
     searchFails: string | null;
     /** The people of other machines `people()` answers with. */
     peopleList: ChatPerson[];
-    /** Set to make the next create, member, mute or block call fail with this reason. */
+    /** Set to make the next create, member, mute, block or message change fail with this reason. */
     refuseAction: string | null;
     /** The principal keys (`kind:id`) the signed-in person has blocked. */
     blockedKeys: Set<string>;
@@ -106,6 +106,43 @@ function conversationActions(fake: () => FakeChat): Pick<ChatClient, "create" | 
     };
 }
 
+/** The fake's calls that change a message; each pushes the changed message as srv's event does. */
+function messageActions(fake: () => FakeChat): Pick<ChatClient, "edit" | "remove" | "react"> {
+    const change = (id: string, apply: (m: ChatMessage) => ChatMessage): ChatMessage => {
+        const why = fake().refuseAction;
+        if (why) {
+            fake().refuseAction = null;
+            throw new ChatRefusal(why);
+        }
+        for (const list of fake().messages.values()) {
+            const at = list.findIndex((m) => m.id === id);
+            if (at < 0) continue;
+            list[at] = apply(list[at]);
+            const c = fake().conversations.find((x) => x.id === list[at].conversation);
+            fake().emit({ conversation: list[at].conversation, message: { ...list[at] }, unread: c?.unread ?? 0, mentions: c?.mentions ?? 0 });
+            return { ...list[at] };
+        }
+        throw new ChatRefusal("no such message");
+    };
+    return {
+        async edit(id, body) {
+            return change(id, (m) => ({ ...m, body, edited: Date.now() }));
+        },
+        async remove(id) {
+            return change(id, (m) => ({ ...m, body: "", deleted: true, reactions: [], edited: Date.now() }));
+        },
+        async react(id, emoji, on) {
+            return change(id, (m) => {
+                const mine = principalKeyOf(ME);
+                const by = (m.reactions.find((r) => r.emoji === emoji)?.by ?? []).filter((p) => principalKeyOf(p) !== mine);
+                const next = { emoji, by: on ? [...by, ME] : by };
+                const rest = m.reactions.filter((r) => r.emoji !== emoji);
+                return { ...m, reactions: next.by.length ? [...rest, next] : rest };
+            });
+        },
+    };
+}
+
 export function createFakeChat(conversations: ChatConversation[] = []): FakeChat {
     const handlers = new Set<(e: ChatChanged) => void>();
     const fake: FakeChat = {
@@ -156,6 +193,7 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
             }
         },
         ...conversationActions(() => fake),
+        ...messageActions(() => fake),
         subscribe(handler) {
             handlers.add(handler);
             return () => handlers.delete(handler);

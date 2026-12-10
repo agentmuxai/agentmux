@@ -20,6 +20,8 @@ export interface ChatPostRequest {
     conversation: string;
     body: string;
     reply_to?: string;
+    /** The principals (`kind:id`) the text mentions: srv does not read the text. */
+    mentions?: string[];
     /** Files already in the attachment store, named by hash. */
     attachments?: ChatAttachmentRef[];
     /** The pane's id for the message, echoed back so the stored message replaces the pending one. */
@@ -75,6 +77,12 @@ export interface ChatClient {
     unblock(principalKey: string): Promise<void>;
     /** The people of paired machines, for the member picker. */
     people(): Promise<ChatPerson[]>;
+    /** Replaces the text of your own message. */
+    edit(messageId: string, body: string): Promise<ChatMessage>;
+    /** Deletes your own message, or any in a channel you own: a tombstone stays. */
+    remove(messageId: string): Promise<ChatMessage>;
+    /** Puts your reaction on a message (`on`), or takes it off. */
+    react(messageId: string, emoji: string, on: boolean): Promise<ChatMessage>;
     /** Calls back for every chat:changed; returns the way to stop. */
     subscribe(handler: (event: ChatChanged) => void): () => void;
 }
