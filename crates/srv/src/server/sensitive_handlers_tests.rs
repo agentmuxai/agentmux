@@ -95,6 +95,24 @@ async fn nothing_that_has_no_runner_is_approved() {
     assert_eq!(requests::registry().get(&id).unwrap().status, requests::Status::Asked);
 }
 
+/// A Headless host nobody has opened a window on: no connection has registered anything, only start-up has. Its steward holds the
+/// super seat for the machine, and approving an upgrade there must reach the countdown, not "can't be run from here yet".
+#[tokio::test]
+async fn a_steward_approves_an_upgrade_on_a_host_no_window_was_ever_opened_on() {
+    let _turn = turn();
+    let f = fixture();
+    let (asker, steward) = (f.agent("asker"), f.agent("steward"));
+    f.make_super(&steward.0);
+    crate::sagas::sensitive_runners::register_all();
+    let version = format!("0.60.{}", uuid::Uuid::new_v4().simple());
+    let filed = f.call(&asker, "request", json!({ "op": "upgrade", "reason": "the operator said upgrade everyone", "facts": { "version": version } })).await.unwrap();
+    let id = filed["id"].as_str().unwrap().to_string();
+    let approved = f.call(&steward, "approve", json!({ "id": id })).await.unwrap();
+    assert_eq!(approved["status"], "pending", "{approved}");
+    assert!(approved["deadline_ms"].as_i64().unwrap() > 0, "{approved}");
+    assert_eq!(requests::registry().get(&id).unwrap().status, requests::Status::Pending);
+}
+
 #[tokio::test]
 async fn only_the_super_agent_approves() {
     let _turn = turn();

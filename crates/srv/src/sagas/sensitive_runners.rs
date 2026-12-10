@@ -112,6 +112,19 @@ mod tests {
 
     use serde_json::json;
 
+    /// What runs an approved upgrade or rollback is registered by the start-up call alone, with no connection made: a Headless
+    /// host with no browser open never makes one, and approving there was refused with "can't be run from here yet".
+    #[test]
+    fn the_runners_come_from_start_up_not_from_a_connection() {
+        register_all();
+        for op in ["upgrade", "rollback", "disk_cleanup", "widget_install"] {
+            assert!(window::has_runner(op), "{op} has no runner after register_all");
+        }
+        // Registering again (every connection does) leaves the first registration in place.
+        register_all();
+        assert!(window::has_runner("upgrade"));
+    }
+
     /// A package copied in and listed, as `WidgetInstall` leaves it.
     async fn installed(state: &AppState, id: &str, kind: &str, permissions: serde_json::Value) -> crate::backend::widget::packages::WidgetPackageInfo {
         crate::backend::widget::packages::WidgetPackages::for_tests();
