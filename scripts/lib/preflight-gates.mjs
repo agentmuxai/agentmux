@@ -13,6 +13,7 @@ export const GATES = [
     { id: "time-helpers", name: "no hand-rolled epoch time", cmd: ["node", "scripts/check-time-helpers.mjs"] },
     { id: "untyped-rpc-handlers", name: "no untyped RPC handlers", cmd: ["node", "scripts/check-untyped-rpc-handlers.mjs"] },
     { id: "comment-hygiene", name: "no review history in comments", cmd: ["node", "scripts/check-comment-hygiene.mjs"] },
+    { id: "locale-order", name: "locale keys in one order (report only until the re-sort)", cmd: ["node", "scripts/check-locale-order.mjs"] },
     { id: "instant-path", name: "palette before-paint path has no layout read or host call", cmd: ["node", "scripts/check-instant-path.mjs"] },
     { id: "workdir-writes", name: "workdir writes through workdir_fs", cmd: ["node", "scripts/check-workdir-writes.mjs"] },
     { id: "audio-creators", name: "sounds through the sound service", cmd: ["node", "scripts/check-audio-creators.mjs"] },
