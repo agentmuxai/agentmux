@@ -373,6 +373,8 @@ mod spawn_site_coverage {
     const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
         ("src/identity/gh_agent_token.rs", "&exe", 3,
          "sanitized: the host's `gh-agent token` for a container agent's repository, sanitize_external_command (it is told only the agent id); and its `scan-push`, which judges a container's push from data on stdin, sanitize_external_command, run in a temp directory with fixed arguments; and its `pr merge`, which srv runs for a container agent with arguments it builds itself, sanitize_external_command, run in a temp directory"),
+        ("src/identity/secret_sealing.rs", "program", 1,
+         "sanitized: `systemd-creds` (--version, encrypt, decrypt) for the headless file store, sanitize_external_std_command; the value goes by standard input and output, never an argument"),
         ("src/identity/aws_broker/mint.rs", "&spec.program", 1,
          "sanitized: the host program that mints a container agent's AWS session (aws configure export-credentials, or a grant's own recipe), sanitize_external_command, then only an allowlist of the environment is passed on"),
         ("src/backend/app_version.rs", "\"/usr/bin/plutil\"", 1,
@@ -419,6 +421,8 @@ mod spawn_site_coverage {
          "own-exe: `agentmux uninstall` on Windows starts a hidden `cmd` that waits a few seconds and removes the install folder this command ran from, after the command has ended (a running program's own file cannot be deleted); the path was checked to be the install folder and to hold no character `cmd` acts on, and no input or environment is passed on"),
         ("src/agentmux_cli/doctor.rs", "\"node\"", 1,
          "probe: `agentmux doctor` asks the installed Node.js its version (`node --version`) to compare it with the least the new-agent panel needs; no input, output parsed then discarded, no agent code runs through it"),
+        ("src/agentmux_cli/doctor.rs", "\"systemd-analyze\"", 1,
+         "probe: `agentmux doctor` asks whether this machine has a TPM2 (`systemd-analyze has-tpm2`), to say how well `systemd-creds` can seal the secrets; no input, output parsed then discarded, no agent code runs through it"),
         ("src/agentmux_cli/first_run.rs", "program", 1,
          "probe: `agentmux setup --check` asks each program a first run needs (git, node, npm, the container engine's command) for its version (`<program> --version`), to say what a fresh machine still lacks; no input, output parsed then discarded, no agent code runs through it"),
         ("src/agentmux_cli/process.rs", "\"ps\"", 1,

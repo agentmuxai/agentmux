@@ -18,7 +18,9 @@
 //!   server, CI. Headless srv uses it unless told otherwise
 //!   (docs/specs/SPEC_SRV_HEADLESS_MODE_2026_09_26.md §3.6). Secrets are
 //!   protected by file permissions (and the volume's own encryption), not
-//!   encrypted by srv: a key kept beside them would add nothing.
+//!   encrypted by srv: a key kept beside them would add nothing. Where
+//!   `systemd-creds` is usable, headless srv seals each entry with it
+//!   ([`super::secret_sealing`]); everywhere else the files stay plain.
 //!
 //! There is no silent downgrade from one to the other: failures surface as
 //! errors. See docs/specs/archive/SPEC_TRUST_CENTER_2026_06_15.md §7 and §12.2.
@@ -632,12 +634,17 @@ fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
 /// on a user.
 pub mod file {
     use super::*;
+    use crate::identity::secret_sealing;
     use sha2::{Digest, Sha256};
     use std::io::Write;
 
+    /// An entry's file name, which is also the name a sealed entry is bound to (`secret_sealing`).
+    fn name_of(key: &str) -> String {
+        Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     pub(super) fn path_for(dir: &Path, key: &str) -> PathBuf {
-        let digest = Sha256::digest(key.as_bytes());
-        dir.join(digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        dir.join(name_of(key))
     }
 
     /// Create `dir` if needed and make it owner-only (`0700`; on Windows, an
@@ -672,6 +679,8 @@ pub mod file {
     /// sees a partial secret and a crash never leaves one behind.
     pub(super) fn put(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
         let path = path_for(dir, key);
+        // Sealed by systemd-creds where startup found it usable (headless srv); else the value itself.
+        let body = if secret_sealing::active() { secret_sealing::seal(&secret_sealing::SystemCreds, &name_of(key), secret)? } else { secret.as_bytes().to_vec() };
         let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4().simple()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -682,7 +691,7 @@ pub mod file {
         }
         let written = opts
             .open(&tmp)
-            .and_then(|mut f| f.write_all(secret.as_bytes()).and_then(|()| f.sync_all()))
+            .and_then(|mut f| f.write_all(&body).and_then(|()| f.sync_all()))
             .and_then(|()| std::fs::rename(&tmp, &path));
         written.map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -692,9 +701,7 @@ pub mod file {
 
     pub(super) fn get_optional(dir: &Path, key: &str) -> Result<Option<Zeroizing<String>>, String> {
         match std::fs::read(path_for(dir, key)) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(|s| Some(Zeroizing::new(s)))
-                .map_err(|_| "secret store read failed: the entry is not valid UTF-8".to_string()),
+            Ok(bytes) => secret_sealing::open(&secret_sealing::SystemCreds, &name_of(key), bytes).map(Some),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("secret store read failed: {e}")),
         }
