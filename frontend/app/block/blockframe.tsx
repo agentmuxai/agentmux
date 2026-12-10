@@ -451,7 +451,7 @@ function EndIcons(props: {
                 countExpandedLeaves guard still enforces the policy). */}
             {/* The pin tack, first of a docked pane's window controls. Not on a maximized pane, nor on the only pane of its
                 tab: neither can be pinned. A pinned pane always has it, to unpin. */}
-            <Show when={!ephemeral() && !floatingLabel() && (paneIsPinned(props.blockId()) || (numLeafs() > 1 && !magnified()))}>
+            <Show when={!props.viewModel?.pinInMenuOnly && !ephemeral() && !floatingLabel() && (paneIsPinned(props.blockId()) || (numLeafs() > 1 && !magnified()))}>
                 <PinToWindowButton blockId={props.blockId} />
             </Show>
 

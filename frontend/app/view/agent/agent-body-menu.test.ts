@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The agent pane's right-click menu: Agent History, Quick Fork and Shut down on top, and the agent's own
- * settings (Seat…, Personal memory and the rest) under "More", on a live agent pane and nowhere else.
+ * The agent pane's right-click menu: Find, Agent History, Quick Fork and Shut down on top, and the agent's own
+ * settings (Seat…, Personal memory and the rest) under "More", the menu's last row, on a live agent pane and nowhere else.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,7 +29,9 @@ vi.mock("@/app/store/agent-grants", () => ({
     setUsesGoogleWithoutAsking: (...args: unknown[]) => setGoogle(...args),
 }));
 import { MENU_ICON } from "@/app/util/menu-icons";
-import { agentBodyMenuItems, type AgentBodyMenuHost } from "./agent-body-menu";
+import { agentBodyMenuItems as menuTop, agentBodyMenuTail, type AgentBodyMenuHost } from "./agent-body-menu";
+/** The pane's rows with "More" after them, as the menu shows them once the shared pane rows are set between. */
+const agentBodyMenuItems = (h: AgentBodyMenuHost): ContextMenuItem[] => [...menuTop(h), ...agentBodyMenuTail(h)];
 
 const labels = (items: ContextMenuItem[]) => items.filter((i) => i.type !== "separator").map((i) => i.label);
 /** The "More" submenu's rows. */
@@ -62,8 +64,8 @@ describe("agentBodyMenuItems", () => {
 
     it("keeps Agent History, Quick Fork and Shut down on top and puts the agent's settings under More, with no View and no Bundles", () => {
         const items = agentBodyMenuItems(host());
-        expect(labels(items)).toEqual(["Agent History", "Quick Fork", "More", "Shut down"]);
-        expect(items.map((i) => i.type ?? "normal")).toEqual(["normal", "normal", "separator", "submenu", "separator", "normal", "separator"]);
+        expect(labels(items)).toEqual(["Agent History", "Quick Fork", "Shut down", "More"]);
+        expect(items.map((i) => i.type ?? "normal")).toEqual(["normal", "normal", "separator", "normal", "submenu"]);
         expect(labels(moreOf(items))).toEqual(["Seat…", "Personal memory", "Starts agents without asking"]);
         // The toggles sit apart from the actions.
         expect(moreOf(items).map((i) => i.type ?? "normal")).toEqual(["normal", "normal", "separator", "checkbox"]);
@@ -72,8 +74,30 @@ describe("agentBodyMenuItems", () => {
         expect(labels(items)).not.toContain("Bundles…");
         expect(item(items, "Seat…").icon).toBe(MENU_ICON.seat);
         expect(item(items, "Personal memory").icon).toBe(MENU_ICON.memory);
-        // Ends with the separator that sets the pane's own items off from the shared ones.
-        expect(items[items.length - 1]).toEqual({ type: "separator" });
+        // More is the last row: nothing follows it.
+        expect(items[items.length - 1].label).toBe("More");
+    });
+
+    it("has no separator at either end of its top rows, which the menu's groups are joined with", () => {
+        const top = menuTop(host());
+        expect(top[0].type).not.toBe("separator");
+        expect(top[top.length - 1].type).not.toBe("separator");
+        expect(top.map((i) => i.type ?? "normal").filter((t, n, all) => t === "separator" && all[n - 1] === "separator")).toEqual([]);
+        // More comes apart from them, to sit below the pane's Pin row.
+        expect(labels(top)).not.toContain("More");
+        expect(agentBodyMenuTail(host()).map((i) => i.label)).toEqual(["More"]);
+    });
+
+    it("puts Find first, with its shortcut, when the conversation has a find bar, and opens it", () => {
+        const find = vi.fn();
+        const h = host({ find, findShortcut: "Ctrl+F" });
+        const top = menuTop(h);
+        expect(labels(top)).toEqual(["Find", "Agent History", "Quick Fork", "Shut down"]);
+        expect(top[0]).toMatchObject({ label: "Find", icon: MENU_ICON.find, sublabel: "Ctrl+F" });
+        top[0].click!();
+        expect(find).toHaveBeenCalledTimes(1);
+        // No bar mounted (nothing to find in): no row.
+        expect(labels(menuTop(host()))).not.toContain("Find");
     });
 
     it("opens the seat modal for the pane's own agent", () => {
@@ -136,7 +160,8 @@ describe("agentBodyMenuItems", () => {
     });
 
     it("has no menu on a history tab", () => {
-        expect(agentBodyMenuItems(host({ meta: { agentId: "uid-x", "agent:historyTabFor": "uid-x" } }))).toEqual([]);
+        const history = host({ meta: { agentId: "uid-x", "agent:historyTabFor": "uid-x" }, find: vi.fn() });
+        expect(agentBodyMenuItems(history)).toEqual([]);
     });
 
     it("has no menu before an agent is loaded", () => {
@@ -145,9 +170,11 @@ describe("agentBodyMenuItems", () => {
     });
 
     it("has no More row on a quick-launch pane, which has no definition to edit", () => {
-        const items = agentBodyMenuItems(host({ meta: { agentId: "claude" }, hasDefinition: false }));
+        const quick = host({ meta: { agentId: "claude" }, hasDefinition: false });
+        const items = agentBodyMenuItems(quick);
         expect(labels(items)).toEqual(["Agent History", "Quick Fork", "Shut down"]);
         expect(items.some((i) => i.type === "submenu")).toBe(false);
+        expect(agentBodyMenuTail(quick)).toEqual([]);
     });
 
     it("lists Container limits under More only for a container agent", () => {

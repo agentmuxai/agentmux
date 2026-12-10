@@ -117,6 +117,8 @@ type Over = {
     blockId?: string;
     /** The view's own end buttons (an agent pane's search and Messages). */
     endButtons?: number;
+    /** The agent conversation: "Pin to window tab" is a row of its menu, not a header button. */
+    pinInMenuOnly?: boolean;
     /** Replaces parts of the node model (the pane count and the maximized state). */
     node?: Record<string, unknown>;
 };
@@ -157,6 +159,7 @@ function setup(over: Over = {}) {
                         Array.from({ length: over.endButtons }, (_, i) => ({ elemtype: "iconbutton", icon: "search", title: `Aux ${i}`, click: () => {} }))
                     )
                   : undefined,
+              ...(over.pinInMenuOnly ? { pinInMenuOnly: true } : {}),
               getBodyContextMenuItems: () => [],
           } as never);
     const blockRef = { current: null as HTMLDivElement | null };
@@ -217,6 +220,15 @@ describe("the header", () => {
         expect(pinned.firstElementChild?.classList.contains("pane-grip")).toBe(true);
         expect(pinned.children[1]?.classList.contains("block-frame-pin")).toBe(true);
         expect(pinned.children[2]?.classList.contains("block-frame-minimize")).toBe(true);
+    });
+
+    it("draws no pin tack for a view whose pin is a row of its menu, and keeps it for every other pane", () => {
+        const agent = setup({ noHeader: false, meta: { view: "term" }, pinInMenuOnly: true });
+        const header = q(agent.view.container, ".block-frame-default-header") as HTMLElement;
+        expect(q(header, ".block-frame-pin")).toBeNull();
+        expect(q(header, ".block-frame-minimize")).not.toBeNull();
+        const other = setup({ noHeader: false, meta: { view: "term" } });
+        expect(q(q(other.view.container, ".block-frame-default-header") as HTMLElement, ".block-frame-pin")).not.toBeNull();
     });
 
     it("draws none of the view's own buttons in the header: after the grip come the pin tack and minimize", () => {

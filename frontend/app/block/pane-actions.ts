@@ -102,8 +102,9 @@ export type PaneMenuSection =
     | "clipboard" // Copy / Paste
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
     | "split" // Split Right / Down
-    | "magnify" // Magnify / Un-Magnify Pane
-    | "pin" // Pin to window / Unpin from window
+    | "magnify" // Magnify / Un-Magnify Pane, and Minimize to Header
+    | "magnifyItem" // Magnify / Un-Magnify Pane alone: Minimize to Header stays
+    | "pin" // Pin to window tab / Unpin from window tab
     | "close" // Close Pane
     | "inspect"; // Inspect Element
 
@@ -114,8 +115,11 @@ export interface PaneContextMenuOpts {
      *  pane's tabs into a neighbouring pane. Omit where the pane cannot minimize. */
     onMinimizeToHeader?: () => void;
     onClose: () => void;
-    /** "Pin to window" / "Unpin from window" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
+    /** "Pin to window tab" / "Unpin from window tab" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
     pinItems?: ContextMenuItem[];
+    /** The view's own last rows (the agent's "More"): the menu's final group, with the Pin entry just above them instead of
+     *  among the pane actions. */
+    tail?: ContextMenuItem[];
     /**
      * Right-click coordinates in window-relative pixels. When supplied, the
      * menu adds an "Inspect Element" entry at the bottom that opens DevTools
@@ -197,14 +201,17 @@ export function buildPaneContextMenu(
           ]
         : [];
 
+    const pin = has("pin") ? (opts.pinItems ?? []) : [];
+    // With a view tail the pin sits directly above it, at the bottom of the menu.
+    const last = opts.tail?.length ? [...pin, ...opts.tail] : [];
     const paneActions: ContextMenuItem[] = [
-        ...(has("magnify")
+        ...(has("magnify") && has("magnifyItem")
             ? [{ label: opts.magnified ? "Un-Magnify Pane" : "Magnify Pane", icon: opts.magnified ? MENU_ICON.unmagnify : MENU_ICON.magnify, sublabel: hint("pane:magnify"), click: opts.onMagnifyToggle }]
             : []),
         ...(has("magnify") && opts.onMinimizeToHeader
             ? [{ label: "Minimize to Header", icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
             : []),
-        ...(has("pin") ? (opts.pinItems ?? []) : []),
+        ...(opts.tail?.length ? [] : pin),
         ...(has("close") ? [{ label: "Close Pane", icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
     ];
 
@@ -229,5 +236,5 @@ export function buildPaneContextMenu(
               ]
             : [];
 
-    return joinMenuGroups([clipboard, split, paneActions, inspect]);
+    return joinMenuGroups([clipboard, split, paneActions, inspect, last]);
 }

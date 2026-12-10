@@ -152,6 +152,39 @@ describe("buildPaneContextMenu — omit", () => {
     });
 });
 
+describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conversation)", () => {
+    const pin = [{ label: "Pin to window tab" }] as ContextMenuItem[];
+    const tail = [{ label: "More" }] as ContextMenuItem[];
+
+    it("without a tail, Pin sits among the pane actions, as it always did", () => {
+        const s = shape(buildPaneContextMenu(termBlock, opts({ pinItems: pin })));
+        expect(s).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "-", "Magnify Pane", "Pin to window tab", "Close Pane"]);
+    });
+
+    it("with a tail, Pin is directly above it as the menu's last two rows, and Magnify and Close can be left out", () => {
+        const s = shape(
+            buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, onMinimizeToHeader: () => {}, omit: new Set<PaneMenuSection>(["magnifyItem", "close"]) }))
+        );
+        expect(s).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Minimize to Header", "-", "Pin to window tab", "More"]);
+    });
+
+    it("keeps More the very last row, below Inspect Element", () => {
+        const s = shape(buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["magnifyItem", "close"]) })));
+        expect(s.slice(-4)).toEqual(["Inspect Element", "-", "Pin to window tab", "More"]);
+    });
+
+    it("`magnifyItem` drops Magnify alone, where `magnify` drops it with Minimize to Header", () => {
+        const withMinimize = (omit: PaneMenuSection[]) => shape(buildPaneContextMenu(agentBlock, opts({ onMinimizeToHeader: () => {}, omit: new Set(omit) })));
+        expect(withMinimize(["magnifyItem"])).toContain("Minimize to Header");
+        expect(withMinimize(["magnifyItem"])).not.toContain("Magnify Pane");
+        expect(withMinimize(["magnify"])).not.toContain("Minimize to Header");
+    });
+
+    it("a pane that can't be pinned (no pin rows) still ends with the tail", () => {
+        expect(shape(buildPaneContextMenu(agentBlock, opts({ tail, omit: new Set<PaneMenuSection>(["clipboard", "split", "magnify", "close"]) })))).toEqual(["More"]);
+    });
+});
+
 // SPEC_SHORTCUTS_PANE_FOR_SPLITS_2026_10_28.md: every split opens a Shortcuts pane, whatever the
 // source is. It names the pane it came from and carries nothing else of it (no copied meta, no
 // "Always on top" tack, no hue); the tiles take the directory and connection from that pane.

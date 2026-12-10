@@ -152,6 +152,11 @@ function createStandIn(
         headerText: () => real()?.headerText?.() ?? "",
         headerActions: () => real()?.headerActions?.() ?? [],
         contextMenu: (c) => real()?.contextMenu?.(c) ?? [],
+        menuLayout: () => real()?.menuLayout?.() ?? {},
+        // A getter: the header reads it while the view is still loading, then again when it has.
+        get pinInMenuOnly() {
+            return real()?.pinInMenuOnly ?? false;
+        },
         copyMenu: (selection) => real()?.copyMenu?.(selection) ?? [],
         settingsMenu: () => real()?.settingsMenu?.() ?? [],
         background: () => real()?.background?.(),

@@ -27,7 +27,8 @@ import { recallHarnessChoice } from "./remembered-runtime";
 import { checkNodejsForProvider, ensureProviderAuthDir, resolveCliBin, resolveEffectiveLaunchProvider, resolveLaunchRuntime, commitLaunch } from "./agent-launch-env";
 import { resolveForkSessionArgs } from "./fork-session-args";
 import { HISTORY_TAB_FOR_META_KEY, historyTabLabel } from "./open-history-tab";
-import { agentBodyMenuItems } from "./agent-body-menu";
+import { agentBodyMenuItems, agentBodyMenuTail, type AgentBodyMenuHost } from "./agent-body-menu";
+import { shortcutFor } from "@/app/keybindings";
 import { requestShutdown } from "./shutdown/shut-down-agent";
 import type { ModalLayerRequest } from "@/app/element/modal-layer";
 import { quickForkAgent } from "./quick-fork";
@@ -38,7 +39,7 @@ import { buildPaneArgs } from "./buildRuntimeArgs";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { markAgentOpen } from "./open-trace";
 import { messagesHeaderButtons } from "./messages/messages-state";
-import { searchHeaderButtons } from "./search/search-bridge";
+import { searchControlsFor, searchHeaderButtons } from "./search/search-bridge";
 import { launchResumesConversation, requestCatchUp } from "./catch-up-request";
 import { isContainerAgentMode, isContainerAgentType } from "@/util/runtime-kind";
 import { sharedFolderOverlaps, type SharedFolderAsk } from "./shared-folder-ask";
@@ -634,17 +635,35 @@ export class AgentViewModel {
      * window tab instead). The items themselves are in agent-body-menu.ts.
      */
     getBodyContextMenuItems(): ContextMenuItem[] {
+        return agentBodyMenuItems(this.bodyMenuHost());
+    }
+
+    /** The pane's header carries no pin: "Pin to window tab" is a row of the right-click menu only. */
+    readonly pinInMenuOnly = true;
+
+    /**
+     * What the conversation's right-click menu leaves out of the shared pane menu and adds at its bottom: Magnify and
+     * Close Pane are in the pane's header already, and "More" is the last row, with "Pin to window tab" just above it.
+     */
+    bodyMenuLayout(): { omit: string[]; tail: ContextMenuItem[] } {
+        return { omit: ["magnifyItem", "close"], tail: agentBodyMenuTail(this.bodyMenuHost()) };
+    }
+
+    private bodyMenuHost(): AgentBodyMenuHost {
         const meta = this.blockAtom()?.meta;
         const agentId = meta?.["agentId"] as string | undefined;
-        return agentBodyMenuItems({
-            blockId: this.blockId,
+        const blockId = this.blockId;
+        return {
+            blockId,
+            find: searchControlsFor(blockId)?.open,
+            findShortcut: shortcutFor("pane:find") || undefined,
             meta,
             hasDefinition: agentId != null && this.agentDefinitions().some((a) => a.id === agentId),
             otherComputers: computerChoices(lanInstancesAtom(), getHostName()).length > 0,
             openModal: this._openModal,
             quickFork: () => void quickForkAgent(this),
             shutDown: () => void requestShutdown(this.blockId, (meta?.["agentName"] as string | undefined) || agentId || "this agent"),
-        });
+        };
     }
 
     // Returns false (caller falls back to the block's dummy input) while no
