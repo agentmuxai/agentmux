@@ -64,6 +64,15 @@ pub fn forwarded_headers(from: &HeaderMap) -> HeaderMap {
     out
 }
 
+/// The Messages API asks for a version header. Claude Code sends one and Grok Build does not, so a Messages request
+/// that names none gets the API's own.
+pub fn with_api_version(mut headers: HeaderMap, tail: &str) -> HeaderMap {
+    if tail.starts_with("v1/messages") {
+        headers.entry(HeaderName::from_static("anthropic-version")).or_insert(HeaderValue::from_static("2023-06-01"));
+    }
+    headers
+}
+
 /// The gateway token the harness sent: `Authorization: Bearer ...` (Claude Code with
 /// `ANTHROPIC_AUTH_TOKEN`) or `x-api-key`.
 pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -162,6 +171,17 @@ mod tests {
         assert!(out.get("authorization").is_none() && out.get("x-api-key").is_none());
         assert_eq!(out.get("anthropic-version").unwrap(), "2023-06-01");
         assert_eq!(out.get("accept-encoding").unwrap(), "identity");
+    }
+
+    #[test]
+    fn a_messages_request_has_a_version_and_the_harnesss_own_is_kept() {
+        let version = |from: HeaderMap, tail: &str| with_api_version(from, tail).get("anthropic-version").map(|v| v.to_str().unwrap().to_string());
+        assert_eq!(version(HeaderMap::new(), "v1/messages").as_deref(), Some("2023-06-01"));
+        assert_eq!(version(HeaderMap::new(), "v1/messages/count_tokens").as_deref(), Some("2023-06-01"));
+        assert_eq!(version(HeaderMap::new(), CHAT_PATH), None);
+        let mut own = HeaderMap::new();
+        own.insert("anthropic-version", HeaderValue::from_static("2099-01-01"));
+        assert_eq!(version(own, "v1/messages").as_deref(), Some("2099-01-01"));
     }
 
     #[test]

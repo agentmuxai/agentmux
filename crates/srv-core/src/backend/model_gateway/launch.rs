@@ -23,6 +23,13 @@ pub const LEAVING_TYPE: &str = "agent:model_route_leaving";
 const LONG_CONTEXT: u32 = 1_000_000;
 /// The variable Claude Code reads for the window it auto-compacts in.
 const COMPACT_WINDOW_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+/// What a harness's own config file is written from at spawn, for one that takes its endpoint from a file and not from
+/// its environment (Grok Build, `blockcontroller::grok_route`). The token stays in its variable, which the file names.
+pub(crate) const ROUTE_URL_VAR: &str = "AGENTMUX_ROUTE_BASE_URL";
+pub(crate) const ROUTE_TOKEN_VAR: &str = "AGENTMUX_ROUTE_TOKEN";
+pub(crate) const ROUTE_MODEL_VAR: &str = "AGENTMUX_ROUTE_MODEL";
+pub(crate) const ROUTE_NAME_VAR: &str = "AGENTMUX_ROUTE_MODEL_NAME";
+pub(crate) const ROUTE_CONTEXT_VAR: &str = "AGENTMUX_ROUTE_CONTEXT";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
@@ -100,6 +107,20 @@ fn env_for_hermes(route: &Route, model: &Model, token: &str, local_url: &str) ->
     ]
 }
 
+/// The variables that point Grok Build at the gateway on `route`: what its `config.toml` is written from, the token that
+/// file names, and `XAI_API_KEY` emptied so no other key is used. The context it is told of is the one it compacts in.
+fn env_for_grok(route: &Route, model: &Model, token: &str, local_url: &str) -> Vec<(String, String)> {
+    let var = |k: &str, v: String| (k.to_string(), v);
+    vec![
+        var(ROUTE_URL_VAR, format!("{}{PATH_PREFIX}{}/v1", local_url.trim_end_matches('/'), route.id)),
+        var(ROUTE_TOKEN_VAR, token.to_string()),
+        var(ROUTE_MODEL_VAR, model.id.to_string()),
+        var(ROUTE_NAME_VAR, format!("{} ({})", model.label, route.label)),
+        var(ROUTE_CONTEXT_VAR, model.compact_budget().unwrap_or(model.context).to_string()),
+        var("XAI_API_KEY", String::new()),
+    ]
+}
+
 /// The variables that point Claude Code at the gateway's key route: its address and the agent's token. No model is
 /// named (the harness asks for the models it always does and the key's account answers), and `ANTHROPIC_API_KEY` is
 /// emptied so no other key is used. The key is not among them: it stays in the keychain.
@@ -119,6 +140,11 @@ pub const BLOCK_META_KEY: &str = "agent:route_model";
 /// What the pane shows for a route and model.
 pub fn pane_meta(route: &Route, model: &Model) -> serde_json::Value {
     serde_json::json!({ "route": route.id, "route_label": route.label, "model": model.id, "label": model.label })
+}
+
+/// Whether the pane's agent was launched on a route.
+pub(crate) fn pane_on_route(meta: &crate::backend::obj::MetaMapType) -> bool {
+    meta.get(BLOCK_META_KEY).is_some_and(|v| !v.is_null())
 }
 
 /// Keeps the pane's `agent:route_model` as the launch has it. The next block update the start sends carries it.
@@ -152,10 +178,10 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
         return;
     };
     let token = token::token_for(&def.slug, &def.id, route.id);
-    if def.provider == "hermes" {
-        env_vars.extend(env_for_hermes(route, model, &token, &local_url));
-    } else {
-        merge_route_env(env_vars, route, model, &token, &local_url);
+    match def.provider.as_str() {
+        "hermes" => env_vars.extend(env_for_hermes(route, model, &token, &local_url)),
+        "grok" => env_vars.extend(env_for_grok(route, model, &token, &local_url)),
+        _ => merge_route_env(env_vars, route, model, &token, &local_url),
     }
     clear_refusal_on_launch(mstore, block_id);
 }
@@ -190,6 +216,19 @@ fn merge_route_env(env_vars: &mut HashMap<String, String>, route: &Route, model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grok_is_given_what_its_config_is_written_from_and_never_a_key() {
+        let route = catalog::route("openrouter").unwrap();
+        let model = route.model("deepseek/deepseek-v4.1-flash-1017").unwrap();
+        let env: HashMap<_, _> = env_for_grok(route, model, "amxg_tok", "http://127.0.0.1:4000/").into_iter().collect();
+        assert_eq!(env[ROUTE_URL_VAR], "http://127.0.0.1:4000/api/v1/model/openrouter/v1");
+        assert_eq!(env[ROUTE_TOKEN_VAR], "amxg_tok");
+        assert_eq!(env[ROUTE_MODEL_VAR], model.id);
+        assert_eq!(env[ROUTE_CONTEXT_VAR], model.compact_budget().unwrap_or(model.context).to_string());
+        assert_eq!(env["XAI_API_KEY"], "");
+        assert!(!env.contains_key("ANTHROPIC_BASE_URL"));
+    }
 
     #[test]
     fn the_harness_is_given_the_gateway_and_never_a_key() {
