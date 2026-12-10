@@ -498,6 +498,12 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     let mstore = state.mstore.clone();
     let filestore = state.filestore.clone();
 
+    // How the suggestion before this one ended, reported by the pane: counted whether or not this
+    // request goes on to make a call.
+    if let Some(label) = cmd.previous.as_deref().and_then(ambient::suggestion::feedback_label) {
+        ambient::outcome::record_feedback(ambient::purpose::NEXT_PROMPT_SUGGESTION.tag, label);
+    }
+
     // Same admission discipline and interactive class as activity_summary.
     // Ghost text has a sharper failure mode than the read-only summary
     // (a stale suggestion can put words in the user's mouth), so
@@ -547,9 +553,29 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         return Ok(empty_suggestion_result());
     };
 
-    let prompt = ambient::prompt::build_next_prompt_prompt(&activity.text);
+    // Only the person's own requests are built on, never the assistant's words, a jekt or a note: the
+    // list the pane sent when it sent one (even an empty list is the whole source), else those the
+    // digest holds that are theirs. With none, nothing is shown (`ambient::suggestion`).
+    let requests = match cmd.requests.as_deref() {
+        Some(messages) => ambient::suggestion::Requests::from_texts(messages),
+        None => ambient::suggestion::Requests::from_digest(&activity.text),
+    };
+    let Some(requests) = requests else {
+        slot.abandon(ambient::outcome::Outcome::EmptyDigest);
+        return Ok(empty_suggestion_result());
+    };
+    // The pane's running goal line, the session title: it moves on when the person moves to a new
+    // request. A stored value that is not a real title is not used.
+    let stored_goal = obj::meta_get_string(&block.meta, ambient::title::META_TITLE, "");
+    let goal = ambient::validate::is_usable_title(&stored_goal).then_some(stored_goal);
+
+    let prompt = ambient::prompt::build_next_prompt_prompt(goal.as_deref(), &requests);
     let reply = slot
-        .run(&target, &prompt, |raw| ambient::reply::judge_line(raw, ambient::validate::accept_next_prompt))
+        .run(&target, &prompt, |raw| {
+            ambient::reply::judge_line(raw, |text| {
+                ambient::validate::accept_next_prompt(text).filter(|s| ambient::suggestion::is_grounded(s, &requests, goal.as_deref()))
+            })
+        })
         .await;
 
     // The tokens were spent either way, so they are still reported;

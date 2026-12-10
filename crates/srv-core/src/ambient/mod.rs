@@ -32,6 +32,7 @@ pub mod purpose;
 pub mod reply;
 pub mod sanitize;
 pub mod spend;
+pub mod suggestion;
 pub mod tasks;
 pub mod title;
 pub mod validate;
