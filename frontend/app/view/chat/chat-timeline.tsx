@@ -10,7 +10,8 @@ import { Button, EmptyState, Pill } from "@/app/element/ui";
 import { Markdown } from "@/app/element/markdown";
 import { t } from "@/app/i18n/i18n";
 import type { ChatConversation, ChatMessage } from "./chat-model";
-import { MessageActions, ReplyQuote } from "./chat-message-actions";
+import { closeRowPanel, isFolded, rowPanel } from "./chat-compose-state";
+import { BlockedNotice, MessageActions, ReplyQuote } from "./chat-message-actions";
 import { chatSlots } from "./chat-slots";
 import { chatFailures, chatJump, chatSelf, firstUnreadId, hasOlder, isLocalOnly, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
 import { buildTimeline, dayOf, type TimelineItem } from "./chat-timeline-model";
@@ -62,6 +63,33 @@ function MessageState(props: { message: ChatMessage }): JSX.Element {
     );
 }
 
+function MessageRow(props: { message: ChatMessage; conversation: ChatConversation }): JSX.Element {
+    const message = props.message;
+    // Escape closes what is open on the message, from its button or from inside, and is not also the pane's Escape.
+    const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== "Escape" || !rowPanel(message.id)) return;
+        e.stopPropagation();
+        closeRowPanel();
+    };
+    return (
+        <div class="chat-message" classList={{ "chat-message--found": chatJump()?.id === message.id }} data-message-id={message.id} data-state={message.state} onKeyDown={onKeyDown}>
+            <Show when={message.collapsed && !message.deleted}>
+                <BlockedNotice message={message} />
+            </Show>
+            <Show when={!isFolded(message)}>
+                <ReplyQuote message={message} />
+                <MessageBody message={message} />
+                <Show when={message.edited && !message.deleted}>
+                    <span class="chat-message-edited">{t("chat.timeline.edited")}</span>
+                </Show>
+                {chatSlots().messageExtras?.(message)}
+                <MessageState message={message} />
+                <MessageActions conversation={props.conversation} message={message} />
+            </Show>
+        </div>
+    );
+}
+
 /** One author's run of messages under their name, a badge for a person or an agent, and the time of the first. */
 function MessageRun(props: { item: Extract<TimelineItem, { kind: "run" }>; conversation: ChatConversation }): JSX.Element {
     const own = () => props.item.author.id === chatSelf()?.id && props.item.author.kind === chatSelf()?.kind;
@@ -77,20 +105,7 @@ function MessageRun(props: { item: Extract<TimelineItem, { kind: "run" }>; conve
                     {formatTime(props.item.messages[0].created)}
                 </time>
             </header>
-            <For each={props.item.messages}>
-                {(message) => (
-                    <div class="chat-message" classList={{ "chat-message--found": chatJump()?.id === message.id }} data-message-id={message.id} data-state={message.state}>
-                        <ReplyQuote message={message} />
-                        <MessageBody message={message} />
-                        <Show when={message.edited && !message.deleted}>
-                            <span class="chat-message-edited">{t("chat.timeline.edited")}</span>
-                        </Show>
-                        {chatSlots().messageExtras?.(message)}
-                        <MessageState message={message} />
-                        <MessageActions conversation={props.conversation} message={message} />
-                    </div>
-                )}
-            </For>
+            <For each={props.item.messages}>{(message) => <MessageRow message={message} conversation={props.conversation} />}</For>
         </article>
     );
 }
