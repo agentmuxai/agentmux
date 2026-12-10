@@ -238,6 +238,10 @@ struct AcpInner {
     /// ACP v1 handshake: the `initialize` request, whose result decides
     /// between `session/new` and `session/load`.
     init_request_id: Option<u64>,
+    /// The `authenticate` request in flight (an agent that signs in with Application Default Credentials), and the session
+    /// request it holds back until the agent has answered it.
+    authenticate_request_id: Option<u64>,
+    after_authenticate: Option<((&'static str, serde_json::Value), Option<String>)>,
     /// The `session/new` or `session/load` request in flight.
     session_request_id: Option<u64>,
     /// The session being loaded: its result carries no id of its own.
@@ -392,6 +396,8 @@ impl AcpController {
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
+                authenticate_request_id: None,
+                after_authenticate: None,
                 session_request_id: None,
                 loading_session: None,
                 session_failed: false,
@@ -869,6 +875,8 @@ impl Controller for AcpController {
             inner.session_id = None;
             inner.option_switches.clear();
             inner.init_request_id = None;
+            inner.authenticate_request_id = None;
+            inner.after_authenticate = None;
             inner.session_request_id = None;
             inner.loading_session = None;
             inner.session_failed = false;
