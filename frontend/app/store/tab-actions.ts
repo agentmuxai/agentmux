@@ -436,7 +436,7 @@ export async function setActiveTab(tabId: string): Promise<void> {
     // The click's answer goes up in THIS task, before anything the switch does: the black cover with the mark,
     // painted in the next frame, while the switch finishes behind it (task #49750). Lifted by workspace.tsx once
     // the destination is on screen and settled.
-    beginTabSwitchCover(tabId);
+    const coverGen = beginTabSwitchCover(tabId);
     startBlockedTracking();
     const clickedAt = performance.now();
     const guard = { threw: 0 };
@@ -487,8 +487,12 @@ export async function setActiveTab(tabId: string): Promise<void> {
         await WorkspaceService.SetActiveTab(ws.oid, tabId);
         rpcMs = performance.now() - clickedAt;
     } catch (e) {
-        // The backend didn't move: show the committed tab again.
-        if (mySeq === tabSwitchSeq) guardStep("the switch cancel", guard, cancelIntent);
+        // The backend didn't move: show the committed tab again. The cover goes with the switch it answered: its
+        // target will never be displayed, so nothing else would lift it before the cap.
+        if (mySeq === tabSwitchSeq) {
+            revealTabSwitchCover(coverGen);
+            guardStep("the switch cancel", guard, cancelIntent);
+        }
         throw e;
     } finally {
         // Pair with holdRevealGate above. Also lifts the gate on

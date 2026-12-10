@@ -45,10 +45,12 @@ vi.mock("./tab-reveal", () => ({
 
 import { createMemo, createRoot } from "solid-js";
 import { setActiveTab, switchIntentTabId } from "./tab-actions";
+import { __resetTabSwitchCover, tabSwitchCover } from "./tab-switch-cover";
 
 describe("setActiveTab when a dependent throws during one of its writes", () => {
     beforeEach(() => {
         vi.useFakeTimers();
+        __resetTabSwitchCover();
         vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(0), 8));
         setActiveTabRpc.mockClear();
         holdRevealGate.mockReset();
@@ -56,6 +58,7 @@ describe("setActiveTab when a dependent throws during one of its writes", () => 
         vi.spyOn(console, "error").mockImplementation(() => {});
     });
     afterEach(() => {
+        __resetTabSwitchCover();
         vi.useRealTimers();
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
@@ -85,6 +88,8 @@ describe("setActiveTab when a dependent throws during one of its writes", () => 
         setActiveTabRpc.mockRejectedValueOnce(new Error("no"));
         await expect(setActiveTab("tab-c")).rejects.toThrow("no");
         expect(switchIntentTabId()).toBeNull();
+        // The cover is taken down with the failed switch: its target will never be displayed.
+        expect(tabSwitchCover().phase).toBe("fading");
         dispose();
     });
 

@@ -221,6 +221,10 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
     // frame: it lands behind the cover before the fade starts. Waiting as for a menu would leave the live native
     // pane over the black cover for up to FREEZE_WAIT_CAP_MS, which is exactly the show-through to avoid.
     if (tabSwitchCoverHoldsPanes()) {
+        // A pane in a hidden window tab keeps its last real rect, so the full-tab cover looks like it hits it; it is
+        // not on screen under the cover, and a kept-laid-out tab must not pay a screenshot on every switch.
+        const shownUnderCover = f.params.placeholderRef();
+        if (shownUnderCover && isInHiddenPaneTab(shownUnderCover)) return;
         void captureFreezeFrame(f);
         return;
     }

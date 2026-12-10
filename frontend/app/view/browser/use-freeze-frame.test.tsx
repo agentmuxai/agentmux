@@ -650,6 +650,20 @@ describe("under the window-tab switch cover", () => {
         await flush();
         await done;
         expect(env.screenshot).not.toHaveBeenCalled();
+        hidden.remove();
+    });
+
+    it("does not capture for a pane in a hidden window tab when the cover's own clip arrives", async () => {
+        const hidden = document.createElement("div");
+        hidden.setAttribute("data-window-tab-hidden", "");
+        hidden.appendChild(s.placeholder!);
+        document.body.appendChild(hidden);
+        mount();
+        beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).not.toHaveBeenCalled();
+        hidden.remove();
     });
 
     it("takes nothing while no cover holds the pane", async () => {
