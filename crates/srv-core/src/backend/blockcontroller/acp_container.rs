@@ -119,6 +119,7 @@ impl AcpController {
                 Vec::new()
             }
             "pi" => pi_container_env(&mut env),
+            "grok" => grok_container_env(&mut env),
             _ => Vec::new(),
         };
         (env, home_config)
@@ -285,6 +286,26 @@ pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeCon
                 }
                 Some(settings.to_string())
             }),
+        },
+    ]
+}
+
+/// Grok in a container (`pub(super)` for its tests): its home is a folder of the agent's own volume, which holds the folder
+/// the agent works in as trusted (Grok reads the project's rules only in a trusted folder, as on the host: `acp_prelaunch`). An
+/// agent on a model route has its home in a folder of that (`route`) with the route's `config.toml` (`grok_route`), the gateway's
+/// address in it the container's by the time it is written. One that is not on a route has Grok's own folder, which holds no route
+/// file, so one that was on a route and left it never reads the route again.
+pub(super) fn grok_container_env(env: &mut HashMap<String, String>) -> Vec<HomeConfig> {
+    use crate::backend::model_gateway::launch::ROUTE_URL_VAR;
+    let home = acp_start::provider_home("grok");
+    let on_route = env.get(ROUTE_URL_VAR).is_some_and(|v| !v.trim().is_empty());
+    let (own, trusted) = if on_route { (format!("{home}/route"), "route/trusted_folders.toml") } else { (home, "trusted_folders.toml") };
+    env.insert("GROK_HOME".to_string(), own);
+    vec![
+        HomeConfig { file: "route/config.toml".to_string(), edit: Box::new(|_, env| super::super::grok_route::route_config(env)) },
+        HomeConfig {
+            file: trusted.to_string(),
+            edit: Box::new(|existing, _| super::super::acp_prelaunch::trusted_folders_text(existing.unwrap_or_default(), CONTAINER_WORKSPACE_DIR)),
         },
     ]
 }

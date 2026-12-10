@@ -4,12 +4,13 @@
 use super::*;
 
 #[test]
-fn hermes_opencode_and_pi_run_in_a_container_and_the_others_do_not_yet() {
+fn hermes_opencode_pi_and_grok_run_in_a_container_and_the_others_do_not_yet() {
     assert!(runs_in_container("hermes"));
     assert!(runs_in_container("hermes-agent"), "an alias is the same harness");
     assert!(runs_in_container("opencode"));
     assert!(runs_in_container("pi"));
-    for other in ["claude", "codex", "gemini", "grok", "dsh", "muse", "copilot", ""] {
+    assert!(runs_in_container("grok"));
+    for other in ["claude", "codex", "gemini", "dsh", "muse", "copilot", ""] {
         assert!(!runs_in_container(other), "{other}");
     }
 }

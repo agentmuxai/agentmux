@@ -38,6 +38,17 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> Result<(), Stri
     Ok(())
 }
 
+/// The route's `config.toml` made from an environment (a container's, with the gateway's address as the container reaches it), or
+/// nothing for an agent that is not on a route.
+pub(super) fn route_config(env: &[(String, String)]) -> Option<String> {
+    let named = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+    let url = named(ROUTE_URL_VAR)?;
+    let model = named(ROUTE_MODEL_VAR)?;
+    let name = named(ROUTE_NAME_VAR).unwrap_or_else(|| model.clone());
+    let context = named(ROUTE_CONTEXT_VAR).and_then(|v| v.parse::<u32>().ok());
+    Some(config(&url, &model, &name, context))
+}
+
 /// The file's text. The token is not in it: Grok reads it from the variable `env_key` names.
 fn config(url: &str, model: &str, name: &str, context: Option<u32>) -> String {
     // A JSON string is a TOML basic string: the same quotes and escapes.
@@ -115,6 +126,18 @@ mod tests {
         let mut again = route_env(shared.path());
         prepare_home(&mut again).unwrap();
         assert_eq!(std::fs::read_to_string(home.join("config.toml")).unwrap(), text);
+    }
+
+    #[test]
+    fn a_container_environment_gives_the_same_file_and_none_off_a_route() {
+        let shared = tempfile::tempdir().unwrap();
+        let mut env = route_env(shared.path());
+        let pairs: Vec<(String, String)> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        prepare_home(&mut env).unwrap();
+        let written = std::fs::read_to_string(shared.path().join("agents").join("uid-1").join("config.toml")).unwrap();
+        assert_eq!(route_config(&pairs).as_deref(), Some(written.as_str()));
+        let off: Vec<(String, String)> = pairs.into_iter().filter(|(k, _)| k != ROUTE_URL_VAR).collect();
+        assert_eq!(route_config(&off), None);
     }
 
     #[test]

@@ -116,8 +116,8 @@ fn a_container_acp_harness_keeps_the_acp_controller_when_its_pane_is_resynced() 
     // An ACP harness not yet run in containers (Grok) keeps the per-turn exec path it had.
     let opencode = providers::get_provider("opencode").unwrap();
     assert_eq!(agent_attach::controller_type_of(&def("opencode", "container"), opencode), "acp");
-    let other = providers::get_provider("grok").unwrap();
-    assert_eq!(agent_attach::controller_type_of(&def("grok", "container"), other), "subprocess");
+    let other = providers::get_provider("copilot").unwrap();
+    assert_eq!(agent_attach::controller_type_of(&def("copilot", "container"), other), "subprocess");
 }
 
 #[test]
