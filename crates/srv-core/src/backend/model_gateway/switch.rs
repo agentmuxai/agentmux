@@ -246,7 +246,7 @@ mod tests {
         let s = store();
         let e = move_to(&s, "a1", "claude", Target::Route { route: "openrouter", model: "" }, |_| false).unwrap_err();
         assert!(e.starts_with("KEY_MISSING") && e.contains("OpenRouter API key"), "{e}");
-        assert!(move_to(&s, "a1", "codex", Target::Route { route: "openrouter", model: "" }, |_| true).is_err());
+        assert!(move_to(&s, "a1", "gemini", Target::Route { route: "openrouter", model: "" }, |_| true).is_err());
         assert!(launch::choice_of(&s, "a1").is_none() && previous_of(&s, "a1").is_none(), "a refused move leaves no trace");
     }
 

@@ -116,9 +116,10 @@ fn env_for_hermes(route: &Route, model: &Model, token: &str, local_url: &str) ->
     ]
 }
 
-/// The variables that point Grok Build at the gateway on `route`: what its `config.toml` is written from, the token that
-/// file names, and `XAI_API_KEY` emptied so no other key is used. The context it is told of is the one it compacts in.
-fn env_for_grok(route: &Route, model: &Model, token: &str, local_url: &str) -> Vec<(String, String)> {
+/// The route as variables, for a harness whose setup is made from them at spawn (Grok Build's `config.toml`, Codex's
+/// command-line options). The context is the one the harness compacts in. `own_key` is the variable its own provider's
+/// key would come from, emptied so no other key is used.
+fn env_for_setup(route: &Route, model: &Model, token: &str, local_url: &str, own_key: &str) -> Vec<(String, String)> {
     let var = |k: &str, v: String| (k.to_string(), v);
     vec![
         var(ROUTE_URL_VAR, format!("{}{PATH_PREFIX}{}/v1", local_url.trim_end_matches('/'), route.id)),
@@ -126,7 +127,7 @@ fn env_for_grok(route: &Route, model: &Model, token: &str, local_url: &str) -> V
         var(ROUTE_MODEL_VAR, model.id.to_string()),
         var(ROUTE_NAME_VAR, format!("{} ({})", model.label, route.label)),
         var(ROUTE_CONTEXT_VAR, model.compact_budget().unwrap_or(model.context).to_string()),
-        var("XAI_API_KEY", String::new()),
+        var(own_key, String::new()),
     ]
 }
 
@@ -258,7 +259,8 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     let token = token::token_for(&def.slug, &def.id, route.id);
     match def.provider.as_str() {
         "hermes" => env_vars.extend(env_for_hermes(route, model, &token, &local_url)),
-        "grok" => env_vars.extend(env_for_grok(route, model, &token, &local_url)),
+        "grok" => env_vars.extend(env_for_setup(route, model, &token, &local_url, "XAI_API_KEY")),
+        "codex" => env_vars.extend(env_for_setup(route, model, &token, &local_url, "OPENAI_API_KEY")),
         "pi" => env_vars.extend(env_for_pi(route, model, &token, &local_url)),
         "opencode" => {
             let own = env_vars.get(OPENCODE_CONFIG_VAR).cloned();
@@ -336,10 +338,10 @@ mod tests {
     }
 
     #[test]
-    fn grok_is_given_what_its_config_is_written_from_and_never_a_key() {
+    fn a_harness_set_up_from_variables_is_given_them_and_never_a_key() {
         let route = catalog::route("openrouter").unwrap();
         let model = route.model("deepseek/deepseek-v4.1-flash-1017").unwrap();
-        let env: HashMap<_, _> = env_for_grok(route, model, "amxg_tok", "http://127.0.0.1:4000/").into_iter().collect();
+        let env: HashMap<_, _> = env_for_setup(route, model, "amxg_tok", "http://127.0.0.1:4000/", "XAI_API_KEY").into_iter().collect();
         assert_eq!(env[ROUTE_URL_VAR], "http://127.0.0.1:4000/api/v1/model/openrouter/v1");
         assert_eq!(env[ROUTE_TOKEN_VAR], "amxg_tok");
         assert_eq!(env[ROUTE_MODEL_VAR], model.id);

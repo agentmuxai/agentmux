@@ -1,9 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a response used, read from the bytes as they pass: the usage block of a Messages or Chat Completions response, of
-//! the `message_start` and `message_delta` events of a Messages stream, or of the chunk of a Chat Completions stream that
-//! carries it. Nothing else in the body is kept.
+//! What a response used, read from the bytes as they pass: the usage block of a Messages, Chat Completions or Responses
+//! response, of the `message_start` and `message_delta` events of a Messages stream, of the chunk of a Chat Completions
+//! stream that carries it, or of the event that ends a Responses stream. Nothing else in the body is kept.
 
 use crate::agents::types::TokenCounts;
 use serde_json::Value;
@@ -68,6 +68,14 @@ impl UsageTap {
             Some("message_delta") => self.usage(event.get("usage")),
             // An answer the gateway ended in an error was still generated and charged: its error carries what it used.
             Some("error") => self.usage(event.get("usage")),
+            // The event that ends a Responses stream holds the whole response.
+            Some("response.completed" | "response.incomplete" | "response.failed") => {
+                let response = event.get("response").unwrap_or(&Value::Null);
+                if let Some(model) = response.get("model").and_then(Value::as_str) {
+                    self.model = Some(model.to_string());
+                }
+                self.usage(response.get("usage"));
+            }
             // A Chat Completions chunk has no `type`; its usage is `null` until the last one.
             None => {
                 if let Some(model) = event.get("model").and_then(Value::as_str) {
@@ -103,6 +111,12 @@ impl UsageTap {
             self.counts.input = prompt.saturating_sub(cached + written);
             self.counts.cache_read = cached;
             self.counts.cache_creation = written;
+        }
+        // Responses counts what the cache served inside `input_tokens`, and says how much in `input_tokens_details`.
+        if let (Some(all), Some(details)) = (read("input_tokens"), usage.get("input_tokens_details")) {
+            let cached = details.get("cached_tokens").and_then(Value::as_u64).unwrap_or(0);
+            self.counts.input = all.saturating_sub(cached);
+            self.counts.cache_read = cached;
         }
         if let Some(n) = read("completion_tokens") {
             self.counts.output = n;
@@ -160,6 +174,16 @@ mod tests {
             assert_eq!(model.as_deref(), Some("deepseek/deepseek-v4.1-flash-1017"));
             assert_eq!(cost, Some(0.00123), "the provider's own charge rides the stream");
         }
+    }
+
+    #[test]
+    fn a_responses_stream_counts_what_the_cache_served_apart() {
+        let mut tap = UsageTap::new(true);
+        tap.push(b"data: {\"type\":\"response.created\",\"response\":{\"model\":\"m\",\"usage\":null}}\n\n");
+        tap.push(b"data: {\"type\":\"response.completed\",\"response\":{\"model\":\"m\",\"usage\":{\"input_tokens\":500,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":20,\"cost\":0.002}}}\n\n");
+        let (counts, model, cost) = tap.finish();
+        assert_eq!((counts.input, counts.cache_read, counts.output), (400, 100, 20));
+        assert_eq!((model.as_deref(), cost), (Some("m"), Some(0.002)));
     }
 
     #[test]
