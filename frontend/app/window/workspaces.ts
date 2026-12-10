@@ -1,14 +1,20 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// ☰ → Workspaces and the palette's workspace commands (SPEC_WORKSPACES_2026_10_23.md
-// §3.2, §6). srv switches (`user_workspace_switch.rs`); this side asks first when
+// ☰ → Workspaces, the palette's workspace commands and Settings → Window → Workspaces
+// (SPEC_WORKSPACES_2026_10_23.md §3.2, §6). srv switches (`user_workspace_switch.rs`); this side asks first when
 // an agent is working, then closes the windows srv closed and opens the ones
 // waiting beside this one. Loaded when used, like window-close.ts.
 
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
 import { openModal } from "@/app/store/modalmodel";
-import { WorkspaceService, type UserWorkspaceInfo, type WindowAgent, type WorkspaceSwitched } from "@/app/store/services";
+import {
+    WorkspaceService,
+    type UserWorkspaceInfo,
+    type WindowAgent,
+    type WorkspaceImportPreview,
+    type WorkspaceSwitched,
+} from "@/app/store/services";
 import {
     nextWorkspaceName,
     refreshWorkspaceList,
@@ -23,12 +29,7 @@ import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
 import { DONT_ASK_AGAIN, namesLine, warnsBeforeClosing } from "./window-close";
 import { WindowCloseConfirm } from "./window-close-confirm";
-import {
-    DeleteWorkspaceConfirm,
-    ImportPreviewModal,
-    WorkspaceNameModal,
-    WorkspacePickerModal,
-} from "./workspace-modals";
+import { DeleteWorkspaceConfirm, WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -46,6 +47,9 @@ function notify(type: "info" | "warning" | "error", title: string, message: stri
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 const currentName = (): string => workspaceName(atoms.client());
+
+/** The open workspace's name, for the Import panel in Settings. */
+export const currentWorkspaceName = currentName;
 
 /** The warning before a switch closes `workspace` while agents in it work:
  *  "Korp and Loap are working. Close Default Workspace?" */
@@ -201,40 +205,45 @@ export async function exportWorkspace(): Promise<void> {
     }
 }
 
-/** Import…: open an exported workspace, or an older layout file, as a new
- *  workspace, after a preview of what it opens. */
-export async function importWorkspace(): Promise<void> {
+/** A workspace file the person picked to import, and what it would open. */
+export interface ChosenImport {
+    path: string;
+    preview: WorkspaceImportPreview;
+}
+
+/** Import, step 1: pick a file (an exported workspace, or an older layout file) and read what it would open. The
+ *  person then confirms in Settings (`WorkspaceTransferRows`). Null when no file was picked or it can't be read,
+ *  which is said in a notification. */
+export async function chooseWorkspaceImport(): Promise<ChosenImport | null> {
     const path = await getApi()?.showImportWorkspaceDialog?.();
-    if (!path) return;
-    let preview;
+    if (!path) return null;
     try {
-        preview = await WorkspaceService.PreviewImport(path);
+        return { path, preview: await WorkspaceService.PreviewImport(path) };
     } catch (err) {
         notify("error", "Couldn't read the file", errorText(err));
-        return;
+        return null;
     }
-    openModal(ImportPreviewModal, {
-        preview,
-        current: currentName(),
-        onImport: async (runCommands: boolean) => {
-            let notes: string[] = [];
-            const switched = await switchWith(async () => {
-                // A websocket command, not a service call: srv runs the file's commands and starts its agents only for
-                // the person's own window, and this connection is the proof.
-                const r = await RpcApi.WorkspaceImportUserWorkspaceCommand(TabRpcClient, {
-                    path,
-                    run_commands: runCommands,
-                    window_id: windowId(),
-                });
-                notes = r.notes ?? [];
-                return r;
-            }, "Couldn't import the workspace");
-            if (!switched) return;
-            if (notes.length > 0) {
-                notify("warning", `Imported ${switched.name}`, notes.join("\n"));
-            } else {
-                notify("info", `Imported ${switched.name}`, `${count(preview.windows, "window")}, ${count(preview.tabs.length, "tab")}.`);
-            }
-        },
-    });
+}
+
+/** Import, step 2: open the chosen file as a new workspace. The open workspace closes first, after its warning if
+ *  one is due. */
+export async function importChosenWorkspace({ path, preview }: ChosenImport, runCommands: boolean): Promise<void> {
+    let notes: string[] = [];
+    const switched = await switchWith(async () => {
+        // A websocket command, not a service call: srv runs the file's commands and starts its agents only for
+        // the person's own window, and this connection is the proof.
+        const r = await RpcApi.WorkspaceImportUserWorkspaceCommand(TabRpcClient, {
+            path,
+            run_commands: runCommands,
+            window_id: windowId(),
+        });
+        notes = r.notes ?? [];
+        return r;
+    }, "Couldn't import the workspace");
+    if (!switched) return;
+    if (notes.length > 0) {
+        notify("warning", `Imported ${switched.name}`, notes.join("\n"));
+    } else {
+        notify("info", `Imported ${switched.name}`, `${count(preview.windows, "window")}, ${count(preview.tabs.length, "tab")}.`);
+    }
 }

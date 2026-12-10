@@ -92,8 +92,6 @@ vi.mock("@/app/store/user-workspace", () => ({
 vi.mock("./workspaces", () => ({
     switchWorkspace: (w: { id: string }) => log(`switchWorkspace ${w.id}`),
     newWorkspace: () => log("newWorkspace"),
-    importWorkspace: () => log("importWorkspace"),
-    exportWorkspace: () => log("exportWorkspace"),
     renameWorkspacePrompt: () => log("renameWorkspacePrompt"),
     deleteWorkspacePrompt: () => log("deleteWorkspacePrompt"),
 }));
@@ -244,10 +242,8 @@ describe("LogoMenu, pinned", () => {
         await press("6.1.1");
         await press("6.1.0");
         await press("6.0");
-        await press("6.2");
         await press("6.3");
-        await press("6.5");
-        await press("6.6");
+        await press("6.4");
         return snapshot("workspaces");
     });
 

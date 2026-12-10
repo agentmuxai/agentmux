@@ -3,15 +3,15 @@
 //
 // The dialogs of ☰ → Workspaces (SPEC_WORKSPACES_2026_10_23.md §3.2): a name
 // for a new or renamed workspace, a list to choose one from, the delete
-// confirmation, and what an import opens before it does.
+// confirmation. (What an import opens is shown in Settings → Window → Workspaces.)
 
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import { Button, Field, TextInput } from "@/app/element/ui";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/element/modal";
 import type { ModalCloseProps } from "@/app/store/modalmodel";
-import type { UserWorkspaceInfo, WorkspaceImportPreview } from "@/app/store/services";
+import type { UserWorkspaceInfo } from "@/app/store/services";
 import { WORKSPACE_NAME_MAX_LEN, workspaceWindowsLine } from "@/app/store/user-workspace";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, type JSX } from "solid-js";
 import "./workspace-modals.scss";
 import { t } from "@/app/i18n/i18n";
 
@@ -137,89 +137,5 @@ export function DeleteWorkspaceConfirm(
             }}
             onCancel={props.close}
         />
-    );
-}
-
-/** What Import… is about to open, before it opens it: the windows and tabs,
- *  what can't be reproduced here, and every terminal command, which runs only
- *  if "Run these commands" stays ticked (ticked only for a file this
- *  AgentMux saved). `current`: the open workspace, which closes first. */
-export function ImportPreviewModal(
-    props: {
-        preview: WorkspaceImportPreview;
-        current: string;
-        onImport: (runCommands: boolean) => void | Promise<void>;
-    } & ModalCloseProps
-): JSX.Element {
-    const [runCommands, setRunCommands] = createSignal(props.preview.trusted);
-    const windows = () => {
-        const { windows, closed } = props.preview;
-        return closed > 0
-            ? t("workspaceModals.import.windowsClosed", { count: windows, closed })
-            : t("workspaceModals.import.windows", { count: windows });
-    };
-    return (
-        <ConfirmModal
-            open
-            title={t("workspaceModals.import.title", { name: props.preview.name })}
-            description={t("workspaceModals.import.description", {
-                windows: windows(),
-                tabs: t("workspaceModals.import.tabs", { count: props.preview.tabs.length }),
-                current: props.current,
-            })}
-            confirmLabel={t("workspaceModals.import.confirm")}
-            onConfirm={() => {
-                props.close();
-                void props.onImport(runCommands());
-            }}
-            onCancel={props.close}
-        >
-            <div class="workspace-import-preview" data-testid="import-preview">
-                <For each={props.preview.tabs}>
-                    {(tab) => (
-                        <section>
-                            <strong>{tab.name || t("workspaceModals.import.tab")}</strong>
-                            <ul>
-                                <For each={tab.panes}>{(pane) => <li>{pane}</li>}</For>
-                            </ul>
-                        </section>
-                    )}
-                </For>
-                <Show when={props.preview.notes.length > 0}>
-                    <section data-testid="import-preview-notes">
-                        <strong>{t("workspaceModals.import.notes")}</strong>
-                        <ul>
-                            <For each={props.preview.notes}>{(note) => <li>{note}</li>}</For>
-                        </ul>
-                    </section>
-                </Show>
-                <Show when={props.preview.commands.length > 0}>
-                    <section data-testid="import-preview-commands">
-                        <strong>{t("workspaceModals.import.commands")}</strong>
-                        <Show when={!props.preview.trusted}>
-                            <p>{t("workspaceModals.import.untrusted")}</p>
-                        </Show>
-                        <ul>
-                            <For each={props.preview.commands}>
-                                {(cmd) => (
-                                    <li>
-                                        <code>{cmd}</code>
-                                    </li>
-                                )}
-                            </For>
-                        </ul>
-                        <label>
-                            <input
-                                type="checkbox"
-                                data-testid="import-preview-run-commands"
-                                checked={runCommands()}
-                                onChange={(e) => setRunCommands(e.currentTarget.checked)}
-                            />{" "}
-                            {t("workspaceModals.import.runCommands")}
-                        </label>
-                    </section>
-                </Show>
-            </div>
-        </ConfirmModal>
     );
 }

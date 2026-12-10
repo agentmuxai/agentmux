@@ -59,8 +59,6 @@ const h = vi.hoisted(() => {
     const actions = {
         newWorkspace: vi.fn(),
         switchWorkspace: vi.fn(),
-        importWorkspace: vi.fn(),
-        exportWorkspace: vi.fn(),
         renameWorkspacePrompt: vi.fn(),
         deleteWorkspacePrompt: vi.fn(),
     };
@@ -344,7 +342,7 @@ describe("Workspaces entry", () => {
         cleanup();
     });
 
-    it("sits after Opacity, with New, Open, Import, Export, Rename and Delete", () => {
+    it("sits after Opacity, with New, Open, Rename and Delete (Export and Import are in Settings)", () => {
         render(() => <LogoMenu />);
         const labels = h.menu.items.map((i) => i.label);
         expect(labels).not.toContain("Layouts");
@@ -354,8 +352,6 @@ describe("Workspaces entry", () => {
         expect(workspaces()?.subItems?.map((i) => i.label)).toEqual([
             "New Workspace…",
             "Open Workspace",
-            "Import…",
-            "Export…",
             "",
             "Rename workspace…",
             "Delete workspace…",
@@ -396,8 +392,6 @@ describe("Workspaces entry", () => {
         render(() => <LogoMenu />);
         const runs: [string, keyof typeof h.actions][] = [
             ["New Workspace…", "newWorkspace"],
-            ["Import…", "importWorkspace"],
-            ["Export…", "exportWorkspace"],
             ["Rename workspace…", "renameWorkspacePrompt"],
             ["Delete workspace…", "deleteWorkspacePrompt"],
         ];

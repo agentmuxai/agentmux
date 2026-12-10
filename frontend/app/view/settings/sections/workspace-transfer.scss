@@ -1,0 +1,26 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// What an import is about to open, shown in the confirm panel under the Import row (workspace-transfer.tsx).
+// Theme tokens only; the sizes and colours of the text itself come from settings-type.scss.
+
+.workspace-import-panel {
+    margin: var(--space-2) 0;
+}
+
+.workspace-import-preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+
+    ul {
+        margin: var(--space-1) 0 0;
+        padding-left: var(--space-4);
+    }
+
+    p {
+        margin: var(--space-1) 0;
+        color: var(--secondary-text-color);
+    }
+}
