@@ -23,7 +23,12 @@ pub(super) fn take_receipt(req: &InjectionRequest) -> Result<(), serde_json::Val
         .and_then(|pairing| agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key));
     let proof = Proof { agent: req.source_agent.as_deref().unwrap_or(""), install, key };
     match jekt_receipts::take(&req.message, &proof) {
-        Taken::Kept(kept) => tracing::info!(source = ?req.source_agent, state = ?kept.state, "a receipt for a message sent from here"),
+        Taken::Kept(kept) => {
+            tracing::info!(source = ?req.source_agent, state = ?kept.state, "a receipt for a message sent from here");
+            if let Some(msg) = jekt_receipts::msg_of(&req.message) {
+                jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, &kept);
+            }
+        }
         Taken::Dropped(why) => tracing::debug!(source = ?req.source_agent, why, "a receipt was dropped"),
         Taken::NotAReceipt => return Ok(()),
     }
