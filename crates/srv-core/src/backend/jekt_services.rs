@@ -10,11 +10,26 @@
 //! put there is never read. An entry that does not parse is left out.
 
 use ed25519_dalek::VerifyingKey;
-use jekt_core::service::{self, Entry};
+use jekt_core::service;
 use hmac::{Hmac, Mac};
 use jekt_core::{canonical::canonicalize, keys, Refusal};
 use serde_json::Value;
 use sha2::Sha256;
+
+pub use jekt_core::envelope::Tier;
+pub use jekt_core::service::{valid_name, Entry};
+
+/// A public key given as unpadded base64url: it and its key id, when it is a valid Ed25519 public key.
+pub fn key_parts(key_b64: &str) -> Option<(String, String)> {
+    let bytes: [u8; 32] = keys::b64url_decode(key_b64)?.try_into().ok()?;
+    VerifyingKey::from_bytes(&bytes).ok()?;
+    Some((keys::b64url(&bytes), keys::key_id(&bytes)))
+}
+
+/// The public key, as the registry holds it, of the Ed25519 key made from `seed`.
+pub fn public_key_of(seed: &[u8; 32]) -> String {
+    keys::b64url(&ed25519_dalek::SigningKey::from_bytes(seed).verifying_key().to_bytes())
+}
 
 /// Where the registry is looked up by service name.
 pub trait Registry {
@@ -49,16 +64,51 @@ pub fn signed_file(services: &Value, install_seed: &[u8]) -> Option<String> {
     serde_json::to_string_pretty(&serde_json::json!({ "services": services, "mac": tag })).ok()
 }
 
+/// The `services` of a registry file srv made: `None` when the `mac` is missing or is not the one these `services` have.
+fn verified_services(text: &str, install_seed: &[u8]) -> Option<Value> {
+    let doc: Value = serde_json::from_str(text).ok()?;
+    let services = doc.get("services")?.clone();
+    let tag = keys::b64url_decode(doc.get("mac")?.as_str()?)?;
+    mac_of(&services, &mac_key(install_seed)?)?.verify_slice(&tag).ok()?;
+    Some(services)
+}
+
 /// The entries of a registry file srv made: none when the `mac` is missing or is not the one these `services` have.
 pub fn read_signed(text: &str, install_seed: &[u8]) -> Vec<Entry> {
-    let made = || -> Option<Vec<Entry>> {
-        let doc: Value = serde_json::from_str(text).ok()?;
-        let services = doc.get("services")?;
-        let tag = keys::b64url_decode(doc.get("mac")?.as_str()?)?;
-        mac_of(services, &mac_key(install_seed)?)?.verify_slice(&tag).ok()?;
-        Some(entries_of(services))
+    verified_services(text, install_seed).map(|services| entries_of(&services)).unwrap_or_default()
+}
+
+/// The file name of the registry, in the AgentMux root.
+pub const FILE: &str = "jekt_services.json";
+
+/// Add `entry`, which a person accepted, to the registry in `root`, signed as the whole file is. Refused, with a sentence, when
+/// the name is taken or the file there was not made by this install (it is not trusted, so it is not extended either).
+pub fn add_accepted(root: &std::path::Path, install_seed: &[u8], entry: Value) -> Result<(), String> {
+    // Two answers close together each read the file, add one entry and write it back: one at a time, so neither is lost.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|p| p.into_inner());
+    let path = root.join(FILE);
+    let mut services = match std::fs::read_to_string(&path) {
+        Ok(text) => verified_services(&text, install_seed)
+            .ok_or_else(|| "the registry file was not made by this install, so it is not read or extended; move it aside to start a new one".to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Array(Vec::new()),
+        Err(e) => return Err(format!("the registry file can't be read: {e}")),
     };
-    made().unwrap_or_default()
+    let name = entry.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let list = services.as_array_mut().ok_or_else(|| "the registry is not a list".to_string())?;
+    if list.iter().any(|e| e.get("name").and_then(Value::as_str) == Some(name.as_str())) {
+        return Err(format!("{name} is already in the registry"));
+    }
+    list.push(entry);
+    let text = signed_file(&services, install_seed).ok_or_else(|| "the registry could not be signed".to_string())?;
+    let tmp = root.join(format!("{FILE}.tmp"));
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)).map_err(|e| format!("the registry could not be written: {e}"))
+}
+
+/// This install's own key, which the registry's `mac` is derived from: the key of the instance this machine is.
+pub fn install_seed() -> Option<[u8; 32]> {
+    let wan = crate::backend::storage::wan_identity::global()?;
+    wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok().map(|me| me.private_key)
 }
 
 /// The registry file of this install, read when a service envelope arrives (they are rare, and a change to the file counts at once).
@@ -66,11 +116,9 @@ pub struct FileRegistry;
 
 impl Registry for FileRegistry {
     fn entry(&self, name: &str) -> Option<Entry> {
-        let path = crate::srv_info::agentmux_root()?.join("jekt_services.json");
+        let path = crate::srv_info::agentmux_root()?.join(FILE);
         let text = std::fs::read_to_string(path).ok()?;
-        let wan = crate::backend::storage::wan_identity::global()?;
-        let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()?;
-        Services(read_signed(&text, &me.private_key)).entry(name)
+        Services(read_signed(&text, &install_seed()?)).entry(name)
     }
 }
 
@@ -191,5 +239,40 @@ mod tests {
             assert_eq!(entries.len(), 1, "{extra}");
             assert_eq!(entries[0].max_tier, jekt_core::envelope::Tier::Info, "the first `ci` is kept: {extra}");
         }
+    }
+
+    #[test]
+    fn answers_close_together_each_keep_their_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..12).map(|n| format!("svc{n}")).collect();
+        std::thread::scope(|scope| {
+            for name in &names {
+                let root = dir.path();
+                let entry: Value = serde_json::from_str(&format!(r#"{{"name":"{name}","keys":["{}"],"kinds":["info"],"max_tier":"info","to":["*"]}}"#, key(7))).unwrap();
+                scope.spawn(move || add_accepted(root, &SEED, entry).unwrap());
+            }
+        });
+        let mut got: Vec<String> = read_signed(&std::fs::read_to_string(dir.path().join(FILE)).unwrap(), &SEED).into_iter().map(|e| e.name).collect();
+        got.sort();
+        let mut want = names.clone();
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_service_a_person_accepted_is_added_signed_and_read_back_and_a_hand_edited_file_is_not_extended() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |name: &str| -> Value { serde_json::from_str(&format!(r#"{{"name":"{name}","keys":["{}"],"kinds":["info"],"max_tier":"info","to":["*"],"proposed_by":"fenn"}}"#, key(7))).unwrap() };
+        add_accepted(dir.path(), &SEED, entry("ci")).unwrap();
+        add_accepted(dir.path(), &SEED, entry("review")).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        let names: Vec<_> = read_signed(&text, &SEED).into_iter().map(|e| e.name).collect();
+        assert_eq!(names, vec!["ci", "review"]);
+        assert!(add_accepted(dir.path(), &SEED, entry("ci")).unwrap_err().contains("already"), "a name is added once");
+        // A file with an entry written by hand is not extended, and nothing of it is read.
+        let hand: Value = serde_json::json!({ "services": [entry("mine")], "mac": "AAAA" });
+        std::fs::write(dir.path().join(FILE), hand.to_string()).unwrap();
+        assert!(add_accepted(dir.path(), &SEED, entry("ci")).unwrap_err().contains("not made by this install"));
+        assert!(read_signed(&std::fs::read_to_string(dir.path().join(FILE)).unwrap(), &SEED).is_empty());
     }
 }

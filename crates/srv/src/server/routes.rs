@@ -1051,6 +1051,7 @@ declared_routes! {
     POST "/api/v1/agent/seats", Handler => app_api::agent_seats::handle_agent_seats;
     POST "/api/v1/agent/folder-overlap-ask", Handler => app_api::folder_overlap_ask::handle_folder_overlap_ask;
     POST "/api/v1/agent/pin-ask", Handler => app_api::pin_ask::handle_pin_ask;
+    POST "/api/v1/agent/service-ask", Handler => app_api::service_ask::handle_service_ask;
     GET "/api/v1/agent/message-receipt" => app_api::message_receipt::handle_message_receipt;
     // What this machine has pinned to agent names, read-only (the `Agents pins` action): fingerprints and refused values,
     // never a key. An agent's token is required; it is the list an agent's own connection may read over RPC.

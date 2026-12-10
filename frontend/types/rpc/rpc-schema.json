@@ -8471,6 +8471,44 @@
     }
   },
   {
+    "command": "services.ask.answer",
+    "request": "agentmux_srv_core::backend::rpc_types::service_asks::CommandServicesAskAnswerData",
+    "requestName": "CommandServicesAskAnswerData",
+    "requestTs": {
+      "imports": [
+        "CommandServicesAskAnswerData"
+      ],
+      "name": "CommandServicesAskAnswerData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::service_asks::ServicesAskAnswerResult",
+    "responseName": "ServicesAskAnswerResult",
+    "responseTs": {
+      "imports": [
+        "ServicesAskAnswerResult"
+      ],
+      "name": "ServicesAskAnswerResult"
+    }
+  },
+  {
+    "command": "services.asks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::service_asks::ServicesAsksResult",
+    "responseName": "ServicesAsksResult",
+    "responseTs": {
+      "imports": [
+        "ServicesAsksResult"
+      ],
+      "name": "ServicesAsksResult"
+    }
+  },
+  {
     "command": "session:activity_summary",
     "request": "agentmux_srv_core::backend::rpc_types::session::CommandActivitySummaryData",
     "requestName": "CommandActivitySummaryData",

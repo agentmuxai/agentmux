@@ -1512,6 +1512,14 @@
             "method": "PinsAsksCommand"
         },
         {
+            "command": "services.ask.answer",
+            "method": "ServicesAskAnswerCommand"
+        },
+        {
+            "command": "services.asks",
+            "method": "ServicesAsksCommand"
+        },
+        {
             "command": "pins.forget",
             "method": "PinsForgetCommand"
         },

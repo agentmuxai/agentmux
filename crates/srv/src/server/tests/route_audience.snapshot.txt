@@ -187,6 +187,7 @@
 /api/v1/agent/self/quit	everyone	open
 /api/v1/agent/self/ready	everyone	open
 /api/v1/agent/self/upgrade	native only (host_write)	refused: upgrading AgentMux replaces the app on the host, so container agents can't. Ask a native agent or your leader.
+/api/v1/agent/service-ask	everyone	open
 /api/v1/agent/shutdown/x	everyone	open
 /api/v1/agent/skill	everyone	open
 /api/v1/agent/spawn	everyone	open

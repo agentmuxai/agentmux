@@ -89,6 +89,7 @@ pub mod mcp_config_file;
 pub mod folder_overlap;
 pub mod folder_overlap_asks;
 pub mod pin_asks;
+pub mod service_asks;
 pub mod mcp_folder_rule;
 pub mod mcp_health;
 pub mod mcp_health_meta;

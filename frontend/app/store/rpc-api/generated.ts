@@ -330,6 +330,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
 import type { CommandSessionExportData } from "@/types/rpc/CommandSessionExportData";
 import type { CommandSessionRestoreData } from "@/types/rpc/CommandSessionRestoreData";
@@ -658,6 +659,8 @@ import type { RunCliLoginResult } from "@/types/rpc/RunCliLoginResult";
 import type { RunDroneReq } from "@/types/rpc/RunDroneReq";
 import type { RunDroneResp } from "@/types/rpc/RunDroneResp";
 import type { SensitiveDecideResult } from "@/types/rpc/SensitiveDecideResult";
+import type { ServicesAskAnswerResult } from "@/types/rpc/ServicesAskAnswerResult";
+import type { ServicesAsksResult } from "@/types/rpc/ServicesAsksResult";
 import type { SessionArchiveResult } from "@/types/rpc/SessionArchiveResult";
 import type { SessionExportResult } from "@/types/rpc/SessionExportResult";
 import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
@@ -2838,6 +2841,18 @@ export const GeneratedApi = {
   // command "pins.asks"
   PinsAsksCommand(client: RpcClient, data: any, opts?: RpcOpts): Promise<PinsAsksResult> {
     return client.rpcCall("pins.asks", data, opts);
+  },
+  // command "services.ask.answer"
+  ServicesAskAnswerCommand(
+    client: RpcClient,
+    data: CommandServicesAskAnswerData,
+    opts?: RpcOpts
+  ): Promise<ServicesAskAnswerResult> {
+    return client.rpcCall("services.ask.answer", data, opts);
+  },
+  // command "services.asks"
+  ServicesAsksCommand(client: RpcClient, data: any, opts?: RpcOpts): Promise<ServicesAsksResult> {
+    return client.rpcCall("services.asks", data, opts);
   },
   // command "pins.forget"
   PinsForgetCommand(client: RpcClient, data: CommandPinsChangeData, opts?: RpcOpts): Promise<PinnedSendersResult> {
