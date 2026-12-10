@@ -24,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use agentmux_common::win32::NoWindow;
 use zeroize::Zeroizing;
 
 /// The first line of a sealed file. A file without it is a plain entry (written before sealing, or where it was not usable).
@@ -51,7 +52,11 @@ pub struct SystemCreds;
 /// Runs `program`, writes `input` to its standard input and returns its standard output. A program still running at
 /// [`CALL_WAIT`] is killed and reaped, so a stuck credential service leaves nothing behind.
 fn run(program: &str, args: &[String], input: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    // Nothing of this instance's identity is passed on, and no console window opens where srv has none.
+    crate::backend::pane_env::sanitize_external_std_command(&mut command);
+    let mut child = command
+        .no_window()
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
