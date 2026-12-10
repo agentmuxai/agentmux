@@ -84,6 +84,9 @@ pub const FILE: &str = "jekt_services.json";
 /// Add `entry`, which a person accepted, to the registry in `root`, signed as the whole file is. Refused, with a sentence, when
 /// the name is taken or the file there was not made by this install (it is not trusted, so it is not extended either).
 pub fn add_accepted(root: &std::path::Path, install_seed: &[u8], entry: Value) -> Result<(), String> {
+    // Two answers close together each read the file, add one entry and write it back: one at a time, so neither is lost.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|p| p.into_inner());
     let path = root.join(FILE);
     let mut services = match std::fs::read_to_string(&path) {
         Ok(text) => verified_services(&text, install_seed)
@@ -236,6 +239,24 @@ mod tests {
             assert_eq!(entries.len(), 1, "{extra}");
             assert_eq!(entries[0].max_tier, jekt_core::envelope::Tier::Info, "the first `ci` is kept: {extra}");
         }
+    }
+
+    #[test]
+    fn answers_close_together_each_keep_their_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..12).map(|n| format!("svc{n}")).collect();
+        std::thread::scope(|scope| {
+            for name in &names {
+                let root = dir.path();
+                let entry: Value = serde_json::from_str(&format!(r#"{{"name":"{name}","keys":["{}"],"kinds":["info"],"max_tier":"info","to":["*"]}}"#, key(7))).unwrap();
+                scope.spawn(move || add_accepted(root, &SEED, entry).unwrap());
+            }
+        });
+        let mut got: Vec<String> = read_signed(&std::fs::read_to_string(dir.path().join(FILE)).unwrap(), &SEED).into_iter().map(|e| e.name).collect();
+        got.sort();
+        let mut want = names.clone();
+        want.sort();
+        assert_eq!(got, want);
     }
 
     #[test]

@@ -108,7 +108,7 @@
     "serviceAsk.key": "Its key",
     "serviceAsk.sends": "It may send",
     "serviceAsk.to": "It may send to",
-    "serviceAsk.toAny": "any of your agents",
+    "serviceAsk.toAny": "ANY agent on this machine",
     "serviceAsk.effect": "If you allow it, notices signed with this key reach your agents marked as coming from the service {{name}}, at most as {{tier}} messages. They are information from a program, never your instructions.",
     "serviceAsk.reason": "{{agent}}'s reason: {{reason}}",
     "serviceAsk.intro": "AgentMux accepts a message from a named service only when a key you have allowed for that name signed it.",

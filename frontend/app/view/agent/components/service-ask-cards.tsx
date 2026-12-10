@@ -29,8 +29,11 @@ export interface ServiceAskCardProps extends PaneRequestProps {
     answer: (allow: boolean) => Promise<void>;
 }
 
+/** Whether a service may send to every agent: the card says so loudly. */
+const toAny = (ask: ServiceAsk): boolean => ask.to.includes("*");
+
 /** The agents a service may send to: every agent, or the ones named. */
-const recipients = (ask: ServiceAsk): string => (ask.to.includes("*") ? t("serviceAsk.toAny") : ask.to.join(", "));
+const recipients = (ask: ServiceAsk): string => (toAny(ask) ? t("serviceAsk.toAny") : ask.to.join(", "));
 
 /** The proposal: who proposes, which service and key, what it may send and to whom, what Allow does, and the two answers. */
 export function ServiceAskCard(props: ServiceAskCardProps): JSX.Element {
@@ -50,7 +53,10 @@ export function ServiceAskCard(props: ServiceAskCardProps): JSX.Element {
                     <strong>{t("serviceAsk.sends")}:</strong> {ask().kinds.join(", ")}
                 </p>
                 <p data-testid="service-ask-to">
-                    <strong>{t("serviceAsk.to")}:</strong> {recipients(ask())}
+                    <strong>{t("serviceAsk.to")}:</strong>{" "}
+                    <Show when={toAny(ask())} fallback={recipients(ask())}>
+                        <strong data-testid="service-ask-to-any">{recipients(ask())}</strong>
+                    </Show>
                 </p>
                 <p data-testid="service-ask-effect">{t("serviceAsk.effect", { name: ask().name, tier: ask().max_tier })}</p>
                 <p data-testid="service-ask-reason">{t("serviceAsk.reason", { agent: ask().agent, reason: ask().reason })}</p>

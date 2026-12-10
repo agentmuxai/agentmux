@@ -91,7 +91,8 @@ describe("agents' proposals of a service", () => {
         expect(screen.getByLabelText("Fenn proposes the service ci for your Jekt registry")).toBeTruthy();
         expect(screen.getByTestId("service-ask-key").textContent).toBe("Its key: k1d2e3f4");
         expect(screen.getByTestId("service-ask-sends").textContent).toBe("It may send: info, status");
-        expect(screen.getByTestId("service-ask-to").textContent).toBe("It may send to: any of your agents");
+        expect(screen.getByTestId("service-ask-to").textContent).toBe("It may send to: ANY agent on this machine");
+        expect(screen.getByTestId("service-ask-to-any").tagName).toBe("STRONG");
         expect(screen.getByTestId("service-ask-effect").textContent).toMatch(/marked as coming from the service ci, at most as info messages/);
         expect(screen.getByTestId("service-ask-reason").textContent).toBe("Fenn's reason: it posts our build results");
     });
@@ -101,6 +102,7 @@ describe("agents' proposals of a service", () => {
         await Promise.resolve();
         renderCard();
         expect(screen.getByTestId("service-ask-to").textContent).toBe("It may send to: opaz, parlo");
+        expect(screen.queryByTestId("service-ask-to-any")).toBeNull();
     });
 
     it("Allow is the window's answer for that proposal's id and nothing else, and the card closes", async () => {
