@@ -61,3 +61,26 @@ export function recentActivityEntries(nodes: readonly DocumentNode[]): string[] 
     }
     return newestFirst.slice(0, MAX_ENTRIES).reverse();
 }
+
+/** The messages of the person's own the next-prompt suggestion is built from (the server keeps the last few). */
+const MAX_REQUESTS = 6;
+const MAX_REQUEST_CHARS = 4_000;
+
+/**
+ * What the person typed in this pane, oldest first: the only thing the composer's next-prompt suggestion is
+ * built from. `recentActivityEntries` labels a jekt, a schedule, a task and a CLI note "[user]" as well,
+ * because for a title they are inputs the agent answers; but they are not what the PERSON will type next,
+ * and a suggestion built on them offered things nobody had asked about. Not the start-up document, not a
+ * Supervisor turn, never the assistant's words. A broadcast the person typed once for several agents is
+ * theirs, and arrives as a user message.
+ */
+export function personRequests(nodes: readonly DocumentNode[]): string[] {
+    const newestFirst: string[] = [];
+    for (let i = nodes.length - 1; i >= 0 && newestFirst.length < MAX_REQUESTS; i--) {
+        const node = nodes[i];
+        if (node.type !== "user_message" || node.isStartup || node.system || node.supervisor) continue;
+        const message = node.message.trim();
+        if (message) newestFirst.push(message.slice(0, MAX_REQUEST_CHARS));
+    }
+    return newestFirst.reverse();
+}

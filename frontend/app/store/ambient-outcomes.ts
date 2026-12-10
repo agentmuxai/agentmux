@@ -117,6 +117,10 @@ export function describeFailingTip(
     return `AgentMux can't ${purposeWhat(first.purpose)} (${bad})${more > 0 ? ` +${more} more` : ""}`;
 }
 
+/** The labels srv counts for how the person met a suggestion (crates/srv-core/src/ambient/suggestion.rs). */
+const FEEDBACK_TAKEN = "tab_taken";
+const FEEDBACK_DISMISSED = "dismissed";
+
 export type AmbientBucket = "accepted" | "kept" | "refused" | "skipped" | "failed";
 
 /** Which bucket an outcome label counts toward; `null` for a label this build
@@ -170,10 +174,22 @@ export function summarizeAmbientOutcomes(outcomes: AmbientOutcomes | null | unde
         if (!by) continue;
         const n: Record<AmbientBucket, number> = { accepted: 0, kept: 0, refused: 0, skipped: 0, failed: 0 };
         let total = 0;
+        let taken = 0;
+        let dismissed = 0;
         const lines: string[] = [];
         for (const [label, count] of Object.entries(by).sort(([a], [b]) => a.localeCompare(b))) {
-            total += count;
             lines.push(`${label}: ${count}`);
+            // How the person took a suggestion, reported by the pane: not how a call ended, so it is shown
+            // beside the outcomes and is not one of the requests that ended.
+            if (label === FEEDBACK_TAKEN) {
+                taken += count;
+                continue;
+            }
+            if (label === FEEDBACK_DISMISSED) {
+                dismissed += count;
+                continue;
+            }
+            total += count;
             const bucket = bucketOf(label);
             if (bucket) n[bucket] += count;
         }
@@ -182,6 +198,7 @@ export function summarizeAmbientOutcomes(outcomes: AmbientOutcomes | null | unde
         if (n.refused > 0) parts.push(`${n.refused} refused`);
         if (n.skipped > 0) parts.push(`${n.skipped} skipped`);
         if (n.failed > 0) parts.push(`${n.failed} failed`);
+        if (taken + dismissed > 0) parts.push(`${taken} taken with Tab`, `${dismissed} dismissed`);
         const bad = n.refused + n.failed;
         rows.push({
             purpose,
