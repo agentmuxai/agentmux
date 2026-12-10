@@ -31,7 +31,8 @@ fn a_volume_is_named_by_provider_pin_and_architecture() {
 #[test]
 fn the_marker_names_the_pin_so_a_new_pin_is_not_complete() {
     let h = hermes(Arch::X86_64);
-    assert_eq!(h.marker(), format!(".installed-hermes-{}", h.version));
+    let digest = crate::backend::cli_uv::lock_digest(crate::backend::cli_uv::uv_spec("hermes").unwrap());
+    assert_eq!(h.marker(), format!(".installed-hermes-{}-{digest}", h.version));
     let grok = SharedCli::for_provider("grok", "grok", Arch::X86_64).unwrap();
     assert!(grok.marker().starts_with(".installed-"));
     assert!(grok.marker().contains(&grok.version));

@@ -135,7 +135,8 @@ impl SharedCli {
     pub fn marker(&self) -> String {
         match &self.route {
             Route::Cli(install) => install.marker(),
-            Route::Python(spec) => format!(".installed-{}", safe(&format!("{}@{}", spec.provider_id, spec.version))),
+            // The lock's digest too: a volume made from an earlier lock of the same pin has not the marker, so it is made again.
+            Route::Python(spec) => format!(".installed-{}-{}", safe(&format!("{}@{}", spec.provider_id, spec.version)), cli_uv::lock_digest(spec)),
         }
     }
 
