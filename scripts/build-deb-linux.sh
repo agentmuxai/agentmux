@@ -91,6 +91,16 @@ mkdir -p "$PKGROOT/usr/share/polkit-1/actions"
 cp assets/linux/ai.agentmux.install-update.policy "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.install-update.policy"
 chmod 644 "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.install-update.policy"
 
+# --- 1d. The Vault's "confirm it is you" (SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md
+#         §4.2, §4.3, §5): its polkit policy (auth_self: the person's own password, asked every time) and
+#         the PAM service its login-password way checks against. /etc files are configuration files for fpm,
+#         so an administrator's edit to the PAM file survives an upgrade. ---
+cp assets/linux/ai.agentmux.vault-confirm.policy "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy"
+chmod 644 "$PKGROOT/usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy"
+mkdir -p "$PKGROOT/etc/pam.d"
+cp assets/linux/agentmux.pam "$PKGROOT/etc/pam.d/agentmux"
+chmod 644 "$PKGROOT/etc/pam.d/agentmux"
+
 # --- 2. /usr/bin wrapper — the actual `agentmux` command on PATH after
 #        install. No AppImage runtime/extract-once-cache needed since this
 #        is a real filesystem install, but LD_LIBRARY_PATH still is:

@@ -82,7 +82,8 @@ pacman -Qlp "$PKG" | awk '{print $2}' > "$WORK/files.txt"
 echo "$(wc -l < "$WORK/files.txt") paths"
 echo "::endgroup::"
 for f in /usr/bin/agentmux /opt/agentmux/bin/agentmux-launcher /opt/agentmux/bin/agentmux-cef /opt/agentmux/bin/agentmux-install-update \
-         /usr/share/applications/agentmux.desktop /usr/share/polkit-1/actions/ai.agentmux.install-update.policy; do
+         /usr/share/applications/agentmux.desktop /usr/share/polkit-1/actions/ai.agentmux.install-update.policy \
+         /usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy /etc/pam.d/agentmux; do
     grep -qx "$f" "$WORK/files.txt" || { echo "build-arch-package: the package lacks $f" >&2; exit 1; }
 done
 pacman -Qip "$PKG" | grep -qE "^Name +: agentmux$" || { echo "build-arch-package: the package is not named agentmux" >&2; exit 1; }

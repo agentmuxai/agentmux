@@ -21,6 +21,7 @@ use crate::state::AppState;
 pub mod pam;
 pub mod passphrase;
 pub mod password;
+pub mod polkit;
 
 use passphrase::Answer;
 
@@ -76,6 +77,27 @@ pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String>
         tracing::info!("[vault] the system confirmed the person for an entry (value not logged)");
         return Ok(json!({ "way": "os", "confirmed": true }));
     }
+    // The desktop's own prompt comes first, unless the person already chose the Vault passphrase for this press.
+    if args.get("way").and_then(Value::as_str).is_none() && polkit_available().is_ok() {
+        let _one = ANSWERING.lock().await;
+        match polkit::check(polkit::ACTION_CONFIRM).await {
+            polkit::Outcome::Confirmed => {
+                grant(state, &id, &part, &action).await?;
+                tracing::info!("[vault] the desktop's prompt confirmed the person for an entry (value not logged)");
+                return Ok(json!({ "way": "polkit", "confirmed": true }));
+            }
+            polkit::Outcome::Dismissed => return Err("cancelled".to_string()),
+            // No agent, or polkit refused the call: this way is out until AgentMux restarts, and the same press goes on to the next.
+            polkit::Outcome::NoAgent => {
+                tracing::info!("[vault] the desktop has no password prompt (no polkit authentication agent); asking another way");
+                SYSTEM_GAVE_NO_ANSWER_POLKIT.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            polkit::Outcome::Failed(why) => {
+                tracing::warn!("[vault] the desktop's prompt gave no answer: {why}");
+                SYSTEM_GAVE_NO_ANSWER_POLKIT.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
     let dir = dir()?;
     let now = now_ms_u64();
     match way_for(args, &dir) {
@@ -104,6 +126,24 @@ enum Way {
 
 /// Set once the system gave no answer about the login password: the way counts as unavailable until AgentMux restarts.
 static SYSTEM_GAVE_NO_ANSWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set once polkit gave no answer (no authentication agent, or it refused the call): the desktop's prompt is out until AgentMux restarts.
+static SYSTEM_GAVE_NO_ANSWER_POLKIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the desktop's own prompt can be used now, else why not.
+fn polkit_available() -> Result<(), &'static str> {
+    polkit_ready(polkit::policy_installed(), SYSTEM_GAVE_NO_ANSWER_POLKIT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn polkit_ready(policy_installed: bool, gave_no_answer: bool) -> Result<(), &'static str> {
+    if !policy_installed {
+        return Err("AgentMux's polkit policy is not installed");
+    }
+    if gave_no_answer {
+        return Err("this desktop has no password prompt to ask");
+    }
+    Ok(())
+}
 
 /// The login password's service, when this way can be used now.
 fn password_service() -> Option<&'static str> {
@@ -230,8 +270,12 @@ pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, Stri
         Some(service) => Ok(service),
         None => Err(password::availability().err().unwrap_or_else(|| "the system gave no answer about it".to_string())),
     };
+    let polkit_way = polkit_available();
     Ok(json!({
-        "way": if password_way.is_ok() { "password" } else { "passphrase" },
+        "way": if polkit_way.is_ok() { "polkit" } else if password_way.is_ok() { "password" } else { "passphrase" },
+        "polkit_unavailable": polkit_way.as_ref().err(),
+        // Where no package installed the policy, Settings offers this command to copy.
+        "polkit_install_command": if polkit::policy_installed() { None } else { Some(polkit::install_command()) },
         "password_service": password_way.as_ref().ok(),
         "password_unavailable": password_way.as_ref().err(),
         "password_wait_secs": password::paused_for(&dir, now),
@@ -313,6 +357,13 @@ mod tests {
         // With no way to check the password, the passphrase is asked, and may be the first.
         assert!(matches!(choose_way(false, None, false), Way::Passphrase));
         assert!(matches!(choose_way(true, None, false), Way::Passphrase));
+    }
+
+    #[test]
+    fn the_desktops_prompt_needs_its_policy_and_an_agent_that_answered() {
+        assert!(polkit_ready(true, false).is_ok());
+        assert!(polkit_ready(false, false).is_err());
+        assert!(polkit_ready(true, true).is_err());
     }
 
     #[test]
