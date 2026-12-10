@@ -29,6 +29,7 @@ export const REVEAL_SHOWN_MS = 15_000;
 function confirmedBy(platform: string, way: string | null): string {
     if (platform === "darwin") return t("vault.reveal.byMac");
     if (platform === "win32") return t("vault.reveal.byWindows");
+    if (way === "polkit") return t("vault.reveal.byDesktop");
     return t(way === "password" ? "vault.reveal.byPassword" : "vault.reveal.byPassphrase");
 }
 

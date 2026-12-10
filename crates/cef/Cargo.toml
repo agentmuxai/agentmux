@@ -184,6 +184,9 @@ ash = "0.38"
 # (SPEC_TRANSPARENCY_MACOS_LINUX_2026_07_01, Linux arm). Same crate the
 # launcher's splash already uses.
 x11rb = "0.13"
+# The desktop's own "confirm it is you" prompt for the Vault: polkit's CheckAuthorization over the system bus
+# (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §4.2). Same zbus 5 the launcher and srv use.
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 # Installs the ring TLS provider once per test binary (tls_test_init.rs): reqwest 0.13 builds no client without one.
