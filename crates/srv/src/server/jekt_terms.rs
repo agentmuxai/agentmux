@@ -113,9 +113,9 @@ mod tests {
             req
         };
         assert!(apply(&mut asked((now - 30).to_string())).is_ok(), "a message the person typed to this agent can be quoted");
-        for unfounded in [(now - 31).to_string(), "ship it".to_string()] {
+        for (unfounded, why) in [((now - 31).to_string(), "no message your person typed to you"), ("ship it".to_string(), "number after TS=")] {
             let refused = apply(&mut asked(unfounded)).unwrap_err();
-            assert!(refused.contains("TS="), "{refused}");
+            assert!(refused.contains(why), "{refused}");
         }
     }
 }
