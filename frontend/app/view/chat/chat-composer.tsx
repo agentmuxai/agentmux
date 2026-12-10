@@ -4,6 +4,12 @@
 // The composer (spec §3.3): a box that grows with the text, Enter sends, Shift+Enter breaks the line, and the draft of each
 // conversation is kept (the pane keeps it in its meta). A message the store refuses (a credential in it, too long) is not
 // sent and not lost: the text stays and the reason is shown under the box.
+//
+// The box grows by CSS alone (`field-sizing: content` on `.chat-composer-input`, up to its 8-line max-height). The old JS
+// auto-grow wrote `height: auto`, read `getComputedStyle().lineHeight` and `scrollHeight`, then wrote the height on every
+// keystroke: each read forced a layout of the timeline and the people rail below it (the lab measured ~12 layouts of
+// "Size changed" plus ~4.7 scrollbar changes per key, task #49730). The agent composer grows the same CSS way
+// (view/agent/styles/_pending-footer.scss). Chromium 123+; CEF ships ~133.
 
 import { createEffect, createMemo, createSignal, on, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { Button, CloseButton, Notice, TextArea } from "@/app/element/ui";
@@ -15,8 +21,6 @@ import { authorLabel, snippetOf } from "./chat-message-actions";
 import { CHAT_MAX_BODY, type ChatConversation, type ChatMessage } from "./chat-model";
 import { chatSlots } from "./chat-slots";
 import { chatSelf, editMessage, messagesOf, sendMessage } from "./chat-store";
-
-const MAX_ROWS = 8;
 
 export interface ChatComposerProps {
     conversation: ChatConversation;
@@ -31,14 +35,6 @@ export function refusalText(reason: string): string {
     if (reason === "too-long") return t("chat.composer.tooLong", { max: CHAT_MAX_BODY });
     if (reason === "unavailable") return t("chat.composer.unavailable");
     return t("chat.composer.refused", { reason });
-}
-
-/** Grows the box to its text, up to `MAX_ROWS` lines. */
-function growBox(box: HTMLTextAreaElement | undefined): void {
-    if (!box) return;
-    box.style.height = "auto";
-    const line = parseFloat(getComputedStyle(box).lineHeight) || 18;
-    box.style.height = `${Math.min(box.scrollHeight, line * MAX_ROWS)}px`;
 }
 
 /** Why a message was not sent, under the box, until the person edits or dismisses it. */
@@ -110,7 +106,6 @@ function createBoxText(props: ChatComposerProps, conversationId: Accessor<string
             [conversationId, editedId],
             () => {
                 setText(edited()?.body ?? props.draft);
-                queueMicrotask(() => growBox(box()));
             },
             { defer: true },
         ),
@@ -151,7 +146,6 @@ interface Sending {
 /** Sends what is in the box (as a reply when one is chosen), or saves the edit; a refusal keeps the text and says why. */
 function createSending(s: Sending) {
     const [busy, setBusy] = createSignal(false);
-    const grow = () => growBox(s.box());
     const done = () => {
         setBusy(false);
         s.box()?.focus();
@@ -187,7 +181,6 @@ function createSending(s: Sending) {
         s.setText("");
         s.props.onDraft(id, "");
         clearCompose(id);
-        grow();
         try {
             const result = await sendMessage(id, value, target?.message.id, taken?.refs);
             if (result.ok === false) {
@@ -198,7 +191,6 @@ function createSending(s: Sending) {
                 if (s.props.conversation.id === id) {
                     s.setText(value);
                     s.setRefused(refusalText(result.refused));
-                    queueMicrotask(grow);
                 }
             }
         } finally {
@@ -253,7 +245,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         setRefused(null);
         if (!editing()) props.onDraft(props.conversation.id, value);
         chatSlots().onTyping?.(props.conversation.id);
-        growBox(box);
     }
     const mentions = createMentionCompletion(
         () => props.conversation,

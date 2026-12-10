@@ -259,6 +259,11 @@
     min-width: 0;
     resize: none;
     max-height: 12em;
+    // Native auto-grow, up to the 12em (8-line) cap above: the browser sizes the box to its text, so no
+    // keystroke reads or writes a height and forces a layout of the timeline and people rail below it
+    // (task #49730; the agent composer grows the same way, view/agent/styles/_pending-footer.scss).
+    // Chromium 123+; CEF ships ~133.
+    field-sizing: content;
 }
 
 .chat-state {
