@@ -11,4 +11,10 @@ missing: Array<string>,
 /**
  * Daemon rebuilds the watchdog has already tried.
  */
-rebuilds: number, };
+rebuilds: number, 
+/**
+ * Why it cannot announce, when this program knows. `macos-local-network`: macOS has not allowed this program on the local
+ * network (System Settings > Privacy & Security > Local Network); it refuses every send, silently, until the person turns the
+ * switch on. Absent when the cause is not known or there is no problem.
+ */
+blocked_by?: "macos-local-network", };

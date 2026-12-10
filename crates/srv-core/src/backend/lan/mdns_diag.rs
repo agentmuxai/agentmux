@@ -232,11 +232,39 @@ pub fn format_diagnosis(
     format!("{probes_text}. {holders_text}")
 }
 
+/// What the OS errno 65 (`EHOSTUNREACH`, "No route to host") is on macOS: the answer to a send to the local network by a program
+/// the person has not allowed there (System Settings > Privacy & Security > Local Network). It is silent: no pop-up, no log line.
+const MACOS_EHOSTUNREACH: i32 = 65;
+
+/// Whether the failed probes say macOS is refusing this program the local network: some address failed at the very first send
+/// (so the sockets were fine) with `EHOSTUNREACH`. `macos` is a parameter so every shape is tested on any host.
+pub fn blocked_by_macos_local_network(macos: bool, probes: &[(Ipv4Addr, Result<(), BindFailure>)]) -> bool {
+    macos
+        && probes
+            .iter()
+            .any(|(_, r)| matches!(r, Err(f) if f.step == "send" && f.os_error == Some(MACOS_EHOSTUNREACH)))
+}
+
+/// Probe each uncovered address. Blocking; call it from a blocking context.
+pub fn probe_all(missing: &[Ipv4Addr]) -> Vec<(Ipv4Addr, Result<(), BindFailure>)> {
+    missing.iter().map(|ip| (*ip, probe_bind(*ip))).collect()
+}
+
 /// Probe each uncovered address and look up the holders. Blocking; call it from a
 /// blocking context. Never fails: a problem becomes part of the text.
 pub fn diagnose(missing: &[Ipv4Addr]) -> String {
-    let probes: Vec<(Ipv4Addr, Result<(), BindFailure>)> = missing.iter().map(|ip| (*ip, probe_bind(*ip))).collect();
-    format_diagnosis(&probes, &udp_5353_holders(), std::process::id())
+    format_diagnosis(&probe_all(missing), &udp_5353_holders(), std::process::id())
+}
+
+/// The one line for the log, and whether macOS's Local Network switch is what stops the announce.
+pub fn diagnose_with_cause(missing: &[Ipv4Addr]) -> (String, bool) {
+    let probes = probe_all(missing);
+    let blocked = blocked_by_macos_local_network(cfg!(target_os = "macos"), &probes);
+    let mut line = format_diagnosis(&probes, &udp_5353_holders(), std::process::id());
+    if blocked {
+        line.push_str(". macOS is not letting this program use the local network (System Settings > Privacy & Security > Local Network)");
+    }
+    (line, blocked)
 }
 
 #[cfg(test)]
@@ -245,6 +273,19 @@ mod tests {
 
     fn ip(s: &str) -> Ipv4Addr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_first_send_that_gets_no_route_on_macos_is_the_local_network_switch() {
+        let send65 = || Err(BindFailure { step: "send", os_error: Some(65), message: "No route to host".into() });
+        assert!(blocked_by_macos_local_network(true, &[(ip("192.0.2.21"), send65())]));
+        assert!(!blocked_by_macos_local_network(false, &[(ip("192.0.2.21"), send65())]), "only macOS has that switch");
+        let bind = Err(BindFailure { step: "bind", os_error: Some(65), message: "x".into() });
+        assert!(!blocked_by_macos_local_network(true, &[(ip("192.0.2.21"), bind)]), "a bind failure is another fault");
+        let other = Err(BindFailure { step: "send", os_error: Some(13), message: "denied".into() });
+        assert!(!blocked_by_macos_local_network(true, &[(ip("192.0.2.21"), other)]));
+        assert!(!blocked_by_macos_local_network(true, &[(ip("192.0.2.21"), Ok(()))]));
+        assert!(!blocked_by_macos_local_network(true, &[]));
     }
 
     fn holder(pid: u32, process: &str, address: &str) -> PortHolder {
