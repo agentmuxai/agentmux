@@ -823,7 +823,7 @@
     // "agent:belownormalpriority": true,
 
     // Refuse an agent's credential when it is used by a process outside that agent's own
-    // processes. Turn it off if one of your agent's own commands is refused.
+    // processes.
     // "agent:hostcredentialcheck": true,
 
     // The most memory, in GB, that one agent's processes may use together (Windows and Linux
