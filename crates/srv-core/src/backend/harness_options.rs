@@ -49,6 +49,19 @@ impl Select {
     pub fn offers(&self, value: &str) -> bool {
         self.choices.iter().any(|c| c.value == value)
     }
+
+    /// What is sent to switch to the listed `value`. Hermes Agent lists a model of its plain `custom` provider as
+    /// `custom:<model>` and takes the same text back, but reads `custom:<a>:<b>` as the named provider `custom:<a>` with the
+    /// model `<b>`: an Ollama tag (`custom:gpt-oss:20b`) went to the endpoint as `20b` (404). Given the model alone it keeps
+    /// its current provider, so a tag is sent as its name. A named provider's `custom:<name>:<model>` is not that shape (the
+    /// choice's name is the model alone) and is sent as listed.
+    pub fn wire_value(&self, value: &str) -> String {
+        let bare = self.choices.iter().find(|c| c.value == value).map(|c| c.name.as_str());
+        match bare {
+            Some(name) if self.config_id == MODELS_BLOCK_ID && name.contains(':') && value.strip_prefix("custom:") == Some(name) => name.to_string(),
+            _ => value.to_string(),
+        }
+    }
 }
 
 /// The model and effort selects of one answer; either is absent when the harness lists none.
@@ -56,6 +69,17 @@ impl Select {
 pub struct Options {
     pub model: Option<Select>,
     pub effort: Option<Select>,
+}
+
+impl Options {
+    /// What is sent to move the select addressed by `config_id` to the listed `value` (see [`Select::wire_value`]).
+    pub fn wire_value(&self, config_id: &str, value: &str) -> String {
+        [&self.model, &self.effort]
+            .into_iter()
+            .flatten()
+            .find(|s| s.config_id == config_id)
+            .map_or_else(|| value.to_string(), |s| s.wire_value(value))
+    }
 }
 
 /// The `config_id` of a model select read from the older `models` block: not an option id, the marker that its switch is
@@ -390,6 +414,29 @@ mod tests {
         assert!(switches_to_apply(&options, Some(&running)).is_empty(), "already running it, and no effort to move");
         let unlisted = json!({ "model": "custom:other" });
         assert!(switches_to_apply(&options, Some(&unlisted)).is_empty(), "a model the harness does not list is left alone");
+    }
+
+    #[test]
+    fn an_ollama_tag_is_sent_to_hermes_as_its_name_so_the_colon_is_not_read_as_a_named_provider() {
+        let select = Select {
+            config_id: MODELS_BLOCK_ID.to_string(),
+            current: "custom:gemma4:12b".into(),
+            choices: vec![
+                Choice { value: "custom:gemma4:12b".into(), name: "gemma4:12b".into() },
+                Choice { value: "custom:plain".into(), name: "plain".into() },
+                Choice { value: "custom:local:qwen".into(), name: "qwen".into() },
+            ],
+        };
+        assert_eq!(select.wire_value("custom:gemma4:12b"), "gemma4:12b");
+        assert_eq!(select.wire_value("custom:plain"), "custom:plain", "no colon in the model: as listed");
+        assert_eq!(select.wire_value("custom:local:qwen"), "custom:local:qwen", "a named provider: as listed");
+        assert_eq!(select.wire_value("custom:unlisted:x"), "custom:unlisted:x");
+        let options = Options { model: Some(select.clone()), effort: None };
+        assert_eq!(options.wire_value(MODELS_BLOCK_ID, "custom:gemma4:12b"), "gemma4:12b");
+        assert_eq!(options.wire_value("model", "custom:gemma4:12b"), "custom:gemma4:12b", "another select is not touched");
+        // An option of a harness's own list is never rewritten.
+        let option = Select { config_id: "model".into(), ..select };
+        assert_eq!(option.wire_value("custom:gemma4:12b"), "custom:gemma4:12b");
     }
 
     #[test]
