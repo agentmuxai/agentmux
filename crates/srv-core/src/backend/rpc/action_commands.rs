@@ -493,6 +493,7 @@ pub const READ_ONLY: &[&str] = &[
     "identity.self.accounts",
     "install.check",
     "jekt.held.summary",
+    "jekt.install_card",
     "jobs.dryrun",
     "jobs.get",
     "jobs.list",

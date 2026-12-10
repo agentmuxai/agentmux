@@ -2091,6 +2091,10 @@
             "method": "JektHeldSummaryCommand"
         },
         {
+            "command": "jekt.install_card",
+            "method": "JektInstallCardCommand"
+        },
+        {
             "command": "agent.account.switch",
             "method": "AgentAccountSwitchCommand",
             "opts": "{ timeout: 120000, ...opts }"

@@ -33,6 +33,9 @@ store.follow
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
+    <h3 data-stand="SectionHeader">
+      "Jekt card"
+    <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
@@ -75,6 +78,9 @@ store.follow
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
+    <h3 data-stand="SectionHeader">
+      "Jekt card"
+    <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
@@ -115,6 +121,9 @@ store.follow
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
+    <h3 data-stand="SectionHeader">
+      "Jekt card"
+    <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">

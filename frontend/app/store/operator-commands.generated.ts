@@ -300,6 +300,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "install.uninstall",
     "installtool",
     "jekt.held.summary",
+    "jekt.install_card",
     "jobs.act",
     "jobs.dryrun",
     "jobs.get",

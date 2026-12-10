@@ -5649,6 +5649,25 @@
     }
   },
   {
+    "command": "jekt.install_card",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::install_card::JektInstallCardResult",
+    "responseName": "JektInstallCardResult",
+    "responseTs": {
+      "imports": [
+        "JektInstallCardResult"
+      ],
+      "name": "JektInstallCardResult"
+    }
+  },
+  {
     "command": "jobs.act",
     "request": "agentmux_srv::server::app_api::jobs::JobsActRequest",
     "requestName": "JobsActRequest",

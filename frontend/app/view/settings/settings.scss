@@ -891,6 +891,18 @@
     gap: var(--space-2);
 }
 
+// This install's Jekt card (sections/jekt-install-card.tsx): the fingerprint, the card and its two copy buttons.
+.setting-jekt-card-fingerprint {
+    overflow-wrap: anywhere;
+    margin-bottom: var(--space-1);
+}
+
+.setting-jekt-card-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
 // Outdated agent ids (sections/fork-slug-migration.tsx): the status line and
 // "Update them", the plan's list, what blocks it, and the report.
 .setting-fork-slugs-description,
