@@ -5,6 +5,9 @@ import { createSignal, onCleanup, onMount, type Accessor, type JSX, type Setter 
 import { getApi } from "@/util/app-api";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { hidesPaneUnderOverlay, watchPaneClip } from "@/app/platform/pane-backend";
+import { isInHiddenPaneTab } from "@/app/platform/pane-overlay";
+import { WpsDomEvent } from "@/app/store/mps-events";
+import { tabSwitchCoverHoldsPanes } from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
 
@@ -131,9 +134,16 @@ function captureFreezeFrame(f: FreezeState): Promise<void> {
     return p;
 }
 
-// Which panes hide whole under a menu, and so need this: `hidesPaneUnderOverlay`.
+// Which panes hide whole under a menu, and so need this: `hidesPaneUnderOverlay`. The tab-switch cover is one
+// big opaque overlay (task #49750) and needs the same held frame on every host: the pane is clipped away before
+// the reveal, so the placeholder must show the pane's own last frame or the reveal would pop.
 function freezeGatesOpen(f: FreezeState): boolean {
-    return hidesPaneUnderOverlay() && !!f.params.placeholderRef() && f.params.paneCreated() && !f.params.model.closed;
+    return (
+        (hidesPaneUnderOverlay() || tabSwitchCoverHoldsPanes()) &&
+        !!f.params.placeholderRef() &&
+        f.params.paneCreated() &&
+        !f.params.model.closed
+    );
 }
 
 // Pre-warm: fired on pointer-down of menu anchors (see MenuTrigger and FlyoutMenu),
@@ -165,14 +175,6 @@ function overlayHitsPane(pr: PaneRect, dpr: number, rects: { x: number; y: numbe
 }
 
 function handleOverlayClip(f: FreezeState, e: Event): void {
-    if (!freezeGatesOpen(f)) return;
-    if (isAnyUnderway(ELEMENT_DRAG_KINDS)) {
-        // The drag catcher's picture is the one picture: drop a frame held from before, and ask for no wait.
-        cancelFreezeClear(f);
-        f.token++;
-        f.setSnapshot(null);
-        return;
-    }
     const detail = (e as CustomEvent).detail as
         | {
               rects?: { x: number; y: number; w: number; h: number }[];
@@ -187,6 +189,20 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
     // strip would freeze a pane the host never hides (reagent P1 on PR
     // #2098).
     const hit = overlayHitsPane(f.params.paneRect(), window.devicePixelRatio || 1, rects);
+    if (!freezeGatesOpen(f)) {
+        // The tab-switch cover's clearing event arrives after its phase turned hidden, so the gate is closed by
+        // the time it lands. A frame the cover held must still be dropped once nothing covers the pane, or the
+        // next switch to this tab would show that stale frame and pop to the live page at the reveal.
+        if (!hit && f.snapshot()) scheduleFreezeClear(f, 250);
+        return;
+    }
+    if (isAnyUnderway(ELEMENT_DRAG_KINDS)) {
+        // The drag catcher's picture is the one picture: drop a frame held from before, and ask for no wait.
+        cancelFreezeClear(f);
+        f.token++;
+        f.setSnapshot(null);
+        return;
+    }
     if (!hit) {
         // Deferred clear: the reshow IPC needs a roundtrip, and once the
         // native pane is visible again it draws OVER the DOM anyway, so
@@ -201,11 +217,37 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
     // Already frozen (held frame from a prewarm or a fast reopen) —
     // keep it; nothing to wait for.
     if (f.snapshot()) return;
+    // The tab-switch cover is opaque over the whole pane (task #49750), so the hide does not have to wait for the
+    // frame: it lands behind the cover before the fade starts. Waiting as for a menu would leave the live native
+    // pane over the black cover for up to FREEZE_WAIT_CAP_MS, which is exactly the show-through to avoid.
+    if (tabSwitchCoverHoldsPanes()) {
+        // A pane in a hidden window tab keeps its last real rect, so the full-tab cover looks like it hits it; it is
+        // not on screen under the cover, and a kept-laid-out tab must not pay a screenshot on every switch.
+        const shownUnderCover = f.params.placeholderRef();
+        if (shownUnderCover && isInHiddenPaneTab(shownUnderCover)) return;
+        void captureFreezeFrame(f);
+        return;
+    }
     // Ask flushClip to hold the hide until the frame is painted (it
     // caps the wait, so a slow capture degrades to hide-then-snapshot
     // rather than blocking the menu). Reuse an in-flight prewarm
     // capture when one exists.
     detail?.wait?.(f.inflight ?? captureFreezeFrame(f));
+}
+
+/**
+ * The cover's reveal asks for the frame it is about to uncover (`platform/pane-freeze-refresh.ts`): the pane may
+ * have only just become active, and the frame the cover took as it went up can be the old tab's or an empty page.
+ * Only panes on screen under the cover answer: a pane in a hidden window tab is laid out at its last real size,
+ * so its own rect would look like it, but its placeholder says otherwise.
+ */
+function handleFreezeRefresh(f: FreezeState, e: Event): void {
+    if (!tabSwitchCoverHoldsPanes()) return;
+    const el = f.params.placeholderRef();
+    if (!el || isInHiddenPaneTab(el)) return;
+    if (!freezeGatesOpen(f)) return;
+    cancelFreezeClear(f);
+    (e as CustomEvent).detail?.wait?.(captureFreezeFrame(f));
 }
 
 export function useFreezeFrame(params: FreezeParams): FreezeFrame {
@@ -222,14 +264,17 @@ export function useFreezeFrame(params: FreezeParams): FreezeFrame {
     };
     const onFreezePrewarm = () => prewarmFreeze(f);
     const onOverlayClipChanged = (e: Event) => handleOverlayClip(f, e);
+    const onFreezeRefresh = (e: Event) => handleFreezeRefresh(f, e);
 
     onMount(() => {
         window.addEventListener("pane-overlay-clip-changed", onOverlayClipChanged);
         watchPaneClip();
         window.addEventListener("pane-freeze-prewarm", onFreezePrewarm);
+        window.addEventListener(WpsDomEvent.PaneFreezeRefresh, onFreezeRefresh);
         onCleanup(() => {
             window.removeEventListener("pane-overlay-clip-changed", onOverlayClipChanged);
             window.removeEventListener("pane-freeze-prewarm", onFreezePrewarm);
+            window.removeEventListener(WpsDomEvent.PaneFreezeRefresh, onFreezeRefresh);
             cancelFreezeClear(f);
         });
     });

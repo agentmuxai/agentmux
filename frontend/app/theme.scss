@@ -729,6 +729,10 @@
     --z-layout-ephemeral:          9;
     --z-layout-magnify:            20;
 
+    // Over the window's whole tab content, so it is ordered against the tab containers (z-index 1) and the pin
+    // layer (z-index 2) beside it: the tab-switch cover (workspace/tab-switch-cover.scss).
+    --z-tab-switch-cover: 3;
+
     // Inside a pane or a tab. xterm.css's own layers, inside the terminal,
     // run from -5 to 10.
     --z-tab-name:      3;   // a tab's name and controls, over its activity flash
