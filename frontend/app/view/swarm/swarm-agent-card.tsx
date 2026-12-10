@@ -94,6 +94,8 @@ function AgentCardState(props: {
     agentStatus: AgentTreeNode["agentStatus"];
     blockId: string | null;
     now: () => number;
+    /** The row's long-running calls, so the status chip reuses them instead of classifying the transcript again. */
+    longRunningRows: Accessor<LongRunningToolRow[]>;
 }): JSX.Element {
     return (
         <Show
@@ -104,6 +106,7 @@ function AgentCardState(props: {
                     awaitingUser={isAwaitingUser(props.meta, props.agentStatus)}
                     browserRequest={awaitsBrowserAnswer(props.meta, props.agentStatus)}
                     blockId={props.blockId}
+                    rows={props.longRunningRows}
                 />
             }
         >
@@ -196,6 +199,7 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                 agentStatus={node().agentStatus}
                 blockId={node().blockId}
                 now={rowNow}
+                longRunningRows={longRunningRows}
             />
             <QuietNote meta={blockMeta()} now={rowNow} />
             <Show when={node().blockId}>

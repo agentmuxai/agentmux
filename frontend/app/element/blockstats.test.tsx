@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const detailCmd = vi.fn();
@@ -133,6 +134,18 @@ describe("a remote pane's badge", () => {
         await new Promise((r) => setTimeout(r, 50));
         expect(detailCmd).not.toHaveBeenCalled();
         expect(container.querySelector(".block-stats-badge")).toBeNull();
+    });
+
+    // The badge follows the connection string itself, not the block record it is read from: the
+    // condition is a memo so an unrelated meta write does not re-run it (#49720).
+    it("follows the connection when it changes", async () => {
+        detailCmd.mockResolvedValue(remote({ figures: REMOTE_FIGURES, host: HOST }));
+        const [connection, setConnection] = createSignal<string | undefined>("local");
+        const { container } = render(() => <BlockStatsBadge blockId="r1" connection={connection()} />);
+        expect(container.querySelector(".block-stats-badge.remote")).toBeNull();
+
+        setConnection("build");
+        await waitFor(() => expect(container.querySelector(".block-stats-badge.remote")).not.toBeNull());
     });
 
     it("asks nothing from a dormant kept-alive pane", async () => {
