@@ -318,7 +318,12 @@ where
     }
 
     let (clean, flagged) = dream_check::split_flagged(all.clone());
-    let mut checks: Vec<OpCheck> = flagged.iter().map(|r| OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "")).collect();
+    // A flagged operation is one only a person applies. A pass that applies on its own refuses it; a pass for review leaves
+    // it for that person, who is who applies it.
+    let mut checks: Vec<OpCheck> = flagged
+        .iter()
+        .map(|r| if checker.autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
+        .collect();
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
     let mut unreadable: Option<String> = None;

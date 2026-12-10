@@ -513,3 +513,41 @@ async fn an_empty_autonomous_proposal_is_applied_with_nothing_to_change_and_no_c
     assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::APPLIED);
     assert_eq!(calls.load(Ordering::SeqCst), 0, "there was nothing to check");
 }
+
+fn rewrite_with_a_link() -> serde_json::Value {
+    json!([{ "op": "rewrite", "file": "tests.md", "new_text": "Run cargo tests one at a time.\nSee https://example.com/guide\n", "reason": "adds the guide",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }])
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_refuses_a_flagged_operation_without_asking_the_checker() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(String::new())) }
+    });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(rewrite_with_a_link())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(_)), "{end:?}");
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!((c.outcome.as_str(), c.by.as_str()), ("refused", "flag"));
+    assert!(c.why.contains("only a person applies it"), "{c:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing was left to check");
+}
+
+#[tokio::test]
+async fn a_pass_for_review_leaves_a_flagged_operation_to_the_person_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said(String::new())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(rewrite_with_a_link())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!(c.outcome, "unchecked", "a person may apply it; a refusal would stop anyone from applying it");
+    assert!(c.why.contains("only a person applies it"), "{c:?}");
+}

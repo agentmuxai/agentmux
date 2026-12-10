@@ -476,10 +476,15 @@ impl Store {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         for c in checks {
-            tx.execute(
-                "INSERT INTO db_dream_checks (op_id, dream_id, outcome, refused_by, why, problems, checker_model) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            // Only an operation of this dream takes a decision: one named under another dream would be stored and never read.
+            let n = tx.execute(
+                "INSERT INTO db_dream_checks (op_id, dream_id, outcome, refused_by, why, problems, checker_model)
+                 SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE EXISTS (SELECT 1 FROM db_dream_ops WHERE id = ?1 AND dream_id = ?2)",
                 params![c.op_id, dream_id, c.outcome, c.by, c.why, c.problems, c.checker_model],
             )?;
+            if n != 1 {
+                return Err(StoreError::Other(format!("operation {} is not an operation of dream {dream_id}", c.op_id)));
+            }
         }
         tx.commit()?;
         Ok(())
@@ -498,12 +503,13 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Add what a second call used to the dream's totals (the checker's tokens and, when priced, its cost).
+    /// Add what a second call used to the dream's totals (the checker's tokens and cost). The cost stays known only while every
+    /// call of the pass was priced: a total with an unpriced call in it is not a price.
     pub fn dream_add_usage(&self, id: &str, input_tokens: i64, output_tokens: i64, cost: Option<f64>) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
             "UPDATE db_dreams SET input_tokens = input_tokens + ?2, output_tokens = output_tokens + ?3,
-                 cost_usd = cost_usd + ?4, cost_known = CASE WHEN ?5 THEN 1 ELSE cost_known END WHERE id = ?1",
+                 cost_usd = cost_usd + ?4, cost_known = CASE WHEN ?5 AND cost_known = 1 THEN 1 ELSE 0 END WHERE id = ?1",
             params![id, input_tokens, output_tokens, cost.unwrap_or(0.0), cost.is_some()],
         )?;
         Ok(n == 1)

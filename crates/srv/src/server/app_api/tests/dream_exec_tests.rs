@@ -365,3 +365,44 @@ async fn an_autonomous_apply_needs_a_checking_dream() {
     let (_tmp, state) = seeded();
     assert!(dream_apply_checked_impl(&state, "d1", NOW).unwrap_err().contains("not checking"));
 }
+
+#[tokio::test]
+async fn an_automatic_apply_that_fails_before_writing_ends_the_dream_failed_not_checking() {
+    let (_tmp, state) = checking_dream(&[]);
+    // A record apply cannot plan from: an operation it does not know.
+    let mut ops = four_ops();
+    ops[0].op = "bogus".into();
+    let d = Dream::queued("d2", memory_kind::PERSONAL, AGENT, trigger::NIGHTLY, NOW);
+    state.id_store.dream_insert(&d).unwrap();
+    for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::CHECKING)] {
+        assert!(state.id_store.dream_move("d2", from, to, "", "", NOW).unwrap());
+    }
+    for o in &mut ops {
+        o.id = format!("x-{}", o.id);
+    }
+    state.id_store.dream_ops_insert("d2", &ops).unwrap();
+    let checks: Vec<OpCheck> = ops.iter().map(|o| OpCheck::approved(&o.id, "[]", "gpt-oss")).collect();
+    state.id_store.dream_checks_insert("d2", &checks).unwrap();
+    assert!(dream_apply_checked_impl(&state, "d2", NOW).unwrap_err().contains("unknown operation"));
+    let after = state.id_store.dream_get("d2").unwrap().unwrap();
+    assert_eq!(after.state, dstate::FAILED);
+    assert!(after.error.contains("unknown operation"), "{}", after.error);
+    assert_eq!(read(&state, "c.md"), None, "nothing was written");
+}
+
+#[tokio::test]
+async fn an_automatic_apply_with_nothing_it_may_apply_ends_the_dream_failed() {
+    let (_tmp, state) = checking_dream(&["o1", "o2", "o3", "o4"]);
+    assert!(dream_apply_checked_impl(&state, "d1", NOW).unwrap_err().contains("no operation"));
+    assert_eq!(dream_state(&state), dstate::FAILED);
+}
+
+#[tokio::test]
+async fn a_flagged_operation_left_unchecked_in_review_mode_is_applied_by_the_person() {
+    // Review mode records a flagged operation as unchecked, not refused: the person who applies it decides.
+    let (_tmp, state) = seeded();
+    let unchecked: Vec<OpCheck> = ["o1", "o2", "o3", "o4"].iter().map(|id| OpCheck::unchecked(id, "flagged (risky:url): only a person applies it")).collect();
+    state.id_store.dream_checks_insert("d1", &unchecked).unwrap();
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 5 });
+    assert_eq!(dream_state(&state), dstate::APPLIED, "unchecked is not refused");
+}

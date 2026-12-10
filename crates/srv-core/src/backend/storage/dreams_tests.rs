@@ -453,19 +453,39 @@ fn what_the_checks_said_is_kept_per_operation_in_the_order_proposed() {
 }
 
 #[test]
-fn the_checkers_tokens_are_added_and_a_price_marks_the_cost_as_known() {
+fn the_checkers_tokens_are_added_and_the_cost_is_known_only_while_every_call_was_priced() {
     let dir = tempfile::tempdir().unwrap();
     let s = store_at(&dir);
     s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
-    s.dream_set_result("d1", &DreamResult { input_tokens: 700, output_tokens: 90, cost: None, ..Default::default() }).unwrap();
-    assert!(s.dream_add_usage("d1", 50, 10, None).unwrap());
+    s.dream_set_result("d1", &DreamResult { input_tokens: 700, output_tokens: 90, cost: Some(0.01), ..Default::default() }).unwrap();
+    assert!(s.dream_add_usage("d1", 50, 10, Some(0.002)).unwrap());
     let d = s.dream_get("d1").unwrap().unwrap();
-    assert_eq!((d.input_tokens, d.output_tokens, d.cost_known), (750, 100, false));
-    assert!(s.dream_add_usage("d1", 5, 1, Some(0.002)).unwrap());
+    assert_eq!((d.input_tokens, d.output_tokens, d.cost_known), (750, 100, true));
+    assert!((d.cost_usd - 0.012).abs() < 1e-9);
+    assert!(s.dream_add_usage("d1", 5, 1, None).unwrap());
     let d = s.dream_get("d1").unwrap().unwrap();
-    assert_eq!((d.input_tokens, d.output_tokens, d.cost_known), (755, 101, true));
-    assert!((d.cost_usd - 0.002).abs() < 1e-9);
+    assert_eq!((d.input_tokens, d.output_tokens, d.cost_known), (755, 101, false), "an unpriced call makes the total no price");
     assert!(!s.dream_add_usage("nope", 1, 1, None).unwrap());
+
+    // An unpriced proposer (a login's quota) is not made a price by a priced checker.
+    s.dream_insert(&dream("d2", "agent-a", NOW)).unwrap();
+    s.dream_set_result("d2", &DreamResult { cost: None, ..Default::default() }).unwrap();
+    s.dream_add_usage("d2", 1, 1, Some(0.002)).unwrap();
+    assert!(!s.dream_get("d2").unwrap().unwrap().cost_known);
+}
+
+#[test]
+fn a_decision_is_kept_only_for_an_operation_of_that_dream() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    s.dream_insert(&dream("d2", "agent-a", NOW)).unwrap();
+    s.dream_ops_insert("d1", &[op_on("o1", "a.md")]).unwrap();
+    assert!(s.dream_checks_insert("d2", &[OpCheck::approved("o1", "[]", "m")]).is_err(), "o1 belongs to d1");
+    assert!(s.dream_checks_insert("d1", &[OpCheck::approved("nope", "[]", "m")]).is_err(), "no such operation");
+    assert_eq!(s.dream_checks("d1").unwrap(), vec![]);
+    s.dream_checks_insert("d1", &[OpCheck::approved("o1", "[]", "m")]).unwrap();
+    assert_eq!(s.dream_checks("d1").unwrap().len(), 1);
 }
 
 #[test]

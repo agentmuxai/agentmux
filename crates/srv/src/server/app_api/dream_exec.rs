@@ -236,6 +236,30 @@ pub(crate) fn dream_apply_checked_impl(state: &AppState, dream_id: &str, now_ms:
 pub(crate) const AUTO: &str = "auto";
 
 fn apply_core(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, from: &str) -> Result<Ran, String> {
+    let mut wrote = false;
+    let ended = apply_inner(state, dream_id, decided_by, now_ms, from, &mut wrote);
+    if let (Err(e), true) = (&ended, from == dstate::CHECKING) {
+        strand(state, dream_id, e, wrote, now_ms);
+    }
+    ended
+}
+
+/// An automatic apply that failed must not leave its dream `checking`: nothing else would move it. One that wrote files is
+/// handed to a person as `ready`, who can apply it again to finish, or revert it; one that wrote nothing failed.
+fn strand(state: &AppState, dream_id: &str, why: &str, wrote: bool, now_ms: i64) {
+    if !matches!(state.id_store.dream_get(dream_id), Ok(Some(d)) if d.state == dstate::CHECKING) {
+        return;
+    }
+    let started = state.id_store.dream_ops(dream_id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(true);
+    if wrote || started {
+        let _ = state.id_store.dream_note(dream_id, &format!("the automatic apply stopped ({why}); apply again to finish, or revert"));
+        let _ = state.id_store.dream_move(dream_id, dstate::CHECKING, dstate::READY, "", "", now_ms);
+    } else {
+        let _ = state.id_store.dream_move(dream_id, dstate::CHECKING, dstate::FAILED, why, AUTO, now_ms);
+    }
+}
+
+fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, from: &str, wrote: &mut bool) -> Result<Ran, String> {
     const L: &str = "dream.apply";
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
@@ -266,6 +290,8 @@ fn apply_core(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, f
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     let n = steps.len();
+    // From here files may change: an error is no longer "nothing happened".
+    *wrote = n > 0;
     let result = run_steps(
         state,
         &owner_id,
@@ -283,14 +309,7 @@ fn apply_core(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, f
         },
     );
     publish(state, &owner_id);
-    if let Err(e) = result {
-        if from == dstate::CHECKING {
-            // Nothing else will finish it: hand it to a person, who can apply it again to finish or revert it.
-            let _ = state.id_store.dream_note(&dream.id, &format!("the automatic apply stopped part way ({e}); apply again to finish, or revert"));
-            let _ = state.id_store.dream_move(&dream.id, dstate::CHECKING, dstate::READY, "", "", now_ms);
-        }
-        return Err(format!("{L}: stopped part way ({e}); apply again to finish"));
-    }
+    result.map_err(|e| format!("{L}: stopped part way ({e}); apply again to finish"))?;
     // An operation whose steps were all done already (by the run that stopped) has none left to run: note it now.
     for o in &todo {
         state.id_store.dream_op_set_applied(&o.id, &note_for(state, &owner_id, o)).map_err(|e| format!("{L}: store: {e}"))?;
