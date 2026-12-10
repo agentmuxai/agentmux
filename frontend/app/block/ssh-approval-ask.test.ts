@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { parseSshApprovalMeta, sshApprovalAnswer } from "./SshApprovalWindow";
+import { parseSshApprovalMeta, sshApprovalAnswer } from "./ssh-approval-ask";
 
 describe("parseSshApprovalMeta", () => {
     it("reads a consent request with its labels and checkbox", () => {

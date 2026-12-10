@@ -7,6 +7,7 @@ import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
 import { PaneMediaPermissionPrompt } from "@/app/window/pane-media-permission-prompt";
 import { PaneMediaCaptureIndicator } from "@/app/window/pane-media-capture-indicator";
+import { AppSshApprovals } from "@/app/block/ssh-approvals";
 import { StatusBar } from "@/app/statusbar/StatusBar";
 import { statusBarVisible } from "@/app/statusbar/status-bar-visibility";
 import { startViewingNotices } from "@/app/statusbar/viewing-notices";
@@ -498,14 +499,13 @@ function WorkspaceElem(): JSX.Element {
                     <PinLayer tabShown={(tid) => tid === displayTabId() && !gateHides(tid)} />
                     </div>
                     <ModalsRenderer />
-                    {/* Camera/mic prompts for browser panes. Mounted in the
-                        main window's DOM so the requesting page cannot draw or
-                        click it — see the component's own doc comment and
-                        SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.5. */}
+                    {/* Camera/mic prompts for browser panes, in the main window's DOM so the requesting page
+                        cannot draw or click them (SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.5). */}
                     <PaneMediaPermissionPrompt />
                     <PaneMediaCaptureIndicator />
                 </ErrorBoundary>
             </div>
+            <AppSshApprovals />
             <Show when={statusBarVisible()}>
                 <StatusBar />
             </Show>

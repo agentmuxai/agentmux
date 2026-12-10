@@ -56,18 +56,6 @@ describe("the shared selectable-text mixin", () => {
     });
 });
 
-describe("the approval windows (the browser's HTTP sign-in card, ssh, credential)", () => {
-    const windowChrome = read("element/_approval-window.scss");
-
-    it("select their words by default; only a window that asks for it keeps them unselectable", () => {
-        expect(windowChrome).toMatch(/@mixin approval-window\(\$prefix, \$selectable: true\)/);
-    });
-
-    it("keep their buttons unselectable", () => {
-        expect(windowChrome).toMatch(/button,\s*\[role="button"\]\s*\{\s*user-select:\s*none/);
-    });
-});
-
 describe("the agent pane's cards, panels and banners", () => {
     const css = read("view/agent/styles/_selectable.scss");
     const roots = rule(css, ".agent-view {");

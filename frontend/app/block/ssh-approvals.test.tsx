@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The SSH question in the pane that asked: only in that pane, operator-only, answered through the host, a secret sent
+// The SSH question in the pane that asked (or, naming none, in the app's card): only in that place, operator-only, answered through the host, a secret sent
 // only with OK, and gone when the host says it is over.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -20,7 +20,7 @@ vi.mock("@/util/app-api", () => ({
     }),
 }));
 
-import { __resetSshApprovals, SshApprovalPanels } from "./ssh-approvals";
+import { __resetSshApprovals, AppSshApprovals, SshApprovalPanels } from "./ssh-approvals";
 
 const consent = {
     approval_id: "a1",
@@ -111,5 +111,27 @@ describe("SSH approvals in the pane", () => {
         listeners.get("ssh-approval-clear")?.({ approval_id: "a1" });
         expect(panels()).toHaveLength(0);
         expect(decideSsh).not.toHaveBeenCalled();
+    });
+
+    it("draws a question that names no pane as the app's card, and in no pane", async () => {
+        const pane = show("pane-1");
+        const app = render(() => <AppSshApprovals />);
+        expect(app.container.querySelector(".ssh-approvals-dock")).toBeNull();
+        ask({ ...consent, approval_id: "a6", block_id: "" });
+        expect(pane.container.querySelectorAll(".ssh-approval-panel")).toHaveLength(0);
+        const card = app.container.querySelector(".ssh-approvals--app")!;
+        expect(card.querySelectorAll(".ssh-approval-panel")).toHaveLength(1);
+        expect(card.hasAttribute("data-operator-only")).toBe(true);
+        expect(card.getAttribute("data-agent-hidden")).toBe("ssh-approval");
+        expect(card.hasAttribute("data-pane-overlay")).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+        await waitFor(() => expect(decideSsh).toHaveBeenCalledWith("a6", false, "", false));
+        await waitFor(() => expect(app.container.querySelector(".ssh-approvals-dock")).toBeNull());
+    });
+
+    it("keeps a pane's question out of the app's card", () => {
+        const app = render(() => <AppSshApprovals />);
+        ask(consent);
+        expect(app.container.querySelector(".ssh-approvals-dock")).toBeNull();
     });
 });

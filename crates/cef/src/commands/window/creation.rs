@@ -364,7 +364,7 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     )
 }
 
-/// `initial_view` of the SSH approval page (`ssh_approval`).
+/// `initial_view` of an approval page. No page opens one now (`ssh_approval` asks in panels).
 pub const SSH_APPROVAL_VIEW: &str = "ssh-approval";
 
 /// True for the views that are approval pages — the windows the browser API

@@ -28,7 +28,6 @@ describe("restoresLastWindow", () => {
     it("opens what it was asked for: given contents, or a pane of its own", () => {
         expect(restoresLastWindow({ ...plain, workspaceId: "ws-1" })).toBe(false);
         expect(restoresLastWindow({ ...plain, view: "sysinfo" })).toBe(false);
-        expect(restoresLastWindow({ ...plain, view: "ssh-approval" })).toBe(false);
     });
 
     it("keeps its own window on a reload", () => {
