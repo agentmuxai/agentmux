@@ -251,3 +251,59 @@ fn the_memory_stays_bounded() {
     let mut newest = signed("agentx", "agenty", &format!("m-{}", MAX_ENTRIES + 9));
     assert!(!seen.reserve(&mut newest, 1_000 + MAX_ENTRIES as i64 + 9).unwrap().first);
 }
+
+/// A LAN jekt from `agentx` to `agenty` whose text is a Jekt v2 envelope signed with `seed`, the transport's signature already
+/// found good for the key `seed` makes: what `open_envelope` and `reserve` are handed for a message that came in.
+fn arrived_envelope(seed: &[u8; 32], text: &str) -> InjectionRequest {
+    InjectionRequest {
+        source_agent: Some("agentx".to_string()),
+        target_agent: "agenty".to_string(),
+        request_id: Some("v2-replay-1".to_string()),
+        message: text.to_string(),
+        delivery_tier: Some("lan".to_string()),
+        lan_verified: Some(true),
+        lan_sig: Some("transport-signature".to_string()),
+        lan_signer_key: Some(ed25519_dalek::SigningKey::from_bytes(seed).verifying_key().to_bytes().to_vec()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_exact_repeat_of_a_signed_v2_envelope_is_delivered_once_and_refused_after_that_even_after_a_restart() {
+    let now = agentmux_common::time::now_secs();
+    let seed = [3u8; 32];
+    let outgoing = crate::backend::jekt_v2::Outgoing {
+        msgid: "v2-replay-1",
+        source: "agentx",
+        target: "agenty",
+        instance_id: "abcdefghijklmnopqrstuvwxyz",
+        created: now,
+        text: "the words",
+        priority: None,
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+        in_reply_to: None,
+    };
+    let text = crate::backend::jekt_v2::wrap(&outgoing, &seed).unwrap();
+    let store = store();
+    let mut seen = after_restart(&store);
+
+    // The first copy opens as the envelope and is delivered.
+    let mut first = arrived_envelope(&seed, &text);
+    super::super::open_envelope(&mut first).unwrap();
+    assert_eq!((first.message.as_str(), first.v2.is_some()), ("the words", true));
+    let claim = seen.reserve(&mut first, now).expect("a signed message is counted");
+    assert!(claim.first && first.lan_verified == Some(true), "the first copy keeps its verdict");
+    seen.taken_at(&claim, now);
+
+    // The same bytes again, inside the window: the envelope still checks out, and delivery refuses it.
+    let mut again = arrived_envelope(&seed, &text);
+    super::super::open_envelope(&mut again).unwrap();
+    assert!(!seen.reserve(&mut again, now + 5).unwrap().first);
+    assert_eq!(again.lan_verified, Some(false), "a repeat is counted as failed, not delivered as verified");
+
+    // After a restart, with only the store remembering it, the repeat is refused the same way.
+    let mut after = arrived_envelope(&seed, &text);
+    super::super::open_envelope(&mut after).unwrap();
+    assert!(!after_restart(&store).reserve(&mut after, now + 10).unwrap().first);
+    assert_eq!(after.lan_verified, Some(false));
+}
