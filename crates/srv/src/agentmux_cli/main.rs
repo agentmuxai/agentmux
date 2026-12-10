@@ -163,6 +163,13 @@ enum Cmd {
     },
     /// Disconnect every browser from this server; `open` connects one again.
     Logout,
+    /// The browsers signed in to this server: each one's label, when it was signed in and when it ends. `--end <label>` ends
+    /// one of them; `logout` ends them all.
+    Sessions {
+        /// End the one session this label names (from a `sessions` listing) instead of listing them.
+        #[arg(long, value_name = "LABEL")]
+        end: Option<String>,
+    },
     /// The log of AgentMux Headless.
     Logs {
         /// How many of the last lines to show (50 when `--since` is not given).
@@ -282,6 +289,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Status { json } => cmd_status(&paths, json),
         Cmd::Open { print, origin } => cmd_client(&paths, "open", &client_args(print, origin)),
         Cmd::Logout => cmd_client(&paths, "logout", &[]),
+        Cmd::Sessions { end } => browsers::sessions(&paths, end.as_deref()),
         Cmd::Logs { lines, since, follow } => match since.as_deref().map(logs::parse_age).transpose() {
             Ok(age) => logs::cmd_logs(&paths, lines, age, follow),
             Err(e) => {
@@ -841,6 +849,7 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
                 "reach": reach::json(&reach),
                 "account": account,
                 "browser_sessions": browsers.as_ref().map(|b| b.count),
+                "browser_sessions_next_end_unix": browsers.as_ref().and_then(|b| b.next_end_unix()),
                 "browser_confirms": browsers.as_ref().map(|b| b.confirms.clone()),
                 "blocked": blocked.as_ref().map(|b| serde_json::json!({ "owner": b.owner, "reason": b.reason, "since_unix": b.since_unix, "what_to_do": b.sentence() })),
             })
@@ -1175,6 +1184,8 @@ mod tests {
             vec!["open", "--print"],
             vec!["open", "--origin", "http://127.0.0.1:8080"],
             vec!["logout"],
+            vec!["sessions"],
+            vec!["sessions", "--end", "3f9a1c2b"],
             vec!["logs", "--lines", "5", "-f"],
             vec!["logs", "--since", "1h"],
             vec!["logs", "--since", "30m", "--lines", "20"],
@@ -1439,7 +1450,18 @@ mod tests {
         with_channel(|paths| {
             assert_eq!(cmd_client(paths, "open", &[]), 1);
             assert_eq!(cmd_client(paths, "logout", &[]), 1);
+            assert_eq!(browsers::sessions(paths, None), 1);
+            assert_eq!(browsers::sessions(paths, Some("3f9a1c2b")), 1, "ending one needs the server too");
         });
+    }
+
+    #[test]
+    fn sessions_lists_or_ends_the_one_label_it_is_given() {
+        assert!(matches!(parse(&["sessions"]).unwrap().command, Cmd::Sessions { end: None }));
+        assert!(matches!(
+            parse(&["sessions", "--end", "3f9a1c2b"]).unwrap().command,
+            Cmd::Sessions { end: Some(label) } if label == "3f9a1c2b"
+        ));
     }
 
     #[test]

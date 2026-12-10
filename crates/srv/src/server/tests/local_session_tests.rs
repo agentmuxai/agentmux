@@ -314,6 +314,52 @@ async fn only_the_socket_of_the_session_signed_out_hears_it() {
 }
 
 #[test]
+fn a_live_session_is_listed_by_a_label_that_names_it_and_reaches_nothing() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let live = store.live_sessions(now);
+    assert_eq!(live.len(), 2);
+    for session in &live {
+        assert_eq!(session.label.len(), 8, "eight hex characters: {}", session.label);
+        assert!(session.label.bytes().all(|c| c.is_ascii_hexdigit()), "{}", session.label);
+        assert!(session.ends_unix_s > session.last_used_unix_s, "a session ends after it was last used");
+    }
+    assert_ne!(live[0].label, live[1].label, "each session has its own label");
+    // The label is not a secret: neither the cookie nor the token contains it, and neither can be read out of it.
+    for secret in [a.cookie.as_str(), a.token.as_str(), b.cookie.as_str(), b.token.as_str()] {
+        assert!(!live.iter().any(|s| s.label == secret || secret.contains(&s.label)), "{secret}");
+    }
+    // The end is when the sooner of the two limits runs out.
+    for session in &live {
+        let by_idle = session.last_used_unix_s + SESSION_IDLE_LIFE.as_secs();
+        let by_age = session.confirmed_unix_s + SESSION_MAX_LIFE.as_secs();
+        assert_eq!(session.ends_unix_s, by_idle.min(by_age));
+    }
+}
+
+#[test]
+fn ending_a_session_by_its_label_ends_only_that_one_and_an_unknown_label_ends_nothing() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let label = store.live_sessions(now)[0].label.clone();
+    assert!(!store.revoke_labelled("", now), "no label, no session");
+    assert!(!store.revoke_labelled("00000000", now), "a label no session has ends nothing");
+    assert_eq!(store.session_count(now), 2);
+    assert!(store.revoke_labelled(&label.to_ascii_uppercase(), now), "the same label in another case names the same session");
+    assert_eq!(store.session_count(now), 1);
+    assert!(!store.revoke_labelled(&label, now), "it is not there a second time");
+    let live = store.live_sessions(now);
+    assert_eq!(live.len(), 1);
+    assert_ne!(live[0].label, label);
+    // Exactly one of the two browsers is still signed in, and it is the one the label did not name.
+    let a_in = store.admit(Some(&a.cookie), Some(&a.token), RouteClass::Both, now);
+    let b_in = store.admit(Some(&b.cookie), Some(&b.token), RouteClass::Both, now);
+    assert!(a_in ^ b_in, "one browser was signed out, the other stayed");
+}
+
+#[test]
 fn a_confirm_is_recorded_under_the_check_phrase_and_the_record_is_capped() {
     let store = SessionStore::default();
     let now = Instant::now();
