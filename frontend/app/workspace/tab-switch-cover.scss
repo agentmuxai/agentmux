@@ -19,10 +19,14 @@
     transition-property: none;
 
     // The mark at the startup splash's size (index.html #startup-loading draws the same four-block turn at 96px),
-    // so the cover looks like the app's own loading state rather than a new one.
+    // so the cover looks like the app's own loading state rather than a new one. The spinner's base rule fits its
+    // box up to 64px (BrainSpinner.scss, so a small slot keeps a small mark); this is the one place that wants a
+    // larger mark, so it lifts that cap.
     .brain-spinner svg {
         width: 96px;
         height: 96px;
+        max-width: none;
+        max-height: none;
     }
 
     // Started by the store only once the cover has painted (workspace.tsx waits two frames), so the fade always
