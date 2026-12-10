@@ -473,12 +473,14 @@ pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 /// that is not an envelope; a message with no key to check it against gives its words and no envelope's values. `Err` for an
 /// envelope that fails a check: it is not delivered.
 pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
-    use crate::backend::jekt_v2::{self, Expect, Inbound};
+    use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
     if !inj.message.starts_with(jekt_v2::PREFIX) {
         return Ok(None);
     }
     let verdict = &checked.wan_verdict;
     let key = verdict.agent_key.filter(|_| verdict.verified == Some(true));
+    // A sender on this account is the same person: its instance, as the account's key directory has it, is the key a quote is checked against.
+    let quote_tie = verdict.instance_key.as_deref().filter(|_| verdict.verified == Some(true) && inj.sender_same_account == Some(true)).map(|key| QuoteTie { key: *key, person: None });
     let expect = Expect {
         msgid: inj.wan_msg_id.as_deref().unwrap_or(""),
         source: inj.source_agent.as_deref().unwrap_or(""),
@@ -486,6 +488,7 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
         key: key.as_ref().map(|k| &k[..]),
         now: now_unix_secs(),
         window_secs: agentmux_common::jekt_sign::WAN_SIG_MAX_AGE_SECS,
+        quote_tie,
     };
     match jekt_v2::open(&inj.message, &expect) {
         Inbound::Plain => Ok(None),
@@ -918,6 +921,7 @@ mod tests {
                 priority: "normal",
                 expires: None,
                 due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
+                quote: None,
             }),
             ..Default::default()
         }

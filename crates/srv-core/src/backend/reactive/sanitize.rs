@@ -1117,6 +1117,7 @@ const MARKER_WORDS: &[(&str, &str)] = &[
     ("supervisor", "SUPERVISOR"),
     ("agentmux", "AGENTMUX"),
     ("bulletin", "BULLETIN"),
+    ("quoted", "QUOTED"),
 ];
 
 /// If `chars[i..]` starts a marker delimiter — `[`, optional `/`, `word`,
@@ -1143,7 +1144,8 @@ fn match_delimiter(chars: &[char], i: usize, word: &str) -> Option<(usize, bool,
     }
     while chars.get(j).is_some_and(|&c| skippable(c)) { j += 1; }
     let end = fold(*chars.get(j)?);
-    if end != ':' && end != ']' {
+    // The quoted block's own opening is `[QUOTED, typed by ...]` (draft 8.5), so a comma ends that word too.
+    if end != ':' && end != ']' && !(end == ',' && word == "quoted") {
         return None;
     }
     Some((j + 1 - i, closing, end))
@@ -1164,6 +1166,7 @@ pub fn neutralize_markers(msg: &str) -> String {
                 match (closing, end) {
                     (true, _) => out.push_str(&format!("[/{label}-QUOTED]")),
                     (false, ':') => out.push_str(&format!("[{label}-QUOTED:")),
+                    (false, ',') => out.push_str(&format!("[{label}-QUOTED,")),
                     _ => out.push_str(&format!("[{label}-QUOTED]")),
                 }
                 i += len;

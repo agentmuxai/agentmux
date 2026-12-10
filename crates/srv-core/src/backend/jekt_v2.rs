@@ -51,6 +51,28 @@ pub struct Delivery {
     pub expires: Option<i64>,
     /// The receipt this machine owes the sender, when the signed envelope asked for one. Boxed: the request carries it everywhere.
     pub due: Option<Box<Due>>,
+    /// The quote the envelope carried, as this machine checked it (draft 8.4). Boxed for the same reason as `due`.
+    pub quote: Option<Box<Quoted>>,
+}
+
+/// What a quote came to when this machine checked it, and, unless it is invalid, what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quoted {
+    /// `person-attested`, `person-attested-stale`, `unattested` or `invalid`.
+    pub status: &'static str,
+    /// The person's words and who they were typed to; `None` for an invalid quote, which is not shown.
+    pub typed: Option<Typed>,
+}
+
+/// A quote's contents, as the receiver shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    pub person: String,
+    pub agent: String,
+    pub at: i64,
+    pub text: String,
+    /// The first eight characters of the quote's `text_sha256`.
+    pub hash8: String,
 }
 
 /// The longest an envelope may be asked to live (draft 7.1): seven days.
@@ -200,6 +222,17 @@ pub struct Expect<'a> {
     pub now: i64,
     /// How old `created` may be: the transport's signature window.
     pub window_secs: i64,
+    /// The sending instance's key, when this machine has a record tying that instance to the person (draft 8.4 step 1).
+    pub quote_tie: Option<QuoteTie<'a>>,
+}
+
+/// A sending instance this machine can check a quote against.
+#[derive(Debug, Clone, Copy)]
+pub struct QuoteTie<'a> {
+    /// The instance's public key.
+    pub key: [u8; 32],
+    /// The person the record ties the instance to; `None` when the tie is to the sender's own account (any handle it signs).
+    pub person: Option<&'a str>,
 }
 
 /// The result of looking at an arrived message.
@@ -213,6 +246,25 @@ pub enum Inbound {
     V2 { text: String, delivery: Delivery },
     /// An envelope that failed a check: nothing is delivered.
     Refused(Refusal),
+}
+
+/// A quote's status for this envelope (draft 8.4): the check needs the instance's key only where this machine has a record
+/// tying that instance to the person, and the instance must be the one the envelope says it came from.
+fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>) -> Quoted {
+    use jekt_core::quote::{check_quote, hash8, Quote, QuoteContext, QuoteStatus};
+    let invalid = || Quoted { status: QuoteStatus::Invalid.as_str(), typed: None };
+    let Ok(parsed) = serde_json::from_value::<Quote>(quote.clone()) else { return invalid() };
+    let key = expect
+        .quote_tie
+        .filter(|tie| keys::instance_id(&tie.key) == env.from.instance && tie.person.is_none_or(|p| p == parsed.person))
+        .and_then(|tie| VerifyingKey::from_bytes(&tie.key).ok());
+    let ctx = QuoteContext { msg_id: &env.id, to_agent: &env.to.agent, now: expect.now, skew_secs: 300 };
+    let status = check_quote(quote, key.as_ref(), &ctx);
+    if status == QuoteStatus::Invalid {
+        return invalid();
+    }
+    let typed = Typed { hash8: hash8(&parsed).to_string(), person: parsed.person, agent: parsed.agent, at: parsed.at, text: parsed.text };
+    Quoted { status: status.as_str(), typed: Some(typed) }
 }
 
 /// Look at `message` as the draft's section 1.2 says.
@@ -241,7 +293,8 @@ pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
         return Inbound::Refused(Refusal::Malformed);
     }
     let due = (env.receipt == Some(true)).then(|| envelope::envelope_hash(&wire["envelope"]).ok()).flatten().map(|hash| Box::new(Due { msg: env.id.clone(), env: hash }));
-    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due };
+    let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
+    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote };
     Inbound::V2 { text: env.body.text, delivery }
 }
 
@@ -265,7 +318,7 @@ mod tests {
     }
 
     fn expect<'a>(key: Option<&'a [u8]>) -> Expect<'a> {
-        Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600 }
+        Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600, quote_tie: None }
     }
 
     #[test]
@@ -296,7 +349,7 @@ mod tests {
             Inbound::V2 { text, delivery } => {
                 assert_eq!(text, "the words,\nas written");
                 assert!(delivery.due.is_some(), "the envelope asks for a receipt");
-                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone() });
+                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone(), quote: None });
             }
             other => panic!("{other:?}"),
         }
@@ -419,7 +472,7 @@ mod tests {
         match open(&wire, &expect(Some(&pk))) {
             Inbound::V2 { delivery, .. } => {
                 assert!(delivery.due.is_some(), "the envelope asks for a receipt");
-                assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone() });
+                assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone(), quote: None });
             }
             other => panic!("{other:?}"),
         }
@@ -454,3 +507,7 @@ mod tests {
         assert!(!peer_speaks_v2(None));
     }
 }
+
+#[cfg(test)]
+#[path = "jekt_v2_quote_tests.rs"]
+mod quote_tests;

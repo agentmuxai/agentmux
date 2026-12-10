@@ -70,6 +70,7 @@ mod tests {
                 priority: "normal",
                 expires: None,
                 due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
+                quote: None,
             }),
             ..Default::default()
         }

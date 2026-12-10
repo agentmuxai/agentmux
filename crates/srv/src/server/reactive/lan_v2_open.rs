@@ -35,18 +35,32 @@ pub(super) fn take_receipt(req: &InjectionRequest) -> Result<(), serde_json::Val
     }))
 }
 
+/// The person and instance key of the paired install a verified LAN message came from: what ties its instance to a person.
+fn paired_instance(req: &InjectionRequest) -> Option<(String, [u8; 32])> {
+    use crate::backend::reactive::types::LanOrigin;
+    let LanOrigin::Install(id) = &req.lan_origin else { return None };
+    if req.delivery_tier.as_deref() != Some("lan") || req.lan_verified != Some(true) {
+        return None;
+    }
+    let pairing = crate::backend::storage::wan_identity::global()?.lan_pairing_get(id).ok().flatten()?;
+    Some((pairing.person_id, agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key)?))
+}
+
 /// A message whose text is a Jekt v2 envelope (`backend::jekt_v2`): checked against the key the LAN signature was proved with,
 /// then replaced by the envelope's words, with what the envelope's signature proves kept on the request for the marker. A
 /// message with no key to check against is unwrapped to its words and stays version 1. One that fails a check is refused.
 pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json::Value> {
-    use crate::backend::jekt_v2::{self, Expect, Inbound};
+    use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
     if !req.message.starts_with(jekt_v2::PREFIX) {
         return Ok(());
     }
     let key = req.lan_signer_key.take().filter(|_| req.delivery_tier.as_deref() == Some("lan") && req.lan_verified == Some(true));
     let msgid = req.request_id.clone().unwrap_or_default();
     let source = req.source_agent.clone().unwrap_or_default();
-    let expect = Expect { msgid: &msgid, source: &source, target: &req.target_agent, key: key.as_deref(), now: now_unix_secs(), window_secs: LAN_SIG_MAX_AGE_SECS };
+    // A quote is checked against the key of the paired install the message came from, and only for the person that pairing is with.
+    let paired = paired_instance(req);
+    let quote_tie = paired.as_ref().map(|(person, key)| QuoteTie { key: *key, person: Some(person.as_str()) });
+    let expect = Expect { msgid: &msgid, source: &source, target: &req.target_agent, key: key.as_deref(), now: now_unix_secs(), window_secs: LAN_SIG_MAX_AGE_SECS, quote_tie };
     match jekt_v2::open(&req.message, &expect) {
         Inbound::Plain => Ok(()),
         Inbound::Unsigned(text) => {
