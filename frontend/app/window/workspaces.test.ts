@@ -100,14 +100,14 @@ vi.mock("./workspace-modals", () => ({
     WorkspaceNameModal: "WorkspaceNameModal",
     WorkspacePickerModal: "WorkspacePickerModal",
     DeleteWorkspaceConfirm: "DeleteWorkspaceConfirm",
-    ImportPreviewModal: "ImportPreviewModal",
 }));
 
 import {
+    chooseWorkspaceImport,
     confirmLeaving,
     deleteWorkspacePrompt,
     exportWorkspace,
-    importWorkspace,
+    importChosenWorkspace,
     newWorkspace,
     openWorkspacePicker,
     renameWorkspacePrompt,
@@ -271,22 +271,29 @@ describe("Export… and Import…", () => {
         expect(h.pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "info", message: h.dialogPath }));
     });
 
-    it("Import… previews the file, then imports it as a new workspace and switches", async () => {
+    it("Import… previews the chosen file, then imports it as a new workspace and switches", async () => {
         h.dialogPath = "C:/w/Ops.agentmux-workspace.json";
         h.switched = { id: "n", name: "Ops", closed: [], beside: 1 };
-        await importWorkspace();
-        expect(lastModal().component).toBe("ImportPreviewModal");
-        expect(lastModal().props.current).toBe("Default Workspace");
-        await lastModal().props.onImport(false);
+        const chosen = await chooseWorkspaceImport();
+        expect(chosen).toMatchObject({ path: h.dialogPath, preview: { name: "Ops" } });
+        // The confirm is a panel in Settings, not a modal.
+        expect(h.modals).toEqual([]);
+        await importChosenWorkspace(chosen!, false);
         expect(h.calls).toContain(`import:${JSON.stringify([h.dialogPath, false, "win-1"])}`);
         expect(h.calls).toContain("reopen-beside");
         expect(h.pushNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "Imported Ops", message: "2 windows, 1 tab." }));
     });
 
+    it("Import… picks nothing when the dialog is cancelled", async () => {
+        h.dialogPath = null;
+        expect(await chooseWorkspaceImport()).toBeNull();
+        expect(h.calls).not.toContain("preview");
+    });
+
     it("Import… reports a file it can't read", async () => {
         h.dialogPath = "C:/w/bad.agentmux-workspace.json";
         h.fail = "preview";
-        await importWorkspace();
+        expect(await chooseWorkspaceImport()).toBeNull();
         expect(h.modals).toEqual([]);
         expect(h.pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", title: "Couldn't read the file" }));
     });

@@ -355,8 +355,6 @@ function registerWorkspaceCommands(): void {
     workspaceCommand("workspace:open", "Open Workspace…", "folder-open", (m) => m.openWorkspacePicker());
     workspaceCommand("workspace:rename", "Rename Workspace…", "pen", (m) => m.renameWorkspacePrompt());
     workspaceCommand("workspace:delete", "Delete Workspace…", "trash-can", (m) => m.deleteWorkspacePrompt());
-    workspaceCommand("workspace:export", "Export Workspace…", "file-export", (m) => m.exportWorkspace());
-    workspaceCommand("workspace:import", "Import Workspace…", "file-import", (m) => m.importWorkspace());
     // The way out of a window that shows nothing or has stopped following its tabs:
     // it reloads at once, where "Free Memory" waits for what a reload would lose.
     commandRegistry.register({
