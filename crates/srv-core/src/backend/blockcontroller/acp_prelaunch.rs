@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Files some ACP agents need in their own config dirs before they start (their own home for Hermes, and for Grok on a
-//! model route, in `prepare_env`).
+//! Files some ACP agents need in their own config dirs before they start (their own home for Hermes, and for Grok and Pi
+//! on a model route, in `prepare_env`).
 //! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness); SPEC_HERMES_AGENT_HARNESS_2026_12_09.md §5 (Hermes Agent).
 
 use std::collections::HashMap;
@@ -39,6 +39,9 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) -> Result<(), String> {
     if provider == "grok" {
         return super::grok_route::prepare_home(env);
+    }
+    if provider == "pi" {
+        return super::pi_route::prepare_home(env);
     }
     if provider == "hermes" {
         // An agent that names an endpoint gets a Hermes home of its own, with its model block (`hermes_model_block`).

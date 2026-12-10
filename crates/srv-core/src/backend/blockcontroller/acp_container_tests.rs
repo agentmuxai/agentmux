@@ -75,3 +75,14 @@ fn the_view_the_start_task_holds_is_the_same_controller_state() {
     assert!(Arc::ptr_eq(&c.health_monitor, &view.health_monitor));
     assert_eq!(view.block_id, c.block_id);
 }
+
+#[test]
+fn a_harness_that_ends_says_why_and_a_clean_exit_says_nothing() {
+    let end = |code, reason, turn_was_active| HarnessEnd { code, reason, turn_was_active };
+    assert_eq!(end(0, None, false).text(), None);
+    assert_eq!(end(1, None, false).text().as_deref(), Some("The harness stopped with exit code 1."));
+    assert_eq!(end(-1, None, true).text().as_deref(), Some("The harness stopped with exit code -1."));
+    // The reason is what the channel could tell, and wins over the code.
+    assert_eq!(end(137, Some("the agent ran out of memory"), true).text().as_deref(), Some("The harness stopped: the agent ran out of memory."));
+    assert_eq!(end(0, Some("the container stopped"), false).text().as_deref(), Some("The harness stopped: the container stopped."));
+}
