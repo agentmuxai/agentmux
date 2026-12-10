@@ -19,7 +19,7 @@ import { getSettingsKeyAtom } from "@/app/store/global";
 import { makeWindowFocusSignal } from "@/app/window/window-focus";
 import { createEffect, createRoot } from "solid-js";
 import { goToAttention } from "./attention-go";
-import { attentionItems, attentionTint, type AttentionItem } from "./attention-list";
+import { attentionItems, attentionToastTint, type AttentionItem } from "./attention-list";
 import { setNotificationAction } from "./usenotification";
 
 export const ATTENTION_TOAST_ID = "attention:waiting";
@@ -200,7 +200,7 @@ export function installAttentionToast(): void {
                 const item = attentionItems().find((i) => i.blockId === blockId);
                 void goToAttention(item ?? { blockId, name: "the agent" });
             },
-            tint: attentionTint,
+            tint: attentionToastTint,
             now: Date.now,
         });
         createEffect(() => toast.update());
