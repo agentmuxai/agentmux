@@ -104,7 +104,7 @@ async function readMessage(id: string, known: Map<string, ChatPrincipal>): Promi
 }
 
 /** The calls that change a conversation: start one, its members, its mute, and who can be asked in. */
-function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people"> {
+function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people" | "blocked" | "block" | "unblock"> {
     return {
         async create(request) {
             return conversationFromWire(
@@ -126,6 +126,15 @@ function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient
         },
         async people() {
             return (await RpcApi.ChatPeopleCommand(TabRpcClient, {})).people;
+        },
+        async blocked() {
+            return (await RpcApi.ChatBlocksCommand(TabRpcClient, {})).blocked;
+        },
+        async block(principal) {
+            await refusing(() => RpcApi.ChatBlockCommand(TabRpcClient, { principal }));
+        },
+        async unblock(principal) {
+            await refusing(() => RpcApi.ChatUnblockCommand(TabRpcClient, { principal }));
         },
     };
 }
