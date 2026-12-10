@@ -21,6 +21,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { BundleListEditor } from "./BundleListEditor";
 import { LocalModelsField, useLocalModels } from "./agent-create-local-models";
+import { AgySignInRoutes } from "./AgySignInRoutes";
 import { useRuntimeChoice, type RuntimeChoice } from "./use-runtime-choice";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -577,6 +578,9 @@ export const AgentCreateForm = (props: AgentCreateFormProps): JSX.Element => {
             <Show when={provider.supportsCustomEndpoint()}>
                 <LocalModelsField models={localModels} disabled={submitting} onUse={provider.useLocalModel} />
                 <VendorField draft={draft} submitting={submitting} providerId={provider.effectiveProviderId} onKeyDown={onKeyDown} />
+            </Show>
+            <Show when={provider.effectiveProviderId() === "agy"}>
+                <AgySignInRoutes />
             </Show>
             <BundlesField draft={draft} submitting={submitting} bundles={lists.realBundles} />
             <FormActions

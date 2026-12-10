@@ -488,6 +488,22 @@ describe("AgentCreateForm", () => {
         expect((await submitAndGetPayload()).model_vendor_base_url).toBe("");
     });
 
+    it("tells an Antigravity CLI agent's person its three sign-in routes, and no other harness's", async () => {
+        const { unmount } = renderForm({ tpl: { ...template, provider: "agy", name: "Antigravity CLI" } as AgentDefinition });
+        await settle();
+        expect(screen.getByTestId("create-agy-routes")).toBeTruthy();
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("agy login");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("GEMINI_API_KEY=vault:");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("prepaid credits");
+        const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
+        expect(cloud).toContain("AGY_ADC_AUTH=true");
+        expect(cloud).toContain("every agent on this computer shares");
+        unmount();
+        renderForm({ tpl: { ...template, provider: "codex" } as AgentDefinition });
+        await settle();
+        expect(screen.queryByTestId("create-agy-routes")).toBeNull();
+    });
+
     describe("the container image choice", () => {
         const containerOn = async () => {
             vi.mocked(RpcApi.ContainerRuntimeAvailableCommand).mockResolvedValue({ available: true });
