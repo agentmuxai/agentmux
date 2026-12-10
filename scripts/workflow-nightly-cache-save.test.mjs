@@ -1,10 +1,11 @@
 // Copyright 2026, AgentMux Corp
 // SPDX-License-Identifier: Apache-2.0
 
-// The nightly's macOS test leg keeps a cache (the only leg that does: its cold build takes hours). A job that reaches its own
-// timeout is cancelled in the middle of the cache upload and saves nothing (nightly 12-03: the upload reached 100% and the
-// runner was taken away before it was committed), so the steps that compile must be cut before the job is: their limits
-// sum to less than the job's, with room for the upload.
+// The nightly's macOS test legs keep a cache (the only legs that do: their cold build takes hours). A job that reaches its
+// own timeout is cancelled in the middle of the cache upload and saves nothing (nightly 12-03: the upload reached 100% and
+// the runner was taken away before it was committed), so the steps that compile must be cut before the job is: their limits
+// sum to less than the job's, with room for the upload. The leg is two legs since 12-10 (`srv` and `rest`, split so each
+// group's compile fits its step's cap), so each group's steps are summed on its own.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,60 +20,75 @@ function macLimit(text) {
     return m ? Number(m[1] ?? m[2]) : undefined;
 }
 
-describe("ci-nightly-build.yml: the macOS leg saves its cache", () => {
-    const jobStart = source.search(/^ {2}build-and-test:|^ {2}[a-z-]+:\n {4}name: cargo \$\{\{ matrix\.mode \}\}/m);
-    const job = source.slice(jobStart);
+/** One `- name:` step, from its name to the next step (`\n      - `), or the rest of the text. */
+function step(job, name) {
+    const at = job.indexOf(`- name: ${name}\n`);
+    expect(at, name).toBeGreaterThan(-1);
+    const end = job.indexOf("\n      - ", at + 1);
+    return job.slice(at, end === -1 ? job.length : end);
+}
+
+describe("ci-nightly-build.yml: the macOS test legs save their cache", () => {
+    const job = source.slice(source.search(/^ {2}build-and-test:/m));
     const jobLimit = macLimit(job.slice(job.search(/^ {4}timeout-minutes:/m)));
 
     it("has a job limit for macOS", () => {
-        expect(jobLimit).toBeGreaterThan(0);
+        expect(jobLimit).toBe(330);
     });
 
-    it("cuts each compiling and running step before the job: together they leave at least 30 minutes for the upload", () => {
-        const names = [
-            "cargo nextest compile (macOS; a timeout here is a cold cache)",
-            "cargo nextest run (macOS)",
-            "cargo test -p agentmux-cef --features test-authfile",
-        ];
-        let sum = 0;
-        for (const name of names) {
-            const at = job.indexOf(`- name: ${name}\n`);
-            expect(at, name).toBeGreaterThan(-1);
-            const step = job.slice(at, job.indexOf("\n      - ", at + 1));
-            const limit = macLimit(step);
-            expect(limit, `${name} has a macOS step limit`).toBeGreaterThan(0);
-            sum += limit;
-        }
+    it("is two legs, srv and rest, each with its own cache", () => {
+        expect(job).toMatch(/- os: macos-latest\n {12}mode: test\n {12}group: srv/);
+        expect(job).toMatch(/- os: macos-latest\n {12}mode: test\n {12}group: rest/);
+        // A literal (not a regex): `{0}` in the key would read as a regex quantifier.
+        expect(source).toContain("key: ${{ matrix.mode }}${{ matrix.group && format('-{0}', matrix.group) || '' }}");
+    });
+
+    it("cuts the srv leg's steps before the job: together they leave at least 30 minutes for the upload", () => {
+        const sum = ["cargo nextest compile (macOS srv; a timeout here is a cold cache)", "cargo nextest run (macOS srv)"]
+            .map((name) => macLimit(step(job, name)))
+            .reduce((a, b) => a + b, 0);
         expect(sum).toBeLessThanOrEqual(jobLimit - 30);
     });
 
-    it("keeps the cache on a failed run, and only on the macOS test leg (the release leg builds cold in about 95 minutes)", () => {
+    it("cuts the rest leg's steps before the job: together they leave at least 30 minutes for the upload", () => {
+        const names = [
+            "cargo nextest compile (macOS rest; a timeout here is a cold cache)",
+            "cargo nextest run (macOS rest)",
+            "cargo test -p agentmux-cef --features test-authfile",
+        ];
+        const sum = names.map((name) => macLimit(step(job, name))).reduce((a, b) => a + b, 0);
+        expect(sum).toBeLessThanOrEqual(jobLimit - 30);
+    });
+
+    it("keeps the cache on a failed run, and only on the macOS test legs (the release leg builds cold in about 95 minutes)", () => {
         expect(source).toMatch(/cache-on-failure: true/);
         expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' && matrix\.mode == 'test' \}\}/);
     });
 });
 
-describe("the macOS test leg's compile step, when it is cut", () => {
-    const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", ".github/workflows/ci-nightly-build.yml"), "utf8").replace(/\r\n/g, "\n");
-    const compile = text.indexOf("      - name: cargo nextest compile (macOS");
-    const end = text.indexOf("\n      - name: cargo nextest run (macOS)", compile);
-    const between = text.slice(compile, end);
-    const cef = text.slice(text.indexOf("      - name: cargo test -p agentmux-cef --features test-authfile"));
+describe("the macOS test leg's compile steps, when one is cut", () => {
+    const text = source.replace(/\r\n/g, "\n");
+    const start = text.indexOf("      - name: cargo nextest compile (macOS srv");
+    const end = text.indexOf("\n      - name: End what the cut compile left running (macOS)");
+    const between = text.slice(start, end);
+    const cef = step(text, "cargo test -p agentmux-cef --features test-authfile");
 
-    it("has an id the later steps read", () => {
-        expect(compile).toBeGreaterThan(0);
+    it("has an id the later steps read, one per leg", () => {
+        expect(start).toBeGreaterThan(0);
         expect(between).toMatch(/^ {8}id: compile$/m);
+        expect(between).toMatch(/^ {8}id: compile-rest$/m);
     });
 
-    it("is followed by a step that ends the cargo and rustc a cut leaves running, when the compile failed", () => {
-        expect(between).toMatch(/- name: End what the cut compile left running \(macOS\)/);
-        expect(between).toMatch(/steps\.compile\.outcome == 'failure'/);
-        expect(between).toMatch(/pkill -x cargo \|\| true/);
-        expect(between).toMatch(/pkill -x rustc \|\| true/);
+    it("is followed by a step that ends the cargo and rustc a cut leaves running, when either compile failed", () => {
+        expect(text).toMatch(/- name: End what the cut compile left running \(macOS\)/);
+        expect(text).toMatch(/steps\.compile\.outcome == 'failure' \|\| steps\.compile-rest\.outcome == 'failure'/);
+        expect(text).toMatch(/pkill -x cargo \|\| true/);
+        expect(text).toMatch(/pkill -x rustc \|\| true/);
     });
 
-    it("keeps the agentmux-cef step from waiting on that lock", () => {
+    it("keeps the agentmux-cef step on the rest leg, and from waiting on that lock", () => {
         const condition = /^ {8}if: (.*)$/m.exec(cef)?.[1] ?? "";
-        expect(condition).toMatch(/matrix\.os == 'macos-latest' && steps\.compile\.outcome == 'failure'/);
+        expect(condition).toMatch(/matrix\.group != 'rest'/);
+        expect(condition).toMatch(/steps\.compile-rest\.outcome == 'failure'/);
     });
 });
