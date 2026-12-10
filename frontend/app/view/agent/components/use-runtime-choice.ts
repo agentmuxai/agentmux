@@ -76,6 +76,7 @@ export function useRuntimeChoice(
     const lastRuntime = loadLastRuntime();
     // Where a new agent runs when nobody chose: the setting, as srv's own spawns read it.
     const defaultContainer = () => defaultsToContainer(getSettingsKeyAtom("agents:defaultruntime" as never)());
+    const containerByDefault = () => getCliCatalogEntry(providerId())?.containerByDefault !== false;
     // Default the runtime once the probes land, never to a mode that can't
     // run, until the user chooses.
     createEffect(() => {
@@ -88,6 +89,7 @@ export function useRuntimeChoice(
                 image: imageAccess(),
                 lastChoice: lastRuntime,
                 defaultContainer: defaultContainer(),
+                containerByDefault: containerByDefault(),
             })
                 ? "container"
                 : "host",
@@ -104,7 +106,7 @@ export function useRuntimeChoice(
     // the host steps would flash up and then be skipped, so they wait.
     const prefersContainer = () =>
         isContainerAgentMode(lastRuntime) ||
-        (lastRuntime !== "host" && (isContainerAgentType(template.agent_type) || (lastRuntime == null && defaultContainer())));
+        (lastRuntime !== "host" && (isContainerAgentType(template.agent_type) || (lastRuntime == null && defaultContainer() && containerByDefault())));
     const deciding = () => {
         if (draft.runtimeTouched || !prefersContainer() || !containerSupported()) return false;
         if (dockerAnswer() === undefined) return true;

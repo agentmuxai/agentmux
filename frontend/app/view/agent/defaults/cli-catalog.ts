@@ -50,6 +50,12 @@ export interface CliCatalogEntry {
     containerSupported: boolean;
     /** Default container image tag when containerSupported is true. */
     containerImage?: string;
+    /**
+     * False for a CLI whose usual sign-in is an account's, which a container does not carry: a new agent is then in a
+     * container only when the person or the template asks for one, not by the setting. Absent counts as true. Matches
+     * srv's `acp_start::container_by_default`.
+     */
+    containerByDefault?: boolean;
 }
 
 const CLI_CATALOG: CliCatalogEntry[] = [
@@ -150,6 +156,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         hostSupported: true,
         // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
         containerSupported: true,
+        // Its account sign-in is not carried into a container.
+        containerByDefault: false,
     },
     {
         provider: "hermes",
