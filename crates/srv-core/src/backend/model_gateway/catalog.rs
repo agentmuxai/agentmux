@@ -248,6 +248,9 @@ const BEDROCK_CALL_MODELS: &[Model] = &[
 ];
 
 /// The routes, in the order the model panel lists them: OpenRouter, then Bedrock under it.
+///
+/// Google Antigravity's models are never listed here, nor its sign-in used for a route: Google's terms forbid using it as
+/// a model proxy for another harness's agent loop. Antigravity CLI runs only as its own agent.
 pub const ROUTES: &[Route] = &[
     Route {
         id: "openrouter",
