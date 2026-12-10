@@ -146,6 +146,7 @@
 /api/v1/agent/history/reclaim	open
 /api/v1/agent/identity/accounts	open
 /api/v1/agent/identity/check-limits	open
+/api/v1/agent/identity/install-card	open
 /api/v1/agent/identity/signin/notice	open
 /api/v1/agent/identity/switch	open
 /api/v1/agent/identity/validate	open
