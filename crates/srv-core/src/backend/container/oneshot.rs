@@ -108,14 +108,14 @@ fn mount_of(m: &OneShotMount) -> Mount {
 
 /// Removes the container when dropped, which is what happens to a run that is stopped or times out.
 /// A run that ends on its own removes it first, so it is gone when the run returns.
-struct Remove {
-    docker: Docker,
-    name: String,
-    done: bool,
+pub(super) struct Remove {
+    pub(super) docker: Docker,
+    pub(super) name: String,
+    pub(super) done: bool,
 }
 
 impl Remove {
-    async fn now(mut self) {
+    pub(super) async fn now(mut self) {
         remove(&self.docker, &self.name).await;
         // Only once it is gone: a stop that lands while the removal is awaited still drops an armed guard.
         self.done = true;

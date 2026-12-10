@@ -541,6 +541,8 @@ mod spawn_site_coverage {
          "test: Linux only; runs the ACP stop script against real processes, to prove it signals only the session it was started for"),
         ("src/backend/container/acp_channel_tests.rs", "\"setsid\"", 1,
          "test: Linux only; starts a throwaway session the way the container channel does, as the stop script test's fixture"),
+        ("src/backend/container/shared_cli_tests.rs", "\"sh\"", 1,
+         "test: Linux only; runs the shared-CLI install script against a stand-in uv in a temp dir, to prove what a complete and a failed install leave"),
         ("src/backend/container_task_probe.rs", "\"sh\"", 1,
          "test: Linux only; runs the probe's script against this test's own pid and a pid no process has, to prove what it prints"),
         ("src/backend/lsp/supervisor.rs", "&resolved", 1,

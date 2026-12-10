@@ -1,0 +1,231 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Making the shared copy of an agent's CLI (`shared_cli.rs`): the volume, the install helper container that fills it, and
+//! the check that it is complete. One install per machine, one at a time per volume.
+//!
+//! Nothing starts an agent from this yet; the controller does in a later part of the build
+//! (`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md`, delivery order).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+
+use bollard::container::{AttachContainerOptions, CreateContainerOptions, LogOutput, StartContainerOptions, UploadToContainerOptions};
+use bollard::volume::{CreateVolumeOptions, RemoveVolumeOptions};
+use futures_util::StreamExt as _;
+use tokio::sync::Mutex;
+
+use crate::backend::cli_download;
+use crate::backend::container::cli::install_failure_detail;
+use crate::backend::container::image::CONTAINER_CLI_DIR;
+use crate::backend::container::oneshot::{wait, Remove};
+use crate::backend::container::shared_cli::{self, Arch, HelperFile, SharedCli, VOLUME_LABEL};
+use crate::backend::container::{CliProvision, ContainerError, ContainerManager};
+
+/// How much of the helper's output is kept for an error message.
+const TAIL_BYTES: usize = 16 * 1024;
+/// The check that a volume is complete runs `test -f`: a minute is far more than it needs.
+const CHECK_LIMIT: Duration = Duration::from_secs(60);
+
+/// Volumes known complete in this process, so a second agent asks Docker nothing.
+static READY: LazyLock<std::sync::Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// One install at a time per volume: a second agent that wants the same CLI waits for the first and then finds it done.
+static LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
+
+/// What the helper container did.
+#[derive(Debug)]
+pub(super) struct HelperRun {
+    pub exit: i64,
+    pub output: String,
+    pub timed_out: bool,
+}
+
+impl ContainerManager {
+    /// The daemon's CPU architecture, which is the architecture of every container it runs.
+    pub async fn daemon_arch(&self) -> Option<Arch> {
+        let info = self.inner.docker.info().await.ok()?;
+        Arch::from_docker(info.architecture.as_deref()?)
+    }
+
+    /// Makes sure the shared copy of `cli` is complete, installing it on first use. `on_line` gets each line the install
+    /// says (the pane's progress); `on_install_start` runs just before an install begins, never when it is already there.
+    /// A failed or stopped install leaves nothing behind: the volume is removed, so the next try starts clean.
+    pub async fn ensure_shared_cli(
+        &self,
+        cli: &SharedCli,
+        image: &str,
+        on_line: &(dyn Fn(&str) + Sync),
+        on_install_start: impl FnOnce(),
+    ) -> Result<CliProvision, ContainerError> {
+        let volume = cli.volume_name();
+        if is_ready(&volume) {
+            return Ok(CliProvision::Present);
+        }
+        let lock = LOCKS.lock().await.entry(volume.clone()).or_default().clone();
+        let _held = lock.lock().await;
+        if is_ready(&volume) {
+            return Ok(CliProvision::Present);
+        }
+        let fail = |detail: String| ContainerError::CliInstall { command: cli.command.clone(), detail };
+
+        let image = if self.has_image_locally(image).await { image.to_string() } else { self.pull_with_fallback(image, &|_| {}).await? };
+        if self.shared_cli_complete(&image, cli).await? {
+            mark_ready(&volume);
+            return Ok(CliProvision::Present);
+        }
+
+        on_install_start();
+        // What is there is a half-made install (or nothing): start from an empty volume.
+        self.drop_shared_volume(&volume).await;
+        let host_file = match cli.host_download() {
+            Some((spec, asset)) => {
+                let cancel = AtomicBool::new(false);
+                let say = |_: &'static str, line: &str| on_line(line);
+                Some(cli_download::fetch_exe_bytes(spec, asset, &say, &cancel).await.map_err(|e| fail(e.to_string()))?)
+            }
+            None => None,
+        };
+        if !self.ensure_network_exists().await {
+            return Err(fail("the agents' Docker network could not be made".to_string()));
+        }
+        self.inner
+            .docker
+            .create_volume(CreateVolumeOptions::<String> {
+                name: volume.clone(),
+                labels: HashMap::from([(VOLUME_LABEL.to_string(), cli.provider_id.clone())]),
+                ..Default::default()
+            })
+            .await?;
+
+        let limits = cli.limits();
+        tracing::info!(volume = %volume, command = %cli.command, version = %cli.version, "installing the shared provider CLI");
+        let started = Instant::now();
+        let files = cli.files(host_file.as_deref());
+        let run = self.run_helper(&image, &volume, true, true, &cli.install_argv(), &files, limits.run, on_line).await;
+        let run = match run {
+            Ok(run) => run,
+            Err(e) => {
+                self.drop_shared_volume(&volume).await;
+                return Err(e);
+            }
+        };
+        if run.exit == 0 && !run.timed_out {
+            mark_ready(&volume);
+            return Ok(CliProvision::Installed { seconds: started.elapsed().as_secs_f64() });
+        }
+        self.drop_shared_volume(&volume).await;
+        let detail = install_failure_detail(Some(run.exit), run.timed_out, run.timed_out.then_some(true), &run.output);
+        tracing::warn!(volume = %volume, command = %cli.command, detail = %detail, "the shared provider CLI install failed");
+        Err(fail(detail))
+    }
+
+    /// Whether the volume exists and holds a complete install.
+    async fn shared_cli_complete(&self, image: &str, cli: &SharedCli) -> Result<bool, ContainerError> {
+        let volume = cli.volume_name();
+        if self.inner.docker.inspect_volume(&volume).await.is_err() {
+            return Ok(false);
+        }
+        let run = self.run_helper(image, &volume, false, false, &cli.check_argv(), &[], CHECK_LIMIT, &|_: &str| {}).await?;
+        Ok(run.exit == 0 && !run.timed_out)
+    }
+
+    /// Removes the volume if there is one. A volume in use by a container stays, with a warning.
+    async fn drop_shared_volume(&self, volume: &str) {
+        forget_ready(volume);
+        if self.inner.docker.inspect_volume(volume).await.is_err() {
+            return;
+        }
+        if let Err(e) = self.inner.docker.remove_volume(volume, Some(RemoveVolumeOptions { force: true })).await {
+            tracing::warn!(volume = %volume, error = %e, "could not remove a shared CLI volume");
+        }
+    }
+
+    /// Runs `argv` once in a helper container with the volume mounted, and says how it ended. The container is removed
+    /// whatever happens, including when this future is dropped. `files` are written into the volume first.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn run_helper(
+        &self,
+        image: &str,
+        volume: &str,
+        write: bool,
+        network: bool,
+        argv: &[String],
+        files: &[HelperFile],
+        limit: Duration,
+        on_line: &(dyn Fn(&str) + Sync),
+    ) -> Result<HelperRun, ContainerError> {
+        let docker = &self.inner.docker;
+        let name = format!("agentmux-cli-helper-{}", uuid::Uuid::new_v4().simple());
+        docker
+            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), shared_cli::helper_config(image, volume, write, network, argv))
+            .await?;
+        let remove = Remove { docker: docker.clone(), name: name.clone(), done: false };
+        if !files.is_empty() {
+            let tar = shared_cli::upload_tar(files).map_err(|e| ContainerError::NotAvailable(format!("could not pack the install files: {e}")))?;
+            docker
+                .upload_to_container(&name, Some(UploadToContainerOptions { path: CONTAINER_CLI_DIR, no_overwrite_dir_non_dir: "true" }), tar.into())
+                .await?;
+        }
+        // Attached before it starts, so every byte it says comes through.
+        let attached = docker
+            .attach_container(&name, Some(AttachContainerOptions::<String> { stream: Some(true), stdout: Some(true), stderr: Some(true), logs: Some(false), ..Default::default() }))
+            .await?;
+        docker.start_container(&name, None::<StartContainerOptions<String>>).await?;
+        let mut tail = String::new();
+        let ended = tokio::time::timeout(limit, async { tokio::join!(wait(docker, &name), collect(attached.output, on_line, &mut tail)).0 }).await;
+        remove.now().await;
+        match ended {
+            Ok(code) => Ok(HelperRun { exit: code.map_err(ContainerError::NotAvailable)?, output: tail, timed_out: false }),
+            Err(_) => Ok(HelperRun { exit: -1, output: tail, timed_out: true }),
+        }
+    }
+}
+
+fn is_ready(volume: &str) -> bool {
+    READY.lock().map(|set| set.contains(volume)).unwrap_or(false)
+}
+
+fn mark_ready(volume: &str) {
+    if let Ok(mut set) = READY.lock() {
+        set.insert(volume.to_string());
+    }
+}
+
+fn forget_ready(volume: &str) {
+    if let Ok(mut set) = READY.lock() {
+        set.remove(volume);
+    }
+}
+
+/// Reads the helper's output to its end: each whole line goes to `on_line`, and the last [`TAIL_BYTES`] are kept in `tail`.
+async fn collect(
+    mut output: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin,
+    on_line: &(dyn Fn(&str) + Sync),
+    tail: &mut String,
+) {
+    let mut partial = String::new();
+    while let Some(item) = output.next().await {
+        let bytes = match item {
+            Ok(LogOutput::StdOut { message }) | Ok(LogOutput::StdErr { message }) => message,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        tail.push_str(&text);
+        if tail.len() > TAIL_BYTES {
+            let from = tail.len() - TAIL_BYTES;
+            let cut = (from..=tail.len()).find(|i| tail.is_char_boundary(*i)).unwrap_or(tail.len());
+            tail.drain(..cut);
+        }
+        partial.push_str(&text);
+        while let Some(end) = partial.find('\n') {
+            let line: String = partial.drain(..=end).collect();
+            let line = line.trim();
+            if !line.is_empty() {
+                on_line(line);
+            }
+        }
+    }
+}
