@@ -502,7 +502,7 @@ impl AcpController {
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
         self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(child, kill_rx);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())

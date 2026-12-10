@@ -31,6 +31,7 @@ pub(crate) use self::mounts::container_memory_dir;
 pub mod pull;
 pub mod reap;
 pub mod argv;
+pub mod acp_channel;
 pub mod cli;
 pub mod cli_release;
 pub mod upload;
@@ -629,6 +630,20 @@ impl ContainerManager {
         env_vars: &[(String, String)],
         attach_stdin: bool,
     ) -> Result<ExecSession, ContainerError> {
+        self.exec_as(container_name, cmd, working_dir, env_vars, attach_stdin, None).await
+    }
+
+    /// [`ContainerManager::exec`] as a named user (`None`: the container's own, the image's `agent`). A caller that must
+    /// not run as root whatever the image says (the ACP session process and its stop) names the user.
+    pub async fn exec_as(
+        &self,
+        container_name: &str,
+        cmd: &[String],
+        working_dir: Option<&str>,
+        env_vars: &[(String, String)],
+        attach_stdin: bool,
+        user: Option<&str>,
+    ) -> Result<ExecSession, ContainerError> {
         let env: Vec<String> = env_vars.iter()
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
@@ -640,6 +655,7 @@ impl ContainerManager {
                 attach_stderr: Some(true),
                 tty: Some(false), // NO tty — preserves NDJSON newlines
                 cmd: Some(cmd.iter().map(String::as_str).collect()),
+                user,
                 working_dir,
                 env: if env.is_empty() { None } else { Some(env.iter().map(String::as_str).collect()) },
                 ..Default::default()
