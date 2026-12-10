@@ -1,0 +1,26 @@
+name: Diag ubuntu image apt sources
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/diag-ubuntu-image.yml'
+permissions:
+  contents: read
+jobs:
+  diag:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo "IMAGE: $ImageOS $ImageVersion"
+          ls -la /etc/apt/sources.list.d/ /etc/apt/sources.list 2>&1 | head -20
+          for f in /etc/apt/sources.list.d/*; do echo "== $f"; head -12 "$f"; done 2>&1 | head -80
+          cat /etc/apt/apt-mirrors.txt 2>&1 | head -3
+          echo "== after rm google-chrome*"
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          ls /etc/apt/sources.list.d/
+          sudo apt-get update 2>&1 | grep -E '^(Get|Hit|Ign|Err|E:|W:)' | cut -c1-140 | head -20
+          apt-cache policy libdbus-1-dev | head -4
