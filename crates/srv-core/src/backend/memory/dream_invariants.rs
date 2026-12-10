@@ -1,0 +1,162 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The rules a Dreams proposal is held to whatever the model says (SPEC_DREAMS_V2 §3.1 rules 1 and 5).
+//!
+//! `dream_proposal` checks each operation by itself; these rules look at what the memory would be after the operations
+//! run. They run without a model, read no file and write nothing:
+//! - **An index never loses an entry.** Every note an index file named before, and that still exists afterwards, must be
+//!   named by some index file afterwards. This is checked on the final state, so it holds for a rewrite of the index,
+//!   for a merge into it and for the removal of an index file alike. (The first real test: a model removed an older index
+//!   of 55 notes, 54 of which the current index did not name, without merging it.)
+//! - **A rewrite does not shrink silently.** A rewrite or merge whose text is under 60% of what it replaces is refused.
+//!   (The same test: a rewritten index came back with 22 current entries gone.)
+
+use std::collections::{BTreeMap, HashSet};
+
+use super::dream_index::{is_index, named};
+use super::dream_proposal::{Dropped, MemoryFile, Outcome};
+use crate::backend::storage::dreams::{op, DreamOp};
+
+/// A rewrite or merge may write at least this share of the bytes it replaces, in percent.
+pub const MIN_KEPT_PERCENT: usize = 60;
+
+/// The most lost entries a message names.
+const NAMED_AT_MOST: usize = 3;
+
+/// An operation the rules refused: its id and what to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub op_id: String,
+    pub why: String,
+}
+
+type Notes = BTreeMap<String, String>;
+
+fn notes_of(files: &[MemoryFile]) -> Notes {
+    files.iter().map(|f| (f.name.clone(), f.text.clone())).collect()
+}
+
+fn merged_from(o: &DreamOp) -> Vec<String> {
+    serde_json::from_str(&o.merged_from).unwrap_or_default()
+}
+
+/// The memory's files once the operations have run, in the order they are given.
+pub fn after(files: &[MemoryFile], ops: &[DreamOp]) -> BTreeMap<String, String> {
+    let mut notes = notes_of(files);
+    for o in ops {
+        match o.op.as_str() {
+            op::ADD | op::REWRITE => {
+                notes.insert(o.filename.clone(), o.new_text.clone());
+            }
+            op::MERGE => {
+                for m in merged_from(o) {
+                    notes.remove(&m);
+                }
+                notes.insert(o.filename.clone(), o.new_text.clone());
+            }
+            op::REMOVE => {
+                notes.remove(&o.filename);
+            }
+            _ => {}
+        }
+    }
+    notes
+}
+
+fn index_names(notes: &Notes) -> HashSet<String> {
+    notes.iter().filter(|(n, _)| is_index(n)).flat_map(|(_, t)| named(t)).collect()
+}
+
+/// Notes an index named before that exist after and that no index names after. `omitted` are files that exist but were
+/// not read: they count as existing both times.
+pub fn lost_entries(files: &[MemoryFile], omitted: &[String], ops: &[DreamOp]) -> Vec<String> {
+    let before = notes_of(files);
+    let later = after(files, ops);
+    let exists_after = |n: &str| later.contains_key(n) || omitted.iter().any(|o| o == n);
+    let named_after = index_names(&later);
+    let mut lost: Vec<String> = index_names(&before)
+        .into_iter()
+        .filter(|n| !is_index(n) && exists_after(n) && !named_after.contains(n))
+        .collect();
+    lost.sort();
+    lost
+}
+
+/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces.
+pub fn shrinks(o: &DreamOp) -> bool {
+    if o.op != op::REWRITE && o.op != op::MERGE {
+        return false;
+    }
+    let merged: usize = serde_json::from_str::<Vec<serde_json::Value>>(&o.merged_bases)
+        .unwrap_or_default()
+        .iter()
+        .map(|b| b["text"].as_str().map_or(0, str::len))
+        .sum();
+    let replaced = o.base_text.len() + merged;
+    replaced > 0 && o.new_text.len() * 100 < replaced * MIN_KEPT_PERCENT
+}
+
+/// The lines of `before` that `after` no longer has, trimmed, in order, without blank lines: what a reviewer is shown
+/// of a change that took lines away.
+pub fn dropped_lines(before: &str, after: &str) -> Vec<String> {
+    let kept: HashSet<&str> = after.lines().map(str::trim).collect();
+    before.lines().map(str::trim).filter(|l| !l.is_empty() && !kept.contains(l)).map(str::to_string).collect()
+}
+
+fn lost_message(lost: &[String]) -> String {
+    let shown: Vec<&str> = lost.iter().take(NAMED_AT_MOST).map(String::as_str).collect();
+    let more = lost.len().saturating_sub(NAMED_AT_MOST);
+    if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        shown.join(", ")
+    }
+}
+
+/// Hold the operations to the rules. Returns the operations that may go on and the ones refused. `Err` when the operations
+/// that remain still lose an entry together, which no one of them is to blame for: the whole answer is refused.
+pub fn enforce(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>) -> Result<(Vec<DreamOp>, Vec<Refusal>), String> {
+    let mut refused = Vec::new();
+    let mut kept = Vec::new();
+    for o in ops {
+        if shrinks(&o) {
+            refused.push(Refusal { op_id: o.id.clone(), why: format!("{} would shrink to under {MIN_KEPT_PERCENT}% of what it replaces", o.filename) });
+        } else {
+            kept.push(o);
+        }
+    }
+    if lost_entries(files, omitted, &kept).is_empty() {
+        return Ok((kept, refused));
+    }
+    // Together they lose an entry. One that loses an entry on its own is the cause: refuse it. A pair that is fine together
+    // (a merge into the index and the removal of the copy it took from) is not touched by this, because it was tested first.
+    let (breaking, fine): (Vec<DreamOp>, Vec<DreamOp>) = kept.into_iter().partition(|o| !lost_entries(files, omitted, std::slice::from_ref(o)).is_empty());
+    for o in breaking {
+        let lost = lost_entries(files, omitted, std::slice::from_ref(&o));
+        refused.push(Refusal { op_id: o.id.clone(), why: format!("the index would lose the entries for {}", lost_message(&lost)) });
+    }
+    let still = lost_entries(files, omitted, &fine);
+    if still.is_empty() {
+        Ok((fine, refused))
+    } else {
+        Err(format!("together the operations would leave the index without {}", lost_message(&still)))
+    }
+}
+
+/// `validate`'s outcome with the rules applied: a refused operation moves to `dropped` with why.
+pub fn apply_rules(outcome: Outcome, files: &[MemoryFile], omitted: &[String]) -> Result<Outcome, String> {
+    let note = outcome.note;
+    let mut dropped = outcome.dropped;
+    let (ops, refused) = enforce(files, omitted, outcome.ops)?;
+    for r in refused {
+        let index = r.op_id.rsplit_once("-op").and_then(|(_, n)| n.parse().ok()).unwrap_or(usize::MAX);
+        dropped.push(Dropped { index, why: r.why });
+    }
+    dropped.sort_by_key(|d| d.index);
+    Ok(Outcome { ops, dropped, note })
+}
+
+#[cfg(test)]
+#[path = "dream_invariants_tests.rs"]
+mod tests;

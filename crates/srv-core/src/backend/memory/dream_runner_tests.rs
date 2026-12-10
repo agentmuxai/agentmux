@@ -303,3 +303,32 @@ async fn a_skipped_pass_is_held_with_its_reason_and_borrows_no_other_account() {
     let d = s.dream_get("d1").unwrap().unwrap();
     assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (state::HELD, "skipped: the account is signed out"));
 }
+
+#[tokio::test]
+async fn removing_an_older_index_without_merging_it_is_dropped_with_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs.push(MemoryFile { name: "MEMORY__conflict_9d2eba81.md".into(), hash: "h8".into(), text: "- [Old](old.md) — an old note\n".into() });
+    fs.push(MemoryFile { name: "old.md".into(), hash: "h7".into(), text: "An old note.\n".into() });
+    let ops = json!([{ "op": "remove", "file": "MEMORY__conflict_9d2eba81.md", "reason": "a duplicate index" }]);
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("operation 0 dropped: the index would lose the entries for old.md"), "{}", d.caps_hit);
+    assert!(s.dream_ops("d1").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn prose_after_the_answer_is_kept_as_a_note_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let said = ModelAnswer { text: format!("```json\n{}\n```\n\nThe index is current; nothing to merge.", json!({ "ops": [] })), ..answer(json!([])) };
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(said) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("the model also said: The index is current; nothing to merge."), "{}", d.caps_hit);
+}
