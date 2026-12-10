@@ -232,8 +232,10 @@ pub fn sender_note(msg: &str, kept: &Kept, held: impl Fn(&str, &str) -> bool) ->
     let mut l = ledger();
     let sent = l.sent.get(msg)?.clone();
     let key = format!("jekt-receipt:{}", sent.agent);
-    let n = if held(&sent.from, &key) { l.told.get(&key).copied().unwrap_or(0) + 1 } else { 1 };
-    l.told.insert(key.clone(), n);
+    // Counted per sender: two agents that wrote to the same recipient each have their own note.
+    let counted = format!("{}:{key}", sent.from);
+    let n = if held(&sent.from, &key) { l.told.get(&counted).copied().unwrap_or(0) + 1 } else { 1 };
+    l.told.insert(counted, n);
     let marker = crate::muxbus::delivery_status::notes::NOTE_MARKER;
     let text = if n == 1 {
         format!("{marker} Your message {msg} to {} was {what}. `Message` with action `receipt` shows where it stands.", sent.agent)
@@ -390,6 +392,22 @@ mod tests {
         let kept = Kept { state: State::Expired, reason: None, at: NOW };
         record("note-burst-after", &hash(), "beeb", "burst-target", None, NOW);
         assert!(sender_note("note-burst-after", &kept, |_, _| false).unwrap().text.contains("Your message note-burst-after"));
+    }
+
+    #[test]
+    fn two_agents_that_wrote_to_one_recipient_each_get_their_own_count() {
+        let kept = Kept { state: State::Refused, reason: Some("expired".into()), at: NOW };
+        let say = |from: &str, msg: &str, held: bool| {
+            record(msg, &hash(), from, "shared-target", None, NOW);
+            sender_note(msg, &kept, |_, _| held).unwrap()
+        };
+        say("sender-one", "note-two-1-abcd", false);
+        say("sender-one", "note-two-2-abcd", true);
+        say("sender-one", "note-two-3-abcd", true);
+        let other = say("sender-two", "note-two-4-abcd", false);
+        assert!(other.text.contains("Your message note-two-4-abcd"), "the other sender starts at one: {}", other.text);
+        let again = say("sender-one", "note-two-5-abcd", true);
+        assert!(again.text.contains("4 of your messages"), "{}", again.text);
     }
 
     #[test]
