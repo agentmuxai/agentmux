@@ -1,12 +1,13 @@
 -- no sites
 <div>
   <div class="browser-driven-by" role="status">
-    <i aria-hidden="true" class="fa-solid fa-robot">
-    <div class="browser-driven-by-message">
-      <span>
-        "Driven by"
-        <strong>
-          "Naki"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-robot">
+      <div class="browser-driven-by-message">
+        <span>
+          "Driven by"
+          <strong>
+            "Naki"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"

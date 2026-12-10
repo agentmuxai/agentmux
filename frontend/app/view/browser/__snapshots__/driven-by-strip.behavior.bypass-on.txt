@@ -1,17 +1,18 @@
 -- on
 <div>
   <div class="browser-driven-by browser-driven-by--bypass" role="status">
-    <i aria-hidden="true" class="fa-solid fa-bolt">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Auto-approve on:"
-        <strong>
-          "Naki"
-      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
-        "2 sites"
-      <span class="browser-bypass-left">
-        "42 min left"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-bolt">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Auto-approve on:"
+          <strong>
+            "Naki"
+        <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
+          "2 sites"
+        <span class="browser-bypass-left">
+          "42 min left"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -24,22 +25,23 @@
 -- always, with terminal
 <div>
   <div class="browser-driven-by browser-driven-by--bypass" role="status">
-    <i aria-hidden="true" class="fa-solid fa-bolt">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Auto-approve on:"
-        <strong>
-          "Naki"
-      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
-        "2 sites"
-      <div class="ui-tag-anchor">
-        <span aria-describedby="ui-tag-detail-cl-0" class="ui-tag ui-tag--chip ui-tag--warn ui-tag--xs">
-          "Terminal"
-        <span class="ui-tag-sr">
-          "It runs commands in the terminal"
-      <span class="browser-bypass-left">
-        "always, until you revoke it in Settings"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-bolt">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Auto-approve on:"
+          <strong>
+            "Naki"
+        <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
+          "2 sites"
+        <div class="ui-tag-anchor">
+          <span aria-describedby="ui-tag-detail-cl-0" class="ui-tag ui-tag--chip ui-tag--warn ui-tag--xs">
+            "Terminal"
+          <span class="ui-tag-sr">
+            "It runs commands in the terminal"
+        <span class="browser-bypass-left">
+          "always, until you revoke it in Settings"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -52,22 +54,23 @@
 -- terminal, asking
 <div>
   <div class="browser-driven-by browser-driven-by--bypass" role="status">
-    <i aria-hidden="true" class="fa-solid fa-bolt">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Auto-approve on:"
-        <strong>
-          "Naki"
-      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
-        "2 sites"
-      <div class="ui-tag-anchor">
-        <span aria-describedby="ui-tag-detail-cl-1" class="ui-tag ui-tag--chip ui-tag--warn ui-tag--xs">
-          "Terminal, asks"
-        <span class="ui-tag-sr">
-          "It types in the terminal, asking you before each line runs"
-      <span class="browser-bypass-left">
-        "42 min left"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-bolt">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Auto-approve on:"
+          <strong>
+            "Naki"
+        <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
+          "2 sites"
+        <div class="ui-tag-anchor">
+          <span aria-describedby="ui-tag-detail-cl-1" class="ui-tag ui-tag--chip ui-tag--warn ui-tag--xs">
+            "Terminal, asks"
+          <span class="ui-tag-sr">
+            "It types in the terminal, asking you before each line runs"
+        <span class="browser-bypass-left">
+          "42 min left"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -80,17 +83,18 @@
 -- paused: the page left the sites
 <div>
   <div class="browser-driven-by browser-driven-by--bypass browser-driven-by--paused" role="status">
-    <i aria-hidden="true" class="fa-solid fa-bolt">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Auto-approve paused:"
-        "the page left these sites, so"
-        <strong>
-          "Naki"
-        "asks again here"
-      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
-        "2 sites"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-bolt">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Auto-approve paused:"
+          "the page left these sites, so"
+          <strong>
+            "Naki"
+          "asks again here"
+        <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
+          "2 sites"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -103,14 +107,15 @@
 -- paused by the person, clock stopped
 <div>
   <div class="browser-driven-by browser-driven-by--bypass browser-driven-by--paused" role="status">
-    <i aria-hidden="true" class="fa-solid fa-pause">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Paused:"
-        <strong>
-          "Naki"
-        "'s actions here wait until you resume · auto-approve's clock is stopped at 17 min left"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-pause">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Paused:"
+          <strong>
+            "Naki"
+          "'s actions here wait until you resume · auto-approve's clock is stopped at 17 min left"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -123,14 +128,15 @@
 -- paused for every pane, held
 <div>
   <div class="browser-driven-by browser-driven-by--bypass browser-driven-by--paused" role="status">
-    <i aria-hidden="true" class="fa-solid fa-pause">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Paused:"
-        <strong>
-          "Naki"
-        "'s actions here wait until you resume · auto-approve is held"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-pause">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Paused:"
+          <strong>
+            "Naki"
+          "'s actions here wait until you resume · auto-approve is held"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
