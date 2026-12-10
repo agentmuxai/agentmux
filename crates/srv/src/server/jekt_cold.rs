@@ -161,6 +161,11 @@ pub(crate) fn install(state: &AppState) {
     let _ = RELAY_STATE.set(state.clone());
 }
 
+/// The server's state as the relay's delivery path holds it, once [`install`] has run.
+pub(crate) fn relay_state() -> Option<&'static AppState> {
+    RELAY_STATE.get()
+}
+
 /// A message that came by the cloud relay, to an agent here: kept, as a local or LAN one is, when it
 /// is routine, its sender is a proven install of this account and its session has gone cold
 /// (#2263). `true` when it is kept, so the caller does not inject it. Nothing is held before

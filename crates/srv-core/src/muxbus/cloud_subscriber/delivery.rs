@@ -224,9 +224,11 @@ pub(super) async fn claim_and_deliver(
         // W3-S §2.5: only now, after it landed, is this signature "seen" —
         // a release-and-redeliver after a failed delivery must not read as
         // a replay.
+        let owed = steps::owed_receipt(&req);
         if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
+            steps::send_delivered(owed);
         }
     }
 
