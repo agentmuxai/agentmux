@@ -234,8 +234,8 @@ describe.skipIf(!BROWSER)("a panel opened from a pane with a backdrop", () => {
         expectColour(m.toast, d.ink.text, "the toast's surface");
         expect(differ(m.toast, m.pane), "the toast is not the colour of the pane it lies over").toBe(true);
         expectColour(m.toastText, d.surfaces.overlay, "the toast's text");
-        // Its title keeps the pane's success hue, a quarter of the way back toward the toast's text (theme.scss).
-        expectColour(m.toastTitle, mixHex(d.ink.success, d.surfaces.overlay, 0.25), "the toast's title");
+        // Its title keeps the pane's success hue, a fifth of the way back toward the toast's text (theme.scss).
+        expectColour(m.toastTitle, mixHex(d.ink.success, d.surfaces.overlay, 0.2), "the toast's title");
         expectTintOf(m.toastBorder, d.surfaces.overlay, "the toast's border");
     });
 });

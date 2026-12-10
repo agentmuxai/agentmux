@@ -304,19 +304,19 @@
     // pair that stands off its own background; a toast about a pane with a backdrop gets that pane's inversion
     // through the backdrop aliases (backdrop/_aliases.scss, generated). The content tokens re-point the colours
     // a component inside the toast reads (a link, a status title or icon, a line-style button's label and line):
-    // each is the theme's colour pulled a quarter toward the inverted surface's text, the way
+    // each is the theme's colour pulled a fifth toward the inverted surface's text, the way
     // --menu-danger-text-color is, so it reads on the inverted surface at AA whichever way round the theme is
     // (themes/inverse-toast.test.ts measures every theme).
     --inverse-bg-color: var(--main-text-color);
     --inverse-text-color: var(--modal-bg-color);
-    --inverse-secondary-text-color: color-mix(in srgb, var(--secondary-text-color) 25%, var(--inverse-text-color));
-    --inverse-link-color: color-mix(in srgb, var(--link-color) 25%, var(--inverse-text-color));
-    --inverse-accent-color: color-mix(in srgb, var(--accent-color) 25%, var(--inverse-text-color));
-    --inverse-accent-fg-color: color-mix(in srgb, var(--accent-fg-color) 25%, var(--inverse-text-color));
-    --inverse-success-text-color: color-mix(in srgb, var(--success-text-color) 25%, var(--inverse-text-color));
-    --inverse-warning-text-color: color-mix(in srgb, var(--warning-text-color) 25%, var(--inverse-text-color));
-    --inverse-error-text-color: color-mix(in srgb, var(--error-text-color) 25%, var(--inverse-text-color));
-    --inverse-error-color: color-mix(in srgb, var(--error-color) 25%, var(--inverse-text-color));
+    --inverse-secondary-text-color: color-mix(in srgb, var(--secondary-text-color) 20%, var(--inverse-text-color));
+    --inverse-link-color: color-mix(in srgb, var(--link-color) 20%, var(--inverse-text-color));
+    --inverse-accent-color: color-mix(in srgb, var(--accent-color) 20%, var(--inverse-text-color));
+    --inverse-accent-fg-color: color-mix(in srgb, var(--accent-fg-color) 20%, var(--inverse-text-color));
+    --inverse-success-text-color: color-mix(in srgb, var(--success-text-color) 20%, var(--inverse-text-color));
+    --inverse-warning-text-color: color-mix(in srgb, var(--warning-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-text-color: color-mix(in srgb, var(--error-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-color: color-mix(in srgb, var(--error-color) 20%, var(--inverse-text-color));
 
     --toggle-thumb-color: var(--main-text-color);
     --toggle-checked-bg-color: var(--accent-color);

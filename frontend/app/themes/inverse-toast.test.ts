@@ -4,7 +4,7 @@
 /**
  * A toast is the opposite of the theme (#49797): light on a dark theme, dark on a light one, so it is never the same
  * colour as the page behind it. Its surface and its text are the theme's own tokens swapped (`--inverse-bg-color`,
- * `--inverse-text-color`), and the colours inside it are those tokens pulled a quarter back toward the theme's, so a
+ * `--inverse-text-color`), and the colours inside it are those tokens pulled a fifth back toward the theme's, so a
  * link, a status title or icon and a line-style button's label still read on the inverted surface. This measures the
  * pair and every content token on every bundled theme — light, dark and the extremes (White, Matte Black,
  * Vantablack) — and, because a toast about a pane with a backdrop gets that pane's inversion, on the built-in
@@ -26,7 +26,9 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8"
 /** The WCAG floor for normal text: every token here is drawn as text (a title, a label, a link) or as an icon. */
 const AA = 4.5;
 /** How much of the theme's colour a content token keeps; the rest is the toast's own text colour (theme.scss). */
-const KEEP = 0.25;
+const KEEP = 0.2;
+/** How much of the toast's text colour a hovered toast puts over its surface (notificationitem.scss). */
+const HOVER = 0.04;
 
 const CONTENT = [
     "secondary-text-color",
@@ -64,12 +66,15 @@ describe("the toast's inverted surface, on every bundled theme", () => {
 
         it(name("writes on it at AA"), () => {
             expect(contrast(ink!, surface!)).toBeGreaterThanOrEqual(AA);
+            // The hovered card's surface is a step of its own text colour over that surface, which costs a little contrast.
+            expect(contrast(ink!, over(ink!, surface!, HOVER)), "and hovered").toBeGreaterThanOrEqual(AA);
         });
 
         for (const token of CONTENT) {
-            it(name(`${token} reads on it at AA`), () => {
+            it(name(`${token} reads on it at AA, and on the hovered card`), () => {
                 const colour = contentOn(theme, token, ink!);
                 expect(contrast(colour, surface!)).toBeGreaterThanOrEqual(AA);
+                expect(contrast(colour, over(ink!, surface!, HOVER))).toBeGreaterThanOrEqual(AA);
             });
         }
     }
@@ -93,7 +98,9 @@ describe("the toast's content on a pane's own inversion", () => {
             const { surfaces, ink } = backdrop!;
             const surface: Rgb = parse(ink.text);
             const text: Rgb = parse(surfaces.overlay);
+            const hovered = over(text, surface, HOVER);
             expect(contrast(text, surface), "the pair is the pane's, inverted").toBeGreaterThanOrEqual(AA);
+            expect(contrast(text, hovered), "and hovered").toBeGreaterThanOrEqual(AA);
             for (const [token, colour] of [
                 ["secondary", ink.muted],
                 ["link", ink.accent],
@@ -103,6 +110,7 @@ describe("the toast's content on a pane's own inversion", () => {
                 ["error", ink.error],
             ] as const) {
                 expect(contrast(over(parse(colour), text, KEEP), surface), `${token} reads`).toBeGreaterThanOrEqual(AA);
+                expect(contrast(over(parse(colour), text, KEEP), hovered), `${token} reads hovered`).toBeGreaterThanOrEqual(AA);
             }
         });
     }
