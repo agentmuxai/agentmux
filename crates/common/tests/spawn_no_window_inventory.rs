@@ -310,6 +310,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "not-windows: a Linux-only test runs the ACP stop script (cfg(target_os = \"linux\"))"),
     ("crates/srv-core/src/backend/container/acp_channel_tests.rs", "\"setsid\"", 1,
      "not-windows: a Linux-only test starts a session the way the channel does (cfg(target_os = \"linux\"))"),
+    ("crates/srv-core/src/backend/container/shared_cli_tests.rs", "\"sh\"", 1,
+     "not-windows: a Linux-only test runs the shared-CLI install script against a stand-in uv (cfg(target_os = \"linux\"))"),
     ("crates/srv-core/src/backend/container_task_probe.rs", "\"sh\"", 1,
      "not-windows: the script test runs the probe's shell script on Linux only (cfg(target_os = \"linux\"))"),
     ("crates/srv-core/src/backend/process_tracker/cgroup_linux.rs", "\"sleep\"", 2,

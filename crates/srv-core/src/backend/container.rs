@@ -35,6 +35,8 @@ pub mod acp_channel;
 pub mod cli;
 pub mod cli_release;
 pub mod upload;
+pub mod shared_cli;
+mod shared_cli_run;
 pub mod credential;
 pub mod image;
 mod image_tools;

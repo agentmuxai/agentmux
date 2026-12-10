@@ -414,6 +414,25 @@ pub(crate) async fn install_asset(
     Ok(InstallOutcome::Installed(bin))
 }
 
+/// The program of `asset`, a pinned release for another platform (the Linux `uv` that a container's install helper runs):
+/// downloaded, checked against its size and SHA-256, unpacked here and read into memory. Nothing runs it on this machine.
+pub(crate) async fn fetch_exe_bytes(
+    spec: &DownloadSpec,
+    asset: &Asset,
+    on_line: &(dyn Fn(&'static str, &str) + Sync),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, DownloadError> {
+    let work = tempfile::tempdir().map_err(|e| DownloadError::Unpack(e.to_string()))?;
+    let archive = work.path().join("download.part");
+    fetch_verified(asset, &archive, spec, on_line, cancel).await?;
+    let out = work.path().join("exe");
+    let (src, exe, kind, dest) = (archive, asset.exe_in_archive, asset.archive, out.clone());
+    tokio::task::spawn_blocking(move || extract_exe(&src, kind, exe, &dest))
+        .await
+        .map_err(|e| DownloadError::Unpack(e.to_string()))??;
+    std::fs::read(&out).map_err(|e| DownloadError::Unpack(e.to_string()))
+}
+
 /// Stream `asset.url` into `dest`, hashing as it arrives. Refuses more bytes
 /// than the registry lists, fewer, or a different hash.
 async fn fetch_verified(
