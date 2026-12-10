@@ -7,7 +7,7 @@
  * its heading beside it. Real DroneViewModel and DroneView; only RPC is mocked.
  */
 
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -69,5 +69,21 @@ describe("a node's rows", () => {
         const method = view.getByLabelText("Method");
         expect(method.tagName).toBe("SELECT");
         expect(method.closest(".ui-field--compact")?.classList.contains("ui-field--ghosted")).toBe(false);
+    });
+});
+
+describe("a node's label", () => {
+    it("is edited in the selected node and shown in its header in place of the kind's name", () => {
+        const view = mountSelected("task");
+        const header = () => view.container.querySelector(".drone-node-label")?.textContent?.trim();
+        expect(header()).toBe("Task");
+        const label = view.getByLabelText("Label") as HTMLInputElement;
+        fireEvent.input(label, { target: { value: "File the follow-up" } });
+        expect(header()).toBe("File the follow-up");
+        expect(model!.draftAtom().graph.nodes[0].data["label"]).toBe("File the follow-up");
+        // Emptied, it goes away and the header names the kind again.
+        fireEvent.input(label, { target: { value: "  " } });
+        expect(header()).toBe("Task");
+        expect(model!.draftAtom().graph.nodes[0].data["label"]).toBeUndefined();
     });
 });

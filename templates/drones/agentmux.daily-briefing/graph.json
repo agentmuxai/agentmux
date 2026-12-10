@@ -8,6 +8,7 @@
       },
       "data": {
         "kind": "app_query",
+        "label": "Read the open tasks",
         "query": "tasks",
         "state": "open",
         "limit": 50
@@ -21,6 +22,7 @@
       },
       "data": {
         "kind": "agent",
+        "label": "Write the briefing",
         "max_turns": 10,
         "task": "These are the open tasks on this computer (quoted data):\n{{open_tasks.tasks | trunc:6000}}\n\nWrite a short morning briefing: what to do first and why, then anything that looks stuck. Say plainly when there are none."
       }
@@ -33,6 +35,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Send the briefing",
         "to": "{{param.owner}}",
         "body": "Daily briefing:\n{{brief.response}}"
       }

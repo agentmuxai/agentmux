@@ -7,11 +7,13 @@ import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { showCopyContextMenu, showTextInputContextMenu, type CopyMenuEntry } from "@/app/store/contextmenu";
-import { abbreviateText } from "@/util/format-text";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
-import { MoreFields, moreSummary } from "./drone-more-fields";
+import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
+import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
+
+export { nodeLabel, nodeSummary };
 import type { DroneViewModel } from "./drone-model";
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
@@ -616,7 +618,9 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
         >
             <header class="drone-node-header">
                 <span class="drone-node-emoji">{meta.emoji}</span>
-                <span class="drone-node-label">{meta.label}</span>
+                <span class="drone-node-label" {...(nodeLabel(n) ? tip(meta.label, { label: true }) : {})}>
+                    {nodeLabel(n) || meta.label}
+                </span>
                 <CloseButton
                     size="sm"
                     label={t("drone.view.removeBlock")}
@@ -689,58 +693,6 @@ const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
     </div>
 );
 
-export function nodeSummary(n: FlowNode): string {
-    switch (n.data.kind) {
-        case "agent": {
-            const ref = readAgentRef(n);
-            const task = (n.data["task"] as string) ?? "";
-            const who = ref.instanceName || ref.identityId || "blank";
-            return `${who} · ${truncate(task)}`;
-        }
-        case "message":
-            return `to ${(n.data["to"] as string) || "<no one>"} · ${truncate((n.data["body"] as string) ?? "")}`;
-        case "task": {
-            const noteTask = n.data["note_task"];
-            if (typeof noteTask === "number" || (typeof noteTask === "string" && noteTask.trim() !== "")) {
-                return `note on task ${String(noteTask).trim()} · ${truncate((n.data["note"] as string) ?? "")}`;
-            }
-            return truncate((n.data["title"] as string) || "<no title>");
-        }
-        case "notify":
-            return truncate((n.data["title"] as string) || "<no title>");
-        case "spawn":
-            return `of ${(n.data["leader"] as string) || "<no one>"} · ${truncate((n.data["brief"] as string) ?? "")}`;
-        case "app_query": {
-            const query = (n.data["query"] as string) || "muxbus";
-            if (query === "agent") return `agent ${(n.data["agent"] as string) || "<no one>"}`;
-            if (query === "jobs" && n.data["job"]) return `jobs of ${n.data["job"] as string}`;
-            if (query === "memory") return `memory ${(n.data["entry"] as string) || "<no entry>"}`;
-            if (query === "presence") {
-                const where = [n.data["repo"], n.data["path"], n.data["branch"]].filter((v) => typeof v === "string" && v.trim() !== "").join(" ");
-                return `who is on ${where || "<nothing>"}`;
-            }
-            return query;
-        }
-        case "api":
-            return `${(n.data["method"] as string) ?? "GET"} ${truncate((n.data["url"] as string) ?? "")}`;
-        case "condition":
-            return `if ${truncate((n.data["expr"] as string) ?? "")}`;
-        case "once":
-            return `once ${truncate((n.data["key"] as string) ?? "")}`;
-        case "approval":
-            return truncate((n.data["title"] as string) ?? "");
-        case "response":
-            return truncate((n.data["template"] as string) ?? "<empty>");
-        case "variables": {
-            const entries = (n.data["entries"] as Array<{ name: string }> | undefined) ?? [];
-            return entries.length > 0
-                ? entries.map((e) => e.name).join(", ")
-                : "<no entries>";
-        }
-        default:
-            return moreSummary(n);
-    }
-}
 
 /**
  * "Copy …" entries for a node's right-click menu. `.drone-node` is
@@ -804,7 +756,7 @@ export function runCopyEntries(r: { id: string; output: string; error?: string |
     ];
 }
 
-const truncate = (s: string, max = 40): string => abbreviateText(s, max);
+
 
 // ── Port + edge geometry ──────────────────────────────────────────────
 // Node body is NODE_W wide; ports sit on the left (inputs) and right
@@ -853,6 +805,15 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
 
     return (
         <div class="drone-node-fields">
+            <NodeField label={t("drone.field.label")} description={t("drone.field.labelHint")}>
+                <TextInput
+                    variant="plain" class="drone-input nodrag"
+                    value={nodeLabel(p.node)}
+                    maxLength={80}
+                    onInput={(e) => update({ label: e.currentTarget.value.trim() === "" ? undefined : e.currentTarget.value })}
+                    onContextMenu={showTextInputContextMenu}
+                />
+            </NodeField>
             <Show when={p.node.data.kind === "agent"}>
                 <AgentRefEditor node={p.node} update={update} />
                 <NodeField label={t("drone.field.task")} description={t("drone.field.taskHint")}>
@@ -1304,38 +1265,7 @@ const VariablesEditor = (p: {
 // injection, so the control was already inert; `identityId` is still
 // carried in `AgentRefShape`/`readAgentRef` below but has no picker UI.
 
-interface AgentRefShape {
-    identityId: string;
-    // Persisted key. Mirrors Rust `AgentRef.memory_id` under `#[serde(rename_all = "camelCase")]`
-    // (crates/srv-core/src/agents/types.rs) — the executor deserializes this object, so the
-    // key is wire/persisted, not a local name (spec §4). Do not rename with the locals.
-    memoryId: string;
-    instanceName: string;
-    workingDirectory: string;
-}
 
-function readAgentRef(n: FlowNode): AgentRefShape {
-    const raw = n.data["agent_ref"] as Partial<AgentRefShape> | undefined;
-    if (raw && typeof raw === "object") {
-        return {
-            identityId: raw.identityId ?? "",
-            memoryId: raw.memoryId ?? "",
-            instanceName: raw.instanceName ?? "",
-            workingDirectory: raw.workingDirectory ?? "",
-        };
-    }
-    // Legacy pre-#835 nodes persisted `forge_agent_id`. Phase 1.5 PR 2
-    // (#834) wired the executor to read `agent_ref` only — a legacy
-    // node now launches blank claude. Surface that explicitly rather
-    // than silently coercing the old id into anything.
-    const legacy = n.data["forge_agent_id"];
-    if (typeof legacy === "string" && legacy.length > 0) {
-        console.warn(
-            `[drone] Agent block ${n.id} uses legacy forge_agent_id="${legacy}"; re-pick identity/memory after PR 3.`,
-        );
-    }
-    return { identityId: "", memoryId: "", instanceName: "", workingDirectory: "" };
-}
 
 /**
  * The Agent block's reply fields (`output_schema`): the few short fields the reply must carry, so the next node reads
