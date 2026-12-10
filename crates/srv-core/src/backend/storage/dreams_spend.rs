@@ -1,0 +1,68 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What Dreams passes cost, summed for the caps of `memory::dream_budget` (SPEC_DREAMS_V2 §7.2).
+
+use rusqlite::params;
+
+use super::store::Store;
+use super::StoreError;
+
+impl Store {
+    /// What the dreams created at or after `since_ms` cost, in millionths of a dollar: those of `agent_id`, or of every agent
+    /// when `None`. Only a pass whose whole price is known counts (`cost_known`): a pass on a person's plan has no price and
+    /// is limited by tokens, not by this. A pass that was held or failed after a call counts for what it cost.
+    pub fn dream_spent_micro_usd(&self, agent_id: Option<&str>, since_ms: i64) -> Result<u64, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let micro: i64 = conn.query_row(
+            "SELECT CAST(ROUND(COALESCE(SUM(cost_usd), 0) * 1000000) AS INTEGER) FROM db_dreams
+             WHERE created_at_ms >= ?1 AND cost_known = 1 AND (?2 IS NULL OR agent_id = ?2)",
+            params![since_ms, agent_id],
+            |r| r.get(0),
+        )?;
+        Ok(micro.max(0) as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backend::storage::dreams::{memory_kind, trigger, Dream, DreamResult};
+    use crate::backend::storage::store::Store;
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn store(dir: &tempfile::TempDir) -> Store {
+        Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()
+    }
+
+    /// A dream of `agent` created at `at` that cost `cost` (`None`: no price known).
+    fn spent(s: &Store, id: &str, agent: &str, at: i64, cost: Option<f64>) {
+        s.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, trigger::NIGHTLY, at)).unwrap();
+        let result = DreamResult {
+            model: "m".into(),
+            account_id: "a".into(),
+            read_set: "[]".into(),
+            caps_hit: "[]".into(),
+            input_tokens: 10,
+            output_tokens: 5,
+            cost,
+        };
+        assert!(s.dream_set_result(id, &result).unwrap());
+    }
+
+    #[test]
+    fn the_spend_of_an_agent_and_of_all_in_a_window_counts_only_known_prices() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        spent(&s, "a1", "agent-a", NOW, Some(0.13));
+        spent(&s, "a2", "agent-a", NOW + 1_000, Some(0.02));
+        spent(&s, "b1", "agent-b", NOW + 2_000, Some(0.05));
+        spent(&s, "a-old", "agent-a", NOW - 1, Some(9.0));
+        spent(&s, "a-plan", "agent-a", NOW + 3_000, None);
+        assert_eq!(s.dream_spent_micro_usd(Some("agent-a"), NOW).unwrap(), 150_000, "the earlier pass is outside the window, the plan pass has no price");
+        assert_eq!(s.dream_spent_micro_usd(Some("agent-b"), NOW).unwrap(), 50_000);
+        assert_eq!(s.dream_spent_micro_usd(None, NOW).unwrap(), 200_000);
+        assert_eq!(s.dream_spent_micro_usd(Some("nobody"), NOW).unwrap(), 0);
+        assert_eq!(s.dream_spent_micro_usd(None, NOW + 10_000).unwrap(), 0);
+    }
+}

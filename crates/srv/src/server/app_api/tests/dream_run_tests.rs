@@ -410,3 +410,47 @@ async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vaul
     crate::backend::vault::create(&state.identity_store, key).unwrap();
     assert!(second_model_ready(&state));
 }
+
+/// A past pass of `agent` that cost `usd` on a priced route, an hour ago.
+fn spent(state: &AppState, id: &str, agent: &str, usd: f64) {
+    let past = Dream::queued(id, memory_kind::PERSONAL, agent, trigger::NIGHTLY, NOW - 3_600_000);
+    state.id_store.dream_insert(&past).unwrap();
+    let result = crate::backend::storage::dreams::DreamResult {
+        model: "m".into(),
+        account_id: "a".into(),
+        read_set: "[]".into(),
+        caps_hit: "[]".into(),
+        input_tokens: 1,
+        output_tokens: 1,
+        cost: Some(usd),
+    };
+    assert!(state.id_store.dream_set_result(id, &result).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::FAILED, "x", "", NOW).unwrap());
+}
+
+/// An agent that spent its day's budget, or a fleet that spent its own, leaves the queued dream waiting: nothing is sent
+/// and the queue is kept. A dream a person asked for waits too.
+#[tokio::test]
+async fn an_agents_daily_budget_and_the_fleets_hold_a_queued_dream_and_send_nothing() {
+    let (_tmp, state) = seeded();
+    spent(&state, "s1", AGENT, 0.50);
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, own(&state), |c, p| must_not_be_called(c, p)).await.unwrap();
+    assert!(got.is_none(), "this agent's day is spent");
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "queued", "the queue is kept");
+
+    let (_tmp, state) = seeded();
+    spent(&state, "s2", "agent-elsewhere", 5.00);
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, own(&state), |c, p| must_not_be_called(c, p)).await.unwrap();
+    assert!(got.is_none(), "the fleet's day is spent");
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "queued");
+
+    let (_tmp, state) = seeded();
+    spent(&state, "s3", AGENT, 0.49);
+    spent(&state, "s4", "agent-elsewhere", 4.00);
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(got, Some((id, End::Ready { ops: 1, dropped: 0 })), "under both budgets it runs");
+}

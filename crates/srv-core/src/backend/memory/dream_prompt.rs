@@ -40,11 +40,20 @@ pub struct Caps {
     /// `BYTES_PER_TOKEN_TENTHS`; one that has been measured is set from `learned_rate_tenths`, so the cap is a count of
     /// real tokens (SPEC_DREAMS_V2 §6).
     pub bytes_per_token_tenths: u64,
+    /// The most a pass may spend across its calls, in millionths of a dollar, where the price is known (`dream_budget`).
+    pub max_pass_micro_usd: u64,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Self { max_input_tokens: 120_000, max_output_tokens: 12_000, session_share_pct: 33, max_ops: 24, bytes_per_token_tenths: BYTES_PER_TOKEN_TENTHS }
+        Self {
+            max_input_tokens: 120_000,
+            max_output_tokens: 12_000,
+            session_share_pct: 33,
+            max_ops: 24,
+            bytes_per_token_tenths: BYTES_PER_TOKEN_TENTHS,
+            max_pass_micro_usd: super::dream_budget::PASS_MICRO_USD,
+        }
     }
 }
 

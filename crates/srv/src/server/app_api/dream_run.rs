@@ -17,6 +17,7 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use super::{AppState, SelfOwner};
+use crate::backend::memory::dream_budget;
 use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::MemoryFile;
@@ -232,7 +233,18 @@ where
     if queued.is_empty() {
         return Ok(None);
     }
-    let signals = Signals { paused: !settings.enabled, pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING), ..Default::default() };
+    // What the last day cost, on the calls whose price is known: all agents', and each candidate agent's own. A read that fails
+    // ends the round (logged by the caller) rather than guess zero.
+    let since = now_ms - dream_budget::WINDOW_MS;
+    let fleet_spent = state.id_store.dream_spent_micro_usd(None, since).map_err(|e| format!("{L}: store: {e}"))?;
+    let signals = Signals {
+        paused: !settings.enabled,
+        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
+        fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
+        fleet_spent_micro_usd: fleet_spent,
+        ..Default::default()
+    };
     // What each candidate's memory holds. A memory that cannot be read is left out of this round and logged.
     let mut facts: Vec<(&Dream, std::path::PathBuf, Vec<MemoryFile>)> = Vec::new();
     for d in queued {
@@ -240,6 +252,13 @@ where
         match read {
             Ok((dir, files)) => facts.push((d, dir, files)),
             Err(e) => tracing::warn!(dream = %d.id, "{L}: the memory could not be read: {e}"),
+        }
+    }
+    let mut spent_by_agent: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    for (d, _, _) in &facts {
+        if !spent_by_agent.contains_key(d.agent_id.as_str()) {
+            let spent = state.id_store.dream_spent_micro_usd(Some(&d.agent_id), since).map_err(|e| format!("{L}: store: {e}"))?;
+            spent_by_agent.insert(d.agent_id.as_str(), spent);
         }
     }
     let candidates: Vec<Candidate> = facts
@@ -251,7 +270,7 @@ where
             new_session_text: false,
             conflict_copies: files.iter().filter(|f| f.name.contains("__conflict_")).count(),
             memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
-            spent_today_micro_usd: 0,
+            spent_today_micro_usd: spent_by_agent.get(d.agent_id.as_str()).copied().unwrap_or(0),
         })
         .collect();
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };

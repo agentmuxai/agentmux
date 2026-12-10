@@ -9,6 +9,7 @@ pub mod delivery;
 pub mod delivery_state;
 pub mod dir_claims;
 pub mod dream_apply;
+pub mod dream_budget;
 pub mod dream_check;
 pub mod dream_index;
 pub mod dream_invariants;
