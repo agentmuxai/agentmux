@@ -383,6 +383,33 @@ async fn an_autonomous_pass_that_the_checker_approves_waits_checking_to_be_appli
 }
 
 #[tokio::test]
+async fn a_pass_that_spent_its_budget_on_the_proposer_is_held_and_the_checker_is_not_called() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) }
+    });
+    let costly = || async {
+        let mut a = answer(remove_conflict_copy());
+        a.cost_usd = Some(0.25);
+        Ok::<_, CallFailed>(a)
+    };
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| costly(), Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Held(why) if why.contains("budget")), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the checker was not asked");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::HELD);
+    assert!(d.hold_reason.contains("budget"), "{}", d.hold_reason);
+    assert!(d.cost_known && (d.cost_usd - 0.25).abs() < 1e-9, "what the proposer cost is kept");
+    assert!(s.dream_ops("d1").unwrap().is_empty(), "no operation was recorded for apply");
+}
+
+#[tokio::test]
 async fn a_checker_that_rejects_every_operation_refuses_the_pass() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);

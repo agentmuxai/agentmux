@@ -17,6 +17,7 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use super::{AppState, SelfOwner};
+use crate::backend::memory::dream_budget;
 use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::MemoryFile;
@@ -123,6 +124,31 @@ fn settings(state: &AppState) -> Settings {
 pub(crate) fn second_model_ready(state: &AppState) -> bool {
     let Some(route) = crate::backend::model_gateway::catalog::route("bedrock") else { return false };
     family_of("bedrock", BEDROCK_CHECKER).is_some() && crate::backend::vault::route_key::present(&state.identity_store, route.key_label)
+}
+
+/// What the last day cost, on the calls whose price is known: all agents' together, and each queued agent's own. A read that
+/// fails ends the round (logged by the caller) rather than guess zero.
+struct Spend {
+    fleet: u64,
+    by_agent: std::collections::HashMap<String, u64>,
+}
+
+impl Spend {
+    fn read<'a>(state: &AppState, now_ms: i64, agents: impl Iterator<Item = &'a str>) -> Result<Self, crate::backend::storage::StoreError> {
+        let since = now_ms - dream_budget::WINDOW_MS;
+        let fleet = state.id_store.dream_spent_micro_usd(None, since)?;
+        let mut by_agent = std::collections::HashMap::new();
+        for agent in agents {
+            if !by_agent.contains_key(agent) {
+                by_agent.insert(agent.to_string(), state.id_store.dream_spent_micro_usd(Some(agent), since)?);
+            }
+        }
+        Ok(Self { fleet, by_agent })
+    }
+
+    fn of(&self, agent: &str) -> u64 {
+        self.by_agent.get(agent).copied().unwrap_or(0)
+    }
 }
 
 /// Queue a dream of an agent's personal memory. One at a time per agent: an agent that has a dream queued or running
@@ -232,7 +258,15 @@ where
     if queued.is_empty() {
         return Ok(None);
     }
-    let signals = Signals { paused: !settings.enabled, pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING), ..Default::default() };
+    let spend = Spend::read(state, now_ms, queued.iter().map(|d| d.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
+    let signals = Signals {
+        paused: !settings.enabled,
+        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
+        fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
+        fleet_spent_micro_usd: spend.fleet,
+        ..Default::default()
+    };
     // What each candidate's memory holds. A memory that cannot be read is left out of this round and logged.
     let mut facts: Vec<(&Dream, std::path::PathBuf, Vec<MemoryFile>)> = Vec::new();
     for d in queued {
@@ -251,7 +285,7 @@ where
             new_session_text: false,
             conflict_copies: files.iter().filter(|f| f.name.contains("__conflict_")).count(),
             memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
-            spent_today_micro_usd: 0,
+            spent_today_micro_usd: spend.of(&d.agent_id),
         })
         .collect();
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };

@@ -263,7 +263,15 @@ where
                 finish(store, pass.dream_id, state::READY, "", now_ms)?;
                 Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
             }
-            Some(c) => check_and_record(store, pass, &built, &omitted, outcome, c, now_ms).await,
+            Some(c) => {
+                // The proposer's call used the pass's whole budget: the check is not made, and nothing is applied.
+                if super::dream_budget::pass_cap_reached(answer.cost_usd, pass.caps.max_pass_micro_usd) {
+                    let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
+                    finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                    return Ok(End::Held(why));
+                }
+                check_and_record(store, pass, &built, &omitted, outcome, c, now_ms).await
+            }
         },
     }
 }
