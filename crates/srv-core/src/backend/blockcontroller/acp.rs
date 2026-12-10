@@ -888,6 +888,7 @@ impl Controller for AcpController {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
         super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
+        let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         {
