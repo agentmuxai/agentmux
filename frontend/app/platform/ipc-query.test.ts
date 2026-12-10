@@ -52,13 +52,17 @@ describe("invokeFastCommand", () => {
         expect(invokeCommand).not.toHaveBeenCalled();
     });
 
-    it("falls back to HTTP when the host has no handler, and stops asking", async () => {
+    it("falls back to HTTP when the host has no handler, and stops asking for that command only", async () => {
         const fn = host((q) => q.onFailure(-1, "canceled"));
         expect(await invokeFastCommand("browser_panes_set_rects", {})).toBe("over-http");
         expect(await invokeFastCommand("browser_panes_set_rects", {})).toBe("over-http");
         expect(fn).toHaveBeenCalledTimes(1);
         expect(invokeCommand).toHaveBeenCalledTimes(2);
-        expect(queryLaneAvailable()).toBe(false);
+        // An older host may know one lane command and not the other: the one it answered keeps the lane.
+        expect(queryLaneAvailable()).toBe(true);
+        expect(await invokeFastCommand("browser_panes_set_overlay_clip", {})).toBe("over-http");
+        expect(fn).toHaveBeenCalledTimes(2);
+        expect(invokeCommand).toHaveBeenCalledTimes(3);
     });
 
     it("falls back to HTTP for a refused query but tries the lane again next time", async () => {
