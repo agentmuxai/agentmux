@@ -42,6 +42,9 @@ function sameValue(a: unknown, b: unknown): boolean {
         return true;
     }
     if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
+        // Only a plain object's own keys describe it. Anything else (a Set, a class instance) could
+        // hold state this walk cannot see, so it compares unequal and the row rebuilds.
+        if (!isPlainObject(a) || !isPlainObject(b)) return false;
         const keys = Object.keys(a);
         if (keys.length !== Object.keys(b).length) return false;
         for (const key of keys) {
@@ -50,6 +53,11 @@ function sameValue(a: unknown, b: unknown): boolean {
         return true;
     }
     return false;
+}
+
+function isPlainObject(value: object): boolean {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
 }
 
 /** The identity `agentRowKey` (swarm-view.tsx) uses, kept local so this module does not import the view. */

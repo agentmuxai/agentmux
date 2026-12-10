@@ -74,6 +74,11 @@ describe("sameAgentNode", () => {
         expect(sameAgentNode(under("test"), under("lint"))).toBe(false);
         expect(sameAgentNode(under("test"), node())).toBe(false);
     });
+
+    it("treats a kind of value it cannot see into as changed, so the row rebuilds", () => {
+        const withSet = (value: number) => ({ ...node(), extra: new Set([value]) }) as unknown as AgentTreeNode;
+        expect(sameAgentNode(withSet(1), withSet(1))).toBe(false);
+    });
 });
 
 describe("stableAgentTree", () => {
