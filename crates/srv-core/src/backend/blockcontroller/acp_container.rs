@@ -146,12 +146,12 @@ impl AcpController {
                 self.spawn_stdout_reader(session.stdout);
                 self.wait_for_process(generation, spawn_steps::AcpProcess::Container(session.process), kill_rx);
             }
-            Err(e) => self.fail_container_start(generation, &request, &e),
+            Err(e) => self.fail_container_start(generation, &e),
         }
     }
 
     /// The start did not get as far as a session: say why in the pane and end the session as an exit does.
-    fn fail_container_start(&self, generation: u64, request: &AcpContainer, error: &str) {
+    fn fail_container_start(&self, generation: u64, error: &str) {
         tracing::warn!(block_id = %self.block_id, error, "ACP harness could not start in its container");
         {
             let mut inner = self.inner.lock().unwrap();
@@ -163,21 +163,55 @@ impl AcpController {
             inner.kill_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);
         }
+        let turn_was_active = self.health_monitor.is_active_turn();
         self.health_monitor.set_active_turn(false);
-        if let Some(report) = &request.report {
-            let frame = crate::backend::cli_notice::container_start_frame(
-                &uuid::Uuid::new_v4().to_string(),
-                &request.provider_id,
-                "",
-                crate::backend::cli_notice::ContainerStartState::Failed,
-                None,
-                None,
-                Some(error),
-            );
-            crate::backend::cli_notice::append_to_pane(&report.broker, &report.filestore, &report.mstore, &self.block_id, &frame);
-        }
+        // The start's own rows (the image, the install) say where it stopped; this says why, as an error the person reads.
+        error_in_pane(&self.block_id, self.broker.as_ref(), self.filestore.as_ref(), &self.mstore, error, turn_was_active);
         self.publish_status();
     }
+}
+
+/// How a harness in a container ended, for the pane.
+pub(super) struct HarnessEnd<'a> {
+    pub code: i32,
+    pub reason: Option<&'a str>,
+    /// A turn was running: the pane's turn ends too.
+    pub turn_was_active: bool,
+}
+
+impl HarnessEnd<'_> {
+    /// What to tell the person: the reason when the channel has one, else the exit code; nothing for a clean exit.
+    pub(super) fn text(&self) -> Option<String> {
+        match (self.reason, self.code) {
+            (Some(reason), _) => Some(format!("The harness stopped: {reason}.")),
+            (None, 0) => None,
+            (None, code) => Some(format!("The harness stopped with exit code {code}.")),
+        }
+    }
+
+    /// The pane's error line (the one a failed prompt gets, which the pane shows as an error), and the end of the turn it ended.
+    pub(super) fn note_in_pane(
+        &self,
+        block_id: &str,
+        broker: Option<&Arc<mps::Broker>>,
+        filestore: Option<&Arc<FileStore>>,
+        mstore: &Option<Arc<Store>>,
+    ) {
+        let Some(text) = self.text() else { return };
+        error_in_pane(block_id, broker, filestore, mstore, &text, self.turn_was_active);
+    }
+}
+
+/// `text` as the pane's error line (the line a failed prompt gets), and, when a turn was running, the end of that turn.
+fn error_in_pane(block_id: &str, broker: Option<&Arc<mps::Broker>>, filestore: Option<&Arc<FileStore>>, mstore: &Option<Arc<Store>>, text: &str, end_turn: bool) {
+    let Some(broker) = broker else { return };
+    let zone = crate::backend::transcript::append::resolve_global_output_zone(mstore, block_id);
+    let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": text } });
+    let mut out = format!("{error}\n");
+    if end_turn {
+        out.push_str(&format!("{TURN_ENDED_BY_ERROR}\n"));
+    }
+    super::super::shell::handle_append_block_file(broker, block_id, ACP_OUTPUT_SUBJECT, out.as_bytes(), filestore, zone.as_deref());
 }
 
 /// Hermes in a container (`pub(super)` for its tests): its home is a folder of the agent's own volume, and an endpoint the agent names is written into that

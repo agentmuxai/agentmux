@@ -269,6 +269,7 @@ impl AcpController {
         let inner_wait = self.inner.clone();
         let broker_wait = self.broker.clone();
         let health_wait = self.health_monitor.clone();
+        let (filestore_wait, mstore_wait) = (self.filestore.clone(), self.mstore.clone());
         let outstanding_prompt_ids_wait = self.outstanding_prompt_ids.clone();
         let root_pid = process.root_pid();
         tokio::spawn(async move {
@@ -327,8 +328,10 @@ impl AcpController {
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
                     AcpController::set_status(&mut inner, STATUS_DONE);
+                    let in_container = inner.in_container;
                     drop(inner);
 
+                    let turn_was_active = health_wait.is_active_turn();
                     health_wait.set_active_turn(false);
                     // See the matching comment in the kill_rx branch above —
                     // same reasoning applies to a natural process exit.
@@ -339,6 +342,11 @@ impl AcpController {
                     if let Some(ref broker) = broker_wait {
                         let status = agent_runtime_status(&block_id_wait, 0, STATUS_DONE, exit_code, false);
                         super::super::publish_controller_status(broker, &status);
+                    }
+                    // A harness in a container says why it ended; one on this computer is seen by its exit code.
+                    if in_container {
+                        let end = super::container_start::HarnessEnd { code: exit_code, reason: reason.as_deref(), turn_was_active };
+                        end.note_in_pane(&block_id_wait, broker_wait.as_ref(), filestore_wait.as_ref(), &mstore_wait);
                     }
                 }
             }
