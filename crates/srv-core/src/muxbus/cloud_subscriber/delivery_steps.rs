@@ -428,11 +428,20 @@ pub(super) fn take_receipt(inj: &PendingInj, checked: &Checked) -> bool {
         key: verdict.instance_key.as_deref().copied().filter(|_| proven),
     };
     match jekt_receipts::take(&inj.message, &proof) {
-        Taken::Kept(kept) => tracing::info!(injection_id = %inj.id, state = ?kept.state, "cloud_subscriber: a receipt for a message sent from here"),
+        Taken::Kept(kept) => {
+            tracing::info!(injection_id = %inj.id, state = ?kept.state, "cloud_subscriber: a receipt for a message sent from here");
+            tell_sender_of(&inj.message, &kept);
+        }
         Taken::Dropped(why) => tracing::debug!(injection_id = %inj.id, why, "cloud_subscriber: a receipt was dropped"),
         Taken::NotAReceipt => {}
     }
     true
+}
+
+/// The agent whose message `receipt` is about hears of it when it ended badly (`jekt_receipts::tell_sender`).
+fn tell_sender_of(receipt: &str, kept: &crate::backend::jekt_receipts::Kept) {
+    let Some(msg) = crate::backend::jekt_receipts::msg_of(receipt) else { return };
+    crate::backend::jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, kept);
 }
 
 /// A receipt owed for a relayed message that is about to be delivered: its id and the hash of its signed bytes, and the two
