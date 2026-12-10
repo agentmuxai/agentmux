@@ -183,7 +183,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             (bytes.to_vec(), model)
         }
     };
-    let request = gateway_client().request(parts.method, gw::upstream_url(route, &region, &tail, parts.uri.query())).headers(gw::forwarded_headers(&parts.headers));
+    let request = gateway_client().request(parts.method, gw::upstream_url(route, &region, &tail, parts.uri.query())).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), &tail));
     let request = if route.key_in_x_api_key() { request.header("x-api-key", sensitive(&key)) } else { request.bearer_auth(key.as_str()) };
     let upstream = request.body(bytes).send().await;
     let price_factor = if route.id == bedrock::ROUTE_ID { profile.price_factor() } else { 1.0 };

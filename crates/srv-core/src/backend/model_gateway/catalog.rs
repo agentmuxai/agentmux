@@ -69,7 +69,7 @@ pub enum Protocol {
 
 /// The harnesses AgentMux can point at a route, and the protocol each speaks. A harness is here once its spawn is given
 /// the gateway's address ([`super::launch`]).
-const HARNESSES: &[(&str, Protocol)] = &[("claude", Protocol::Messages), ("hermes", Protocol::ChatCompletions)];
+const HARNESSES: &[(&str, Protocol)] = &[("claude", Protocol::Messages), ("grok", Protocol::Messages), ("hermes", Protocol::ChatCompletions)];
 
 /// A way to reach models for the harnesses that speak one of its protocols.
 #[derive(Debug, Clone, Copy)]
@@ -374,7 +374,7 @@ pub fn validate(harness: &str, route_id: &str, model: &str) -> Result<(&'static 
         format!("unknown model route {route_id:?}; the routes are {}", known.join(", "))
     })?;
     if !route.serves(harness) {
-        return Err(format!("route {} serves {}, not {harness}", route.id, route.harnesses().join(" and ")));
+        return Err(format!("route {} does not serve {harness} (it serves {})", route.id, route.harnesses().join(", ")));
     }
     let wanted = if model.trim().is_empty() { route.default_model } else { model };
     let model = route.model(wanted).ok_or_else(|| {

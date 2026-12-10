@@ -13,6 +13,7 @@
 
 pub mod acp;
 pub mod acp_prelaunch;
+mod grok_route;
 mod hermes_model_block;
 pub mod acp_mcp;
 pub mod agent_lock;

@@ -588,6 +588,12 @@ impl AcpStdoutReader {
         Some(crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "")).to_string())
     }
 
+    /// Whether this reader's pane was launched on a model route.
+    fn on_route(&self) -> bool {
+        let block = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten());
+        block.is_some_and(|b| crate::backend::model_gateway::launch::pane_on_route(&b.meta))
+    }
+
     /// What a message says of the harness's model and effort (`session/new`, `session/load`, `session/resume`, a
     /// `config_option_update` or the answer to a switch): the model is the pane's, the models it lists are what its harness's
     /// menu offers, the pane carries what it runs and can take, and the answer to a switch ends that switch's wait. A session
@@ -600,7 +606,8 @@ impl AcpStdoutReader {
         } else {
             self.publish_effective(&options);
         }
-        if let Some(provider) = provider.as_deref() {
+        // On a route the harness lists the route's model, not its own: that list is not what its menu offers other agents.
+        if let Some(provider) = provider.as_deref().filter(|_| !self.on_route()) {
             harness_options::record(provider, harness_options::catalog_models(json.get("result").or_else(|| json.get("params")).unwrap_or(json), &options));
         }
         self.write_pane_options(&options);
@@ -644,6 +651,12 @@ impl AcpStdoutReader {
         if choice.get("model").is_none() {
             if let Some(model) = block.meta.get("agent:runtime").and_then(|r| r.get("model")).cloned() {
                 choice["model"] = model;
+            }
+        }
+        // On a route the model is the route's: a pick among the harness's own models does not apply to it.
+        if crate::backend::model_gateway::launch::pane_on_route(&block.meta) {
+            if let Some(picked) = choice.as_object_mut() {
+                picked.remove("model");
             }
         }
         let held = local_to_hosted_fallback(&choice, options);

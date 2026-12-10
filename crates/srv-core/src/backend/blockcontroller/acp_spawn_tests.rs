@@ -853,3 +853,27 @@ async fn a_picked_model_applied_at_session_open_is_shown_once_the_harness_takes_
     assert_eq!(shown_model(&c).as_deref(), Some("openrouter:b/two"));
     assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
 }
+
+/// On a model route the harness runs the route's model: a model picked before it is neither switched to nor reported as
+/// missing.
+#[tokio::test]
+async fn a_picked_model_is_not_applied_to_a_pane_on_a_route() {
+    let block_id = uuid::Uuid::new_v4().to_string();
+    let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    block.meta.insert("agentProvider".into(), json!("grok"));
+    block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "grok-4.6" }));
+    block.meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.into(), json!({ "route": "openrouter" }));
+    store.insert(&mut block).unwrap();
+    let c = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    c.set_session_for_test(tx, "sess-g");
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block_id.clone();
+    r.mstore_clone = Some(store.clone());
+
+    let listed = json!([{ "modelId": "agentmux-route", "name": "A model (OpenRouter)" }]);
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "sess-g", "models": { "availableModels": listed, "currentModelId": "agentmux-route" } } }).to_string());
+    assert!(rx.try_recv().is_err(), "no switch is asked of the harness");
+    assert_eq!(shown_model(&c).as_deref(), Some("agentmux-route"));
+}
