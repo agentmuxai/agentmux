@@ -14,8 +14,15 @@
     height: 100%;
 
     svg {
-        width: 64px;
-        height: 64px;
+        // Fits the box the spinner was given, up to the normal 64px: a spinner in a small slot (the browser bar's 20px mark,
+        // a chip or a row) keeps its mark inside that slot and centred, instead of drawing a 64px mark that spills over
+        // whatever surrounds it (task #49770: a pane's sleep card was showing the mark at the pane's left edge, over its
+        // text, because its 18px slot held the 64px mark). In a pane-sized cover the box is the pane, so the mark stays
+        // 64px as before.
+        width: 100%;
+        height: 100%;
+        max-width: 64px;
+        max-height: 64px;
         opacity: 0.9;
         // A block turning in perspective reaches past its resting box for a moment; the svg does not crop it.
         overflow: visible;

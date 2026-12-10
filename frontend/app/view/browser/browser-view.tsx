@@ -144,7 +144,9 @@ export function BrowserViewComponent(props: { model: BrowserViewModel }): JSX.El
  * Shown in place of a hibernated pane's page while it wakes: what is
  * restoring, about how long it takes, and why it slept
  * (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §7). A `data-pane-overlay`, so
- * it stays above the native page that is loading under it.
+ * it stays above the native page that is loading under it. No AgentMux mark:
+ * a sleeping or restoring pane shows only this panel, never a logo over it
+ * (task #49770).
  */
 function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number; onKeepAwake: () => void }): JSX.Element {
     const [now, setNow] = createSignal(performance.now());
@@ -168,7 +170,6 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
                     </span>
                 </div>
                 <div class="browser-sleep-card-eta">
-                    <BrainSpinner class="browser-sleep-card-spinner" />
                     <span>{eta()}</span>
                 </div>
                 <p class="browser-sleep-card-why">{sleepReasonText(props.sleep.reason, props.sleep.memoryBytes)}</p>
@@ -363,8 +364,9 @@ function BrowserPageOverlays(props: {
             {/* A blank page shows the faded AgentMux mark, as an empty Editor does. The page is a native surface above the DOM,
                 so it cuts its rect out of the surface (`BlankPageLogo`: tagged like the loading overlay below, and registered
                 explicitly because the tag works on Windows alone) and the pane's own background and mark show through. Decoration only: aria-hidden, no text, and the page itself (its
-                URL, its snapshot, its screenshot) is untouched. It sits under the sleep card and the loading overlay. */}
-            <Show when={props.blankLogo()}>
+                URL, its snapshot, its screenshot) is untouched. It sits under the sleep card and the loading overlay, and is
+                not drawn while the sleep card is up: a sleeping or restoring pane shows only that panel (task #49770). */}
+            <Show when={props.blankLogo() && !sleepCard()}>
                 <BlankPageLogo />
             </Show>
 
