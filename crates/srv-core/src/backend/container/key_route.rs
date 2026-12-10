@@ -18,6 +18,14 @@ use std::net::IpAddr;
 use super::{gateway_fwd, listener, ContainerError, ContainerManager};
 use crate::backend::model_gateway::{catalog::KEY_ROUTE_ID, token, PATH_PREFIX};
 
+/// The pairs of variables a harness is pointed at the gateway with, the address and the token: Claude Code's, an
+/// OpenAI-compatible harness's (Hermes Agent), and the ones a harness reads from its config (`model_gateway::launch`).
+pub(crate) const GATEWAY_VARS: [(&str, &str); 3] = [
+    ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"),
+    ("OPENAI_BASE_URL", "OPENAI_API_KEY"),
+    (crate::backend::model_gateway::launch::ROUTE_URL_VAR, crate::backend::model_gateway::launch::ROUTE_TOKEN_VAR),
+];
+
 /// Linux, and srv is not serving the agents network (a rootless daemon keeps its networks out of reach, or the bind failed).
 const NO_PATH: &str = "This agent's model access can't be used in a container on this machine: AgentMux could not open its gateway on the agents network (rootless Docker does this). Run the agent on this machine instead of in a container, or move it to a plan account.";
 /// The container has no address on the agents network yet.
@@ -44,9 +52,18 @@ pub(super) fn names_key_route(base_url: &str) -> bool {
     route_named(base_url) == Some(KEY_ROUTE_ID)
 }
 
+/// The variables the turn's environment points the agent at the gateway with (the address's and the token's names) and the
+/// route they name, if it is the gateway's.
+fn gateway_vars(env: &[(String, String)]) -> Option<(&'static str, &'static str, &str)> {
+    GATEWAY_VARS.iter().find_map(|(url, token)| {
+        let (_, value) = env.iter().find(|(k, _)| k == url)?;
+        Some((*url, *token, route_named(value)?))
+    })
+}
+
 /// The route the turn's environment points the agent at, if it is the gateway's.
 fn gateway_route(env: &[(String, String)]) -> Option<&str> {
-    env.iter().find(|(k, _)| k == "ANTHROPIC_BASE_URL").and_then(|(_, v)| route_named(v))
+    gateway_vars(env).map(|(_, _, route)| route)
 }
 
 /// The address the turn's token is tied to, or why it can't be. On Linux that needs the listener on the agents network.
@@ -64,23 +81,25 @@ pub(crate) struct Claim {
     def_id: String,
     route: String,
     account: String,
+    /// The variable the turn's token is in.
+    token_var: &'static str,
 }
 
 /// The agent, route and account of a turn on the gateway, or `None` for any other turn. A turn whose token is already gone
 /// is refused.
 pub(crate) fn claim(env: &[(String, String)]) -> Result<Option<Claim>, ContainerError> {
-    let Some(route) = gateway_route(env) else {
+    let Some((_, token_var, route)) = gateway_vars(env) else {
         return Ok(None);
     };
     // A message queued during the agent's first turn was set up with the token that turn then replaced: it names the agent's
     // current one while the agent still holds one.
     let grant = env
         .iter()
-        .find(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN")
+        .find(|(k, _)| k == token_var)
         .and_then(|(_, t)| token::grant_for(t).or_else(|| token::current_grant_of_replaced(t)))
         .filter(|g| g.route == route);
     match grant {
-        Some(g) => Ok(Some(Claim { agent: g.agent, def_id: g.def_id, route: g.route, account: g.account })),
+        Some(g) => Ok(Some(Claim { agent: g.agent, def_id: g.def_id, route: g.route, account: g.account, token_var })),
         None => Err(ContainerError::KeyRoute(GONE.to_string())),
     }
 }
@@ -115,7 +134,7 @@ fn tie(env: &mut [(String, String)], claim: &Claim, linux: bool, listener_up: bo
         point_at_forwarder(env, &base);
     }
     let fresh = token::renew_for_account(&claim.agent, &claim.def_id, &claim.route, &claim.account, Some(peer));
-    if let Some(slot) = env.iter_mut().find(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN") {
+    if let Some(slot) = env.iter_mut().find(|(k, _)| k == claim.token_var) {
         slot.1 = fresh;
     }
     Ok(())
@@ -123,7 +142,7 @@ fn tie(env: &mut [(String, String)], claim: &Claim, linux: bool, listener_up: bo
 
 /// The gateway's base URL, on the forwarder's address instead of srv's.
 fn point_at_forwarder(env: &mut [(String, String)], forwarder: &str) {
-    if let Some((_, url)) = env.iter_mut().find(|(k, v)| k == "ANTHROPIC_BASE_URL" && v.contains(PATH_PREFIX)) {
+    if let Some((_, url)) = env.iter_mut().find(|(k, v)| GATEWAY_VARS.iter().any(|(u, _)| *u == k.as_str()) && v.contains(PATH_PREFIX)) {
         if let Some(at) = url.find(PATH_PREFIX) {
             *url = format!("{}{}", forwarder.trim_end_matches('/'), &url[at..]);
         }
@@ -154,6 +173,39 @@ mod tests {
         assert_eq!(gateway_route(&[("ANTHROPIC_BASE_URL".to_string(), format!("http://h:1{PATH_PREFIX}")) ]), None, "no route named");
         assert_eq!(gateway_route(&[]), None);
         assert_eq!(route_named(&format!("http://h:1{PATH_PREFIX}anthropic/v1?x=1")), Some("anthropic"));
+    }
+
+    #[test]
+    fn an_openai_compatible_harness_is_on_the_gateway_by_its_own_variables() {
+        let env = vec![
+            ("OPENAI_BASE_URL".to_string(), format!("http://host.docker.internal:1{PATH_PREFIX}openrouter/v1")),
+            ("OPENAI_API_KEY".to_string(), "x".to_string()),
+        ];
+        assert_eq!(gateway_vars(&env), Some(("OPENAI_BASE_URL", "OPENAI_API_KEY", "openrouter")));
+        // A local model server of the person's is no route of the gateway.
+        let own = vec![("OPENAI_BASE_URL".to_string(), "http://host.docker.internal:11434/v1".to_string())];
+        assert_eq!(gateway_vars(&own), None);
+        assert!(claim(&own).unwrap().is_none());
+        let err = claim(&env).err().expect("no live token");
+        assert!(matches!(&err, ContainerError::KeyRoute(why) if why == GONE), "{err}");
+    }
+
+    #[test]
+    fn the_token_of_an_openai_compatible_harness_is_the_one_tied_to_the_container() {
+        let here: IpAddr = at().parse().unwrap();
+        let first = token::renew_for_account("ko-slug", "ko-def", "openrouter", "ko-acct", None);
+        let mut env = vec![
+            ("OPENAI_BASE_URL".to_string(), format!("http://host.docker.internal:1{PATH_PREFIX}openrouter/v1")),
+            ("OPENAI_API_KEY".to_string(), first.clone()),
+        ];
+        let taken = claim(&env).unwrap().expect("a gateway turn");
+        tie(&mut env, &taken, true, true, Some(&at()), Ok(None)).unwrap();
+        assert_ne!(env[1].1, first);
+        assert_eq!(token::grant_for(&env[1].1).unwrap().peer, Some(here));
+        // On Docker Desktop the address is the forwarder's.
+        tie(&mut env, &taken, false, false, Some(&at()), Ok(Some("http://agentmux-gateway-fwd:4799".to_string()))).unwrap();
+        assert_eq!(env[0].1, format!("http://agentmux-gateway-fwd:4799{PATH_PREFIX}openrouter/v1"));
+        token::revoke("ko-def", "openrouter");
     }
 
     #[test]

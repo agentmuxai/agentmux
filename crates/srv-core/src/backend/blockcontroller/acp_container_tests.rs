@@ -11,6 +11,23 @@ fn meta(pairs: &[(&str, &str)]) -> crate::backend::obj::MetaMapType {
     pairs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect()
 }
 
+fn pairs(e: &HashMap<String, String>) -> Vec<(String, String)> {
+    e.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+#[test]
+fn the_config_is_written_from_the_environment_the_harness_ends_up_with() {
+    let mut e = env(&[("OPENAI_BASE_URL", "http://host.docker.internal:1/api/v1/model/openrouter/v1"), ("HERMES_MODEL", "m")]);
+    let config = hermes_container_env(&mut e);
+    // The start changed the address to the forwarder's: that is what the file says.
+    let mut final_env = pairs(&e);
+    final_env.retain(|(k, _)| k != "OPENAI_BASE_URL");
+    final_env.push(("OPENAI_BASE_URL".to_string(), "http://agentmux-gateway-fwd:4799/api/v1/model/openrouter/v1".to_string()));
+    let text = (config.edit)(None, &final_env).expect("written");
+    assert!(text.contains("agentmux-gateway-fwd:4799"), "{text}");
+    assert!(!text.contains("host.docker.internal"), "{text}");
+}
+
 #[test]
 fn hermes_has_its_home_in_the_agents_volume_and_an_endpoint_the_container_reaches() {
     let mut e = env(&[("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1"), ("HERMES_MODEL", "qwen3"), ("HERMES_HOME", "C:/Users/u/.hermes")]);
@@ -18,7 +35,7 @@ fn hermes_has_its_home_in_the_agents_volume_and_an_endpoint_the_container_reache
     assert_eq!(e["HERMES_HOME"], "/home/agent/.claude/hermes", "the host's folder means nothing in the container");
     assert!(e["OPENAI_BASE_URL"].contains("host.docker.internal:11434"), "{}", e["OPENAI_BASE_URL"]);
     assert_eq!(config.file, "config.yaml");
-    let text = (config.edit)(None).expect("a file is made");
+    let text = (config.edit)(None, &pairs(&e)).expect("a file is made");
     assert!(text.contains("base_url: \"http://host.docker.internal:11434/v1\""), "{text}");
     assert!(text.contains("default: \"qwen3\""), "{text}");
 }
@@ -36,15 +53,15 @@ fn with_no_endpoint_nothing_is_written_and_a_file_of_the_persons_is_kept() {
     let config = hermes_container_env(&mut e);
     assert_eq!(e["HERMES_HOME"], "/home/agent/.claude/hermes");
     assert!(!e.contains_key("OPENAI_BASE_URL"));
-    assert!((config.edit)(None).is_none());
-    assert!((config.edit)(Some("model:\n  default: mine\n")).is_none());
+    assert!((config.edit)(None, &pairs(&e)).is_none());
+    assert!((config.edit)(Some("model:\n  default: mine\n"), &pairs(&e)).is_none());
 }
 
 #[test]
 fn an_endpoint_is_added_to_a_file_that_has_no_model_and_the_rest_is_kept() {
     let mut e = env(&[("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")]);
     let config = hermes_container_env(&mut e);
-    let text = (config.edit)(Some("display:\n  compact: true\n")).expect("written");
+    let text = (config.edit)(Some("display:\n  compact: true\n"), &pairs(&e)).expect("written");
     assert!(text.starts_with("display:\n  compact: true\n"), "{text}");
     assert!(text.contains("base_url:"), "{text}");
 }
