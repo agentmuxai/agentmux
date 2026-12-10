@@ -332,3 +332,222 @@ async fn prose_after_the_answer_is_kept_as_a_note_and_changes_nothing() {
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("the model also said: The index is current; nothing to merge."), "{}", d.caps_hit);
 }
+
+// ---- the second check (SPEC_DREAMS_V2 §3.2) ----
+
+fn verdicts(rows: &[(&str, &str)]) -> String {
+    let list: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (file, word))| {
+            let problems = if *word == "reject" { json!([{ "kind": "other", "quote": "x", "note": "loses a fact" }]) } else { json!([]) };
+            json!({ "op": (i + 1).to_string(), "file": file, "verdict": word, "problems": problems })
+        })
+        .collect();
+    json!({ "verdicts": list }).to_string()
+}
+
+fn said(text: String) -> ModelAnswer {
+    ModelAnswer { text, model: "gpt-oss".into(), account_id: String::new(), input_tokens: 50, output_tokens: 10, cost_usd: Some(0.001) }
+}
+
+fn second<G>(autonomous: bool, call: G) -> Checker<G> {
+    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, call }
+}
+
+fn two_ops() -> serde_json::Value {
+    json!([
+        { "op": "remove", "file": "tests__conflict_ab12.md", "reason": "covered by tests.md",
+          "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
+        { "op": "rewrite", "file": "tests.md", "new_text": "Run cargo tests one at a time, always.\n", "reason": "clearer",
+          "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
+    ])
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_that_the_checker_approves_waits_checking_to_be_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Checked { approved: 1, refused: 0, dropped: 0 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::CHECKING);
+    assert_eq!((d.input_tokens, d.output_tokens), (750, 100), "the checker's tokens are added to the proposer's");
+    let checks = s.dream_checks("d1").unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!((checks[0].outcome.as_str(), checks[0].checker_model.as_str()), ("approved", "gpt-oss"));
+    assert_eq!(checks[0].op_id, s.dream_ops("d1").unwrap()[0].id);
+}
+
+#[tokio::test]
+async fn a_checker_that_rejects_every_operation_refuses_the_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(why) if why.contains("no operation passed")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::REFUSED);
+    assert!(d.error.contains("no operation passed"), "{}", d.error);
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!((c.outcome.as_str(), c.by.as_str()), ("refused", "checker"));
+    assert!(c.why.contains("rejected") && c.problems.contains("loses a fact"), "{c:?}");
+}
+
+#[tokio::test]
+async fn one_rejected_operation_leaves_the_other_to_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve"), ("tests.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(two_ops())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Checked { approved: 1, refused: 1, dropped: 0 });
+    let checks = s.dream_checks("d1").unwrap();
+    let outcomes: Vec<&str> = checks.iter().map(|c| c.outcome.as_str()).collect();
+    assert_eq!(outcomes, ["approved", "refused"], "in the order the operations were proposed");
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::CHECKING);
+}
+
+#[tokio::test]
+async fn in_review_mode_the_verdicts_are_recorded_and_a_person_still_decides() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::READY);
+    assert_eq!(s.dream_checks("d1").unwrap()[0].outcome, "refused");
+}
+
+#[tokio::test]
+async fn a_checker_that_cannot_be_read_refuses_an_autonomous_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Err(CallFailed::from("the route has no key".to_string())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(why) if why.contains("check failed: the route has no key")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::REFUSED);
+    assert_eq!(s.dream_checks("d1").unwrap()[0].outcome, "refused");
+    assert_eq!((d.input_tokens, d.output_tokens), (700, 90), "a call that failed before it was billed adds nothing");
+}
+
+#[tokio::test]
+async fn in_review_mode_a_checker_that_cannot_be_read_leaves_the_operations_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said("I think this is fine".to_string())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!(c.outcome, "unchecked");
+    assert!(c.why.contains("check failed"), "{c:?}");
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::READY);
+}
+
+#[tokio::test]
+async fn a_verdict_for_the_wrong_file_refuses_the_whole_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests.md", "approve")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(why) if why.contains("came back")), "{end:?}");
+    assert_eq!(s.dream_checks("d1").unwrap()[0].outcome, "refused");
+}
+
+#[tokio::test]
+async fn two_models_of_one_maker_hold_the_pass_before_anything_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let mut checker = second(true, |_p| async { Ok(said(String::new())) });
+    checker.checker_family = "anthropic".into();
+    let end = run_with(
+        &s,
+        &pass("d1", &fs, &[], &[]),
+        NOW,
+        |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Ok(answer(json!([]))) }
+        },
+        Some(checker),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(&end, End::Held(why) if why.contains("no second provider")), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the proposer was not called");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::HELD);
+    assert!(d.hold_reason.contains("no second provider"), "{}", d.hold_reason);
+}
+
+#[tokio::test]
+async fn an_empty_autonomous_proposal_is_applied_with_nothing_to_change_and_no_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(String::new())) }
+    });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Nothing { dropped: 0 });
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::APPLIED);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "there was nothing to check");
+}
+
+fn rewrite_with_a_link() -> serde_json::Value {
+    json!([{ "op": "rewrite", "file": "tests.md", "new_text": "Run cargo tests one at a time.\nSee https://example.com/guide\n", "reason": "adds the guide",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }])
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_refuses_a_flagged_operation_without_asking_the_checker() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(String::new())) }
+    });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(rewrite_with_a_link())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(_)), "{end:?}");
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!((c.outcome.as_str(), c.by.as_str()), ("refused", "flag"));
+    assert!(c.why.contains("only a person applies it"), "{c:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing was left to check");
+}
+
+#[tokio::test]
+async fn a_pass_for_review_leaves_a_flagged_operation_to_the_person_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said(String::new())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(rewrite_with_a_link())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!(c.outcome, "unchecked", "a person may apply it; a refusal would stop anyone from applying it");
+    assert!(c.why.contains("only a person applies it"), "{c:?}");
+}
