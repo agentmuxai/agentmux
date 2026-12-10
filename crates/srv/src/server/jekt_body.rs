@@ -44,7 +44,7 @@ pub(crate) type EnvelopeSend<'a> = (&'a EnvelopeSigner, i64, &'a str);
 
 /// The message as a signed Jekt v2 envelope, when it can be one: it has an id, no files, and its words and id fit the envelope.
 fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>) -> Option<String> {
-    if req.cloud_files.is_some() || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) {
+    if req.cloud_files.is_some() || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
         return None;
     }
     let out = jekt_v2::Outgoing {

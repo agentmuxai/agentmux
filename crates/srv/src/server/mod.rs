@@ -112,6 +112,7 @@ mod person_hold;
 mod limit_check_api;
 pub(crate) mod jekt_files;
 pub(crate) mod jekt_ack;
+pub(crate) mod jekt_receipt_out;
 pub(crate) mod jekt_terms;
 pub(crate) mod muxbus_hooks;
 pub(crate) mod jekt_cloud;
