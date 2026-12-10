@@ -54,7 +54,7 @@ Keys are never in chat or in the definition: a variable that looks like a creden
 | **Nous Portal** | The person's own sign-in (`hermes setup --portal`, OAuth) in the identity's folder; AgentMux holds no Portal credential and runs nothing on the Portal. The Tool Gateway (search, images, TTS, cloud browser) is the person's subscription and is not promised. |
 | Anthropic, OpenAI, Bedrock, others | Whatever Hermes lists; v1 documents the three above and the card says the rest depend on the key the person gives. |
 
-The model route of the gateway (srv's, for Claude Code) does not serve Hermes in v1: Hermes has no base-URL variable we know of, so a gateway route would be a `custom` provider pointed at srv's gateway, which is a separate decision. [open question 2]
+The model route of the gateway (srv's, for Claude Code) does not serve Hermes in v1: Hermes has no base-URL variable we know of, so a gateway route would be a `custom` provider pointed at srv's gateway, which is a separate decision. [open question 2] **Decided 2026-12-09:** it does, through the Chat Completions endpoint of `SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09.md`.
 
 ## 6. The gateway and everything else Hermes does
 

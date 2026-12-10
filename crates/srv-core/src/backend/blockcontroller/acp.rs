@@ -821,6 +821,8 @@ pub(super) fn session_agent_env(
     crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
+        // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
+        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);

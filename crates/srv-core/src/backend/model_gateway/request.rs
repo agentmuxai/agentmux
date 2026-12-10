@@ -4,17 +4,40 @@
 //! What the gateway forwards: which paths, which of the harness's headers, and which model the request
 //! names. Pure, so each is tested without a network.
 
-use super::catalog::Route;
+use super::catalog::{Protocol, Route};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 
-/// The harness's own paths a route serves. Anything else is refused, so the gateway is not a way to
+/// The path a Chat Completions harness posts to.
+pub const CHAT_PATH: &str = "v1/chat/completions";
+
+/// The model paths of a route's protocols. Anything else is refused, so the gateway is not a way to
 /// reach the rest of the upstream's API with the person's key.
-pub fn path_allowed(harness: &str, tail: &str) -> bool {
-    match harness {
-        "claude" => matches!(tail, "v1/messages" | "v1/messages/count_tokens" | "v1/models"),
-        _ => false,
+pub fn path_allowed(protocols: &[Protocol], tail: &str) -> bool {
+    let of = |protocol: &Protocol| match protocol {
+        Protocol::Messages => matches!(tail, "v1/messages" | "v1/messages/count_tokens"),
+        Protocol::ChatCompletions => tail == CHAT_PATH,
+    };
+    protocols.iter().any(of) || (tail == "v1/models" && !protocols.is_empty())
+}
+
+/// A Chat Completions body as the route may be sent it. The model is one the route serves (`chosen` when it names none
+/// that does). `models`, a list of fallbacks, is taken out: it could name models the route does not serve. A streamed
+/// answer is asked for its usage, without which nothing is counted against the daily caps. The body is written again from
+/// what was read, so what goes upstream is what was checked; one that is not a JSON object goes on as it is.
+pub fn chat_body(body: &[u8], chosen: &str, serves: impl Fn(&str) -> bool) -> Vec<u8> {
+    let Ok(Value::Object(mut json)) = serde_json::from_slice::<Value>(body) else { return body.to_vec() };
+    let model = json.get("model").and_then(Value::as_str).filter(|m| serves(m)).unwrap_or(chosen).to_string();
+    json.insert("model".to_string(), Value::String(model));
+    json.remove("models");
+    if json.get("stream").and_then(Value::as_bool) == Some(true) {
+        let options = json.entry("stream_options").or_insert_with(|| Value::Object(Default::default()));
+        if !options.is_object() {
+            *options = Value::Object(Default::default());
+        }
+        options["include_usage"] = Value::Bool(true);
     }
+    serde_json::to_vec(&json).unwrap_or_else(|_| body.to_vec())
 }
 
 pub fn upstream_url(route: &Route, region: &str, tail: &str, query: Option<&str>) -> String {
@@ -79,11 +102,38 @@ mod tests {
 
     #[test]
     fn only_the_harnesss_own_paths_are_forwarded() {
-        assert!(path_allowed("claude", "v1/messages"));
-        assert!(path_allowed("claude", "v1/messages/count_tokens"));
-        assert!(!path_allowed("claude", "v1/credits"));
-        assert!(!path_allowed("claude", "../keys"));
-        assert!(!path_allowed("codex", "v1/messages"));
+        let messages = &[Protocol::Messages];
+        assert!(path_allowed(messages, "v1/messages"));
+        assert!(path_allowed(messages, "v1/messages/count_tokens"));
+        assert!(path_allowed(messages, "v1/models"));
+        assert!(!path_allowed(messages, CHAT_PATH));
+        assert!(!path_allowed(messages, "v1/credits"));
+        assert!(!path_allowed(messages, "../keys"));
+        assert!(!path_allowed(&[], "v1/models"));
+    }
+
+    #[test]
+    fn openrouter_serves_chat_completions_and_bedrock_does_not() {
+        assert!(path_allowed(catalog::route("openrouter").unwrap().protocols, CHAT_PATH));
+        assert!(!path_allowed(catalog::route("bedrock").unwrap().protocols, CHAT_PATH));
+        assert!(!path_allowed(catalog::gateway_route("anthropic").unwrap().protocols, CHAT_PATH));
+        assert!(!path_allowed(catalog::route("openrouter").unwrap().protocols, "v1/chat/completions/x"));
+    }
+
+    #[test]
+    fn a_chat_body_names_a_served_model_no_fallbacks_and_asks_a_stream_for_usage() {
+        let serves = |m: &str| m == "a/served" || m == "a/chosen";
+        let read = |body: &str| serde_json::from_slice::<Value>(&chat_body(body.as_bytes(), "a/chosen", serves)).unwrap();
+        let other = read(r#"{"model":"x/dear","models":["x/dearer"],"stream":true,"messages":[]}"#);
+        assert_eq!(other["model"], "a/chosen");
+        assert!(other.get("models").is_none());
+        assert_eq!(other["stream_options"]["include_usage"], true);
+        let named = read(r#"{"model":"a/served","stream_options":{"include_usage":false},"stream":true}"#);
+        assert_eq!((named["model"].as_str(), named["stream_options"]["include_usage"].as_bool()), (Some("a/served"), Some(true)));
+        let plain = read(r#"{"messages":[]}"#);
+        assert_eq!(plain["model"], "a/chosen", "a body naming none would run the account's default");
+        assert!(plain.get("stream_options").is_none());
+        assert_eq!(chat_body(b"not json", "a/chosen", serves), b"not json");
     }
 
     #[test]
