@@ -228,6 +228,7 @@ pub(crate) mod browser_waiting;
 pub(crate) mod browser_hibernation;
 pub(crate) mod browser_hidden_pane;
 pub(crate) mod browser_open_probe;
+pub(crate) mod browser_open_size;
 pub(crate) mod browser_host_sync;
 pub(crate) mod browser_identity;
 pub(crate) mod browser_owner;
