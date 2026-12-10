@@ -40,6 +40,7 @@ interface Row {
     /** The value cell's own markup, when it is not just the masked digits. */
     value?: string;
     count?: boolean;
+    linked?: boolean;
 }
 
 const ROWS: Row[] = [
@@ -59,14 +60,17 @@ const ROWS: Row[] = [
         value: `<span class="ui-pill">American Express</span> <span class="vault-last-four">•••• 4321</span>`,
         count: true,
     },
+    // A linked entry's two badges (LinkedBadges, vault-linked.tsx).
+    { label: "Example linked key", subtitle: "Example", pills: [], linked: true },
 ];
 
 function row(r: Row): string {
     const pills = r.pills.length ? `<span class="vault-status-pills">${r.pills.map(PILL).join("")}</span>` : "";
+    const badges = r.linked ? `<span class="vault-linked-badges">${PILL("Managed in an example secrets manager")}${PILL("Readable outside the Vault")}</span>` : "";
     return (
         `<tr><td class="vault-entry-main"><div class="vault-entry-zone"><span class="vault-entry-title"><span class="vault-kind-chip"><i class="fa-solid fa-key"></i></span>` +
         `<span class="vault-entry-label">${r.label}</span></span></div></td>` +
-        `<td class="vault-entry-meta"><div class="warden-manager-dim vault-entry-subtitle">${r.subtitle}</div>${pills}</td>` +
+        `<td class="vault-entry-meta"><div class="warden-manager-dim vault-entry-subtitle">${r.subtitle}</div>${pills}${badges}</td>` +
         `<td class="warden-manager-mono vault-value">${r.value ?? '<span class="vault-last-four">•••• 4321</span>'}${r.count ? COUNT : ""}</td>` +
         `<td class="vault-actions">${'<button class="ui-button" aria-label="x"></button>'.repeat(3)}</td></tr>`
     );
@@ -112,7 +116,14 @@ for (const c of document.querySelectorAll('.case')) {
     const title = label.getBoundingClientRect();
     const middle = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2 / zoom; };
     const second = [tr.querySelector('.vault-entry-subtitle'), value, tr.querySelector('.vault-actions')].map(middle);
+    let ragged = 0;
+    for (const group of tr.querySelectorAll('.vault-status-pills, .vault-linked-badges')) {
+      const lines = new Map();
+      for (const pill of group.children) { const r = pill.getBoundingClientRect(); const k = Math.round(r.top); lines.set(k, Math.max(lines.get(k) ?? 0, r.right)); }
+      for (const right of lines.values()) ragged = Math.max(ragged, (group.getBoundingClientRect().right - right) / zoom);
+    }
     return {
+      ragged,
       height: rect.height / zoom,
       titleShort: (inner - tr.querySelector('.vault-entry-main').getBoundingClientRect().width) / zoom,
       beside: title.left >= chip.right && title.top < chip.bottom && title.bottom > chip.top,
@@ -139,6 +150,7 @@ interface Measured {
     sideways: number;
     rows: Array<{
         height: number;
+        ragged: number;
         titleShort: number;
         beside: boolean;
         belowTitle: number;
@@ -218,6 +230,12 @@ describe.skipIf(!BROWSER)("Vault entry rows across widths", () => {
                 expect(r.belowTitle, `second line at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(0);
                 expect(Math.abs(r.actionsGap), `buttons at the right at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             }
+        }
+    });
+
+    it("wraps a pill group against the right edge, line by line", () => {
+        for (const [w, z] of CASES.filter(([cw, cz]) => cw / cz >= 160)) {
+            for (const r of measured[key(w, z)].rows) expect(r.ragged, `pill lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
         }
     });
 

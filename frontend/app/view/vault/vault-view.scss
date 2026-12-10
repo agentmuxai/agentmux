@@ -702,9 +702,15 @@
         flex: 1 0 100%;
     }
 
-    // No box of its own: the subtitle and each pill wrap one by one with the tail and the buttons.
+    // No box of its own: the subtitle and the pill groups wrap one by one with the tail and the buttons.
     tbody td.vault-entry-meta {
         display: contents;
+    }
+
+    // A group wider than the line wraps inside itself, against the right edge like the rest of the second line.
+    .vault-status-pills,
+    .vault-linked-badges {
+        justify-content: flex-end;
     }
 
     td.vault-value {
@@ -1070,7 +1076,6 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: var(--space-1);
-    margin-left: var(--space-1);
     vertical-align: middle;
 }
 
