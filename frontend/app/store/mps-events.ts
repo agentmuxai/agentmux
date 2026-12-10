@@ -183,6 +183,8 @@ export const WpsEvent = {
     FolderOverlapAsks: "folderoverlapasks",
     /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
     PinAsks: "pinasks",
+    /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */
+    ServiceAsks: "serviceasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
     Vault: "vault",
     /** srv recorded an incident (a corrupt transcript zone, `backend::transcript::damage`): its notice shows now, not at the next window start. */

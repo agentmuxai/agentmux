@@ -115,6 +115,10 @@ pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
 pub const COMMAND_PINS_ASKS: &str = "pins.asks";
 /// The person allows or refuses one agent's ask to change a pin (operator only).
 pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
+/// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
+pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
+/// The person allows or refuses one agent's proposal to add a service (the window only).
+pub const COMMAND_SERVICES_ASK_ANSWER: &str = "services.ask.answer";
 /// The person's standing browser grants, the presets and the known powers (the user only).
 pub const COMMAND_BROWSER_GRANTS_LIST: &str = "browsergrants.list";
 /// Give an agent powers on one site, until revoked (the user only).

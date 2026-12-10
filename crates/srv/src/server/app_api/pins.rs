@@ -34,6 +34,7 @@ use crate::server::reactive::lan_refusals;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     super::pin_ask::register(engine, state);
+    super::service_ask::register(engine, state);
     let st = state.clone();
     engine.register_typed(COMMAND_PINS_LIST, move |_req: CommandPinsListData, ctx| {
         let state = st.clone();

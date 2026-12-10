@@ -42,6 +42,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "set_seat", tool: "AgentSetSeat", rename: &[] },
     Act { action: "ask_go_ahead", tool: "AgentAskGoAhead", rename: &[] },
     Act { action: "ask_pin_change", tool: "AgentAskPinChange", rename: &[] },
+    Act { action: "ask_service", tool: "AgentAskService", rename: &[] },
     Act { action: "pins", tool: "AgentPins", rename: &[] },
     Act { action: "rename", tool: "AgentRename", rename: &[] },
     Act { action: "update", tool: "AgentUpdate", rename: &[] },
@@ -115,6 +116,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentSetSeat" => set_seats(cx, &args).await,
                 "AgentAskGoAhead" => ask_go_ahead(cx, &args).await,
                 "AgentAskPinChange" => ask_pin_change(cx, &args).await,
+                "AgentAskService" => ask_service(cx, &args).await,
                 "AgentPins" => pins(cx).await,
                 "AgentRename" => rename_agent(cx, &args).await,
                 "AgentUpdate" => definition_action(cx, "update", &args).await,
@@ -670,6 +672,25 @@ async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         anyhow::bail!("Agents ask_pin_change: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `ask_service`: proposes a service for this install's Jekt registry (`/api/v1/agent/service-ask`); srv checks every part, shows the
+/// person a card in this agent's pane, and answers where the proposal stands. Nothing is added until the person allows it.
+async fn ask_service(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let list = |name: &str| args.get(name).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>());
+    let (Some(name), Some(key), Some(kinds), Some(max_tier), Some(to)) = (str_arg(args, "service_name"), str_arg(args, "service_key"), list("service_kinds"), str_arg(args, "service_max_tier"), list("service_to")) else {
+        anyhow::bail!("Agents ask_service needs service_name, service_key, service_kinds, service_max_tier and service_to, and a reason");
+    };
+    let url = format!("{}/api/v1/agent/service-ask", cx.local_url.trim_end_matches('/'));
+    let body = json!({ "name": name, "key": key, "kinds": kinds, "max_tier": max_tier, "to": to, "reason": str_arg(args, "reason").unwrap_or_default() });
+    let resp = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&body).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Agents ask_service: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
 }
