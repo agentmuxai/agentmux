@@ -711,12 +711,8 @@ async function initAppInner() {
                     onStartupReveal(() => getApi().setWindowInitStatus("revealed"));
                 }
                 const coldInitialView = coldSearchParams.get("initialView");
-                // "ssh-approval" is not a pane view: app.tsx renders it as this window's
-                // ENTIRE content, outside the pane tree, so no agent's UIQuery/UIClick
-                // reaches its buttons. It is never seeded as a pane.
                 let coldMeta: Record<string, unknown> | undefined;
-                const seedView =
-                    coldInitialView && coldInitialView !== "ssh-approval" ? coldInitialView : undefined;
+                const seedView = coldInitialView || undefined;
                 if (seedView) {
                     const coldMetaRaw = coldSearchParams.get("initialMeta");
                     try { coldMeta = coldMetaRaw ? JSON.parse(coldMetaRaw) : undefined; } catch { /* ignore */ }

@@ -22,6 +22,25 @@
     background: var(--modal-bg-color);
 }
 
+// A question that names no pane: a card over the bottom corner of the window's content, just above the status bar
+// (this dock takes no height of its own, so it follows the bar however tall the bar is, shown or not).
+.ssh-approvals-dock {
+    position: relative;
+    height: 0;
+}
+
+.ssh-approvals.ssh-approvals--app {
+    inset-block: auto var(--space-1);
+    inset-inline: auto var(--space-1);
+    z-index: var(--z-popover);
+    width: min(calc(420px * var(--zoomfactor)), calc(100% - 2 * var(--space-1)));
+    max-height: 60vh;
+
+    > * {
+        zoom: var(--zoomfactor);
+    }
+}
+
 // ssh's prompt and the agent's command, exactly as given: plain text, line breaks kept.
 .ssh-approval-panel__message {
     white-space: pre-wrap;

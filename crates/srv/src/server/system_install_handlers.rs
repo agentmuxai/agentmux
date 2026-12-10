@@ -438,7 +438,7 @@ struct ToolIdReq {
 struct InstallSystemToolReq {
     tool_id: String,
     /// The pane the person clicked Install in: the question is asked over it. Without one it is
-    /// asked in the approval window over the main window.
+    /// asked in a card above the status bar.
     #[serde(default)]
     #[ts(optional)]
     block_id: Option<String>,
@@ -526,7 +526,7 @@ impl Drop for ClaimGuard {
 }
 
 /// Ask the user whether `step` may run: in pane `block_id`, where they clicked Install, or with
-/// none named in the approval window over the main window.
+/// none named in a card above the status bar.
 async fn approve_install(state: &AppState, block_id: &str, tool_id: &str, step: &SystemInstallStep) -> Result<(), String> {
     require_approval(ask_in_pane(state, block_id, approval_question(tool_id, step)).await, tool_id)
 }

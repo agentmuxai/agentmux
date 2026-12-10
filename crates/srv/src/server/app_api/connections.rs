@@ -598,7 +598,7 @@ pub(crate) async fn host_to_ask_user(state: &AppState) -> Result<crate::server::
 }
 
 /// Ask the user a question about the agent in `agent_block_id`, as a panel the
-/// host has that pane draw (an approval subwindow when no pane is named;
+/// host has that pane draw (a card above the status bar when no pane is named;
 /// crates/cef `ssh_approval`), and wait for the answer.
 ///
 /// Through the host's own IPC server and its token, which no agent holds, and
@@ -652,8 +652,8 @@ pub(crate) async fn ask_user(
 
 /// Ask the person `question`, the confirmation of their own click in pane
 /// `block_id`, as a modal over that pane (`sagas::pane_confirm`). With no pane
-/// named there is nowhere of its own to ask it, so it goes to the approval
-/// window ([`ask_user`]) as before. Either way an agent calling the command
+/// named there is nowhere of its own to ask it, so it goes to the card above
+/// the status bar ([`ask_user`]). Either way an agent calling the command
 /// can't give the answer.
 pub(crate) async fn ask_in_pane(
     state: &AppState,

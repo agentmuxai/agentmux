@@ -3,7 +3,8 @@
 
 /**
  * An SSH question, drawn in the pane that asked: an agent's access to a host, ssh's own prompt (password, passphrase,
- * new host key, notice) for an agent's ssh or a durable pane's, or a confirmation of the host's
+ * new host key, notice) for an agent's ssh or a durable pane's, or a confirmation of the host's. A question that
+ * names no pane is a card above the status bar
  * (docs/specs/SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09.md §6).
  *
  * The host keeps each question and takes the answer (`ssh_approval`); a window only draws it. The panel is
@@ -16,10 +17,11 @@ import { createRoot, createSignal, For, onMount, Show, type JSX } from "solid-js
 
 import { ConfirmPanel, Switch, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { parseSshApprovalMeta, sshApprovalAnswer, type SshApprovalMeta } from "@/app/view/ssh-approval/SshApprovalWindow";
+import { usePaneOverlay } from "@/app/platform/pane-overlay";
 import { getApi } from "@/util/app-api";
 import { focusOnOpen } from "@/util/focusutil";
 
+import { parseSshApprovalMeta, sshApprovalAnswer, type SshApprovalMeta } from "./ssh-approval-ask";
 import "./ssh-approvals.scss";
 
 type Ask = SshApprovalMeta & { blockId: string };
@@ -33,7 +35,7 @@ function readAsk(value: unknown): Ask | null {
     if (!value || typeof value !== "object") return null;
     const blockId = (value as { block_id?: unknown }).block_id;
     const meta = parseSshApprovalMeta(JSON.stringify(value));
-    return meta && typeof blockId === "string" && blockId ? { ...meta, blockId } : null;
+    return meta && typeof blockId === "string" ? { ...meta, blockId } : null;
 }
 
 function add(raw: unknown): void {
@@ -149,6 +151,30 @@ export function SshApprovalPanels(props: { blockId: string }): JSX.Element {
                 <For each={mine()}>{(ask) => <SshAsk ask={ask} />}</For>
             </div>
         </Show>
+    );
+}
+
+/** The questions that name no pane, above the status bar of every full window. An answer in one clears the others. */
+export function AppSshApprovals(): JSX.Element {
+    start();
+    const open = () => store.asks().filter((a) => a.blockId === "");
+    return (
+        <Show when={open().length > 0}>
+            <div class="ssh-approvals-dock">
+                <AppSshCard asks={open()} />
+            </div>
+        </Show>
+    );
+}
+
+function AppSshCard(props: { asks: Ask[] }): JSX.Element {
+    let card: HTMLDivElement | undefined;
+    // A browser pane's page is a native view over the app's own drawing: cut the card out of it.
+    usePaneOverlay(() => card);
+    return (
+        <div ref={card} class="ssh-approvals ssh-approvals--app" data-pane-overlay="" data-operator-only="" data-agent-hidden="ssh-approval">
+            <For each={props.asks}>{(ask) => <SshAsk ask={ask} />}</For>
+        </div>
     );
 }
 

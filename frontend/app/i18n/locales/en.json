@@ -1124,7 +1124,6 @@
     "credentialApproval.missingRequest": "This approval window is missing its request details and can't be used. Close it and try signing in again.",
     "credentialApproval.thisSite": "This site",
     "credentialApproval.says": "says: <em>{{realm}}</em>",
-    "sshApproval.missingRequest": "This window is missing its request and can't be used. Close it; the SSH request then fails.",
     "sshApproval.relayNote": "AgentMux relays this prompt from ssh and cannot verify its text. Answer only if you expect ssh on this host to be asking.",
     "vaultGrants.site.label": "Sites {{entry}} may be filled into without asking",
     "vaultGrants.site.lead": "Agents may fill it on ",

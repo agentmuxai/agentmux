@@ -1016,7 +1016,7 @@ async fn route_command(
         "browser_pane_auth_save" => crate::credential_broker::save_from_ipc(state, args).await,
         "credential_remembered" => crate::credential_broker::remembered_from_ipc(state, args).await,
         "ssh_approval_decide" => {
-            // The pane's panel or the approval subwindow answers (`ssh_approval`).
+            // A panel answers (`ssh_approval`).
             let approval_id = args.get("approval_id").and_then(|v| v.as_str()).unwrap_or("");
             let approve = args.get("approve").and_then(|v| v.as_bool()).unwrap_or(false);
             let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();

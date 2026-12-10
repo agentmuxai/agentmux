@@ -30,7 +30,7 @@
 139 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 562 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
-574 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
+569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 200 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 104 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
@@ -227,7 +227,7 @@
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-202 frontend/app-init.ts::initAppInner
+198 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
@@ -343,7 +343,7 @@
 102 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
-465 frontend/app/workspace/workspace.tsx::WorkspaceElem
+464 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 167 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 138 frontend/layout/lib/layoutNodeModels.ts::getNodeModel

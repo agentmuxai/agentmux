@@ -237,7 +237,6 @@ const RELAYED_CONTROLS: Record<string, string> = {
     "app/view/agent/components/DesktopDrivingBar.tsx": "ends the agent's own desktop grants",
     "app/view/settings/sections/widgets-section-parts.tsx": SETTING,
     "app/view/settings/sections/widgets-section.tsx": SETTING,
-    "app/view/ssh-approval/SshApprovalWindow.tsx": OWN_VIEW,
     "app/view/vault/vault-store.ts": OWN_VIEW,
 };
 

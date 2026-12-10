@@ -1400,11 +1400,6 @@ impl AgentMuxHandler {
             }
         }
 
-        // An SSH approval window closed before the user answered: its request goes back unanswered.
-        if let Some(ref lbl) = label {
-            crate::ssh_approval::cancel_for_window(lbl);
-        }
-
         // Pane-specific on_before_close work (drain lifecycle entry) lives
         // in `crate::browser_pane::callbacks` after Phase 4.
         if let Some(ref lbl) = label {
