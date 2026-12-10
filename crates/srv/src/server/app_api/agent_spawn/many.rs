@@ -137,8 +137,7 @@ pub(super) async fn spawn_many(
     // that has to be started for its brief is charged when the brief is delivered, as for one worker.
     crate::server::agent_lifecycle::admit_batch(state, &wanted, true).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
 
-    // The team tab holds the workers' panes: a batch of workers with no pane (the default) has none to put there.
-    let tab_id = if planned.iter().any(|p| p.runtime.pane) { super::team::team_tab(state, &leader, &tab_id).await } else { tab_id };
+    let tab_id = super::team::tab_for(state, &leader, &tab_id, planned.iter().any(|p| p.runtime.pane)).await;
     let mut launched: Vec<(AgentDefinition, AgentOpenResult)> = Vec::with_capacity(n);
     // The names the batch asked for: a generated name must not take one a later worker named.
     let asked: std::collections::HashSet<String> = planned.iter().filter_map(|p| p.name.as_ref()).map(|n| n.to_lowercase()).collect();

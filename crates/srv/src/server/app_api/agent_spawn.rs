@@ -205,8 +205,7 @@ async fn spawn_with(
         Some(n) => n.to_string(),
         None => next_worker_name(&state.mstore, &leader.def.name, &std::collections::HashSet::new()),
     };
-    // The leader's team tab holds the workers' panes: a worker with no pane (the default) has none to put there.
-    let tab_id = if runtime.pane { team::team_tab(state, &leader, &tab_id).await } else { tab_id };
+    let tab_id = team::tab_for(state, &leader, &tab_id, runtime.pane).await;
     let (worker, opened) = launch(state, &leader, &name, &tab_id, &runtime, &account, None).await?;
     tracing::info!(
         leader = %leader.def.name,
