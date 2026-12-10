@@ -130,9 +130,7 @@ fn an_envelope_made_with_a_quote_carries_it_and_the_receivers_check_passes() {
 
 #[test]
 fn an_agent_can_quote_under_either_name_it_goes_by_and_one_message_noted_twice_is_one_message() {
-    use crate::backend::blockcontroller::health::TriggerKind;
-    use crate::backend::message_origin::MessageOrigin;
-    let from = MessageOrigin { kind: TriggerKind::User, ..Default::default() };
+    let from = crate::backend::message_origin::MessageOrigin::user();
     let marked = format!("[USER:FROM=user TS={}]\nship it", NOW - 20);
     note_person_input(&from, &["quote-live", "quote-stable"], "ship it", &marked);
     note_person_input(&from, &["quote-live"], "ship it", &marked);
