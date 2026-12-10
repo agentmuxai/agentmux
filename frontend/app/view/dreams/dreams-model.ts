@@ -27,8 +27,11 @@ export interface StateName extends Named {
 export const STATES: readonly StateName[] = [
     { id: "queued", labelKey: "memory.dreams.state.queued", tone: "neutral" },
     { id: "running", labelKey: "memory.dreams.state.running", tone: "accent" },
+    { id: "checking", labelKey: "memory.dreams.state.checking", tone: "accent" },
     { id: "ready", labelKey: "memory.dreams.state.ready", tone: "accent" },
     { id: "applied", labelKey: "memory.dreams.state.applied", tone: "ok" },
+    { id: "partly_applied", labelKey: "memory.dreams.state.partlyApplied", tone: "warn" },
+    { id: "refused", labelKey: "memory.dreams.state.refused", tone: "warn" },
     { id: "rejected", labelKey: "memory.dreams.state.rejected", tone: "neutral" },
     { id: "reverted", labelKey: "memory.dreams.state.reverted", tone: "neutral" },
     { id: "held", labelKey: "memory.dreams.state.held", tone: "warn" },
@@ -112,7 +115,7 @@ export function appendPage(list: readonly DreamView[], page: readonly DreamView[
 
 /** Whether a dream is still waiting for, or in, its pass: the list is read again until none is. */
 export function hasOpenDream(list: readonly Pick<DreamView, "state">[]): boolean {
-    return list.some((d) => d.state === "queued" || d.state === "running");
+    return list.some((d) => d.state === "queued" || d.state === "running" || d.state === "checking");
 }
 
 /**
@@ -139,8 +142,78 @@ export type Decision = "apply" | "reject" | "revert";
 export function decisionsFor(d: Pick<DreamView, "state" | "memory_kind">): Decision[] {
     const personal = d.memory_kind === "personal";
     if (d.state === "ready") return personal ? ["apply", "reject"] : ["reject"];
-    if (d.state === "applied" && personal) return ["revert"];
+    if ((d.state === "applied" || d.state === "partly_applied") && personal) return ["revert"];
     return [];
+}
+
+/** What the checks decided about an operation (storage/dreams.rs `verdict`). Empty: no check read it (a v1 dream). */
+export const CHECKS: readonly StateName[] = [
+    { id: "approved", labelKey: "memory.dreams.check.approved", tone: "ok" },
+    { id: "refused", labelKey: "memory.dreams.check.refused", tone: "error" },
+    { id: "unchecked", labelKey: "memory.dreams.check.unchecked", tone: "neutral" },
+];
+
+/** What refused an operation. */
+export const REFUSERS: readonly Named[] = [
+    { id: "checker", labelKey: "memory.dreams.check.by.checker" },
+    { id: "rule", labelKey: "memory.dreams.check.by.rule" },
+    { id: "flag", labelKey: "memory.dreams.check.by.flag" },
+];
+
+/** One thing the checker found wrong with an operation; `checked` says its quote is a literal piece of the notes. */
+export interface CheckProblem {
+    kind: string;
+    quote: string;
+    checked: boolean;
+    note: string;
+}
+
+/** The problems the checker named, from the JSON srv kept; anything that is not that list reads as none. */
+export function problemsOf(json: string): CheckProblem[] {
+    try {
+        const v: unknown = JSON.parse(json);
+        if (!Array.isArray(v)) return [];
+        return v
+            .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
+            .map((p) => ({
+                kind: typeof p.kind === "string" ? p.kind : "",
+                quote: typeof p.quote === "string" ? p.quote : "",
+                checked: p.checked === true,
+                note: typeof p.note === "string" ? p.note : "",
+            }));
+    } catch {
+        return [];
+    }
+}
+
+export type OpDecision = "undo" | "applyAnyway";
+
+/**
+ * What the person can do with one operation: undo it when it was applied and still stands, apply it when a check refused it
+ * and it was not applied. Only a decided dream has operations to act on; a ready dream is decided as a whole.
+ */
+export function opDecisionsFor(
+    dreamState: string,
+    o: Pick<DreamOpView, "applied_version_id" | "check" | "undone">
+): OpDecision[] {
+    const applied = o.applied_version_id !== "" && !o.undone;
+    if (applied && (dreamState === "applied" || dreamState === "partly_applied")) return ["undo"];
+    const decided = dreamState === "applied" || dreamState === "partly_applied" || dreamState === "refused" || dreamState === "ready";
+    if (o.check === "refused" && o.applied_version_id === "" && decided) return ["applyAnyway"];
+    return [];
+}
+
+/** How the person has Dreams applied (the `dreams:mode` setting): empty waits for them with no second check. */
+export type DreamMode = "" | "review" | "autonomous";
+
+export const MODES: readonly { id: DreamMode; labelKey: string; noteKey: string }[] = [
+    { id: "", labelKey: "memory.dreams.mode.off", noteKey: "memory.dreams.mode.offNote" },
+    { id: "review", labelKey: "memory.dreams.mode.review", noteKey: "memory.dreams.mode.reviewNote" },
+    { id: "autonomous", labelKey: "memory.dreams.mode.autonomous", noteKey: "memory.dreams.mode.autonomousNote" },
+];
+
+export function modeOf(value: unknown): DreamMode {
+    return value === "review" || value === "autonomous" ? value : "";
 }
 
 

@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getSettingsKeyAtom } from "@/app/store/global";
-import { errorText } from "./dreams-model";
+import { errorText, modeOf, MODES, type DreamMode } from "./dreams-model";
 
 export interface DreamAgent {
     id: string;
@@ -23,6 +23,7 @@ export interface DreamAgent {
 
 export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => void }): JSX.Element {
     const enabled = () => getSettingsKeyAtom("dreams:enabled")() === true;
+    const mode = () => modeOf(getSettingsKeyAtom("dreams:mode")());
     const [agent, setAgent] = createSignal("");
     const [switching, setSwitching] = createSignal(false);
     const [asking, setAsking] = createSignal(false);
@@ -34,6 +35,13 @@ export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => voi
         setError(null);
         Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, { "dreams:enabled": on }))
             .catch((e) => setError(t("memory.dreams.switch.failed", { error: errorText(e) })))
+            .finally(() => setSwitching(false));
+    };
+    const setMode = (value: string) => {
+        setSwitching(true);
+        setError(null);
+        Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, { "dreams:mode": modeOf(value) satisfies DreamMode }))
+            .catch((e) => setError(t("memory.dreams.mode.failed", { error: errorText(e) })))
             .finally(() => setSwitching(false));
     };
     const ask = () => {
@@ -74,6 +82,16 @@ export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => voi
                         {t("memory.dreams.switch.off")}
                     </span>
                 </span>
+            </div>
+            <div class="dreams-control-row">
+                <Select
+                    ariaLabel={t("memory.dreams.mode.label")}
+                    value={mode()}
+                    disabled={switching()}
+                    options={MODES.map((m) => ({ value: m.id, label: t(m.labelKey) }))}
+                    onChange={setMode}
+                />
+                <span class="dreams-control-note">{t(MODES.find((m) => m.id === mode())?.noteKey ?? "memory.dreams.mode.offNote")}</span>
             </div>
             <div class="dreams-control-row">
                 <Select
