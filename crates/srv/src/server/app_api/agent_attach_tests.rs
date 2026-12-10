@@ -113,9 +113,11 @@ fn a_container_acp_harness_keeps_the_acp_controller_when_its_pane_is_resynced() 
     let def = |provider: &str, agent_type: &str| crate::backend::storage::agents::test_agent_def("a1", "A One", provider, agent_type, 1, "");
     assert_eq!(agent_attach::controller_type_of(&def("hermes", "container"), hermes), "acp");
     assert_eq!(agent_attach::controller_type_of(&def("hermes", "host"), hermes), hermes.controller_type_str());
-    // An ACP harness not yet run in containers keeps the per-turn exec path it had.
-    let other = providers::get_provider("opencode").unwrap();
-    assert_eq!(agent_attach::controller_type_of(&def("opencode", "container"), other), "subprocess");
+    // An ACP harness not yet run in containers (Grok) keeps the per-turn exec path it had.
+    let opencode = providers::get_provider("opencode").unwrap();
+    assert_eq!(agent_attach::controller_type_of(&def("opencode", "container"), opencode), "acp");
+    let other = providers::get_provider("grok").unwrap();
+    assert_eq!(agent_attach::controller_type_of(&def("grok", "container"), other), "subprocess");
 }
 
 #[test]
