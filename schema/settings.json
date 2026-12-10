@@ -1733,6 +1733,12 @@
           "description": "Run agents' process trees at below-normal CPU priority, so their builds and tests yield to AgentMux and your foreground apps.",
           "x-section": "Agents"
         },
+        "agent:hostcredentialcheck": {
+          "type": "boolean",
+          "default": true,
+          "description": "Refuse an agent's credential when it is used by a process outside that agent's own processes.",
+          "x-section": "Agents"
+        },
         "agent:jobmemorylimitgb": {
           "type": "number",
           "minimum": -1,
