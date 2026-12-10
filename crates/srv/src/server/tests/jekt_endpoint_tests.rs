@@ -10,6 +10,9 @@ use std::time::Instant;
 use super::*;
 use crate::backend::storage::agents::test_agent_def;
 
+/// A connection whose process the system did not name: admitted, as the HTTP API admits one it cannot place.
+const UNSAID: Sender = Sender::Process(None);
+
 fn ctx() -> EndpointCtx {
     EndpointCtx {
         state: crate::server::tests::test_state(),
@@ -18,11 +21,11 @@ fn ctx() -> EndpointCtx {
 }
 
 async fn call(ctx: &EndpointCtx, request: Value) -> Value {
-    handle_line(ctx, request.to_string().as_bytes()).await.reply
+    handle_line(ctx, request.to_string().as_bytes(), &UNSAID).await.reply
 }
 
 async fn call_answer(ctx: &EndpointCtx, request: Value) -> Answer {
-    handle_line(ctx, request.to_string().as_bytes()).await
+    handle_line(ctx, request.to_string().as_bytes(), &UNSAID).await
 }
 
 /// The handler's own limiter allows ten deliveries a second, and it is shared by every test in this process: when a
@@ -88,7 +91,7 @@ async fn only_send_and_inbox_are_served() {
     let answer = call(&c, json!({ "op": "delete" })).await;
     assert_eq!(answer["ok"], false);
     assert!(answer["error"].as_str().unwrap().contains("send"));
-    let answer = handle_line(&c, b"not json").await.reply;
+    let answer = handle_line(&c, b"not json", &UNSAID).await.reply;
     assert_eq!(answer["ok"], false);
     assert!(answer["error"].as_str().unwrap().contains("bad request"));
 }
@@ -351,7 +354,11 @@ async fn the_endpoint_binds_where_the_cli_looks_and_answers_one_request() {
     let dir = std::env::temp_dir().join(format!("amx-jekt-endpoint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    spawn_at(c.state.clone(), dir.clone());
+    // The connecting process is this test, which is no agent's: say it is the agent's. Left to the lookup, the answer
+    // would depend on whether another test of the same process had set up the process tracker.
+    spawn_at(c.state.clone(), dir.clone(), |_| {
+        Sender::Found(crate::server::token_origin::Located::Agent("uid-endpoint".into()))
+    });
     // The endpoint is bound synchronously by `spawn_at`; give the accept loop a moment.
     tokio::time::sleep(Duration::from_millis(100)).await;
     let endpoint = agentmux_common::jekt_local::endpoint(&dir);
@@ -417,4 +424,45 @@ async fn the_peer_check_accepts_only_our_own_uid() {
     let me = unsafe { libc::geteuid() };
     assert!(is_our_uid(me));
     assert!(!is_our_uid(me.wrapping_add(1)), "another user's uid is refused");
+}
+
+#[tokio::test]
+async fn a_token_is_honoured_only_from_its_own_agents_process_tree() {
+    use super::super::token_origin::{Located, REFUSED_TEXT};
+    let c = ctx();
+    let token = with_agent(&c, "uid-origin", "origin");
+    let from = |found: Located| Sender::Found(found);
+    let ask = |op: &str| json!({ "op": op, "to": "origin", "message": "hello", "token": token }).to_string();
+
+    for elsewhere in [Located::NoAgent, Located::Agent("uid-other".into())] {
+        for (op, what) in [("send", "nothing was sent"), ("inbox", "the inbox was not read")] {
+            let answer = handle_line(&c, ask(op).as_bytes(), &from(elsewhere.clone())).await;
+            let said = answer.reply["error"].as_str().unwrap_or_default().to_string();
+            assert_eq!(answer.reply["ok"], false, "{op} from {elsewhere:?}: {}", answer.reply);
+            assert!(said.contains(REFUSED_TEXT) && said.contains(what), "{said}");
+            assert!(answer.mark_read.is_none());
+        }
+    }
+    let own = handle_line(&c, ask("inbox").as_bytes(), &from(Located::Agent("uid-origin".into()))).await.reply;
+    assert_eq!(own["ok"], true, "{own}");
+}
+
+/// The system names the process at the other end of a real connection: this one.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn the_endpoint_learns_which_process_connected() {
+    #[cfg(windows)]
+    let seen = {
+        let name = format!(r"\\.\pipe\agentmux-test-{}", uuid::Uuid::new_v4().simple());
+        let server = super::create_pipe(&name, true).unwrap();
+        let _client = tokio::net::windows::named_pipe::ClientOptions::new().open(&name).unwrap();
+        server.connect().await.unwrap();
+        super::client_of_pipe(&server)
+    };
+    #[cfg(unix)]
+    let seen = {
+        let (a, _b) = tokio::net::UnixStream::pair().unwrap();
+        super::client_of_socket(&a)
+    };
+    assert_eq!(seen, Some(std::process::id()));
 }

@@ -151,17 +151,58 @@ fn locate(state: &AppState, conn: Conn) -> Found {
         let located = if this_host_unplaced(conn.peer, server, &this_host) { Located::ThisHostUnplaced } else { Located::Undetermined };
         return Found::of(located);
     };
-    let found = |located| Found { located, pid: Some(pid) };
-    let Some(registry) = crate::backend::process_tracker::registry::global() else { return found(Located::Undetermined) };
-    let Some(chain) = super::confirm_peer::ancestors_of(pid) else { return found(Located::Undetermined) };
+    Found { located: locate_process(state, pid), pid: Some(pid) }
+}
+
+/// Where process `pid` stands. Reads the process tables.
+fn locate_process(state: &AppState, pid: u32) -> Located {
+    let Some(registry) = crate::backend::process_tracker::registry::global() else { return Located::Undetermined };
+    let Some(chain) = super::confirm_peer::ancestors_of(pid) else { return Located::Undetermined };
     // By how the process was started, never by its environment: a copy of an agent's environment is not its tree.
     match registry.agent_block_by_origin(&chain) {
-        None => found(Located::NoAgent),
+        None => Located::NoAgent,
         Some(block) => match crate::backend::agent_resolve::uid_for_block(&state.mstore, &block) {
-            Some(uid) => found(Located::Agent(uid)),
-            None => found(Located::Undetermined),
+            Some(uid) => Located::Agent(uid),
+            None => Located::Undetermined,
         },
     }
+}
+
+/// Who sent a request that did not come over HTTP: the process the system names at the other end of its pipe or socket.
+#[derive(Debug, Clone)]
+pub(crate) enum Sender {
+    /// `None`: the system did not say.
+    Process(Option<u32>),
+    /// What a test says the lookup found.
+    #[cfg(test)]
+    Found(Located),
+}
+
+/// What to do with a token of `uid` that `sender` presents: the same decision as [`check`], for the local endpoint.
+pub(crate) async fn check_sender(state: &AppState, sender: &Sender, uid: &str) -> Verdict {
+    let (located, pid) = match sender {
+        Sender::Process(None) => (Located::Undetermined, None),
+        Sender::Process(Some(pid)) => {
+            let (state, pid) = (state.clone(), *pid);
+            let located = tokio::task::spawn_blocking(move || locate_process(&state, pid)).await.unwrap_or(Located::Undetermined);
+            (located, Some(pid))
+        }
+        #[cfg(test)]
+        Sender::Found(located) => (located.clone(), None),
+    };
+    let verdict = decide(uid, &located);
+    match verdict {
+        Verdict::Refuse => {
+            crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_refused");
+            tracing::warn!(token_uid = uid, peer_pid = ?pid, found = ?located, "jekt endpoint: an agent's token was refused: it came from outside the process tree of the agent it was issued to");
+        }
+        Verdict::AdmitUndetermined => {
+            crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
+            tracing::warn!(peer_pid = ?pid, "jekt endpoint: the process that sent an agent's token could not be determined");
+        }
+        Verdict::Honour => {}
+    }
+    verdict
 }
 
 /// Where the sender of a request on `conn` (`None`: the connection's own address is not known) stands, from what is kept for the
