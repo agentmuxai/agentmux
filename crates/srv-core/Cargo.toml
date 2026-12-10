@@ -123,7 +123,7 @@ lopdf = { version = "0.45", default-features = false }
 hex = "0.4"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # The Jekt v2 envelope: canonical bytes, signing and verification (backend/jekt_v2.rs). A git revision until a release exists.
-jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "9b57c31817e1f44042c91627e1e6f777dcbd00b6" }
+jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "cc91ddc49db703f029df04c2e17b6f75f9fdd305" }
 # X25519 for sealing a cloud file's key to its receiver (backend/jekt_seal.rs);
 # already in the build through ed25519-dalek.
 curve25519-dalek = { version = "5", default-features = false }

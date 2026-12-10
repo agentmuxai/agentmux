@@ -70,6 +70,11 @@ export interface ChatClient {
     /** `principalKey` is `kind:id`; the signed-in person's own key leaves the conversation. Null when the conversation is gone for this person (they left). */
     removeMember(conversation: string, principalKey: string): Promise<ChatConversation | null>;
     setMuted(conversation: string, muted: boolean): Promise<ChatConversation>;
+    /** Who the signed-in person has blocked. A block is theirs alone: nobody is told, and nobody leaves a conversation. */
+    blocked(): Promise<ChatPrincipal[]>;
+    /** `principalKey` is `kind:id`. */
+    block(principalKey: string): Promise<void>;
+    unblock(principalKey: string): Promise<void>;
     /** The people of paired machines, for the member picker. */
     people(): Promise<ChatPerson[]>;
     /** Replaces the text of your own message. */

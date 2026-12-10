@@ -1016,14 +1016,14 @@ async fn route_command(
         "browser_pane_auth_save" => crate::credential_broker::save_from_ipc(state, args).await,
         "credential_remembered" => crate::credential_broker::remembered_from_ipc(state, args).await,
         "ssh_approval_decide" => {
-            // Only the SSH approval subwindow knows the approval_id; its
-            // answer goes to srv's waiting request (`ssh_approval`).
+            // The pane's panel or the approval subwindow answers (`ssh_approval`).
             let approval_id = args.get("approval_id").and_then(|v| v.as_str()).unwrap_or("");
             let approve = args.get("approve").and_then(|v| v.as_bool()).unwrap_or(false);
             let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let checkbox = args.get("checkbox").and_then(|v| v.as_bool()).unwrap_or(false);
             Ok(serde_json::json!(crate::ssh_approval::decide(approval_id, approve, text, checkbox)))
         }
+        "ssh_approval_pending" => Ok(crate::ssh_approval::pending_panels()),
         "credential_approval_decide" => crate::credential_broker::decide(state, args).await,
         "credential_approval_pending" => Ok(crate::credential_broker::pending(args)),
         "browser_panes_set_overlay_clip" => Ok(set_overlay_clip(state, args)),
@@ -1224,7 +1224,7 @@ mod access_tests {
     #[tokio::test]
     async fn the_forwarding_token_does_not_open_an_operator_command() {
         let forward = crate::ipc_forward::forward_token();
-        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "credential_remembered"] {
+        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "ssh_approval_pending", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
     }

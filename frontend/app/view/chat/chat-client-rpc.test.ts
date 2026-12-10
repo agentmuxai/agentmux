@@ -12,10 +12,13 @@ const h = vi.hoisted(() => ({
     message: vi.fn(),
     search: vi.fn(),
     onEvent: vi.fn(),
+    block: vi.fn(),
+    unblock: vi.fn(),
+    blocks: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ChatListCommand: h.list, ChatCreateCommand: h.create, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message, ChatSearchCommand: h.search },
+    RpcApi: { ChatListCommand: h.list, ChatCreateCommand: h.create, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message, ChatSearchCommand: h.search, ChatBlockCommand: h.block, ChatUnblockCommand: h.unblock, ChatBlocksCommand: h.blocks },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: h.onEvent }));
@@ -93,11 +96,24 @@ describe("the title of a direct message", () => {
             conversations: [
                 dm({ members: [{ principal: me, role: "owner", joined: 1 }, { principal: { ...jory, name: "" }, role: "member", joined: 1 }] }),
                 dm({ id: "d2", name: "Ops" }),
-                { ...wireConversation, id: "g1", kind: "group", name: "" },
+                { ...wireConversation, id: "c9", kind: "channel", name: "" },
             ],
         });
         const names = (await createRpcChatClient().list()).map((c) => c.name);
         expect(names).toEqual(["jory", "Ops", ""]);
+    });
+
+    it("titles a group that was given no name with the others in it, and keeps a group's own name", async () => {
+        const other = { kind: "agent" as const, id: "tess", name: "Tess" };
+        const members = [me, jory, other].map((principal) => ({ principal, role: "member", joined: 1 }));
+        h.list.mockResolvedValue({
+            me,
+            conversations: [
+                { ...wireConversation, id: "g1", kind: "group", name: "", members },
+                { ...wireConversation, id: "g2", kind: "group", name: "Release crew", members },
+            ],
+        });
+        expect((await createRpcChatClient().list()).map((c) => c.name)).toEqual(["Jory, Tess", "Release crew"]);
     });
 
     it("titles a direct message the pane has just started, from who the list said you are", async () => {
@@ -152,6 +168,20 @@ describe("the RPC chat client", () => {
         const error = await client.post({ conversation: "c1", body: "x", client_id: "p" }).catch((e) => e);
         expect(error).toBeInstanceOf(Error);
         expect(error).not.toBeInstanceOf(ChatRefusal);
+    });
+
+    it("blocks and unblocks by the principal's key, and reads who is blocked", async () => {
+        const client = createRpcChatClient();
+        h.blocks.mockResolvedValue({ blocked: [jory] });
+        expect(await client.blocked()).toEqual([jory]);
+        h.block.mockResolvedValue(undefined);
+        h.unblock.mockResolvedValue(undefined);
+        await client.block("agent:jory");
+        await client.unblock("agent:jory");
+        expect(h.block).toHaveBeenCalledWith({}, { principal: "agent:jory" });
+        expect(h.unblock).toHaveBeenCalledWith({}, { principal: "agent:jory" });
+        h.block.mockRejectedValueOnce(new Error("only a person has a block list"));
+        await expect(client.block("agent:jory")).rejects.toBeInstanceOf(ChatRefusal);
     });
 
     it("searches a conversation and hands the matches back as the pane's messages", async () => {

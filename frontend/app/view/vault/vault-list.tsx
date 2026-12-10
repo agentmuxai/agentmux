@@ -3,7 +3,7 @@
 //
 // The Vault's list: one long list of coloured sections, one per type of entry, under one filter that covers
 // all of them (docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.8). After the types
-// come what AgentMux keeps for itself and the Activity log, folded until opened. `vault:section` no longer
+// come what AgentMux keeps for itself, the Activity log and what was recently archived, folded until opened. `vault:section` no longer
 // picks a tab: it names the section to open and scroll to.
 
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
@@ -13,6 +13,7 @@ import { Button, FilterInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultSection } from "@/types/rpc/VaultSection";
 import { VaultActivityLog } from "./vault-activity";
+import { VaultArchived } from "./vault-archived";
 import { VaultChangesStrip } from "./vault-changes";
 import { isNarrowing, narrowedEntries, VaultEntries } from "./vault-entries";
 import { expiryOf } from "./vault-format";
@@ -26,7 +27,7 @@ export const ENTRY_SECTIONS: VaultSection[] = ["personal", "cards", "api-keys", 
 
 /** Which sections are folded, and the one the pane was asked to show: opened and scrolled to. */
 function createSectionFolds(model: VaultViewModel, scroller: () => HTMLElement | undefined) {
-    const [folded, setFolded] = createSignal<VaultPaneSection[]>(["kept", "activity"]);
+    const [folded, setFolded] = createSignal<VaultPaneSection[]>(["kept", "activity", "archived"]);
     const isOpen = (id: VaultPaneSection) => !folded().includes(id);
     const toggle = (id: VaultPaneSection) => setFolded((was) => (was.includes(id) ? was.filter((s) => s !== id) : [...was, id]));
     const open = (id: VaultPaneSection) => setFolded((was) => was.filter((s) => s !== id));
@@ -72,9 +73,10 @@ export function VaultList(props: { model: VaultViewModel; vault?: string; onShow
     // An open Kept by AgentMux or Activity section can match the filter when no entry does.
     const [keptMatched, setKeptMatched] = createSignal(false);
     const [activityMatched, setActivityMatched] = createSignal(false);
+    const [archivedMatched, setArchivedMatched] = createSignal(false);
     const note = () => {
         if (vaultEntries() === null) return vaultLoading() ? t("vault.list.loading") : null;
-        if (narrowing()) return found() === 0 && !keptMatched() && !activityMatched() ? t("vault.list.noMatch") : null;
+        if (narrowing()) return found() === 0 && !keptMatched() && !activityMatched() && !archivedMatched() ? t("vault.list.noMatch") : null;
         return entries().length === 0 ? t("vault.list.empty") : null;
     };
     return (
@@ -105,6 +107,7 @@ export function VaultList(props: { model: VaultViewModel; vault?: string; onShow
                     soonOnly={soonOnly()}
                     onMatch={setActivityMatched}
                 />
+                <VaultArchived vault={props.vault} open={folds.isOpen("archived")} onToggle={() => folds.toggle("archived")} filter={filter()} narrowing={narrowing()} soonOnly={soonOnly()} onMatch={setArchivedMatched} />
             </div>
         </div>
     );

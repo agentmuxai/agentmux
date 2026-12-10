@@ -109,6 +109,62 @@ describe("the members of a conversation", () => {
         await waitFor(() => expect(fake.conversations[0].members.map((m) => m.principal.id)).toContain("pell"));
     });
 
+    it("blocks someone only after a panel asks, then offers to take the block off", async () => {
+        await open(group());
+        // Not offered against yourself: the one Block is Jory's.
+        expect(screen.getAllByRole("button", { name: "Block" }).length).toBe(1);
+        fireEvent.click(screen.getByRole("button", { name: "Block" }));
+        screen.getByRole("group", { name: "Block Jory?" });
+        expect(fake.blockedKeys.size).toBe(0);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("group")).toBeNull();
+        expect(fake.blockedKeys.size).toBe(0);
+        fireEvent.click(screen.getByRole("button", { name: "Block" }));
+        fireEvent.click(screen.getAllByRole("button", { name: "Block" }).at(-1)!);
+        await waitFor(() => expect([...fake.blockedKeys]).toEqual(["agent:jory"]));
+        await screen.findByText("Blocked");
+        expect(screen.queryByRole("group")).toBeNull();
+        // Taking it off asks nothing, and leaves them in the conversation.
+        fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
+        await waitFor(() => expect(fake.blockedKeys.size).toBe(0));
+        await waitFor(() => expect(screen.queryByText("Blocked")).toBeNull());
+        expect(fake.conversations[0].members.length).toBe(2);
+    });
+
+    it("shows who is already blocked, and offers a block in a message between two", async () => {
+        const c = group({ kind: "dm" });
+        fake = createFakeChat([c]);
+        fake.blockedKeys.add("agent:jory");
+        setChatClient(fake);
+        release = retainChat();
+        await vi.waitFor(() => expect(chatConversations().length).toBe(1));
+        render(() => <ChatMembers conversation={shown()} onClose={onClose} />);
+        await screen.findByText("Blocked");
+        expect(screen.getByRole("button", { name: "Unblock" })).toBeTruthy();
+    });
+
+    it("shows srv's reason when a block is refused, and blocks nothing", async () => {
+        await open(group());
+        fireEvent.click(screen.getByRole("button", { name: "Block" }));
+        fake.refuseAction = "not now";
+        fireEvent.click(screen.getAllByRole("button", { name: "Block" }).at(-1)!);
+        await screen.findByText("Couldn't do that: not now");
+        expect(fake.blockedKeys.size).toBe(0);
+    });
+
+    it("brings a question into view when it opens, because the panel scrolls", async () => {
+        const scrollIntoView = vi.fn();
+        (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView;
+        await open(group());
+        fireEvent.click(screen.getByRole("button", { name: "Block" }));
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" }));
+        scrollIntoView.mockClear();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+        delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
     it("mutes with the switch", async () => {
         await open(group());
         fireEvent.click(screen.getByRole("switch"));

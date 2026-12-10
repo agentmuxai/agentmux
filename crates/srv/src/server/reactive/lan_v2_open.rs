@@ -5,6 +5,36 @@
 
 use super::{now_unix_secs, InjectionRequest, LAN_SIG_MAX_AGE_SECS};
 
+/// A message whose text is a Jekt v2 receipt is taken here: checked against what this machine sent, kept, and never delivered.
+/// `Err` carries the answer for the sender when it was one (whether or not it counted).
+pub(super) fn take_receipt(req: &InjectionRequest) -> Result<(), serde_json::Value> {
+    use crate::backend::jekt_receipts::{self, Proof, Taken};
+    use crate::backend::reactive::types::LanOrigin;
+    if !req.message.starts_with(jekt_receipts::PREFIX) {
+        return Ok(());
+    }
+    let install = match &req.lan_origin {
+        LanOrigin::Install(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let key = install
+        .filter(|_| req.delivery_tier.as_deref() == Some("lan") && req.lan_verified == Some(true))
+        .and_then(|id| crate::backend::storage::wan_identity::global()?.lan_pairing_get(id).ok().flatten())
+        .and_then(|pairing| agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key));
+    let proof = Proof { agent: req.source_agent.as_deref().unwrap_or(""), install, key };
+    match jekt_receipts::take(&req.message, &proof) {
+        Taken::Kept(kept) => tracing::info!(source = ?req.source_agent, state = ?kept.state, "a receipt for a message sent from here"),
+        Taken::Dropped(why) => tracing::debug!(source = ?req.source_agent, why, "a receipt was dropped"),
+        Taken::NotAReceipt => return Ok(()),
+    }
+    Err(serde_json::json!({
+        "success": true,
+        "receipt": true,
+        "request_id": req.request_id.clone().unwrap_or_default(),
+        "timestamp": agentmux_common::time::now_ms_u64(),
+    }))
+}
+
 /// A message whose text is a Jekt v2 envelope (`backend::jekt_v2`): checked against the key the LAN signature was proved with,
 /// then replaced by the envelope's words, with what the envelope's signature proves kept on the request for the marker. A
 /// message with no key to check against is unwrapped to its words and stays version 1. One that fails a check is refused.

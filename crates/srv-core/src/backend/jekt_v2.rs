@@ -142,10 +142,16 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     env.thread = out.terms.thread.map(str::to_string);
     env.priority = Priority::normalise(out.priority.unwrap_or("normal"));
     env.in_reply_to = out.in_reply_to.map(str::to_string);
+    // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
+    env.receipt = Some(true);
     let signed = envelope::sign(&env, &key).ok()?;
     let line = serde_json::to_string(&signed.to_value()).ok()?;
     if line.len() > jekt_core::MAX_WIRE_BYTES {
         return None;
+    }
+    // Remembered here, where the hash is known, so a receipt that comes back can be checked against what was sent.
+    if let Ok(hash) = envelope::envelope_hash(&env.to_value()) {
+        crate::backend::jekt_receipts::record(out.msgid, &hash, out.target, None, out.created);
     }
     Some(format!("{PREFIX}{line}"))
 }
@@ -364,6 +370,26 @@ mod tests {
         }
         o.terms.expires_in = Some(MAX_LIFETIME_SECS + 1);
         assert!(wrap(&o, &seed()).is_none(), "a lifetime the draft does not allow is not wrapped");
+    }
+
+    #[test]
+    fn a_wrapped_message_asks_for_receipts_and_a_receipt_for_it_is_taken() {
+        use crate::backend::jekt_receipts::{self, Proof, Taken, PREFIX as RECEIPT_PREFIX};
+        use jekt_core::receipt::{self, Receipt, State};
+        let mut o = out("did the build pass?");
+        o.msgid = "wrap-receipt-0001";
+        o.target = "Receipt-Target";
+        let wire = wrap(&o, &seed()).unwrap();
+        let parsed = envelope::parse_wire(wire.strip_prefix(PREFIX).unwrap().as_bytes()).unwrap();
+        assert_eq!(parsed["envelope"]["receipt"], true);
+        let hash = envelope::envelope_hash(&parsed["envelope"]).unwrap();
+        let instance = SigningKey::from_bytes(&[5; 32]);
+        let by = keys::instance_id(&instance.verifying_key().to_bytes());
+        let signed = receipt::sign(&Receipt::new("wrap-receipt-0001", &hash, State::Delivered, None, NOW + 3, &by), &instance).unwrap();
+        let text = format!("{RECEIPT_PREFIX}{}", serde_json::to_string(&signed.to_value()).unwrap());
+        let proof = Proof { agent: "receipt-target", install: None, key: Some(instance.verifying_key().to_bytes()) };
+        assert!(matches!(jekt_receipts::take(&text, &proof), Taken::Kept(_)));
+        assert_eq!(jekt_receipts::state_of("wrap-receipt-0001").unwrap().state, State::Delivered);
     }
 
     #[test]

@@ -126,6 +126,25 @@ pub fn apply(env: &mut HashMap<String, String>, endpoint: &Endpoint, config_dir:
     env.insert("ANTHROPIC_API_KEY".to_string(), key.unwrap_or_default());
 }
 
+/// `line`, a `result` frame from an agent on its own model server, with the CLI's cost figures taken out: it
+/// prices the tokens as a Claude model's, which says nothing about a local model (free) or another vendor's
+/// (an unknown price), so no figure is better than that one. `None` for any other frame, and for one with none.
+pub(crate) fn without_cost_estimate(line: &str) -> Option<String> {
+    let mut frame: serde_json::Value = serde_json::from_str(line).ok()?;
+    if frame.get("type").and_then(serde_json::Value::as_str) != Some("result") {
+        return None;
+    }
+    let object = frame.as_object_mut()?;
+    let mut removed = object.remove("total_cost_usd").is_some();
+    removed |= object.remove("cost_usd").is_some();
+    if let Some(usage) = object.get_mut("modelUsage").and_then(serde_json::Value::as_object_mut) {
+        for entry in usage.values_mut().filter_map(serde_json::Value::as_object_mut) {
+            removed |= entry.remove("costUSD").is_some();
+        }
+    }
+    removed.then(|| frame.to_string())
+}
+
 /// The agent a spawn is for, as the endpoint step needs it.
 pub(super) struct Who {
     pub(super) id: String,
@@ -254,6 +273,18 @@ fn no_login(env: &mut HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clis_cost_estimate_is_taken_out_of_a_result_and_nothing_else_is() {
+        let line = r#"{"type":"result","total_cost_usd":0.008,"cost_usd":0.008,"num_turns":1,"usage":{"output_tokens":6},"modelUsage":{"llama3.2:1b":{"costUSD":0.008,"outputTokens":6}}}"#;
+        let out: serde_json::Value = serde_json::from_str(&without_cost_estimate(line).unwrap()).unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!({"type":"result","num_turns":1,"usage":{"output_tokens":6},"modelUsage":{"llama3.2:1b":{"outputTokens":6}}})
+        );
+        assert_eq!(without_cost_estimate(r#"{"type":"assistant","total_cost_usd":1}"#), None, "not a result frame");
+        assert_eq!(without_cost_estimate(r#"{"type":"result","num_turns":1}"#), None, "no figure to take out");
+    }
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()

@@ -218,6 +218,8 @@ fn names_route_credits(hay: &str) -> bool {
         || hay.contains("requires more credits")
         || hay.contains("insufficient credits")
         || hay.contains("insufficient balance")
+        // DeepSeek Harness's words when the 402 carries no JSON body to take a message from.
+        || hay.contains("request failed (402)")
 }
 
 /// The sentence of a route refusal in `text` (the gateway's own words, from where one begins to the end of its line or JSON

@@ -53,13 +53,14 @@ export function messageFromWire(wire: WireMessage, known: Map<string, ChatPrinci
 }
 
 /**
- * The name a conversation shows. A direct message is stored with no name (it is between two), so the pane titles it with the
- * other person: the first member who is not `me`, by name, else by id. Every other kind shows the name it was given.
+ * The name a conversation shows. A direct message is stored with no name (it is between two) and a group's name is optional,
+ * so the pane titles either with the others in it: their names (else ids), in the order they joined, joined by commas. A
+ * channel, and any conversation with a name, shows the name it was given.
  */
 export function titleOfWire(wire: WireConversation, me: ChatPrincipal | null): string {
-    if (wire.name || wire.kind !== "dm") return wire.name;
-    const other = wire.members.map((m) => m.principal).find((p) => !me || principalKey(p) !== principalKey(me));
-    return other ? other.name || other.id : wire.name;
+    if (wire.name || (wire.kind !== "dm" && wire.kind !== "group")) return wire.name;
+    const others = wire.members.map((m) => m.principal).filter((p) => !me || principalKey(p) !== principalKey(me));
+    return others.length > 0 ? others.map((p) => p.name || p.id).join(", ") : wire.name;
 }
 
 export function conversationFromWire(wire: WireConversation, me: ChatPrincipal | null = null): ChatConversation {
@@ -103,7 +104,7 @@ async function readMessage(id: string, known: Map<string, ChatPrincipal>): Promi
 }
 
 /** The calls that change a conversation: start one, its members, its mute, and who can be asked in. */
-function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people"> {
+function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people" | "blocked" | "block" | "unblock"> {
     return {
         async create(request) {
             return conversationFromWire(
@@ -125,6 +126,15 @@ function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient
         },
         async people() {
             return (await RpcApi.ChatPeopleCommand(TabRpcClient, {})).people;
+        },
+        async blocked() {
+            return (await RpcApi.ChatBlocksCommand(TabRpcClient, {})).blocked;
+        },
+        async block(principal) {
+            await refusing(() => RpcApi.ChatBlockCommand(TabRpcClient, { principal }));
+        },
+        async unblock(principal) {
+            await refusing(() => RpcApi.ChatUnblockCommand(TabRpcClient, { principal }));
         },
     };
 }
