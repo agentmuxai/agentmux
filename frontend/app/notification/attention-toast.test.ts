@@ -21,7 +21,7 @@ vi.mock("@/app/window/window-focus", () => ({ makeWindowFocusSignal: () => () =>
 vi.mock("@/app/block/pane-color-scheme", () => ({ paneRoleColor: () => undefined }));
 vi.mock("@/app/block/pane-identity", () => ({ isLightThemeActive: () => false }));
 vi.mock("./usenotification", () => ({ setNotificationAction: () => {} }));
-vi.mock("./attention-list", () => ({ attentionItems: () => [], attentionTint: (hex?: string) => hex }));
+vi.mock("./attention-list", () => ({ attentionItems: () => [], attentionTint: (hex?: string) => hex, attentionToastTint: (hex?: string) => hex }));
 vi.mock("./attention-go", () => ({ goToAttention: () => {} }));
 
 const item = (blockId: string, over: Partial<AttentionItem> = {}): AttentionItem => ({

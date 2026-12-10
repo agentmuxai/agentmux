@@ -24,6 +24,16 @@
     --menu-danger-text-color: color-mix(in srgb, var(--error-text-color) 65%, var(--main-text-color));
     --menu-separator-color: color-mix(in srgb, var(--menu-edge-color, var(--border-color)) 55%, var(--menu-bg-color, var(--modal-bg-color)));
     --toggle-bg-color: var(--border-color);
+    --inverse-bg-color: var(--main-text-color);
+    --inverse-text-color: var(--modal-bg-color);
+    --inverse-secondary-text-color: color-mix(in srgb, var(--secondary-text-color) 20%, var(--inverse-text-color));
+    --inverse-link-color: color-mix(in srgb, var(--link-color) 20%, var(--inverse-text-color));
+    --inverse-accent-color: color-mix(in srgb, var(--accent-color) 20%, var(--inverse-text-color));
+    --inverse-accent-fg-color: color-mix(in srgb, var(--accent-fg-color) 20%, var(--inverse-text-color));
+    --inverse-success-text-color: color-mix(in srgb, var(--success-text-color) 20%, var(--inverse-text-color));
+    --inverse-warning-text-color: color-mix(in srgb, var(--warning-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-text-color: color-mix(in srgb, var(--error-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-color: color-mix(in srgb, var(--error-color) 20%, var(--inverse-text-color));
     --toggle-thumb-color: var(--main-text-color);
     --toggle-checked-bg-color: var(--accent-color);
     --form-element-bg-color: var(--main-bg-color);

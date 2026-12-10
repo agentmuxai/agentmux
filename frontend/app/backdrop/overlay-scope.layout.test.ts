@@ -6,7 +6,8 @@
  * (docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md §7.4): a menu and a tooltip that carry the pane's scope
  * (overlay-scope.ts) are drawn with the pane's ink on its overlay surface, a step above the pane and never the same
  * colour as it, for every built-in backdrop on both sides. So are a dialog about the pane, which is mounted inside
- * it, and a toast about it.
+ * it; and a toast about it is the opposite, the pane's ink as its surface, so it never disappears into the pane
+ * (#49797).
  *
  * It compiles the real theme, the pane scope's stylesheet and the menu's, and gives a panel exactly the properties
  * `carryPaneScope` gives it. jsdom cannot resolve `var()` through a stylesheet, so this is a browser test; it skips,
@@ -139,6 +140,13 @@ function bytes(hex: string): Rgba {
     return [n(0), n(2), n(4), h.length >= 8 ? n(6) : 255];
 }
 
+/** `top` mixed over `under` at `pct`, as `#rrggbb`: what theme.scss's inverse content tokens are. */
+function mixHex(top: string, under: string, pct: number): string {
+    const [a, b] = [bytes(top), bytes(under)];
+    const channel = (i: number) => Math.round(a[i] * pct + b[i] * (1 - pct)).toString(16).padStart(2, "0");
+    return `#${channel(0)}${channel(1)}${channel(2)}`;
+}
+
 /** The same colour: to a byte when opaque; a see-through colour loses a little in the canvas's own arithmetic. */
 function expectColour(actual: Rgba, hex: string, what: string): void {
     const want = bytes(hex);
@@ -218,12 +226,16 @@ describe.skipIf(!BROWSER)("a panel opened from a pane with a backdrop", () => {
         expectTintOf(m.dialogFooter, d.ink.text, "the footer");
     });
 
-    it.each(cases)("$id: a toast about the pane is on its overlay surface, in its ink", ({ id, builtin, scheme }) => {
+    it.each(cases)("$id: a toast about the pane is its opposite — its ink as the surface, its overlay surface as the ink", ({ id, builtin, scheme }) => {
         const d = deriveBuiltin(builtin, scheme)!;
         const m = r[id];
-        expectColour(m.toast, d.surfaces.overlay, "the toast's surface");
-        expectColour(m.toastText, d.ink.text, "the toast's text");
-        expectColour(m.toastTitle, d.ink.success, "the toast's title");
-        expectTintOf(m.toastBorder, d.ink.text, "the toast's border");
+        // #49797: a toast is the opposite of what it floats over (theme.scss's --inverse-bg-color/--inverse-text-color),
+        // so on a pane with a backdrop its surface is the pane's ink and its text the pane's overlay surface.
+        expectColour(m.toast, d.ink.text, "the toast's surface");
+        expect(differ(m.toast, m.pane), "the toast is not the colour of the pane it lies over").toBe(true);
+        expectColour(m.toastText, d.surfaces.overlay, "the toast's text");
+        // Its title keeps the pane's success hue, a fifth of the way back toward the toast's text (theme.scss).
+        expectColour(m.toastTitle, mixHex(d.ink.success, d.surfaces.overlay, 0.2), "the toast's title");
+        expectTintOf(m.toastBorder, d.surfaces.overlay, "the toast's border");
     });
 });

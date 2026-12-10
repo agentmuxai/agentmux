@@ -24,8 +24,11 @@
 }
 
 .zoom-indicator-content {
-    background: rgba(0, 0, 0, 0.8);
-    color: white;
+    // The zoom-level notice is a toast too, so it is the opposite of the theme (#49797): a dark plate on a light
+    // theme, a light one on a dark theme, where the fixed black used to vanish into a dark page. The 0.9 alpha
+    // keeps the soft, see-through plate it had; the text is the theme's inverted text colour.
+    background: color-mix(in srgb, var(--inverse-bg-color) 90%, transparent);
+    color: var(--inverse-text-color);
     padding: var(--space-4) var(--space-8);
     border-radius: 0;
     font-size: 48px;
