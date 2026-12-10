@@ -143,6 +143,7 @@ const RUST_READS_FRONTEND = [
     /^frontend\/app\/store\/low-disk-levels\.json$/,
     /^frontend\/layout\/lib\/drop-splits\.json$/,
     /^frontend\/app\/view\/drone\/drone-kinds\.generated\.json$/,
+    /^frontend\/app\/view\/agent\/defaults\/free-route-models\.json$/,
 ];
 
 /**

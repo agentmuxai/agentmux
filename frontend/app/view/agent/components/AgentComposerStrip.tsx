@@ -54,6 +54,7 @@ import type { SessionStats } from "../../../agent-model/types";
 import { AgentRuntimeDropup } from "./AgentRuntimeDropup";
 import { harnessOffersChoice } from "../harness-options";
 import { RuntimeBadge } from "./RuntimeBadge";
+import { PaneFreeTag } from "./PaneFreeTag";
 import { shortenEmail } from "@/app/view/identity/identity-model";
 import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwidth";
 import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
@@ -613,6 +614,7 @@ function hostShellSlot(props: AgentComposerStripProps): Slot {
             return (
                 <>
                     {rowSide === "left" && shellBtn()}
+                    {!compact() && <PaneFreeTag providerId={props.providerId} agentMode={props.agentMode} meta={props.blockAtom?.()?.meta} />}
                     {hostBadge()}
                     {viewEye(props)}
                     {rowSide === "right" && shellBtn()}

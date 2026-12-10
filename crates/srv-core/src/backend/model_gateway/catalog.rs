@@ -248,6 +248,9 @@ const BEDROCK_CALL_MODELS: &[Model] = &[
 ];
 
 /// The routes, in the order the model panel lists them: OpenRouter, then Bedrock under it.
+///
+/// Google Antigravity's models are never listed here, nor its sign-in used for a route: Google's terms forbid using it as
+/// a model proxy for another harness's agent loop. Antigravity CLI runs only as its own agent.
 pub const ROUTES: &[Route] = &[
     Route {
         id: "openrouter",
@@ -453,6 +456,21 @@ mod tests {
             assert_eq!(cache_write_price(m), 0.0, "{}", m.id);
         }
         assert!(!route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap().is_free());
+    }
+
+    /// The app's Free tag on an agent type reads this file (`defaults/free-routes.ts`): it names the harnesses that reach a
+    /// free model and the free models, as the catalog has them.
+    #[test]
+    fn the_apps_list_of_free_models_matches_the_catalog() {
+        let file = include_str!("../../../../../frontend/app/view/agent/defaults/free-route-models.json");
+        let app: serde_json::Value = serde_json::from_str(file).unwrap();
+        let with_free: Vec<&Route> = ROUTES.iter().filter(|r| r.models.iter().any(Model::is_free)).collect();
+        assert_eq!(with_free.len(), 1, "the file names one route with free models");
+        assert_eq!(app["route"], with_free[0].label);
+        assert_eq!(app["keyLabel"], with_free[0].key_label);
+        assert_eq!(app["harnesses"], serde_json::json!(with_free[0].harnesses()));
+        let free: Vec<&str> = with_free[0].models.iter().filter(|m| m.is_free()).map(|m| m.label.trim_end_matches(" (free)")).collect();
+        assert_eq!(app["models"], serde_json::json!(free));
     }
 
     #[test]
