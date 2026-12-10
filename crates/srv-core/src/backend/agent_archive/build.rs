@@ -15,7 +15,7 @@ use super::definition::{PortableDefinition, RouteChoice};
 use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
-use crate::backend::bundle_conversation::{conversations, render};
+use crate::backend::bundle_conversation::{conversations, render, render_tail};
 use crate::backend::storage::agent_cli_source::{AgentCliSource, CLI_SOURCE_SYSTEM};
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
@@ -27,6 +27,8 @@ use crate::backend::transcript::withhold;
 pub const MAX_HISTORY_RAW_BYTES: i64 = 200 << 20;
 /// The most of the readable conversation file.
 const MAX_TRANSCRIPT_BYTES: usize = 20 << 20;
+/// The least of a session that is worth carrying as its newest part; a smaller room is left unused.
+const MIN_TAIL_BYTES: i64 = 1 << 20;
 
 /// What to put in.
 #[derive(Debug, Clone)]
@@ -138,18 +140,29 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
     let mut taken = 0i64;
     let mut kept = Vec::new();
     for conv in found {
-        if taken + conv.size > MAX_HISTORY_RAW_BYTES {
-            warnings.push(format!("{} ({} MiB) was left out: a saved file holds the newest {} MiB of a conversation until its history is kept in the compact form only", conv.path, conv.size >> 20, MAX_HISTORY_RAW_BYTES >> 20));
-            continue;
+        let room = MAX_HISTORY_RAW_BYTES - taken;
+        if conv.size <= room {
+            taken += conv.size;
+            kept.push((conv, None));
+        } else if room >= MIN_TAIL_BYTES {
+            // A session larger than what is left is not dropped: its newest part is carried, from a whole line, so a very long
+            // conversation still arrives with its recent history.
+            warnings.push(format!("{} ({} MiB) is carried as its newest {} MiB: the earlier part is not in the file, which holds at most {} MiB of conversation", conv.path, conv.size >> 20, room >> 20, MAX_HISTORY_RAW_BYTES >> 20));
+            taken += room;
+            kept.push((conv, Some(room)));
+        } else {
+            warnings.push(format!("{} ({} MiB) was left out: the file holds at most {} MiB of conversation, newest first", conv.path, conv.size >> 20, MAX_HISTORY_RAW_BYTES >> 20));
         }
-        taken += conv.size;
-        kept.push(conv);
     }
     // One session is in memory at a time: it is rendered, written to the file and turned into its readable piece, and
     // the session is dropped before the next is read. The pieces are small.
     let mut pieces: Vec<String> = Vec::new();
-    for conv in &kept {
-        let mut compact = render(store, &conv.zone).map_err(|e| ArchiveError::Io(e.to_string()))?;
+    for (conv, tail) in &kept {
+        let rendered = match tail {
+            Some(bytes) => render_tail(store, &conv.zone, *bytes),
+            None => render(store, &conv.zone),
+        };
+        let mut compact = rendered.map_err(|e| ArchiveError::Io(e.to_string()))?;
         if opts.scrub_shape {
             compact = scrub_lines(compact);
         }

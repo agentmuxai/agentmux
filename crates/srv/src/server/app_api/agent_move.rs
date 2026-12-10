@@ -351,7 +351,28 @@ fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize>
 fn contents_of(body: &Value) -> Vec<String> {
     let files = body["memory_files"].as_u64().unwrap_or(0);
     let sessions = body["sessions"].as_u64().unwrap_or(0);
-    vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")]
+    let mut lines = vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")];
+    // What the export cut or left out is said to the person who decides, not only in the source's answer.
+    lines.extend(body["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|w| w.starts_with("history/")).map(|w| format!("note: {w}")));
+    lines
+}
+
+/// What the history store holds of the agent, said before anything is stopped: how many conversations, how large, and what
+/// a move would leave behind (the file carries the newest part of a very long one) or that there is none to carry.
+fn history_facts(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Value {
+    let Some(store) = state.global_transcript_store.as_deref() else {
+        return json!({ "conversations": 0, "note": "this computer has no history store, so no conversation would be carried" });
+    };
+    match crate::backend::bundle_conversation::conversations(store, &target.id) {
+        Err(e) => json!({ "conversations": 0, "note": format!("the history store could not be read ({e}), so no conversation would be carried") }),
+        Ok(found) if found.is_empty() => json!({ "conversations": 0, "note": "the history store holds no conversation of this agent, so none would be carried" }),
+        Ok(found) => {
+            let bytes: i64 = found.iter().map(|c| c.size).sum();
+            let cap = crate::backend::agent_archive::build::MAX_HISTORY_RAW_BYTES;
+            let note = if bytes > cap { format!("{} MiB of conversation; the newest {} MiB would be carried", bytes >> 20, cap >> 20) } else { format!("{} MiB of conversation; all of it would be carried", bytes >> 20) };
+            json!({ "conversations": found.len(), "bytes": bytes, "note": note })
+        }
+    }
 }
 
 /// What starting a move comes to: the agent was already placed there and the move is finished, or the move goes on with this journal
@@ -449,6 +470,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         return Ok(json!({
             "dry_run": true, "agent": target.name, "to": host, "runs": runtime,
             "destination": dest.facts,
+            "history": history_facts(state, &target),
             "note": "Nothing was stopped or sent. The agent's history is carried as it is: a secret someone pasted into a conversation is in it. The person at the destination decides before anything is taken.",
         }));
     }

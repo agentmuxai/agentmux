@@ -63,6 +63,30 @@ pub fn render(store: &FileStore, zone: &str) -> Result<String, StoreError> {
     Ok(compact_ndjson(&output, &live))
 }
 
+/// The compact form of the newest part of one session: the last `max_bytes` of its `output` from the first whole line, and
+/// `output.live`, read in one snapshot. For a session too large to carry whole; the part before is left out, not rendered.
+pub fn render_tail(store: &FileStore, zone: &str, max_bytes: i64) -> Result<String, StoreError> {
+    store.read_snapshot(|r| {
+        let Some(file) = r.file(zone, OUTPUT_FILE)? else { return Ok(String::new()) };
+        let start = (file.size - max_bytes.max(0)).max(0);
+        let mut output = r.bytes(zone, OUTPUT_FILE, start, file.size - start)?.unwrap_or_default();
+        if start > 0 {
+            // The cut is inside a line: begin at the next one.
+            match output.iter().position(|b| *b == b'\n') {
+                Some(i) => {
+                    output.drain(..=i);
+                }
+                None => output.clear(),
+            }
+        }
+        let live = match r.file(zone, LIVE_FILE)? {
+            Some(f) if f.size > 0 => r.bytes(zone, LIVE_FILE, 0, f.size)?.unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        Ok(compact_ndjson(&output, &live))
+    })
+}
+
 /// The compact form of `output` followed by the fragments in `live`, with every value srv holds secret withheld.
 pub fn compact_ndjson(output: &[u8], live: &[u8]) -> String {
     let text = String::from_utf8_lossy(output);
@@ -171,6 +195,20 @@ mod tests {
         assert!(conversations(&fs, "agent:other").unwrap().is_empty());
         assert!(conversations(&fs, "").unwrap().is_empty());
         assert_eq!(render(&fs, "agent:nobody:current").unwrap(), "");
+    }
+
+    #[test]
+    fn the_newest_part_of_a_session_begins_at_a_whole_line() {
+        let fs = FileStore::open_in_memory().unwrap();
+        let lines = [user("one"), assistant("m1", "first answer"), user("two"), assistant("m2", "second answer")];
+        let body = lines.join("\n") + "\n";
+        put(&fs, "agent:agent-1:current", OUTPUT_FILE, &body);
+        // Room for the last two lines and the end of the one before: that one is cut and dropped whole.
+        let room = (lines[2].len() + lines[3].len() + 2 + 5) as i64;
+        assert_eq!(render_tail(&fs, "agent:agent-1:current", room).unwrap(), format!("{}\n{}\n", lines[2], lines[3]));
+        // All of it when it fits, and nothing for a session that is not there.
+        assert_eq!(render_tail(&fs, "agent:agent-1:current", 1 << 20).unwrap(), body);
+        assert_eq!(render_tail(&fs, "agent:nobody:current", 10).unwrap(), "");
     }
 
     #[test]

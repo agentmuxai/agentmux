@@ -428,8 +428,10 @@ fn set_seat(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) -> bool {
     }
 }
 
-/// The definition this import makes: the archive's allowlisted fields, and nothing a computer decides (no working folder,
-/// accounts, shell, flags, environment, container image or ambient login).
+/// The definition this import makes: the archive's allowlisted fields, and nothing a computer decides (no accounts, shell, flags,
+/// environment, container image or ambient login). The working folder is this computer's own default for the agent's name, named
+/// outright: a blank one makes the memory record treat the folder as shared, so the agent's memory would never be written to it.
+/// A container agent has none (its folder is in its container).
 fn definition_of(plan: &Plan) -> AgentDefinition {
     let d = &plan.definition;
     let slug = match plan.mode {
@@ -453,6 +455,7 @@ fn definition_of(plan: &Plan) -> AgentDefinition {
         "agent_type": runtime::agent_type(plan.container),
         "environment": runtime::environment(plan.container),
         "container_image": runtime::image(plan.container),
+        "working_directory": if plan.container { String::new() } else { crate::backend::storage::agents::default_agent_working_dir(&plan.name) },
         "branch_label": d.branch_label,
         "conversation_visibility": d.conversation_visibility,
         "is_seeded": 0,
