@@ -118,6 +118,7 @@ fn request(auth: UiAutomationAuth, brief: &str) -> SpawnAgentRequest {
         brief: brief.into(),
         container: Default::default(),
         route: Default::default(),
+        pane: false,
         user_instruction: String::new(),
     }
 }
@@ -751,7 +752,7 @@ async fn with_no_account_that_can_run_nothing_is_started() {
 // ---- spawn_many (the countdown buttons spec §5) ----
 
 fn spec(name: &str, brief: &str) -> SpawnWorkerSpec {
-    SpawnWorkerSpec { name: Some(name.into()), model: None, effort: None, account: None, brief: brief.into(), container: Default::default(), route: Default::default() }
+    SpawnWorkerSpec { name: Some(name.into()), model: None, effort: None, account: None, brief: brief.into(), container: Default::default(), route: Default::default(), pane: false }
 }
 
 async fn spawn_many_via_http(state: &AppState, auth: UiAutomationAuth, workers: Vec<SpawnWorkerSpec>) -> (StatusCode, serde_json::Value) {
@@ -1254,4 +1255,40 @@ async fn an_agent_whose_set_up_failed_holds_no_gateway_token() {
     create::discard_created(&state, &made.id).await;
     assert!(token::grant_for(&minted).is_none(), "the token ended with the agent");
     assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.id != made.id));
+}
+
+/// An agent that starts another gets it running with no pane unless it asks for one: the open is a start (the block is parked,
+/// nothing is placed beside the leader), and the block is still marked as the leader's worker.
+#[test]
+fn a_worker_has_no_pane_unless_its_leader_asks_for_one() {
+    let leader = Leader { block_id: "boss-pane".into(), def: test_agent_def("boss-def", "Boss", "claude", "host", 1, "") };
+    let worker = test_agent_def("worker-def", "Boss worker 1", "claude", "host", 1, "");
+
+    let (cmd, meta) = worker_open_plan(&leader, &worker, "tab-1", false, true);
+    assert!(meta.contains_key(super::agent_attach::START_PARKED), "no pane: the open is a start, parked");
+    assert_eq!((cmd.split_direction, cmd.split_reference_block_id, cmd.focus), (None, None, Some(false)), "nothing is placed in the layout");
+    assert_eq!(meta[COACHED_BY_META_KEY]["block_id"], "boss-pane", "it is still the leader's worker");
+
+    let (cmd, meta) = worker_open_plan(&leader, &worker, "tab-1", true, true);
+    assert!(!meta.contains_key(super::agent_attach::START_PARKED), "a pane: placed in the layout, not parked");
+    assert_eq!((cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref()), (Some("right"), Some("boss-pane")), "right of the leader's pane");
+    assert_eq!(meta[COACHED_BY_META_KEY]["id"], "boss-def");
+
+    // A team tab the leader is not in has its own layout: a pane there is not split off the leader's.
+    let (cmd, _) = worker_open_plan(&leader, &worker, "team-tab", true, false);
+    assert_eq!((cmd.split_direction, cmd.split_reference_block_id), (None, None));
+}
+
+/// The request and the batch's worker ask for a pane with `pane`, and leave it out by default.
+#[test]
+fn a_spawn_request_asks_for_a_pane_only_when_it_says_so() {
+    let r = request(UiAutomationAuth { agent_id: "boss".into(), ts_secs: 0, sig: String::new() }, "do it");
+    assert!(!r.pane);
+    assert!(!serde_json::to_value(&r).unwrap().as_object().unwrap().contains_key("pane"), "a default request carries no pane key");
+    let mut asked = r.clone();
+    asked.pane = true;
+    assert_eq!(serde_json::to_value(&asked).unwrap()["pane"], true);
+    let back: SpawnAgentRequest = serde_json::from_value(serde_json::to_value(&asked).unwrap()).unwrap();
+    assert!(back.pane);
+    assert!(!spec("w", "b").pane);
 }

@@ -118,6 +118,10 @@ pub struct SpawnAgentRequest {
     pub container: ContainerAsk,
     #[serde(flatten)]
     pub route: RouteAsk,
+    /// Show the worker in a pane beside its leader's. Absent or false: it runs with no pane (parked), reachable by message, in
+    /// the Swarm and in Agents status, and the person opens its pane from the Swarm when they want to watch it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pane: bool,
     /// The user's own words in this turn asking for it, verbatim; empty when
     /// the user didn't ask. Checked like `QuitSelf`'s (`self_quit::gate`).
     #[serde(default)]
@@ -141,6 +145,9 @@ pub struct SpawnWorkerSpec {
     pub container: ContainerAsk,
     #[serde(flatten)]
     pub route: RouteAsk,
+    /// Show this worker in a pane beside its leader's; absent or false: no pane (see `SpawnAgentRequest::pane`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pane: bool,
 }
 
 /// `POST /api/v1/agent/spawn_many`: several workers at once, with one approval for all of them
