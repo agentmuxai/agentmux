@@ -7,6 +7,7 @@
 
 use std::process::{Command, Stdio};
 
+use agentmux_common::win32::NoWindow;
 use agentmux_common::DataPaths;
 
 use crate::cli_output::fail;
@@ -52,7 +53,11 @@ pub fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool
     if let Some(state_file) = state::client_state_file(live.is_some(), &paths.instance_dir) {
         command.env("AGENTMUX_SERVER_STATE_FILE", state_file);
     }
+    // Without `capture` the person's own console is kept: `open` asks them to confirm the page there, and `logout` and
+    // `sessions` print their lines. With it the output is taken back instead, so no console is wanted, and a capture made
+    // from a program with no console of its own would otherwise open one on the person's desktop.
     if capture {
+        command.no_window();
         return match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
             Ok(out) => (out.status.code().unwrap_or(3), String::from_utf8_lossy(&out.stdout).into_owned()),
             Err(_) => (3, String::new()),
