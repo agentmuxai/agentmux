@@ -74,6 +74,20 @@ fn downgrade_untrusted_reagent(req: &mut InjectionRequest) {
     }
 }
 
+/// The tier of a service this machine's registry admitted (Jekt v2 part 4, section 4): `coord` by default, `info` when its entry
+/// says so, and `sensitive` only when the envelope declared it, never from a keyword in its words. A service is no proven agent, so
+/// a sensitive one stops the receiving agent like any sender no one has proven.
+fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
+    use jekt_core::envelope::Tier;
+    let admitted = req.v2.as_ref()?.service.as_deref()?;
+    let effective_tier = match admitted.tier {
+        Tier::Info => "info",
+        Tier::Coord => "coord",
+        Tier::Sensitive => "sensitive",
+    };
+    Some(TierDecision { effective_tier, requires_stop: effective_tier == "sensitive" })
+}
+
 // Determine effective jekt tier.
 // Escalation rules (spec §5.2, extended by
 // SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2, by
@@ -130,6 +144,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // declared tier say. A message in Chat is not an approval of anything, so it can't ask for one either.
     if req.chat.is_some() {
         return TierDecision { effective_tier: "info", requires_stop: false };
+    }
+    if let Some(decision) = service_tier(req) {
+        return decision;
     }
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
