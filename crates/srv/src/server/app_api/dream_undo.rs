@@ -64,7 +64,7 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
 }
 
 /// Apply one operation of a dream although a check refused it (or it was never applied): the person chose it, and the dream
-/// says so. A dream a check refused as a whole becomes `partly_applied`.
+/// says so. A dream a check refused as a whole, or one still waiting for a decision, becomes `partly_applied`.
 pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str, by: &str, now_ms: i64) -> Result<Ran, String> {
     const L: &str = "dream.apply_op";
     let lock = decision_lock(dream_id);
@@ -98,8 +98,9 @@ pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str,
     // An operation whose steps were all done already has none left to run: note it now.
     state.id_store.dream_op_set_applied(&one[0].id, &note_for(&target, &one[0])).map_err(|e| format!("{L}: store: {e}"))?;
     let _ = state.id_store.dream_note(&dream.id, &format!("{} applied anyway by {by}", one[0].filename));
-    if dream.state == dstate::REFUSED {
-        move_to(state, &dream, dstate::REFUSED, dstate::PARTLY, by, now_ms, L)?;
+    // A dream with one operation applied by hand is partly applied, so that operation can be undone like any other.
+    if dream.state == dstate::REFUSED || dream.state == dstate::READY {
+        move_to(state, &dream, &dream.state, dstate::PARTLY, by, now_ms, L)?;
     }
     Ok(Ran::Done { steps: n })
 }

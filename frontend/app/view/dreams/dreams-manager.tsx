@@ -131,9 +131,12 @@ function OpView(props: {
     const [failed, setFailed] = createSignal<string | null>(null);
     // The files an undo stopped at: the person is shown what a restore would write, and chooses it or not.
     const [stale, setStale] = createSignal<string[]>([]);
+    // The files an apply stopped at: nothing was applied, so there is nothing to restore.
+    const [moved, setMoved] = createSignal<string[]>([]);
     const run = (what: OpAction) => {
         setBusy(what);
         setFailed(null);
+        setMoved([]);
         const cmd = { id: props.dreamId, op_id: props.op.id };
         const call =
             what === "applyAnyway"
@@ -141,7 +144,9 @@ function OpView(props: {
                 : RpcApi.DreamRevertCommand(TabRpcClient, what === "restore" ? { ...cmd, restore: true } : cmd);
         call.then(
             (r) => {
-                setStale(r.stale);
+                // Only an undo that a file stopped offers a restore; an apply that a file stopped only says so.
+                if (what === "applyAnyway") setMoved(r.stale);
+                else setStale(r.stale);
                 // Nothing changed when a file stopped it: the panel stays, and the operations are not read again under it.
                 return r.stale.length > 0 ? Promise.resolve() : props.onChanged(r);
             },
@@ -173,6 +178,9 @@ function OpView(props: {
             </pre>
             <Show when={failed()}>
                 <Notice tone="danger">{failed()}</Notice>
+            </Show>
+            <Show when={moved().length > 0}>
+                <Notice tone="warning">{t("memory.dreams.decision.stale", { files: moved().join(", ") })}</Notice>
             </Show>
             <Show when={stale().length > 0}>
                 <div class="dreams-restore">

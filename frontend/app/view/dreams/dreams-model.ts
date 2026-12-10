@@ -198,7 +198,7 @@ export function opDecisionsFor(
 ): OpDecision[] {
     const applied = o.applied_version_id !== "" && !o.undone;
     if (applied && (dreamState === "applied" || dreamState === "partly_applied")) return ["undo"];
-    const decided = dreamState === "applied" || dreamState === "partly_applied" || dreamState === "refused" || dreamState === "ready";
+    const decided = dreamState === "applied" || dreamState === "partly_applied" || dreamState === "refused";
     if (o.check === "refused" && o.applied_version_id === "" && decided) return ["applyAnyway"];
     return [];
 }

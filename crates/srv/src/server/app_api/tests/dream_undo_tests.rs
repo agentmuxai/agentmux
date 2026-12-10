@@ -209,3 +209,14 @@ async fn applying_one_operation_anyway_makes_a_refused_dream_partly_applied() {
     assert_eq!(read(&state, "c.md").as_deref(), Some("C"));
     assert_eq!(dream_state(&state), dstate::PARTLY);
 }
+
+#[tokio::test]
+async fn applying_one_operation_anyway_on_a_ready_dream_makes_it_partly_applied_so_it_can_be_undone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent(tmp.path());
+    dream_in(&state, dstate::READY);
+    assert_eq!(dream_apply_op_impl(&state, "d1", "o2", "person", NOW + 1).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(dream_state(&state), dstate::PARTLY);
+    dream_undo_op_impl(&state, "d1", "o2", false, "person", NOW + 2).unwrap();
+    assert_eq!(read(&state, "c.md"), None);
+}

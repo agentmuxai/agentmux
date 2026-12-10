@@ -407,6 +407,14 @@ describe("Memory → Dreams: checks and one operation at a time", () => {
         await waitFor(() => expect(rpc.DreamApplyCommand).toHaveBeenCalledWith({}, { id: "d1", op_id: "o1" }));
     });
 
+    it("says nothing was applied, and offers no restore, when a file stops an apply anyway", async () => {
+        await open(dream({ state: "partly_applied" }), [checked({ check: "refused", check_by: "checker", check_why: "no" })]);
+        rpc.DreamApplyCommand.mockResolvedValue({ state: "partly_applied", steps: 0, stale: ["notes.md"] });
+        fireEvent.click(screen.getByRole("button", { name: "Apply anyway" }));
+        expect(await screen.findByText(/Nothing was changed\. These files are not as the dream found them: notes\.md/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Restore as a new version" })).toBeNull();
+    });
+
     it("offers a refused dream no whole-dream decision, and a partly applied one a revert", async () => {
         await open(dream({ state: "refused" }), [checked({ check: "refused", check_by: "rule", check_why: "x" })]);
         expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
