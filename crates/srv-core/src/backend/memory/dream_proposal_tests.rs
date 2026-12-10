@@ -384,7 +384,7 @@ fn text_before_the_answer_a_second_object_and_an_unclosed_one_are_refused() {
 
 #[test]
 fn braces_and_quotes_inside_a_string_do_not_end_the_answer() {
-    let text = "a } b { \"c\" \ d\n";
+    let text = "a } b { \"c\" \\ d\n";
     let out = run(json!({"ops": [{"op": "add", "file": "a.md", "new_text": text, "reason": "r", "evidence": []}]}));
     assert_eq!(out.ops.len(), 1);
     assert_eq!(out.ops[0].new_text, text);
