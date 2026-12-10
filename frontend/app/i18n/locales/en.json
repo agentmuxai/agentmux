@@ -5832,6 +5832,7 @@
     "drone.view.zoomIn": "Zoom in",
     "drone.view.zoomOut": "Zoom out",
     "drone.view.fit": "Fit view",
+    "drone.agentPicker.label": "Your agents",
     "drone.field.task": "Task",
     "drone.field.taskHint": "{{...}} interpolation supported",
     "drone.field.if": "if",
