@@ -66,6 +66,17 @@ One rule, stated for the whole picker:
 
 Counts are for the 18 providers in `cli-catalog.ts`. **Mux Code is not in `cli-catalog.ts` and has no card today**; it would take Local as soon as it has one. Claims are from the report; "checked 2026-10-29" is the date on each.
 
+### Free through a model route (added 2026-12-10)
+
+An agent type that reaches a free model through a model route is also Free, with no sign-in or subscription: the person adds their own key for the route and picks the model in the pane's model menu. The operator asked for the tag on every type that can drive a free model. Today that is OpenRouter's free models on Claude Code, Codex, Grok Build, OpenCode, Pi and Hermes.
+
+- The facts are in `defaults/free-route-models.json`; a test in the gateway's catalog holds the file equal to the catalog, so a harness or free model added or dropped there changes the tag.
+- A type with a free tier of its own keeps that tooltip, with one line about the route when a line is left.
+- The route's tooltip says which models, how to use them, and that they are not private; a local model is.
+- An open pane shows the tag beside NATIVE / CONTAINER: "Free" while it is on a free model, otherwise "Free option", so a pane on a paid plan never says it is free. A narrow strip leaves it out.
+
+The sections below are about a sign-in's own free tier.
+
 ### Free (7)
 
 A provider gets Free only when its data entry has a `free` block, every claim in it has a source and a date, and the date is fresh (§5). Tooltip lines are generated from the data; the wording below is what the data says.

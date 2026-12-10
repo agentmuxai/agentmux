@@ -339,11 +339,11 @@ describe("AgentCard tags", () => {
         expect(container.querySelector(".ui-tag--neutral")?.textContent).toContain("Local");
     });
 
-    it("gives Codex Local and no Free, and Claude Code Local and no Free", () => {
+    it("gives Codex and Claude Code both Free, for the route's free models, and Local", () => {
         for (const provider of ["codex", "claude"]) {
             cleanup();
             const { container } = renderTags(provider);
-            expect(chipLabels(container)).toEqual(["Local"]);
+            expect(chipLabels(container)).toEqual(["Free", "Local"]);
         }
     });
 

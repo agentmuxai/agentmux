@@ -16,7 +16,9 @@ import {
     freeTagFor,
     localTagFor,
     matchesFilters,
+    onFreeModelTag,
     plainNoteFor,
+    providerFreeTag,
     type CardFilter,
 } from "./provider-access-model";
 
@@ -94,11 +96,11 @@ describe("who gets which tag", () => {
     const tagged = (label: "Free" | "Local") =>
         PROVIDER_ACCESS.map((a) => a.provider).filter((p) => accessTagsFor(p, CHECKED).some((t) => t.label === label));
 
-    it("gives Free to four providers", () => {
-        expect(tagged("Free").sort()).toEqual(["copilot", "gemini", "grok", "opencode"]);
+    it("gives Free to the four with a tier of their own and the four more that reach a free route model", () => {
+        expect(tagged("Free").sort()).toEqual(["claude", "codex", "copilot", "gemini", "grok", "hermes", "opencode", "pi"]);
     });
 
-    it("gives Codex no Free tag until it is tested on a real Free account, and Claude Code none either", () => {
+    it("gives Codex no free tier of its own until it is tested on a real Free account, and Claude Code none either", () => {
         expect(freeTagFor(getProviderAccess("codex"), CHECKED)).toBeNull();
         expect(freeTagFor(getProviderAccess("claude"), CHECKED)).toBeNull();
     });
@@ -185,7 +187,7 @@ describe("the Free and Local tags", () => {
     it("keeps Codex's plain answer and its Responses API line for the card's tooltip and panel", () => {
         const tag = localTagFor(getProviderAccess("codex"), CHECKED)!;
         expect(tag.lines.join(" ")).toContain("Responses API");
-        expect(tag.lines.join(" ")).toContain("No verified free cloud route");
+        expect(tag.lines.join(" ")).toContain("No verified free OpenAI route");
         expect(plainNoteFor("codex", CHECKED)?.text).toContain("isn't confirmed");
     });
 
@@ -213,9 +215,9 @@ describe("the card filters", () => {
     });
 
     it("narrows: more than one selected keeps only a card that passes them all", () => {
-        expect(names(["free"])).toEqual(["opencode", "gemini"]);
-        expect(names(["free", "local"])).toEqual(["opencode"]);
-        expect(names(["free", "local", "installed"])).toEqual(["opencode"]);
+        expect(names(["free"])).toEqual(["opencode", "gemini", "codex", "claude"]);
+        expect(names(["free", "local"])).toEqual(["opencode", "codex", "claude"]);
+        expect(names(["free", "local", "installed"])).toEqual(["opencode", "claude"]);
     });
 
     it("counts Installed only for a card the probe found, never one it hasn't answered for", () => {
@@ -223,8 +225,8 @@ describe("the card filters", () => {
     });
 
     it("gives each chip the count it would leave on top of what is selected", () => {
-        expect(filterCounts(cards, none, CHECKED)).toEqual({ free: 2, local: 4, installed: 3 });
-        expect(filterCounts(cards, new Set<CardFilter>(["free"]), CHECKED)).toEqual({ free: 2, local: 1, installed: 2 });
+        expect(filterCounts(cards, none, CHECKED)).toEqual({ free: 4, local: 4, installed: 3 });
+        expect(filterCounts(cards, new Set<CardFilter>(["free"]), CHECKED)).toEqual({ free: 4, local: 3, installed: 3 });
     });
 
     it("has the three chips the spec names", () => {
@@ -272,5 +274,39 @@ describe("the free sign-up guide", () => {
         expect(g.steps.join(" ")).toMatch(/device-code/);
         expect(g.signupUrl).toBe("https://grok.com/pricing");
         expect(g.checked).toEqual({ date: "2026-12-06", state: "fresh", text: "checked 2026-12-06" });
+    });
+});
+
+describe("free models through a route", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+
+    it("tags an agent type with no free tier of its own, naming the models and that they are not private", () => {
+        for (const provider of ["claude", "codex", "pi", "hermes"]) {
+            const tag = providerFreeTag(provider, now)!;
+            expect(tag.label, provider).toBe("Free");
+            expect(tag.lines).toHaveLength(4);
+            expect(tag.lines[0]).toBe("Free models through OpenRouter");
+            expect(tag.lines[1]).toContain("Nemotron 3 Ultra");
+            expect(tag.lines[3]).toContain("Not private");
+            expect(accessTagsFor(provider, now)[0].label).toBe("Free");
+        }
+    });
+
+    it("keeps a sign-in's own tier first, and names the route only when a line is left", () => {
+        expect(providerFreeTag("grok", now)!.lines.at(-1)).toContain("OpenRouter");
+        expect(providerFreeTag("opencode", now)!.lines).toHaveLength(4);
+        expect(providerFreeTag("copilot", now)!.lines.join(" ")).not.toContain("OpenRouter");
+    });
+
+    it("gives none to a type no free route serves", () => {
+        expect(providerFreeTag("muse", now)).toBeNull();
+        expect(providerFreeTag("dsh", now)).toBeNull();
+    });
+
+    it("says a pane is on a free model only for a free variant", () => {
+        const on = { model: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra (free)", routeLabel: "OpenRouter" };
+        expect(onFreeModelTag("claude", on, now)!.lines[0]).toBe("Nemotron 3 Ultra via OpenRouter: no charge, requests are limited.");
+        expect(onFreeModelTag("claude", { ...on, model: "z-ai/glm-5.3" }, now)).toBeNull();
+        expect(onFreeModelTag("claude", null, now)).toBeNull();
     });
 });

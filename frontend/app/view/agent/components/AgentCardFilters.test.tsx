@@ -39,7 +39,7 @@ const chip = (name: string) => screen.getByRole("button", { name: new RegExp(nam
 describe("AgentCardFilters", () => {
     it("shows each chip with the number of cards it would leave", () => {
         render(() => <Harness />);
-        expect(chip("Free").textContent).toContain("1");
+        expect(chip("Free").textContent).toContain("2");
         expect(chip("Local").textContent).toContain("1");
         expect(chip("Installed").textContent).toContain("2");
     });
