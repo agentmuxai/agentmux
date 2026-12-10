@@ -12,7 +12,7 @@ import {
     useChromeNodeModel,
     useDraggedTab,
     useLatchedChromeVm,
-    useMinimizedMembers,
+    useOffscreenMembers,
     usePaneKinds,
     useScopedNodeModel,
     useShownBlockId,
@@ -62,7 +62,7 @@ export function PaneLeafChrome(props: { nodeModel: NodeModel }): JSX.Element {
     const scopedNodeModel = useScopedNodeModel(nodeModel, activeBlockId, hoisted, scopes);
     const members = useStackMembers(nodeModel, shownBlockId, scopes, draggedTab);
     useAgentMountWatch(nodeModel, shownBlockId, members);
-    useMinimizedMembers(nodeModel, members.stackBlockIds);
+    useOffscreenMembers(nodeModel, members.stackBlockIds);
     const chromeNodeModel = useChromeNodeModel(nodeModel, activeBlockId, scopes, shownBlockId);
 
     const content = renderPaneMembers({

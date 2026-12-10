@@ -1,6 +1,6 @@
 # Minimize, maximize and close: one control path that paints first, with guards
 
-**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is merged (PR 8755, §5.1); step 3, the retire queue for a closed pane's view, is described in §5.2.
+**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is merged (PR 8755, §5.1); step 3, the retire queue for a closed pane's view, is described in §5.2. Step 5, Restore from a maximized pane, is in §5.4 and its PR.
 **Author:** Loap-3@narko (2026-11-27).
 **Scope:** `frontend/layout/lib/layoutNodeModels.ts` (the three header handlers), `layoutMinimize.ts`, `layoutMinimizeMergeApply.ts`, `layoutMagnify.ts` (`closeNode`), `layoutGeometry.ts` (`updateTree`), `frontend/app/tab/tabcontent.tsx` (`beforeNodeDelete`), `frontend/app/window/window-close.ts`, `frontend/app/block/blockframe.tsx`, the view registry's pane-type teardown, and a new module for the control path. Nothing here is built yet.
 
@@ -154,6 +154,49 @@ Not built in this step, as listed above: the retire queue (a closing pane's view
 A pane's view model is disposed through `afterControlPaint` (`block.tsx`'s unmount cleanup), so when a control's Close takes the pane out of the layout, the view's teardown (`vm.dispose`: a terminal's GPU context, an editor's document, a widget's frame) runs after the frame that shows the pane gone, one view to a task, and in the click's own task when no control is applying. The pane's registration (`unregisterBlockComponentModel`, the active view model) is still cleared in the click, so nothing finds the retiring view model in the meantime. A test mounts a real `Block`, unmounts it inside a control and checks the dispose waits for the frame.
 
 Not moved: the cleanups a view's own components register with Solid (they still run in the click's task), and a closing pane's subscriptions, which can still write for the one frame before its dispose.
+
+### 5.4 What step 5 built: Restore from a maximized pane (task #49787)
+
+**Requirement:** restoring a pane that was maximized must show the tab's layout in the click's frame, with no delay after
+the click. **Found, from the code and a recorded restore:** the restore's handler is not the cost. One measured restore
+was 303 ms click-to-paint with a 5 ms handler (another, a maximized vault, 182 ms with 32 ms) — the frame after the
+handler. That frame took 301 ms, 128 ms of it style and layout, and nine `ResizeObserver`-driven `scroll-follow` size
+changes ran just before it.
+
+The cause is how the tiles behind a maximized pane were hidden. `.tile-node.tile-hidden { display: none }` collapsed
+every tile to 0×0, which is what sets browser panes' native pages aside (the host's airspace logic hides a 0×0 page) but
+also throws away the layout tree of every pane in the tab. Restoring turned nine heavy panes (agent documents with
+virtualised transcripts, terminals, an editor) back into layout and painted them in one frame — the 301 ms. Maximizing
+was cheap (17 to 30 ms) because collapsing is cheap.
+
+**Built, with tests:** a hidden tile keeps its layout, and only its leaf is hidden: `opacity: 0`, `pointer-events: none`
+and the `inert` attribute on the tile (`tilelayout.scss`, `TileLayout.core.tsx`). Opacity is a group property — nothing
+inside paints through it, so a descendant that sets `visibility: visible` (a settings Reset button does) cannot escape
+it, only the leaf is recomputed, and a restore is one compositor change — and `inert` keeps the hidden pane's controls
+out of the tab order and off the pointer, which `display: none` used to do. Only the leaf is targeted
+(`.tile-node.tile-hidden > .tile-leaf`), so the maximized pane's own leaf, moved into the magnify overlay, is not hidden
+with the tiles it left. A browser pane cannot be hidden by CSS, so every tab behind a maximized pane is dormant in the
+one visibility signal (`pane-magnify-hidden.ts` folded into `pane-tab-visibility.ts`, set by `pane-leaf-state.ts`'s
+`useOffscreenMembers`), which collapses its native page to 0×0 exactly as a minimized pane's does. Two panes stay on
+screen while another is maximized and stay active: the maximized pane itself, and a pinned pane the pin layer draws while
+a pane of its own tab is maximized (`drawnInLayer`, pin-layer.tsx), whose leaf the pin layer holds. Restore is now a
+compositor change on boxes that never moved; nothing behind the restored pane is laid out or resized, so the
+`ScrollFollow` observers do not fire either.
+
+`visibility: hidden` was the first hiding tried: it also keeps the layout, but it is inherited, so hiding thirteen tiles
+recomputed the style of every descendant in them, and the layout read that moves the magnified leaf (`moveLeaf` /
+`scrollPositions`) paid for all of it — 21 → 120 ms in that read, and maximizing became slower than with `display: none`
+(worst frame 84 → 167 ms). Opacity does not inherit, which is why the build hides with it. The click lab's before/after
+numbers for this design are in the PR that built it (#9805).
+
+Keeping their layout means a pane behind a maximized one would lay out on every frame of a window resize, the starvation
+a minimized pane's content is already spared (`window-resize.ts`). Such a pane takes the same path: it is marked
+`tile-magnified-away.tile-resize-skip`, which hides its layout with `content-visibility` while the window resizes, and it
+catches up one pane per idle period after the resize settles.
+
+**Not changed:** the restore's handler (`restoreMaximizedNode`, already local in the click and not dimmed, §5.3), the
+geometry, the focus move, and the layout send after paint. The fix is the hiding technique, not the control path.
+`tilelayout.magnify-restore.test.ts` keeps the hiding rule a visibility toggle.
 
 ### 5.3 What step 4 built: Minimize and Maximize answer in the click's frame
 
