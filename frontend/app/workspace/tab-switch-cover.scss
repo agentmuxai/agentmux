@@ -8,8 +8,10 @@
     position: absolute;
     inset: 0;
     z-index: var(--z-tab-switch-cover);
-    // The theme's own background, which is black in the dark theme: the cover is the window tab blanked out.
-    background: var(--main-bg-color);
+    // The theme's opaque surface (`--modal-bg-color`), near-black in the dark theme: the cover is the window tab
+    // blanked out, so it must not show the tab through it, and `--main-bg-color` follows `--window-opacity`
+    // (themes/floating-surfaces.test.ts).
+    background: var(--modal-bg-color);
     pointer-events: auto;
 
     // The mark at the startup splash's size (index.html #startup-loading draws the same four-block turn at 96px),
