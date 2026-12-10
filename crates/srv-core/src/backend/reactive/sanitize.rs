@@ -720,6 +720,24 @@ fn v2_marker_fields(v2: Option<&crate::backend::jekt_v2::Delivery>, reply_none: 
     }
 }
 
+/// The marker's `QUOTE=` field for a quote the envelope carried (draft 8.5): its status, who typed it and the start of its hash; an
+/// invalid quote has only its status.
+fn quote_marker_field(quote: &crate::backend::jekt_v2::Quoted) -> String {
+    match &quote.typed {
+        Some(t) => format!(" QUOTE={}:{}:{}", quote.status, capped_field(&t.person, 40), marker_field(&t.hash8)),
+        None => format!(" QUOTE={}", quote.status),
+    }
+}
+
+/// The block after the body that shows a quote that is not invalid (draft 8.5). The words go through the same sanitising and
+/// quoting of marker-like text as a body does; who typed them and to whom come from the checked quote, not from the sender's body.
+fn quoted_block(quote: &crate::backend::jekt_v2::Quoted) -> String {
+    let Some(t) = &quote.typed else { return String::new() };
+    let time = chrono::DateTime::from_timestamp(t.at, 0).map(|d| d.format("%Y-%m-%d %H:%M:%SZ").to_string()).unwrap_or_else(|| t.at.to_string());
+    let words = neutralize_markers(&sanitize_message(&t.text));
+    format!("\n[QUOTED, typed by {} at {time} to {}, {}]\n{words}\n[/QUOTED]", capped_field(&t.person, 40), capped_field(&t.agent, 40), quote.status)
+}
+
 /// The sender an unproven message's marker names (tmux support spec §7.2). The `?` means "not an agent id", so no
 /// reply hint follows, and no agent can be addressed by it.
 pub const UNPROVEN_FROM: &str = "?local-program";
@@ -896,6 +914,10 @@ pub fn wrap_jekt_message_v2_full(
     // The reply expectation is always stated (Jekt v2 draft 4.3): `none` when the sender asked for no reply (a reply would
     // only start a turn, and srv refuses one), `optional` when it stated nothing.
     let (version, kind_field, reply_field, expires_field) = v2_marker_fields(v2, reply_none);
+    let quote = v2.and_then(|d| d.quote.as_deref());
+    let expires_field = format!("{expires_field}{}", quote.map(quote_marker_field).unwrap_or_default());
+    // The quote the sending machine attached goes after the body, written here and never inside it (draft 8.5).
+    let quoted_text = quote.map(quoted_block).unwrap_or_default();
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
@@ -909,7 +931,7 @@ pub fn wrap_jekt_message_v2_full(
     let reply_hint = reply_hint(chat, from_is_agent.then_some(from.as_str()));
 
     format!(
-        "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
+        "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{quoted_text}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
     )
 }
 
