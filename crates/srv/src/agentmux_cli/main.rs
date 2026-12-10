@@ -1203,6 +1203,9 @@ mod tests {
         let cmd = Cli::command();
         let service = cmd.get_subcommands().find(|c| c.get_name() == "service").expect("the service subcommand exists");
         assert_eq!(service.is_hide_set(), !cfg!(windows), "hidden on every OS but Windows, where it installs the service");
+        // Hidden, not removed: a script that calls it still gets the command's own answer (on another OS, the sentence
+        // saying a Windows service is for Windows) instead of "unrecognized subcommand".
+        assert!(parse(&["service", "status", "--json"]).is_ok());
     }
 
     /// The server's channel is its own, whatever the shell this runs in carries: a terminal inside a

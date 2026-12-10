@@ -17,6 +17,8 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use agentmux_common::pii_mask;
+
 use super::gmail_sender::{raw_headers, search_check, sender_check, RAW_THREAD_CHARS};
 use super::{clip, GoogleRequest, SCOPE_PREFIX};
 
@@ -191,6 +193,30 @@ pub(super) fn line(v: &str, max: usize) -> String {
     clip(&v.split_whitespace().collect::<Vec<_>>().join(" "), max)
 }
 
+/// Whether a subject or snippet talks about a code at all. Mail often says just "your code", which names none of the
+/// labels `pii_mask` knows, so a 4-8 digit number in such a text is a sign-in code until proven otherwise (wish#85).
+fn names_a_code(text: &str) -> bool {
+    static CODE_WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = CODE_WORD.get_or_init(|| {
+        regex::Regex::new(r"(?i)\b(code|passcode|otp|verification|verify|sign[ -]?in|log[ -]?in|2fa|one[ -]?time)\b").expect("a valid pattern")
+    });
+    re.is_match(text)
+}
+
+/// A subject or snippet with a sign-in code hidden: the shared `pii_mask` rule first (the digits after "verification
+/// code", "login code", "one-time code" and the like), then — because a mail often says only "your code is 123456" —
+/// a 4-8 digit number, or two groups such as `123-456`, anywhere in text that talks about a code. Only the search
+/// result's subject and snippet go through this; a mail's body is the mail's own text.
+pub fn mask_codes(text: &str) -> String {
+    let masked = pii_mask::mask_text(text);
+    if !names_a_code(&masked) {
+        return masked;
+    }
+    static DIGITS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = DIGITS.get_or_init(|| regex::Regex::new(r"\b\d{4,8}\b|\b\d{3,4}[ -]\d{3,4}\b").expect("a valid pattern"));
+    re.replace_all(&masked, pii_mask::CODE).into_owned()
+}
+
 /// `search_threads`' answer: Google's list and, for the first [`SUMMARIZED`] threads, what
 /// [`summary_plan`] found (`summaries[i]` is the answer for thread `i`, null when it failed).
 pub fn shape_search(list: &Value, summaries: &[Value]) -> Value {
@@ -205,13 +231,13 @@ pub fn shape_search(list: &Value, summaries: &[Value]) -> Value {
                     m.insert("id".into(), json!(s(t, "/id")));
                     let snippet = s(t, "/snippet");
                     if !snippet.is_empty() {
-                        m.insert("snippet".into(), json!(line(snippet, SNIPPET_CHARS)));
+                        m.insert("snippet".into(), json!(line(&mask_codes(snippet), SNIPPET_CHARS)));
                     }
                     if let Some(sum) = summaries.get(i).filter(|v| !v.is_null()) {
                         let msgs = sum.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
                         if let Some(first) = msgs.first() {
                             let p = first.get("payload").unwrap_or(&Value::Null);
-                            m.insert("subject".into(), json!(line(header(p, "Subject"), ADDRESS_CHARS)));
+                            m.insert("subject".into(), json!(line(&mask_codes(header(p, "Subject")), ADDRESS_CHARS)));
                             m.insert("from".into(), json!(line(header(p, "From"), ADDRESS_CHARS)));
                         }
                         if let Some(last) = msgs.last() {
@@ -439,7 +465,10 @@ fn shape_message(m: &Value, budget: &mut usize, raw: Option<&mut usize>) -> Valu
     for (h, k) in [("From", "from"), ("To", "to"), ("Cc", "cc"), ("Subject", "subject"), ("Date", "date")] {
         let v = header(p, h);
         if !v.is_empty() {
-            out.insert(k.into(), json!(line(v, ADDRESS_CHARS)));
+            // A sign-in code is most often written in the subject (and in a search result's snippet); the other headers
+            // carry addresses and dates. See `search_threads`' answer for the same rule.
+            let shown = if h == "Subject" { mask_codes(v) } else { v.to_string() };
+            out.insert(k.into(), json!(line(&shown, ADDRESS_CHARS)));
         }
     }
     if let Some(l) = m.get("labelIds").and_then(Value::as_array) {
