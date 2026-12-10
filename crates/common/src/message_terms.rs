@@ -23,4 +23,8 @@ pub struct MessageTerms {
     /// The thread the message belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// A message the person typed to the sending agent, named by the time its header carried (draft 8.3): the sender's machine
+    /// turns it into a signed quote of the person's exact words. The agent names the message, never the words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_of: Option<String>,
 }

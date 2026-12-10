@@ -2794,6 +2794,10 @@
           "description": "read: words that must all appear in a post's topic, path or text, case-insensitive",
           "type": "string"
         },
+        "quote_of": {
+          "description": "send: quote what your person typed to you, as evidence for the receiver. Give the number after TS= in the header of that message of theirs (the header AgentMux wrote, for example 1796030203), never their words: your machine copies the exact words from its own record and signs them for the agent you send to. Refused when it is not a message your person typed to you in the last 7 days. Only between machines that speak Jekt v2.",
+          "type": "string"
+        },
         "reply": {
           "description": "send, broadcast: whether the message wants an answer. \"none\" when it needs no answer (a status, a mode change, an FYI): the receiver's marker says REPLY=none, and a reply to it is refused. \"required\" when you must have an answer (with reply_within for when). Left out, it follows kind: question asks for a reply, work allows one, info, status and result want none. Set none on every informational message.",
           "enum": [

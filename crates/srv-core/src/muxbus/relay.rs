@@ -116,6 +116,8 @@ const MAX_CARRIED_ID_CHARS: usize = 256;
 pub struct EnvelopeSigner {
     pub seed: [u8; 32],
     pub instance_id: String,
+    /// The install's instance key, which signs the quote of a person's words (draft 8.3).
+    pub instance_seed: [u8; 32],
 }
 
 /// The key a WAN message's envelope is signed with, when the WAN signature that follows it can be made: conditions 1 and 2 of
@@ -138,7 +140,7 @@ pub fn wan_envelope_signer(
     }
     let seed = agentmux_common::jekt_sign::decode_key(&key.private_key)?.try_into().ok()?;
     let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()?;
-    Some(EnvelopeSigner { seed, instance_id: instance.instance_id })
+    Some(EnvelopeSigner { seed, instance_id: instance.instance_id, instance_seed: instance.private_key })
 }
 
 /// Sign a WAN jekt at the instance that relays it, for the agent its token

@@ -707,6 +707,7 @@ pub(crate) const MESSAGE_TOOL: &str = r#"{
       "expires_in":    { "type": "integer", "description": "send: seconds from now after which the message must not be delivered (1 to 604800, seven days). Left out, the transport's own holding limits apply." },
       "task":          { "type": "string", "description": "send: the task the message is about, for example #12 (1 to 64 characters)." },
       "thread":        { "type": "string", "description": "send: the id of the first message of the conversation this belongs to." },
+      "quote_of":      { "type": "string", "description": "send: quote what your person typed to you, as evidence for the receiver. Give the number after TS= in the header of that message of theirs (the header AgentMux wrote, for example 1796030203), never their words: your machine copies the exact words from its own record and signs them for the agent you send to. Refused when it is not a message your person typed to you in the last 7 days. Only between machines that speak Jekt v2." },
       "in_reply_to":   { "type": "string", "description": "send: the id (MSGID) of the message you are answering. If that message asked for no reply, nothing is sent, unless this one is a question that needs an answer (kind question, reply required)." },
       "key":           { "type": "string", "description": "bulletin: a name for a standing post (mode, priorities); a later post under the same key replaces it" },
       "expires_minutes": { "type": "integer", "description": "bulletin: how long it stays (default 1440, at most 10080)" },

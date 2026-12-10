@@ -31,7 +31,7 @@ fn text_arg(arguments: &Value, name: &str, max: usize) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(max + 1).collect())
 }
 
-/// The `kind`, `reply_within`, `expires_in`, `task` and `thread` of a send, when it names any.
+/// The `kind`, `reply_within`, `expires_in`, `task`, `thread` and `quote_of` of a send, when it names any.
 fn terms_arg(arguments: &Value) -> Option<Box<agentmux_common::message_terms::MessageTerms>> {
     let terms = agentmux_common::message_terms::MessageTerms {
         kind: kind_arg(arguments),
@@ -39,6 +39,7 @@ fn terms_arg(arguments: &Value) -> Option<Box<agentmux_common::message_terms::Me
         expires_in: seconds_arg(arguments, "expires_in"),
         task: text_arg(arguments, "task", 64),
         thread: text_arg(arguments, "thread", 64),
+        quote_of: text_arg(arguments, "quote_of", 64),
     };
     (terms != Default::default()).then(|| Box::new(terms))
 }
