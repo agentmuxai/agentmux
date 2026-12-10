@@ -98,6 +98,9 @@ impl From<Dream> for DreamView {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DreamsListResult {
     pub dreams: Vec<DreamView>,
+    /// A second model can check a pass: the mode a person has not chosen means "apply on their own" when this is true, and
+    /// "wait for me" when it is false.
+    pub second_model: bool,
 }
 
 /// `agent:memory:dream_get`: one dream with its proposed operations.

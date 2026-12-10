@@ -381,3 +381,32 @@ async fn a_pass_on_the_private_route_does_not_need_the_agents_own_account() {
     .unwrap();
     assert_eq!(got, Some((id, End::Ready { ops: 1, dropped: 0 })));
 }
+
+/// A mode the person has not chosen follows the second model: applied on its own where one can check a pass, waiting for the
+/// person where none can; `off` is a choice, and so is any mode set; and never autonomous without a second check.
+#[test]
+fn an_unchosen_mode_is_autonomous_only_where_a_second_model_can_check() {
+    let extra = |pairs: &[(&str, serde_json::Value)]| pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<std::collections::HashMap<_, _>>();
+    let mode = |pairs: &[(&str, serde_json::Value)], ready: bool| settings_from_extra_with(&extra(pairs), ready).mode;
+    assert_eq!(mode(&[], true), Some(Mode::Autonomous), "unset, with a second model");
+    assert_eq!(mode(&[(SETTING_MODE, json!(""))], true), Some(Mode::Autonomous), "empty is unset");
+    assert_eq!(mode(&[], false), None, "unset, with none: the pass waits for the person");
+    assert_eq!(mode(&[(SETTING_MODE, json!(""))], false), None);
+    assert_eq!(mode(&[(SETTING_MODE, json!("off"))], true), None, "off is the person's choice");
+    assert_eq!(mode(&[(SETTING_MODE, json!("review"))], true), Some(Mode::Review));
+    assert_eq!(mode(&[(SETTING_MODE, json!("review"))], false), Some(Mode::Review));
+    assert_eq!(mode(&[(SETTING_MODE, json!("autonomous"))], false), Some(Mode::Autonomous), "chosen: its check fails and holds the pass if no model answers");
+}
+
+#[tokio::test]
+async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vault() {
+    let state = crate::server::tests::test_state();
+    assert!(!second_model_ready(&state), "no key, no second model");
+    crate::backend::vault::seal::use_test_key();
+    let key: crate::backend::vault::NewEntry = serde_json::from_value(
+        json!({ "kind": "api-key", "label": "Bedrock API key", "parts": { "value": "test-key" } }),
+    )
+    .unwrap();
+    crate::backend::vault::create(&state.identity_store, key).unwrap();
+    assert!(second_model_ready(&state));
+}

@@ -1237,8 +1237,8 @@ declare global {
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
         "dreams:maxtokens"?: number;
-        /** Dreams: have a pass checked by a second model. "review" waits for a person, "autonomous" applies a pass that passes. Default empty (no check). */
-        "dreams:mode"?: "" | "review" | "autonomous";
+        /** Dreams: have a pass checked by a second model. "off" waits for a person with no check, "review" waits for a person with the checker's verdicts, "autonomous" applies a pass that passes. Default empty (autonomous where a second model can check, else off). */
+        "dreams:mode"?: "" | "off" | "review" | "autonomous";
         /** Where a Dreams pass's model call goes: the agent's sign-in ("cli") or the private cloud route ("bedrock"). Default "cli". */
         "dreams:route"?: "cli" | "bedrock";
         /** The model that checks a Dreams pass, from another maker than the proposer. Default openai.gpt-oss-120b-1:0. */

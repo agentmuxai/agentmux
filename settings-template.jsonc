@@ -640,10 +640,11 @@
     // pane says which.
     // "dreams:maxtokens": 120000,
 
-    // Have a Dreams pass checked by a second model from another maker. "review": the checker's
-    // verdicts are shown and a pass still waits for you to apply it. "autonomous": a pass that
-    // passes both checks is applied on its own, and any pass can be undone. Empty: no second
-    // check, a pass waits for you.
+    // Have a Dreams pass checked by a second model from another maker. "off": no second check,
+    // a pass waits for you. "review": the checker's verdicts are shown and a pass still waits
+    // for you to apply it. "autonomous": a pass that passes both checks is applied on its own,
+    // and any pass can be undone. Empty, not chosen: autonomous where a second model can check
+    // a pass, and off where none can.
     // "dreams:mode": "",
 
     // Where a Dreams pass's model call goes. "cli": the sign-in of the agent whose memory it
