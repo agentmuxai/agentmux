@@ -136,7 +136,16 @@ impl AcpController {
             _ = &mut kill_rx => return,
         };
         let launched = match made {
-            Ok((manager, env)) => manager.launch_acp(&request, env).await,
+            Ok((manager, env)) => {
+                // The harness's MCP servers get the environment it ends up with (the listener's address, the tied token).
+                {
+                    let mut inner = self.inner.lock().unwrap();
+                    if inner.generation == generation {
+                        inner.mcp_env = env.iter().cloned().collect();
+                    }
+                }
+                manager.launch_acp(&request, env).await
+            }
             Err(e) => Err(e),
         };
         match launched {

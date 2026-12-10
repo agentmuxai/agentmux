@@ -181,6 +181,9 @@ impl ContainerManager {
         volumes.push(format!("{}:{CONTAINER_CLI_DIR}:ro", cli.volume_name()));
         self.run_container(req, &cli, &image, &volumes).await?;
         let mut env = req.env.clone();
+        // Starting the container is what binds the listener on the first start after srv restarts: the address the harness
+        // and its token's tie use is the listener's from here on, as for a Claude Code turn.
+        super::listener::point_env_at_listener(&mut env);
         if let Some(claim) = claim {
             super::key_route::bind(self, &req.container_name, &mut env, &claim).await.map_err(|e| e.user_message())?;
         }
