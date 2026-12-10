@@ -18,6 +18,7 @@ import { fireAndForget } from "@/util/util";
 import { focusManager } from "./focusManager";
 import { WorkspaceService } from "./services";
 import { exemptTabFromTurns, holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, shellsHandedToFrameAt, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
+import { beginTabSwitchCover } from "./tab-switch-cover";
 import { dirtyAtClick } from "./switch-activity";
 import { pendingMuxUpdateCount } from "./mos-update-queue";
 import { activeTabId, workspace } from "./window-identity";
@@ -414,6 +415,10 @@ export async function setActiveTab(tabId: string): Promise<void> {
     if (ws == null) return;
     const fromTabId = activeTabId();
     if (fromTabId === tabId) return;
+    // The click's answer goes up in THIS task, before anything the switch does: the black cover with the mark,
+    // painted in the next frame, while the switch finishes behind it (task #49750). Lifted by workspace.tsx once
+    // the destination is on screen and settled.
+    beginTabSwitchCover(tabId);
     startBlockedTracking();
     const clickedAt = performance.now();
     const guard = { threw: 0 };

@@ -1,0 +1,30 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The cover over a window's tab content while a switch settles (task #49750): opaque in the click's frame, over
+// the tabs (z-index 1) and the pin layer (z-index 2), under the modals that render beside it. Its fade-out is
+// driven by the store (store/tab-switch-cover.ts) and lasts TAB_SWITCH_COVER_FADE_MS, set inline by the component.
+.tab-switch-cover {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    // The theme's own background, which is black in the dark theme: the cover is the window tab blanked out.
+    background: var(--main-bg-color);
+    pointer-events: auto;
+
+    // The mark at the startup splash's size (index.html #startup-loading draws the same four-block turn at 96px),
+    // so the cover looks like the app's own loading state rather than a new one.
+    .brain-spinner svg {
+        width: 96px;
+        height: 96px;
+    }
+
+    // Started by the store only once the cover has painted (workspace.tsx waits two frames), so the fade always
+    // runs: a cover painted and faded in one frame would just flash.
+    &.is-fading {
+        opacity: 0;
+        transition-property: opacity;
+        transition-timing-function: var(--ease-out);
+        pointer-events: none;
+    }
+}

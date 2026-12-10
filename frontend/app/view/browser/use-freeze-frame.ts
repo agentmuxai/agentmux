@@ -5,6 +5,7 @@ import { createSignal, onCleanup, onMount, type Accessor, type JSX, type Setter 
 import { getApi } from "@/util/app-api";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { hidesPaneUnderOverlay, watchPaneClip } from "@/app/platform/pane-backend";
+import { tabSwitchCoverHoldsPanes } from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
 
@@ -131,9 +132,16 @@ function captureFreezeFrame(f: FreezeState): Promise<void> {
     return p;
 }
 
-// Which panes hide whole under a menu, and so need this: `hidesPaneUnderOverlay`.
+// Which panes hide whole under a menu, and so need this: `hidesPaneUnderOverlay`. The tab-switch cover is one
+// big opaque overlay (task #49750) and needs the same held frame on every host: the pane is clipped away before
+// the reveal, so the placeholder must show the pane's own last frame or the reveal would pop.
 function freezeGatesOpen(f: FreezeState): boolean {
-    return hidesPaneUnderOverlay() && !!f.params.placeholderRef() && f.params.paneCreated() && !f.params.model.closed;
+    return (
+        (hidesPaneUnderOverlay() || tabSwitchCoverHoldsPanes()) &&
+        !!f.params.placeholderRef() &&
+        f.params.paneCreated() &&
+        !f.params.model.closed
+    );
 }
 
 // Pre-warm: fired on pointer-down of menu anchors (see MenuTrigger and FlyoutMenu),
@@ -201,6 +209,13 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
     // Already frozen (held frame from a prewarm or a fast reopen) —
     // keep it; nothing to wait for.
     if (f.snapshot()) return;
+    // The tab-switch cover is opaque over the whole pane (task #49750), so the hide does not have to wait for the
+    // frame: it lands behind the cover before the fade starts. Waiting as for a menu would leave the live native
+    // pane over the black cover for up to FREEZE_WAIT_CAP_MS, which is exactly the show-through to avoid.
+    if (tabSwitchCoverHoldsPanes()) {
+        void captureFreezeFrame(f);
+        return;
+    }
     // Ask flushClip to hold the hide until the frame is painted (it
     // caps the wait, so a slow capture degrades to hide-then-snapshot
     // rather than blocking the menu). Reuse an in-flight prewarm
