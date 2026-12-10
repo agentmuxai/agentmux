@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getSettingsKeyAtom } from "@/app/store/global";
-import { errorText, modeOf, MODES, type DreamMode } from "./dreams-model";
+import { errorText, modeOf, MODES, shownMode, type DreamMode } from "./dreams-model";
 
 export interface DreamAgent {
     id: string;
@@ -21,9 +21,11 @@ export interface DreamAgent {
     slug: string;
 }
 
-export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => void }): JSX.Element {
+/** `secondModel`: srv says a second model can check a pass (`null`: not read yet). */
+export function DreamControls(props: { agents: DreamAgent[]; secondModel: boolean | null; onQueued: () => void }): JSX.Element {
     const enabled = () => getSettingsKeyAtom("dreams:enabled")() === true;
-    const mode = () => modeOf(getSettingsKeyAtom("dreams:mode")());
+    const chosen = () => modeOf(getSettingsKeyAtom("dreams:mode")());
+    const mode = () => shownMode(chosen(), props.secondModel);
     const [agent, setAgent] = createSignal("");
     const [switching, setSwitching] = createSignal(false);
     const [asking, setAsking] = createSignal(false);
@@ -93,6 +95,9 @@ export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => voi
                 />
                 <span class="dreams-control-note">{t(MODES.find((m) => m.id === mode())?.noteKey ?? "memory.dreams.mode.offNote")}</span>
             </div>
+            <Show when={props.secondModel === false && chosen() !== "off"}>
+                <p class="dreams-control-note">{t("memory.dreams.mode.noSecondModel")}</p>
+            </Show>
             <div class="dreams-control-row">
                 <Select
                     ariaLabel={t("memory.dreams.now.agent")}

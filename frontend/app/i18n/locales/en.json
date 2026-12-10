@@ -5520,6 +5520,7 @@
     "memory.dreams.mode.reviewNote": "A second model from another maker reads each change, and a dream waits for you with its verdicts. It reads the notes the dream changes, on AgentMux's private cloud route.",
     "memory.dreams.mode.autonomous": "Apply on their own after a second check",
     "memory.dreams.mode.autonomousNote": "A dream the second model and the rules both pass is applied at once. Each change is listed here and any one can be undone. The second model reads the notes the dream changes, on AgentMux's private cloud route.",
+    "memory.dreams.mode.noSecondModel": "No second model to check dreams. Connect AgentMux Cloud to let dreams apply on their own.",
     "memory.dreams.mode.failed": "Couldn't change how dreams are applied: {{error}}",
     "chat.back": "Conversations",
     "chat.pick": "Pick a conversation from the list",

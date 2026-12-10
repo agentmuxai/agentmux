@@ -11,6 +11,7 @@ import {
     dreamableAgents,
     filesTouched,
     modeOf,
+    shownMode,
     opDecisionsFor,
     problemsOf,
     hasOpenDream,
@@ -192,6 +193,15 @@ describe("what the checks said", () => {
     });
 
     it("reads a mode setting as one of the three, and anything else as no second check", () => {
-        expect(["", "review", "autonomous", "whenever", undefined, 3].map(modeOf)).toEqual(["", "review", "autonomous", "", "", ""]);
+        expect(["", "off", "review", "autonomous", "whenever", undefined, 3].map(modeOf)).toEqual(["", "off", "review", "autonomous", "", "", ""]);
+    });
+
+    it("shows a mode not chosen as autonomous only where a second model can check, and waiting until srv has said", () => {
+        expect(shownMode("", true)).toBe("autonomous");
+        expect(shownMode("", false)).toBe("off");
+        expect(shownMode("", null)).toBe("off");
+        expect(shownMode("off", true)).toBe("off");
+        expect(shownMode("review", false)).toBe("review");
+        expect(shownMode("autonomous", false)).toBe("autonomous");
     });
 });

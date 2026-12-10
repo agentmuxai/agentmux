@@ -398,6 +398,8 @@ export function DreamsManager(): JSX.Element {
     const [open, setOpen] = createSignal<string | null>(null);
     // The state a decision made here left a dream in. The row keeps its object, so an open dream stays open.
     const [decided, setDecided] = createSignal<Record<string, string>>({});
+    // Whether a second model can check a pass: what a mode the person has not chosen means. `null` until srv has said.
+    const [secondModel, setSecondModel] = createSignal<boolean | null>(null);
     const [agents] = useAgentDefinitions();
 
     const load = (cursor?: { before_ms: number; before_id: string }) => {
@@ -406,6 +408,7 @@ export function DreamsManager(): JSX.Element {
         RpcApi.DreamsListCommand(TabRpcClient, { limit: DREAMS_PAGE, ...cursor })
             .then(
                 (r) => {
+                    setSecondModel(r.second_model);
                     setDreams((list) => (cursor ? appendPage(list, r.dreams) : r.dreams));
                     setMore(nextCursor(r.dreams));
                 },
@@ -438,7 +441,7 @@ export function DreamsManager(): JSX.Element {
         <PaneBody class="dreams-manager">
             <SectionHeader title={t("memory.dreams.title")} count={dreams().length} />
             <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
-            <DreamControls agents={dreamableAgents(agents())} onQueued={() => load()} />
+            <DreamControls agents={dreamableAgents(agents())} secondModel={secondModel()} onQueued={() => load()} />
             <Show when={error()}>
                 <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
             </Show>
