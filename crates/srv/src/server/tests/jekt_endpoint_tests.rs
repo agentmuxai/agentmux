@@ -20,12 +20,19 @@ fn ctx() -> EndpointCtx {
     }
 }
 
+/// The sender of a test's request: inside the tree of the agent whose token it carries; no process when it carries none.
+fn own(ctx: &EndpointCtx, request: &Value) -> Sender {
+    let uid = request["token"].as_str().and_then(|token| ctx.state.mstore.token_index().and_then(|index| index.uid_for(token)));
+    uid.map_or(UNSAID, |uid| Sender::Found(crate::server::token_origin::Located::Agent(uid)))
+}
+
 async fn call(ctx: &EndpointCtx, request: Value) -> Value {
-    handle_line(ctx, request.to_string().as_bytes(), &UNSAID).await.reply
+    call_answer(ctx, request).await.reply
 }
 
 async fn call_answer(ctx: &EndpointCtx, request: Value) -> Answer {
-    handle_line(ctx, request.to_string().as_bytes(), &UNSAID).await
+    let sender = own(ctx, &request);
+    handle_line(ctx, request.to_string().as_bytes(), &sender).await
 }
 
 /// The handler's own limiter allows ten deliveries a second, and it is shared by every test in this process: when a
@@ -427,14 +434,14 @@ async fn the_peer_check_accepts_only_our_own_uid() {
 }
 
 #[tokio::test]
-async fn a_token_is_honoured_only_from_its_own_agents_process_tree() {
+async fn a_token_is_honoured_only_from_a_sender_identified_as_its_own_agents() {
     use super::super::token_origin::{Located, REFUSED_TEXT};
     let c = ctx();
     let token = with_agent(&c, "uid-origin", "origin");
     let from = |found: Located| Sender::Found(found);
     let ask = |op: &str| json!({ "op": op, "to": "origin", "message": "hello", "token": token }).to_string();
 
-    for elsewhere in [Located::NoAgent, Located::Agent("uid-other".into())] {
+    for elsewhere in [Located::NoAgent, Located::Agent("uid-other".into()), Located::Undetermined] {
         for (op, what) in [("send", "nothing was sent"), ("inbox", "the inbox was not read")] {
             let answer = handle_line(&c, ask(op).as_bytes(), &from(elsewhere.clone())).await;
             let said = answer.reply["error"].as_str().unwrap_or_default().to_string();
@@ -443,6 +450,8 @@ async fn a_token_is_honoured_only_from_its_own_agents_process_tree() {
             assert!(answer.mark_read.is_none());
         }
     }
+    let unnamed = handle_line(&c, ask("inbox").as_bytes(), &UNSAID).await.reply;
+    assert_eq!(unnamed["ok"], false, "the system named no process: {unnamed}");
     let own = handle_line(&c, ask("inbox").as_bytes(), &from(Located::Agent("uid-origin".into()))).await.reply;
     assert_eq!(own["ok"], true, "{own}");
 }
