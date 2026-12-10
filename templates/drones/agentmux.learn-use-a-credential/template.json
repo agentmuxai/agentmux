@@ -1,0 +1,41 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-use-a-credential",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: use a credential without ever seeing it",
+  "description": "A Web request step signs in to GitHub with a token kept in the Vault, and a message says who it signed in as. The first call asks you once; the token itself is never written in the drone.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "title": "Vault entry",
+        "description": "The id of the Vault entry that holds a GitHub token. The first call asks you once; the token goes only to api.github.com.",
+        "default": "api-key-github"
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

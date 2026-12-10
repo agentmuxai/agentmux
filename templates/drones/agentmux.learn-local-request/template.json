@@ -1,0 +1,45 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-local-request",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: start a drone from a request",
+  "description": "Something on this computer posts to a local address, and a message passes its text on. It shows the Local request trigger.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "secret_sha256": {
+        "type": "string",
+        "title": "Hook secret (SHA-256)",
+        "description": "The SHA-256 of the secret the caller sends, as 64 lowercase hex characters. The secret itself is never stored."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "secret_sha256",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "event",
+    "source": "webhook_local",
+    "filter": {
+      "secret_sha256": "{{param.secret_sha256}}"
+    }
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

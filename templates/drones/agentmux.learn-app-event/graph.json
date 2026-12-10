@@ -1,0 +1,18 @@
+{
+  "nodes": [
+    {
+      "id": "tell",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Say which version is running",
+        "to": "{{param.owner}}",
+        "body": "AgentMux {{trigger.version}} is running after an upgrade."
+      }
+    }
+  ],
+  "edges": []
+}

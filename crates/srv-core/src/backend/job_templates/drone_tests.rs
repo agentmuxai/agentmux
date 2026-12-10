@@ -233,6 +233,17 @@ fn example(id: &str) -> Map<String, Value> {
         "agentmux.pull-request-digest" => json!({ "repo": "acme/site", "owner": "loap" }),
         "agentmux.release-notes-draft" => json!({ "repo": "acme/site", "from": "v1.2.0", "to": "v1.3.0", "owner": "loap" }),
         "agentmux.follow-up-later" => json!({ "to": "loap", "message": "Is the build ready?" }),
+        "agentmux.learn-run-button" => json!({ "owner": "loap" }),
+        "agentmux.learn-schedule" => json!({ "owner": "loap" }),
+        "agentmux.learn-ask-an-agent" => json!({ "question": "Name three colours.", "owner": "loap" }),
+        "agentmux.learn-web-request" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.learn-branch-on-check" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.learn-file-a-task" => json!({ "title": "Look at the failing build" }),
+        "agentmux.learn-retry-a-request" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.learn-use-a-credential" => json!({ "owner": "loap" }),
+        "agentmux.learn-file-change" => json!({ "folder": "/home/me/work/notes", "owner": "loap" }),
+        "agentmux.learn-local-request" => json!({ "secret_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "owner": "loap" }),
+        "agentmux.learn-app-event" => json!({ "owner": "loap" }),
         other => panic!("no example for {other}"),
     };
     v.as_object().cloned().unwrap()
@@ -244,6 +255,17 @@ fn the_built_in_drone_templates_are_valid_and_render_with_example_parameters() {
     assert_eq!(
         ids,
         [
+            "agentmux.learn-run-button",
+            "agentmux.learn-schedule",
+            "agentmux.learn-ask-an-agent",
+            "agentmux.learn-web-request",
+            "agentmux.learn-branch-on-check",
+            "agentmux.learn-file-a-task",
+            "agentmux.learn-retry-a-request",
+            "agentmux.learn-use-a-credential",
+            "agentmux.learn-file-change",
+            "agentmux.learn-local-request",
+            "agentmux.learn-app-event",
             "agentmux.daily-briefing",
             "agentmux.scheduled-report",
             "agentmux.check-and-file-task",
@@ -529,7 +551,14 @@ fn the_built_in_drones_that_poll_with_a_token_are_shown_with_it_and_any_that_wri
         let pkg = package::load_embedded(b.id, b.files).unwrap_or_else(|e| panic!("{}: {e}", b.id));
         let credentials = graph::credentials(pkg.graph.as_ref().unwrap(), pkg.manifest.trigger.as_ref());
         let polls_with_token =
-            ["agentmux.triage-failed-nightly", "agentmux.rerun-flaky-job", "agentmux.merged-pr-still-claimed", "agentmux.verify-release"].contains(&b.id);
+            [
+            "agentmux.learn-use-a-credential",
+            "agentmux.triage-failed-nightly",
+            "agentmux.rerun-flaky-job",
+            "agentmux.merged-pr-still-claimed",
+            "agentmux.verify-release",
+        ]
+        .contains(&b.id);
         assert_eq!(!credentials.is_empty(), polls_with_token, "{}: {credentials:?}", b.id);
         // Reading untrusted text with a credential and writing outside is for a person to decide, node by node: only a graph
         // that puts an Approval on every path to its writes may.
@@ -815,7 +844,7 @@ fn the_follow_up_nudges_only_while_the_answer_is_still_waiting() {
 fn the_catalog_puts_the_general_starters_before_the_ones_about_developing_agentmux() {
     let ids: Vec<&str> = DRONE_BUILTINS.iter().map(|b| b.id).collect();
     let first_dev = ids.iter().position(|id| *id == "agentmux.after-upgrade-check").unwrap();
-    assert_eq!(first_dev, 11, "eleven general starters come first");
+    assert_eq!(first_dev, 22, "eleven that teach and eleven general starters come first");
     assert!(ids[first_dev..].iter().all(|id| ["agentmux.after-upgrade-check", "agentmux.triage-failed-nightly", "agentmux.rerun-flaky-job", "agentmux.merged-pr-still-claimed", "agentmux.verify-release"].contains(id)));
 }
 

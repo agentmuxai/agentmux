@@ -1,0 +1,41 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-ask-an-agent",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: ask an agent and pass its answer on",
+  "description": "An agent answers a question you give it, and its answer is sent on in a message. It shows how one step's output becomes the next step's input.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "question": {
+        "type": "string",
+        "title": "What to ask",
+        "description": "The question the agent answers, such as: Name three colours that go well with grey."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "question",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

@@ -1,0 +1,46 @@
+{
+  "nodes": [
+    {
+      "id": "me",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "api",
+        "label": "Ask GitHub who the token is",
+        "method": "GET",
+        "url": "https://api.github.com/user",
+        "headers": {
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "AgentMux-Drone"
+        },
+        "auth": {
+          "vault": "{{param.credential}}",
+          "as": "bearer"
+        }
+      }
+    },
+    {
+      "id": "tell",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Say who it is",
+        "to": "{{param.owner}}",
+        "body": "The token signs in to GitHub as {{me.body.login}}."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "me-tell",
+      "source": "me",
+      "target": "tell"
+    }
+  ]
+}
