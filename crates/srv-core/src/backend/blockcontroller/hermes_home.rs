@@ -15,7 +15,9 @@
 //! - An agent that names no endpoint runs on the account's sign-in and settings: its home starts with a copy of the account's
 //!   `config.yaml`, and `auth.json` and `.env` are copied again whenever the account's are newer. One that names an endpoint
 //!   (a model route, or a model the person points it at) is given none of them: its endpoint is written as a `model:` block
-//!   (`hermes_model_block`) into a file of its own, and no key of the account reaches it.
+//!   (`hermes_model_block`) into a file of its own, and no key of the account reaches it. An agent that changes from one to
+//!   the other has the copies taken out of its home (its settings kept aside as `config.yaml.account`, and put back when it
+//!   returns), so what it was before never reaches what it is now.
 //!
 //! The person's `config.yaml` is never rewritten: our `skills:` block lies between two comment lines of its own, as the `model:`
 //! block does, and nothing is written when the file already has a `skills:` key of the person's.
@@ -29,6 +31,12 @@ const END: &str = "# agentmux:skills end";
 const BEGIN_PREFIX: &str = "# agentmux:skills begin";
 /// The files of the account's sign-in, copied to an agent that runs on it.
 const SIGN_IN: [&str; 2] = ["auth.json", ".env"];
+/// In a home that holds copies of the account's settings and sign-in.
+const MARKER: &str = ".account-copy";
+/// The agent's settings from when it ran on the account, kept aside while it names an endpoint.
+const ACCOUNT_SETTINGS: &str = "config.yaml.account";
+/// The agent's own file from when it named an endpoint, kept aside while it runs on the account.
+const ENDPOINT_SETTINGS: &str = "config.yaml.endpoint";
 /// The launch environment's name for the read-only folder of the agent's skills from AgentMux's library.
 pub(super) const SKILLS_DIR_VAR: &str = "AGENTMUX_SKILLS_DIR";
 
@@ -50,6 +58,8 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     std::fs::create_dir_all(&home)?;
     if url.is_none() {
         seed(shared, &home)?;
+    } else {
+        leave_account(&home)?;
     }
     // The folders of skills Hermes reads beside its own: the account's earlier ones, and the library's for this agent (the
     // folder of the agent's effective skills AgentMux materializes, when there is one).
@@ -61,12 +71,47 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     Ok(())
 }
 
-/// The account's settings and sign-in for an agent that runs on them: `config.yaml` once (the agent's own changes to it are
-/// kept after that), the sign-in files whenever the account's are newer than the agent's.
+/// An agent that names an endpoint: a home that holds the account's copies has them taken out, so the account's keys and `model:`
+/// never reach the endpoint. Its settings are kept aside, and the file it had for an endpoint is put back.
+fn leave_account(home: &Path) -> std::io::Result<()> {
+    if !home.join(MARKER).exists() {
+        return Ok(());
+    }
+    for name in SIGN_IN {
+        remove(&home.join(name))?;
+    }
+    rename_if_there(&home.join("config.yaml"), &home.join(ACCOUNT_SETTINGS))?;
+    rename_if_there(&home.join(ENDPOINT_SETTINGS), &home.join("config.yaml"))?;
+    remove(&home.join(MARKER))
+}
+
+fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn rename_if_there(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The account's settings and sign-in for an agent that runs on them: its `config.yaml` once (the agent's own changes to it
+/// are kept after that; one it had from before it named an endpoint is put back), the sign-in files whenever the account's are
+/// newer than the agent's.
 fn seed(shared: &Path, home: &Path) -> std::io::Result<()> {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    if !home.join("config.yaml").exists() && shared.join("config.yaml").is_file() {
-        std::fs::copy(shared.join("config.yaml"), home.join("config.yaml"))?;
+    if !home.join(MARKER).exists() {
+        // Coming from an endpoint (or new): the file there holds only that endpoint's block.
+        rename_if_there(&home.join("config.yaml"), &home.join(ENDPOINT_SETTINGS))?;
+        rename_if_there(&home.join(ACCOUNT_SETTINGS), &home.join("config.yaml"))?;
+        if !home.join("config.yaml").exists() && shared.join("config.yaml").is_file() {
+            std::fs::copy(shared.join("config.yaml"), home.join("config.yaml"))?;
+        }
+        std::fs::write(home.join(MARKER), "this home holds copies of the account's settings and sign-in\n")?;
     }
     for name in SIGN_IN {
         let from = shared.join(name);

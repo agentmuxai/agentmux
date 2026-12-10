@@ -35,7 +35,7 @@ fn an_agent_that_names_an_endpoint_gets_its_own_home_with_the_block_and_the_acco
     assert_eq!(read(&own.join("config.yaml")), first);
     assert_eq!(std::fs::metadata(own.join("config.yaml")).unwrap().modified().unwrap(), stamp, "an unchanged answer is not rewritten");
     let leftovers: Vec<_> = std::fs::read_dir(&own).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(leftovers, ["config.yaml"], "no temporary file is left");
+    assert_eq!(leftovers, ["config.yaml"], "no temporary file is left, and no copy of the account's");
 }
 
 #[test]
@@ -114,6 +114,48 @@ fn an_agent_that_names_an_endpoint_gets_none_of_the_accounts_settings_or_sign_in
     let own = shared.join("agents").join("uid-1");
     assert!(!own.join("auth.json").exists() && !own.join(".env").exists());
     assert!(read(&own.join("config.yaml")).contains(URL), "its own endpoint is the model, not the account's");
+}
+
+#[test]
+fn an_agent_that_changes_between_the_account_and_an_endpoint_never_carries_one_into_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("config.yaml"), "model:\n  default: account-model\n").unwrap();
+    std::fs::write(shared.join("auth.json"), "{}").unwrap();
+    std::fs::write(shared.join(".env"), "OPENAI_API_KEY=account\n").unwrap();
+    let launch = |url: Option<&str>| {
+        let mut pairs = vec![("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")];
+        pairs.extend(url.map(|u| ("OPENAI_BASE_URL", u)));
+        prepare_home(&mut env_of(&pairs)).unwrap();
+    };
+    let own = shared.join("agents").join("u");
+    launch(None);
+    assert!(read(&own.join("config.yaml")).contains("account-model") && own.join("auth.json").exists());
+    std::fs::write(own.join("config.yaml"), "model:\n  default: mine\n").unwrap();
+    // It now names an endpoint: nothing of the account's is in its home, and the endpoint is the model.
+    launch(Some(URL));
+    assert!(!own.join("auth.json").exists() && !own.join(".env").exists());
+    let on_endpoint = read(&own.join("config.yaml"));
+    assert!(on_endpoint.contains(URL) && !on_endpoint.contains("account-model") && !on_endpoint.contains("mine"), "{on_endpoint}");
+    assert_eq!(read(&own.join(ACCOUNT_SETTINGS)), "model:\n  default: mine\n", "its settings are kept aside, not lost");
+    // And back: its settings and the sign-in are there again, and the endpoint's block is not.
+    launch(None);
+    assert_eq!(read(&own.join("config.yaml")), "model:\n  default: mine\n");
+    assert!(own.join("auth.json").exists() && own.join(".env").exists());
+    assert!(!read(&own.join(ENDPOINT_SETTINGS)).is_empty(), "the file it had for the endpoint is kept aside");
+}
+
+#[test]
+fn an_agent_that_began_on_an_endpoint_gets_the_accounts_settings_when_it_leaves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("config.yaml"), "display:\n  compact: true\n").unwrap();
+    prepare_home(&mut env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")])).unwrap();
+    prepare_home(&mut env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")])).unwrap();
+    let text = read(&shared.join("agents").join("u").join("config.yaml"));
+    assert_eq!(text, "display:\n  compact: true\n", "the account's settings, and not the endpoint's block");
 }
 
 #[test]
