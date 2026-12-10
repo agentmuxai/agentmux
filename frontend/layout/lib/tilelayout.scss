@@ -454,6 +454,13 @@
     // and would otherwise be hidden with the tiles it left.
     .tile-node.tile-hidden > .tile-leaf {
         visibility: hidden;
+        // A descendant can keep painting through `visibility: hidden` — an explicit `visibility: visible` escapes it, and
+        // a transition on it holds it visible for its duration — which once showed the Help tab's content as a ghost over
+        // a newly selected tab in the keep-alive slots (`pane-leaf-members.tsx`, which pairs visibility with opacity for
+        // this). Nothing escapes a container's opacity, and it keeps the leaf's real size; the pointer is off too, so an
+        // escaped control behind a maximized pane cannot be clicked.
+        opacity: 0;
+        pointer-events: none;
     }
 
     // A pane behind a maximized one keeps its layout, so a window resize would lay it out on every frame of the drag:

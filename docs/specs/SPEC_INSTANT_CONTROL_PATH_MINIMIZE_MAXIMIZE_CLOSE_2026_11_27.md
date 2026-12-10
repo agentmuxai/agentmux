@@ -175,10 +175,13 @@ leaf (`tilelayout.scss`), which leaves layout untouched — the same reason a mi
 maximized pane is now dormant in the one visibility signal (`pane-magnify-hidden.ts` folded into `pane-tab-visibility.ts`,
 set by `pane-leaf-state.ts`'s `useOffscreenMembers`), which collapses its native page to 0×0 exactly as a minimized
 pane's does. Only the leaf is targeted (`.tile-node.tile-hidden > .tile-leaf`), so the maximized pane's own leaf, moved
-into the magnify overlay, is not hidden with the tiles it left. Two panes stay on screen while another is maximized and
-stay active: the maximized pane itself, and a pinned pane the pin layer draws while a pane of its own tab is maximized
-(`drawnInLayer`, pin-layer.tsx), whose leaf the pin layer holds. Restore is now a visibility toggle on boxes that never
-moved; nothing behind the restored pane is laid out or resized, so the `ScrollFollow` observers do not fire either.
+into the magnify overlay, is not hidden with the tiles it left. The hidden leaf is also transparent with the pointer off:
+a descendant that sets `visibility: visible` (a settings Reset button does) would otherwise paint and take the pointer
+through it — the escape the keep-alive slots already pair `visibility` with `opacity` for (`pane-leaf-members.tsx`). Two
+panes stay on screen while another is maximized and stay active: the maximized pane itself, and a pinned pane the pin
+layer draws while a pane of its own tab is maximized (`drawnInLayer`, pin-layer.tsx), whose leaf the pin layer holds.
+Restore is now a visibility toggle on boxes that never moved; nothing behind the restored pane is laid out or resized,
+so the `ScrollFollow` observers do not fire either.
 
 Keeping their layout means a pane behind a maximized one would lay out on every frame of a window resize, the starvation
 a minimized pane's content is already spared (`window-resize.ts`). Such a pane takes the same path: it is marked

@@ -30,6 +30,14 @@ describe("a maximized pane's hidden tiles keep their layout", () => {
         expect(body!.replace(/\/\/.*$/gm, "")).not.toMatch(/display:\s*none/);
     });
 
+    it("also makes the leaf transparent and pointer-free, so a visible descendant cannot escape it", () => {
+        // An explicit `visibility: visible` on a descendant escapes `visibility: hidden` on its ancestor (a settings
+        // Reset button does this); a transparent container is the only thing nothing escapes (pane-leaf-members.tsx).
+        const body = ruleBody(".tile-node.tile-hidden > .tile-leaf")!.replace(/\/\/.*$/gm, "");
+        expect(body).toMatch(/opacity:\s*0\b/);
+        expect(body).toMatch(/pointer-events:\s*none/);
+    });
+
     it("never puts display: none on the tile itself for the maximized state", () => {
         const body = ruleBody(".tile-node.tile-hidden");
         expect(body, ".tile-node.tile-hidden must not have a rule of its own: it would collapse the layout").toBeNull();
