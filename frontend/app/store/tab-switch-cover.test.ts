@@ -7,6 +7,7 @@ import {
     beginTabSwitchCover,
     revealTabSwitchCover,
     TAB_SWITCH_COVER_CAP_MS,
+    TAB_SWITCH_COVER_CREATION_CAP_MS,
     TAB_SWITCH_COVER_FADE_MS,
     tabSwitchCover,
     tabSwitchCoverHoldsPanes,
@@ -73,5 +74,29 @@ describe("the tab-switch cover", () => {
         // The cap of the first switch was cleared when the second began; only the current one can lift the cover.
         expect(tabSwitchCover()).toMatchObject({ phase: "fading", target: "tab-3" });
         expect(first).toBeLessThan(tabSwitchCover().gen);
+    });
+
+    it("answers a new tab's gesture before the tab has an id, and outlasts a switch's cap while it is built hidden", () => {
+        const gen = beginTabSwitchCover(null);
+        expect(tabSwitchCover()).toMatchObject({ phase: "covered", target: null, gen });
+        expect(tabSwitchCoverHoldsPanes()).toBe(true);
+        // The tab is made and its preset built (up to ~2 s) before it is activated: the cover still holds.
+        vi.advanceTimersByTime(TAB_SWITCH_COVER_CAP_MS + 500);
+        expect(tabSwitchCover()).toMatchObject({ phase: "covered", target: null });
+        // Activation re-arms it with the real id, and the switch's own reveal ends it.
+        const armed = beginTabSwitchCover("tab-new");
+        revealTabSwitchCover(armed);
+        expect(tabSwitchCover()).toMatchObject({ phase: "fading", target: "tab-new" });
+        // An old creation's reveal cannot lift the armed cover.
+        revealTabSwitchCover(gen);
+        expect(tabSwitchCover().phase).toBe("fading");
+    });
+
+    it("does not keep a creation that never finishes black forever", () => {
+        beginTabSwitchCover(null);
+        vi.advanceTimersByTime(TAB_SWITCH_COVER_CREATION_CAP_MS);
+        expect(tabSwitchCover().phase).toBe("fading");
+        vi.advanceTimersByTime(TAB_SWITCH_COVER_FADE_MS + 100);
+        expect(tabSwitchCover().phase).toBe("hidden");
     });
 });

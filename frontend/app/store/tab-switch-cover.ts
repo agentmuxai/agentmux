@@ -24,7 +24,11 @@ export type TabSwitchCoverPhase = "hidden" | "covered" | "fading";
 
 export interface TabSwitchCoverState {
     phase: TabSwitchCoverPhase;
-    /** The tab the switch is going to, while there is a cover. */
+    /**
+     * The tab the switch is going to, while there is a cover. `null` while a tab is still being created: the new
+     * tab has no id at the gesture, and it is activated later through `setActiveTab`, which re-arms this cover with
+     * the real id (and with the settle wait the switch normally has).
+     */
     target: string | null;
     /** Bumped on every switch, so a settled wait from an older one cannot lift a newer cover. */
     gen: number;
@@ -37,6 +41,12 @@ export const TAB_SWITCH_COVER_FADE_MS = 160;
  * person who has already chosen (requirement 6 of the task).
  */
 export const TAB_SWITCH_COVER_CAP_MS = 1500;
+/**
+ * A NEW tab is built hidden before it is activated (tab-actions.ts `createTab`, whose preset can poll for up to
+ * 2 s), so the cover that answers the gesture has to outlast a switch's cap. A hard stop, so a creation that never
+ * finishes cannot keep the tab black.
+ */
+export const TAB_SWITCH_COVER_CREATION_CAP_MS = 4000;
 
 const HIDDEN: TabSwitchCoverState = { phase: "hidden", target: null, gen: 0 };
 
@@ -63,12 +73,19 @@ function clearTimers(): void {
  * A window-tab switch began. Call it in the click's own task, before the switch's work (tab-actions.ts
  * `setActiveTab` does), so the cover is painted in the next frame. A second switch while one is covered re-arms
  * the same cover for the new target rather than stacking a second one.
+ *
+ * `target` is `null` when a new tab's creation is what was clicked: the new tab has no id yet, and its activation
+ * later re-arms the cover through `setActiveTab` (macOS look check, PR #9763: without this the cover popped in
+ * ~100 ms after Cmd+T, once the tab was made and switched to).
  */
-export function beginTabSwitchCover(target: string): number {
+export function beginTabSwitchCover(target: string | null): number {
     clearTimers();
     const gen = state().gen + 1;
     setState({ phase: "covered", target, gen });
-    capTimer = setTimeout(() => revealTabSwitchCover(gen), TAB_SWITCH_COVER_CAP_MS);
+    capTimer = setTimeout(
+        () => revealTabSwitchCover(gen),
+        target == null ? TAB_SWITCH_COVER_CREATION_CAP_MS : TAB_SWITCH_COVER_CAP_MS
+    );
     return gen;
 }
 

@@ -18,7 +18,7 @@ import { fireAndForget } from "@/util/util";
 import { focusManager } from "./focusManager";
 import { WorkspaceService } from "./services";
 import { exemptTabFromTurns, holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, shellsHandedToFrameAt, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
-import { beginTabSwitchCover } from "./tab-switch-cover";
+import { beginTabSwitchCover, revealTabSwitchCover } from "./tab-switch-cover";
 import { dirtyAtClick } from "./switch-activity";
 import { pendingMuxUpdateCount } from "./mos-update-queue";
 import { activeTabId, workspace } from "./window-identity";
@@ -202,6 +202,67 @@ function loadOnce<T>(load: () => Promise<T>): () => Promise<T> {
 const loadTabPresets = loadOnce(() => import("@/app/tab/tab-presets"));
 const loadTabContentSettled = loadOnce(() => import("@/app/tab/tab-content-settled"));
 
+/**
+ * A created tab, from its id to being on screen: the preset is built while the tab stays hidden, and it is
+ * activated once its first data has settled. `creation` carries the tab the person was on when they asked for the
+ * new one (and whether they have gone elsewhere since), so a slow build cannot yank them onto the new tab.
+ */
+async function buildCreatedTab(creation: Creation, tabId: string): Promise<void> {
+    creation.tabId = tabId;
+    exemptTabFromTurns(tabId);
+    resolveCreation(creation);
+    if (creatingTab() === creation) {
+        // Same object, new content: notify readers explicitly.
+        setCreatingTab(null);
+        setCreatingTab(creation);
+    }
+    // New tabs intentionally start with no `tab:color` — see
+    // docs/reports/REPORT_REMOVE_AUTO_TAB_COLOR_2026_08_18.md. Users
+    // still pick one manually via the right-click swatch picker
+    // (tab.tsx); this used to auto-assign a random hex here.
+    // Default-layout preset (agent + sysinfo + swarm). Lives in
+    // a single central module so any future tab-creation path
+    // (duplicate, tear-off destination, startup-tab backfill)
+    // can reuse the same panes layout. See
+    // frontend/app/tab/tab-presets.ts.
+    const { applyTabPreset, DEFAULT_TAB_PRESET } = await loadTabPresets();
+    await applyTabPreset(tabId, DEFAULT_TAB_PRESET);
+    // Activate now that the tab's content actually exists — via
+    // the ordinary, unmodified setActiveTab() path below, whose
+    // own gate/settle-detector now measures a genuine cached-
+    // content switch instead of racing pane creation. A no-op
+    // if the backend already auto-activated this tab (the
+    // "first tab in an empty workspace" case activates
+    // unconditionally, regardless of the `activate: false`
+    // passed above).
+    //
+    // Only if the user hasn't navigated elsewhere in the meantime
+    // (codex P2, PR #3300): applyTabPreset's own polling/RPCs can
+    // take long enough for a rapid New Tab, or a manual switch to
+    // some other tab, to land first. Forcing activation here would
+    // then override that newer, more deliberate choice — instead
+    // the new tab is left created but inactive; the user reaches
+    // it via the tab bar whenever they actually want it, same as
+    // any other background tab.
+    // Its panes exist now, but their first data (the picker's agents,
+    // the sysinfo history, the swarm list) is still arriving. Showing
+    // the tab now put that loading on screen: covers, an empty chart,
+    // "Loading…", then content popping in. Wait until it has settled,
+    // hidden, then show it in one frame — bounded, so a slow pane
+    // can't hold the new tab back for long.
+    const { whenTabContentSettled } = await loadTabContentSettled();
+    await whenTabContentSettled(tabId, NEW_TAB_SETTLE_CAP_MS);
+    if (creation.cancelled || !creation.from.has(activeTabId())) return;
+    // Built while hidden, and kept laid out: the same state as a
+    // tab already shown, so it takes the same one-frame switch —
+    // no reveal gate, no cross-fade, no wait for the round trip
+    // (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md
+    // §3.2). With the setting off it's content-visibility: hidden
+    // and not laid out, so its first reveal stays gated.
+    if (keepInactiveTabsLaidOut()) markTabShown(tabId);
+    await setActiveTab(tabId);
+}
+
 export function createTab() {
     const ws = workspace();
     if (ws == null) return;
@@ -217,6 +278,11 @@ export function createTab() {
     if (inFlight != null) from.add(inFlight);
     cancelTabCreation();
     const creation: Creation = { tabId: null, from, existing, cancelled: false };
+    // The gesture that creates a tab is a tab switch to the person: answer it in THIS task with the same cover,
+    // before the tab is made and before its preset is built hidden. `setActiveTab` re-arms this cover with the
+    // tab's real id once there is one, and its settle wait takes over from there. Without it the old tab stayed
+    // on screen for the ~100 ms the creation takes and the cover then popped in (macOS look check, PR #9763).
+    const coverGen = beginTabSwitchCover(null);
     unresolvedCreations.add(creation);
     setCreatingTab(creation);
     fireAndForget(async () => {
@@ -236,59 +302,7 @@ export function createTab() {
             // re-trigger the gate on an already-revealed tab — the
             // flash a user reported.
             const tabId = await WorkspaceService.CreateTab(ws.oid, "", false, false);
-            creation.tabId = tabId; exemptTabFromTurns(tabId);
-            resolveCreation(creation);
-            if (creatingTab() === creation) {
-                // Same object, new content: notify readers explicitly.
-                setCreatingTab(null);
-                setCreatingTab(creation);
-            }
-            // New tabs intentionally start with no `tab:color` — see
-            // docs/reports/REPORT_REMOVE_AUTO_TAB_COLOR_2026_08_18.md. Users
-            // still pick one manually via the right-click swatch picker
-            // (tab.tsx); this used to auto-assign a random hex here.
-            // Default-layout preset (agent + sysinfo + swarm). Lives in
-            // a single central module so any future tab-creation path
-            // (duplicate, tear-off destination, startup-tab backfill)
-            // can reuse the same panes layout. See
-            // frontend/app/tab/tab-presets.ts.
-            const { applyTabPreset, DEFAULT_TAB_PRESET } = await loadTabPresets();
-            await applyTabPreset(tabId, DEFAULT_TAB_PRESET);
-            // Activate now that the tab's content actually exists — via
-            // the ordinary, unmodified setActiveTab() path below, whose
-            // own gate/settle-detector now measures a genuine cached-
-            // content switch instead of racing pane creation. A no-op
-            // if the backend already auto-activated this tab (the
-            // "first tab in an empty workspace" case activates
-            // unconditionally, regardless of the `activate: false`
-            // passed above).
-            //
-            // Only if the user hasn't navigated elsewhere in the meantime
-            // (codex P2, PR #3300): applyTabPreset's own polling/RPCs can
-            // take long enough for a rapid New Tab, or a manual switch to
-            // some other tab, to land first. Forcing activation here would
-            // then override that newer, more deliberate choice — instead
-            // the new tab is left created but inactive; the user reaches
-            // it via the tab bar whenever they actually want it, same as
-            // any other background tab.
-            // Its panes exist now, but their first data (the picker's agents,
-            // the sysinfo history, the swarm list) is still arriving. Showing
-            // the tab now put that loading on screen: covers, an empty chart,
-            // "Loading…", then content popping in. Wait until it has settled,
-            // hidden, then show it in one frame — bounded, so a slow pane
-            // can't hold the new tab back for long.
-            const { whenTabContentSettled } = await loadTabContentSettled();
-            await whenTabContentSettled(tabId, NEW_TAB_SETTLE_CAP_MS);
-            if (!creation.cancelled && creation.from.has(activeTabId())) {
-                // Built while hidden, and kept laid out: the same state as a
-                // tab already shown, so it takes the same one-frame switch —
-                // no reveal gate, no cross-fade, no wait for the round trip
-                // (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md
-                // §3.2). With the setting off it's content-visibility: hidden
-                // and not laid out, so its first reveal stays gated.
-                if (keepInactiveTabsLaidOut()) markTabShown(tabId);
-                await setActiveTab(tabId);
-            }
+            await buildCreatedTab(creation, tabId);
         } catch (e) {
             console.error("[createTab] failed:", e);
         } finally {
@@ -298,6 +312,10 @@ export function createTab() {
             resolveCreation(creation);
             const activating = creation.tabId != null && switchIntentTabId() === creation.tabId;
             if (creatingTab() === creation && !activating) setCreatingTab(null);
+            // A creation that ends without switching (cancelled, failed, or the person picked another tab, whose
+            // switch re-armed the cover) takes this cover down now instead of leaving it to the cap. When
+            // `setActiveTab` re-armed it, this generation is stale and the call does nothing.
+            revealTabSwitchCover(coverGen);
         }
     });
 }
