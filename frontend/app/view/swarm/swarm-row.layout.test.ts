@@ -169,6 +169,8 @@ beforeAll(async () => {
         ...QUIET_WIDTHS.flatMap((w) => [row(`nonote-${w}`, w, false, false, "idle"), row(`note-${w}`, w, false, true, "idle")]),
         ...LONG_NAME_WIDTHS.flatMap((w) => [row(`long-${w}`, w, false, false, "idle", "Quillmaster-9")]),
         ...LONG_NAME_PANES.flatMap((w) => LONG_NAMES.map(([id, name]) => row(`${id}-${w}`, w, false, false, "idle", name))),
+        // A short state word at the widths the look check compared against main: the row must stay one line there.
+        ...[240, 300, 440].map((w) => row(`idle-${w}`, w, false, false, "idle")),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -215,13 +217,21 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("never cuts a chip to a stub: every width from 160 px keeps a whole one", () => {
+    it("never cuts a chip to a stub in a plain row at any width, nor in a parked row outside 281-439 px", () => {
+        // A plain row: whole chips everywhere, from 160 px to 560 px.
         for (const w of WIDTHS) {
-            for (const key of [`plain-${w}`, `parked-${w}`]) {
-                const m = measured[key];
-                expect(m.seatVisible, `seat cut at ${key}: ${JSON.stringify(m)}`).toBe(true);
-                expect(m.modelWhole, `model cut at ${key}: ${JSON.stringify(m)}`).toBe(true);
-            }
+            const m = measured[`plain-${w}`];
+            expect(m.seatVisible, `seat cut at plain-${w}: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at plain-${w}: ${JSON.stringify(m)}`).toBe(true);
+        }
+        // A parked row carries the "No pane" mark too: above the 280 px wrap and below the room a wide row has, the
+        // mark plus a long state word can leave the group under one chip, and there the chip ellipsizes rather than
+        // the row growing the mark onto a line of its own. Below 280 px the group has its own line, and from 440 px
+        // there is room again.
+        for (const w of [...WIDTHS.filter((v) => v <= 280 || v >= 440)]) {
+            const m = measured[`parked-${w}`];
+            expect(m.seatVisible, `seat cut at parked-${w}: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at parked-${w}: ${JSON.stringify(m)}`).toBe(true);
         }
         for (const w of LONG_NAME_PANES) {
             for (const [id] of LONG_NAMES) {
@@ -231,13 +241,28 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("keeps even a 32-letter name whole, and the state word, at 240 and 300 px", () => {
-        for (const w of [240, 300]) {
-            const m = measured[`l32-${w}`];
-            expect(m.name, `32-letter name cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
-            expect(m.status, `state word cut at ${w}px`).toBe(true);
-            expect(m.seatVisible && m.modelWhole, `a chip cut at ${w}px`).toBe(true);
-            expect(m.row.scrollWidth, `row past the pane at ${w}px`).toBeLessThanOrEqual(m.row.clientWidth + 1);
+    it("keeps a normal-width row on one line: the wrap applies below 280 px, not at 300 or 440", () => {
+        // The macOS look check's item 3: a row with a short state word must still be 36 px at 300 and 440 px, as
+        // before the narrow-width fix; only below 280 px does the row wrap the chip group onto its own line.
+        for (const w of [300, 440]) {
+            const m = measured[`idle-${w}`];
+            expect(m.row.height, `row grew at ${w}px with a short state: ${JSON.stringify(m.row)}`).toBeCloseTo(36, 0);
+            expect(m.groupW, `group took its own line at ${w}px`).toBeLessThan(w - 60);
+            expect(m.status && m.seatVisible && m.modelWhole, `a part cut at ${w}px`).toBe(true);
+        }
+        expect(measured["idle-240"].row.height, "row did not wrap at 240px").toBeGreaterThan(36);
+    });
+
+    it("keeps even a 32-letter name whole where there is room, and ellipsizes it at 300 px as before", () => {
+        // Below 280 px the group's own line holds it whole; at 300 px the group shares the row's line again and the
+        // name ellipsizes, which is what main does at that width (the look check's comparison).
+        expect(measured["l32-240"].name, "32-letter name cut at 240px").toBe(true);
+        expect(measured["l32-300"].nameCut, "32-letter name not ellipsized at 300px").toBe(true);
+        expect(measured["l32-300"].row.scrollWidth).toBeLessThanOrEqual(measured["l32-300"].row.clientWidth + 1);
+        expect(measured["l32-440"].name, "32-letter name cut at 440px").toBe(true);
+        for (const w of [240, 300, 440]) {
+            expect(measured[`l32-${w}`].status, `state word cut at ${w}px`).toBe(true);
+            expect(measured[`l32-${w}`].seatVisible && measured[`l32-${w}`].modelWhole, `a chip cut at ${w}px`).toBe(true);
         }
     });
 
@@ -276,7 +301,7 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("keeps the name whole at every width we test: the group's own line gives it the room", () => {
+    it("keeps a short name whole at every width we test", () => {
         for (const w of WIDTHS) {
             for (const key of [`plain-${w}`, `parked-${w}`]) {
                 expect(measured[key].name, `name at ${key}: ${JSON.stringify(measured[key])}`).toBe(true);
