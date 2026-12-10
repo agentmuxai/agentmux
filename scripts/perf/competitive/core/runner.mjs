@@ -132,6 +132,7 @@ export async function runLaunch(opts) {
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
     const run = await base({ ...opts, ctx, startedAt: Date.now() });
+    if (driver.t3Rule) run.t3Rule = driver.t3Rule;
     const s = await armAndStart({ driver, adapter, ctx }, { evidenceDir: evidenceFor(ctx, run) });
     const watch = { pids: s.pids, since: s.t0, timeoutMs };
     const { value: markers, ended } = await within({ driver, adapter, ctx }, s, async () => {

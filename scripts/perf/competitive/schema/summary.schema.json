@@ -21,6 +21,7 @@
           "markers": { "type": "object" },
           "memory": { "type": "object" },
           "memoryMetric": { "type": "string" },
+          "t3Rule": { "type": "string" },
           "growth": { "type": ["object", "null"] }
         }
       }

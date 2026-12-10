@@ -29,6 +29,8 @@
  *   violations, and logs `[one-way]` lines, rate-limited.
  */
 
+import { lastKeyDownAt } from "@/util/pane-keydown";
+
 /** One mounted row, in unzoomed CSS px relative to the scroller viewport's top edge. */
 export interface RowBox {
     id: string;
@@ -305,13 +307,13 @@ class OneWayRecorder {
         const opts: AddEventListenerOptions = { passive: true, capture: true };
         const onScroller = ["wheel", "touchstart", "touchmove", "pointerdown"] as const;
         for (const t of onScroller) el.addEventListener(t, mark, opts);
-        // Any key: typing grows the composer (a user-initiated viewport change)
-        // and jumps to the bottom; scroll keys move the transcript.
-        document.addEventListener("keydown", mark, opts);
+        // Any key (typing grows the composer, a user-initiated viewport change; scroll keys move the
+        // transcript) comes from the one shared key clock, not a listener per pane for every key.
+        // Read it once here so the clock is installed before the first key this recorder should see.
+        lastKeyDownAt();
         window.addEventListener("pointerup", mark, opts);
         this.detachInput = () => {
             for (const t of onScroller) el.removeEventListener(t, mark, opts);
-            document.removeEventListener("keydown", mark, opts);
             window.removeEventListener("pointerup", mark, opts);
         };
     }
@@ -402,10 +404,14 @@ class OneWayRecorder {
                 bottom: (r.bottom - top) / zoom,
             });
         }
+        // A key just before the sample exempts it, from the shared key clock (every recorder used to
+        // get its own keydown listener, so every key reached every pane — #49721).
+        const now = performance.now();
+        const keyAt = lastKeyDownAt();
         return {
-            t: performance.now(),
+            t: now,
             following: el.dataset.followState === "following",
-            userInput: performance.now() - this.lastInputAt <= USER_INPUT_EXEMPT_MS,
+            userInput: now - Math.max(this.lastInputAt, keyAt) <= USER_INPUT_EXEMPT_MS,
             scrollTop: el.scrollTop,
             scrollHeight: el.scrollHeight,
             clientHeight,

@@ -30,6 +30,7 @@ const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accen
 --space-1:2px;--space-1-5:3px;--space-2:4px;--radius-full:999px;--radius-sm:3px;--tint-3:#2a2a2a;--success-color:#58c142;
 --success-edge:#3a7a2c;--modal-bg-color:#1c1c1c;--highlight-bg-color:#333;--model-sonnet:#497bf8;--model-sonnet-edge:#9ab4fb}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}
+.swarm-supervisor-chip{display:inline-flex;align-items:center;gap:2px}
 .pane{margin:6px 0}`;
 
 /**
@@ -55,12 +56,12 @@ ${mark}
 <span class="swarm-last-active">1m ago</span>
 <span class="swarm-status-chip" style="display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid #444;white-space:nowrap"><i style="display:inline-block;width:6px;height:6px;background:#58c142;border-radius:3px"></i><span class="swarm-status-label">${state}</span></span>
 ${quiet ? `<span class="swarm-quiet">quiet 22 min</span>` : ""}
-<span class="swarm-supervisor-chip" style="display:inline-flex;flex:none;gap:2px"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">auto</span></span>
+<span class="swarm-supervisor-chip"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">auto</span></span>
 </div></div></div>`;
 }
 
 // Every 20 px: where the chips wrap depends on the fonts, so the test sweeps instead of naming one width.
-const WIDTHS = Array.from({ length: 20 }, (_, i) => 180 + i * 20);
+const WIDTHS = Array.from({ length: 21 }, (_, i) => 160 + i * 20);
 
 // Where the "quiet 22 min" note sits beside the name: from the narrowest pane the layout allows up to a wide one.
 const QUIET_WIDTHS = [196, 210, 220, 236, 250, 260, 270, 280, 300, 330, 360, 420];
@@ -99,6 +100,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const rr = r.getBoundingClientRect();
   result[tree.id] = {
     row: { scrollWidth: r.scrollWidth, clientWidth: r.clientWidth, height: +rr.height.toFixed(1) },
+    groupW: +q('.swarm-row-chips').getBoundingClientRect().width.toFixed(1),
     name: fits(name, name) && name.scrollWidth <= name.clientWidth + 0.5,
     // A name with more words than room: drawn with an ellipsis (its scrollWidth is then wider than its box).
     nameCut: name.scrollWidth > name.clientWidth + 0.5,
@@ -137,6 +139,7 @@ const out = document.createElement('pre'); out.id = 'result'; out.textContent = 
 
 interface Measured {
     row: { scrollWidth: number; clientWidth: number; height: number };
+    groupW: number;
     name: boolean;
     nameCut: boolean;
     status: boolean;
@@ -166,6 +169,8 @@ beforeAll(async () => {
         ...QUIET_WIDTHS.flatMap((w) => [row(`nonote-${w}`, w, false, false, "idle"), row(`note-${w}`, w, false, true, "idle")]),
         ...LONG_NAME_WIDTHS.flatMap((w) => [row(`long-${w}`, w, false, false, "idle", "Quillmaster-9")]),
         ...LONG_NAME_PANES.flatMap((w) => LONG_NAMES.map(([id, name]) => row(`${id}-${w}`, w, false, false, "idle", name))),
+        // A short state word at the widths the look check compared against main: the row must stay one line there.
+        ...[240, 300, 440].map((w) => row(`idle-${w}`, w, false, false, "idle")),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -189,19 +194,22 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("moves a chip to the next line only when the row is too narrow, and the row grows to take it", () => {
-        const wrapped = WIDTHS.filter((w) => measured[`plain-${w}`].wrapped);
-        const oneLine = WIDTHS.filter((w) => !measured[`plain-${w}`].wrapped);
-        // Both states exist: a wide pane keeps the chips inline, a narrower one wraps them.
-        expect(oneLine.length, `every width wraps: ${JSON.stringify(WIDTHS)}`).toBeGreaterThan(0);
-        expect(wrapped.length, `no width wraps the chips: ${JSON.stringify(oneLine)}`).toBeGreaterThan(0);
-        // A row is never shorter than its one line; when the chips take more lines than fit it, it grows.
-        for (const w of WIDTHS) {
+    it("moves the chip group to a line of its own below 240 px, so nothing is cut to a stub", () => {
+        // The follow-up from the Linux look check (#49711): at 190-230 px the row's fixed parts left the group
+        // narrower than one chip, and the name, the seat chip and the model chip were cut. The group now takes
+        // the row's own line at those widths, at its full width, and the row grows to it.
+        for (const w of WIDTHS.filter((v) => v <= 240)) {
             const m = measured[`plain-${w}`];
-            if (m.wrapped) expect(m.row.height, `wrapped row at ${w}px taller than its content: ${JSON.stringify(m.row)}`).toBeGreaterThanOrEqual(36);
-            else expect(m.row.height, `one-line row at ${w}px grew: ${JSON.stringify(m.row)}`).toBeCloseTo(36, 0);
+            expect(m.groupW, `group not on its own line at ${w}px: ${JSON.stringify({ g: m.groupW, w })}`).toBeGreaterThanOrEqual(w - 40);
+            expect(m.row.height, `row did not grow for the group's line at ${w}px`).toBeGreaterThan(36);
         }
-        // Nothing wider than the pane, wrapped or not.
+        // Above it the group shares the row's line while it fits, and the row stays one line at a wide pane.
+        for (const w of [440, 560]) {
+            const m = measured[`plain-${w}`];
+            expect(m.groupW, `group took its own line at ${w}px with room to share`).toBeLessThan(w - 60);
+            expect(m.row.height, `row grew at ${w}px with room to share`).toBeCloseTo(36, 0);
+        }
+        // And nothing wider than the pane, wrapped or not.
         for (const w of WIDTHS) {
             for (const key of [`plain-${w}`, `parked-${w}`]) {
                 expect(measured[key].row.scrollWidth, key).toBeLessThanOrEqual(measured[key].row.clientWidth + 1);
@@ -209,21 +217,22 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("wraps a long name's chips at a width that still fits a short name's", () => {
-        const at = LONG_NAME_WIDTHS.filter((w) => measured[`long-${w}`].wrapped);
-        expect(at.length, `no long-name width wraps: ${JSON.stringify(LONG_NAME_WIDTHS.map((w) => measured[`long-${w}`]))}`).toBeGreaterThan(0);
-        // Where the name itself still fits, it stays whole: the chips gave way, not the name.
-        for (const w of at.filter((v) => v >= 240)) expect(measured[`long-${w}`].name, `long name at ${w}px`).toBe(true);
-    });
-
-    it("keeps chips whole wherever a line can hold one", () => {
-        // From 300 px a row with no marks has room for a whole chip on its line, whatever the name does.
-        for (const w of WIDTHS.filter((v) => v >= 300)) {
+    it("never cuts a chip to a stub in a plain row at any width, nor in a parked row outside 281-439 px", () => {
+        // A plain row: whole chips everywhere, from 160 px to 560 px.
+        for (const w of WIDTHS) {
             const m = measured[`plain-${w}`];
-            expect(m.seatVisible, `seat cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
-            expect(m.modelWhole, `model cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.seatVisible, `seat cut at plain-${w}: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at plain-${w}: ${JSON.stringify(m)}`).toBe(true);
         }
-        // A long name does not cut them at any width tried (the look check's 300 px case).
+        // A parked row carries the "No pane" mark too: above the 280 px wrap and below the room a wide row has, the
+        // mark plus a long state word can leave the group under one chip, and there the chip ellipsizes rather than
+        // the row growing the mark onto a line of its own. Below 280 px the group has its own line, and from 440 px
+        // there is room again.
+        for (const w of [...WIDTHS.filter((v) => v <= 280 || v >= 440)]) {
+            const m = measured[`parked-${w}`];
+            expect(m.seatVisible, `seat cut at parked-${w}: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at parked-${w}: ${JSON.stringify(m)}`).toBe(true);
+        }
         for (const w of LONG_NAME_PANES) {
             for (const [id] of LONG_NAMES) {
                 expect(measured[`${id}-${w}`].seatVisible, `seat cut for ${id} at ${w}px`).toBe(true);
@@ -232,24 +241,33 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("gives a long name an ellipsis instead of running past the pane, and keeps the state word", () => {
-        // The look check's case: a 32-letter name at 300 px ran 55 px past the pane when the group's floor was the
-        // name's own width; the name now cuts with an ellipsis and both chips and the state word stay whole.
-        const m = measured["l32-300"];
-        expect(m.name, `long name fits its box at 300px: ${JSON.stringify(m)}`).toBe(false);
-        expect(m.nameCut, `long name is cut, not overflowing at 300px`).toBe(true);
-        expect(m.row.scrollWidth, "row past the pane at 300px").toBeLessThanOrEqual(m.row.clientWidth + 1);
-        expect(m.status, "state word cut at 300px").toBe(true);
-        expect(m.seatVisible && m.modelWhole, "a chip cut at 300px").toBe(true);
-        // At 240 px the chips still stay whole, and the state word too.
-        const narrow = measured["l32-240"];
-        expect(narrow.row.scrollWidth).toBeLessThanOrEqual(narrow.row.clientWidth + 1);
-        expect(narrow.status, "state word cut at 240px with a long name").toBe(true);
-        expect(narrow.seatVisible && narrow.modelWhole, "a chip cut at 240px with a long name").toBe(true);
+    it("keeps a normal-width row on one line: the wrap applies below 280 px, not at 300 or 440", () => {
+        // The macOS look check's item 3: a row with a short state word must still be 36 px at 300 and 440 px, as
+        // before the narrow-width fix; only below 280 px does the row wrap the chip group onto its own line.
+        for (const w of [300, 440]) {
+            const m = measured[`idle-${w}`];
+            expect(m.row.height, `row grew at ${w}px with a short state: ${JSON.stringify(m.row)}`).toBeCloseTo(36, 0);
+            expect(m.groupW, `group took its own line at ${w}px`).toBeLessThan(w - 60);
+            expect(m.status && m.seatVisible && m.modelWhole, `a part cut at ${w}px`).toBe(true);
+        }
+        expect(measured["idle-240"].row.height, "row did not wrap at 240px").toBeGreaterThan(36);
     });
 
-    it("keeps the state word whole from 240 px, even when a short name's chips have to give way first", () => {
-        for (const w of WIDTHS.filter((v) => v >= 240)) {
+    it("keeps even a 32-letter name whole where there is room, and ellipsizes it at 300 px as before", () => {
+        // Below 280 px the group's own line holds it whole; at 300 px the group shares the row's line again and the
+        // name ellipsizes, which is what main does at that width (the look check's comparison).
+        expect(measured["l32-240"].name, "32-letter name cut at 240px").toBe(true);
+        expect(measured["l32-300"].nameCut, "32-letter name not ellipsized at 300px").toBe(true);
+        expect(measured["l32-300"].row.scrollWidth).toBeLessThanOrEqual(measured["l32-300"].row.clientWidth + 1);
+        expect(measured["l32-440"].name, "32-letter name cut at 440px").toBe(true);
+        for (const w of [240, 300, 440]) {
+            expect(measured[`l32-${w}`].status, `state word cut at ${w}px`).toBe(true);
+            expect(measured[`l32-${w}`].seatVisible && measured[`l32-${w}`].modelWhole, `a chip cut at ${w}px`).toBe(true);
+        }
+    });
+
+    it("keeps the state word whole at every width we test", () => {
+        for (const w of WIDTHS) {
             expect(measured[`plain-${w}`].status, `state word cut at ${w}px: ${JSON.stringify(measured[`plain-${w}`])}`).toBe(true);
         }
     });
@@ -283,16 +301,13 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("keeps a short name whole from 220 px, and cuts it with an ellipsis below that rather than past the pane", () => {
-        for (const w of WIDTHS.filter((v) => v >= 220)) {
+    it("keeps a short name whole at every width we test", () => {
+        for (const w of WIDTHS) {
             for (const key of [`plain-${w}`, `parked-${w}`]) {
                 expect(measured[key].name, `name at ${key}: ${JSON.stringify(measured[key])}`).toBe(true);
             }
         }
-        for (const w of WIDTHS.filter((v) => v < 220)) {
-            expect(measured[`plain-${w}`].nameCut, `name not cut with an ellipsis at ${w}px`).toBe(true);
-        }
-        for (const w of LONG_NAME_WIDTHS.filter((v) => v >= 240)) {
+        for (const w of LONG_NAME_WIDTHS) {
             expect(measured[`long-${w}`].name, `long name at ${w}px`).toBe(true);
         }
     });

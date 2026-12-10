@@ -11,6 +11,7 @@ import { reportSave, saveResult } from "./settings-saved";
 import { DESCRIPTION_KEYS } from "./settings-model";
 import { placeText } from "@/app/deeplinks/place-markup";
 import { PlaceText } from "@/app/element/PlaceLink";
+import { hasSettingMarkup, plainSettingText, SettingText } from "./settings-markup";
 
 // Settings' controls, built on the shared line-style set in element/ui/
 // (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md §8, PR 2). The names
@@ -48,7 +49,10 @@ function SavedFlag(p: { settingKey: string }): JSX.Element {
 /** A setting's own description with its place links drawn (R17), when it is the one its index entry gives. */
 function linkedDescription(id: string | undefined, description: string | undefined): JSX.Element | undefined {
     const key = id ? DESCRIPTION_KEYS.get(id) : undefined;
-    if (!key || description === undefined || !t(key).includes("<place")) return description;
+    if (!key || description === undefined) return description;
+    // Its marked values and cautions (settings-markup.tsx), drawn as such; the plain text is what the index holds.
+    if (hasSettingMarkup(t(key))) return description === plainSettingText(placeText(key)) ? <SettingText text={t(key)} /> : description;
+    if (!t(key).includes("<place")) return description;
     return description === placeText(key) ? <PlaceText k={key} /> : description;
 }
 

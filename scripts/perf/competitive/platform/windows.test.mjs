@@ -170,10 +170,10 @@ describe("the Windows driver", () => {
         expect(await driver.firstContent({ timeoutMs: 1000 })).toBe(3000);
         h.emit({ event: "echo", t: null, error: "the window could not be brought to the front, so nothing was typed" });
         expect(await driver.firstEcho({ timeoutMs: 1000 })).toBeNull();
-        expect(driver.echoNote()).toBe("no echo: the window could not be brought to the front, so nothing was typed");
-        h.emit({ event: "echo", t: 4000, attempts: 3 });
-        expect(driver.echoNote()).toBe("the echo was answered at attempt 3");
-        h.emit({ event: "echo", t: 4000, attempts: 1 });
+        expect(driver.echoNote()).toBe("no third marker: the window could not be brought to the front, so nothing was typed");
+        h.emit({ event: "echo", t: 4000, maskedCells: 40 });
+        expect(driver.echoNote()).toBe("40 cells of the window were left out of the third marker as moving by themselves");
+        h.emit({ event: "echo", t: 4000, maskedCells: 0 });
         expect(driver.echoNote()).toBeNull();
     });
     it("gives the helper the launched process at once, before the tree's first full list", async () => {
@@ -209,17 +209,15 @@ describe("the Windows driver", () => {
 describe("the screen helper's script", () => {
     // The C# source sits in a double-quoted here-string, where PowerShell reads a backtick as an escape (`a is a bell, `n a newline) and a
     // dollar sign as a variable: either one breaks the compile on a Windows host, and nothing else here compiles it.
-    it("asks for the character twice, retries once the window settles again, and keeps the pointer out of the picture", () => {
+    it("measures the start screen without typing or clicking, with the pointer kept out of the picture", () => {
         const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8");
-        expect(text.match(/SendWait\("x"\)/g)).toHaveLength(2);
-        expect(text).toContain("did not follow the character a second time");
+        expect(text).not.toMatch(/SendKeys|SendWait|keybd_event|mouse_event|SetForegroundWindow/);
+        expect(text).toMatch(/\[Probe\]::StartScreen\(/);
         expect(text).toContain("[System.Windows.Forms.Cursor]::Position");
-    });
-    it("accepts an echo only when erasing the character puts the changed cells back", () => {
-        const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8");
-        expect(text).toContain("{BACKSPACE}");
-        expect(text).toMatch(/\[Probe\]::Reverted\(/);
-        expect(text).toContain("did not go back when it was erased");
+        expect(setup(() => "").driver.t3Rule).toBe("start-screen-complete");
+        // Never before the content, and late content is still watched.
+        expect(text).toContain("[Math]::Max([long]$found[0], [long]$content)");
+        expect(text).toContain("[long]($content + $MaskMs + $StableMs)");
     });
     it("has no backtick or dollar sign inside its C# here-string", () => {
         const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
