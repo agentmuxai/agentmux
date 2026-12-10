@@ -439,7 +439,7 @@ fn reseed_if_needed(
 ) -> Result<Option<ReseedReport>, StoreError> {
     let existing = mstore.agent_def_list()?;
 
-    // Check if any seeded agent needs updating by comparing providers/descriptions
+    // Check if any seeded agent needs updating by comparing names and descriptions
     let manifest_ids: std::collections::HashSet<&str> =
         manifest.agents.iter().map(|a| a.id.as_str()).collect();
     let existing_map: std::collections::HashMap<&str, &AgentDefinition> =
@@ -454,7 +454,7 @@ fn reseed_if_needed(
             Some(existing_agent) => {
                 // Only compare identity fields, NOT provider/agent_type/environment
                 // which the user may have changed via the Agent settings UI.
-                if existing_agent.description != agent_def.description {
+                if existing_agent.description != agent_def.description || existing_agent.name != agent_def.name {
                     needs_reseed = true;
                     break;
                 }
@@ -648,6 +648,21 @@ mod tests {
         let tpl = after.iter().find(|a| a.id == "tpl-claude").unwrap();
         assert_eq!(tpl.user_hidden, 1, "hide preference must survive reseed");
         assert_eq!(tpl.description, "v2 desc", "description must update");
+    }
+
+    #[test]
+    fn a_new_name_for_a_seeded_agent_reseeds_with_the_description_unchanged() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        insert_tpl(&mstore, "tpl-claude", "Claude", 1);
+        let mut manifest = manifest_with(&[("tpl-claude", "v1 desc")]);
+        manifest.agents[0].name = "Claude Code".to_string();
+
+        let report = reseed_if_needed(&mstore, &manifest).unwrap().expect("a renamed agent reseeds");
+        assert_eq!((report.created, report.updated), (0, 1));
+        let after = mstore.agent_def_get("tpl-claude").unwrap().unwrap();
+        assert_eq!(after.name, "Claude Code");
+        assert_eq!(after.user_hidden, 1, "the person's hide preference survives");
+        assert!(reseed_if_needed(&mstore, &manifest).unwrap().is_none(), "a second pass finds nothing to change");
     }
 
     #[test]

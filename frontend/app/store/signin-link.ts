@@ -12,7 +12,7 @@ import { pushNotification } from "@/app/store/flash-notifications";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import type { SigninLinkEvent } from "@/types/rpc/SigninLinkEvent";
 
-const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
+const PROVIDER_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI" };
 
 /** srv accepts only the provider's own hosts before it publishes (`signin_notice`); here only the scheme is rechecked: https, no userinfo. */
 export function isSigninLink(url: unknown): url is string {
