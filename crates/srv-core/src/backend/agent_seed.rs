@@ -440,6 +440,15 @@ fn has_earlier_seed_name(id: &str, name: &str, manifest_name: &str) -> bool {
     name != manifest_name && EARLIER_SEED_NAMES.iter().any(|(earlier_id, earlier)| *earlier_id == id && *earlier == name)
 }
 
+/// The name a reseed gives a seeded agent: the manifest's for a new one or one that has the name an earlier manifest gave it,
+/// otherwise the one it has.
+fn seeded_name(existing: Option<&AgentDefinition>, def: &SeedAgent) -> String {
+    match existing {
+        Some(e) if !has_earlier_seed_name(&def.id, &e.name, &def.name) => e.name.clone(),
+        _ => def.name.clone(),
+    }
+}
+
 /// Re-seed if the manifest version is newer than what's in the DB.
 /// Updates seeded agents, adds new ones, removes seeded agents not in the manifest.
 fn reseed_if_needed(
@@ -494,7 +503,7 @@ fn reseed_if_needed(
         let mut agent = AgentDefinition {
             id: agent_def.id.clone(),
             slug: agent_def.id.clone(),
-            name: agent_def.name.clone(),
+            name: seeded_name(existing_map.get(agent_def.id.as_str()).copied(), agent_def),
             icon: agent_def.icon.clone(),
             provider: agent_def.provider.clone(),
             description: agent_def.description.clone(),
@@ -534,9 +543,6 @@ fn reseed_if_needed(
             // Preserve user-modified runtime config — only update identity
             // fields (name, icon, description). Everything the user can
             // change in the Agent settings UI stays as-is.
-            if !has_earlier_seed_name(&agent_def.id, &existing_agent.name, &agent_def.name) {
-                agent.name = existing_agent.name.clone();
-            }
             agent.provider = existing_agent.provider.clone();
             agent.agent_type = existing_agent.agent_type.clone();
             agent.environment = existing_agent.environment.clone();
