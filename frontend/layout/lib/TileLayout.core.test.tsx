@@ -52,6 +52,8 @@ const h = vi.hoisted(() => ({
     gating: new Set<string>(),
     /** The node ids whose pane is a browser pane. */
     browsers: new Set<string>(),
+    /** The node ids a magnify or resize put out of layout until they catch up. */
+    behind: new Set<string>(),
     resizing: false,
     markBehind: null as unknown as Mock<(...a: unknown[]) => void>,
 }));
@@ -59,8 +61,10 @@ const h = vi.hoisted(() => ({
 vi.mock("@/app/motion/motion", () => ({ shouldReduceMotion: () => false }));
 vi.mock("@/app/platform/window-resize", () => ({
     windowResizing: () => h.resizing,
-    layoutBehind: () => false,
+    layoutBehind: (id: string) => h.behind.has(id),
     markLayoutBehind: (...a: unknown[]) => h.markBehind(...a),
+    markLayoutBehindMany: (ids: string[]) => ids.forEach((id) => h.behind.add(id)),
+    settleLayoutBehind: () => {},
 }));
 vi.mock("@/app/store/tab-reveal", () => ({ gatingNodeIds: () => h.gating }));
 vi.mock("@atlaskit/pragmatic-drag-and-drop/element/adapter", () => ({
@@ -229,6 +233,7 @@ beforeEach(() => {
     resetPaneCaptureGateForTests();
     resetPageCutGateForTests();
     h.browsers.clear();
+    h.behind.clear();
     h.model = makeModel();
     h.nodeModels = new Map([["n1", makeNodeModel()]]);
     h.draggable = [];
@@ -454,6 +459,16 @@ describe("createTileLayout: a tile", () => {
         expect(el.classList.contains("tile-magnified-away")).toBe(true);
         expect(el.classList.contains("tile-resize-skip")).toBe(true);
         expect(h.markBehind).toHaveBeenCalledWith("n1");
+    });
+
+    it("skips laying out a pane behind a maximized one after the maximize, with no window resize", () => {
+        // The maximize marks the panes behind the maximized one behind; they skip layout until their idle catch-up.
+        h.behind.add("n1");
+        h.model.set.setMagnifiedId("other");
+        const { el } = mountWithTile(makePlatform());
+        expect(el.classList.contains("tile-magnified-away")).toBe(true);
+        expect(el.classList.contains("tile-resize-skip")).toBe(true);
+        expect(h.markBehind).not.toHaveBeenCalled();
     });
 
     it("makes a pane behind a maximized one inert, so its controls leave the tab order as display: none would", () => {
