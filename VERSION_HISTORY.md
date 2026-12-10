@@ -1,5 +1,39 @@
 # AgentMux Version History
 
+## 0.60.70 — 2026-12-10
+
+- 0.60.69 was not published: its release run failed on a CI runner that had no Ubuntu apt source. Everything listed under 0.60.69 below ships in this release, with what merged after it.
+- Vault on Linux: Reveal and Copy confirm it is you with your login password, checked by the system through PAM, and fall back to the Vault passphrase
+- Antigravity CLI (agy) is an agent type: it runs unmodified over its own ACP, in a copy the person installed
+- A Hermes agent reads the account's one sign-in file instead of a copy of it (its home is a profile folder of the account's)
+- Restore from a maximized pane paints at once: hidden tiles keep their layout
+- A Hermes agent in a container can start a new session (Agents fresh), and /new or /reset typed in a Hermes pane starts one, so the old sessions stay in its state.db for session_search
+- agent picker and pane: a Free tag on every agent type that can run a free model
+- A tool call an ACP agent never reports finished (Hermes sends none for edit and read calls) is ended with its turn, so its row no longer stays on Thinking
+- Dreams: undo one operation of an applied pass, restore it as a new version over later edits, or apply a refused operation anyway; the dream's files go through a Target
+- Dreams: the pass view shows each operation's check verdict, undo, restore as a new version and apply anyway, the new states, and a setting for how dreams are applied
+- fix(notification): a toast is the opposite of the theme, so it is never missed against the page
+- Antigravity CLI is a seeded agent, and the seeded agents and sign-in notices use the harnesses' official names (Claude Code, Codex CLI, GitHub Copilot CLI)
+- An Antigravity CLI agent given a Gemini API key from the Vault (GEMINI_API_KEY=vault:<id>) runs in a folder of its own with the key's setting, and never touches the person's own agy sign-in
+- Hermes is installed with its mcp extra, so a Hermes agent gets the MCP servers it is given (AgentMux's own tools) instead of dropping them
+- Antigravity CLI can be installed from the create panel: a button runs Google's own installer in a terminal pane you can read
+- The composer's ghost-text suggestion is built from your own last requests and the pane's running goal, not from agent output, other agents' messages or stale topics
+- Dreams: a read-only handle to an agent's condensed record, by agent and time range, trusted text only
+- Vault entry rows: the icon and label take the first line, everything else sits on the second, right-aligned.
+- Gemini CLI is no longer offered for a new agent: Antigravity CLI replaces it, and agents already on Gemini keep working
+- An Antigravity CLI agent that signs in with Application Default Credentials (AGY_ADC_AUTH) is asked to authenticate before its session opens
+- Vault on Linux asks your desktop's own password prompt first (polkit); the .deb, .rpm and Arch packages install its policy and the PAM service file
+- The create form for an Antigravity CLI agent says how it can sign in (Google account, Gemini API key, Google Cloud), what each bills and where it is set
+- A container agent on a harness other than Claude Code (Hermes, OpenCode, Pi, Grok) is given AgentMux's tools: its session reads the config its launch wrote, not the host agents' one
+- The backend status panel is wider so its health notices wrap into a few lines, and never runs past the window
+- Export this workspace and Import a workspace moved from the logo menu and command palette into Settings, Window, Workspaces; the import now confirms in a panel
+- Dreams: a mode not chosen applies a checked pass on its own where a second model can check, and waits for the person where none can
+- On a Mac that blocks AgentMux from the local network, the host panel and Paired devices now say so and how to allow it.
+- Drone templates: approving a template, or pressing Use, builds the drone and opens its graph at once, with the settings left empty to fill in on the canvas
+- The agent conversation's right-click menu gains Find, drops the doubled dividers, Magnify and Close Pane, and holds Pin to window tab (no longer in the header) and More at the bottom
+- ci: a Linux runner that boots with an empty or missing Ubuntu apt source (one of three runners of Ubuntu 26.04 image 20261207.23.1) gets one written by ci-apt.sh, so the release's Linux test job can install its packages
+- A narrow Browser pane keeps the bookmark button at the right of the address bar when the bar drops to its own row, and the Driven-by bar keeps its icon with its text instead of leaving the icon alone on a line
+
 ## 0.60.69 — 2026-12-10
 
 - Agents can archive a Vault entry and merge duplicate logins, restorably for 30 days; the person sees it in the strip with Undo.
