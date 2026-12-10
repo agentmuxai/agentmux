@@ -47,6 +47,16 @@ describe("summarizeClick", () => {
         expect(s.changedAfter).toBeNull();
     });
 
+    it("settles at the frame after the last slow frame that began after the press", () => {
+        // A 170 ms frame between 1000 and 1170, then normal frames: settled at 1170, 170 ms after the press.
+        const s = summarizeClick({ events: [click], frames: [984, 1000, 1170, 1186, 1202], downAt: 1000 });
+        expect(s.settledAfter).toBe(170);
+        // Only the frames after the press count: an earlier slow frame is not this click's settling.
+        expect(summarizeClick({ events: [click], frames: [500, 900, 1000, 1016], downAt: 1000 }).settledAfter).toBeNull();
+        // No press time (a click dispatched without a pointerdown): the click's own start is the reference.
+        expect(summarizeClick({ events: [click], frames: [1000, 1200], downAt: null }).settledAfter).toBe(200);
+    });
+
     it("says nothing was seen when the page reported no click", () => {
         expect(summarizeClick({ events: [], longTasks: [], frames: [], downAt: null })).toMatchObject({ seen: false, inputDelay: null, changedAfter: null });
     });

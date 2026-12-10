@@ -19,6 +19,7 @@ vi.mock("@/app/store/block-component-registry", () => ({
     },
 }));
 
+import { setBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { setBlockMinimized } from "@/app/block/pane-minimized";
 import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
 import { usePaneTabVisibility, type PaneTabVisibility } from "./pane-tab-visibility";
@@ -69,6 +70,22 @@ describe("usePaneTabVisibility", () => {
         s.setDisplayed(false);
         expect(s.visibility()).toBe("windowHidden");
         setBlockMinimized("v-min2", false);
+    });
+
+    it("is dormant while another pane in its tab is maximized, and active again once the maximize ends", () => {
+        const s = setup("v-mag");
+        setBlockMagnifyHidden("v-mag", true);
+        expect(s.visibility()).toBe("dormant");
+        setBlockMagnifyHidden("v-mag", false);
+        expect(s.visibility()).toBe("active");
+    });
+
+    it("stays windowHidden, not dormant, when a pane is maximized in a window tab that is not displayed", () => {
+        const s = setup("v-mag2");
+        setBlockMagnifyHidden("v-mag2", true);
+        s.setDisplayed(false);
+        expect(s.visibility()).toBe("windowHidden");
+        setBlockMagnifyHidden("v-mag2", false);
     });
 
     it("is windowHidden while its window tab is not displayed, whatever the pane stack says", () => {

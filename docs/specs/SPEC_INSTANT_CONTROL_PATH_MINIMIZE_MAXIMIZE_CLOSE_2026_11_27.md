@@ -1,6 +1,6 @@
 # Minimize, maximize and close: one control path that paints first, with guards
 
-**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is merged (PR 8755, §5.1); step 3, the retire queue for a closed pane's view, is described in §5.2.
+**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is merged (PR 8755, §5.1); step 3, the retire queue for a closed pane's view, is described in §5.2. Step 5, Restore from a maximized pane, is in §5.4 and its PR.
 **Author:** Loap-3@narko (2026-11-27).
 **Scope:** `frontend/layout/lib/layoutNodeModels.ts` (the three header handlers), `layoutMinimize.ts`, `layoutMinimizeMergeApply.ts`, `layoutMagnify.ts` (`closeNode`), `layoutGeometry.ts` (`updateTree`), `frontend/app/tab/tabcontent.tsx` (`beforeNodeDelete`), `frontend/app/window/window-close.ts`, `frontend/app/block/blockframe.tsx`, the view registry's pane-type teardown, and a new module for the control path. Nothing here is built yet.
 
@@ -154,6 +154,34 @@ Not built in this step, as listed above: the retire queue (a closing pane's view
 A pane's view model is disposed through `afterControlPaint` (`block.tsx`'s unmount cleanup), so when a control's Close takes the pane out of the layout, the view's teardown (`vm.dispose`: a terminal's GPU context, an editor's document, a widget's frame) runs after the frame that shows the pane gone, one view to a task, and in the click's own task when no control is applying. The pane's registration (`unregisterBlockComponentModel`, the active view model) is still cleared in the click, so nothing finds the retiring view model in the meantime. A test mounts a real `Block`, unmounts it inside a control and checks the dispose waits for the frame.
 
 Not moved: the cleanups a view's own components register with Solid (they still run in the click's task), and a closing pane's subscriptions, which can still write for the one frame before its dispose.
+
+### 5.4 What step 5 built: Restore from a maximized pane (task #49787)
+
+The operator: after a pane is maximized, clicking restore showed a delay; audit the path and make it snappy. **Found, from
+their own host log and code:** the restore's handler is not the cost. The line says `action=maximize pane-kind=editor
+ms=303 input-delay-ms=3 handler-ms=5` (and `ms=182 handler-ms=32` for a maximized vault), where `ms` is click to the
+frame after the one that applies the state. The frame is the cost: `long-frame 301ms (blocking 239ms): scripts 36ms,
+render 144ms, style+layout 128ms`, and nine `ResizeObserver`-driven `scroll-follow ... suspended→following cause=sized`
+lines run just before it.
+
+The cause is how the tiles behind a maximized pane were hidden. `.tile-node.tile-hidden { display: none }` collapsed
+every tile to 0×0, which is what sets browser panes' native pages aside (the host's airspace logic hides a 0×0 page) but
+also throws away the layout tree of every pane in the tab. Restoring turned nine heavy panes (agent documents with
+virtualised transcripts, terminals, an editor) back into layout and painted them in one frame — the 301 ms. Maximizing
+was cheap (17 to 30 ms) because collapsing is cheap.
+
+**Built, with tests:** a hidden tile keeps its layout. Its content is hidden with `visibility: hidden` on the tile's
+leaf (`tilelayout.scss`), which leaves layout untouched — the same reason a minimized pane's content is hidden that way
+(`REPORT_MINIMIZED_PANE_CHROME_ZOOM_DESYNC_2026_10_10.md`). A browser pane cannot be hidden by CSS, so every tab behind a
+maximized pane is now dormant in the one visibility signal (`pane-magnify-hidden.ts` folded into `pane-tab-visibility.ts`,
+set by `pane-leaf-state.ts`'s `useOffscreenMembers`), which collapses its native page to 0×0 exactly as a minimized
+pane's does. Only the leaf is targeted (`.tile-node.tile-hidden > .tile-leaf`), so the maximized pane's own leaf, moved
+into the magnify overlay, is not hidden with the tiles it left. Restore is now a visibility toggle on boxes that never
+moved; nothing behind the restored pane is laid out or resized, so the `ScrollFollow` observers do not fire either.
+
+**Not changed:** the restore's handler (`restoreMaximizedNode`, already local in the click and not dimmed, §5.3), the
+geometry, the focus move, and the layout send after paint. The fix is the hiding technique, not the control path.
+`tilelayout.magnify-restore.test.ts` keeps the hiding rule a visibility toggle.
 
 ### 5.3 What step 4 built: Minimize and Maximize answer in the click's frame
 
