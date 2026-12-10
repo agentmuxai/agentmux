@@ -69,7 +69,7 @@ pub enum Protocol {
 
 /// The harnesses AgentMux can point at a route, and the protocol each speaks. A harness is here once its spawn is given
 /// the gateway's address ([`super::launch`]).
-const HARNESSES: &[(&str, Protocol)] = &[("claude", Protocol::Messages), ("grok", Protocol::Messages), ("opencode", Protocol::Messages), ("hermes", Protocol::ChatCompletions)];
+const HARNESSES: &[(&str, Protocol)] = &[("claude", Protocol::Messages), ("grok", Protocol::Messages), ("opencode", Protocol::Messages), ("pi", Protocol::Messages), ("hermes", Protocol::ChatCompletions)];
 
 /// A way to reach models for the harnesses that speak one of its protocols.
 #[derive(Debug, Clone, Copy)]
