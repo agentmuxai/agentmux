@@ -88,6 +88,11 @@ pub fn shrinks(o: &DreamOp) -> bool {
     if o.op != op::REWRITE && o.op != op::MERGE {
         return false;
     }
+    // A merge of index files is srv's own union by link target: it keeps every entry by construction and is shorter than
+    // its sources whenever they repeat each other, so size says nothing about it.
+    if o.op == op::MERGE && is_index(&o.filename) && merged_from(o).iter().all(|m| is_index(m)) {
+        return false;
+    }
     let merged: usize = serde_json::from_str::<Vec<serde_json::Value>>(&o.merged_bases)
         .unwrap_or_default()
         .iter()

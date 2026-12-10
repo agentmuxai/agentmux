@@ -165,3 +165,23 @@ fn a_refused_operation_moves_to_dropped_with_its_place_in_the_answer() {
     assert_eq!(out.dropped.iter().map(|d| d.index).collect::<Vec<_>>(), [0, 2]);
     assert!(out.dropped[1].why.starts_with("the index would lose the entries for"));
 }
+
+#[test]
+fn a_merge_of_a_near_duplicate_index_is_not_a_shrink() {
+    // The union keeps every entry, so it is about as long as the survivor however much the copy repeats it.
+    let current = file("MEMORY.md", &(0..40).map(line).collect::<String>());
+    let copy = file("MEMORY__conflict_1.md", &(0..40).map(line).collect::<String>());
+    let files = vec![current.clone(), copy.clone()];
+    let merge = op_of("d1-op0", op::MERGE, "MEMORY.md", &[&copy], Some(&current), &current.text);
+    assert!(!shrinks(&merge));
+    let (kept, refused) = enforce(&files, &[], vec![merge]).unwrap();
+    assert_eq!((kept.len(), refused.len()), (1, 0));
+}
+
+#[test]
+fn a_merge_of_notes_into_an_index_file_is_still_measured() {
+    let current = file("MEMORY.md", &"- [Note](n.md) — a note about the tests\n".repeat(10));
+    let note = file("n.md", &"A long note about the tests that the index points at.\n".repeat(10));
+    let merge = op_of("d1-op0", op::MERGE, "MEMORY.md", &[&note], Some(&current), "short\n");
+    assert!(shrinks(&merge));
+}
