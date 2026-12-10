@@ -21,6 +21,23 @@ pub const PREFIX: &str = "amx-jekt-v2:";
 /// The lease feature an install advertises through the cloud relay when it opens Jekt v2 envelopes.
 pub const FEATURE: &str = "jekt-v2";
 
+/// The lease feature an install advertises when it opens an envelope whose body is sealed to it (part 5): a sender seals a body
+/// only to an install that says so, so a receiver without it never gets one.
+pub const FEATURE_SEALED: &str = "jekt-v2-sealed";
+
+/// The X25519 secret this install opens sealed bodies with, made from its own key (part 5, section 1); `None` when this install
+/// has no key to make it from.
+pub fn install_seal_secret() -> Option<[u8; 32]> {
+    let wan = super::storage::wan_identity::global()?;
+    let me = wan.instance_ensure(&super::reactive::registry::local_host_label()).ok()?;
+    Some(seal_secret_of(&me.private_key))
+}
+
+/// The secret a body sealed to the install with key seed `seed` is opened with.
+pub fn seal_secret_of(seed: &[u8; 32]) -> [u8; 32] {
+    jekt_core::seal::secret_of(&SigningKey::from_bytes(seed))
+}
+
 /// The Jekt versions this build speaks, as a peer advertises them (`jekt_versions`).
 pub const VERSIONS: [u64; 2] = [1, 2];
 
@@ -53,6 +70,9 @@ pub struct Delivery {
     pub due: Option<Box<Due>>,
     /// The quote the envelope carried, as this machine checked it (draft 8.4). Boxed for the same reason as `due`.
     pub quote: Option<Box<Quoted>>,
+    /// The service this machine's registry admitted the envelope as (draft part 4, section 4): its name and the tier it is given.
+    /// Boxed for the same reason as `due`.
+    pub service: Option<Box<jekt_core::service::Admitted>>,
 }
 
 /// What a quote came to when this machine checked it, and, unless it is invalid, what it says.
@@ -164,9 +184,23 @@ pub struct Outgoing<'a> {
     pub in_reply_to: Option<&'a str>,
 }
 
+/// The install a body is sealed to (part 5): its id, which the envelope names as `to.instance`, and its Ed25519 public key, which
+/// the key to seal to is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealTo {
+    pub instance: String,
+    pub public: [u8; 32],
+}
+
 /// The text to send in place of `out.text`, signed with the sending agent's 32-byte key seed; `None` when the message can't
 /// be a v2 envelope (a key of the wrong size, an id or text outside the envelope's bounds), in which case it goes as v1.
 pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
+    wrap_sealed(out, seed, None)
+}
+
+/// [`wrap`], with the body sealed to `seal_to` when one is given (part 5): the wire then holds the routing fields and a ciphertext.
+/// `None` also when the body can't be sealed to it, so a message that was to be sealed is never made plain here.
+pub fn wrap_sealed(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>) -> Option<String> {
     let seed: [u8; 32] = seed.try_into().ok()?;
     let key = SigningKey::from_bytes(&seed);
     let from = Sender { agent: out.source.to_string(), key: keys::key_id(&key.verifying_key().to_bytes()), instance: out.instance_id.to_string() };
@@ -184,6 +218,10 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     env.quote = out.terms.quote.cloned();
     // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
     env.receipt = Some(true);
+    if let Some(to) = seal_to {
+        env.to.instance = Some(to.instance.clone());
+        env.seal_body(&jekt_core::seal::seal_key_of(&VerifyingKey::from_bytes(&to.public).ok()?))?;
+    }
     let signed = envelope::sign(&env, &key).ok()?;
     let line = serde_json::to_string(&signed.to_value()).ok()?;
     if line.len() > jekt_core::MAX_WIRE_BYTES {
@@ -191,7 +229,7 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     }
     // Remembered here, where the hash is known, so a receipt that comes back can be checked against what was sent.
     if let Ok(hash) = envelope::envelope_hash(&env.to_value()) {
-        crate::backend::jekt_receipts::record(out.msgid, &hash, out.target, None, out.created);
+        crate::backend::jekt_receipts::record(out.msgid, &hash, out.source, out.target, None, out.created);
     }
     Some(format!("{PREFIX}{line}"))
 }
@@ -224,6 +262,8 @@ pub struct Expect<'a> {
     pub window_secs: i64,
     /// The sending instance's key, when this machine has a record tying that instance to the person (draft 8.4 step 1).
     pub quote_tie: Option<QuoteTie<'a>>,
+    /// The secret a body sealed to this install is opened with (`install_seal_secret`); with none, a sealed body is refused.
+    pub seal_secret: Option<&'a [u8; 32]>,
 }
 
 /// A sending instance this machine can check a quote against.
@@ -267,13 +307,21 @@ fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>
     Quoted { status: status.as_str(), typed: Some(typed) }
 }
 
-/// Look at `message` as the draft's section 1.2 says.
+/// Look at `message` as the draft's section 1.2 says, with this install's own service registry.
 pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
+    open_with(message, expect, &super::jekt_services::FileRegistry)
+}
+
+/// [`open`] with the registry that says which services are accepted (draft part 4).
+pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
     let Some(rest) = message.strip_prefix(PREFIX) else { return Inbound::Plain };
     let wire = match envelope::parse_wire(rest.as_bytes()) {
         Ok(wire) => wire,
         Err(refusal) => return Inbound::Refused(refusal),
     };
+    if let Some(name) = wire.get("envelope").and_then(|e| e.get("service")).and_then(|s| s.as_str()) {
+        return open_service(&wire, name, expect, registry);
+    }
     let key = expect.key.and_then(|k| <[u8; 32]>::try_from(k).ok()).and_then(|k| VerifyingKey::from_bytes(&k).ok());
     let Some(key) = key else {
         return match wire.get("envelope").and_then(|e| e.get("body")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
@@ -292,9 +340,45 @@ pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
     if !same {
         return Inbound::Refused(Refusal::Malformed);
     }
+    // A body sealed to this install is opened with its secret, bound to this envelope (part 5, section 4); one this install cannot
+    // open is refused, never shown as it came.
+    let text = match (env.body.sealed.is_some(), expect.seal_secret) {
+        (false, _) => env.body.text.clone(),
+        (true, Some(secret)) => match env.open_body(secret) {
+            Ok(text) => text,
+            Err(refusal) => return Inbound::Refused(refusal),
+        },
+        (true, None) => return Inbound::Refused(Refusal::UnsupportedBody),
+    };
     let due = (env.receipt == Some(true)).then(|| envelope::envelope_hash(&wire["envelope"]).ok()).flatten().map(|hash| Box::new(Due { msg: env.id.clone(), env: hash }));
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
-    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote };
+    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote, service: None };
+    Inbound::V2 { text, delivery }
+}
+
+/// An envelope that names a service (draft part 4, section 4): the key is the one the registry holds for that name and `from.key`,
+/// not one the transport proves; the kind and the recipient are the entry's to allow. Nothing here takes a person's words or asks for a reply.
+fn open_service(wire: &serde_json::Value, name: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
+    let Some(key_id) = wire["envelope"]["from"]["key"].as_str() else { return Inbound::Refused(Refusal::Malformed) };
+    let Some(key) = super::jekt_services::key_for(registry, name, key_id) else { return Inbound::Refused(Refusal::NotCertified) };
+    let mut opts = VerifyOptions::new(expect.now);
+    opts.window_secs = expect.window_secs;
+    let env = match envelope::verify(wire, &key, &opts) {
+        Ok(env) => env,
+        Err(refusal) => return Inbound::Refused(refusal),
+    };
+    let admitted = match super::jekt_services::admit(registry, &env) {
+        Ok(admitted) => admitted,
+        Err(refusal) => return Inbound::Refused(refusal),
+    };
+    let same = env.id == expect.msgid && env.from.agent.eq_ignore_ascii_case(expect.source) && env.to.agent.eq_ignore_ascii_case(expect.target);
+    if !same {
+        return Inbound::Refused(Refusal::Malformed);
+    }
+    if env.body.sealed.is_some() {
+        return Inbound::Refused(Refusal::UnsupportedBody);
+    }
+    let delivery = Delivery { kind: env.kind.as_str(), reply: "none", priority: env.priority.as_str(), expires: env.expires, due: None, quote: None, service: Some(Box::new(admitted)) };
     Inbound::V2 { text: env.body.text, delivery }
 }
 
@@ -318,7 +402,7 @@ mod tests {
     }
 
     fn expect<'a>(key: Option<&'a [u8]>) -> Expect<'a> {
-        Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600, quote_tie: None }
+        Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600, quote_tie: None, seal_secret: None }
     }
 
     #[test]
@@ -349,7 +433,7 @@ mod tests {
             Inbound::V2 { text, delivery } => {
                 assert_eq!(text, "the words,\nas written");
                 assert!(delivery.due.is_some(), "the envelope asks for a receipt");
-                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone(), quote: None });
+                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone(), quote: None, service: None });
             }
             other => panic!("{other:?}"),
         }
@@ -472,7 +556,7 @@ mod tests {
         match open(&wire, &expect(Some(&pk))) {
             Inbound::V2 { delivery, .. } => {
                 assert!(delivery.due.is_some(), "the envelope asks for a receipt");
-                assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone(), quote: None });
+                assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone(), quote: None, service: None });
             }
             other => panic!("{other:?}"),
         }
@@ -511,3 +595,11 @@ mod tests {
 #[cfg(test)]
 #[path = "jekt_v2_quote_tests.rs"]
 mod quote_tests;
+
+#[cfg(test)]
+#[path = "jekt_v2_service_tests.rs"]
+mod service_tests;
+
+#[cfg(test)]
+#[path = "jekt_v2_sealed_tests.rs"]
+mod sealed_tests;

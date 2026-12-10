@@ -174,6 +174,7 @@ interface AgentComposerStripProps {
     onCompact?: () => void;
     /** Compacts the conversation, then moves the agent to the model on the route: the model panel's rows for a model too small for it. */
     onCompactThenSwitch?: (route: string, model: string) => Promise<void>;
+    onMovedToRoute?: () => void;
     /** The pane's view when it is not the plain Full one ("Standard", "Replies · this pane"), which the eye names and is tinted for; none while the pane shows everything. */
     viewChip?: string | null;
     /** The View popover is open, for the eye's expanded state. */
@@ -316,6 +317,7 @@ function runtimeSlot(props: AgentComposerStripProps): Slot {
                 contextTokens={props.contextTokens}
                 conversationImages={props.conversationImages}
                 compactThenSwitch={props.onCompactThenSwitch}
+                onMovedToRoute={props.onMovedToRoute}
             />
         ),
     };

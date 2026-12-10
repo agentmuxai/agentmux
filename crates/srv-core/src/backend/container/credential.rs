@@ -222,9 +222,7 @@ pub(crate) fn point_gateway_at_srv(env: &mut [(String, String)]) {
     let prefix = crate::backend::model_gateway::PATH_PREFIX;
     let Some(local) = env.iter().find(|(k, _)| k == "AGENTMUX_LOCAL_URL").map(|(_, v)| v.trim_end_matches('/').to_string()) else { return };
     for (_, url) in env.iter_mut().filter(|(k, v)| super::key_route::GATEWAY_VARS.iter().any(|(u, _)| *u == k.as_str()) && v.contains(prefix)) {
-        if let Some(at) = url.find(prefix) {
-            *url = format!("{local}{}", &url[at..]);
-        }
+        *url = super::key_route::repoint(url, &local);
     }
 }
 

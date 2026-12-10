@@ -5649,6 +5649,25 @@
     }
   },
   {
+    "command": "jekt.install_card",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::install_card::JektInstallCardResult",
+    "responseName": "JektInstallCardResult",
+    "responseTs": {
+      "imports": [
+        "JektInstallCardResult"
+      ],
+      "name": "JektInstallCardResult"
+    }
+  },
+  {
     "command": "jobs.act",
     "request": "agentmux_srv::server::app_api::jobs::JobsActRequest",
     "requestName": "JobsActRequest",
@@ -8449,6 +8468,44 @@
         "SensitiveDecideResult"
       ],
       "name": "SensitiveDecideResult"
+    }
+  },
+  {
+    "command": "services.ask.answer",
+    "request": "agentmux_srv_core::backend::rpc_types::service_asks::CommandServicesAskAnswerData",
+    "requestName": "CommandServicesAskAnswerData",
+    "requestTs": {
+      "imports": [
+        "CommandServicesAskAnswerData"
+      ],
+      "name": "CommandServicesAskAnswerData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::service_asks::ServicesAskAnswerResult",
+    "responseName": "ServicesAskAnswerResult",
+    "responseTs": {
+      "imports": [
+        "ServicesAskAnswerResult"
+      ],
+      "name": "ServicesAskAnswerResult"
+    }
+  },
+  {
+    "command": "services.asks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::service_asks::ServicesAsksResult",
+    "responseName": "ServicesAsksResult",
+    "responseTs": {
+      "imports": [
+        "ServicesAsksResult"
+      ],
+      "name": "ServicesAsksResult"
     }
   },
   {

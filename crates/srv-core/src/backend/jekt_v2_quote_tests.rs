@@ -31,7 +31,7 @@ fn quote_of(agent: &str, text: &str, age: i64, msg: &str) -> serde_json::Value {
 
 fn opened(wire: &str, tie: Option<QuoteTie<'_>>) -> Option<Quoted> {
     let key = SigningKey::from_bytes(&AGENT_SEED).verifying_key().to_bytes();
-    let expect = Expect { msgid: MSG, source: "beeb", target: "parlo", key: Some(&key), now: NOW + 5, window_secs: 600, quote_tie: tie };
+    let expect = Expect { msgid: MSG, source: "beeb", target: "parlo", key: Some(&key), now: NOW + 5, window_secs: 600, quote_tie: tie, seal_secret: None };
     match open(wire, &expect) {
         Inbound::V2 { delivery, .. } => delivery.quote.map(|q| *q),
         other => panic!("{other:?}"),

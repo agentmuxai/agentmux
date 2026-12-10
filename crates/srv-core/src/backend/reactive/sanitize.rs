@@ -586,11 +586,16 @@ pub fn wan_verdict(req: &super::types::InjectionRequest, delivery_tier: &str) ->
     }
 }
 
+/// Whether this message's envelope was admitted as a service by this machine's registry (Jekt v2 part 4).
+fn is_service(req: &super::types::InjectionRequest) -> bool {
+    req.v2.as_ref().is_some_and(|d| d.service.is_some())
+}
+
 /// How a delivery travelled and how far its sender was proven, for its audit line: the delivery tier (`host`, `channel`,
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other());
+    let trust = if is_service(req) { crate::backend::message_origin::OriginTrust::ServiceVerified } else { jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other()) };
     (tier.to_string(), trust.label().to_string())
 }
 
@@ -612,7 +617,7 @@ pub fn jekt_origin(
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()));
+    origin.trust = Some(if is_service(req) { crate::backend::message_origin::OriginTrust::ServiceVerified } else { jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()) });
     if let Some(person) = req.lan_person.as_ref().filter(|_| delivery_tier == "lan") {
         origin.person = Some(crate::backend::message_origin::OriginPerson { id: person.id.clone(), name: person.name.clone(), relation: person.relation });
         origin.paired = person.paired.then_some(true);
@@ -702,6 +707,15 @@ fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &
         Some(false) if reagent_expired => " SIG=expired",
         Some(false) => " SIG=invalid",
         None => "",
+    }
+}
+
+/// A service this machine's registry admitted has its own `TRUST=` label and a `SERVICE=` field, from the checked envelope and
+/// nowhere else (Jekt v2 part 4, section 4); any other message keeps the label it was given and has no such field.
+fn service_marker<'a>(v2: Option<&crate::backend::jekt_v2::Delivery>, trust: &'a str) -> (&'a str, String) {
+    match v2.and_then(|d| d.service.as_deref()) {
+        Some(admitted) => (crate::backend::message_origin::OriginTrust::ServiceVerified.label(), format!(" SERVICE={}", marker_field(&admitted.name))),
+        None => (trust, String::new()),
     }
 }
 
@@ -885,7 +899,7 @@ pub fn wrap_jekt_message_v2_full(
     let wan = if wan_instance.is_some() { Some(true) } else { (wan_failed && delivery_tier == "wan").then_some(false) };
     // Only another person's agent changes the label, and only on the LAN tier it arrived by.
     let person = person.filter(|p| p.is_other() && delivery_tier == "lan");
-    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label();
+    let (trust, service_field) = service_marker(v2, jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label());
     let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
     let sig_field = reagent_sig_field(reagent_verified, reagent_expired);
@@ -921,7 +935,7 @@ pub fn wrap_jekt_message_v2_full(
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:V={version} FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{kind_field}{reply_field}{expires_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:V={version} FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{service_field}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{kind_field}{reply_field}{expires_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());

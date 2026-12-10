@@ -120,6 +120,7 @@ POST /api/v1/agent/self/mcp-health	Never
 POST /api/v1/agent/self/quit	Always
 POST /api/v1/agent/self/ready	Always
 POST /api/v1/agent/self/upgrade	Always
+POST /api/v1/agent/service-ask	Handler
 POST /api/v1/agent/skill	Always
 POST /api/v1/agent/spawn	Always
 POST /api/v1/agent/spawn_many	Always

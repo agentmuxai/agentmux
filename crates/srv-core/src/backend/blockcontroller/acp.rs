@@ -469,17 +469,6 @@ impl AcpController {
         Ok(old)
     }
 
-    /// Build a JSON-RPC 2.0 request.
-    fn make_request(&self, method: &str, params: serde_json::Value) -> String {
-        let id = self.next_id();
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }).to_string()
-    }
-
     /// Build a JSON-RPC 2.0 notification (no id field).
     fn make_notification(&self, method: &str, params: serde_json::Value) -> String {
         serde_json::json!({
@@ -620,7 +609,7 @@ impl AcpController {
                                 return Ok(SendOutcome::Deferred);
                             }
                         }
-                        // Not built via make_request: the id must be captured so it can be tracked as outstanding
+                        // The request is built here: the id must be captured so it can be tracked as outstanding
                         // (see outstanding_prompt_ids's doc comment). Inserted before the turn is marked active
                         // and before the enqueue below, so the prompt's answer always finds both.
                         let prompt_id = self.next_id();
@@ -773,7 +762,7 @@ impl AcpController {
             }
             let config_id = select.config_id.clone();
             let id = self.next_id();
-            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, value).to_string();
+            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(value)).to_string();
             // A model read from the `models` block is answered with no options: the answer's handler shows the new one.
             let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.to_string());
             let (answer_tx, rx) = tokio::sync::oneshot::channel();
@@ -911,16 +900,14 @@ impl Controller for AcpController {
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
-        // Send shutdown request before killing
+        // Tell the process it is ending, before killing it. ACP has no `shutdown` request (that is LSP's): a harness answers
+        // it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
+        // `exit` notification has no answer.
         {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
-                let shutdown = self.make_request("shutdown", serde_json::json!({}));
-                let exit = self.make_notification("exit", serde_json::json!({}));
-                for (label, msg) in [("shutdown", shutdown), ("exit", exit)] {
-                    if tx.try_send(msg).is_err() {
-                        tracing::debug!(block_id = %self.block_id, method = label, "[acp] shutdown message dropped — process likely already gone");
-                    }
+                if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
+                    tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
                 }
             }
         }

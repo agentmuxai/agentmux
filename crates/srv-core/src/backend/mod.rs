@@ -89,6 +89,7 @@ pub mod mcp_config_file;
 pub mod folder_overlap;
 pub mod folder_overlap_asks;
 pub mod pin_asks;
+pub mod service_asks;
 pub mod mcp_folder_rule;
 pub mod mcp_health;
 pub mod mcp_health_meta;
@@ -325,6 +326,7 @@ pub mod jekt_seal;
 pub mod jekt_card;
 pub mod jekt_receipts;
 pub mod jekt_quotes;
+pub mod jekt_services;
 pub mod jekt_v2;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).

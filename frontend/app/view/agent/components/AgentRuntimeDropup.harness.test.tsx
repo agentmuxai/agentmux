@@ -65,8 +65,8 @@ function paneMeta(model: string, effort: string) {
     } as Record<string, unknown>;
 }
 
-function renderDropup(meta: Record<string, unknown>) {
-    return render(() => <AgentRuntimeDropup blockId="block-1" blockAtom={() => ({ meta }) as Block} providerId="grok" />);
+function renderDropup(meta: Record<string, unknown>, onMovedToRoute?: () => void) {
+    return render(() => <AgentRuntimeDropup blockId="block-1" blockAtom={() => ({ meta }) as Block} providerId="grok" onMovedToRoute={onMovedToRoute} />);
 }
 
 const labels = () => screen.getAllByRole("option").map((o) => o.textContent?.trim());
@@ -226,6 +226,26 @@ describe("AgentRuntimeDropup model routes for an ACP harness", () => {
         expect(moveAgent).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "", restart: true, fresh: false, handoff: null }, { timeout: 120_000 });
         // The open session is the route's: it can't take the harness's own model.
         expect(switchOption).not.toHaveBeenCalled();
+    });
+
+    it("says when it is moved onto a route, so a pane waiting for a sign-in can start; not when it leaves one", async () => {
+        modelPanel.mockResolvedValue(routed());
+        const moved = vi.fn();
+        renderDropup(paneMeta("grok-4.7", "high"), moved);
+        await openRoute();
+        await userEvent.click(screen.getByRole("option", { name: /GLM 5/ }));
+        expect(moved).toHaveBeenCalledTimes(1);
+        await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
+        expect(moved).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers the routes to a harness that has reported no model of its own", async () => {
+        replaceProviderModels("grok", []);
+        _resetHarnessRefreshForTests();
+        modelPanel.mockResolvedValue(routed());
+        renderDropup({});
+        await openRoute();
+        expect(screen.getByRole("option", { name: /GLM 5/ })).toBeInTheDocument();
     });
 
     it("takes a model too small for the conversation only with a fresh session, as the harness can't be compacted here", async () => {

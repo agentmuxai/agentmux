@@ -33,6 +33,7 @@ const hub = vi.hoisted(() => ({
     getMuxObjectAtom: vi.fn(),
     getObjectValue: vi.fn(),
     agentInput: vi.fn(),
+    getAgentContent: vi.fn(),
 }));
 
 vi.mock("@/app/errors/translate", () => ({
@@ -47,6 +48,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         GetIdentityAccountCommand: (...args: unknown[]) => hub.getIdentityAccount(...args),
         ControllerResyncCommand: (...args: unknown[]) => hub.controllerResync(...args),
         AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args),
+        GetAgentContentCommand: (...args: unknown[]) => hub.getAgentContent(...args),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -208,6 +210,28 @@ describe("runLaunchFlow, an agent with its own model server", () => {
         pointedAt("http://127.0.0.1:11434");
         const result = await runLaunchFlow({ blockId: "block-1", provider: { ...claude, baseUrlEnvVar: undefined }, log: vi.fn() });
         expect(result).toBe("auth_failed");
+    });
+});
+
+describe("runLaunchFlow, an agent on a model route", () => {
+    // The route's key answers for it and srv's launch gate lets it through, so a sign-in would be asked for nothing.
+    const route = (content: string | null) => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentId: "agent-1" } }));
+        hub.getAgentContent.mockReset().mockResolvedValue(content === null ? null : { content });
+    };
+    afterEach(() => hub.getAgentContent.mockReset());
+    const run = () => runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} });
+
+    it("starts without checking or asking for a sign-in", async () => {
+        route('{"route":"openrouter","model":"z-ai/glm-5"}');
+        expect(await run()).toBe("success");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+        expect(hub.getAgentContent).toHaveBeenCalledWith({}, { agent_id: "agent-1", content_type: "agent:model_route" });
+    });
+
+    it("still asks an agent with no route to sign in", async () => {
+        route(null);
+        expect(await run()).toBe("auth_failed");
     });
 });
 

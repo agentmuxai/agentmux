@@ -699,7 +699,7 @@ impl AcpStdoutReader {
         let Some(tx) = tx else { return };
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
-            let request = harness_options::switch_request(id, session, &config_id, &value);
+            let request = harness_options::switch_request(id, session, &config_id, &options.wire_value(&config_id, &value));
             // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
             if config_id == harness_options::MODELS_BLOCK_ID {
                 let (nobody, _) = tokio::sync::oneshot::channel();

@@ -116,6 +116,7 @@ const VALID_JEKT_TRUST: ReadonlySet<string> = new Set([
     "lan-verified",
     "person-verified",
     "wan-verified",
+    "service-verified",
     "self-declared",
     "unverified",
     "network-claimed",

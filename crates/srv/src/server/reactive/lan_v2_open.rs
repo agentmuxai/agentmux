@@ -60,7 +60,8 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
     // A quote is checked against the key of the paired install the message came from, and only for the person that pairing is with.
     let paired = paired_instance(req);
     let quote_tie = paired.as_ref().map(|(person, key)| QuoteTie { key: *key, person: Some(person.as_str()) });
-    let expect = Expect { msgid: &msgid, source: &source, target: &req.target_agent, key: key.as_deref(), now: now_unix_secs(), window_secs: LAN_SIG_MAX_AGE_SECS, quote_tie };
+    let seal_secret = jekt_v2::install_seal_secret();
+    let expect = Expect { msgid: &msgid, source: &source, target: &req.target_agent, key: key.as_deref(), now: now_unix_secs(), window_secs: LAN_SIG_MAX_AGE_SECS, quote_tie, seal_secret: seal_secret.as_ref() };
     match jekt_v2::open(&req.message, &expect) {
         Inbound::Plain => Ok(()),
         Inbound::Unsigned(text) => {

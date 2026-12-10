@@ -160,6 +160,7 @@
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open
+/api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open
 /api/v1/agent/move_status	everyone	open
@@ -186,6 +187,7 @@
 /api/v1/agent/self/quit	everyone	open
 /api/v1/agent/self/ready	everyone	open
 /api/v1/agent/self/upgrade	native only (host_write)	refused: upgrading AgentMux replaces the app on the host, so container agents can't. Ask a native agent or your leader.
+/api/v1/agent/service-ask	everyone	open
 /api/v1/agent/shutdown/x	everyone	open
 /api/v1/agent/skill	everyone	open
 /api/v1/agent/spawn	everyone	open

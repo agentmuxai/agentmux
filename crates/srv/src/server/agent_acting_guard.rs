@@ -5,7 +5,8 @@
 //! process tree: an agent's own calls carry its token. From anywhere else it is served as before (the app's window, a terminal
 //! of the person's, a peer server). The routes this covers are in [`GUARDED`].
 //!
-//! A sender that cannot be determined is admitted and counted (`m4.token_origin_undetermined`), as for a token.
+//! A sender that cannot be determined is admitted and counted (`m4.token_origin_undetermined`). A token from such a sender is
+//! refused (`token_origin`).
 
 use axum::body::Body;
 use axum::extract::State;

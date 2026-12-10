@@ -107,8 +107,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "A flexible agent that can run on your choice of model — Claude, OpenAI, Google, and more. Pick this if you want to try different models against the same task, or if you have API keys from several providers and want to switch easily.",
         hostSupported: true,
-        // No container image built yet — host-only until agentmux/pi ships.
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "copilot",
@@ -134,8 +134,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "The most-used open-source coding agent. Works with 75+ model providers and comes with free models, so it runs before you sign in. Sign in with `opencode auth login` to use your own providers.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "grok",

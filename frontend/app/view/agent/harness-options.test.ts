@@ -32,11 +32,10 @@ describe("harness options", () => {
         expect(isHarnessProvider(undefined)).toBe(false);
     });
 
-    it("offers a choice only once the harness has reported a model", () => {
-        expect(harnessOffersChoice("grok", {})).toBe(false);
-        expect(harnessOffersChoice("grok", { "agent:harness-options": { model: { config_id: "model", current: "grok-4.7" } } })).toBe(true);
-        replaceProviderModels("grok", [{ value: "grok-4.7", label: "Grok 4.7" }]);
+    it("offers a choice for a harness a route serves, and for any other only once it has reported a model", () => {
         expect(harnessOffersChoice("grok", {})).toBe(true);
+        expect(harnessOffersChoice("copilot", {})).toBe(false);
+        expect(harnessOffersChoice("copilot", { "agent:harness-options": { model: { config_id: "model", current: "gpt-6" } } })).toBe(true);
         expect(harnessOffersChoice("claude", { "agent:harness-options": { model: { config_id: "model", current: "x" } } })).toBe(false);
     });
 

@@ -182,6 +182,8 @@ pub(crate) mod client_terms;
 pub(crate) mod folder_overlap;
 pub(crate) mod folder_overlap_ask;
 pub(crate) mod pin_ask;
+pub(crate) mod service_ask;
+pub(crate) mod message_receipt;
 pub(crate) mod agent_quit;
 pub(crate) mod remote_pane_view;
 pub(crate) mod remote_panes;
@@ -257,6 +259,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     jobs_edit::register(engine, state);
     crate::server::account_episodes::register(engine, state);
     crate::server::jekt_held_summary::register(engine, state);
+    crate::server::jekt_install_card::register(engine, state);
     crate::server::prep::register(engine, state);
     agent_model::register(engine, state);
     agent_model_choice::register(engine, state);

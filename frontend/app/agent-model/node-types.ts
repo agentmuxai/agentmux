@@ -139,6 +139,7 @@ export type JektTrust =
     | "lan-verified"
     | "person-verified"
     | "wan-verified"
+    | "service-verified"
     | "self-declared"
     | "unverified"
     | "network-claimed";

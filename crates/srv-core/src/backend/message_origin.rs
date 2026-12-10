@@ -41,6 +41,9 @@ pub enum OriginTrust {
     /// Another person's agent, paired with this machine: its words, not my own fleet's (`lan-verified` stays what it was).
     PersonVerified,
     WanVerified,
+    /// A service this machine's own registry names (Jekt v2 part 4): the key it registered for that name made the message. Says
+    /// nothing about the content, and is never an agent or a person.
+    ServiceVerified,
     Unverified,
     SelfDeclared,
     NetworkClaimed,
@@ -55,6 +58,7 @@ impl OriginTrust {
             OriginTrust::LanVerified => "lan-verified",
             OriginTrust::PersonVerified => "person-verified",
             OriginTrust::WanVerified => "wan-verified",
+            OriginTrust::ServiceVerified => "service-verified",
             OriginTrust::Unverified => "unverified",
             OriginTrust::SelfDeclared => "self-declared",
             OriginTrust::NetworkClaimed => "network-claimed",

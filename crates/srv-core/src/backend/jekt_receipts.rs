@@ -27,6 +27,8 @@ const KEEP_SECS: i64 = jekt_core::MAX_EXPIRY_SECS;
 struct Sent {
     /// The hash of the signed bytes (`jekt_core::envelope::envelope_hash`).
     hash: String,
+    /// The agent that sent it, lower case: the only one it is told the message's state.
+    from: String,
     /// The agent it was sent to, lower case.
     agent: String,
     /// The install it was sent to, when the route names one (a LAN peer).
@@ -68,7 +70,7 @@ fn ledger() -> std::sync::MutexGuard<'static, Ledger> {
 }
 
 /// Remember a v2 message that was sent to `agent` (and to `install`, when the route names one), whose signed bytes hash to `hash`.
-pub fn record(msg: &str, hash: &str, agent: &str, install: Option<&str>, now: i64) {
+pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&str>, now: i64) {
     let mut l = ledger();
     if l.sent.len() >= MAX_SENT {
         let cutoff = now - KEEP_SECS;
@@ -80,7 +82,7 @@ pub fn record(msg: &str, hash: &str, agent: &str, install: Option<&str>, now: i6
             }
         }
     }
-    l.sent.insert(msg.to_string(), Sent { hash: hash.to_string(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+    l.sent.insert(msg.to_string(), Sent { hash: hash.to_string(), from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
 }
 
 /// A receipt for a message that arrived here, signed with this install's key (`seed`), as the text that carries it
@@ -108,6 +110,40 @@ pub fn request(from: &str, to: &str, line: String) -> crate::backend::reactive::
 /// The latest state a checked receipt gave a message sent from here, if any.
 pub fn state_of(msg: &str) -> Option<Kept> {
     ledger().kept.get(msg).cloned()
+}
+
+/// Where a message sent from here stands, as the agent that sent it is told (`Message` with action `receipt`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// `sent` (no receipt yet), `accepted`, `delivered`, `refused` or `expired`.
+    pub state: &'static str,
+    /// The refusal code, with `refused`.
+    pub reason: Option<String>,
+    /// When the receiving machine says it made the receipt; none while `sent`.
+    pub at: Option<i64>,
+    /// The agent the message was for.
+    pub to: String,
+}
+
+/// The state of message `msg` for `from`, the agent that sent it: `None` when this machine did not send that id as a v2 message
+/// for `from` (or no longer remembers it), whoever else asks.
+pub fn status(from: &str, msg: &str) -> Option<Status> {
+    let l = ledger();
+    let sent = l.sent.get(msg).filter(|s| s.from == from.to_lowercase())?;
+    let (state, reason, at) = match l.kept.get(msg) {
+        None => ("sent", None, None),
+        Some(k) => (
+            match k.state {
+                State::Accepted => "accepted",
+                State::Delivered => "delivered",
+                State::Refused => "refused",
+                State::Expired => "expired",
+            },
+            k.reason.clone(),
+            Some(k.at),
+        ),
+    };
+    Some(Status { state, reason, at, to: sent.agent.clone() })
 }
 
 /// Who proved they sent a text: the agent the transport proves, and the key it proves for that agent's install.
@@ -185,11 +221,26 @@ mod tests {
 
     #[test]
     fn a_receipt_made_here_checks_for_the_message_it_names() {
-        record("ledger-msg-made", &hash(), "parlo", None, NOW);
+        record("ledger-msg-made", &hash(), "beeb", "parlo", None, NOW);
         let text = make(&[9; 32], "ledger-msg-made", &hash(), State::Delivered, None, NOW + 2).unwrap();
         assert!(text.starts_with(PREFIX) && !text.contains('\n'));
         assert!(matches!(take(&text, &proof("parlo", &instance())), Taken::Kept(Kept { state: State::Delivered, .. })));
         assert!(make(&[9; 32], "short", &hash(), State::Delivered, None, NOW).is_none(), "an id under the bound is not made");
+    }
+
+    #[test]
+    fn the_sender_is_told_where_its_message_stands_and_no_one_else_is() {
+        assert_eq!(status("beeb", "ledger-msg-status"), None, "a message this machine did not send");
+        record("ledger-msg-status", &hash(), "Beeb", "parlo", None, NOW);
+        let sent = status("beeb", "ledger-msg-status").unwrap();
+        assert_eq!((sent.state, sent.reason.as_deref(), sent.at, sent.to.as_str()), ("sent", None, None, "parlo"));
+        assert_eq!(status("korp", "ledger-msg-status"), None, "another agent is told nothing of it");
+        let p = proof("parlo", &instance());
+        take(&line("ledger-msg-status", State::Accepted, None, &instance()), &p);
+        assert_eq!(status("beeb", "ledger-msg-status").unwrap().state, "accepted");
+        take(&line("ledger-msg-status", State::Refused, Some(Refusal::Expired), &instance()), &p);
+        let refused = status("beeb", "ledger-msg-status").unwrap();
+        assert_eq!((refused.state, refused.reason.as_deref(), refused.at), ("refused", Some("expired"), Some(NOW + 5)));
     }
 
     #[test]
@@ -199,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_receipt_for_a_message_sent_from_here_is_kept_and_a_later_one_is_not_newer_than_the_final() {
-        record("ledger-msg-1", &hash(), "Parlo", None, NOW);
+        record("ledger-msg-1", &hash(), "beeb", "Parlo", None, NOW);
         let p = proof("parlo", &instance());
         let accepted = take(&line("ledger-msg-1", State::Accepted, None, &instance()), &p);
         assert_eq!(accepted, Taken::Kept(Kept { state: State::Accepted, reason: None, at: NOW + 5 }));
@@ -214,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_receipt_that_does_not_belong_is_dropped_and_still_taken() {
-        record("ledger-msg-2", &hash(), "parlo", Some("install-a"), NOW);
+        record("ledger-msg-2", &hash(), "beeb", "parlo", Some("install-a"), NOW);
         let text = line("ledger-msg-2", State::Delivered, None, &instance());
         let other = SigningKey::from_bytes(&[3; 32]);
         assert!(matches!(take(&text, &proof("parlo", &other)), Taken::Dropped(_)), "signed by another key than the transport proved");
@@ -229,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_receipt_for_another_message_hash_does_not_check() {
-        record("ledger-msg-3", &keys::sha256_b64url(b"another message"), "parlo", None, NOW);
+        record("ledger-msg-3", &keys::sha256_b64url(b"another message"), "beeb", "parlo", None, NOW);
         let text = line("ledger-msg-3", State::Delivered, None, &instance());
         assert!(matches!(take(&text, &proof("parlo", &instance())), Taken::Dropped(_)));
     }

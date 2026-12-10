@@ -481,6 +481,7 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
     let key = verdict.agent_key.filter(|_| verdict.verified == Some(true));
     // A sender on this account is the same person: its instance, as the account's key directory has it, is the key a quote is checked against.
     let quote_tie = verdict.instance_key.as_deref().filter(|_| verdict.verified == Some(true) && inj.sender_same_account == Some(true)).map(|key| QuoteTie { key: *key, person: None });
+    let seal_secret = jekt_v2::install_seal_secret();
     let expect = Expect {
         msgid: inj.wan_msg_id.as_deref().unwrap_or(""),
         source: inj.source_agent.as_deref().unwrap_or(""),
@@ -489,6 +490,7 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
         now: now_unix_secs(),
         window_secs: agentmux_common::jekt_sign::WAN_SIG_MAX_AGE_SECS,
         quote_tie,
+        seal_secret: seal_secret.as_ref(),
     };
     match jekt_v2::open(&inj.message, &expect) {
         Inbound::Plain => Ok(None),
@@ -922,6 +924,7 @@ mod tests {
                 expires: None,
                 due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
                 quote: None,
+                service: None,
             }),
             ..Default::default()
         }

@@ -31,7 +31,7 @@ pub(crate) const ROUTE_MODEL_VAR: &str = "AGENTMUX_ROUTE_MODEL";
 pub(crate) const ROUTE_NAME_VAR: &str = "AGENTMUX_ROUTE_MODEL_NAME";
 pub(crate) const ROUTE_CONTEXT_VAR: &str = "AGENTMUX_ROUTE_CONTEXT";
 /// The variable OpenCode takes a whole config from, and the id of the provider the route is given in it.
-const OPENCODE_CONFIG_VAR: &str = "OPENCODE_CONFIG_CONTENT";
+pub(crate) const OPENCODE_CONFIG_VAR: &str = "OPENCODE_CONFIG_CONTENT";
 const OPENCODE_PROVIDER: &str = "agentmux";
 /// The most output OpenCode and Pi are told a route model gives in one answer.
 const ROUTE_MAX_OUTPUT: u32 = 32_000;

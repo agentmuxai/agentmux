@@ -4,10 +4,12 @@
 use super::*;
 
 #[test]
-fn hermes_runs_in_a_container_and_the_others_do_not_yet() {
+fn hermes_opencode_and_pi_run_in_a_container_and_the_others_do_not_yet() {
     assert!(runs_in_container("hermes"));
     assert!(runs_in_container("hermes-agent"), "an alias is the same harness");
-    for other in ["claude", "codex", "gemini", "grok", "pi", "opencode", "dsh", "muse", "copilot", ""] {
+    assert!(runs_in_container("opencode"));
+    assert!(runs_in_container("pi"));
+    for other in ["claude", "codex", "gemini", "grok", "dsh", "muse", "copilot", ""] {
         assert!(!runs_in_container(other), "{other}");
     }
 }
@@ -44,7 +46,7 @@ fn entries(tar_bytes: &[u8]) -> Vec<(String, u64, u32, String)> {
 
 #[test]
 fn the_home_is_made_as_folders_owned_by_the_agent_user() {
-    let tar = home_tar("/home/agent/.claude/hermes", None).unwrap();
+    let tar = home_tar("/home/agent/.claude/hermes", &[]).unwrap();
     let got = entries(&tar);
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].0.as_str(), got[0].1, got[0].2), ("hermes/", AGENT_UID, 0o700));
@@ -52,8 +54,25 @@ fn the_home_is_made_as_folders_owned_by_the_agent_user() {
 
 #[test]
 fn a_config_file_goes_in_the_home_private_to_the_agent_user() {
-    let tar = home_tar("/home/agent/.claude/hermes", Some(("config.yaml", "model:\n"))).unwrap();
+    let tar = home_tar("/home/agent/.claude/hermes", &[("config.yaml", "model:\n")]).unwrap();
     let got = entries(&tar);
     assert_eq!(got.len(), 2);
     assert_eq!(got[1], ("hermes/config.yaml".to_string(), AGENT_UID, 0o600, "model:\n".to_string()));
+}
+
+#[test]
+fn a_file_in_a_folder_of_the_home_has_the_folder_made_as_the_agents_own() {
+    let tar = home_tar("/home/agent/.claude/pi", &[("route/models.json", "{}"), ("route/settings.json", "{}")]).unwrap();
+    let got = entries(&tar);
+    assert_eq!(got.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["pi/", "pi/route/", "pi/route/models.json", "pi/route/settings.json"]);
+    assert_eq!((got[1].1, got[1].2), (AGENT_UID, 0o700), "the folder is the agent's, not the extraction's root");
+}
+
+#[test]
+fn a_harness_with_two_config_files_gets_both_in_its_home() {
+    let tar = home_tar("/home/agent/.claude/pi", &[("models.json", "{}"), ("settings.json", "{\"a\":1}")]).unwrap();
+    let got = entries(&tar);
+    assert_eq!(got.len(), 3);
+    assert_eq!(got[1], ("pi/models.json".to_string(), AGENT_UID, 0o600, "{}".to_string()));
+    assert_eq!(got[2].0, "pi/settings.json");
 }

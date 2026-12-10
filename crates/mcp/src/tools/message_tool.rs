@@ -21,6 +21,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "bulletin", tool: "PostBulletin", rename: &[] },
     Act { action: "read_bulletin", tool: "ReadBulletin", rename: &[] },
     Act { action: "quota_mode", tool: "QuotaMode", rename: &[] },
+    Act { action: "receipt", tool: "MessageReceipt", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -31,6 +32,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 // A send to `chat:<conversation>` is a post to that conversation, by the same checks as `Chat post`.
                 "SendMessage" if super::chat_tool::is_chat_target(&args) => super::chat_tool::send_to_chat(&args, cx).await,
                 "SendMessage" | "FleetBroadcast" => fleet::call(act.tool, &args, cx).await,
+                "MessageReceipt" => receipt(cx, &args).await,
                 "MessageInbox" | "MessagePeek" => inbox_tool::call(act.tool, &args, cx).await,
                 _ => overlap::call(act.tool, &args, cx).await,
             };
@@ -38,6 +40,26 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         }
         _ => Err(not_in_family()),
     }
+}
+
+/// `receipt`: where a Jekt v2 message this agent sent stands (`/api/v1/agent/message-receipt`): `sent`, `accepted`, `delivered`,
+/// `refused` with its reason, `expired`, or `unknown` when this machine did not send that id from this agent as a v2 message.
+async fn receipt(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    let Some(msgid) = args.get("msgid").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) else {
+        anyhow::bail!("Message receipt needs msgid: the id Message send answered with");
+    };
+    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    if local_url.is_empty() || auth_key.is_empty() {
+        anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
+    }
+    let url = format!("{}/api/v1/agent/message-receipt", local_url.trim_end_matches('/'));
+    let resp = client.get(&url).query(&[("msgid", msgid.trim())]).header(AUTH_KEY_HEADER, auth_key).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Message receipt: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
 }
 
 #[cfg(test)]
