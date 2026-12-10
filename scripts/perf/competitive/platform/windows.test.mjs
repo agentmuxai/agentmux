@@ -215,6 +215,9 @@ describe("the screen helper's script", () => {
         expect(text).toMatch(/\[Probe\]::StartScreen\(/);
         expect(text).toContain("[System.Windows.Forms.Cursor]::Position");
         expect(setup(() => "").driver.t3Rule).toBe("start-screen-complete");
+        // Never before the content, and late content is still watched.
+        expect(text).toContain("[Math]::Max([long]$found[0], [long]$content)");
+        expect(text).toContain("[long]($content + $MaskMs + $StableMs)");
     });
     it("has no backtick or dollar sign inside its C# here-string", () => {
         const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");

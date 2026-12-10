@@ -205,9 +205,11 @@ if ($StopAfter -eq "content") { exit 0 }
 
 # 3. The start screen complete. The window is observed for ObserveMs from its first sighting, and the marker is the earliest frame
 # from which it looked as it does at the end, its moving parts left out. It must have looked so for StableMs; when it has not, the
-# observation goes on, up to ObserveMaxMs. Nothing is typed, so a product whose start screen takes no input is measured the same way.
+# observation goes on, up to ObserveMaxMs. Content that came late still gets MaskMs and StableMs of watching after it, and the marker
+# is never before the content. Nothing is typed, so a product whose start screen takes no input is measured the same way.
 $limitCells = [Math]::Max(3, [int]($Cols * $Rows * $CompleteFraction))
-$end = $stamp + $ObserveMs
+$end = [Math]::Max([long]($stamp + $ObserveMs), [long]($content + $MaskMs + $StableMs))
+$cap = [Math]::Max([long]($stamp + $ObserveMaxMs), [long]($content + $ObserveMs))
 $nextShot = Now-Ms
 $complete = $null; $problem = $null; $found = $null
 while ($null -eq $complete -and $null -eq $problem) {
@@ -224,8 +226,9 @@ while ($null -eq $complete -and $null -eq $problem) {
     }
     $last = $times[$times.Count - 1]
     $found = [Probe]::StartScreen($frames.ToArray(), $times.ToArray(), $last - $MaskMs, $Cols, $Rows, 12, $limitCells)
-    if ($found[0] -ge 0 -and ($last - $found[0]) -ge $StableMs) { $complete = $found[0] }
-    elseif ($end -lt $stamp + $ObserveMaxMs) { $end = [Math]::Min($end + 10000, $stamp + $ObserveMaxMs) }
+    # The content is stamped just after its frame is read, so a screen that is complete in that very frame is stamped with the content.
+    if ($found[0] -ge 0 -and ($last - $found[0]) -ge $StableMs) { $complete = [Math]::Max([long]$found[0], [long]$content) }
+    elseif ($end -lt $cap) { $end = [Math]::Min([long]($end + 10000), [long]$cap) }
     else { $problem = "the window was still changing when the observation ended" }
 }
 Shot "final"
