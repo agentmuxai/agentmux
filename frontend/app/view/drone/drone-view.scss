@@ -482,6 +482,9 @@
 
 .drone-node-label {
     flex: 1;
+    min-width: 0;
+    // A label a person or an agent wrote may be long: it ends in an ellipsis, the full text is the tooltip of the kind.
+    @include mixins.truncate;
 }
 
 // White on the node's colour, like the rest of its header.

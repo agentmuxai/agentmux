@@ -615,7 +615,9 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
         >
             <header class="drone-node-header">
                 <span class="drone-node-emoji">{meta.emoji}</span>
-                <span class="drone-node-label">{meta.label}</span>
+                <span class="drone-node-label" title={nodeLabel(n) ? meta.label : undefined}>
+                    {nodeLabel(n) || meta.label}
+                </span>
                 <CloseButton
                     size="sm"
                     label={t("drone.view.removeBlock")}
@@ -687,6 +689,12 @@ const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
         </Button>
     </div>
 );
+
+/** The label the person or an agent gave a step, shown on the canvas in place of the kind's name; empty when it has none. */
+export function nodeLabel(n: FlowNode): string {
+    const label = n.data["label"];
+    return typeof label === "string" ? label.trim() : "";
+}
 
 export function nodeSummary(n: FlowNode): string {
     switch (n.data.kind) {
@@ -852,6 +860,15 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
 
     return (
         <div class="drone-node-fields">
+            <NodeField label={t("drone.field.label")} description={t("drone.field.labelHint")}>
+                <TextInput
+                    variant="plain" class="drone-input nodrag"
+                    value={nodeLabel(p.node)}
+                    maxLength={80}
+                    onInput={(e) => update({ label: e.currentTarget.value.trim() === "" ? undefined : e.currentTarget.value })}
+                    onContextMenu={showTextInputContextMenu}
+                />
+            </NodeField>
             <Show when={p.node.data.kind === "agent"}>
                 <AgentRefEditor node={p.node} update={update} />
                 <NodeField label={t("drone.field.task")} description={t("drone.field.taskHint")}>

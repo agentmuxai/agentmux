@@ -8,6 +8,7 @@
       },
       "data": {
         "kind": "condition",
+        "label": "Was this its first attempt?",
         "expr": "{{trigger.item.run_attempt}} == 1 && {{trigger.item.name}} == '{{param.workflow}}'"
       }
     },
@@ -19,6 +20,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Ask for a re-run",
         "to": "{{param.leader}}",
         "body": "Run {{trigger.key}} of {{trigger.item.name}} failed on its first attempt: re-run its failed jobs once ({{trigger.item.html_url}}). No reply needed."
       }

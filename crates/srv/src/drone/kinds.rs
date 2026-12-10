@@ -436,7 +436,7 @@ impl Kind {
 pub fn envelope() -> Value {
     json!({
         "graph": {
-            "nodes": "[{ id, data: { kind, ...that kind's fields }, position?: {x, y} }]: an id is unique and not empty. A node with no position is laid out for you.",
+            "nodes": "[{ id, data: { kind, label?, ...that kind's fields }, position?: {x, y} }]: an id is unique and not empty. A node with no position is laid out for you. `label` is a short name for the step, shown on the canvas in place of the kind's name: give every step one that says what it does.",
             "edges": "[{ id, source, target, sourceHandle?, targetHandle? }]: source and target are node ids. A Condition or Once leaves by sourceHandle `true` or `false`; an Approval's no or silence leaves by `error`.",
         },
         "references": "A field may hold {{node_id.field}} (what a node returned), {{var.name}}, {{trigger.name}} (what started the run: outside text unless its field is typed), {{this.*}}, {{item}} and {{index}} (inside a For each). A filter follows a pipe: {{a.log | tail:20 | lower}} (tail, head, json:path, lower, trunc, default, jsonstr).",

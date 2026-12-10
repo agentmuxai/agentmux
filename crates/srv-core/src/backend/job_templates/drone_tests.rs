@@ -818,3 +818,15 @@ fn the_catalog_puts_the_general_starters_before_the_ones_about_developing_agentm
     assert_eq!(first_dev, 11, "eleven general starters come first");
     assert!(ids[first_dev..].iter().all(|id| ["agentmux.after-upgrade-check", "agentmux.triage-failed-nightly", "agentmux.rerun-flaky-job", "agentmux.merged-pr-still-claimed", "agentmux.verify-release"].contains(id)));
 }
+
+#[test]
+fn every_step_of_a_built_in_drone_template_has_a_label_that_names_what_it_does() {
+    for b in DRONE_BUILTINS {
+        let pkg = package::load_embedded(b.id, b.files).unwrap();
+        for node in &pkg.graph.as_ref().unwrap().nodes {
+            let label = node.data.get("label").and_then(Value::as_str).unwrap_or("");
+            assert!(!label.trim().is_empty(), "{}: step {:?} has no label", b.id, node.id);
+            assert!(label.chars().count() <= 40, "{}: the label of step {:?} is too long for a node: {label:?}", b.id, node.id);
+        }
+    }
+}
