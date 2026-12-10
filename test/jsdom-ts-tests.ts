@@ -44,6 +44,7 @@ export const JSDOM_TS_TESTS = [
     "frontend/app/notification/sound/__tests__/sound-service.open.test.ts",
     "frontend/app/notification/sound/__tests__/sound-service.test.ts",
     "frontend/app/notification/sound/__tests__/waiting-sound-service.test.ts",
+    "frontend/app/platform/pane-freeze-refresh.test.ts",
     "frontend/app/platform/pane-overlay-auto.test.ts",
     "frontend/app/platform/pane-overlay.test.ts",
     "frontend/app/platform/window-resize.test.ts",
