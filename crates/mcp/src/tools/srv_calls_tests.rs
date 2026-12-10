@@ -101,6 +101,7 @@ fn calls() -> Vec<Call> {
         c(Fleet, "FleetBulkStop", json!({ "targets": ["b1"] }), "fleet bulk-stop", true),
         // This one has always had a hyphen where the others have a dash.
         Call { mark: "-", ..c(AgentsTool, "Agents", json!({ "action": "message_stats", "days": 3 }), "message stats", true) },
+        c(AgentsTool, "Agents", json!({ "action": "pins" }), "pins", true),
     ]
 }
 
@@ -210,6 +211,7 @@ async fn a_get_with_a_query_asks_the_address_it_always_did() {
     for (tool, args, address) in [
         ("Agents", json!({ "action": "message_stats" }), "/api/v1/message-stats"),
         ("Agents", json!({ "action": "message_stats", "days": 3 }), "/api/v1/message-stats?days=3"),
+        ("Agents", json!({ "action": "pins" }), "/api/v1/agent/pins"),
         ("FleetList", json!({}), "/agentmux/discovery"),
         ("FleetList", json!({ "state": "working now", "limit": 5 }), "/agentmux/discovery?state=working+now&limit=5"),
     ] {
