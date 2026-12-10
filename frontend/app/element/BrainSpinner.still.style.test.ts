@@ -54,6 +54,14 @@ describe("BrainSpinner's still mark (the pane loading cover)", () => {
         expect(turning?.body).toMatch(/opacity:\s*0\.9/);
     });
 
+    it("fits the box the spinner was given, so a small slot keeps a small centred mark", () => {
+        const svg = all.find((r) => r.selectors.includes(".brain-spinner svg"));
+        expect(svg?.body).toMatch(/width:\s*100%/);
+        expect(svg?.body).toMatch(/height:\s*100%/);
+        expect(svg?.body).toMatch(/max-width:\s*64px/);
+        expect(svg?.body).toMatch(/max-height:\s*64px/);
+    });
+
     it("outranks each block's flip rule, so the order of the rules does not matter", () => {
         expect(flipRules.length).toBe(4);
         const stillSelector = stillRects.flatMap((r) => r.selectors).find((s) => s.includes(":nth-of-type(n)"));

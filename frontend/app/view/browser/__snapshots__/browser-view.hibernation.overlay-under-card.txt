@@ -7,8 +7,6 @@
 <span class="browser-sleep-card-title" data-hover-tip="https://example.com/page" aria-description="https://example.com/page">Restoring Example</span>
 </div>
 <div class="browser-sleep-card-eta">
-<i class="stub-brain browser-sleep-card-spinner">
-</i>
 <span>About 2 seconds</span>
 </div>
 <p class="browser-sleep-card-why">AgentMux put this browser pane to sleep to save memory. A sleeping pane frees its page's memory, usually 100 to 200 MB, and reloads when you come back to it.</p>
