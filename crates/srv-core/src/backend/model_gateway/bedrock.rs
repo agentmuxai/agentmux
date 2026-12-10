@@ -53,10 +53,10 @@ impl Profile {
     }
 }
 
-/// Whether a model is asked for under the person's profile. DeepSeek's models are served in their own region only: AWS lists no
-/// global or geographic profile for them, so the base name goes up as it is and the profile changes no price.
+/// Whether a model is asked for under the person's profile. DeepSeek's and OpenAI's open models are served in their own region
+/// only: AWS lists no global or geographic profile for them, so the base name goes up as it is and the profile changes no price.
 pub fn takes_profile(base: &str) -> bool {
-    !base.starts_with("deepseek.")
+    !base.starts_with("deepseek.") && !base.starts_with("openai.")
 }
 
 /// What `model` costs under `profile`, as a multiple of its listed price.
@@ -68,11 +68,13 @@ pub fn price_factor(profile: Profile, model: &Model) -> f64 {
     }
 }
 
-/// What a model asks of its Chat Completions request. DeepSeek V3 answers at most 8,192 tokens and has no reasoning to set; a
-/// model not named here is asked for as Amazon Ergo is.
+/// What a model asks of its Chat Completions request. DeepSeek V3 answers at most 8,192 tokens and has no reasoning to set;
+/// gpt-oss answers at most 16K and is left at its own reasoning effort; a model not named here is asked for as Amazon Ergo is.
 pub fn chat_rules(base: &str) -> ChatRules {
     if base.starts_with("deepseek.") {
         ChatRules { min_output: 1, max_output: 8_192, reasoning_effort: false }
+    } else if base.starts_with("openai.") {
+        ChatRules { min_output: 1, max_output: 16_384, reasoning_effort: false }
     } else {
         ChatRules::default()
     }

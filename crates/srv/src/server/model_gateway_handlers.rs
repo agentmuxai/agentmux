@@ -11,6 +11,7 @@
 
 use super::model_gateway_bedrock as bedrock_chat;
 use super::*;
+use crate::agents::types::TokenCounts;
 use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request};
@@ -263,11 +264,7 @@ struct Metered {
 impl Metered {
     fn settle(&mut self) {
         let Some(tap) = self.tap.take() else { return };
-        let (tokens, answered, mut actual, split) = tap.finish_with_split();
-        if actual.is_none() && catalog::counts_like_key_route(&self.grant.route) {
-            // No provider charge on this route: count it at the real cache-write rates, never under.
-            actual = Some(catalog::key_route_cost(self.model, &tokens, split) * self.price_factor);
-        }
+        let (tokens, answered, actual) = used(&self.grant.route, self.model, self.price_factor, tap);
         if tokens.input + tokens.output + tokens.cache_read + tokens.cache_creation == 0 {
             return;
         }
@@ -279,6 +276,16 @@ impl Metered {
             "model gateway: response"
         );
     }
+}
+
+/// What a response used, the model that answered it, and what it is counted at where the price table is not enough: the
+/// provider's own charge, or on a route priced like the key route the real cache-write rates, never under.
+pub(super) fn used(route: &str, model: &catalog::Model, price_factor: f64, tap: UsageTap) -> (TokenCounts, Option<String>, Option<f64>) {
+    let (tokens, answered, mut actual, split) = tap.finish_with_split();
+    if actual.is_none() && catalog::counts_like_key_route(route) {
+        actual = Some(catalog::key_route_cost(model, &tokens, split) * price_factor);
+    }
+    (tokens, answered, actual)
 }
 
 impl Stream for Metered {

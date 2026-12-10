@@ -88,8 +88,17 @@ pub(super) async fn named_error(response: reqwest::Response, model: &'static cat
     }))
 }
 
+/// Why Bedrock did not serve a call srv made itself, as one sentence.
+pub(super) async fn sentence(response: reqwest::Response, model: &'static catalog::Model, profile: bedrock::Profile, region: &str) -> String {
+    let failure = failed(response).await;
+    let profile_id = bedrock::profile_model(profile, model.id);
+    bedrock::refusal(failure.status.as_u16(), failure.error_type.as_deref(), &failure.body, model.label, &profile_id, region)
+        .map(|said| said.message)
+        .unwrap_or_else(|| format!("Bedrock refused the request (HTTP {}): {}", failure.status.as_u16(), message_of(&failure.body)))
+}
+
 /// What a Chat Completions error says, for the harness: the message in its error object, or the first of its words.
-fn message_of(body: &str) -> String {
+pub(super) fn message_of(body: &str) -> String {
     let said = serde_json::from_str::<Value>(body).ok().and_then(|v| {
         let message = |x: &Value| x.get("message").and_then(Value::as_str).map(str::to_string);
         v.get("error").and_then(|e| message(e).or_else(|| e.as_str().map(str::to_string))).or_else(|| message(&v))
