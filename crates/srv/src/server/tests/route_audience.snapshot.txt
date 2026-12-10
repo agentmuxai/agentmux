@@ -160,6 +160,7 @@
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open
+/api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open
 /api/v1/agent/move_status	everyone	open

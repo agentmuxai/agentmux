@@ -194,7 +194,7 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     }
     // Remembered here, where the hash is known, so a receipt that comes back can be checked against what was sent.
     if let Ok(hash) = envelope::envelope_hash(&env.to_value()) {
-        crate::backend::jekt_receipts::record(out.msgid, &hash, out.target, None, out.created);
+        crate::backend::jekt_receipts::record(out.msgid, &hash, out.source, out.target, None, out.created);
     }
     Some(format!("{PREFIX}{line}"))
 }
