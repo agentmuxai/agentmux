@@ -4,6 +4,7 @@
 // This install's Jekt identity card and its fingerprint, to copy into a standalone `jekt` (`jekt peer add`) and to compare with what
 // the other side shows. Public values: the same card an agent reads with `Identity install_card`. In the Devices section, in place:
 // no modal. srv's `jekt.install_card` (crates/srv/src/server/jekt_install_card.rs).
+// reactive-coverage: one-shot the card is made from this install's key and name, which do not change while the section is open
 
 import { Button, TextArea } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
