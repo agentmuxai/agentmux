@@ -138,6 +138,8 @@ function buildHarnessRows(s: DropupState): { rows: Row[]; options: OptionRow[] }
     const add = adder(rows, options);
     const route = s.routeModel();
     addModelSection(s, rows, options, s.runningModel());
+    // A harness that has never run reports no models; the routes below are still there to pick.
+    if (s.modelOptions().length === 0) rows.push({ kind: "note", section: "model", text: "Its own models are listed once it has run on its own sign-in" });
     if (route) rows.push({ kind: "note", section: "model", text: `Running: ${route.label} on ${route.route_label}` });
     const levels = s.harnessLevels();
     if (levels.length > 0) {
@@ -263,6 +265,8 @@ function createModelPick(s: DropupState) {
             await s.updateRuntime({ model: value });
             moved = true;
         }
+        // A pane whose launch stopped at "sign in" has no agent to restart: on a route it needs no sign-in, so launch it.
+        if (moved && (target || compactTarget || (value === BACK_VALUE && panel?.previous?.route))) s.props.onMovedToRoute?.();
         // The agent was moved on by hand: a card about the change srv undid no longer says where it is.
         if (moved && s.props.blockId) await dismissModelUndone(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.

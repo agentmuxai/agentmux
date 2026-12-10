@@ -211,13 +211,25 @@ function beginCliResolve(
     return { done, unsubscribe };
 }
 
+/** Whether the agent is set to a model route: srv writes the choice under the agent (`model_gateway/launch.rs`). */
+async function onModelRoute(agentDefinitionId: string | undefined): Promise<boolean> {
+    if (!agentDefinitionId) return false;
+    try {
+        const saved = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentDefinitionId, content_type: "agent:model_route" });
+        return !!saved?.content;
+    } catch {
+        return false;
+    }
+}
+
 /**
- * Stands in for the CLI's own sign-in check when the launch uses no sign-in: a bound key, or Claude Code
- * pointed at its own model server (srv takes the Claude sign-in out of such a spawn).
+ * Stands in for the CLI's own sign-in check when the launch uses no sign-in: a bound key, a model route (the route's
+ * key answers, and srv's own launch gate lets the agent through), or Claude Code pointed at its own model server
+ * (srv takes the Claude sign-in out of such a spawn).
  */
-function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: boolean): CheckCliAuthResult | undefined {
+function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: boolean, onRoute: boolean): CheckCliAuthResult | undefined {
     const own = usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId));
-    const method = own ? "own model server" : onKey ? "api key" : undefined;
+    const method = own ? "own model server" : onKey ? "api key" : onRoute ? "model route" : undefined;
     return method ? { authenticated: true, email: null, auth_method: method } as CheckCliAuthResult : undefined;
 }
 
@@ -284,7 +296,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     // each of them wait three round trips before its CLI request even left the pane.
     const boundAccount =
         agentDefinitionId && provider.authType === "oauth" ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
-    const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log);
+    const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
     let linkedAccountId: string | undefined;
     let linkLookupDone = false, onKey = false;
@@ -315,7 +327,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
                 meta: { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } },
             });
         }
-        if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false)) {
+        if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false, await routeLookup)) {
             setPhase({ kind: "first-login" });
             notify(`${provider.displayName} needs you to sign in before this agent can start. Click "Log in" to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
@@ -380,7 +392,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     log("auth", `checking ${provider.cliCommand} authentication...`);
     let needsLogin = false;
     try {
-        const authResult = noSignInResult(provider, blockId, onKey) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, effectiveAuthEnv, 30000);
+        const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, effectiveAuthEnv, 30000);
         if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, effectiveAuthEnv, log))) {
             const emailPart = authResult.email ? ` as ${authResult.email}` : "";
             const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";

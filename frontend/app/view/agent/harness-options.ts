@@ -56,9 +56,16 @@ export function isHarnessProvider(providerId: string | undefined): boolean {
     return getProvider(providerId)?.controllerType === "acp";
 }
 
-/** Whether the pane has anything to pick: the harness has reported models, now or on an earlier run, or this pane's session has. */
+/** The ACP harnesses a model route serves (`HARNESSES` in srv's `model_gateway/catalog.rs`). */
+const ROUTE_HARNESSES: ReadonlySet<string> = new Set(["grok", "opencode", "pi", "hermes"]);
+
+/**
+ * Whether the pane has anything to pick: a model route serves the harness, or the harness has reported models, now or on
+ * an earlier run, or this pane's session has. A harness that was never signed in reports none and can still take a route.
+ */
 export function harnessOffersChoice(providerId: string | undefined, meta: Record<string, unknown> | undefined): boolean {
     if (!isHarnessProvider(providerId)) return false;
+    if (ROUTE_HARNESSES.has(providerId!)) return true;
     return (getProvider(providerId!)?.models?.length ?? 0) > 0 || harnessPaneOf(meta)?.model !== undefined;
 }
 

@@ -89,4 +89,6 @@ export interface AgentRuntimeDropupProps {
     conversationImages?: () => number;
     /** Compacts the conversation, then moves the agent to this model: the pick of a model the conversation is too large for. */
     compactThenSwitch?: (route: string, model: string) => Promise<void>;
+    /** The agent was just moved onto a model route from this panel. */
+    onMovedToRoute?: () => void;
 }
