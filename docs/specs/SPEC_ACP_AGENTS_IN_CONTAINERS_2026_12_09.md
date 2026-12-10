@@ -1,6 +1,6 @@
 # Spec: ACP agents run in containers (Hermes first, then the other ACP harnesses)
 
-**Status:** approved by AgentY 2026-12-09 under the operator's direction (relayed: make the spec solid, then proceed to the end), with three edits made the same day (the install helper's network, the stop exec, Hermes v1 without #49678). D1 to D7 decided as recommended.
+**Status:** active — approved by AgentY 2026-12-09 under the operator's direction (relayed: make the spec solid, then proceed to the end), with three edits made the same day (the install helper's network, the stop exec, Hermes v1 without #49678). D1 to D7 decided as recommended.
 **Author:** Jory, 2026-12-09. Read at `origin/main` `a23812e4` (0.60.67).
 **The ask:** every ACP harness (`hermes acp`, `pi-acp`, `opencode acp`, `grok agent stdio`, `dsh --profile acp`, `copilot --acp`) runs only on the host today; only Claude Code has a container image (`has_container_image`, `agent_spawn/container.rs:127`). Run them in the agent's container, Hermes first.
 **Builds on:** `SPEC_CONTAINER_AGENTS_AT_PARITY_2026_10_27.md`, `SPEC_CONTAINER_AGENT_PERSISTENT_CONTROLLER_2026_11_19.md` (drafted, not built), `SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md`, `SPEC_ACP_CLIENT_CONFORMANCE_2026_10_07.md`, `SPEC_HERMES_AGENT_HARNESS_2026_12_09.md`, `SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09.md` (Mirin, #49677).
