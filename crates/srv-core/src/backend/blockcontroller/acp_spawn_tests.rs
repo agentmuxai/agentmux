@@ -611,7 +611,7 @@ async fn a_queue_the_flush_cannot_enqueue_stays_queued() {
 async fn the_recorded_harness_answers_say_what_each_announces() {
     let fixtures: [(&str, &str, Option<Vec<&str>>); 6] = [
         ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl"), None),
-        ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl"), None),
+        ("pi", include_str!("acp_fixtures/pi-acp-0.0.36-signed-out.jsonl"), None),
         ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl"), None),
         ("copilot", include_str!("acp_fixtures/copilot-1.0.122-signed-out.jsonl"), None),
         ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl"), Some(vec!["customize-opencode", "init", "review"])),
@@ -673,7 +673,7 @@ async fn a_compaction_belongs_to_the_prompt_that_carried_it() {
 async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session() {
     let fixtures = [
         ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl")),
-        ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl")),
+        ("pi", include_str!("acp_fixtures/pi-acp-0.0.36-signed-out.jsonl")),
         ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl")),
         ("copilot", include_str!("acp_fixtures/copilot-1.0.122-signed-out.jsonl")),
         ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl")),
