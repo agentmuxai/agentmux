@@ -146,7 +146,9 @@ mod mcp_actor;
 mod bookmarks;
 mod browser_profiles;
 mod browser_grants;
-mod pins;
+// pub(crate): `routes.rs`'s `GET /api/v1/agent/pins` handler (the `Agents pins` action) calls its `handle_pins_list`,
+// which reuses the `pins.list` RPC's own list.
+pub(crate) mod pins;
 pub(crate) mod workspace_import;
 pub(crate) use browser_profiles::ensure_agent_profile as browser_ensure_agent_profile;
 pub(crate) use browser_profiles::list as browser_profiles_list;

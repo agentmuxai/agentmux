@@ -489,6 +489,46 @@ async fn the_sessions_route_counts_the_browsers_signed_in() {
     assert_eq!(count(open.ask(&router, "/auth/sessions", "{}").await), 1);
 }
 
+/// `sessions` lists one entry per live session under a label that reaches nothing, and `sessions/end` ends the one a label
+/// names and no other.
+#[tokio::test]
+async fn ending_one_session_by_its_label_leaves_the_others_signed_in() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    open.ask(&router, "/auth/logout", "{}").await;
+    let (cookie_a, token_a) = signed_in_browser(&router).await;
+    let (cookie_b, token_b) = signed_in_browser(&router).await;
+    let live = |body: String| serde_json::from_str::<serde_json::Value>(&body).unwrap()["live"].as_array().unwrap().clone();
+    let labels: Vec<String> = live(open.ask(&router, "/auth/sessions", "{}").await).iter().map(|s| s["id"].as_str().unwrap_or_default().to_string()).collect();
+    assert_eq!(labels.len(), 2);
+    assert!(labels.iter().all(|l| l.len() == 8 && l.bytes().all(|c| c.is_ascii_hexdigit())), "{labels:?}");
+    assert_ne!(labels[0], labels[1]);
+    // Neither the cookie nor the token is in the answer.
+    let answer = open.ask(&router, "/auth/sessions", "{}").await;
+    for secret in [&cookie_a, &token_a, &cookie_b, &token_b] {
+        assert!(!answer.contains(secret.as_str()), "the answer holds no value of a session");
+    }
+
+    // A label no session has ends nothing.
+    let none = open.ask(&router, "/auth/sessions/end", r#"{"session":"00000000"}"#).await;
+    assert_eq!(field(&none, "ended"), "false");
+    assert_eq!(live(open.ask(&router, "/auth/sessions", "{}").await).len(), 2);
+
+    // One label ends one browser.
+    let ended = open.ask(&router, "/auth/sessions/end", &format!(r#"{{"session":"{}"}}"#, labels[0])).await;
+    assert_eq!(field(&ended, "ended"), "true");
+    assert_eq!(live(open.ask(&router, "/auth/sessions", "{}").await).len(), 1);
+    let probe = |cookie: &str, token: &str| from_browser(Method::GET, "/agentmux/work/boards", cookie, token, &[]);
+    let a_in = call(&router, probe(&cookie_a, &token_a)).await.0 != 401;
+    let b_in = call(&router, probe(&cookie_b, &token_b)).await.0 != 401;
+    assert!(a_in ^ b_in, "exactly one browser was signed out, and the other still works");
+    // Its label is spent.
+    let again = open.ask(&router, "/auth/sessions/end", &format!(r#"{{"session":"{}"}}"#, labels[0])).await;
+    assert_eq!(field(&again, "ended"), "false");
+}
+
 /// `shutdown` ends the server by the token the signal handlers use, after its answer; it is a signed command like the others.
 #[tokio::test]
 async fn the_shutdown_route_cancels_the_token_that_ends_the_server() {
@@ -512,7 +552,7 @@ async fn the_shutdown_route_cancels_the_token_that_ends_the_server() {
 async fn the_key_itself_is_not_accepted_on_any_command_route() {
     ensure_shape();
     let router = build_router(test_state());
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/shutdown"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, KEY)], r#"{"code":"x","accept":true}"#);
         let (status, _, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
@@ -949,7 +989,7 @@ async fn a_host_agents_grant_is_not_accepted_on_any_sign_in_route() {
     ensure_shape();
     let router = build_router(test_state());
     let grant = crate::backend::host_grant::key_for_block("hg-sign-in-routes", "a-token");
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/shutdown", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, &grant)], r#"{"code":"x","accept":true}"#);
         let (status, headers, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");

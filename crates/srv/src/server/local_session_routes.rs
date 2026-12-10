@@ -123,6 +123,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/confirm", post(handle_confirm))
         .route("/auth/logout", post(handle_logout))
         .route("/auth/sessions", post(handle_sessions))
+        .route("/auth/sessions/end", post(handle_session_end))
         .route("/auth/shutdown", post(handle_shutdown))
         .route("/auth/update", post(super::local_session_update::handle_update))
         .route("/auth/account", post(super::local_session_account::handle_account))
@@ -274,6 +275,11 @@ struct HandleBody {
     handle: String,
 }
 
+#[derive(Deserialize)]
+struct SessionEndBody {
+    session: String,
+}
+
 // ---- The commands' routes (a proof of the key) ----
 
 /// `POST /auth/hello {nonce}`: srv proves to `open` that it holds the key and which address it is
@@ -357,19 +363,49 @@ async fn handle_logout(headers: HeaderMap, body: Bytes) -> Response {
     proved(&admitted, json!({ "revoked": revoked }))
 }
 
-/// `POST /auth/sessions`: how many browsers are signed in now, and how each recent confirm arrived (when, the session's check
-/// phrase, how). Nothing that names or reaches a session.
+/// `POST /auth/sessions`: how many browsers are signed in now, one entry per live session (a label that reaches nothing, and
+/// when it ends, so the person can end the ones they are done with), and how each recent confirm arrived (when, the session's
+/// check phrase, how). The label is eight hex characters of the session's cookie digest: it names a session to `--end` and
+/// cannot be turned into the cookie or the token, so nothing here reaches a session.
 async fn handle_sessions(headers: HeaderMap, body: Bytes) -> Response {
     let admitted = match channel_gate(&headers, "/auth/sessions", &body).await {
         Ok(a) => a,
         Err(r) => return r,
     };
+    let live: Vec<_> = store()
+        .live_sessions(Instant::now())
+        .into_iter()
+        .map(|s| {
+            json!({
+                "id": s.label,
+                "confirmed_unix": s.confirmed_unix_s,
+                "last_used_unix": s.last_used_unix_s,
+                "ends_unix": s.ends_unix_s,
+            })
+        })
+        .collect();
     let confirms: Vec<_> = store()
         .confirms()
         .iter()
         .map(|c| json!({ "at_unix_ms": c.at_unix_ms, "session": c.session, "how": c.how.label() }))
         .collect();
-    proved(&admitted, json!({ "sessions": store().session_count(Instant::now()), "confirms": confirms }))
+    let count = live.len();
+    proved(&admitted, json!({ "sessions": count, "live": live, "confirms": confirms }))
+}
+
+/// `POST /auth/sessions/end {session}`: end the one browser session that label names (from `/auth/sessions`), the way
+/// `/auth/logout` ends every one. `ended` is false when no live session has that label, so a typo ends nothing.
+async fn handle_session_end(headers: HeaderMap, body: Bytes) -> Response {
+    let admitted = match channel_gate(&headers, "/auth/sessions/end", &body).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let Ok(SessionEndBody { session }) = serde_json::from_slice(&body) else {
+        return refuse("/auth/sessions/end", Reason::Code).await;
+    };
+    let ended = store().revoke_labelled(&session, Instant::now());
+    tracing::info!(ended, "local sign-in session ended by its label");
+    proved(&admitted, json!({ "ended": ended }))
 }
 
 /// `POST /auth/shutdown`: end the server, as a termination signal does. The answer is sent first; the server leaves a

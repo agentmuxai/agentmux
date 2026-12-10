@@ -168,6 +168,7 @@
 /api/v1/agent/open_view	everyone	open
 /api/v1/agent/pane/close	everyone	open
 /api/v1/agent/pin-ask	everyone	open
+/api/v1/agent/pins	everyone	open
 /api/v1/agent/preset/get	everyone	open
 /api/v1/agent/preset/list	everyone	open
 /api/v1/agent/remote/op	everyone	open

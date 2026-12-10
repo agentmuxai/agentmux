@@ -42,6 +42,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "set_seat", tool: "AgentSetSeat", rename: &[] },
     Act { action: "ask_go_ahead", tool: "AgentAskGoAhead", rename: &[] },
     Act { action: "ask_pin_change", tool: "AgentAskPinChange", rename: &[] },
+    Act { action: "pins", tool: "AgentPins", rename: &[] },
     Act { action: "rename", tool: "AgentRename", rename: &[] },
     Act { action: "update", tool: "AgentUpdate", rename: &[] },
     Act { action: "bundles", tool: "AgentBundles", rename: &[] },
@@ -114,6 +115,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentSetSeat" => set_seats(cx, &args).await,
                 "AgentAskGoAhead" => ask_go_ahead(cx, &args).await,
                 "AgentAskPinChange" => ask_pin_change(cx, &args).await,
+                "AgentPins" => pins(cx).await,
                 "AgentRename" => rename_agent(cx, &args).await,
                 "AgentUpdate" => definition_action(cx, "update", &args).await,
                 "AgentBundles" => definition_action(cx, "bundles", &args).await,
@@ -670,6 +672,19 @@ async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
         anyhow::bail!("Agents ask_pin_change: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `pins`: this machine's pins, read-only (`/api/v1/agent/pins`): the LAN keys and the WAN installs pinned to agent
+/// names, with the key or install last refused for each (fingerprints and install labels only, never a key). It is the
+/// list the person's pins screen draws, so an agent can read what `ask_pin_change` must be asked with: `pin_expect` is
+/// the refused key's fingerprint or install for `move`, and the pinned `key_fp` or `instance` for `forget`.
+async fn pins(cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, .. } = *cx;
+    if local_url.is_empty() || auth_key.is_empty() {
+        anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
+    }
+    let result = cx.get_json("/api/v1/agent/pins", &[], "pins").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 /// `migrate_ids`: the agent id update, one step at a time (`/api/v1/agent/migrate-ids`). `step` is `plan`

@@ -168,6 +168,7 @@
 /api/v1/agent/open_view	open
 /api/v1/agent/pane/close	open
 /api/v1/agent/pin-ask	open
+/api/v1/agent/pins	open
 /api/v1/agent/preset/get	open
 /api/v1/agent/preset/list	open
 /api/v1/agent/remote/op	open
