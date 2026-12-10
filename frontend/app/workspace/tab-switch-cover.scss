@@ -7,7 +7,7 @@
 .tab-switch-cover {
     position: absolute;
     inset: 0;
-    z-index: 3;
+    z-index: var(--z-tab-switch-cover);
     // The theme's own background, which is black in the dark theme: the cover is the window tab blanked out.
     background: var(--main-bg-color);
     pointer-events: auto;
