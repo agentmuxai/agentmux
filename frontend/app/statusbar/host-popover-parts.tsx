@@ -13,6 +13,7 @@ import { devModeOn } from "@/app/store/dev-mode";
 import { Show, type JSX } from "solid-js";
 import { firewallMessage } from "./lan-indicator";
 import { createLanFirewallSetup, LanFirewallSetupAnswer, LanFirewallSetupButton } from "./LanFirewallNotice";
+import { LanLocalNetworkNotice } from "./LanLocalNetworkNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { isLinux, isMacOS } from "@/util/platformutil";
@@ -157,7 +158,9 @@ export function LanRows(props: Props): JSX.Element {
                     </div>
                 )}
             </Show>
-            <Show when={p.lanDiscoveryEnabled() && p.lanDiscoverability()?.state === "undiscoverable"}>
+            <LanLocalNetworkNotice lanOn={p.lanDiscoveryEnabled()} health={p.lanDiscoverability()} />
+            {/* The Local Network notice names the cause; the general line below would name the wrong one. */}
+            <Show when={p.lanDiscoveryEnabled() && p.lanDiscoverability()?.state === "undiscoverable" && !p.lanDiscoverability()?.blocked_by}>
                 <div
                     class="status-bar-popover-row"
                     data-testid="lan-undiscoverable"

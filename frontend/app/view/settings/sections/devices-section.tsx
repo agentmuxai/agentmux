@@ -15,7 +15,8 @@ import { Show, type JSX } from "solid-js";
 import { pairingAvailable } from "@/app/lan-pairing/lan-pairing-state";
 
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
-import { settingsAtom } from "@/app/store/global";
+import { LanLocalNetworkNotice } from "@/app/statusbar/LanLocalNetworkNotice";
+import { lanDiscoverabilityAtom, settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { CLOUD_GATEWAY_SETTING, CloudGateway } from "./cloud-gateway";
@@ -163,6 +164,7 @@ export function DevicesSection(): JSX.Element {
         <div class="settings-section-body settings-section-body--single">
             <SectionHeader label={DEVICES_SETTINGS.pairedDevices.label} />
             <LanFirewallNotice />
+            <LanLocalNetworkNotice lanOn={!!settingsAtom()?.["network:lan_discovery"]} health={lanDiscoverabilityAtom()} />
             <PairedDevices
                 s={s}
                 id={DEVICES_SETTINGS.pairedDevices.id}

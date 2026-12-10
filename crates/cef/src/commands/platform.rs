@@ -438,15 +438,19 @@ fn open_url_checked(url: &str) -> Result<(), String> {
 /// for a Store install, which only the Store can update.
 const MS_STORE_PAGE_URL: &str = "ms-windows-store://pdp/?productid=9P9QCXNNCRK3";
 
-/// Whether `open_url_in_default_browser` may open `url`. The Store link is
-/// matched whole, on Windows only, rather than opening the `ms-windows-store`
-/// scheme to any link.
+/// System Settings > Privacy & Security > Local Network, for the status bar's notice when macOS refuses the LAN.
+const MACOS_LOCAL_NETWORK_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+
+/// Whether `open_url_in_default_browser` may open `url`. The Store link (Windows)
+/// and the Local Network settings link (macOS) are matched whole, rather than
+/// opening their schemes to any link.
 fn external_url_allowed(url: &str) -> bool {
     url.starts_with("http://")
         || url.starts_with("https://")
         || url.starts_with("devtools://")
         || url.starts_with("vscode://")
         || (cfg!(target_os = "windows") && url == MS_STORE_PAGE_URL)
+        || (cfg!(target_os = "macos") && url == MACOS_LOCAL_NETWORK_URL)
 }
 
 /// Open a URL in the system's default browser.
@@ -823,6 +827,9 @@ mod external_url_tests {
         assert!(!external_url_allowed("ms-windows-store://downloadsandupdates"));
         assert!(!external_url_allowed("file:///C:/Windows/System32/calc.exe"));
         assert!(external_url_allowed("https://apps.microsoft.com/detail/9P9QCXNNCRK3"));
+        let local_network = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+        assert_eq!(external_url_allowed(local_network), cfg!(target_os = "macos"));
+        assert!(!external_url_allowed("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"));
     }
 
     #[test]
