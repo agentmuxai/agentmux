@@ -44,8 +44,8 @@ pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) -> 
         return super::pi_route::prepare_home(env);
     }
     if provider == "hermes" {
-        // An agent that names an endpoint gets a Hermes home of its own, with its model block (`hermes_model_block`).
-        if let Err(e) = super::hermes_model_block::prepare_home(env) {
+        // Every Hermes agent has a home of its own: its memory, skills and sessions are its own (`hermes_home`).
+        if let Err(e) = super::hermes_home::prepare_home(env) {
             tracing::warn!(provider, error = %e, "[acp] the agent's own Hermes home could not be prepared");
         }
         return Ok(());

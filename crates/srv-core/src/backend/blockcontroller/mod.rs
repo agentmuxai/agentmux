@@ -14,6 +14,7 @@
 pub mod acp;
 pub mod acp_prelaunch;
 mod grok_route;
+mod hermes_home;
 mod hermes_model_block;
 mod pi_route;
 mod route_home;

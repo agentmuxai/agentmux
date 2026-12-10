@@ -7,15 +7,12 @@
 //! Hermes reads the address of a custom endpoint only from `model.base_url` in `config.yaml`: started with
 //! `OPENAI_BASE_URL` in its environment and no such file, it still pointed its client at OpenRouter's address (measured
 //! on 0.19.0), where an `OPENAI_API_KEY` would be sent. So the agent's `OPENAI_BASE_URL` (and `HERMES_MODEL`, the model
-//! the endpoint serves) are written as a `model:` block into a `HERMES_HOME` of the agent's own (`prepare_home`): the account's home is shared by all its agents.
+//! the endpoint serves) are written as a `model:` block into the agent's own `HERMES_HOME` (`hermes_home::prepare_home`).
 //!
 //! The person's file is never rewritten: the block lies between two comment lines of its own, only that part is ever
 //! replaced or removed, and nothing is written when the file already has a `model:` key of the person's (what they set
 //! with `hermes model` wins) or is not a plain one-document mapping. The edit is textual (srv has no YAML parser), the
 //! same way as the DeepSeek harness's patch file.
-
-use std::collections::HashMap;
-use std::path::Path;
 
 const BEGIN: &str = "# agentmux:model begin (written from OPENAI_BASE_URL and HERMES_MODEL; delete these lines to set the model with `hermes model`)";
 const END: &str = "# agentmux:model end";
@@ -60,7 +57,7 @@ pub(super) fn edit(existing: Option<&str>, base_url: Option<&str>, model: Option
     Edit::Write(out)
 }
 
-fn lines_of(lines: &[String], newline: &str) -> String {
+pub(super) fn lines_of(lines: &[String], newline: &str) -> String {
     lines.iter().map(|l| format!("{l}{newline}")).collect()
 }
 
@@ -79,7 +76,7 @@ fn block(base_url: &str, model: Option<&str>) -> Option<Vec<String>> {
 }
 
 /// `value` as a YAML double-quoted scalar; `None` for a control character or an overlong value.
-fn quoted(value: &str) -> Option<String> {
+pub(super) fn quoted(value: &str) -> Option<String> {
     if value.len() > MAX_VALUE || value.chars().any(|c| c.is_control()) {
         return None;
     }
@@ -95,50 +92,11 @@ fn has_own_model_key(lines: &[&str]) -> bool {
 }
 
 /// Whether the text is one block-style document: no flow-style top level, no second document.
-fn plain_mapping(lines: &[&str]) -> bool {
+pub(super) fn plain_mapping(lines: &[&str]) -> bool {
     let content: Vec<&&str> = lines.iter().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).collect();
     let flow = content.first().is_some_and(|l| l.starts_with('{') || l.starts_with('['));
     let markers = content.iter().enumerate().filter(|(_, l)| l.trim_end() == "---" || l.trim_end() == "...").map(|(i, _)| i).collect::<Vec<_>>();
     !flow && markers.iter().all(|i| *i == 0)
-}
-
-/// Run on the spawn env before `hermes acp` starts. An agent that names an endpoint (`OPENAI_BASE_URL`) is given a
-/// `HERMES_HOME` of its own, `<the account's Hermes home>/agents/<its uid>`, with its block written into the `config.yaml`
-/// there: the account's own home is shared by every agent of the account, so one agent's endpoint must not be written
-/// where another reads. An agent that names none, or has no uid to key a folder by, keeps the account's home and nothing
-/// is written.
-pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result<()> {
-    let named = |env: &HashMap<String, String>, key: &str| env.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-    let (Some(url), Some(shared), Some(uid)) = (named(env, "OPENAI_BASE_URL"), named(env, "HERMES_HOME"), named(env, "AGENTMUX_AGENT_UID")) else {
-        return Ok(());
-    };
-    let key: String = uid.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
-    if key.is_empty() {
-        return Ok(());
-    }
-    let home = Path::new(&shared).join("agents").join(key);
-    let model = named(env, "HERMES_MODEL");
-    std::fs::create_dir_all(&home)?;
-    env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
-    write_model_block(&home, &url, model.as_deref())
-}
-
-/// Write the endpoint into `<home>/config.yaml`: created, or the block added or replaced as `edit` says.
-fn write_model_block(home: &Path, base_url: &str, model: Option<&str>) -> std::io::Result<()> {
-    let path = home.join("config.yaml");
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    match edit(existing.as_deref(), Some(base_url), model) {
-        Edit::Keep => Ok(()),
-        Edit::Write(text) => {
-            let temp = home.join(format!("config.yaml.agentmux-new-{}", std::process::id()));
-            std::fs::write(&temp, text)?;
-            std::fs::rename(&temp, &path)
-        }
-    }
 }
 
 #[cfg(test)]
