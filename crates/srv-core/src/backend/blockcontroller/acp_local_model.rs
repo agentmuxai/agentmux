@@ -17,6 +17,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
+use crate::backend::harness_options;
 use crate::backend::providers::LOCAL_MODEL_URL_ENV;
 
 /// The name the server has among Pi's and OpenCode's providers: the harness shows its model as `<this>/<model>`.
@@ -38,6 +39,17 @@ pub(super) fn prepare(provider: &str, args: Vec<String>, env: &mut HashMap<Strin
         _ => prepare_opencode(env, &url, &model)?,
     }
     Ok(args)
+}
+
+/// A pane asks for the server's model by the server's own name; the harness lists it as `agentmux-local/<name>`. Rename
+/// the asked model to that, so it is not taken for a model the harness left out.
+pub(super) fn name_as_listed(choice: &mut Value, options: &harness_options::Options) {
+    let Some(select) = options.model.as_ref() else { return };
+    let Some(asked) = choice.get("model").and_then(Value::as_str) else { return };
+    let ours = format!("{PROVIDER_NAME}/{asked}");
+    if !select.offers(asked) && (select.offers(&ours) || select.current == ours) {
+        choice["model"] = Value::String(ours);
+    }
 }
 
 fn named(env: &HashMap<String, String>, key: &str) -> Option<String> {

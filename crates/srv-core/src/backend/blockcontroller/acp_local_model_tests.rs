@@ -78,3 +78,23 @@ fn a_server_that_cannot_be_set_up_stops_the_launch() {
     let mut no_folder = env(&[(LOCAL_MODEL_URL_ENV, "http://127.0.0.1:11434")]);
     assert!(prepare("pi", args(&["--model", "m"]), &mut no_folder).is_err());
 }
+
+#[test]
+fn the_servers_own_model_name_is_the_harnesss_agentmux_local_one() {
+    let options = harness_options::Options {
+        model: Some(harness_options::Select {
+            config_id: "model".to_string(),
+            current: "agentmux-local/llama3.2:1b".to_string(),
+            choices: vec![harness_options::Choice { value: "anthropic/x".to_string(), name: "x".to_string() }],
+        }),
+        effort: None,
+    };
+    let renamed = |asked: &str| {
+        let mut choice = json!({ "model": asked });
+        name_as_listed(&mut choice, &options);
+        choice["model"].as_str().unwrap().to_string()
+    };
+    assert_eq!(renamed("llama3.2:1b"), "agentmux-local/llama3.2:1b");
+    assert_eq!(renamed("anthropic/x"), "anthropic/x", "a listed model is what was asked");
+    assert_eq!(renamed("other"), "other", "one the harness neither runs nor lists keeps its warning");
+}

@@ -163,7 +163,7 @@
     "agentCreate.model.note": "Which model {{name}} runs with. Changeable later from the agent pane's runtime picker.",
     "agentCreate.local.label": "On this computer",
     "agentCreate.local.use": "{{model}} ({{program}})",
-    "agentCreate.local.note": "Models served on this computer. Choosing one points this agent at that program and runs the model; it needs a model that can call tools.",
+    "agentCreate.local.note": "Models served on this computer. Choosing one points this agent at that program and runs the model; it needs a model that can call tools, with a large context window (Ollama's default is too small).",
     "agentCreate.vendor.label": "Model Vendor / Custom Endpoint",
     "agentCreate.vendor.placeholder": "Default ({{name}})",
     "agentCreate.vendor.note": "Redirect this agent's harness at a custom API endpoint (e.g. a proxy or alternate model backend) instead of the default vendor. Leave blank to use the default.",

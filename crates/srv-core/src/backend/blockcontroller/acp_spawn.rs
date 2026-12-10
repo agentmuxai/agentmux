@@ -603,6 +603,7 @@ impl AcpStdoutReader {
                 choice["model"] = model;
             }
         }
+        super::super::acp_local_model::name_as_listed(&mut choice, options);
         let held = local_to_hosted_fallback(&choice, options);
         {
             let mut inner = self.inner_clone.lock().unwrap();
@@ -917,7 +918,7 @@ pub(super) const MODEL_CHOICE_META_KEY: &str = "agent:model-choice";
 /// incomplete (#49470), and someone who picked one did not choose to send their code to a hosted provider (#49491).
 pub(super) fn model_is_local(value: &str) -> bool {
     let value = value.trim().to_ascii_lowercase();
-    const LOCAL_PREFIXES: [&str; 5] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/"];
+    const LOCAL_PREFIXES: [&str; 6] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/", "agentmux-local/"];
     LOCAL_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
         || value.contains("localhost")
         || value.contains("127.0.0.1")
