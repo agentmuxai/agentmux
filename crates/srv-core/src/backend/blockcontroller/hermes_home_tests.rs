@@ -23,7 +23,7 @@ fn an_agent_that_names_an_endpoint_gets_its_own_home_with_the_block_and_the_acco
     let shared = dir.path().join("hermes");
     let mut env = env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_MODEL", "qwen3:32b"), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "uid-1")]);
     prepare_home(&mut env).unwrap();
-    let own = shared.join("agents").join("uid-1");
+    let own = shared.join("profiles").join("uid-1");
     assert_eq!(env["HERMES_HOME"], own.to_str().unwrap(), "the agent runs in its own home");
     let first = read(&own.join("config.yaml"));
     assert!(first.contains("base_url: \"http://ollama.example.org:11434/v1\"") && first.contains("default: \"qwen3:32b\""));
@@ -46,7 +46,7 @@ fn two_agents_of_one_account_keep_their_own_endpoints() {
         let mut env = env_of(&[("OPENAI_BASE_URL", url), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", uid)]);
         prepare_home(&mut env).unwrap();
     }
-    let config = |uid: &str| read(&shared.join("agents").join(uid).join("config.yaml"));
+    let config = |uid: &str| read(&shared.join("profiles").join(uid).join("config.yaml"));
     assert!(config("a").contains("one.example.org") && !config("a").contains("two.example.org"));
     assert!(config("b").contains("two.example.org") && !config("b").contains("one.example.org"));
 }
@@ -71,34 +71,61 @@ fn an_agent_with_no_uid_or_no_account_home_keeps_the_environment_it_has() {
 }
 
 #[test]
-fn a_uid_cannot_name_a_folder_outside_the_agents_folder() {
+fn a_uid_cannot_name_a_folder_outside_the_profiles_folder() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("hermes");
     let mut env = env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "../evil/x")]);
     prepare_home(&mut env).unwrap();
-    assert_eq!(env["HERMES_HOME"], shared.join("agents").join("evilx").to_str().unwrap());
+    assert_eq!(env["HERMES_HOME"], shared.join("profiles").join("evilx").to_str().unwrap());
 }
 
 #[test]
-fn an_agent_that_names_no_endpoint_has_its_own_home_on_the_accounts_settings_and_sign_in() {
+fn an_agent_that_names_no_endpoint_has_its_own_home_on_the_accounts_settings_and_never_a_copy_of_its_sign_in() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("hermes");
     std::fs::create_dir_all(shared.join("memories")).unwrap();
     std::fs::write(shared.join("config.yaml"), "display:\n  compact: true\n").unwrap();
     std::fs::write(shared.join("auth.json"), "{\"token\":1}").unwrap();
-    std::fs::write(shared.join(".env"), "KEY=1\n").unwrap();
+    std::fs::write(shared.join(".env"), "KEY=1\nOTHER=\"two words\"\n").unwrap();
     std::fs::write(shared.join("memories").join("MEMORY.md"), "mixed").unwrap();
     std::fs::write(shared.join("state.db"), "sessions").unwrap();
-    let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "uid-1")]);
+    let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "uid-1"), ("OTHER", "set by the launch")]);
     prepare_home(&mut env).unwrap();
-    let own = shared.join("agents").join("uid-1");
+    let own = shared.join("profiles").join("uid-1");
     assert_eq!(env["HERMES_HOME"], own.to_str().unwrap());
+    // Hermes reads the account's `auth.json` as the root store of its profile folder: the folder is `<root>/profiles/<name>`.
+    assert_eq!(own.parent().unwrap().file_name().unwrap(), "profiles");
+    assert_eq!(own.parent().unwrap().parent().unwrap(), shared);
     assert_eq!(read(&own.join("config.yaml")), "display:\n  compact: true\n", "the account's settings, with no skills folder to read yet");
-    assert_eq!((read(&own.join("auth.json")), read(&own.join(".env"))), ("{\"token\":1}".to_string(), "KEY=1\n".to_string()));
+    assert!(!own.join("auth.json").exists() && !own.join(".env").exists(), "no copy of the sign-in is left in the agent's home");
+    assert_eq!((env["KEY"].as_str(), env["OTHER"].as_str()), ("1", "set by the launch"), "the account's keys are the process's, the launch's own win");
     // What the account's home holds is kept as it is, and not split or copied.
+    assert_eq!(read(&shared.join("auth.json")), "{\"token\":1}");
     assert_eq!(read(&shared.join("memories").join("MEMORY.md")), "mixed");
     assert_eq!(read(&shared.join("state.db")), "sessions");
     assert!(!own.join("memories").exists() && !own.join("state.db").exists());
+}
+
+#[test]
+fn the_account_env_is_read_as_dotenv_reads_a_plain_file() {
+    let got = parse_dotenv("# c\n\nA=1\nexport B = two  \nC=\"x y\" # t\nD='q'\nE=v # note\n1BAD=x\nF G=h\nNOEQUALS\nH=\"open\n");
+    let want: Vec<(String, String)> = [("A", "1"), ("B", "two"), ("C", "x y"), ("D", "q"), ("E", "v")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn an_agent_of_the_earlier_layout_keeps_its_home_and_all_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    let earlier = shared.join("agents").join("uid-1");
+    std::fs::create_dir_all(earlier.join("memories")).unwrap();
+    std::fs::write(earlier.join("memories").join("MEMORY.md"), "learned").unwrap();
+    let mut env = env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "uid-1")]);
+    prepare_home(&mut env).unwrap();
+    let own = shared.join("profiles").join("uid-1");
+    assert_eq!(env["HERMES_HOME"], own.to_str().unwrap());
+    assert_eq!(read(&own.join("memories").join("MEMORY.md")), "learned");
+    assert!(!earlier.exists());
 }
 
 #[test]
@@ -111,7 +138,7 @@ fn an_agent_that_names_an_endpoint_gets_none_of_the_accounts_settings_or_sign_in
     std::fs::write(shared.join(".env"), "OPENAI_API_KEY=account\n").unwrap();
     let mut env = env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "uid-1")]);
     prepare_home(&mut env).unwrap();
-    let own = shared.join("agents").join("uid-1");
+    let own = shared.join("profiles").join("uid-1");
     assert!(!own.join("auth.json").exists() && !own.join(".env").exists());
     assert!(read(&own.join("config.yaml")).contains(URL), "its own endpoint is the model, not the account's");
 }
@@ -124,14 +151,20 @@ fn an_agent_that_changes_between_the_account_and_an_endpoint_never_carries_one_i
     std::fs::write(shared.join("config.yaml"), "model:\n  default: account-model\n").unwrap();
     std::fs::write(shared.join("auth.json"), "{}").unwrap();
     std::fs::write(shared.join(".env"), "OPENAI_API_KEY=account\n").unwrap();
+    // An earlier build copied them into the agent's home: they are taken out when the agent names an endpoint.
+    let own = shared.join("profiles").join("u");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join(".account-copy"), "").unwrap();
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    std::fs::write(own.join(".env"), "OPENAI_API_KEY=account\n").unwrap();
+    std::fs::write(own.join("config.yaml"), "model:\n  default: account-model\n").unwrap();
     let launch = |url: Option<&str>| {
         let mut pairs = vec![("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")];
         pairs.extend(url.map(|u| ("OPENAI_BASE_URL", u)));
         prepare_home(&mut env_of(&pairs)).unwrap();
     };
-    let own = shared.join("agents").join("u");
     launch(None);
-    assert!(read(&own.join("config.yaml")).contains("account-model") && own.join("auth.json").exists());
+    assert!(read(&own.join("config.yaml")).contains("account-model"));
     std::fs::write(own.join("config.yaml"), "model:\n  default: mine\n").unwrap();
     // It now names an endpoint: nothing of the account's is in its home, and the endpoint is the model.
     launch(Some(URL));
@@ -142,7 +175,7 @@ fn an_agent_that_changes_between_the_account_and_an_endpoint_never_carries_one_i
     // And back: its settings and the sign-in are there again, and the endpoint's block is not.
     launch(None);
     assert_eq!(read(&own.join("config.yaml")), "model:\n  default: mine\n");
-    assert!(own.join("auth.json").exists() && own.join(".env").exists());
+    assert!(!own.join("auth.json").exists() && !own.join(".env").exists(), "the sign-in is read through the profile layout, not copied");
     assert!(!read(&own.join(ENDPOINT_SETTINGS)).is_empty(), "the file it had for the endpoint is kept aside");
 }
 
@@ -154,31 +187,8 @@ fn an_agent_that_began_on_an_endpoint_gets_the_accounts_settings_when_it_leaves_
     std::fs::write(shared.join("config.yaml"), "display:\n  compact: true\n").unwrap();
     prepare_home(&mut env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")])).unwrap();
     prepare_home(&mut env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")])).unwrap();
-    let text = read(&shared.join("agents").join("u").join("config.yaml"));
+    let text = read(&shared.join("profiles").join("u").join("config.yaml"));
     assert_eq!(text, "display:\n  compact: true\n", "the account's settings, and not the endpoint's block");
-}
-
-#[test]
-fn the_accounts_sign_in_is_copied_again_when_it_is_newer_and_the_agents_settings_are_kept() {
-    let dir = tempfile::tempdir().unwrap();
-    let shared = dir.path().join("hermes");
-    std::fs::create_dir_all(&shared).unwrap();
-    std::fs::write(shared.join("config.yaml"), "a: 1\n").unwrap();
-    std::fs::write(shared.join("auth.json"), "old").unwrap();
-    let launch = || {
-        let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);
-        prepare_home(&mut env).unwrap();
-    };
-    launch();
-    let own = shared.join("agents").join("u");
-    std::fs::write(own.join("config.yaml"), "a: 2\n").unwrap();
-    // The account signs in again: a newer file.
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-    std::fs::write(shared.join("auth.json"), "new").unwrap();
-    std::fs::File::options().write(true).open(shared.join("auth.json")).unwrap().set_modified(later).unwrap();
-    launch();
-    assert_eq!(read(&own.join("auth.json")), "new");
-    assert_eq!(read(&own.join("config.yaml")), "a: 2\n", "the agent's own settings are not copied over again");
 }
 
 #[test]
@@ -189,9 +199,9 @@ fn the_accounts_skills_folder_is_read_by_every_agents_hermes_and_the_agents_own_
     for uid in ["a", "b"] {
         let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", uid)]);
         prepare_home(&mut env).unwrap();
-        let text = read(&shared.join("agents").join(uid).join("config.yaml"));
+        let text = read(&shared.join("profiles").join(uid).join("config.yaml"));
         assert!(text.contains("skills:\n  external_dirs:\n    - \"") && text.contains("hermes") && text.contains("skills\""), "{text}");
-        assert!(!shared.join("agents").join(uid).join("skills").exists(), "an agent's own skills are made by Hermes in its own home");
+        assert!(!shared.join("profiles").join(uid).join("skills").exists(), "an agent's own skills are made by Hermes in its own home");
     }
 }
 
@@ -204,13 +214,13 @@ fn the_libraries_folder_for_the_agent_is_read_beside_the_archive() {
     std::fs::create_dir_all(&library).unwrap();
     let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "a"), (SKILLS_DIR_VAR, library.to_str().unwrap())]);
     prepare_home(&mut env).unwrap();
-    let text = read(&shared.join("agents").join("a").join("config.yaml"));
+    let text = read(&shared.join("profiles").join("a").join("config.yaml"));
     let at = |p: &Path| text.find(&format!("- {}", quoted(&p.to_string_lossy()).unwrap())).unwrap_or(usize::MAX);
     assert!(at(&shared.join("skills")) < at(&library), "{text}");
     // A folder that is not there (yet) is left out.
     let mut gone = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "b"), (SKILLS_DIR_VAR, "/nowhere/at/all")]);
     prepare_home(&mut gone).unwrap();
-    assert!(!read(&shared.join("agents").join("b").join("config.yaml")).contains("nowhere"));
+    assert!(!read(&shared.join("profiles").join("b").join("config.yaml")).contains("nowhere"));
 }
 
 #[test]
@@ -243,7 +253,7 @@ fn a_skills_key_of_the_persons_own_or_a_file_that_is_not_one_plain_mapping_is_le
 fn a_home_that_cannot_be_made_is_an_error_and_the_agent_is_never_left_on_the_accounts_home() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("hermes");
-    let own = shared.join("agents").join("u");
+    let own = shared.join("profiles").join("u");
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("config.yaml"), [0xff, 0xfe, 0x00]).unwrap();
     let mut env = env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);

@@ -6,18 +6,22 @@
 //! Hermes keeps everything it learns in its home: `memories/` (MEMORY.md and USER.md), `skills/` (the ones it writes itself),
 //! `state.db` (the sessions its recall searches) and the sign-in. The account's home is shared by every Hermes agent on the
 //! account, so those agents' memories, user profile and sessions mixed. Each agent now has a home of its own,
-//! `<the account's Hermes home>/agents/<its uid>`, as a container agent has in its own volume:
+//! `<the account's Hermes home>/profiles/<its uid>`, as a container agent has in its own volume. The folder is named as Hermes's
+//! own profiles are (`<root>/profiles/<name>`), so Hermes reads the account's `auth.json` as the root store beside its own: one
+//! sign-in per account, never a copy. A token it refreshes is written back to that one file under its lock (Hermes's
+//! `_provider_state_transaction`: "persisting a rotated Nous refresh token only to the profile would leave the global/root
+//! store stale"), so two agents on one sign-in do not break each other when the token rotates.
 //!
 //! - What the agent learns stays with it. What the account's home already holds stays where it is, untouched, as an archive: its
 //!   memory and sessions are not split or copied (they are mixed), and its `skills/` folder is read by every agent's Hermes as an
 //!   external skills folder (`skills.external_dirs`), so the skills written before keep working. The agent's own new skills go in
 //!   its own home.
 //! - An agent that names no endpoint runs on the account's sign-in and settings: its home starts with a copy of the account's
-//!   `config.yaml`, and `auth.json` and `.env` are copied again whenever the account's are newer. One that names an endpoint
-//!   (a model route, or a model the person points it at) is given none of them: its endpoint is written as a `model:` block
-//!   (`hermes_model_block`) into a file of its own, and no key of the account reaches it. An agent that changes from one to
-//!   the other has the copies taken out of its home (its settings kept aside as `config.yaml.account`, and put back when it
-//!   returns), so what it was before never reaches what it is now.
+//!   `config.yaml` (settings are not credentials), the account's `auth.json` is read through the profile layout above, and the
+//!   keys of the account's `.env` are put in the agent's own environment when the launch starts (they are not copied to a file).
+//!   One that names an endpoint (a model route, or a model the person points it at) gets none of them: its endpoint is written
+//!   as a `model:` block (`hermes_model_block`) into a file of its own, and no `.env` key of the account reaches it. An agent
+//!   that changes from one to the other has its settings kept aside (`config.yaml.account`, and put back when it returns).
 //!
 //! The person's `config.yaml` is never rewritten: our `skills:` block lies between two comment lines of its own, as the `model:`
 //! block does, and nothing is written when the file already has a `skills:` key of the person's.
@@ -29,9 +33,9 @@ use std::path::Path;
 const BEGIN: &str = "# agentmux:skills begin (the skills this sign-in had before each agent had a home of its own; delete these lines to stop reading them)";
 const END: &str = "# agentmux:skills end";
 const BEGIN_PREFIX: &str = "# agentmux:skills begin";
-/// The files of the account's sign-in, copied to an agent that runs on it.
+/// Copies of the account's sign-in that an earlier build made in an agent's home: taken out when the agent names an endpoint.
 const SIGN_IN: [&str; 2] = ["auth.json", ".env"];
-/// In a home that holds copies of the account's settings and sign-in.
+/// In a home that holds a copy of the account's settings.
 const MARKER: &str = ".account-copy";
 /// The agent's settings from when it ran on the account, kept aside while it names an endpoint.
 const ACCOUNT_SETTINGS: &str = "config.yaml.account";
@@ -53,7 +57,13 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
         return Ok(());
     }
     let shared = Path::new(&shared);
-    let home = shared.join("agents").join(key);
+    let home = shared.join("profiles").join(&key);
+    // The folder an earlier build named its agents' homes by (`agents/<uid>`) moves, with all it holds, to the profile layout.
+    let earlier = shared.join("agents").join(&key);
+    if !home.exists() && earlier.is_dir() {
+        std::fs::create_dir_all(shared.join("profiles"))?;
+        std::fs::rename(&earlier, &home)?;
+    }
     let url = named(env, "OPENAI_BASE_URL");
     let model = named(env, "HERMES_MODEL");
     std::fs::create_dir_all(&home)?;
@@ -61,6 +71,7 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
     if url.is_none() {
         seed(shared, &home)?;
+        account_env(shared, env);
     } else {
         leave_account(&home)?;
     }
@@ -100,11 +111,9 @@ fn rename_if_there(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The account's settings and sign-in for an agent that runs on them: its `config.yaml` once (the agent's own changes to it
-/// are kept after that; one it had from before it named an endpoint is put back), the sign-in files whenever the account's are
-/// newer than the agent's.
+/// The account's settings for an agent that runs on them: its `config.yaml` once (the agent's own changes to it are kept after
+/// that; one it had from before it named an endpoint is put back). The sign-in is not copied: see the module's header.
 fn seed(shared: &Path, home: &Path) -> std::io::Result<()> {
-    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     if !home.join(MARKER).exists() {
         // Coming from an endpoint (or new): the file there holds only that endpoint's block.
         rename_if_there(&home.join("config.yaml"), &home.join(ENDPOINT_SETTINGS))?;
@@ -112,16 +121,46 @@ fn seed(shared: &Path, home: &Path) -> std::io::Result<()> {
         if !home.join("config.yaml").exists() && shared.join("config.yaml").is_file() {
             std::fs::copy(shared.join("config.yaml"), home.join("config.yaml"))?;
         }
-        std::fs::write(home.join(MARKER), "this home holds copies of the account's settings and sign-in\n")?;
-    }
-    for name in SIGN_IN {
-        let from = shared.join(name);
-        let Some(theirs) = modified(&from).filter(|_| from.is_file()) else { continue };
-        if modified(&home.join(name)).is_none_or(|own| theirs > own) {
-            std::fs::copy(&from, home.join(name))?;
-        }
+        std::fs::write(home.join(MARKER), "this home holds a copy of the account's settings\n")?;
     }
     Ok(())
+}
+
+/// The keys of the account's `<home>/.env` (what `hermes setup` writes a provider key into) as the agent's own environment, for
+/// those the agent's launch has not set itself. A value is held by the process only; no file of the account's is copied.
+fn account_env(shared: &Path, env: &mut HashMap<String, String>) {
+    let Ok(text) = std::fs::read_to_string(shared.join(".env")) else { return };
+    for (key, value) in parse_dotenv(&text) {
+        env.entry(key).or_insert(value);
+    }
+}
+
+/// `KEY=VALUE` lines as python-dotenv reads the plain ones: blank lines and `#` lines skipped, an optional `export `, a value in
+/// single or double quotes with the quotes taken off, an unquoted one cut at ` #`. A line that is not that is left out.
+pub(super) fn parse_dotenv(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").map(str::trim_start).unwrap_or(line);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || key.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let value = value.trim();
+        let value = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => match value[1..].find(q) {
+                Some(end) => value[1..1 + end].to_string(),
+                None => continue,
+            },
+            _ => value.split(" #").next().unwrap_or("").trim_end().to_string(),
+        };
+        out.push((key.to_string(), value));
+    }
+    out
 }
 
 /// `<home>/config.yaml` made as the agent names: its endpoint's `model:` block and the archive's skills folder. Written once,
