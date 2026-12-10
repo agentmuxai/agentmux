@@ -101,7 +101,6 @@ fn calls() -> Vec<Call> {
         c(Fleet, "FleetBulkStop", json!({ "targets": ["b1"] }), "fleet bulk-stop", true),
         // This one has always had a hyphen where the others have a dash.
         Call { mark: "-", ..c(AgentsTool, "Agents", json!({ "action": "message_stats", "days": 3 }), "message stats", true) },
-        c(AgentsTool, "Agents", json!({ "action": "pins" }), "pins", true),
     ]
 }
 
@@ -203,6 +202,18 @@ async fn a_call_with_its_own_limit_waits_longer_than_the_client_does() {
     assert!(err.starts_with("request failed: "), "{err}");
     let said: Value = cx.post_as_within("/api/v1/shell/create", &json!({}), "shell/create", Duration::from_secs(10)).await.unwrap();
     assert_eq!(said, json!({ "shell_id": "s-1" }));
+}
+
+/// The `pins` read asks its own address and words srv's refusal like the other calls. It has its own test because
+/// `calls()` also drives every row against a freshly closed port (`no_srv`); this read is checked against a live stub,
+/// which pins the same words without another closed-port connection in that loop.
+#[tokio::test]
+async fn the_pins_read_asks_its_address_and_words_a_refusal() {
+    let srv = stub_srv_saying("403 Forbidden", "{\"error\": \"pins: only the person\"}".to_string());
+    let fx = Fixture::new(&srv);
+    let err = agents_tool::call("Agents", &json!({ "action": "pins" }), &fx.cx()).await.unwrap_err().to_string();
+    assert_eq!(err, "pins failed: HTTP 403 Forbidden — {\"error\": \"pins: only the person\"}");
+    assert_eq!(srv.seen.lock().unwrap().first().map(|(path, _)| path.as_str()), Some("/api/v1/agent/pins"));
 }
 
 /// The two GETs whose query depends on the arguments ask the address they always did.
