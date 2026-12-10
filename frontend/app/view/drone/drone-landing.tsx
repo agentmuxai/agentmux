@@ -156,14 +156,8 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
         }
         picker.cancelApproval();
         picker.back();
-        if (card.info.state === "approved") picker.choose(card.info);
+        if (card.info.state === "approved") void picker.makeAtOnce(card.info);
         else if (card.info.state === "needs_approval" || card.info.state === "changed") picker.setApproving(card.info);
-    };
-    const approve = async () => {
-        const was = picker.approving();
-        await picker.approve();
-        const now = was ? picker.templates().find((i) => i.id === was.id) : undefined;
-        if (now?.state === "approved") picker.choose(now);
     };
     const close = () => {
         picker.cancelApproval();
@@ -175,7 +169,7 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
                 <>
                     <Show when={picker.approving()?.id === card.key}>
                         <div data-operator-only="">
-                            <TemplateApproval info={info()} busy={picker.busy()} error={null} onApprove={() => void approve()} onCancel={close} />
+                            <TemplateApproval info={info()} busy={picker.busy()} error={null} onApprove={() => void picker.approve()} onCancel={close} />
                         </div>
                     </Show>
                     <Show when={picker.chosen()?.id === card.key}>

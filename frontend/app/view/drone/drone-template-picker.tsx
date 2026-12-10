@@ -109,19 +109,24 @@ const TemplateList = (p: {
     </Show>
 );
 
-/** Make a drone from an approved template, its settings checked first: the new drone's id, or what is wrong with the settings. */
+/**
+ * Make a drone from an approved template, its settings checked first: the new drone's id, or what is wrong with the
+ * settings. `onCanvas` builds it at once: a setting that is not given is left empty, for the person to fill in on the canvas.
+ */
 export async function makeDroneFrom(
     info: JobTemplateInfo,
-    values: Record<string, ParamValue>
+    values: Record<string, ParamValue>,
+    opts: { onCanvas?: boolean } = {}
 ): Promise<{ droneId: string } | { problems: Record<string, string> }> {
     const manifest = info.manifest;
     if (!manifest) return { problems: {} };
     const { params, errors } = paramsFromForm(manifest, values);
-    if (Object.keys(errors).length > 0) return { problems: errors };
+    if (!opts.onCanvas && Object.keys(errors).length > 0) return { problems: errors };
     const made = await RpcApi.JobsTemplatesMakeDroneCommand(TabRpcClient, {
         id: info.id,
         version: manifest.version,
         params,
+        fill_on_canvas: opts.onCanvas ? true : undefined,
     });
     return { droneId: made.drone.id };
 }
@@ -182,24 +187,42 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
                 hash: info.hash,
                 signer: info.signature.fingerprint ?? "",
             });
-            setTemplates(droneTemplatesIn(res.templates));
+            const list = droneTemplatesIn(res.templates);
+            setTemplates(list);
             setApproving(null);
+            // What was approved is built now and opened on the canvas, not offered again behind another button.
+            const now = list.find((i) => i.id === info.id);
+            if (now?.state === "approved") await makeAtOnce(now, true);
         });
     };
 
+    /** Make the drone and open it on the canvas; `onCanvas` leaves a setting that is not given empty, to fill in there. */
+    const build = async (info: JobTemplateInfo, onCanvas: boolean) => {
+        const made = await makeDroneFrom(info, values(), { onCanvas });
+        if ("problems" in made) {
+            setErrors(made.problems);
+            return;
+        }
+        await p.model.openDrone(made.droneId);
+        void p.model.refreshList();
+        p.onClose();
+    };
+
+    /** From the settings form: every setting checked first. */
     const make = async () => {
         const info = chosen();
         if (!info) return;
-        await guarded(setBusy, setFailure, async () => {
-            const made = await makeDroneFrom(info, values());
-            if ("problems" in made) {
-                setErrors(made.problems);
-                return;
-            }
-            await p.model.openDrone(made.droneId);
-            void p.model.refreshList();
-            p.onClose();
-        });
+        await guarded(setBusy, setFailure, () => build(info, false));
+    };
+
+    /**
+     * An approved template straight to the canvas. When it can't be built that way (a setting that can't be left empty),
+     * its settings form is open under the reason.
+     */
+    const makeAtOnce = async (info: JobTemplateInfo, inGuard = false) => {
+        choose(info);
+        if (inGuard) return build(info, true);
+        await guarded(setBusy, setFailure, () => build(info, true));
     };
 
     const cancelApproval = () => {
@@ -223,6 +246,7 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
         errors,
         busy,
         choose,
+        makeAtOnce,
         approve,
         make,
         cancelApproval,
@@ -243,6 +267,7 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
         errors,
         busy,
         choose,
+        makeAtOnce,
         approve,
         make,
         cancelApproval,
@@ -295,7 +320,7 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
                 )}
             </Show>
             <Show when={!approving() && !chosen()}>
-                <TemplateList templates={templates()} loading={loading()} onUse={choose} onReview={setApproving} />
+                <TemplateList templates={templates()} loading={loading()} onUse={(info) => void makeAtOnce(info)} onReview={setApproving} />
             </Show>
         </section>
     );

@@ -140,7 +140,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
             Some(Value::Object(m)) => m.clone(),
             Some(_) => return Err("INVALID_ARG: params is an object of the template's settings".to_string()),
         };
-        let req = MakeDroneReq { id: template.clone(), version: None, params, name: Some(name_given.clone()).filter(|n| !n.is_empty()) };
+        let req = MakeDroneReq { id: template.clone(), version: None, params, name: Some(name_given.clone()).filter(|n| !n.is_empty()), fill_on_canvas: None };
         let (drone, _version, _hash) = build(svc, &req).map_err(|e| format!("INVALID_ARG: {e}"))?;
         drone
     };
