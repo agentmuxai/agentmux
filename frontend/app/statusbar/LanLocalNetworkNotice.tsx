@@ -13,6 +13,8 @@ import { getApi } from "@/util/app-api";
 import { hostSurface } from "@/util/host-caps";
 import { isMacOS } from "@/util/platformutil";
 
+import "./lan-local-network-notice.scss";
+
 export const LOCAL_NETWORK_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
 
 /** Whether a click here can open this Mac's settings: a browser elsewhere would open its own computer's. */
@@ -29,21 +31,17 @@ export function LanLocalNetworkNotice(props: { lanOn: boolean; health: LanDiscov
     const canOpen = () => canOpenLocalNetworkSettings(hostSurface(), isMacOS(), window.location.hostname, navigator.userAgent);
     return (
         <Show when={props.lanOn && props.health?.blocked_by === "macos-local-network"}>
-            <Notice
-                tone="warning"
-                class="lan-local-network-notice"
-                actions={
-                    <Show when={canOpen()}>
-                        <Button density="compact" onClick={open} data-testid="lan-local-network-open">
-                            {t("lan.localNetwork.open")}
-                        </Button>
-                    </Show>
-                }
-            >
+            {/* The button goes under the words: beside them it would leave a narrow panel a column a few words wide. */}
+            <Notice tone="warning" class="lan-local-network-notice">
                 <div data-testid="lan-local-network-notice">
                     <strong>{t("lan.localNetwork.title")}</strong>
                 </div>
                 <div>{hostSurface() === "desktop" ? t("lan.localNetwork.desktop") : t("lan.localNetwork.headless")}</div>
+                <Show when={canOpen()}>
+                    <Button class="lan-local-network-notice__open" density="compact" onClick={open} data-testid="lan-local-network-open">
+                        {t("lan.localNetwork.open")}
+                    </Button>
+                </Show>
             </Notice>
         </Show>
     );
