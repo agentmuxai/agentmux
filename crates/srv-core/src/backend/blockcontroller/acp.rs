@@ -773,7 +773,7 @@ impl AcpController {
             }
             let config_id = select.config_id.clone();
             let id = self.next_id();
-            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, value).to_string();
+            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(value)).to_string();
             // A model read from the `models` block is answered with no options: the answer's handler shows the new one.
             let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.to_string());
             let (answer_tx, rx) = tokio::sync::oneshot::channel();
