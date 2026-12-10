@@ -59,6 +59,7 @@ fn calls() -> Vec<Call> {
         c(Accounts, "IdentitySwitch", json!({ "account": "a" }), "identity/switch", true),
         // This one has always had a hyphen where the others have a dash.
         Call { mark: "-", ..c(Accounts, "IdentityCheckLimits", json!({}), "identity/check-limits", true) },
+        c(Accounts, "IdentityInstallCard", json!({}), "identity/install-card", true),
         c(Presets, "PresetList", json!({}), "preset/list", true),
         c(Presets, "PresetGet", json!({ "name": "p" }), "preset/get", true),
         c(History, "GetAgentTranscript", json!({ "agent": "a" }), "transcript fetch", true),
