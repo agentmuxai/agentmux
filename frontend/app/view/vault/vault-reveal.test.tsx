@@ -17,7 +17,8 @@ const vaultReveal = vi.fn();
 const vaultCopy = vi.fn();
 const vaultConfirmBegin = vi.fn();
 const vaultConfirmAnswer = vi.fn();
-vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vaultReveal, vaultCopy, vaultConfirmBegin, vaultConfirmAnswer } }) }));
+const vaultConfirmStatus = vi.fn();
+vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vaultReveal, vaultCopy, vaultConfirmBegin, vaultConfirmAnswer, vaultConfirmStatus } }) }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 
 import { REVEAL_SHOWN_MS, VaultRevealDialog, VaultShown } from "./vault-reveal";
@@ -53,6 +54,8 @@ describe("Reveal and Copy", () => {
         vaultCopy.mockReset();
         vaultConfirmBegin.mockReset();
         vaultConfirmAnswer.mockReset();
+        vaultConfirmStatus.mockReset();
+        vaultConfirmStatus.mockResolvedValue({ way: "passphrase" });
         // Where the system asks, it has answered by the time Reveal goes on.
         vaultConfirmBegin.mockResolvedValue({ way: "os", confirmed: true });
     });
@@ -258,7 +261,7 @@ describe("Reveal and Copy", () => {
             fireEvent.input(field, { target: { value: "correct horse battery" } });
             fireEvent.click(confirmButton());
             await waitFor(() => expect(part("number").textContent).toContain("4111111111111111"));
-            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "revealed", passphrase: "correct horse battery" });
+            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "revealed", passphrase: "correct horse battery", way: "passphrase" });
             expect(screen.queryByLabelText("Vault passphrase")).toBeNull();
             expect(document.body.innerHTML).not.toContain("correct horse battery");
         });
@@ -312,7 +315,7 @@ describe("Reveal and Copy", () => {
             fireEvent.input(second, { target: { value: "a long enough one" } });
             fireEvent.click(confirmButton());
             await waitFor(() => expect(part("number").textContent).toContain("4111111111111111"));
-            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "revealed", passphrase: "a long enough one", repeat: "a long enough one" });
+            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "revealed", passphrase: "a long enough one", way: "passphrase", repeat: "a long enough one" });
         });
 
         it("copies after the panel confirms, and the value never reaches the page", async () => {
@@ -325,7 +328,86 @@ describe("Reveal and Copy", () => {
             fireEvent.input(await screen.findByLabelText("Vault passphrase"), { target: { value: "correct horse battery" } });
             fireEvent.click(confirmButton());
             await screen.findByText("Copied. It clears from the clipboard in 30 seconds.");
-            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "copied", passphrase: "correct horse battery" });
+            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "copied", passphrase: "correct horse battery", way: "passphrase" });
+            expect(vaultReveal).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("on Linux, where the system checks the login password", () => {
+        beforeEach(() => {
+            setPlatform("linux");
+            vaultConfirmStatus.mockResolvedValue({ way: "password", password_service: "login" });
+        });
+
+        const asksPassword = (wait = 0) => vaultConfirmBegin.mockResolvedValueOnce({ way: "password", confirmed: false, wait_secs: wait, passphrase_set: true });
+        const reveal = async () => {
+            open();
+            await screen.findByRole("dialog");
+            fireEvent.click(within(part("number")).getByRole("button", { name: /Reveal/ }));
+        };
+        const confirmButton = () => screen.getByRole("button", { name: "Confirm" });
+
+        it("names the login password, asks for it, and shows the value after the system accepts it", async () => {
+            asksPassword();
+            vaultConfirmAnswer.mockResolvedValue({ confirmed: true });
+            vaultReveal.mockResolvedValue({ value: "4111111111111111" });
+            await reveal();
+            expect((await screen.findByText(/Enter the password you log in to this computer with/)).textContent).toContain("does not keep it");
+            expect(within(screen.getByRole("dialog")).getAllByText(/Your login password confirms it's you each time/).length).toBeGreaterThan(0);
+            fireEvent.input(await screen.findByLabelText("Login password"), { target: { value: "my own password" } });
+            fireEvent.click(confirmButton());
+            await waitFor(() => expect(part("number").textContent).toContain("4111111111111111"));
+            expect(vaultConfirmAnswer).toHaveBeenCalledWith({ id: "card-company", part: "number", action: "revealed", passphrase: "my own password" });
+            expect(document.body.innerHTML).not.toContain("my own password");
+        });
+
+        it("says how many tries are left after a wrong password", async () => {
+            asksPassword();
+            vaultConfirmAnswer.mockResolvedValueOnce({ confirmed: false, wrong: true, free: 1, wait_secs: 0 });
+            await reveal();
+            fireEvent.input(await screen.findByLabelText("Login password"), { target: { value: "not it at all" } });
+            fireEvent.click(confirmButton());
+            expect((await screen.findByRole("alert")).textContent).toBe("That wasn't right. 1 more tries before a short wait.");
+            expect(vaultReveal).not.toHaveBeenCalled();
+        });
+
+        it("offers the Vault passphrase while the password is paused, and asks it when chosen", async () => {
+            asksPassword(900);
+            vaultConfirmBegin.mockResolvedValueOnce({ way: "passphrase", confirmed: false, set: true, wait_secs: 0 });
+            await reveal();
+            expect((await screen.findByRole("alert")).textContent).toBe("Too many wrong answers. Wait 15 min to try again.");
+            fireEvent.click(screen.getByRole("button", { name: "Use my Vault passphrase instead" }));
+            expect(await screen.findByLabelText("Vault passphrase")).toBeTruthy();
+            expect(vaultConfirmBegin).toHaveBeenLastCalledWith({ id: "card-company", part: "number", action: "revealed", label: "Company card", way: "passphrase" });
+        });
+
+        it("offers no passphrase while the password is paused when none is set", async () => {
+            vaultConfirmBegin.mockResolvedValueOnce({ way: "password", confirmed: false, wait_secs: 900, passphrase_set: false });
+            await reveal();
+            expect((await screen.findByRole("alert")).textContent).toBe("Too many wrong answers. Wait 15 min to try again.");
+            expect(screen.queryByRole("button", { name: "Use my Vault passphrase instead" })).toBeNull();
+        });
+
+        it("shows a system line while it checks, and not the previous one on the next try", async () => {
+            asksPassword();
+            let resolveAnswer: (v: unknown) => void = () => {};
+            vaultConfirmAnswer.mockReturnValueOnce(new Promise((r) => (resolveAnswer = r)));
+            await reveal();
+            fireEvent.input(await screen.findByLabelText("Login password"), { target: { value: "not it at all" } });
+            fireEvent.click(confirmButton());
+            expect(await screen.findByText("Checking with your system…")).toBeTruthy();
+            resolveAnswer({ confirmed: false, wrong: true, free: 1, wait_secs: 0 });
+            await screen.findByRole("alert");
+        });
+
+        it("asks the Vault passphrase instead when the system gives no answer", async () => {
+            asksPassword();
+            vaultConfirmBegin.mockResolvedValueOnce({ way: "passphrase", confirmed: false, set: true, wait_secs: 0 });
+            vaultConfirmAnswer.mockResolvedValueOnce({ confirmed: false, unavailable: true });
+            await reveal();
+            fireEvent.input(await screen.findByLabelText("Login password"), { target: { value: "my own password" } });
+            fireEvent.click(confirmButton());
+            expect(await screen.findByLabelText("Vault passphrase")).toBeTruthy();
             expect(vaultReveal).not.toHaveBeenCalled();
         });
     });

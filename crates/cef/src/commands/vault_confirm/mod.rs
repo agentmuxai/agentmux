@@ -18,7 +18,9 @@ use agentmux_common::time::now_ms_u64;
 
 use crate::state::AppState;
 
+pub mod pam;
 pub mod passphrase;
+pub mod password;
 
 use passphrase::Answer;
 
@@ -75,12 +77,51 @@ pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String>
         return Ok(json!({ "way": "os", "confirmed": true }));
     }
     let dir = dir()?;
-    Ok(json!({
-        "way": "passphrase",
-        "confirmed": false,
-        "set": passphrase::is_set(&dir),
-        "wait_secs": passphrase::paused_for(&dir, now_ms_u64()),
-    }))
+    let now = now_ms_u64();
+    match way_for(args, &dir) {
+        Way::Password(_) => Ok(json!({
+            "way": "password",
+            "confirmed": false,
+            "wait_secs": password::paused_for(&dir, now),
+            "passphrase_set": passphrase::is_set(&dir),
+        })),
+        Way::Passphrase => Ok(json!({
+            "way": "passphrase",
+            "confirmed": false,
+            "set": passphrase::is_set(&dir),
+            "wait_secs": passphrase::paused_for(&dir, now),
+        })),
+    }
+}
+
+/// What asks the person on Linux: the login password through PAM when it is available, else the Vault passphrase.
+/// The passphrase is asked instead of an available password only when one is already set and the person chose it:
+/// choosing a first passphrase must not itself confirm them while the login password can be checked.
+enum Way {
+    Password(&'static str),
+    Passphrase,
+}
+
+/// Set once the system gave no answer about the login password: the way counts as unavailable until AgentMux restarts.
+static SYSTEM_GAVE_NO_ANSWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The login password's service, when this way can be used now.
+fn password_service() -> Option<&'static str> {
+    if SYSTEM_GAVE_NO_ANSWER.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    password::availability().ok()
+}
+
+fn choose_way(wants_passphrase: bool, password_service: Option<&'static str>, passphrase_set: bool) -> Way {
+    match password_service {
+        Some(service) if !(wants_passphrase && passphrase_set) => Way::Password(service),
+        _ => Way::Passphrase,
+    }
+}
+
+fn way_for(args: &Value, dir: &std::path::Path) -> Way {
+    choose_way(args.get("way").and_then(Value::as_str) == Some("passphrase"), password_service(), passphrase::is_set(dir))
 }
 
 fn said(answer: Answer) -> Value {
@@ -112,6 +153,9 @@ pub async fn answer(state: &Arc<AppState>, args: &Value) -> Result<Value, String
     let typed = text_of(args, "passphrase");
     let repeat = text_of(args, "repeat");
     let _one = ANSWERING.lock().await;
+    if let Way::Password(service) = way_for(args, &dir) {
+        return answer_with_password(state, &dir, service, &typed, (id.as_str(), part.as_str(), action.as_str())).await;
+    }
     let out = tokio::task::spawn_blocking(move || -> Result<Answer, String> {
         if !passphrase::is_set(&dir) {
             if *typed != *repeat {
@@ -131,6 +175,41 @@ pub async fn answer(state: &Arc<AppState>, args: &Value) -> Result<Value, String
     Ok(said(out))
 }
 
+/// The login password, checked by the system. Its own count: two wrong answers, then a pause.
+async fn answer_with_password(state: &Arc<AppState>, dir: &std::path::Path, service: &'static str, typed: &str, pass: (&str, &str, &str)) -> Result<Value, String> {
+    let paused = password::paused_for(dir, now_ms_u64());
+    if paused > 0 {
+        return Ok(said(Answer::Paused { wait_secs: paused }));
+    }
+    let user = pam::current_user().ok_or_else(|| "this AgentMux can't tell which account it runs as".to_string())?;
+    let (dir_owned, typed, from) = (dir.to_path_buf(), zeroize::Zeroizing::new(typed.to_string()), state.clone());
+    let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // The system's own lines (a fingerprint prompt, a lockout notice) go to the Vault pane as they arrive.
+        let on_line = |line: &str| crate::events::emit_event_to_top_level_windows(&from, "vault-confirm-line", &json!({ "line": line }));
+        let now = now_ms_u64();
+        match pam::authenticate(service, &user, &typed, &on_line) {
+            pam::Verdict::Right => {
+                password::right(&dir_owned)?;
+                Ok(said(Answer::Right))
+            }
+            pam::Verdict::Wrong => password::wrong(&dir_owned, now, password::allowance_here()).map(said),
+            pam::Verdict::Locked => password::locked_by_system(&dir_owned, now).map(said),
+            pam::Verdict::Unavailable(why) => {
+                tracing::warn!("[vault] the system gave no answer about the login password: {why}");
+                SYSTEM_GAVE_NO_ANSWER.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(json!({ "confirmed": false, "unavailable": true }))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("vault: {e}"))??;
+    if out.get("confirmed") == Some(&Value::Bool(true)) {
+        grant(state, pass.0, pass.1, pass.2).await?;
+        tracing::info!("[vault] the login password confirmed the person for an entry (value not logged)");
+    }
+    Ok(out)
+}
+
 /// How AgentMux is shown on a Linux desktop, for Settings and for a bug report.
 fn display_of(wayland: Option<&str>, session: Option<&str>) -> &'static str {
     match (wayland.is_some_and(|w| !w.is_empty()), session) {
@@ -147,8 +226,15 @@ pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, Stri
     }
     let dir = dir()?;
     let now = now_ms_u64();
+    let password_way = match password_service() {
+        Some(service) => Ok(service),
+        None => Err(password::availability().err().unwrap_or_else(|| "the system gave no answer about it".to_string())),
+    };
     Ok(json!({
-        "way": "passphrase",
+        "way": if password_way.is_ok() { "password" } else { "passphrase" },
+        "password_service": password_way.as_ref().ok(),
+        "password_unavailable": password_way.as_ref().err(),
+        "password_wait_secs": password::paused_for(&dir, now),
         "set": passphrase::is_set(&dir),
         "wait_secs": passphrase::paused_for(&dir, now),
         "forgot_left_secs": passphrase::forgot_left_secs(&dir, now),
@@ -216,6 +302,17 @@ mod tests {
         assert_eq!(out, json!({ "confirmed": false, "wrong": true, "free": 2, "wait_secs": 0 }));
         assert_eq!(said(Answer::Right), json!({ "confirmed": true }));
         assert_eq!(said(Answer::Paused { wait_secs: 9 })["wait_secs"], 9);
+    }
+
+    #[test]
+    fn the_password_is_asked_when_it_can_be_checked_unless_a_set_passphrase_was_chosen() {
+        assert!(matches!(choose_way(false, Some("login"), true), Way::Password("login")));
+        assert!(matches!(choose_way(true, Some("login"), true), Way::Passphrase));
+        // Choosing a first passphrase does not stand in for the login password.
+        assert!(matches!(choose_way(true, Some("login"), false), Way::Password("login")));
+        // With no way to check the password, the passphrase is asked, and may be the first.
+        assert!(matches!(choose_way(false, None, false), Way::Passphrase));
+        assert!(matches!(choose_way(true, None, false), Way::Passphrase));
     }
 
     #[test]

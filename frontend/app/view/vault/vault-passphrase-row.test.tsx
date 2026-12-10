@@ -35,6 +35,22 @@ describe("the Vault passphrase row", () => {
         expect(screen.queryByRole("button", { name: "Change passphrase" })).toBeNull();
     });
 
+    it("says the login password is ready, and that the passphrase is only the fallback", async () => {
+        vaultConfirmStatus.mockResolvedValue({ way: "password", password_service: "login", set: false, display: "x11" });
+        render(() => <VaultPassphraseRow />);
+        const row = await screen.findByTestId("vault-passphrase");
+        expect(row.textContent).toContain('Login password: ready (service "login").');
+        expect(row.textContent).toContain("asked only when your login password can't be checked");
+    });
+
+    it("says why the login password is not available", async () => {
+        vaultConfirmStatus.mockResolvedValue({ way: "passphrase", password_unavailable: "libpam isn't installed on this system", set: true });
+        render(() => <VaultPassphraseRow />);
+        const row = await screen.findByTestId("vault-passphrase");
+        expect(row.textContent).toContain("Login password: not available (libpam isn't installed on this system).");
+        expect(row.textContent).toContain("Vault passphrase: set.");
+    });
+
     it("changes the passphrase with the old one, and refuses two that differ", async () => {
         vaultConfirmStatus.mockResolvedValue({ way: "passphrase", set: true, display: "x11" });
         vaultConfirmPassphrase.mockResolvedValue({ confirmed: true });

@@ -83,10 +83,17 @@ export function VaultPassphraseRow(): JSX.Element {
     const left = () => status()?.forgot_left_secs;
 
     return (
-        <Show when={status()?.way === "passphrase"}>
+        <Show when={status() && status()?.way !== "os"}>
             <div class="vault-passphrase" data-testid="vault-passphrase">
+                <Show when={status()?.way === "password" || status()?.password_unavailable}>
+                    <div>
+                        {status()?.way === "password"
+                            ? t("vault.passphrase.passwordReady", { service: status()?.password_service ?? "" })
+                            : t("vault.passphrase.passwordNot", { why: status()?.password_unavailable ?? "" })}
+                    </div>
+                </Show>
                 <div>
-                    {status()?.set ? t("vault.passphrase.set") : t("vault.passphrase.notSet")}{" "}
+                    {status()?.set ? t("vault.passphrase.set") : t(status()?.way === "password" ? "vault.passphrase.notSetFallback" : "vault.passphrase.notSet")}{" "}
                     {status()?.display ? t(status()?.display === "wayland" ? "vault.passphrase.wayland" : "vault.passphrase.x11") : ""}
                 </div>
                 <Show when={status()?.set}>
