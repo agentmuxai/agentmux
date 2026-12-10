@@ -432,7 +432,11 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         && cmd.system != Some(true)
         && cmd.attachments.as_ref().is_none_or(Vec::is_empty)
         && crate::server::app_api::agent_context::asks_for_new_session(&deps.mstore, &block_id, &message)
-        && crate::server::app_api::agent_context::start_new_session_for_person(deps, &block_id, cmd.message_id.clone())
+        && crate::server::app_api::agent_context::start_new_session_for_person(
+            deps,
+            &block_id,
+            crate::server::app_api::agent_context::TypedNew { message_id: cmd.message_id.clone(), text: message.clone() },
+        )
     {
         return Ok(());
     }

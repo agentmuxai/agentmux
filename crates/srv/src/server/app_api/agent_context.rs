@@ -292,12 +292,13 @@ pub(crate) fn asks_for_new_session(mstore: &crate::backend::storage::store::Stor
 }
 
 /// Start the new session `/new` asks for: when the pane's turn ends its session ends, and a first message from AgentMux
-/// (answered to the person's own message, `message_id`) starts the next. `false` when there is no async runtime to run it on.
-pub(crate) fn start_new_session_for_person(deps: &AgentTurnDeps, block_id: &str, message_id: Option<String>) -> bool {
+/// (answered to the person's own message) starts the next; when the session cannot be ended, what the person typed is delivered
+/// as typed. `false` when there is no async runtime to run it on.
+pub(crate) fn start_new_session_for_person(deps: &AgentTurnDeps, block_id: &str, typed: TypedNew) -> bool {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return false;
     };
-    runtime.spawn(fresh_when_turn_ends(deps.clone(), block_id.to_string(), NEW_SESSION_MESSAGE.to_string(), message_id));
+    runtime.spawn(fresh_when_turn_ends(deps.clone(), block_id.to_string(), NEW_SESSION_MESSAGE.to_string(), Some(typed)));
     true
 }
 
@@ -340,7 +341,14 @@ fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
 
 /// Wait for the turn to end, end the session, then send `first_message` as
 /// AgentMux's own turn, which starts the new session.
-async fn fresh_when_turn_ends(deps: AgentTurnDeps, block_id: String, first_message: String, message_id: Option<String>) {
+/// What the person typed when a `/new` starts the fresh session: its message id, and its text, which is delivered as
+/// typed (as it was before `/new` meant anything) when the session cannot be ended.
+pub(crate) struct TypedNew {
+    pub(crate) message_id: Option<String>,
+    pub(crate) text: String,
+}
+
+async fn fresh_when_turn_ends(deps: AgentTurnDeps, block_id: String, first_message: String, typed: Option<TypedNew>) {
     let mut ended: Result<Option<String>, &str> = Err("the turn didn't end within 30 minutes");
     // A message queued behind the turn can start the next one between the wait
     // and the stop: wait again, a few times, before giving up.
@@ -353,6 +361,25 @@ async fn fresh_when_turn_ends(deps: AgentTurnDeps, block_id: String, first_messa
             break;
         }
         tokio::time::sleep(TURN_END_POLL).await;
+    }
+    if let (Err(why), Some(typed)) = (&ended, &typed) {
+        // The person's own message is not lost: it goes the way it did before `/new` started a session.
+        tracing::warn!(block_id = %block_id, reason = *why, "new session given up: the typed message is delivered as typed");
+        context_reading::fresh_sent(&block_id, false);
+        let sent = crate::server::agent_handlers::run_agent_turn(
+            &deps,
+            block_id.clone(),
+            typed.text.clone(),
+            typed.message_id.clone(),
+            crate::server::agent_handlers::TurnRegistration::Register,
+            crate::backend::message_origin::MessageOrigin::user(),
+            Vec::new(),
+        )
+        .await;
+        if let Err(e) = sent {
+            tracing::warn!(block_id = %block_id, error = %e, "the typed /new could not be delivered");
+        }
+        return;
     }
     if let Err(why) = &ended {
         tracing::warn!(block_id = %block_id, reason = *why, "fresh session given up");
@@ -381,7 +408,7 @@ async fn fresh_when_turn_ends(deps: AgentTurnDeps, block_id: String, first_messa
         &deps,
         block_id.clone(),
         first_message,
-        message_id,
+        typed.and_then(|t| t.message_id),
         crate::server::agent_handlers::TurnRegistration::Register,
         crate::backend::message_origin::MessageOrigin::system(),
         Vec::new(),
