@@ -354,7 +354,11 @@ async fn the_endpoint_binds_where_the_cli_looks_and_answers_one_request() {
     let dir = std::env::temp_dir().join(format!("amx-jekt-endpoint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    spawn_at(c.state.clone(), dir.clone());
+    // The connecting process is this test, which is no agent's: say it is the agent's. Left to the lookup, the answer
+    // would depend on whether another test of the same process had set up the process tracker.
+    spawn_at(c.state.clone(), dir.clone(), |_| {
+        Sender::Found(crate::server::token_origin::Located::Agent("uid-endpoint".into()))
+    });
     // The endpoint is bound synchronously by `spawn_at`; give the accept loop a moment.
     tokio::time::sleep(Duration::from_millis(100)).await;
     let endpoint = agentmux_common::jekt_local::endpoint(&dir);

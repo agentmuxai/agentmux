@@ -326,11 +326,12 @@ pub(crate) fn spawn(state: AppState) {
         tracing::warn!("jekt endpoint: this srv has no data paths; the local endpoint is not started");
         return;
     };
-    spawn_at(state, paths.instance_runtime_dir);
+    spawn_at(state, paths.instance_runtime_dir, Sender::Process);
 }
 
-/// Start the endpoint on the runtime folder `runtime_dir` (tests call this with their own).
-pub(crate) fn spawn_at(state: AppState, runtime_dir: PathBuf) {
+/// Start the endpoint on the runtime folder `runtime_dir` (tests call this with their own). `sender_of` says who a
+/// connection's process is: `Sender::Process`, except in a test, whose own process is no agent's.
+pub(crate) fn spawn_at(state: AppState, runtime_dir: PathBuf, sender_of: fn(Option<u32>) -> Sender) {
     let endpoint = agentmux_common::jekt_local::endpoint(&runtime_dir);
     let ctx = Arc::new(EndpointCtx { state, unproven: tokio::sync::Mutex::new(UnprovenLimiter::default()) });
     #[cfg(target_os = "windows")]
@@ -339,7 +340,7 @@ pub(crate) fn spawn_at(state: AppState, runtime_dir: PathBuf) {
         match create_pipe(&name, true) {
             Ok(first) => {
                 tracing::info!(pipe = %name, "jekt endpoint: listening");
-                tokio::spawn(serve_pipe(name, first, ctx));
+                tokio::spawn(serve_pipe(name, first, ctx, sender_of));
             }
             Err(e) => tracing::warn!(pipe = %name, error = %e, "jekt endpoint: could not bind the named pipe; agentmux jekt cannot send here"),
         }
@@ -350,7 +351,7 @@ pub(crate) fn spawn_at(state: AppState, runtime_dir: PathBuf) {
         match bind_socket(&path) {
             Ok(listener) => {
                 tracing::info!(path = %path.display(), "jekt endpoint: listening");
-                tokio::spawn(serve_socket(listener, ctx));
+                tokio::spawn(serve_socket(listener, ctx, sender_of));
             }
             Err(e) => tracing::warn!(path = %path.display(), error = %e, "jekt endpoint: could not bind the socket; agentmux jekt cannot send here"),
         }
@@ -397,7 +398,12 @@ fn create_pipe(name: &str, first: bool) -> std::io::Result<tokio::net::windows::
 }
 
 #[cfg(target_os = "windows")]
-async fn serve_pipe(name: String, first: tokio::net::windows::named_pipe::NamedPipeServer, ctx: Arc<EndpointCtx>) {
+async fn serve_pipe(
+    name: String,
+    first: tokio::net::windows::named_pipe::NamedPipeServer,
+    ctx: Arc<EndpointCtx>,
+    sender_of: fn(Option<u32>) -> Sender,
+) {
     use tokio::net::windows::named_pipe::NamedPipeServer;
     let mut current = first;
     loop {
@@ -415,7 +421,7 @@ async fn serve_pipe(name: String, first: tokio::net::windows::named_pipe::NamedP
             }
         }
         let accepted: NamedPipeServer = current;
-        let sender = Sender::Process(client_of_pipe(&accepted));
+        let sender = sender_of(client_of_pipe(&accepted));
         match create_pipe(&name, false) {
             Ok(next) => {
                 current = next;
@@ -477,7 +483,7 @@ fn bind_socket(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListen
 }
 
 #[cfg(unix)]
-async fn serve_socket(listener: tokio::net::UnixListener, ctx: Arc<EndpointCtx>) {
+async fn serve_socket(listener: tokio::net::UnixListener, ctx: Arc<EndpointCtx>, sender_of: fn(Option<u32>) -> Sender) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
@@ -487,7 +493,7 @@ async fn serve_socket(listener: tokio::net::UnixListener, ctx: Arc<EndpointCtx>)
                     tracing::warn!("jekt endpoint: refused a connection from another user");
                     continue;
                 }
-                let sender = Sender::Process(client_of_socket(&stream));
+                let sender = sender_of(client_of_socket(&stream));
                 tokio::spawn(handle_connection(stream, ctx.clone(), sender));
             }
             Err(e) => {
