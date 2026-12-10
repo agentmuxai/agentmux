@@ -812,9 +812,8 @@
     list-style: none;
     max-height: 220px;
     overflow-y: auto;
-    background: var(--main-bg-color);
-    border: 1px solid var(--border-color);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    // The menu's own opaque surface: the node and pane under the list never show through it.
+    @include menu-frame.menu-surface;
 }
 
 .drone-agent-option {
