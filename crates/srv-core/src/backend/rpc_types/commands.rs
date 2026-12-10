@@ -778,6 +778,9 @@ pub const COMMAND_IDENTITY_ACCOUNT_USAGE: &str = "identity.account.usage";
 /// The messages held for agents, by agent and reason, as counts (`server::jekt_held_summary`). The operator's window,
 /// and any registered agent: it names no sender and no body.
 pub const COMMAND_JEKT_HELD_SUMMARY: &str = "jekt.held.summary";
+/// This install's Jekt identity card and fingerprint, for Settings > Devices: the operator's window and any registered agent
+/// may read it (public values only).
+pub const COMMAND_JEKT_INSTALL_CARD: &str = "jekt.install_card";
 /// Move an episode's idle agents to another signed-in account. The operator's
 /// window only.
 pub const COMMAND_IDENTITY_ACCOUNT_MOVE_AGENTS: &str = "identity.account.move_agents";
