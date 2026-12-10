@@ -527,7 +527,8 @@
     // positions it and sets its z-index; the body carries chrome zoom.
     @include popoverFrame.popover-frame;
     padding: var(--space-2) 10px;
-    min-width: 200px;
+    // No min-width: every panel that wears this class sets its own width, and one that narrows to fit a short window
+    // must be allowed to (BackendStatus does), or a floor here would push it past the window's edge.
     font-size: var(--text-xs);
 
     .status-bar-popover-row {
