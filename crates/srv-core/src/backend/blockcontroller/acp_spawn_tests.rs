@@ -698,6 +698,45 @@ async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session()
     }
 }
 
+/// An agent that asks for Application Default Credentials (`AGY_ADC_AUTH`) is asked to `authenticate` once `initialize` is
+/// answered, and its session request goes only after that answer; a refusal opens no session. One that asks for nothing
+/// goes straight to the session request.
+#[tokio::test]
+async fn an_agent_on_adc_authenticates_before_its_session_opens() {
+    let initialized = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#;
+    let start = |adc: bool| {
+        let c = AcpController::new("tab".into(), format!("acp-adc-{adc}"), None, None, None, None);
+        let (tx, rx) = mpsc::channel(8);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.init_request_id = Some(1);
+            if adc {
+                inner.mcp_env.insert("AGY_ADC_AUTH".into(), "true".into());
+            }
+        }
+        reader_of(&c).handle_line(initialized.to_string());
+        (c, rx)
+    };
+    let take = |rx: &mut mpsc::Receiver<String>| serde_json::from_str::<serde_json::Value>(&rx.try_recv().expect("a request")).unwrap();
+
+    let (_c, mut rx) = start(false);
+    assert_eq!(take(&mut rx)["method"], "session/new", "no ADC: no extra step");
+
+    let (c2, mut rx2) = start(true);
+    let auth = take(&mut rx2);
+    assert_eq!((auth["method"].as_str(), auth["params"]["methodId"].as_str()), (Some("authenticate"), Some("agent-platform")));
+    assert!(rx2.try_recv().is_err(), "the session request waits for the answer");
+    reader_of(&c2).handle_line(json!({ "jsonrpc": "2.0", "id": auth["id"], "result": {} }).to_string());
+    assert_eq!(take(&mut rx2)["method"], "session/new", "signed in: the session opens");
+
+    let (c3, mut rx3) = start(true);
+    let auth = take(&mut rx3);
+    reader_of(&c3).handle_line(json!({ "jsonrpc": "2.0", "id": auth["id"], "error": { "code": -32603, "message": "could not find default credentials" } }).to_string());
+    assert!(rx3.try_recv().is_err(), "refused: no session is asked for");
+    assert!(c3.inner.lock().unwrap().session_failed);
+}
+
 /// `Agents compact` is offered by what the harness announced: a `compact` with an input hint takes a focus, one
 /// without takes none, and a harness that announced no `compact` is refused with what to do instead.
 #[tokio::test]

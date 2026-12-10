@@ -13,6 +13,7 @@
 
 pub mod acp;
 pub mod acp_prelaunch;
+mod acp_auth;
 mod agy_home;
 mod grok_route;
 mod hermes_home;

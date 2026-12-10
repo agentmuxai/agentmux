@@ -558,7 +558,26 @@ impl AcpStdoutReader {
                 let resume = inner.resume_session_id.clone();
                 let loading = if restore != SessionRestore::No { resume.clone() } else { None };
                 let req = session_request(resume.as_deref(), restore, &inner.session_cwd, &inner.mcp_servers);
-                Some((req, loading))
+                // An agent on Application Default Credentials signs in first: its session request waits for the answer.
+                match super::super::acp_auth::authenticate_method(&inner.mcp_env) {
+                    Some(method) => {
+                        self.send_authenticate(&mut inner, method, (req, loading));
+                        None
+                    }
+                    None => Some((req, loading)),
+                }
+            } else if is(inner.authenticate_request_id) {
+                inner.authenticate_request_id = None;
+                let held = inner.after_authenticate.take();
+                if json.get("result").is_some() {
+                    held
+                } else {
+                    // Refused (no credentials found): no session will open, as when `session/new` is refused.
+                    inner.pending_prompt = None;
+                    inner.session_failed = true;
+                    state.turn_ended_by_error = true;
+                    None
+                }
             } else if is(inner.session_request_id) && json.get("error").is_some() && inner.loading_session.is_some() {
                 inner.loading_session = None;
                 state.recovered_error = true;
@@ -597,6 +616,20 @@ impl AcpStdoutReader {
             }
         }
         loaded
+    }
+
+    /// Asks the agent to sign in with `method`, keeping `first` (its session request) for when it answers.
+    fn send_authenticate(&self, inner: &mut AcpInner, method: &str, first: ((&'static str, serde_json::Value), Option<String>)) {
+        let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        let (name, params) = super::super::acp_auth::authenticate_request(method);
+        inner.authenticate_request_id = Some(id);
+        inner.after_authenticate = Some(first);
+        let req = serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": name, "params": params }).to_string();
+        if let Some(ref tx) = inner.stdin_tx {
+            if tx.try_send(req).is_err() {
+                tracing::error!(block_id = %self.block_id_stdout, "[acp] authenticate dropped — channel full or closed; agent will not start");
+            }
+        }
     }
 
     /// The provider of this reader's pane, from the store.
