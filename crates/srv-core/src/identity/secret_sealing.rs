@@ -48,7 +48,8 @@ pub trait Creds {
 /// The machine's own `systemd-creds`.
 pub struct SystemCreds;
 
-/// Runs `program`, writes `input` to its standard input and returns its standard output.
+/// Runs `program`, writes `input` to its standard input and returns its standard output. A program still running at
+/// [`CALL_WAIT`] is killed and reaped, so a stuck credential service leaves nothing behind.
 fn run(program: &str, args: &[String], input: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     let mut child = Command::new(program)
         .args(args)
@@ -58,24 +59,42 @@ fn run(program: &str, args: &[String], input: &[u8]) -> Result<Zeroizing<Vec<u8>
         .spawn()
         .map_err(|e| format!("{program} could not start: {e}"))?;
     let mut stdin = child.stdin.take().ok_or_else(|| format!("{program} has no standard input"))?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let data = Zeroizing::new(input.to_vec());
-    // Written on its own thread, so a long value cannot fill the pipe while this one waits for the answer.
-    std::thread::spawn(move || {
+    // Each pipe has its own thread, so a long value cannot fill one while this thread waits on the program.
+    let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(&data);
     });
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(CALL_WAIT) {
-        Ok(Ok(out)) if out.status.success() => Ok(Zeroizing::new(out.stdout)),
-        Ok(Ok(out)) => {
-            let said = String::from_utf8_lossy(&out.stderr);
-            Err(format!("{program} failed: {}", said.lines().next().unwrap_or("no reason given").chars().take(200).collect::<String>()))
+    let out_reader = std::thread::spawn(move || read_all(stdout));
+    let err_reader = std::thread::spawn(move || read_all(stderr));
+    let deadline = std::time::Instant::now() + CALL_WAIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!("{program} did not answer within {CALL_WAIT:?}"));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => break Err(format!("{program} could not be waited for: {e}")),
         }
-        Ok(Err(e)) => Err(format!("{program} could not be read: {e}")),
-        Err(_) => Err(format!("{program} did not answer within {CALL_WAIT:?}")),
+    };
+    let _ = writer.join();
+    let (out, err) = (out_reader.join().unwrap_or_else(|_| Zeroizing::new(Vec::new())), err_reader.join().unwrap_or_else(|_| Zeroizing::new(Vec::new())));
+    if !status?.success() {
+        let said = String::from_utf8_lossy(&err);
+        return Err(format!("{program} failed: {}", said.lines().next().unwrap_or("no reason given").chars().take(200).collect::<String>()));
     }
+    Ok(out)
+}
+
+fn read_all(pipe: Option<impl std::io::Read>) -> Zeroizing<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = pipe.read_to_end(&mut bytes);
+    }
+    Zeroizing::new(bytes)
 }
 
 impl Creds for SystemCreds {
@@ -149,11 +168,20 @@ pub fn probe(creds: &dyn Creds) -> Sealing {
 /// Whether the file store seals what it writes: set once at startup by [`enable`], never by a test.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// What [`enable`] found, kept for the start-up log, which is not running yet when the store is chosen.
+static FOUND: std::sync::OnceLock<Sealing> = std::sync::OnceLock::new();
+
 /// Tries sealing on this machine and, where it works, seals what the file store writes from now on.
 pub fn enable() -> Sealing {
     let sealing = probe(&SystemCreds);
     ACTIVE.store(sealing == Sealing::Sealed, Ordering::Relaxed);
+    let _ = FOUND.set(sealing.clone());
     sealing
+}
+
+/// The line for the start-up log: what [`enable`] found, or that sealing was not tried (not headless, or not the file store).
+pub fn summary() -> String {
+    FOUND.get().map_or_else(|| "secrets: sealing not used".to_string(), Sealing::summary)
 }
 
 /// Whether the file store seals what it writes.

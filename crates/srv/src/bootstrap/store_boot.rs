@@ -59,7 +59,7 @@ pub(super) fn prepare_data_dir(config: &config::Config, version: &str) {
         app_path = %config.app_path,
         instance_id = %config.instance_id,
         secret_store = crate::identity::secret_store::backend_name(),
-        secrets_sealed_by_systemd_creds = crate::identity::secret_sealing::active(),
+        secrets = %crate::identity::secret_sealing::summary(),
         home = %home_override.as_ref().map(|h| h.to_string_lossy().into_owned()).unwrap_or_else(|| {
             agentmux_common::data_paths::agentmux_root().map(|p| p.display().to_string()).unwrap_or_default()
         }),
