@@ -145,7 +145,7 @@ impl Found {
 
 /// Whether a sender on `peer` is a process on this host that the process lookup does not cover: it did not connect from IPv4
 /// loopback to IPv4 loopback, and its address is `::1` or the address of one of this host's own interfaces.
-fn this_host_unplaced(peer: SocketAddr, server: SocketAddr, this_host: &HashSet<IpAddr>) -> bool {
+pub(crate) fn this_host_unplaced(peer: SocketAddr, server: SocketAddr, this_host: &HashSet<IpAddr>) -> bool {
     let (peer_ip, server_ip) = (peer.ip().to_canonical(), server.ip().to_canonical());
     let covered = peer_ip.is_ipv4() && peer_ip.is_loopback() && server_ip.is_ipv4() && server_ip.is_loopback();
     !covered && (peer_ip.is_loopback() || this_host.contains(&peer_ip))

@@ -274,6 +274,7 @@ impl ShellController {
                 crate::backend::host_grant::key_for_agent_block(mstore, &agent_block)
                     .or_else(|| (!opener.is_empty()).then(|| crate::backend::host_grant::key_for_agent_uid(mstore, &opener)).flatten())
             })
+            .inspect(|grant| crate::backend::host_grant::note_holder(grant, &self.block_id))
             .unwrap_or_else(|| {
                 if agent_block != self.block_id {
                     tracing::warn!(block_id = %self.block_id, agent_block, "an agent's shell has no grant for its agent, so it keeps the instance key");

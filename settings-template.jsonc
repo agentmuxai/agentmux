@@ -822,6 +822,10 @@
     // to AgentMux and your foreground apps.
     // "agent:belownormalpriority": true,
 
+    // Refuse an agent's credential when it is used by a process outside that agent's own
+    // processes. Turn it off if one of your agent's own commands is refused.
+    // "agent:hostcredentialcheck": true,
+
     // The most memory, in GB, that one agent's processes may use together (Windows and Linux
     // only; not macOS). Past it, the agent's own processes are refused memory or ended, so a
     // runaway build cannot take the whole machine. -1 (automatic): 30% of what the machine can
