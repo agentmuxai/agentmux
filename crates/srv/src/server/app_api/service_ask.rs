@@ -188,7 +188,8 @@ fn answer(state: &AppState, cmd: CommandServicesAskAnswerData) -> Result<Service
 /// [`answer`] with the way an allowed proposal is added.
 fn answer_with(state: &AppState, cmd: CommandServicesAskAnswerData, add: &dyn Fn(&ServiceAsk) -> Result<(), String>) -> Result<ServicesAskAnswerResult, String> {
     let now = agentmux_common::time::now_ms_u64();
-    let Some(ask) = asks().take(&cmd.id, now) else {
+    let found = if cmd.allow { asks().find(&cmd.id, now) } else { asks().take(&cmd.id, now) };
+    let Some(ask) = found else {
         publish_asks(state);
         return Ok(ServicesAskAnswerResult { outcome: "gone".to_string() });
     };
@@ -198,14 +199,14 @@ fn answer_with(state: &AppState, cmd: CommandServicesAskAnswerData, add: &dyn Fn
         audit(state, None, AUDIT_DECLINE, &ask);
         return Ok(ServicesAskAnswerResult { outcome: "declined".to_string() });
     }
-    // The proposal is gone either way; one that could not be added is not remembered as a no, so the agent can propose again.
-    let applied = add(&ask);
-    if applied.is_ok() {
-        asks().settle(&ask, Outcome::Allowed, now);
-        audit(state, None, AUDIT_ALLOW, &ask);
-    }
+    // An Allow that cannot be written leaves the proposal waiting: its card stays and shows why, and it is not remembered as a no.
+    // The proposal leaves the list only once the service is in the registry.
+    add(&ask)?;
+    asks().take(&cmd.id, now);
+    asks().settle(&ask, Outcome::Allowed, now);
+    audit(state, None, AUDIT_ALLOW, &ask);
     publish_asks(state);
-    applied.map(|()| ServicesAskAnswerResult { outcome: "added".to_string() })
+    Ok(ServicesAskAnswerResult { outcome: "added".to_string() })
 }
 
 pub(crate) async fn handle_service_ask(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<AskRequest>) -> Response {

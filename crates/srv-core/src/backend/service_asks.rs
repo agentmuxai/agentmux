@@ -140,6 +140,11 @@ impl Asks {
         self.lock(now_ms).open.clone()
     }
 
+    /// Proposal `id` as it waits, left where it is: the card stays up while something that may fail is done for it.
+    pub fn find(&self, id: &str, now_ms: u64) -> Option<ServiceAsk> {
+        self.lock(now_ms).open.iter().find(|ask| ask.id == id).cloned()
+    }
+
     /// Takes proposal `id` out of the waiting ones, once: whoever gets it is the one answer to it.
     pub fn take(&self, id: &str, now_ms: u64) -> Option<ServiceAsk> {
         let mut state = self.lock(now_ms);

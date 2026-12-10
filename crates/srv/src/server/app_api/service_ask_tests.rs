@@ -132,14 +132,19 @@ async fn a_no_adds_nothing_and_the_same_proposal_is_not_asked_again_at_once() {
 }
 
 #[tokio::test]
-async fn a_yes_that_cannot_be_written_is_an_error_and_not_remembered_as_added() {
+async fn a_yes_that_cannot_be_written_is_an_error_and_the_proposal_stays_to_show_it() {
     let state = crate::server::tests::test_state();
     let dir = tempfile::tempdir().unwrap();
     // A file srv did not make is not extended, so the person's yes changes nothing and says so.
     std::fs::write(dir.path().join(FILE), r#"{"services":[],"mac":"AAAA"}"#).unwrap();
     ask(&state, &asker(), &proposal("svc-d"), now()).unwrap();
     let id = waiting("svc-d")[0].id.clone();
-    let err = answer_with(&state, CommandServicesAskAnswerData { id, allow: true }, &add_to(dir.path())).unwrap_err();
+    let err = answer_with(&state, CommandServicesAskAnswerData { id: id.clone(), allow: true }, &add_to(dir.path())).unwrap_err();
     assert!(err.contains("not made by this install"), "{err}");
     assert!(registry(dir.path()).is_empty());
+    assert_eq!(waiting("svc-d").len(), 1, "the card stays, so the person sees why");
+    assert_eq!(waiting("svc-d")[0].id, id);
+    // Don't allow still ends it.
+    assert_eq!(answer_with(&state, CommandServicesAskAnswerData { id, allow: false }, &add_to(dir.path())).unwrap().outcome, "declined");
+    assert!(waiting("svc-d").is_empty());
 }
