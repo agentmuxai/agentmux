@@ -16,6 +16,7 @@ export const MENU_ICON = {
     cut: "scissors",
     undo: "rotate-left",
     // Open and reveal
+    find: "magnifying-glass",
     open: "arrow-up-right-from-square",
     openFolder: "folder-open",
     openInEditor: "pen-to-square",

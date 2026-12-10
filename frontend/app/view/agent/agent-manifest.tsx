@@ -45,6 +45,10 @@ export const agentPaneTabManifest: PaneTabManifest = {
             headerText: () => model.viewText(),
             headerActions: () => model.endIconButtons(),
             contextMenu: () => model.getBodyContextMenuItems(),
+            menuLayout: () => model.bodyMenuLayout(),
+            get pinInMenuOnly() {
+                return model.pinInMenuOnly;
+            },
             // Voice lands beside the composer (AgentFooter), not in the
             // header, and Ctrl+Shift+V still targets it.
             voice: () => model.voiceHandle(),

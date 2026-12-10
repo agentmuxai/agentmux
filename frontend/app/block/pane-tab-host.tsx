@@ -57,6 +57,9 @@ export function adaptPaneTabInstance(
     if (instance.headerText) vm.viewText = instance.headerText;
     if (instance.headerActions) vm.endIconButtons = instance.headerActions;
     if (instance.contextMenu) vm.getBodyContextMenuItems = (c) => instance.contextMenu!(c);
+    if (instance.menuLayout) vm.bodyMenuLayout = () => instance.menuLayout!();
+    // A getter, as `search` below: the instance may only know it once its view has loaded.
+    Object.defineProperty(vm, "pinInMenuOnly", { get: () => instance.pinInMenuOnly === true, enumerable: true });
     if (instance.keepsRightClick) vm.keepsRightClick = (e) => instance.keepsRightClick!(e);
     if (instance.copyMenu) vm.getCopyMenuItems = (selection) => instance.copyMenu!(selection);
     if (instance.settingsMenu) vm.getSettingsMenuItems = () => instance.settingsMenu!();
