@@ -48,6 +48,10 @@ function keyOf(path: string, owner: MediaOwner | undefined, type: string | undef
 
 function remember(key: string, blob: Blob, etag: string | null): void {
     if (blob.size > IMAGE_BLOB_CACHE_MAX_BYTES) return;
+    // Replacing an entry (a revalidation that brought new bytes) must give its old bytes back to the budget first,
+    // or the counter only grows and eventually evicts the whole cache on every insert.
+    const previous = cache.get(key);
+    if (previous) cacheBytes -= previous.bytes;
     cache.delete(key);
     cache.set(key, { blob, bytes: blob.size, etag });
     cacheBytes += blob.size;
