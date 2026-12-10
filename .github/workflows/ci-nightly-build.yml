@@ -365,11 +365,18 @@ jobs:
         if: matrix.mode == 'test' && matrix.os == 'macos-latest'
         uses: taiki-e/install-action@nextest
 
-      # The server core's tests are built one binary after the other, as on the other legs (two rustc of it at once is what
-      # runs a runner out of memory). The `srv` leg builds the two crates whose test binaries are the wall; the `rest` leg
-      # builds everything else, so neither has to fit the whole workspace in one step's cap. Nothing runs here.
+      # The `srv` leg builds the two crates whose test binaries are the wall; the `rest` leg builds everything else, so
+      # neither has to fit the whole workspace in one step's cap. Nothing runs here, and the command is the run step's
+      # own selection exactly: cargo unifies features per invocation, so the two commands this step had on 12-10
+      # (`-p agentmux-srv-core --lib`, then `-p agentmux-srv`) built a different feature set from the run step's
+      # `-p agentmux-srv-core -p agentmux-srv`. The run step then rebuilt both crates from scratch and the split's first
+      # night (48536853545) spent its whole 35-minute cap compiling with no test started. One selection here means the
+      # run step has nothing left to build.
       #
-      # A line before each command says when it started, so the log shows where the time goes. When a step is cut at its
+      # CARGO_BUILD_JOBS=1: one rustc at a time, as on the other legs (two of the server core at once is what runs a
+      # runner out of memory; the Windows nightly of 12-08 died that way).
+      #
+      # A line before the command says when it started, so the log shows where the time goes. When a step is cut at its
       # limit the runner ends the step's shell and leaves its cargo and rustc running (12-05: three rustc and cargo were
       # still alive at the end of the job), and they hold the build directory's lock: the agentmux-cef step below then
       # printed "Blocking waiting for file lock on build directory" and ran out its 25 minutes without starting a build.
@@ -379,11 +386,11 @@ jobs:
         # ONE RUN at 240; 150 normally (see the job's limit above).
         timeout-minutes: 240
         shell: bash
+        env:
+          CARGO_BUILD_JOBS: 1
         run: |
-          echo "[compile 1/2 $(date -u +%H:%M:%S)] the server core's tests"
-          cargo nextest run --no-run -p agentmux-srv-core --lib
-          echo "[compile 2/2 $(date -u +%H:%M:%S)] the server binary's and its tests"
-          cargo nextest run --no-run -p agentmux-srv
+          echo "[compile $(date -u +%H:%M:%S)] the server core's and the server's tests"
+          cargo nextest run --no-run -p agentmux-srv-core -p agentmux-srv
           echo "[compile done $(date -u +%H:%M:%S)]"
 
       - name: cargo nextest compile (macOS rest; a timeout here is a cold cache)
@@ -408,9 +415,13 @@ jobs:
           pkill -x rustc || true
           sleep 5
 
+      # 50 since 12-10: the first night of the split spent the whole 35-minute cap rebuilding (the compile step's
+      # selection did not match this one), so no test ever ran and the old cap was never a measure of the suite. With
+      # the compile step building exactly this selection there is nothing to build here, so 50 is a hang bound for the
+      # tests plus srv-core's doctest; 240 + 50 still leaves the workflow test's 30 minutes under the job's limit.
       - name: cargo nextest run (macOS srv)
         if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
-        timeout-minutes: 35
+        timeout-minutes: 50
         shell: bash
         run: |
           status=0
