@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { placeText } from "@/app/deeplinks/place-markup";
+import { plainSettingText } from "./settings-markup";
 import { createEffect, createSignal, on } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
@@ -79,7 +80,7 @@ export function settingEntry(spec: SettingEntrySpec): SettingsIndexEntry {
         },
         get description() {
             // A place in it is its words here, for the search; the row draws it as a link (SettingRow).
-            return descriptionKey ? placeText(descriptionKey) : undefined;
+            return descriptionKey ? plainSettingText(placeText(descriptionKey)) : undefined;
         },
         get group() {
             return groupKey ? t(groupKey) : undefined;
