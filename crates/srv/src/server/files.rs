@@ -204,6 +204,21 @@ fn mime_from_path(path: &std::path::Path) -> &'static str {
     }
 }
 
+/// Revalidate every time (`no-cache`), so a changed file is read at once, but let the browser keep the bytes it has.
+const FILE_CACHE_CONTROL: &str = "private, no-cache";
+
+/// A validator for a file as the file system reports it: its length and modification time change together when it is
+/// rewritten, which is what a watcher or a re-opened document needs to notice.
+fn file_etag(metadata: &std::fs::Metadata) -> String {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("\"{:x}-{:x}\"", metadata.len(), modified)
+}
+
 /// Media pane (SPEC_MEDIA_PANE_2026_07_26.md): serve an arbitrary local file
 /// by absolute path, for `<img>`/`<video>` display. Deliberately matches
 /// `readeditorfile`'s existing posture (any absolute path the frontend
@@ -261,6 +276,22 @@ pub(super) async fn handle_stream_local_file(
     }
 
     let total = metadata.len();
+    // A re-opened document or a re-mounted figure asks again; an ETag lets the browser keep the bytes it already has and
+    // answer `304` (a document may show a thousand small images).
+    let etag = file_etag(&metadata);
+    if !headers.contains_key(header::RANGE)
+        && headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').any(|t| t.trim() == etag))
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, FILE_CACHE_CONTROL)
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -288,7 +319,9 @@ pub(super) async fn handle_stream_local_file(
     };
     let builder = Response::builder()
         .header(header::CONTENT_TYPE, mime_from_path(path))
-        .header(header::ACCEPT_RANGES, "bytes");
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, etag)
+        .header(header::CACHE_CONTROL, FILE_CACHE_CONTROL);
     let response = match range {
         // Only the requested bytes: seek, then cap the streamed read. Lets a
         // <video> poster read a file's first bytes without fetching all of it
@@ -485,6 +518,25 @@ mod stream_local_file_range_tests {
         let hdrs = resp.headers().clone();
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec();
         (status, hdrs, body)
+    }
+
+    /// A re-request for a file that has not changed is `304` with no body, and the first answer carries the validator.
+    #[tokio::test]
+    async fn an_unchanged_file_is_revalidated_with_304() {
+        let f = file_with(b"hello");
+        let (status, hdrs, body) = get(f.path(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"hello");
+        let etag = hdrs.get(header::ETAG).expect("ETag").to_str().unwrap().to_string();
+        assert_eq!(hdrs.get(header::CACHE_CONTROL).unwrap(), FILE_CACHE_CONTROL);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap());
+        let params = LocalFileQueryParams { path: Some(f.path().to_string_lossy().into_owned()), block_id: None };
+        let resp = handle_stream_local_file(State(crate::server::tests::test_state()), Query(params), headers).await;
+        assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(resp.headers().get(header::ETAG).unwrap(), etag.as_str());
+        assert_eq!(axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().len(), 0);
     }
 
     /// A pane confined to a folder is served the files inside it, and is refused any outside it.

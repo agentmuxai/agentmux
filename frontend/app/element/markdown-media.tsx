@@ -5,7 +5,6 @@ import {
     basenameOf,
     NATIVE_PLAYER_CONTROLS_LIST,
     extOf,
-    fetchMediaBlob,
     INLINE_IMAGE_MAX_BYTES,
     inlineMediaKind,
     isNetworkPath,
@@ -14,6 +13,7 @@ import {
     resolveMediaPath,
     type MediaOwner,
 } from "@/app/element/local-media";
+import { fetchImageBlob } from "./markdown-media-images";
 import { showMediaCopyMenu, sourceFromUrl } from "@/app/element/media-copy";
 import { openMessageFile } from "@/app/element/open-message-file";
 import { t } from "@/app/i18n/i18n";
@@ -22,11 +22,10 @@ import { MarkdownContentBlockType } from "@/app/element/markdown-util";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/global";
 import { markStart } from "@/perf";
-import { withHeightContinuity } from "@/app/motion/resize-contract";
 import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
 import { Button, IconButton } from "@/element/ui";
 import { fireAndForget } from "@/util/util";
-import { createSignal, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { createLocalAv, whenNearViewport, type LocalAvState } from "./markdown-media-av-state";
 
@@ -39,6 +38,12 @@ import { createLocalAv, whenNearViewport, type LocalAvState } from "./markdown-m
 export type MarkdownMediaOpts = {
     /** Relative paths resolve against this: the agent's working directory. */
     baseDir: string;
+    /**
+     * Whether the surface showing this document is on screen now. Images start loading only while it is true, and a
+     * document in a hidden tab or behind another window tab therefore never puts its image work on the visible tab's
+     * main thread. Defaults to always visible.
+     */
+    visible?: () => boolean;
     /** The agent pane showing the message: srv reads a container agent's paths from its own folders (see `MediaOwner`). */
     blockId?: string;
     /** A click on a file of the message is opened by srv from the agent's own folders, not as a path of this computer. */
@@ -137,7 +142,15 @@ function missingText(key: string, src: string, state: { kind: string; reason?: s
     return t(key, { src }) + reasonOf(state);
 }
 
-type LocalImageProps = { path: string; src: string; alt: string; openGallery?: MarkdownMediaOpts["openGallery"]; owner?: MediaOwner };
+type LocalImageProps = {
+    path: string;
+    src: string;
+    alt: string;
+    openGallery?: MarkdownMediaOpts["openGallery"];
+    owner?: MediaOwner;
+    /** Whether the surface is on screen; images load only while it is. */
+    visible?: () => boolean;
+};
 
 /** A click on an image of an agent's message opens the preview over the tab; with no pane to show it, the Editor. */
 function openImage(props: LocalImageProps, figure: HTMLElement | undefined): void {
@@ -167,34 +180,18 @@ function galleryKeys(open: () => void, name: string) {
 }
 
 /**
- * Aspect ratios of images already shown, by path. A row the virtual list
- * unmounts and remounts reserves the right height straight away instead of
- * settling from the 16:9 placeholder again.
+ * The natural pixel size of images already shown, by path. A row a virtual list unmounts and remounts, or a document
+ * opened again, reserves its real height straight away instead of a guessed one.
  */
-const knownRatio = new Map<string, string>();
+const knownSize = new Map<string, { w: number; h: number }>();
+const KNOWN_SIZE_MAX = 512;
 
-/**
- * Longest to wait for the size before showing the image anyway. A very large
- * image can take seconds to decode; past this it swaps in without a known
- * ratio and settles from normal layout instead.
- */
-const RATIO_WAIT_MS = 1500;
-
-async function naturalRatio(url: string): Promise<string | undefined> {
-    if (typeof Image === "undefined") return undefined;
-    const img = new Image();
-    img.src = url;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), RATIO_WAIT_MS)));
-    try {
-        const decoded = await Promise.race([img.decode().then(() => true), timedOut]);
-        if (!decoded) return undefined;
-    } catch {
-        return undefined;
-    } finally {
-        clearTimeout(timer);
-    }
-    return img.naturalWidth && img.naturalHeight ? `${img.naturalWidth} / ${img.naturalHeight}` : undefined;
+function rememberSize(path: string, w: number, h: number): void {
+    if (!(w > 0 && h > 0)) return;
+    knownSize.delete(path);
+    knownSize.set(path, { w, h });
+    const first = knownSize.size > KNOWN_SIZE_MAX ? knownSize.keys().next().value : undefined;
+    if (first != null) knownSize.delete(first);
 }
 
 type LocalImageState =
@@ -204,23 +201,26 @@ type LocalImageState =
     | { kind: "missing"; reason?: string };
 
 /**
- * A local image file (§4.2): a 16:9 placeholder until it nears the viewport,
- * then fetched through srv's authed route into a blob URL (revoked on
- * unmount). The natural aspect ratio is set before the image swaps in, and the
- * swap goes through the resize contract, so the row settles once.
+ * A local image file (§4.2): a small placeholder until it nears the viewport and its surface is on screen, then fetched
+ * through srv's authed route into a blob URL (revoked on unmount). **Nothing here measures the page**: the `<img>` gets
+ * the size learned from a previous load (or none), decodes asynchronously, and the browser lays out the row once. An
+ * image whose size is not known yet reserves 1.5em rather than a full-width 16:9 box — a 1,300-icon document otherwise
+ * reserved ~300 px per icon and reflowed the whole document on every arrival.
  */
 function LocalImage(props: LocalImageProps): JSX.Element {
     const [state, setState] = createSignal<LocalImageState>({ kind: "waiting" });
-    const [ratio, setRatio] = createSignal(knownRatio.get(props.path));
+    const [size, setSize] = createSignal(knownSize.get(props.path));
+    const [near, setNear] = createSignal(false);
     let box: HTMLElement | undefined;
     let url: string | undefined;
     let disposed = false;
+    let started = false;
     const abort = new AbortController();
     let stopWatching = () => {};
 
     const load = async () => {
         try {
-            const blob = await fetchMediaBlob(props.path, {
+            const blob = await fetchImageBlob(props.path, {
                 maxBytes: INLINE_IMAGE_MAX_BYTES,
                 type: extOf(props.path) === "svg" ? "image/svg+xml" : undefined,
                 signal: abort.signal,
@@ -229,25 +229,26 @@ function LocalImage(props: LocalImageProps): JSX.Element {
             if (disposed) return;
             const objectUrl = URL.createObjectURL(blob);
             url = objectUrl;
-            const r = await naturalRatio(objectUrl);
-            if (disposed) return;
-            const swap = () => {
-                if (r) {
-                    knownRatio.set(props.path, r);
-                    setRatio(r);
-                }
-                setState({ kind: "ready", url: objectUrl });
-            };
-            if (box) withHeightContinuity(box, swap);
-            else swap();
+            setState({ kind: "ready", url: objectUrl });
         } catch (e) {
             if (disposed) return;
             setState(e instanceof MediaTooLargeError ? { kind: "too-large", size: e.size } : { kind: "missing", reason: refusalReason(e) });
         }
     };
 
+    const start = () => {
+        if (started) return;
+        started = true;
+        void load();
+    };
+
     onMount(() => {
-        if (box) stopWatching = whenNearViewport(box, () => void load());
+        if (box) stopWatching = whenNearViewport(box, () => setNear(true));
+    });
+    // Nothing loads while the surface is not on screen: a document in a hidden tab must not put its images on the
+    // visible tab's main thread. `near` and the visibility accessor are reactive, so a tab shown later resumes here.
+    createEffect(() => {
+        if (near() && (props.visible?.() ?? true)) start();
     });
     onCleanup(() => {
         disposed = true;
@@ -266,6 +267,12 @@ function LocalImage(props: LocalImageProps): JSX.Element {
         const s = state();
         return s.kind === "too-large" ? s.size : 0;
     };
+    const placeholderStyle = () => {
+        const s = size();
+        return s
+            ? { width: "100%", "max-width": `${s.w}px`, "aspect-ratio": `${s.w} / ${s.h}` }
+            : { width: "1.5em", height: "1.5em" };
+    };
 
     return (
         <Switch
@@ -273,16 +280,27 @@ function LocalImage(props: LocalImageProps): JSX.Element {
                 <figure class="am-media" ref={box} data-am-media-path={props.path} data-am-media-alt={props.alt}>
                     <Show
                         when={readyUrl()}
-                        fallback={<div class="am-media-placeholder" style={{ "aspect-ratio": ratio() ?? "16 / 9" }} />}
+                        fallback={<div class="am-media-placeholder" style={placeholderStyle()} />}
                     >
                         {(src) => (
                             <img
                                 class="am-media-img"
                                 src={src()}
                                 alt={props.alt}
+                                width={size()?.w}
+                                height={size()?.h}
+                                loading="lazy"
+                                decoding="async"
                                 {...tip(props.openGallery ? t("markdownMedia.openImageTip") : t("markdownMedia.openInEditor"))}
-                                style={ratio() ? { "aspect-ratio": ratio() } : undefined}
                                 {...(props.openGallery ? galleryKeys(open, props.alt || basenameOf(props.path)) : {})}
+                                onLoad={(e) => {
+                                    // Learn the real size for the next mount; it is a write only, never a layout read.
+                                    const el = e.currentTarget;
+                                    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                                        rememberSize(props.path, el.naturalWidth, el.naturalHeight);
+                                        setSize({ w: el.naturalWidth, h: el.naturalHeight });
+                                    }
+                                }}
                                 onClick={open}
                                 onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(src(), { path: props.path }))}
                                 onError={() => {
@@ -598,7 +616,8 @@ const MarkdownImg = (p: { props: JSX.ImgHTMLAttributes<HTMLImageElement>; media?
     // decides by the pane's runtime; this flag only picks the route, and without a pane there is no route.
     if (p.media.confined && !p.media.blockId) return <span class="am-muted">{t("mediaPreview.notShownHere", { name: shown })}</span>;
     const owner: MediaOwner = { blockId: p.media.blockId, confined: p.media.confined };
-    if (kind === "image") return <LocalImage path={path} src={shown} alt={alt} openGallery={p.media.openGallery} owner={owner} />;
+    if (kind === "image")
+        return <LocalImage path={path} src={shown} alt={alt} openGallery={p.media.openGallery} owner={owner} visible={p.media.visible} />;
     if (kind === "video" || kind === "audio") return <LocalAV path={path} src={shown} kind={kind} openGallery={p.media.openGallery} owner={owner} />;
     return <span class="am-muted">{t("markdownMedia.unsupported", { path: shown })}</span>;
 };

@@ -66,6 +66,7 @@ vi.mock("@/element/ui", () => ({
 }));
 
 import { MarkdownImg } from "./markdown-media";
+import { __resetImageBlobCache } from "./markdown-media-images";
 
 const SNAP = (name: string) => `./__snapshots__/markdown-media.behavior.${name}.txt`;
 const snapshot = (name: string) => expect(T.join("\n") + "\n").toMatchFileSnapshot(SNAP(name));
@@ -135,6 +136,7 @@ function mount(src: string) {
 
 beforeEach(() => {
     T.length = 0;
+    __resetImageBlobCache();
     urls = 0;
     h.io = null;
     h.range = async () => ({ blob: blobOf(8), total: 5_000_000 });
