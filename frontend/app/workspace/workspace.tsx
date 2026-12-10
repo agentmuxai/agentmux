@@ -116,6 +116,12 @@ async function whenTabSwitchSettled(
  */
 function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Map<string, HTMLDivElement>): void {
     let seq = 0;
+    // The fresh-frame capture of the panes under the cover, started the moment the destination is displayed
+    // (task #49764): the capture costs more than the reveal's own cap on a slow host, so starting it only at the
+    // reveal left the fade running over an empty placeholder. One per cover generation; the effect re-runs on
+    // every displayed-tab change.
+    let earlyGen = -1;
+    let early: Promise<boolean | null> = Promise.resolve(null);
     createEffect(
         on(
             () => [tabSwitchCover().gen, displayedTabId()] as const,
@@ -124,15 +130,27 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                 if (cover.phase !== "covered" || cover.target == null) return;
                 if (displayedTabId() !== cover.target) return;
                 const gen = cover.gen;
+                if (earlyGen !== gen) {
+                    earlyGen = gen;
+                    early = refreshPaneFreezeFrames(TAB_SWITCH_COVER_CAP_MS);
+                }
+                const started = early;
                 const mine = ++seq;
                 const stillCurrent = () => mine === seq && tabSwitchCover().gen === gen && tabSwitchCover().phase === "covered";
                 void whenTabSwitchSettled(cover.target, tabEls, stillCurrent).then(async (settled) => {
                     if (!settled) return;
                     // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
                     // uncovers the settled page instead of an empty placeholder that pops when the cover goes. A tab
-                    // with no browser pane under it adds no wait.
-                    await refreshPaneFreezeFrames();
+                    // with no browser pane under it resolves `null` at once and adds no wait.
+                    const earlyPainted = await started;
                     if (!stillCurrent()) return;
+                    // The capture started with the display missed (panes answered, no frame before its cap): take
+                    // one more and hold the cover for it rather than fade over an empty page. The store's own cap
+                    // still lifts the cover on its own, and the awaits above then find it no longer current.
+                    if (earlyPainted === false) {
+                        await refreshPaneFreezeFrames(TAB_SWITCH_COVER_CAP_MS);
+                        if (!stillCurrent()) return;
+                    }
                     requestAnimationFrame(() =>
                         requestAnimationFrame(() => {
                             if (stillCurrent()) revealTabSwitchCover(gen);

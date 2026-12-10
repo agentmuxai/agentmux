@@ -81,7 +81,8 @@ interface FreezeState {
     // The one in-flight capture, if any — a clip hit that lands while a
     // prewarm capture is still running must wait on IT, not start a second
     // capture from scratch (which would forfeit the prewarm head start).
-    inflight: Promise<void> | null;
+    // Resolves true when it set a snapshot, false when there was no frame.
+    inflight: Promise<boolean> | null;
     clearTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -101,7 +102,12 @@ function scheduleFreezeClear(f: FreezeState, ms: number): void {
     }, ms);
 }
 
-function captureFreezeFrame(f: FreezeState): Promise<void> {
+/**
+ * Capture the pane's current frame into its placeholder. Resolves true once a snapshot is set and painted, false
+ * when there was no frame (no data, a failed capture, or a newer capture took over): the cover's reveal waits for
+ * that answer, because a fade over an empty placeholder pops the page in at the end (task #49764).
+ */
+function captureFreezeFrame(f: FreezeState): Promise<boolean> {
     const { model, placeholderRef, paneRect, diag } = f.params;
     const myToken = ++f.token;
     // JPEG q80, not PNG: encode is 3-5x faster in the renderer and the
@@ -112,8 +118,8 @@ function captureFreezeFrame(f: FreezeState): Promise<void> {
         .browserPanes.screenshot(model.blockId, { format: "jpeg", quality: 80 })
         .then(
             (data) =>
-                new Promise<void>((resolve) => {
-                    if (myToken !== f.token || !data?.png_base64) return resolve();
+                new Promise<boolean>((resolve) => {
+                    if (myToken !== f.token || !data?.png_base64) return resolve(false);
                     const pr = paneRect();
                     const dpr = window.devicePixelRatio || 1;
                     const box = placeholderRef()!.getBoundingClientRect();
@@ -123,10 +129,13 @@ function captureFreezeFrame(f: FreezeState): Promise<void> {
                     // painted before flushClip releases the hide IPC —
                     // that paint-before-hide ordering is the whole
                     // anti-flash mechanism.
-                    requestAnimationFrame(() => resolve());
+                    requestAnimationFrame(() => resolve(true));
                 }),
         )
-        .catch((err) => diag(`[freeze] capture failed: ${err}`));
+        .catch((err) => {
+            diag(`[freeze] capture failed: ${err}`);
+            return false;
+        });
     f.inflight = p;
     void p.finally(() => {
         if (f.inflight === p) f.inflight = null;
