@@ -200,3 +200,35 @@ fn a_revert_that_stopped_half_way_runs_only_what_is_left() {
     let all_done = disk(&[("a.md", "A"), ("b.md", "B")]);
     assert!(steps(plan(&ops, &all_done, true)).is_empty());
 }
+
+#[test]
+fn a_restore_writes_the_earlier_text_over_a_file_edited_since() {
+    let ops = [applied(rewrite("o1", "a.md", "A", "A2")), applied(add("o2", "c.md", "C")), applied(remove("o3", "b.md", "B"))];
+    let files = disk(&[("a.md", "A2, then edited by the agent"), ("c.md", "C, edited too")]);
+    let heads = |f: &str| files.get(f).map(|t| content_hash(t));
+    assert_eq!(plan_revert(&ops, &heads), Plan::Stale(vec!["a.md".into(), "c.md".into()]), "a revert stops at edited files");
+    let s = steps(plan_restore(&ops, &heads));
+    let by = |f: &str| s.iter().find(|x| x.file == f).unwrap().clone();
+    assert_eq!((by("a.md").expect, by("a.md").change), (Expect::Hash(h("A2, then edited by the agent")), Change::Write("A".into())));
+    assert_eq!((by("c.md").expect, by("c.md").change), (Expect::Hash(h("C, edited too")), Change::Delete));
+    assert_eq!((by("b.md").expect, by("b.md").change), (Expect::Absent, Change::Write("B".into())));
+}
+
+#[test]
+fn a_restore_leaves_out_a_file_already_as_the_pass_read_it_and_only_restores_what_was_applied() {
+    let ops = [applied(rewrite("o1", "a.md", "A", "A2")), rewrite("o2", "b.md", "B", "B2")];
+    let files = disk(&[("a.md", "A"), ("b.md", "B edited")]);
+    let heads = |f: &str| files.get(f).map(|t| content_hash(t));
+    assert_eq!(plan_restore(&ops, &heads), Plan::Ready(vec![]), "nothing to do: a.md is already back and o2 was never applied");
+}
+
+#[test]
+fn a_restore_of_a_merge_puts_back_the_merged_away_file() {
+    let ops = [applied(merge("o4", "m.md", "M", "m__conflict_1.md", "M!", "MM"))];
+    let files = disk(&[("m.md", "MM, edited")]);
+    let heads = |f: &str| files.get(f).map(|t| content_hash(t));
+    let s = steps(plan_restore(&ops, &heads));
+    let by = |f: &str| s.iter().find(|x| x.file == f).unwrap().clone();
+    assert_eq!(by("m.md").change, Change::Write("M".into()));
+    assert_eq!((by("m__conflict_1.md").expect, by("m__conflict_1.md").change), (Expect::Absent, Change::Write("M!".into())));
+}

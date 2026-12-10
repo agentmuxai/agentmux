@@ -1,0 +1,136 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where a dream's files are, and how a step is run on them (SPEC_DREAMS_V2 §2.3, §9 step 2).
+//!
+//! `dream_exec` and `dream_undo` plan and decide (`memory::dream_apply` is the pure plan); a `Target` is the five things they
+//! need from the place the files live: the head of a file, a versioned write, a removal, the version a write made, and
+//! the signal that the files changed. The memory of an agent is the first target (`MemoryTarget`); another kind of pass, over
+//! files of its own, writes its own and shares the runner, the checks, the states and the undo.
+//!
+//! Each file write of `MemoryTarget` is the ordinary versioned write, with the version recorded first and the label set by
+//! the caller (a caller of an RPC can never name it: `source_for_caller`), so the drift detector finds the file matching its
+//! latest version and records nothing. A removal deletes the file and its mirror row; the memory record notes it at the next
+//! reconcile, as it does a file the agent removed.
+
+use std::path::{Path, PathBuf};
+
+use super::{AppState, SelfOwner};
+use crate::backend::storage::agent_native_memory_versions::content_hash;
+use crate::backend::storage::dreams::Dream;
+
+/// The place a dream's files are, as a step needs it.
+pub(crate) trait Target {
+    /// The content hash of a file as it is now, `None` when it does not exist. Never a mirror: the files are what a step changes.
+    /// An error for a name the target does not allow.
+    fn head(&self, file: &str) -> Result<Option<String>, String>;
+    /// Write `content` as the file's next version and into the place. `source` and `detail` label the version.
+    fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String>;
+    /// Remove a file. A file already gone is not an error.
+    fn remove(&self, file: &str) -> Result<(), String>;
+    /// The id of the latest version of `file` when it holds `content`: what an applied operation notes.
+    fn version_of(&self, file: &str, content: &str) -> Option<String>;
+    /// Tell whoever shows the files that they changed.
+    fn publish(&self);
+}
+
+/// The memory folder of one agent.
+pub(crate) struct MemoryTarget<'a> {
+    state: &'a AppState,
+    owner_id: String,
+    dir: PathBuf,
+}
+
+impl<'a> MemoryTarget<'a> {
+    /// The memory of the agent a dream is about.
+    pub(crate) fn of(state: &'a AppState, d: &Dream, label: &str) -> Result<Self, String> {
+        if d.agent_id.is_empty() {
+            return Err(format!("{label}: the dream names no agent"));
+        }
+        let owner = SelfOwner::Uid(&d.agent_id);
+        let owner_id = owner.owner_id(&state.mstore).map_err(|e| format!("{label}: {e}"))?;
+        let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("{label}: {e}"))?;
+        Ok(Self { state, owner_id, dir })
+    }
+}
+
+/// The hash of a live memory file, `None` when it does not exist.
+fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
+    let path = dir.join(file);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            std::fs::File::open(&path)
+                .and_then(|f| f.take(crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES).read_to_end(&mut buf))
+                .map_err(|e| format!("{file}: {e}"))?;
+            Ok(Some(content_hash(&String::from_utf8_lossy(&buf))))
+        }
+        Ok(_) => Err(format!("{file} is not a regular file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{file}: {e}")),
+    }
+}
+
+impl Target for MemoryTarget<'_> {
+    fn head(&self, file: &str) -> Result<Option<String>, String> {
+        crate::server::native_memory_handlers::validate_memory_filename(file)?;
+        live_hash(&self.dir, file)
+    }
+
+    fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
+        let (state, owner_id, dir) = (self.state, self.owner_id.as_str(), self.dir.as_path());
+        std::fs::create_dir_all(dir).map_err(|e| format!("{file}: mkdir: {e}"))?;
+        // The version first, as the write path does: the drift detector then finds the file matching its latest version.
+        state
+            .id_store
+            .agent_native_memory_version_insert(owner_id, file, content, source, detail, "")
+            .map_err(|e| format!("{file}: version: {e}"))?;
+        crate::backend::memory::reconcile::record_agentmux_write(owner_id, dir, file, content.as_bytes(), source, detail);
+        let dest = dir.join(file);
+        let tmp = dir.join(format!(".{}.{}.tmp", file, uuid::Uuid::new_v4()));
+        if let Err(e) = std::fs::write(&tmp, content) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("{file}: write: {e}"));
+        }
+        if let Err(e) = std::fs::rename(&tmp, &dest) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("{file}: rename: {e}"));
+        }
+        let meta = std::fs::metadata(&dest).ok();
+        let size = meta.as_ref().map(|m| m.len() as i64).unwrap_or(content.len() as i64);
+        let mtime = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let kind = crate::server::native_memory_handlers::parse_memory_frontmatter_type(content);
+        if let Err(e) = state.id_store.agent_native_memory_upsert(owner_id, file, content, kind.as_deref(), &dest.to_string_lossy(), size, mtime) {
+            tracing::warn!(file, error = %e, "dream: mirror upsert failed (non-fatal)");
+        }
+        Ok(())
+    }
+
+    fn remove(&self, file: &str) -> Result<(), String> {
+        match std::fs::remove_file(self.dir.join(file)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{file}: remove: {e}")),
+        }
+        if let Err(e) = self.state.id_store.agent_native_memory_delete(&self.owner_id, file) {
+            tracing::warn!(file, error = %e, "dream: mirror delete failed (non-fatal)");
+        }
+        Ok(())
+    }
+
+    fn version_of(&self, file: &str, content: &str) -> Option<String> {
+        match self.state.id_store.agent_native_memory_version_latest(&self.owner_id, file) {
+            Ok(Some(v)) if v.content_hash == content_hash(content) => Some(v.id),
+            _ => None,
+        }
+    }
+
+    fn publish(&self) {
+        self.state.broker.publish_event_for::<crate::backend::mps_events::AgentMemoryChanged>(&self.owner_id, &(), vec![], 0);
+    }
+}
