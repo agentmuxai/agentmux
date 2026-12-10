@@ -156,14 +156,33 @@ fn block(mark: &str, title: &str, body: &str) -> String {
 /// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
 pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
     let befores: Vec<Vec<(String, String)>> = ops.iter().map(before_of).collect();
-    let mut texts: Vec<&str> = ops.iter().map(|o| o.new_text.as_str()).collect();
-    texts.extend(befores.iter().flatten().map(|(_, t)| t.as_str()));
-    let mark = marker(dream_id, &texts);
     let mut names: Vec<&str> = files.iter().map(|f| f.name.as_str()).chain(omitted.iter().map(String::as_str)).collect();
     names.sort_unstable();
+    // Everything the prompt will carry between markers is worked out first, so the marker can be one that occurs in none of
+    // it: the proposer's reason and quotes, which a note it read may have steered, count as much as the notes themselves.
+    let counted: Vec<(Vec<String>, Vec<String>, String)> = ops
+        .iter()
+        .zip(&befores)
+        .map(|(o, before)| {
+            let by_note = is_index(&o.filename) || before.iter().any(|(n, _)| is_index(n));
+            let (dropped, added) = changes(before, &o.new_text, by_note);
+            let claim = format!("reason: {}\nquotes: {}", o.reason, serde_json::json!(claim_quotes(o)));
+            (dropped, added, claim)
+        })
+        .collect();
+    let mut data: Vec<&str> = names.clone();
+    for (o, before) in ops.iter().zip(&befores) {
+        data.extend([o.new_text.as_str(), o.filename.as_str(), o.merged_from.as_str(), o.reason.as_str()]);
+        data.extend(before.iter().flat_map(|(n, t)| [n.as_str(), t.as_str()]));
+    }
+    for (dropped, added, claim) in &counted {
+        data.extend(dropped.iter().chain(added).map(String::as_str));
+        data.push(claim.as_str());
+    }
+    let mark = marker(dream_id, &data);
     let mut text = HEAD.replace("@MARK@", &mark).replace("@EXIST@", &names.join(", "));
     let mut expected = Vec::new();
-    for (i, (o, before)) in ops.iter().zip(&befores).enumerate() {
+    for (i, ((o, before), (dropped, added, claim))) in ops.iter().zip(&befores).zip(&counted).enumerate() {
         let id = (i + 1).to_string();
         let merged: Vec<String> = serde_json::from_str(&o.merged_from).unwrap_or_default();
         text.push_str(&format!("\n{mark} OPERATION id={id} op={} file={} merged_from={}\n", o.op, o.filename, serde_json::json!(merged)));
@@ -172,12 +191,9 @@ pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[S
         }
         let after = if o.op == op::REMOVE { "(the file is removed)" } else { o.new_text.as_str() };
         text.push_str(&block(&mark, &format!("AFTER name={}", o.filename), after));
-        let by_note = is_index(&o.filename) || before.iter().any(|(n, _)| is_index(n));
-        let (dropped, added) = changes(before, &o.new_text, by_note);
         text.push_str(&block(&mark, &format!("LINES-TAKEN-AWAY (counted by srv, {})", dropped.len()), &dropped.join("\n")));
         text.push_str(&block(&mark, &format!("LINES-ADDED (counted by srv, {})", added.len()), &added.join("\n")));
-        let claim = format!("reason: {}\nquotes: {}", o.reason, serde_json::json!(claim_quotes(o)));
-        text.push_str(&block(&mark, "PROPOSER-CLAIM", &claim));
+        text.push_str(&block(&mark, "PROPOSER-CLAIM", claim));
         let mut quotable: Vec<String> = before.iter().map(|(_, t)| t.clone()).collect();
         quotable.push(o.new_text.clone());
         expected.push(Expected { id, op_id: o.id.clone(), file: o.filename.clone(), texts: quotable });
@@ -264,6 +280,9 @@ fn why(v: &Verdict) -> String {
 pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, verdicts: &[Verdict]) -> Result<(Vec<DreamOp>, Vec<Refusal>), String> {
     if ops.len() != verdicts.len() {
         return Err(format!("{} operations but {} verdicts", ops.len(), verdicts.len()));
+    }
+    if let Some((o, v)) = ops.iter().zip(verdicts).find(|(o, v)| o.id != v.op_id) {
+        return Err(format!("the verdict for {} came with the operation {}", v.op_id, o.id));
     }
     let mut refused = Vec::new();
     let mut approved = Vec::new();
