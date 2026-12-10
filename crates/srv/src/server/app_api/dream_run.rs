@@ -241,7 +241,8 @@ where
     let (config_dir, unusable) = match account(&dream.agent_id) {
         DreamAccount::Dir(dir) => (Some(dir), None),
         DreamAccount::Default => (None, None),
-        DreamAccount::Unresolved(why) => (None, Some(why)),
+        // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
+        DreamAccount::Unresolved(why) => (None, (settings.via == Via::Cli).then_some(why)),
     };
     let pass = Pass {
         dream_id: &dream.id,

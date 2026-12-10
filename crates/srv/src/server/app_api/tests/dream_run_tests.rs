@@ -366,3 +366,18 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     assert_eq!(begun.state, "ready", "files were written: a person finishes or reverts it");
     assert!(begun.caps_hit.contains("interrupted"), "{}", begun.caps_hit);
 }
+
+#[tokio::test]
+async fn a_pass_on_the_private_route_does_not_need_the_agents_own_account() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let lost = |_: &str| DreamAccount::Unresolved("the agent's account could not be resolved".into());
+    let private = Settings { via: Via::Bedrock, ..on() };
+    let got = run_next(&state, &private, NOW, lost, |c, _| {
+        assert_eq!(c.via, Via::Bedrock);
+        async { Ok(answer(remove_conflict_copy())) }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, Some((id, End::Ready { ops: 1, dropped: 0 })));
+}
