@@ -494,8 +494,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         styledArgs: [],
         outputFormat: "acp",
         styledOutputFormat: "acp",
-        // The person's own Google account or a Google Cloud project, kept by agy under its own folder (`--gemini-dir`, the
-        // account's). `agy login` is its sign-in.
+        // The person's own Google account or a Google Cloud project, kept by agy under its own folder (`~/.gemini`). `agy login`
+        // is its sign-in.
         authType: "cli-managed",
         authCheckCommand: [],
         authLoginCommand: ["login"],

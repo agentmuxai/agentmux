@@ -896,7 +896,6 @@ impl Controller for AcpController {
             inner.mcp_env = env_vars.clone();
         }
 
-        let args = super::acp_prelaunch::agy_args(&provider, args, &env_vars);
         self.spawn_process(cmd, args, cwd, env_vars)
     }
 

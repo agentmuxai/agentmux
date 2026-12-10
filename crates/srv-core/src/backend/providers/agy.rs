@@ -7,8 +7,9 @@ use super::{ControllerType, ProviderConfig, Tier};
 // http). A closed binary that AgentMux neither bundles nor pins: it runs a copy the person installed, or one Google's own
 // installer put in place at their request. Google's terms allow running the unmodified agy over its supported interfaces,
 // such as a third-party UI over ACP; they do not allow using its sign-in or its models outside it, so its models are never
-// in the route catalog. Its home (`--gemini-dir`, a flag: no variable moves it) is the account's, set at launch from
-// `AGENTMUX_AGY_HOME` (`acp_prelaunch::agy_args`). `--disable-telemetry` is the flag `agy acp --help` lists.
+// in the route catalog. Its home is the machine's `~/.gemini`, as for the person's own use of it, so the sign-in of `agy login`
+// is the one `agy acp` reads. (agy moves its home only by a flag, `--gemini-dir`, never a variable: a folder of AgentMux's own
+// per account or per agent comes with the sign-in work.) `--disable-telemetry` is the flag `agy acp --help` lists.
 pub(super) static AGY: ProviderConfig = ProviderConfig {
     id: "agy",
     tier: Tier::FirstClass,
@@ -20,7 +21,7 @@ pub(super) static AGY: ProviderConfig = ProviderConfig {
     resume_flag: None,
     session_id_field: "sessionId",
     styled_output_format: "acp",
-    // Not a variable of agy's: AgentMux's own name for the account's Antigravity folder, turned into `--gemini-dir` at launch.
+    // Not a variable of agy's (it has none): AgentMux's own name for an Antigravity folder of its own, which nothing uses yet.
     auth_config_dir_env_var: "AGENTMUX_AGY_HOME",
     auth_dir_name: "agy",
     history_native_subdir: None,
