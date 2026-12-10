@@ -160,7 +160,8 @@ mod tests {
         assert_eq!(POLICY_TEXT.matches("<allow_active>auth_self</allow_active>").count(), 2);
         assert_eq!(POLICY_TEXT.matches("<allow_any>no</allow_any>").count(), 2);
         assert_eq!(POLICY_TEXT.matches("<allow_inactive>no</allow_inactive>").count(), 2);
-        assert!(!POLICY_TEXT.contains("_keep") && !POLICY_TEXT.contains("auth_admin"));
+        // The values only: the file's own comment names the cached form it avoids.
+        assert!(!POLICY_TEXT.contains("_keep</allow") && !POLICY_TEXT.contains("auth_admin</allow"));
     }
 
     #[test]
