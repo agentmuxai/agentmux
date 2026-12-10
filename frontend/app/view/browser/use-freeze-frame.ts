@@ -173,14 +173,6 @@ function overlayHitsPane(pr: PaneRect, dpr: number, rects: { x: number; y: numbe
 }
 
 function handleOverlayClip(f: FreezeState, e: Event): void {
-    if (!freezeGatesOpen(f)) return;
-    if (isAnyUnderway(ELEMENT_DRAG_KINDS)) {
-        // The drag catcher's picture is the one picture: drop a frame held from before, and ask for no wait.
-        cancelFreezeClear(f);
-        f.token++;
-        f.setSnapshot(null);
-        return;
-    }
     const detail = (e as CustomEvent).detail as
         | {
               rects?: { x: number; y: number; w: number; h: number }[];
@@ -195,6 +187,20 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
     // strip would freeze a pane the host never hides (reagent P1 on PR
     // #2098).
     const hit = overlayHitsPane(f.params.paneRect(), window.devicePixelRatio || 1, rects);
+    if (!freezeGatesOpen(f)) {
+        // The tab-switch cover's clearing event arrives after its phase turned hidden, so the gate is closed by
+        // the time it lands. A frame the cover held must still be dropped once nothing covers the pane, or the
+        // next switch to this tab would show that stale frame and pop to the live page at the reveal.
+        if (!hit && f.snapshot()) scheduleFreezeClear(f, 250);
+        return;
+    }
+    if (isAnyUnderway(ELEMENT_DRAG_KINDS)) {
+        // The drag catcher's picture is the one picture: drop a frame held from before, and ask for no wait.
+        cancelFreezeClear(f);
+        f.token++;
+        f.setSnapshot(null);
+        return;
+    }
     if (!hit) {
         // Deferred clear: the reshow IPC needs a roundtrip, and once the
         // native pane is visible again it draws OVER the DOM anyway, so

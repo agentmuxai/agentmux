@@ -12,6 +12,13 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { beginDrag, endDrag } from "@/app/drag/drag-session";
+import {
+    __resetTabSwitchCover,
+    beginTabSwitchCover,
+    revealTabSwitchCover,
+    TAB_SWITCH_COVER_FADE_MS,
+    tabSwitchCover,
+} from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
 
@@ -567,5 +574,48 @@ describe("while it is mounted", () => {
         prewarm();
         await flush();
         expect(env.screenshot).not.toHaveBeenCalled();
+    });
+});
+
+describe("under the window-tab switch cover", () => {
+    // macOS with the host's clip on: a menu over a pane does not freeze it (the pane stays live in the hole), so
+    // the cover is the one thing that opens the freeze gate here.
+    beforeEach(() => {
+        userAgent(MAC);
+        env.clip.on = true;
+        __resetTabSwitchCover();
+    });
+    afterEach(() => __resetTabSwitchCover());
+
+    it("holds the pane's frame while the cover is up, even though a menu would not", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,AAAA");
+    });
+
+    it("drops a frame the cover held once the cover is gone and nothing covers the pane", async () => {
+        mount();
+        const gen = beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(fz.freezeSnapshot()).not.toBeNull();
+
+        // The cover lifts: its phase turns hidden first, then its own clearing clip event arrives, so the gate is
+        // already closed when that event lands.
+        revealTabSwitchCover(gen);
+        await vi.advanceTimersByTimeAsync(TAB_SWITCH_COVER_FADE_MS + 100);
+        expect(tabSwitchCover().phase).toBe("hidden");
+        clip({ rects: [] });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(fz.freezeSnapshot()).toBeNull();
+
+        // The next cover takes a fresh frame instead of reusing the stale one.
+        beginTabSwitchCover("tab-3");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(2);
     });
 });
