@@ -167,10 +167,10 @@ fn on_any_other_login_the_change_is_a_proposal_and_the_login_keeps_its_place() {
 }
 
 #[test]
-fn accepting_applies_a_proposal_only_if_the_login_is_as_it_was_and_dismissing_drops_it() {
+fn accepting_applies_a_proposal_only_if_its_own_field_is_as_it_was_and_dismissing_drops_it() {
     let s = store();
     let id = persons_login(&s);
-    update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com"), ("realm", "Corp")]), "builder", Some(OWN)).unwrap();
+    update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com"), ("realm", "Corp"), ("proxy", "yes")]), "builder", Some(OWN)).unwrap();
     proposals::accept(&s, &id, "site").unwrap();
     assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://intranet2.example.com"));
     assert!(!agent_set::is_unseen(&s, &id), "the person accepted it: they have seen it");
@@ -179,12 +179,40 @@ fn accepting_applies_a_proposal_only_if_the_login_is_as_it_was_and_dismissing_dr
     assert_eq!((accepted.actor.as_str(), accepted.target.as_str()), ("you", "field site"));
     assert!(proposals::accept(&s, &id, "site").is_err(), "it is gone");
 
-    // The accept changed the login, so the other proposal is out of date.
-    let err = proposals::accept(&s, &id, "realm").unwrap_err();
-    assert!(err.contains("changed after this was proposed"), "{err}");
-    assert!(proposals::dismiss(&s, &id, "realm").unwrap());
-    assert!(!proposals::dismiss(&s, &id, "realm").unwrap(), "nothing left to dismiss");
+    // Accepting it changed the login, not the fields the other proposals ask for: they are still good, and only the field
+    // a proposal sets having changed makes it out of date.
+    proposals::accept(&s, &id, "realm").unwrap();
+    assert_eq!(fields(&s, &id).get("realm").map(String::as_str), Some("Corp"));
+    assert!(proposals::dismiss(&s, &id, "proxy").unwrap());
+    assert!(!proposals::dismiss(&s, &id, "proxy").unwrap(), "nothing left to dismiss");
     assert!(proposals::list(&s).unwrap().is_empty());
+}
+
+#[test]
+fn a_proposal_whose_own_field_changed_is_out_of_date() {
+    let s = store();
+    let id = persons_login(&s);
+    update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com")]), "builder", Some(OWN)).unwrap();
+    // The person moved the site themselves after the proposal (written the way the app writes an edit).
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let mut edited = signins::fields_of(&row);
+    edited.insert("site".into(), "https://moved.example.com".into());
+    let kept = DetailsKept {
+        entry_id: id.clone(),
+        entry_created_at: row.created_at,
+        label: row.label.clone(),
+        fields: row.fields.clone(),
+        tags: row.tags.clone(),
+        changed_at: 2,
+        changed_by: "you".into(),
+        what: "field site".into(),
+    };
+    let new = VaultRow { fields: serde_json::to_string(&edited).unwrap(), updated_at: row.updated_at + 1, ..row.clone() };
+    assert!(s.vault_update_details_kept(&new, &row.sealed, &row.fields, &kept, None).unwrap());
+    let err = proposals::accept(&s, &id, "site").unwrap_err();
+    assert!(err.contains("changed after this was proposed"), "{err}");
+    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://moved.example.com"), "the person's own change stands");
+    assert!(proposals::dismiss(&s, &id, "site").unwrap());
 }
 
 #[test]
@@ -266,7 +294,7 @@ fn an_entry_with_no_local_creation_line_is_nobodys_to_set_however_the_agents_own
 }
 
 #[test]
-fn two_edits_that_change_only_the_label_do_not_overwrite_each_other_and_an_accept_after_one_is_refused() {
+fn two_edits_that_change_only_the_label_do_not_overwrite_each_other_and_a_later_accept_still_applies() {
     let s = store();
     let id = persons_login(&s);
     let before = s.vault_get(&id).unwrap().unwrap();
@@ -276,10 +304,11 @@ fn two_edits_that_change_only_the_label_do_not_overwrite_each_other_and_an_accep
     let stale = VaultRow { label: "Intranet B".into(), updated_at: before.updated_at + 5, ..before.clone() };
     assert!(!s.vault_update_details_kept(&stale, &before.sealed, &before.fields, &kept, None).unwrap(), "written from a read older than the first edit: refused");
     assert_eq!(s.vault_get(&id).unwrap().unwrap().label, "Intranet A");
-    // The accept of a proposal made before that edit is out of date too.
+    // The later edit changed the label, not the realm the proposal asks for, so the accept still applies.
     update_details_for(&s, &asked(&id, &[("realm", "Corp")]), "builder", Some(OWN)).unwrap();
     update_details_for(&s, &asked(&id, &[]).with_label("Intranet C"), "builder", Some(OWN)).unwrap();
-    assert!(proposals::accept(&s, &id, "realm").unwrap_err().contains("changed after this was proposed"));
+    proposals::accept(&s, &id, "realm").unwrap();
+    assert_eq!(fields(&s, &id).get("realm").map(String::as_str), Some("Corp"));
 }
 
 #[test]
