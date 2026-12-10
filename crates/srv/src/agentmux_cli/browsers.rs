@@ -7,7 +7,9 @@
 //! from inside an agent's tree). A line holds no code, cookie or token: a session is named by eight hex characters of its
 //! cookie's digest, which reaches nothing.
 
-use crate::{run_client, DataPaths};
+use crate::client::run_client;
+use crate::status::human_duration;
+use crate::DataPaths;
 
 /// The answer of `agentmux-srv sessions`.
 pub struct Browsers {
@@ -83,7 +85,7 @@ pub fn line(b: &Browsers) -> String {
         n => {
             let ends = b
                 .next_end_unix()
-                .map(|ends| format!(", the next ends in {}", crate::human_duration(ends.saturating_sub(agentmux_common::time::now_secs_u64()))))
+                .map(|ends| format!(", the next ends in {}", human_duration(ends.saturating_sub(agentmux_common::time::now_secs_u64()))))
                 .unwrap_or_default();
             format!("{n} open{ends} (`agentmux sessions` lists them; `agentmux logout` ends them all)")
         }
@@ -95,7 +97,7 @@ pub fn confirm_line(entry: &str) -> String {
     let mut parts = entry.splitn(3, ' ');
     let (at, session, how) = (parts.next().unwrap_or(""), parts.next().unwrap_or("?"), parts.next().unwrap_or("?"));
     let when = at.parse::<u64>().ok().map(|ms| agentmux_common::time::now_secs_u64().saturating_sub(ms / 1000));
-    let ago = when.map_or_else(|| "at an unknown time".to_string(), |s| format!("{} ago", crate::human_duration(s)));
+    let ago = when.map_or_else(|| "at an unknown time".to_string(), |s| format!("{} ago", human_duration(s)));
     format!("    browser {session}: confirmed {ago}, {how}")
 }
 
@@ -105,9 +107,9 @@ pub fn live_line(entry: &Live, now: u64) -> String {
     format!(
         "    browser {}: signed in {} ago, last used {} ago, ends in {}",
         entry.id,
-        crate::human_duration(now.saturating_sub(entry.confirmed_unix)),
-        crate::human_duration(now.saturating_sub(entry.last_used_unix)),
-        crate::human_duration(entry.ends_unix.saturating_sub(now))
+        human_duration(now.saturating_sub(entry.confirmed_unix)),
+        human_duration(now.saturating_sub(entry.last_used_unix)),
+        human_duration(entry.ends_unix.saturating_sub(now))
     )
 }
 
