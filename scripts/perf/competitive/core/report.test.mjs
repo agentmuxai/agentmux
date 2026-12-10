@@ -102,6 +102,16 @@ describe("the trend and the flags", () => {
         expect(mixed.memoryMetric).toBe("private_bytes");
         expect(mixed.memory.S0.median).toMatchObject({ n: 3, median: 901 * MB });
     });
+    it("names the third marker by its rule, says the rule, and pools no third marker across rules", () => {
+        const under = (rule, warm, day) => runs({ warm: [warm] }).map((r) => ({ ...r, ...(rule ? { t3Rule: rule } : {}), startedAt: `2026-12-${day}T10:00:00.000Z` }));
+        const s = summary([...under(null, 1000, "05"), ...under("start-screen-complete", 5000, "07")]);
+        expect(s.products.agentmux.t3Rule).toBe("start-screen-complete");
+        expect(s.products.agentmux.markers.warm.t3Ms).toMatchObject({ n: 1, median: 5300 });
+        expect(s.products.agentmux.markers.warm.t2Ms).toMatchObject({ n: 2 });
+        const text = renderMarkdown(buildReport({ month: "2026-12", summaries: [s], products: PRODUCTS }));
+        expect(text).toContain("| T3 start screen complete |");
+        expect(text).toContain("T3 start screen complete: the earliest moment");
+    });
     it("notes a competitor's rise as information and a new version or product too", () => {
         const r = buildReport({ month: "2026-12", previousMonth: "2026-11", summaries: [summary([...runs({ cold: [1000, 1010, 1020] }), ...runs({ id: "rival", cold: [4000, 4010, 4020], version: "2.0.0" })])], previous: [summary(runs({ id: "rival", month: "2026-11", cold: [1000, 1010, 1020], version: "1.0.0" }), "2026-11")], products: PRODUCTS });
         expect(r.flags.find((f) => /rival.*rose/.test(f.text)).level).toBe("info");

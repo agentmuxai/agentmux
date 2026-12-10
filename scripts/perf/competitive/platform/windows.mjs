@@ -84,6 +84,7 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
     return {
         os: "windows",
         metric: "private_bytes",
+        t3Rule: "start-screen-complete", // the third marker types nothing here: see windows/probe.ps1
         now,
         sleep,
 

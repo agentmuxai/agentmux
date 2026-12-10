@@ -4,6 +4,7 @@
   "required": ["schemaVersion", "runId", "startedAt", "harness", "host", "product", "profile", "kind", "metric", "markers", "states", "valid", "invalidReasons"],
   "properties": {
     "schemaVersion": { "type": "integer", "minimum": 1 },
+    "t3Rule": { "$comment": "Set when t3Ms is not a first echoed input.", "enum": ["start-screen-complete"] },
     "runId": { "type": "string" },
     "startedAt": { "type": "string" },
     "harness": {
