@@ -157,12 +157,11 @@ Not moved: the cleanups a view's own components register with Solid (they still 
 
 ### 5.4 What step 5 built: Restore from a maximized pane (task #49787)
 
-The operator: after a pane is maximized, clicking restore showed a delay; audit the path and make it snappy. **Found, from
-their own host log and code:** the restore's handler is not the cost. The line says `action=maximize pane-kind=editor
-ms=303 input-delay-ms=3 handler-ms=5` (and `ms=182 handler-ms=32` for a maximized vault), where `ms` is click to the
-frame after the one that applies the state. The frame is the cost: `long-frame 301ms (blocking 239ms): scripts 36ms,
-render 144ms, style+layout 128ms`, and nine `ResizeObserver`-driven `scroll-follow ... suspended→following cause=sized`
-lines run just before it.
+**Requirement:** restoring a pane that was maximized must show the tab's layout in the click's frame, with no delay after
+the click. **Found, from the code and a recorded restore:** the restore's handler is not the cost. One measured restore
+was 303 ms click-to-paint with a 5 ms handler (another, a maximized vault, 182 ms with 32 ms) — the frame after the
+handler. That frame took 301 ms, 128 ms of it style and layout, and nine `ResizeObserver`-driven `scroll-follow` size
+changes ran just before it.
 
 The cause is how the tiles behind a maximized pane were hidden. `.tile-node.tile-hidden { display: none }` collapsed
 every tile to 0×0, which is what sets browser panes' native pages aside (the host's airspace logic hides a 0×0 page) but
@@ -176,7 +175,9 @@ leaf (`tilelayout.scss`), which leaves layout untouched — the same reason a mi
 maximized pane is now dormant in the one visibility signal (`pane-magnify-hidden.ts` folded into `pane-tab-visibility.ts`,
 set by `pane-leaf-state.ts`'s `useOffscreenMembers`), which collapses its native page to 0×0 exactly as a minimized
 pane's does. Only the leaf is targeted (`.tile-node.tile-hidden > .tile-leaf`), so the maximized pane's own leaf, moved
-into the magnify overlay, is not hidden with the tiles it left. Restore is now a visibility toggle on boxes that never
+into the magnify overlay, is not hidden with the tiles it left. Two panes stay on screen while another is maximized and
+stay active: the maximized pane itself, and a pinned pane the pin layer draws while a pane of its own tab is maximized
+(`drawnInLayer`, pin-layer.tsx), whose leaf the pin layer holds. Restore is now a visibility toggle on boxes that never
 moved; nothing behind the restored pane is laid out or resized, so the `ScrollFollow` observers do not fire either.
 
 Keeping their layout means a pane behind a maximized one would lay out on every frame of a window resize, the starvation

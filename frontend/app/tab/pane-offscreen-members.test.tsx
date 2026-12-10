@@ -15,22 +15,28 @@ import { isBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { isBlockMinimized } from "@/app/block/pane-minimized";
 import { useOffscreenMembers } from "./pane-leaf-state";
 
-function setup(initial: { minimized?: boolean; maximized?: string; ids?: string[] }) {
+function setup(initial: { minimized?: boolean; maximized?: string; pinned?: string; ids?: string[] }) {
     const ids = initial.ids ?? ["b1", "b2"];
     const [minimized, setMinimized] = createSignal(initial.minimized ?? false);
     const [maximizedId, setMaximizedId] = createSignal<string | undefined>(initial.maximized);
+    const [pinMount, setPinMount] = createSignal<{ nodeId: string; el: HTMLElement } | null>(
+        initial.pinned ? { nodeId: initial.pinned, el: document.createElement("div") } : null
+    );
     const nodeModel = {
         nodeId: "n1",
         isMinimized: minimized,
         isMagnified: () => maximizedId() === "n1",
-        layoutModel: { localTreeStateAtom: () => ({ magnifiedNodeId: maximizedId() }) },
+        layoutModel: {
+            localTreeStateAtom: () => ({ magnifiedNodeId: maximizedId() }),
+            pinMount,
+        },
     } as unknown as NodeModel;
     function Probe() {
         useOffscreenMembers(nodeModel, () => ids);
         return null;
     }
     render(() => <Probe />);
-    return { setMinimized, setMaximizedId };
+    return { setMinimized, setMaximizedId, setPinMount };
 }
 
 const hidden = (id: string) => isBlockMagnifyHidden(id)();
@@ -66,5 +72,14 @@ describe("useOffscreenMembers", () => {
         setup({ minimized: true, maximized: "n1", ids: ["d1", "d2"] });
         expect(hidden("d1")).toBe(false);
         expect(minimized("d1")).toBe(false);
+    });
+
+    it("keeps a pinned pane active while the pin layer draws it, with another pane in its tab maximized", () => {
+        const s = setup({ maximized: "other", pinned: "n1", ids: ["e1"] });
+        // The pin layer moved its leaf out of the tile: the maximize does not hide it, so it is not dormant.
+        expect(hidden("e1")).toBe(false);
+        // Once the pin layer lets it go it is back in its own tile, which the maximize does hide.
+        s.setPinMount(null);
+        expect(hidden("e1")).toBe(true);
     });
 });
