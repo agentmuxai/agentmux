@@ -47,15 +47,19 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>)
     if req.cloud_files.is_some() || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
         return None;
     }
+    let msgid = Some(msgid).filter(|m| !m.is_empty())?;
+    let source = req.source_agent.as_deref()?;
+    let terms = jekt_v2::Terms::of(req);
+    let quote = crate::backend::jekt_quotes::for_send(source, terms.quote_of, msgid, &req.target_agent, now, Some(&signer.instance_seed));
     let out = jekt_v2::Outgoing {
-        msgid: Some(msgid).filter(|m| !m.is_empty())?,
-        source: req.source_agent.as_deref()?,
+        msgid,
+        source,
         target: &req.target_agent,
         instance_id: &signer.instance_id,
         created: now,
         text: &req.message,
         priority: req.priority.as_deref(),
-        terms: crate::backend::jekt_v2::Terms::of(req),
+        terms: jekt_v2::Terms { quote: quote.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
     jekt_v2::wrap(&out, &signer.seed)
@@ -149,7 +153,7 @@ mod tests {
     }
 
     fn signer() -> EnvelopeSigner {
-        EnvelopeSigner { seed: [3; 32], instance_id: "abcdefghijklmnopqrstuvwxyz".into() }
+        EnvelopeSigner { seed: [3; 32], instance_id: "abcdefghijklmnopqrstuvwxyz".into(), instance_seed: [4; 32] }
     }
 
     fn with_v2(offer: Option<SealOffer>) -> Holder {
@@ -183,6 +187,32 @@ mod tests {
         // What the receiver opens is what the WAN signature covers, and its envelope checks out.
         assert_eq!(body_seal::open(&out.message, &keys.0, &keys.1, "lazo").as_deref(), Ok(signed.as_str()));
         assert!(matches!(opened(&signed), jekt_v2::Inbound::V2 { ref text, .. } if text == "the plan, as written"));
+    }
+
+    /// The envelope object inside a wire text.
+    fn envelope_of(wire: &str) -> serde_json::Value {
+        let signed: serde_json::Value = serde_json::from_str(wire.strip_prefix(jekt_v2::PREFIX).unwrap()).unwrap();
+        signed["envelope"].clone()
+    }
+
+    #[tokio::test]
+    async fn an_envelope_carries_the_quote_of_what_the_person_typed_only_when_the_agent_asked_for_one() {
+        let now = 1_792_000_100;
+        crate::backend::jekt_quotes::record("quote-sender", "person-7", "yes, ship it", now - 90);
+        let terms = agentmux_common::message_terms::MessageTerms { quote_of: Some((now - 90).to_string()), ..Default::default() };
+        let request = InjectionRequest { source_agent: Some("quote-sender".into()), terms: Some(Box::new(terms)), ..envelope_request("the person said yes") };
+        let send = |request: InjectionRequest| async move {
+            wire_message(&request, &with_v2(None), Some((&signer(), now, "msg-0001-abcd")), |_, _| async { Err("never asked".to_string()) }).await.unwrap().signed_text.expect("an envelope")
+        };
+        let quote = envelope_of(&send(request).await)["quote"].clone();
+        assert_eq!((quote["text"].as_str(), quote["person"].as_str()), (Some("yes, ship it"), Some("person-7")));
+        assert_eq!((quote["msg"].as_str(), quote["to"].as_str()), (Some("msg-0001-abcd"), Some("lazo")));
+        assert_eq!(quote["agent"], "quote-sender");
+        assert!(envelope_of(&send(envelope_request("hello")).await).get("quote").is_none());
+        // A quote that cannot be made (nothing was typed at that time) leaves the quote off; the message still goes.
+        let missing = agentmux_common::message_terms::MessageTerms { quote_of: Some((now - 91).to_string()), ..Default::default() };
+        let unfounded = InjectionRequest { terms: Some(Box::new(missing)), ..envelope_request("hello") };
+        assert!(envelope_of(&send(unfounded).await).get("quote").is_none());
     }
 
     #[tokio::test]

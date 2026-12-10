@@ -225,7 +225,9 @@ pub async fn run_agent_turn_joining(
     let from_person = from.kind == crate::backend::blockcontroller::health::TriggerKind::User;
     crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, from_person, resend, &message);
     // The person's own words carry the mark only srv writes (`MessageOrigin::as_model_text`); the record drops it.
-    let message = from.as_model_text(&message).into_owned();
+    let typed = message;
+    let message = from.as_model_text(&typed).into_owned();
+    crate::backend::jekt_quotes::note_person_input(&from, &agent_id, &typed, &message);
     let (message, held_notes) = crate::backend::reactive::held_notes::attach_for_turn(&block_id, &message, origin);
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };

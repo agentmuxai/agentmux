@@ -14,7 +14,12 @@ fn made_here(auth_via: super::auth::ReactiveAuthVia, req: &InjectionRequest) -> 
 /// Settle `req`'s terms and make `req.reply` say what the message asks for, so the marker, the reply check and the envelope
 /// agree; `Err` is the reason the draft does not allow it.
 fn apply(req: &mut InjectionRequest) -> Result<(), String> {
-    let (_, reply) = settle(&Terms::of(req))?;
+    let terms = Terms::of(req);
+    let (_, reply) = settle(&terms)?;
+    // A quote is refused here, before anything is sent, when this machine did not hear the person say it (draft 8.3 step 1).
+    if let (Some(source), Some(quote_of)) = (req.source_agent.as_deref(), terms.quote_of) {
+        crate::backend::jekt_quotes::find(source, quote_of, agentmux_common::time::now_secs())?;
+    }
     // `optional` is what a v1 message means by saying nothing: it stays unsaid.
     if reply.as_str() != "optional" || req.reply.is_some() {
         req.reply = Some(reply.as_str().to_string());
@@ -96,5 +101,21 @@ mod tests {
         let mut hopped = request(None, None);
         hopped.forward_hops = 1;
         assert!(!made_here(super::super::auth::ReactiveAuthVia::FullAuthKey, &hopped));
+    }
+
+    #[test]
+    fn a_quote_of_words_this_machine_did_not_hear_is_refused_before_anything_is_sent() {
+        let now = agentmux_common::time::now_secs();
+        crate::backend::jekt_quotes::record("jack-sender", "person", "ship it", now - 30);
+        let asked = |id: String| {
+            let mut req = request(None, None);
+            req.terms = Some(Box::new(MessageTerms { quote_of: Some(id), ..Default::default() }));
+            req
+        };
+        assert!(apply(&mut asked((now - 30).to_string())).is_ok(), "a message the person typed to this agent can be quoted");
+        for unfounded in [(now - 31).to_string(), "ship it".to_string()] {
+            let refused = apply(&mut asked(unfounded)).unwrap_err();
+            assert!(refused.contains("TS="), "{refused}");
+        }
     }
 }

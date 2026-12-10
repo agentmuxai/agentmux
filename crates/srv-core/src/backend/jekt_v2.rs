@@ -67,6 +67,10 @@ pub struct Terms<'a> {
     pub expires_in: Option<u64>,
     pub task: Option<&'a str>,
     pub thread: Option<&'a str>,
+    /// The message of the person's the agent asked to quote, by the time its header carried (draft 8.3).
+    pub quote_of: Option<&'a str>,
+    /// The signed quote the sender's machine made of it (`backend::jekt_quotes::attest`); the envelope carries it.
+    pub quote: Option<&'a serde_json::Value>,
 }
 
 impl<'a> Terms<'a> {
@@ -79,6 +83,8 @@ impl<'a> Terms<'a> {
             expires_in: asked.and_then(|t| t.expires_in),
             task: asked.and_then(|t| t.task.as_deref()),
             thread: asked.and_then(|t| t.thread.as_deref()),
+            quote_of: asked.and_then(|t| t.quote_of.as_deref()),
+            quote: None,
         }
     }
 }
@@ -153,6 +159,7 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     env.thread = out.terms.thread.map(str::to_string);
     env.priority = Priority::normalise(out.priority.unwrap_or("normal"));
     env.in_reply_to = out.in_reply_to.map(str::to_string);
+    env.quote = out.terms.quote.cloned();
     // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
     env.receipt = Some(true);
     let signed = envelope::sign(&env, &key).ok()?;
