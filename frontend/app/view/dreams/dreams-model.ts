@@ -190,15 +190,17 @@ export type OpDecision = "undo" | "applyAnyway";
 
 /**
  * What the person can do with one operation: undo it when it was applied and still stands, apply it when a check refused it
- * and it was not applied. Only a decided dream has operations to act on; a ready dream is decided as a whole.
+ * and it was not applied. Only a decided dream has operations to act on. A ready dream is decided as a whole, unless every
+ * one of its operations was refused: its Apply has nothing to apply then, and each refusal is overridden one by one.
  */
 export function opDecisionsFor(
     dreamState: string,
-    o: Pick<DreamOpView, "applied_version_id" | "check" | "undone">
+    o: Pick<DreamOpView, "applied_version_id" | "check" | "undone">,
+    wholeApplies = true
 ): OpDecision[] {
     const applied = o.applied_version_id !== "" && !o.undone;
     if (applied && (dreamState === "applied" || dreamState === "partly_applied")) return ["undo"];
-    const decided = dreamState === "applied" || dreamState === "partly_applied" || dreamState === "refused";
+    const decided = dreamState === "applied" || dreamState === "partly_applied" || dreamState === "refused" || (dreamState === "ready" && !wholeApplies);
     if (o.check === "refused" && o.applied_version_id === "" && decided) return ["applyAnyway"];
     return [];
 }

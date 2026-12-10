@@ -415,6 +415,14 @@ describe("Memory → Dreams: checks and one operation at a time", () => {
         expect(screen.queryByRole("button", { name: "Restore as a new version" })).toBeNull();
     });
 
+    it("offers apply anyway on a ready dream only when every operation was refused", async () => {
+        await open(dream({ state: "ready" }), [checked({ check: "refused", check_by: "checker", check_why: "no" })]);
+        expect(screen.getByRole("button", { name: "Apply anyway" })).toBeTruthy();
+        cleanup();
+        await open(dream({ state: "ready" }), [checked({ check: "refused", check_by: "checker", check_why: "no" }), checked({ id: "o2", filename: "other.md" })]);
+        expect(screen.queryByRole("button", { name: "Apply anyway" })).toBeNull();
+    });
+
     it("offers a refused dream no whole-dream decision, and a partly applied one a revert", async () => {
         await open(dream({ state: "refused" }), [checked({ check: "refused", check_by: "rule", check_why: "x" })]);
         expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();

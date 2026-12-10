@@ -118,6 +118,8 @@ function OpView(props: {
     op: DreamOpView;
     dreamId: string;
     dreamState: string;
+    /** Whether the whole dream's Apply has an operation to apply: one no check refused. */
+    wholeApplies: boolean;
     onChanged: (r: DreamDecisionResult) => Promise<void>;
 }): JSX.Element {
     const flags = () => listOf(props.op.flags);
@@ -200,9 +202,9 @@ function OpView(props: {
                     </div>
                 </div>
             </Show>
-            <Show when={stale().length === 0 && opDecisionsFor(props.dreamState, props.op).length > 0}>
+            <Show when={stale().length === 0 && opDecisionsFor(props.dreamState, props.op, props.wholeApplies).length > 0}>
                 <div class="dreams-decisions">
-                    <For each={opDecisionsFor(props.dreamState, props.op)}>
+                    <For each={opDecisionsFor(props.dreamState, props.op, props.wholeApplies)}>
                         {(kind) => (
                             <Button density="compact" busy={busy() === kind} disabled={busy() !== null} onClick={() => run(kind)}>
                                 {t(OP_LABELS[kind])}
@@ -309,7 +311,7 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                             </p>
                             <ul class="dreams-ops">
                                 <For each={g().ops}>
-                                    {(op) => <OpView op={op} dreamId={props.dream.id} dreamState={props.state} onChanged={changed} />}
+                                    {(op) => <OpView op={op} dreamId={props.dream.id} dreamState={props.state} wholeApplies={g().ops.some((o) => o.check !== "refused")} onChanged={changed} />}
                                 </For>
                             </ul>
                         </Show>

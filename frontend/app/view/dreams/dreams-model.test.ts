@@ -179,6 +179,7 @@ describe("what the checks said", () => {
         expect(opDecisionsFor("partly_applied", o({ check: "refused" }))).toEqual(["applyAnyway"]);
         expect(opDecisionsFor("refused", o({ check: "refused" }))).toEqual(["applyAnyway"]);
         expect(opDecisionsFor("ready", o({ check: "refused" }))).toEqual([]);
+        expect(opDecisionsFor("ready", o({ check: "refused" }), false)).toEqual(["applyAnyway"]);
         expect(opDecisionsFor("refused", o({ check: "approved" }))).toEqual([]);
         expect(opDecisionsFor("held", o({ check: "refused" }))).toEqual([]);
         expect(opDecisionsFor("failed", o({ applied_version_id: "v1" }))).toEqual([]);
