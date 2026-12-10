@@ -52,6 +52,10 @@ pub fn record(agent: &str, person: &str, text: &str, at: i64) {
     let text = (!text.is_empty() && text.len() <= MAX_QUOTE_TEXT_BYTES).then(|| text.to_string());
     let mut all = record_lock();
     let kept = all.entry(key_of(agent)).or_default();
+    // The same words noted twice (two delivery paths for one message) are one message, not two in the same second.
+    if kept.iter().any(|h| h.at == at && h.person == person && h.text == text) {
+        return;
+    }
     kept.push_back(Heard { person: person.to_string(), text, at });
     while kept.len() > PER_AGENT {
         kept.pop_front();
@@ -73,13 +77,17 @@ pub fn mark_seconds(marked: &str) -> Option<i64> {
 }
 
 /// Note a message the machine just marked as the person's own, if it is one: `typed` is what the person wrote and `marked` what
-/// the agent receives (`MessageOrigin::as_model_text`). Anything else the machine delivers is not noted.
-pub fn note_person_input(from: &crate::backend::message_origin::MessageOrigin, agent: &str, typed: &str, marked: &str) {
+/// the agent receives (`MessageOrigin::as_model_text`). Anything else the machine delivers is not noted. `agents` are the
+/// names the agent goes by (its live name and the id it was started with): a send names it by either, so it is kept under each.
+pub fn note_person_input(from: &crate::backend::message_origin::MessageOrigin, agents: &[&str], typed: &str, marked: &str) {
     if from.kind != crate::backend::blockcontroller::health::TriggerKind::User {
         return;
     }
     if let Some(at) = mark_seconds(marked) {
-        record(agent, &local_person_handle(), typed, at);
+        let person = local_person_handle();
+        for agent in agents {
+            record(agent, &person, typed, at);
+        }
     }
 }
 
