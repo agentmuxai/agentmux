@@ -83,6 +83,10 @@ interface FreezeState {
     // capture from scratch (which would forfeit the prewarm head start).
     // Resolves true when it set a snapshot, false when there was no frame.
     inflight: Promise<boolean> | null;
+    // The capture the reveal's own ask started, if it is still running: its retry waits on that one. A capture from
+    // the cover's clip or a prewarm is not reused there — it was taken before the page settled (see
+    // handleFreezeRefresh).
+    revealInflight: Promise<boolean> | null;
     clearTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -250,9 +254,11 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
  * Only panes on screen under the cover answer: a pane in a hidden window tab is laid out at its last real size,
  * so its own rect would look like it, but its placeholder says otherwise.
  *
- * The reveal asks again when the first frame missed its short cap (`workspace.tsx`), and that second ask must wait
- * on the capture already running: a second screenshot renders the page twice and makes the reveal wait for both,
- * which is exactly the cover time the hold is meant to spend once (task #49764).
+ * The reveal asks again when the first frame missed its short cap (`workspace.tsx`), and that second ask waits on
+ * the capture the FIRST ask started: a second screenshot renders the page twice and makes the reveal wait for both,
+ * which is exactly the cover time the hold is meant to spend once (task #49764). A capture the cover's own clip (or
+ * a prewarm) started is not reused, however recent it is in wall time: it was taken before the page settled, and a
+ * late answer does not make its pixels fresh (#9776).
  */
 function handleFreezeRefresh(f: FreezeState, e: Event): void {
     if (!tabSwitchCoverHoldsPanes()) return;
@@ -260,7 +266,12 @@ function handleFreezeRefresh(f: FreezeState, e: Event): void {
     if (!el || isInHiddenPaneTab(el)) return;
     if (!freezeGatesOpen(f)) return;
     cancelFreezeClear(f);
-    (e as CustomEvent).detail?.wait?.(f.inflight ?? captureFreezeFrame(f));
+    const capture = f.revealInflight ?? captureFreezeFrame(f);
+    if (f.revealInflight == null) f.revealInflight = capture;
+    void capture.finally(() => {
+        if (f.revealInflight === capture) f.revealInflight = null;
+    });
+    (e as CustomEvent).detail?.wait?.(capture);
 }
 
 export function useFreezeFrame(params: FreezeParams): FreezeFrame {
@@ -273,6 +284,7 @@ export function useFreezeFrame(params: FreezeParams): FreezeFrame {
         setStyle: setFreezeStyle,
         token: 0,
         inflight: null,
+        revealInflight: null,
         clearTimer: null,
     };
     const onFreezePrewarm = () => prewarmFreeze(f);
