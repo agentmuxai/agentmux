@@ -30,6 +30,11 @@ pub(crate) const ROUTE_TOKEN_VAR: &str = "AGENTMUX_ROUTE_TOKEN";
 pub(crate) const ROUTE_MODEL_VAR: &str = "AGENTMUX_ROUTE_MODEL";
 pub(crate) const ROUTE_NAME_VAR: &str = "AGENTMUX_ROUTE_MODEL_NAME";
 pub(crate) const ROUTE_CONTEXT_VAR: &str = "AGENTMUX_ROUTE_CONTEXT";
+/// The variable OpenCode takes a whole config from, and the id of the provider the route is given in it.
+const OPENCODE_CONFIG_VAR: &str = "OPENCODE_CONFIG_CONTENT";
+const OPENCODE_PROVIDER: &str = "agentmux";
+/// The most output OpenCode is told a route model gives in one answer.
+const OPENCODE_MAX_OUTPUT: u32 = 32_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
@@ -121,6 +126,43 @@ fn env_for_grok(route: &Route, model: &Model, token: &str, local_url: &str) -> V
     ]
 }
 
+/// The variables that point OpenCode at the gateway on `route`. OpenCode takes a config from `OPENCODE_CONFIG_CONTENT`,
+/// over the person's global and project files, so nothing is written to disk: a provider of its own that speaks Messages,
+/// with the route's model, and the only provider enabled. The token is named there, not written. `own` is the content the
+/// agent's own environment carried; its other settings are kept. Checked on 1.19.6 over ACP against a local stand-in.
+fn env_for_opencode(route: &Route, model: &Model, token: &str, local_url: &str, own: Option<&str>) -> Vec<(String, String)> {
+    use serde_json::{json, Value};
+    let mut config = own.and_then(|text| serde_json::from_str::<Value>(text).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let context = model.compact_budget().unwrap_or(model.context);
+    let mut entry = json!({
+        "name": model.label,
+        "tool_call": model.tools,
+        "reasoning": model.thinking,
+        "attachment": model.images,
+        "limit": { "context": context, "output": context.min(OPENCODE_MAX_OUTPUT) },
+    });
+    if model.images {
+        entry["modalities"] = json!({ "input": ["text", "image"], "output": ["text"] });
+    }
+    let picked = format!("{OPENCODE_PROVIDER}/{}", model.id);
+    config["model"] = json!(picked);
+    config["small_model"] = json!(picked);
+    config["enabled_providers"] = json!([OPENCODE_PROVIDER]);
+    if !config["provider"].is_object() {
+        config["provider"] = json!({});
+    }
+    config["provider"][OPENCODE_PROVIDER] = json!({
+        "npm": "@ai-sdk/anthropic",
+        "name": route.label,
+        "options": {
+            "baseURL": format!("{}{PATH_PREFIX}{}/v1", local_url.trim_end_matches('/'), route.id),
+            "apiKey": format!("{{env:{ROUTE_TOKEN_VAR}}}"),
+        },
+        "models": { (model.id): entry },
+    });
+    vec![(OPENCODE_CONFIG_VAR.to_string(), config.to_string()), (ROUTE_TOKEN_VAR.to_string(), token.to_string())]
+}
+
 /// The variables that point Claude Code at the gateway's key route: its address and the agent's token. No model is
 /// named (the harness asks for the models it always does and the key's account answers), and `ANTHROPIC_API_KEY` is
 /// emptied so no other key is used. The key is not among them: it stays in the keychain.
@@ -181,6 +223,10 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     match def.provider.as_str() {
         "hermes" => env_vars.extend(env_for_hermes(route, model, &token, &local_url)),
         "grok" => env_vars.extend(env_for_grok(route, model, &token, &local_url)),
+        "opencode" => {
+            let own = env_vars.get(OPENCODE_CONFIG_VAR).cloned();
+            env_vars.extend(env_for_opencode(route, model, &token, &local_url, own.as_deref()));
+        }
         _ => merge_route_env(env_vars, route, model, &token, &local_url),
     }
     clear_refusal_on_launch(mstore, block_id);
@@ -216,6 +262,27 @@ fn merge_route_env(env_vars: &mut HashMap<String, String>, route: &Route, model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_is_given_one_provider_with_the_routes_model_and_no_key() {
+        let route = catalog::route("openrouter").unwrap();
+        let model = route.model("deepseek/deepseek-v4.1-flash-1017").unwrap();
+        let own = r#"{"theme":"mine","model":"anthropic/x","provider":{"other":{"name":"kept"}}}"#;
+        let env: HashMap<_, _> = env_for_opencode(route, model, "amxg_tok", "http://127.0.0.1:4000/", Some(own)).into_iter().collect();
+        let text = &env[OPENCODE_CONFIG_VAR];
+        let config: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(config["model"], format!("agentmux/{}", model.id));
+        assert_eq!(config["small_model"], config["model"]);
+        assert_eq!(config["enabled_providers"], serde_json::json!(["agentmux"]));
+        assert_eq!(config["provider"]["agentmux"]["options"]["baseURL"], "http://127.0.0.1:4000/api/v1/model/openrouter/v1");
+        assert_eq!(config["provider"]["agentmux"]["options"]["apiKey"], "{env:AGENTMUX_ROUTE_TOKEN}");
+        assert_eq!(config["provider"]["agentmux"]["models"][model.id]["limit"]["context"], model.compact_budget().unwrap_or(model.context));
+        assert_eq!((config["theme"].as_str(), config["provider"]["other"]["name"].as_str()), (Some("mine"), Some("kept")), "the agent's own settings stay");
+        assert!(!text.contains("amxg_tok"), "the token stays in its variable");
+        assert_eq!(env[ROUTE_TOKEN_VAR], "amxg_tok");
+        let from_nothing: HashMap<_, _> = env_for_opencode(route, model, "t", "http://h", Some("not json")).into_iter().collect();
+        assert!(from_nothing[OPENCODE_CONFIG_VAR].contains("agentmux"));
+    }
 
     #[test]
     fn grok_is_given_what_its_config_is_written_from_and_never_a_key() {
