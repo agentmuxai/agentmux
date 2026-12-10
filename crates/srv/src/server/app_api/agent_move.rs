@@ -315,6 +315,8 @@ async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, jou
     let mut file = std::fs::File::open(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
     let total = chunk_count(file.metadata().map_err(internal)?.len());
     let mut buf = vec![0u8; CHUNK_BYTES as usize];
+    // A long conversation is thousands of chunks: a set, not a list, says which are still to send.
+    let missing: std::collections::HashSet<u64> = missing.into_iter().collect();
     for index in 0..total {
         let filled = read_full(&mut file, &mut buf).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
         if !missing.contains(&index) {
@@ -368,8 +370,9 @@ fn history_facts(state: &AppState, target: &crate::backend::storage::AgentDefini
         Ok(found) if found.is_empty() => json!({ "conversations": 0, "note": "the history store holds no conversation of this agent, so none would be carried" }),
         Ok(found) => {
             let bytes: i64 = found.iter().map(|c| c.size).sum();
-            let cap = crate::backend::agent_archive::build::MAX_HISTORY_RAW_BYTES;
-            let note = if bytes > cap { format!("{} MiB of conversation; the newest {} MiB would be carried", bytes >> 20, cap >> 20) } else { format!("{} MiB of conversation; all of it would be carried", bytes >> 20) };
+            // The archive's own ceiling is the only thing that leaves any of it behind; a long conversation goes in parts.
+            let cap = crate::backend::agent_archive::Limits::default().max_total_bytes as i64;
+            let note = if bytes > cap { format!("{} MiB of conversation, more than an archive holds ({} GiB); the newest of it would be carried and the rest left here", bytes >> 20, cap >> 30) } else { format!("{} MiB of conversation; all of it would be carried, in parts", bytes >> 20) };
             json!({ "conversations": found.len(), "bytes": bytes, "note": note })
         }
     }

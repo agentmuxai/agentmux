@@ -63,27 +63,73 @@ pub fn render(store: &FileStore, zone: &str) -> Result<String, StoreError> {
     Ok(compact_ndjson(&output, &live))
 }
 
-/// The compact form of the newest part of one session: the last `max_bytes` of its `output` from the first whole line, and
-/// `output.live`, read in one snapshot. For a session too large to carry whole; the part before is left out, not rendered.
-pub fn render_tail(store: &FileStore, zone: &str, max_bytes: i64) -> Result<String, StoreError> {
+/// How much of a session one part of an archive holds.
+pub const SEGMENT_BYTES: i64 = 64 << 20;
+
+/// One whole-line piece of a session's `output`: the bytes, the offset just after them (the next piece starts there), and the
+/// size of `output` when it was read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub bytes: Vec<u8>,
+    pub next: i64,
+    pub size: i64,
+}
+
+/// The piece of `output` that starts at `from` (a line start) and ends after a whole line, taking about `max` bytes; a line
+/// longer than that is taken whole. Empty (`next` = `from`) at the end of the file.
+pub fn read_segment(store: &FileStore, zone: &str, from: i64, max: i64) -> Result<Segment, StoreError> {
     store.read_snapshot(|r| {
-        let Some(file) = r.file(zone, OUTPUT_FILE)? else { return Ok(String::new()) };
-        let start = (file.size - max_bytes.max(0)).max(0);
-        let mut output = r.bytes(zone, OUTPUT_FILE, start, file.size - start)?.unwrap_or_default();
-        if start > 0 {
-            // The cut is inside a line: begin at the next one.
-            match output.iter().position(|b| *b == b'\n') {
-                Some(i) => {
-                    output.drain(..=i);
+        let Some(file) = r.file(zone, OUTPUT_FILE)? else { return Ok(Segment { bytes: Vec::new(), next: from, size: 0 }) };
+        let size = file.size;
+        if from >= size {
+            return Ok(Segment { bytes: Vec::new(), next: from, size });
+        }
+        let mut end = (from + max.max(1)).min(size);
+        let mut bytes = r.bytes(zone, OUTPUT_FILE, from, end - from)?.unwrap_or_default();
+        if end < size {
+            // Cut after the last whole line; a line that fills the piece is read on until it ends.
+            while !bytes.contains(&b'\n') && end < size {
+                let more = (end + (1 << 20)).min(size);
+                bytes.extend(r.bytes(zone, OUTPUT_FILE, end, more - end)?.unwrap_or_default());
+                end = more;
+            }
+            if end < size {
+                if let Some(at) = bytes.iter().rposition(|b| *b == b'\n') {
+                    bytes.truncate(at + 1);
                 }
-                None => output.clear(),
             }
         }
-        let live = match r.file(zone, LIVE_FILE)? {
-            Some(f) if f.size > 0 => r.bytes(zone, LIVE_FILE, 0, f.size)?.unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        Ok(compact_ndjson(&output, &live))
+        let next = from + bytes.len() as i64;
+        Ok(Segment { bytes, next, size })
+    })
+}
+
+/// The offset of the first line that starts at or after `from` (`from` itself at 0 or on a line start), for starting the newest
+/// part of a session at a whole line.
+pub fn line_start_at_or_after(store: &FileStore, zone: &str, from: i64) -> Result<i64, StoreError> {
+    if from <= 0 {
+        return Ok(0);
+    }
+    store.read_snapshot(|r| {
+        let Some(file) = r.file(zone, OUTPUT_FILE)? else { return Ok(from) };
+        let mut at = from - 1;
+        while at < file.size {
+            let stop = (at + (1 << 20)).min(file.size);
+            let window = r.bytes(zone, OUTPUT_FILE, at, stop - at)?.unwrap_or_default();
+            if let Some(i) = window.iter().position(|b| *b == b'\n') {
+                return Ok(at + i as i64 + 1);
+            }
+            at = stop;
+        }
+        Ok(file.size)
+    })
+}
+
+/// What `output.live` holds (a reply in progress), or nothing.
+pub fn read_live(store: &FileStore, zone: &str) -> Result<Vec<u8>, StoreError> {
+    store.read_snapshot(|r| match r.file(zone, LIVE_FILE)? {
+        Some(f) if f.size > 0 => Ok(r.bytes(zone, LIVE_FILE, 0, f.size)?.unwrap_or_default()),
+        _ => Ok(Vec::new()),
     })
 }
 
@@ -198,17 +244,40 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_part_of_a_session_begins_at_a_whole_line() {
+    fn a_session_is_read_in_pieces_that_end_at_whole_lines_and_together_are_all_of_it() {
         let fs = FileStore::open_in_memory().unwrap();
-        let lines = [user("one"), assistant("m1", "first answer"), user("two"), assistant("m2", "second answer")];
+        let lines = [user("one"), assistant("m1", "first answer"), user("two"), assistant("m2", "second answer"), user("three")];
         let body = lines.join("\n") + "\n";
         put(&fs, "agent:agent-1:current", OUTPUT_FILE, &body);
-        // Room for the last two lines and the end of the one before: that one is cut and dropped whole.
-        let room = (lines[2].len() + lines[3].len() + 2 + 5) as i64;
-        assert_eq!(render_tail(&fs, "agent:agent-1:current", room).unwrap(), format!("{}\n{}\n", lines[2], lines[3]));
-        // All of it when it fits, and nothing for a session that is not there.
-        assert_eq!(render_tail(&fs, "agent:agent-1:current", 1 << 20).unwrap(), body);
-        assert_eq!(render_tail(&fs, "agent:nobody:current", 10).unwrap(), "");
+        let mut got = Vec::new();
+        let (mut at, mut pieces) = (0, 0);
+        loop {
+            let seg = read_segment(&fs, "agent:agent-1:current", at, (lines[0].len() + 10) as i64).unwrap();
+            if seg.bytes.is_empty() {
+                break;
+            }
+            assert!(seg.bytes.ends_with(b"\n"), "a piece ends at a line: {:?}", String::from_utf8_lossy(&seg.bytes));
+            got.extend(seg.bytes);
+            at = seg.next;
+            pieces += 1;
+        }
+        assert_eq!(String::from_utf8(got).unwrap(), body);
+        assert!(pieces > 1 && pieces <= lines.len(), "{pieces}");
+        // A line longer than a piece is taken whole.
+        assert_eq!(read_segment(&fs, "agent:agent-1:current", 0, 3).unwrap().bytes, format!("{}\n", lines[0]).into_bytes());
+        // Nothing for a session that is not there.
+        assert!(read_segment(&fs, "agent:nobody:current", 0, 10).unwrap().bytes.is_empty());
+    }
+
+    #[test]
+    fn a_newest_part_starts_at_a_line_start() {
+        let fs = FileStore::open_in_memory().unwrap();
+        let lines = [user("one"), user("two"), user("three")];
+        put(&fs, "agent:agent-1:current", OUTPUT_FILE, &(lines.join("\n") + "\n"));
+        let second = lines[0].len() as i64 + 1;
+        assert_eq!(line_start_at_or_after(&fs, "agent:agent-1:current", 0).unwrap(), 0);
+        assert_eq!(line_start_at_or_after(&fs, "agent:agent-1:current", second).unwrap(), second);
+        assert_eq!(line_start_at_or_after(&fs, "agent:agent-1:current", second + 3).unwrap(), second + lines[1].len() as i64 + 1);
     }
 
     #[test]

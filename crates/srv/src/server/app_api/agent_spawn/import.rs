@@ -62,6 +62,13 @@ struct Loaded {
     parsed: ParsedDefinition,
 }
 
+impl Plan {
+    /// How many conversations the archive holds: a long one is several parts of one.
+    fn conversations(&self) -> usize {
+        self.sessions.iter().filter_map(|(part, _)| place::session_zone(&self.uid, part)).collect::<std::collections::HashSet<_>>().len()
+    }
+}
+
 /// What an import would make here.
 struct Plan {
     mode: Mode,
@@ -130,7 +137,7 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         one_line(&loaded.manifest.source.os, 12),
         origin_line(&plan, &loaded),
         plan.memory.len(),
-        plan.sessions.len(),
+        plan.conversations(),
         (size >> 20).max(1),
         one_line(&plan.name, 60),
     ) + &plan.route_line;
@@ -147,7 +154,7 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     match outcome {
         Ok((loaded, plan, extra)) => {
             state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
-            audit(state, &leader, &plan.name, true, None, &format!("imported {} ({} memory files, {} conversations)", plan.uid, plan.memory.len(), plan.sessions.len()));
+            audit(state, &leader, &plan.name, true, None, &format!("imported {} ({} memory files, {} conversations)", plan.uid, plan.memory.len(), plan.conversations()));
             Ok(report(&loaded, &plan, false, Some(extra)))
         }
         Err(e) => {
@@ -277,6 +284,8 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             sessions.push((part.path.clone(), part.size));
         }
     }
+    // The parts of a long conversation go in by the order of their names.
+    sessions.sort();
     Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source })
 }
 
@@ -336,11 +345,17 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
                 undo(&zones, &[]);
                 return Err(fail(e.to_string()));
             }
-            if let Err(e) = place::place_session(gfs, &zone, &place::strip_foreign_marks(&bytes)) {
+            // The first part of a conversation makes it; the parts after it, which a long one has, are added at its end.
+            let first = !zones.contains(&zone);
+            let stripped = place::strip_foreign_marks(&bytes);
+            let placed = if first { place::place_session(gfs, &zone, &stripped) } else { place::append_session(gfs, &zone, &stripped) };
+            if first {
+                zones.push(zone);
+            }
+            if let Err(e) = placed {
                 undo(&zones, &[]);
                 return Err(fail(format!("{part}: {e}")));
             }
-            zones.push(zone);
         }
         extra.sessions_placed = zones.len();
     }
@@ -360,7 +375,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         signature: origin_line(&plan, loaded),
         dropped: loaded.parsed.dropped.clone(),
         memory_files: plan.memory.len(),
-        sessions: plan.sessions.len(),
+        sessions: plan.conversations(),
     };
     let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
@@ -493,7 +508,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
             "signature": origin_line(plan, loaded),
             "verified": plan.origin.verified(),
         },
-        "carries": { "memory_files": plan.memory.len(), "memory_bytes": sum(&plan.memory), "conversations": plan.sessions.len(), "conversation_bytes": sum(&plan.sessions) },
+        "carries": { "memory_files": plan.memory.len(), "memory_bytes": sum(&plan.memory), "conversations": plan.conversations(), "conversation_bytes": sum(&plan.sessions) },
         "dropped_settings": loaded.parsed.dropped,
         "blockers": plan.blockers,
         "warnings": warnings,
