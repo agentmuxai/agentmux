@@ -1,0 +1,41 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-retry-a-request",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: try a request again before giving up",
+  "description": "A Web request step that is allowed to try again when the site is busy or fails, and a message that says plainly when it still did not work.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "title": "Repository",
+        "description": "A GitHub repository, as owner/name, such as: nodejs/node."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "repo",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}
