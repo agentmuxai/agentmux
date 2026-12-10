@@ -144,7 +144,7 @@ pub(crate) async fn caller_middleware(
         )
             .into_response();
     }
-    // A token is honoured only from the process tree of the agent it was issued to. A container's token is its own grant
+    // A token is honoured only when its sender is identified as inside its agent's process tree. A container's token is its own grant
     // (`pinned`), carried by its own credential, and is not read from here.
     if let (Caller::Agent { uid }, None, None) = (&caller, &pinned, &host_grant) {
         let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);

@@ -3,7 +3,8 @@
 
 //! An agent's token is honoured only from the process tree of the agent it was issued to. A request that carries a token is
 //! tied to the process that holds the other end of its connection; the token is honoured only when that process is inside the
-//! tree of the agent the token names. A process outside every agent's tree, or inside another agent's, is refused.
+//! tree of the agent the token names. A process outside every agent's tree, or inside another agent's, is refused, and so is a
+//! sender whose process cannot be identified. Every refusal of a token logs one line with the reason.
 //!
 //! A sender on this host that reached srv by an address other than IPv4 loopback (the host's own LAN address, `::1`) cannot be
 //! placed in a tree, and is refused: the agent's own tools connect over IPv4 loopback.
@@ -12,7 +13,8 @@
 //! exited and been replaced by init is no longer in the agent's tree and is refused: run the call from the agent's shell, or keep
 //! the process's parent running.
 //!
-//! A sender whose process cannot be determined is counted (`m4.token_origin_undetermined`), once per connection.
+//! A sender whose process cannot be determined is counted (`m4.token_origin_undetermined`), once per connection. A request
+//! with no token from such a sender is admitted ([`decide_untokened`]).
 //!
 //! The answer is kept per connection for [`TTL`], so a connection that keeps its socket open is looked up once.
 
@@ -47,7 +49,7 @@ pub(crate) enum Located {
 pub(crate) enum Verdict {
     Honour,
     Refuse,
-    /// The process could not be determined: counted.
+    /// The process could not be determined and the request carries no token: served, and counted.
     AdmitUndetermined,
 }
 
@@ -55,13 +57,23 @@ pub(crate) enum Verdict {
 pub(crate) fn decide(token_uid: &str, located: &Located) -> Verdict {
     match located {
         Located::Agent(uid) if uid == token_uid => Verdict::Honour,
-        Located::Agent(_) | Located::NoAgent | Located::ThisHostUnplaced => Verdict::Refuse,
-        Located::Undetermined => Verdict::AdmitUndetermined,
+        Located::Agent(_) | Located::NoAgent | Located::ThisHostUnplaced | Located::Undetermined => Verdict::Refuse,
+    }
+}
+
+/// Why a token was refused, for its log line. `pid`: the process found at the other end, when there was one.
+fn reason(located: &Located, pid: Option<u32>) -> &'static str {
+    match located {
+        Located::Agent(_) => "the sender is in another agent's process tree",
+        Located::NoAgent => "the sender is in no agent's process tree",
+        Located::ThisHostUnplaced => "the sender is on this computer, by an address the process lookup does not cover",
+        Located::Undetermined if pid.is_some() => "the sender's process could not be placed in a tree",
+        Located::Undetermined => "no process could be found for the sender",
     }
 }
 
 /// What a refused request is told.
-pub(crate) const REFUSED_TEXT: &str = "this credential is honoured only from the agent's own process tree: this process is not in it (or left it when its parent exited): run the call from the agent's shell, or keep the process's parent running";
+pub(crate) const REFUSED_TEXT: &str = "this credential is honoured only from the agent's own process tree: this process could not be identified as part of it (it is outside it, or left it when its parent exited): run the call from the agent's shell, or keep the process's parent running";
 
 struct Kept {
     at: Instant,
@@ -191,16 +203,12 @@ pub(crate) async fn check_sender(state: &AppState, sender: &Sender, uid: &str) -
         Sender::Found(located) => (located.clone(), None),
     };
     let verdict = decide(uid, &located);
-    match verdict {
-        Verdict::Refuse => {
-            crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_refused");
-            tracing::warn!(token_uid = uid, peer_pid = ?pid, found = ?located, "jekt endpoint: an agent's token was refused: it came from outside the process tree of the agent it was issued to");
-        }
-        Verdict::AdmitUndetermined => {
-            crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
-            tracing::warn!(peer_pid = ?pid, "jekt endpoint: the process that sent an agent's token could not be determined");
-        }
-        Verdict::Honour => {}
+    if located == Located::Undetermined {
+        crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
+    }
+    if verdict == Verdict::Refuse {
+        crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_refused");
+        tracing::warn!(token_uid = uid, peer_pid = ?pid, found = ?located, reason = reason(&located, pid), "jekt endpoint: an agent's token was refused: its sender could not be identified as that agent's");
     }
     verdict
 }
@@ -222,7 +230,7 @@ async fn located_of(state: &AppState, conn: Option<Conn>) -> (Located, Option<Co
             keep(conn.id, found, now);
             if located == Located::Undetermined {
                 crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
-                tracing::warn!(peer = %conn.peer, "the process that sent an agent's token could not be determined");
+                tracing::warn!(peer = %conn.peer, "the process at the other end of a connection could not be determined");
             }
             located
         }
@@ -232,14 +240,17 @@ async fn located_of(state: &AppState, conn: Option<Conn>) -> (Located, Option<Co
 
 /// What to do with a request on `conn` (`None`: the connection's own address is not known) that carries the token of `uid`.
 pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Verdict {
+    // Both of srv's listeners record each connection. A test's router does not, and has no sender to ask about.
+    if cfg!(test) && conn.is_none() {
+        return Verdict::AdmitUndetermined;
+    }
     let (located, conn) = located_of(state, conn).await;
     let verdict = decide(uid, &located);
-    if let (Verdict::Refuse, Some(conn)) = (verdict, conn) {
+    if verdict == Verdict::Refuse {
         crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_refused");
-        let (first, pid) = first_refusal(conn.id);
-        if first {
-            log_refusal(Some(uid), conn.peer, pid, &located).await;
-        }
+        // Every refusal is logged; the program's name is looked up for a connection's first one.
+        let (first, pid) = conn.map_or((true, None), |conn| first_refusal(conn.id));
+        log_refusal(Some(uid), conn.map(|c| c.peer), pid, &located, first).await;
     }
     verdict
 }
@@ -263,15 +274,16 @@ pub(crate) async fn check_untokened(state: &AppState, conn: Option<Conn>) -> Ver
         crate::backend::agent_resolve::record_uid_fallback("m4.untokened_agent_refused");
         let (first, pid) = first_refusal(conn.id);
         if first {
-            log_refusal(None, conn.peer, pid, &located).await;
+            log_refusal(None, Some(conn.peer), pid, &located, true).await;
         }
     }
     verdict
 }
 
-/// One warning for a refused connection: whose token it carried (`None`: none) and who sent it, never the token.
-async fn log_refusal(uid: Option<&str>, peer: SocketAddr, pid: Option<u32>, located: &Located) {
-    let image = match pid {
+/// One warning for a refusal: whose token it carried (`None`: none), who sent it and why, never the token. `name_it`:
+/// also look up the sender's program name.
+async fn log_refusal(uid: Option<&str>, peer: Option<SocketAddr>, pid: Option<u32>, located: &Located, name_it: bool) {
+    let image = match pid.filter(|_| name_it) {
         Some(pid) => tokio::task::spawn_blocking(move || {
             agentmux_procstats::snapshot().ok().and_then(|all| all.into_iter().find(|p| p.pid == pid)).map(|p| p.name)
         })
@@ -284,14 +296,15 @@ async fn log_refusal(uid: Option<&str>, peer: SocketAddr, pid: Option<u32>, loca
     match uid {
         Some(uid) => tracing::warn!(
             token_uid = uid,
-            %peer,
+            ?peer,
             peer_pid = ?pid,
             peer_image = image,
             found = ?located,
-            "an agent's token was refused: it came from outside the process tree of the agent it was issued to"
+            reason = reason(located, pid),
+            "an agent's token was refused: its sender could not be identified as that agent's"
         ),
         None => tracing::warn!(
-            %peer,
+            ?peer,
             peer_pid = ?pid,
             peer_image = image,
             found = ?located,
@@ -349,18 +362,24 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_is_logged_once_per_connection() {
+    fn a_connections_first_refusal_is_told_from_its_later_ones() {
         let now = Instant::now();
         let mut table = Table::new();
         put_in(&mut table, 5, Found { located: Located::NoAgent, pid: Some(4242) }, now);
         assert_eq!(first_refusal_in(&mut table, 5), (true, Some(4242)));
         assert_eq!(first_refusal_in(&mut table, 5), (false, Some(4242)));
-        assert_eq!(first_refusal_in(&mut table, 6).0, true, "a connection no longer kept is logged again");
+        assert_eq!(first_refusal_in(&mut table, 6).0, true, "a connection no longer kept counts as new");
     }
 
     #[test]
-    fn a_process_that_could_not_be_determined_is_counted() {
-        assert_eq!(decide("uid-a", &Located::Undetermined), Verdict::AdmitUndetermined);
+    fn a_sender_that_could_not_be_identified_is_refused_a_token_and_served_without_one() {
+        assert_eq!(decide("uid-a", &Located::Undetermined), Verdict::Refuse);
+        assert_eq!(decide_untokened(&Located::Undetermined), Verdict::AdmitUndetermined);
+    }
+
+    #[test]
+    fn a_refusal_says_whether_a_process_was_found() {
+        assert_ne!(reason(&Located::Undetermined, None), reason(&Located::Undetermined, Some(7)));
     }
 
     #[test]

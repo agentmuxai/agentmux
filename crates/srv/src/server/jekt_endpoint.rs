@@ -9,7 +9,8 @@
 //! The address is derived from the data home (`agentmux_common::jekt_local`), never from `AGENTMUX_*`, and
 //! the instance key is neither used nor accepted.
 //!
-//! A token is honoured only from the process tree of the agent it was issued to, as on srv's HTTP API (`token_origin`).
+//! A token is honoured only when its sender's process can be identified as the agent's it was issued to, as on srv's HTTP
+//! API (`token_origin`).
 //!
 //! It serves two calls and nothing else:
 //!
@@ -156,8 +157,8 @@ async fn resolve_token(state: &AppState, token: &str, sender: &Sender) -> Result
         return Err("the token is not one this AgentMux issued (or it belongs to another channel)");
     };
     match token_origin::check_sender(state, sender, &uid).await {
-        Verdict::Refuse => Err(token_origin::REFUSED_TEXT),
-        Verdict::Honour | Verdict::AdmitUndetermined => Ok(uid),
+        Verdict::Honour => Ok(uid),
+        Verdict::Refuse | Verdict::AdmitUndetermined => Err(token_origin::REFUSED_TEXT),
     }
 }
 
