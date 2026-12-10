@@ -29,7 +29,7 @@ vi.mock("@/app/store/agent-grants", () => ({
     setUsesGoogleWithoutAsking: (...args: unknown[]) => setGoogle(...args),
 }));
 import { MENU_ICON } from "@/app/util/menu-icons";
-import { agentBodyMenuItems as menuTop, agentBodyMenuTail, type AgentBodyMenuHost } from "./agent-body-menu";
+import { agentBodyMenuItems as menuTop, agentBodyMenuTail, showsConversation, type AgentBodyMenuHost } from "./agent-body-menu";
 /** The pane's rows with "More" after them, as the menu shows them once the shared pane rows are set between. */
 const agentBodyMenuItems = (h: AgentBodyMenuHost): ContextMenuItem[] => [...menuTop(h), ...agentBodyMenuTail(h)];
 
@@ -162,6 +162,13 @@ describe("agentBodyMenuItems", () => {
     it("has no menu on a history tab", () => {
         const history = host({ meta: { agentId: "uid-x", "agent:historyTabFor": "uid-x" }, find: vi.fn() });
         expect(agentBodyMenuItems(history)).toEqual([]);
+    });
+
+    it("shows a conversation only for a live agent: not the picker, not a history tab", () => {
+        expect(showsConversation({ agentId: "uid-x" })).toBe(true);
+        expect(showsConversation({})).toBe(false);
+        expect(showsConversation(undefined)).toBe(false);
+        expect(showsConversation({ agentId: "uid-x", "agent:historyTabFor": "uid-x" })).toBe(false);
     });
 
     it("has no menu before an agent is loaded", () => {

@@ -27,7 +27,7 @@ import { recallHarnessChoice } from "./remembered-runtime";
 import { checkNodejsForProvider, ensureProviderAuthDir, resolveCliBin, resolveEffectiveLaunchProvider, resolveLaunchRuntime, commitLaunch } from "./agent-launch-env";
 import { resolveForkSessionArgs } from "./fork-session-args";
 import { HISTORY_TAB_FOR_META_KEY, historyTabLabel } from "./open-history-tab";
-import { agentBodyMenuItems, agentBodyMenuTail, type AgentBodyMenuHost } from "./agent-body-menu";
+import { agentBodyMenuItems, agentBodyMenuTail, showsConversation, type AgentBodyMenuHost } from "./agent-body-menu";
 import { shortcutFor } from "@/app/keybindings";
 import { requestShutdown } from "./shutdown/shut-down-agent";
 import type { ModalLayerRequest } from "@/app/element/modal-layer";
@@ -638,14 +638,18 @@ export class AgentViewModel {
         return agentBodyMenuItems(this.bodyMenuHost());
     }
 
-    /** The pane's header carries no pin: "Pin to window tab" is a row of the right-click menu only. */
-    readonly pinInMenuOnly = true;
+    /** A conversation's header carries no pin: "Pin to window tab" is a row of the right-click menu only. The picker and
+     *  a history tab keep the header pin. Reactive: it follows the pane's agent. */
+    get pinInMenuOnly(): boolean {
+        return showsConversation(this.blockAtom()?.meta);
+    }
 
     /**
      * What the conversation's right-click menu leaves out of the shared pane menu and adds at its bottom: Magnify and
      * Close Pane are in the pane's header already, and "More" is the last row, with "Pin to window tab" just above it.
      */
     bodyMenuLayout(): { omit: string[]; tail: ContextMenuItem[] } {
+        if (!this.pinInMenuOnly) return { omit: [], tail: [] };
         return { omit: ["magnifyItem", "close"], tail: agentBodyMenuTail(this.bodyMenuHost()) };
     }
 

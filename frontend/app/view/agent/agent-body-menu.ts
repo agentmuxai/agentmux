@@ -40,9 +40,15 @@ export interface AgentBodyMenuHost {
 
 /** The agent this menu is for, or undefined: no entry on the history tab itself (nothing to open, and no live agent to
  *  edit) and none before an agent is loaded. */
-function menuAgentId(host: AgentBodyMenuHost): string | undefined {
+function menuAgentId(host: Pick<AgentBodyMenuHost, "meta">): string | undefined {
     const agentId = host.meta?.["agentId"] as string | undefined;
     return !agentId || host.meta?.[HISTORY_TAB_FOR_META_KEY] ? undefined : agentId;
+}
+
+/** The pane shows a live agent's conversation (not the picker, not a history tab): what the conversation's own menu
+ *  layout and the pin-in-the-menu rule are for. */
+export function showsConversation(meta: Record<string, unknown> | undefined): boolean {
+    return menuAgentId({ meta }) !== undefined;
 }
 
 /** The top of the menu: Find, Agent History, Quick Fork, then Shut down. No separator at either end: the menu's builder
