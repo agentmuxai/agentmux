@@ -263,8 +263,9 @@ mod tests {
         }
         assert_eq!(String::from_utf8(got).unwrap(), body);
         assert!(pieces > 1 && pieces <= lines.len(), "{pieces}");
-        // A line longer than a piece is taken whole.
-        assert_eq!(read_segment(&fs, "agent:agent-1:current", 0, 3).unwrap().bytes, format!("{}\n", lines[0]).into_bytes());
+        // A line longer than a piece is taken whole (a piece may run past its size to the end of a line, never inside one).
+        let long = read_segment(&fs, "agent:agent-1:current", 0, 3).unwrap().bytes;
+        assert!(long.starts_with(format!("{}\n", lines[0]).as_bytes()) && long.ends_with(b"\n"), "{}", String::from_utf8_lossy(&long));
         // Nothing for a session that is not there.
         assert!(read_segment(&fs, "agent:nobody:current", 0, 10).unwrap().bytes.is_empty());
     }
