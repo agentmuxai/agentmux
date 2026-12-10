@@ -3,7 +3,7 @@
 
 /**
  * The Vault list's entry rows, measured in a real browser across the widths a pane can have, at 100% and 150% pane zoom
- * (vault-view.scss: one grid per row; in a narrow list the value and the buttons wrap under the title). Compiles the real
+ * (vault-view.scss: the chip and label on the first line, everything else right-aligned on the second). Compiles the real
  * `vault-view.scss` and the shared manager chrome, and draws rows with the markup of `EntryRow` (vault-entries.tsx) with made-up
  * entries only: a short label, a long label, an unbroken variable name, a card with a brand pill, rows with status pills and
  * an agents count. The pane's zoom is put on `.vault-view` the way the pane does, and the list's width is given inside it.
@@ -65,7 +65,8 @@ function row(r: Row): string {
     const pills = r.pills.length ? `<span class="vault-status-pills">${r.pills.map(PILL).join("")}</span>` : "";
     return (
         `<tr><td class="vault-entry-main"><div class="vault-entry-zone"><span class="vault-entry-title"><span class="vault-kind-chip"><i class="fa-solid fa-key"></i></span>` +
-        `<span class="vault-entry-label">${r.label}</span>${pills}</span><div class="warden-manager-dim vault-entry-subtitle">${r.subtitle}</div></div></td>` +
+        `<span class="vault-entry-label">${r.label}</span></span></div></td>` +
+        `<td class="vault-entry-meta"><div class="warden-manager-dim vault-entry-subtitle">${r.subtitle}</div>${pills}</td>` +
         `<td class="warden-manager-mono vault-value">${r.value ?? '<span class="vault-last-four">•••• 4321</span>'}${r.count ? COUNT : ""}</td>` +
         `<td class="vault-actions">${'<button class="ui-button" aria-label="x"></button>'.repeat(3)}</td></tr>`
     );
@@ -79,7 +80,7 @@ function pane(id: string, width: number, zoom: number): string {
         `<div class="vault-list"><div class="vault-list__sections"><section class="vault-section vault-section--api-keys">` +
         `<div class="vault-section__head"><span class="vault-section__label">API keys</span></div><div class="vault-section__body">` +
         `<table class="warden-manager-table vault-table vault-entry-table">` +
-        `<thead class="vault-entry-columns"><tr><th>Label</th><th>Value</th><th></th></tr></thead>` +
+        `<thead class="vault-entry-columns"><tr><th>Label</th><th>Details</th><th>Value</th><th></th></tr></thead>` +
         `<tbody>${rows}</tbody></table></div></section></div></div></div></div></div>`
     );
 }
@@ -105,15 +106,24 @@ for (const c of document.querySelectorAll('.case')) {
     const buttons = [...tr.querySelectorAll('.vault-actions .ui-button')].map((b) => b.getBoundingClientRect());
     const value = tr.querySelector('.vault-value');
     const rect = tr.getBoundingClientRect();
+    const style = getComputedStyle(tr);
+    const inner = rect.width - (parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) * zoom;
+    const chip = tr.querySelector('.vault-kind-chip').getBoundingClientRect();
+    const title = label.getBoundingClientRect();
+    const middle = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2 / zoom; };
+    const second = [tr.querySelector('.vault-entry-subtitle'), value, tr.querySelector('.vault-actions')].map(middle);
     return {
       height: rect.height / zoom,
-      titleWidth: tr.querySelector('.vault-entry-main').getBoundingClientRect().width / zoom,
+      titleShort: (inner - tr.querySelector('.vault-entry-main').getBoundingClientRect().width) / zoom,
+      beside: title.left >= chip.right && title.top < chip.bottom && title.bottom > chip.top,
+      belowTitle: Math.min(...second) - tr.querySelector('.vault-entry-main').getBoundingClientRect().bottom / zoom,
+      spread: Math.max(...second) - Math.min(...second),
+      actionsGap: (rect.right - parseFloat(style.paddingRight) * zoom - Math.max(...buttons.map((b) => b.right))) / zoom,
       labelHeight: label.getBoundingClientRect().height / zoom,
       lineHeight: lh,
       buttonLines: new Set(buttons.map((b) => Math.round(b.top))).size,
       buttonsRight: buttons.length ? Math.max(...buttons.map((b) => b.right)) - box.right : -999,
       buttonsLeft: buttons.length ? Math.min(...buttons.map((b) => b.left)) - box.left : 999,
-      valueLeft: value.getBoundingClientRect().left / zoom,
       valueOverflow: (value.scrollWidth - value.clientWidth) / zoom,
       chipSize: tr.querySelector('.vault-kind-chip').getBoundingClientRect().width / zoom,
     };
@@ -129,13 +139,16 @@ interface Measured {
     sideways: number;
     rows: Array<{
         height: number;
-        titleWidth: number;
+        titleShort: number;
+        beside: boolean;
+        belowTitle: number;
+        spread: number;
+        actionsGap: number;
         labelHeight: number;
         lineHeight: number;
         buttonLines: number;
         buttonsRight: number;
         buttonsLeft: number;
-        valueLeft: number;
         valueOverflow: number;
         chipSize: number;
     }>;
@@ -158,13 +171,12 @@ describe.skipIf(!BROWSER)("Vault entry rows across widths", () => {
         for (const [w, z] of CASES) expect(measured[key(w, z)].sideways, `${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
     });
 
-    it("gives the title a room of its own, never a few letters, wide or narrow", () => {
+    it("gives the chip and label the whole first line, side by side", () => {
         // Under 160px of list the pane says it is too narrow and draws no rows (vault-view.scss, `vault-pane`).
         for (const [w, z] of CASES.filter(([cw, cz]) => cw / cz >= 160)) {
-            const m = measured[key(w, z)];
-            for (const r of m.rows) {
-                // The section's frame and the row's padding take about 60px of the list's width.
-                expect(r.titleWidth, `title cell at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(Math.min(8 * m.fs, w / z - 60) - 1);
+            for (const r of measured[key(w, z)].rows) {
+                expect(Math.abs(r.titleShort), `title cell's width at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+                expect(r.beside, `chip beside the label at ${w}px, zoom ${z}`).toBe(true);
             }
         }
     });
@@ -200,14 +212,19 @@ describe.skipIf(!BROWSER)("Vault entry rows across widths", () => {
         }
     });
 
-    it("aligns the value from row to row where the row is one line (36em and more)", () => {
-        for (const [w, z] of CASES) {
-            const m = measured[key(w, z)];
-            // The list is the pane less the section's frame (about 60px): the one-line grid starts at 36em of the list.
-            if (w / z - 60 < 37 * m.fs) continue;
-            for (const r of m.rows.slice(1)) {
-                expect(Math.abs(r.valueLeft - m.rows[0].valueLeft), `value's left at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+    it("puts everything else under the label, ending at the row's right edge", () => {
+        for (const [w, z] of CASES.filter(([cw, cz]) => cw / cz >= 160)) {
+            for (const r of measured[key(w, z)].rows) {
+                expect(r.belowTitle, `second line at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(0);
+                expect(Math.abs(r.actionsGap), `buttons at the right at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             }
+        }
+    });
+
+    it("keeps the second line to one line where there is room for it", () => {
+        for (const [w, z] of CASES.filter(([cw, cz]) => cw / cz >= 640)) {
+            const r = measured[key(w, z)].rows[0];
+            expect(r.spread, `subtitle, value and buttons level at ${w}px, zoom ${z}`).toBeLessThanOrEqual(2);
         }
     });
 });
