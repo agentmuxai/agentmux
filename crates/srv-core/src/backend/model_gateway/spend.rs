@@ -195,6 +195,20 @@ pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, act
         *sessions().lock().unwrap().entry(agent.to_string()).or_insert(0.0) += actual.unwrap_or(cost);
     }
     last_models().lock().unwrap().insert(agent.to_string(), (model.id.to_string(), model.context));
+    add_to_day(agent, route, tokens, cost, now_ms);
+    cost
+}
+
+/// Adds a call srv made itself to the agent's day on `route`, and returns its cost. Unlike [`record`] it is no part of the
+/// agent's session: the total and the model figures of what the agent's own harness reports stay as they are.
+pub fn record_call(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, actual: Option<f64>, now_ms: i64) -> f64 {
+    let cost = actual.filter(|c| c.is_finite() && *c >= 0.0).unwrap_or_else(|| cost(model, tokens));
+    add_to_day(agent, route, tokens, cost, now_ms);
+    cost
+}
+
+/// One more request of `cost` on the agent's day on `route`, saved.
+fn add_to_day(agent: &str, route: &str, tokens: &TokenCounts, cost: f64, now_ms: i64) {
     let mut table = table().lock().unwrap();
     let day_now = day(now_ms);
     // This agent's old days go; another agent's are dropped when it records, and `today` never reads them.
@@ -208,7 +222,6 @@ pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, act
     entry.spend.tokens.cache_read += tokens.cache_read;
     entry.spend.cost_usd += cost;
     queue(Write::Save(row_of(&key, entry)));
-    cost
 }
 
 /// Sets the agent's day on `route` to `spend`, for a spend counted somewhere else and read back whole (the DeepSeek
