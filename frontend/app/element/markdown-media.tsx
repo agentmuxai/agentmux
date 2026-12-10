@@ -259,63 +259,36 @@ function LocalImage(props: LocalImageProps): JSX.Element {
 
     const open = () => openImage(props, box);
 
-    const readyUrl = () => {
-        const s = state();
-        return s.kind === "ready" ? s.url : undefined;
-    };
     const tooLargeSize = () => {
         const s = state();
         return s.kind === "too-large" ? s.size : 0;
-    };
-    const placeholderStyle = () => {
-        const s = size();
-        return s
-            ? { width: "100%", "max-width": `${s.w}px`, "aspect-ratio": `${s.w} / ${s.h}` }
-            : { width: "1.5em", height: "1.5em" };
     };
 
     return (
         <Switch
             fallback={
-                <figure class="am-media" ref={box} data-am-media-path={props.path} data-am-media-alt={props.alt}>
-                    <Show
-                        when={readyUrl()}
-                        fallback={<div class="am-media-placeholder" style={placeholderStyle()} />}
-                    >
-                        {(src) => (
-                            <img
-                                class="am-media-img"
-                                src={src()}
-                                alt={props.alt}
-                                width={size()?.w}
-                                height={size()?.h}
-                                loading="lazy"
-                                decoding="async"
-                                {...tip(props.openGallery ? t("markdownMedia.openImageTip") : t("markdownMedia.openInEditor"))}
-                                {...(props.openGallery ? galleryKeys(open, props.alt || basenameOf(props.path)) : {})}
-                                onLoad={(e) => {
-                                    // Learn the real size for the next mount; it is a write only, never a layout read.
-                                    const el = e.currentTarget;
-                                    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                                        rememberSize(props.path, el.naturalWidth, el.naturalHeight);
-                                        setSize({ w: el.naturalWidth, h: el.naturalHeight });
-                                    }
-                                }}
-                                onClick={open}
-                                onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(src(), { path: props.path }))}
-                                onError={() => {
-                                    // Undecodable: free the blob now, not at unmount.
-                                    if (url) URL.revokeObjectURL(url);
-                                    url = undefined;
-                                    setState({ kind: "missing" });
-                                }}
-                            />
-                        )}
-                    </Show>
-                    <Show when={props.alt}>
-                        <figcaption>{props.alt}</figcaption>
-                    </Show>
-                </figure>
+                <LocalImageFigure
+                    path={props.path}
+                    alt={props.alt}
+                    state={state()}
+                    size={size()}
+                    openGallery={props.openGallery}
+                    boxRef={(el) => (box = el)}
+                    open={open}
+                    onLoaded={(el) => {
+                        // Learn the real size for the next mount; it is a write only, never a layout read.
+                        if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                            rememberSize(props.path, el.naturalWidth, el.naturalHeight);
+                            setSize({ w: el.naturalWidth, h: el.naturalHeight });
+                        }
+                    }}
+                    onFailed={() => {
+                        // Undecodable: free the blob now, not at unmount.
+                        if (url) URL.revokeObjectURL(url);
+                        url = undefined;
+                        setState({ kind: "missing" });
+                    }}
+                />
             }
         >
             <Match when={state().kind === "missing"}>
@@ -325,6 +298,80 @@ function LocalImage(props: LocalImageProps): JSX.Element {
                 <MediaCard path={props.path} owner={props.owner} size={tooLargeSize()} icon="fa-image" />
             </Match>
         </Switch>
+    );
+}
+
+/** The row an image shows: the placeholder or the image, and its alt caption. */
+function LocalImageFigure(props: {
+    path: string;
+    alt: string;
+    state: LocalImageState;
+    size?: { w: number; h: number };
+    openGallery?: LocalImageProps["openGallery"];
+    boxRef: (el: HTMLElement) => void;
+    open: () => void;
+    onLoaded: (el: HTMLImageElement) => void;
+    onFailed: () => void;
+}): JSX.Element {
+    const placeholderStyle = () => {
+        const s = props.size;
+        return s
+            ? { width: "100%", "max-width": `${s.w}px`, "aspect-ratio": `${s.w} / ${s.h}` }
+            : { width: "1.5em", height: "1.5em" };
+    };
+    return (
+        <figure class="am-media" ref={props.boxRef} data-am-media-path={props.path} data-am-media-alt={props.alt}>
+            <Show
+                when={props.state.kind === "ready" ? props.state.url : undefined}
+                fallback={<div class="am-media-placeholder" style={placeholderStyle()} />}
+            >
+                {(src) => (
+                    <LocalImageElement
+                        src={src()}
+                        alt={props.alt}
+                        path={props.path}
+                        size={props.size}
+                        openGallery={props.openGallery}
+                        open={props.open}
+                        onLoaded={props.onLoaded}
+                        onFailed={props.onFailed}
+                    />
+                )}
+            </Show>
+            <Show when={props.alt}>
+                <figcaption>{props.alt}</figcaption>
+            </Show>
+        </figure>
+    );
+}
+
+/** The image itself: its attributes, lazy/async decoding, the size an earlier load learned, and its handlers. */
+function LocalImageElement(props: {
+    src: string;
+    alt: string;
+    path: string;
+    size?: { w: number; h: number };
+    openGallery?: LocalImageProps["openGallery"];
+    open: () => void;
+    onLoaded: (el: HTMLImageElement) => void;
+    onFailed: () => void;
+}): JSX.Element {
+    return (
+        <img
+            class="am-media-img"
+            src={props.src}
+            alt={props.alt}
+            width={props.size?.w}
+            height={props.size?.h}
+            loading="lazy"
+            decoding="async"
+            {...tip(props.openGallery ? t("markdownMedia.openImageTip") : t("markdownMedia.openInEditor"))}
+            {...(props.openGallery ? galleryKeys(props.open, props.alt || basenameOf(props.path)) : {})}
+            onLoad={(e) => props.onLoaded(e.currentTarget)}
+            onClick={() => props.open()}
+            onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(props.src, { path: props.path }))}
+            onError={() => props.onFailed()}
+        />
     );
 }
 
