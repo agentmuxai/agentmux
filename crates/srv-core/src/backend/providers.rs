@@ -318,6 +318,7 @@ pub mod dsh;
 pub mod grok;
 pub mod muse;
 pub mod hermes;
+pub mod agy;
 pub mod opencode;
 
 use claude::CLAUDE;
@@ -329,6 +330,7 @@ use dsh::DSH;
 use grok::GROK;
 use muse::MUSE;
 use hermes::HERMES;
+use agy::AGY;
 use opencode::OPENCODE;
 
 // ─── Static registry ─────────────────────────────────────────────────────────
@@ -345,6 +347,7 @@ static REGISTRY: LazyLock<HashMap<&'static str, &'static ProviderConfig>> = Lazy
     m.insert(DSH.id, &DSH);
     m.insert(MUSE.id, &MUSE);
     m.insert(HERMES.id, &HERMES);
+    m.insert(AGY.id, &AGY);
     m
 });
 
@@ -366,6 +369,8 @@ static ALIASES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     m.insert("muse-code", "muse");
     m.insert("hermes-agent", "hermes");
     m.insert("hermes-cli", "hermes");
+    m.insert("agy-cli", "agy");
+    m.insert("antigravity-cli", "agy");
     m
 });
 
@@ -400,6 +405,7 @@ pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
                 .map(std::path::PathBuf::from),
             dirs::home_dir(),
         ),
+        "agy" => agy_install_paths(dirs::home_dir()),
         "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
         _ => Vec::new(),
     }
@@ -413,6 +419,13 @@ pub fn apply_terminal_pane_meta(provider: &ProviderConfig, meta: &mut crate::bac
         meta.insert("cmd:interactive".to_string(), serde_json::json!(true));
         meta.insert("cmd:runonstart".to_string(), serde_json::json!(true));
     }
+}
+
+/// Where Google's installer puts the Antigravity CLI: `~/.local/bin/agy` (`agy.exe` on Windows). Used only for a copy the person
+/// installed, or had Google's installer put in place at their request: AgentMux never bundles it.
+fn agy_install_paths(home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let exe = if cfg!(windows) { "agy.exe" } else { "agy" };
+    home.map(|h| vec![h.join(".local").join("bin").join(exe)]).unwrap_or_default()
 }
 
 /// Where Hermes Agent's own installer puts its program: the venv of its checkout, `%LOCALAPPDATA%\hermes\hermes-agent`

@@ -31,7 +31,7 @@ fn canonical_ids_resolve() {
 fn every_built_in_harness_is_standard_and_there_is_no_preview_tier() {
     let mut standard: Vec<&str> = all_providers().filter(|p| p.tier == Tier::FirstClass).map(|p| p.id).collect();
     standard.sort_unstable();
-    assert_eq!(standard, ["claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
+    assert_eq!(standard, ["agy", "claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
     assert_eq!((Tier::FirstClass.as_str(), Tier::Custom.as_str()), ("first_class", "custom"));
 }
 
@@ -95,6 +95,10 @@ fn installer_folders_are_found_before_a_restart() {
         assert_eq!(hermes[1], home.join(".hermes").join("hermes-agent").join("venv").join("bin").join("hermes"));
     }
     assert!(super::hermes_install_paths(None, None).is_empty());
+    // Google's installer puts the Antigravity CLI in ~/.local/bin.
+    let agy = super::agy_install_paths(Some(home.clone()));
+    assert_eq!(agy, vec![home.join(".local").join("bin").join(if cfg!(windows) { "agy.exe" } else { "agy" })]);
+    assert!(super::agy_install_paths(None).is_empty());
 }
 
 #[test]
@@ -135,6 +139,8 @@ fn aliases_resolve() {
     assert_eq!(get_provider("gemini-cli").unwrap().id, "gemini");
     assert_eq!(get_provider("hermes-agent").unwrap().id, "hermes");
     assert_eq!(get_provider("hermes-cli").unwrap().id, "hermes");
+    assert_eq!(get_provider("agy-cli").unwrap().id, "agy");
+    assert_eq!(get_provider("antigravity-cli").unwrap().id, "agy");
     // The names of a removed harness resolve to nothing: its agents are told why instead.
     for gone in ["qwen-code", "qwen3-coder", "kimi-cli", "openclaw-cli", "mux-code", "kilocode", "cline-cli", "goose-cli", "aider-chat", "crush-cli"] {
         assert!(get_provider(gone).is_none(), "{gone}");
@@ -161,6 +167,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
         "dsh",
         "muse",
         "hermes",
+        "agy",
     ] {
         assert_eq!(
             ids.iter().filter(|id| **id == expected).count(),
@@ -168,7 +175,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
             "expected exactly one entry for {expected}, got {ids:?}"
         );
     }
-    assert_eq!(ids.len(), 10, "must not silently gain/lose a provider: {ids:?}");
+    assert_eq!(ids.len(), 11, "must not silently gain/lose a provider: {ids:?}");
 }
 
 #[test]

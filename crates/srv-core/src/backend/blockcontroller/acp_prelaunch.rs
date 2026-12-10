@@ -118,6 +118,18 @@ pub(super) fn check_runtime(provider: &str, env: &HashMap<String, String>) -> Re
     }
 }
 
+/// `agy acp` takes its home as a flag, not a variable: the account's Antigravity folder AgentMux names in `AGENTMUX_AGY_HOME` is
+/// handed to it as `--gemini-dir`, so its sign-in, conversations and knowledge are the account's, not the machine's `~/.gemini`.
+/// Any other provider's arguments, and an agent with no such folder, are left as they are.
+pub(super) fn agy_args(provider: &str, mut args: Vec<String>, env: &HashMap<String, String>) -> Vec<String> {
+    if provider == "agy" {
+        if let Some(dir) = env.get("AGENTMUX_AGY_HOME").map(|d| d.trim()).filter(|d| !d.is_empty()) {
+            args.push(format!("--gemini-dir={dir}"));
+        }
+    }
+    args
+}
+
 /// Grok reads project rules (the agent's AGENTS.md) only in a trusted folder,
 /// and its stdio agent takes no `--trust`. So the agent's own working folder
 /// is trusted in `$GROK_HOME/trusted_folders.toml`, the file `grok --trust`
@@ -530,6 +542,16 @@ fn write_dsh_seed(dir: &Path, written: &DshWritten) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_is_given_the_accounts_folder_as_its_home_and_nothing_else_is_changed() {
+        let env: HashMap<String, String> = [("AGENTMUX_AGY_HOME".to_string(), " /d/agy ".to_string())].into_iter().collect();
+        assert_eq!(agy_args("agy", vec!["acp".to_string()], &env), ["acp", "--gemini-dir=/d/agy"]);
+        assert_eq!(agy_args("grok", vec!["x".to_string()], &env), ["x"]);
+        assert_eq!(agy_args("agy", vec!["acp".to_string()], &HashMap::new()), ["acp"]);
+        let blank: HashMap<String, String> = [("AGENTMUX_AGY_HOME".to_string(), "  ".to_string())].into_iter().collect();
+        assert_eq!(agy_args("agy", vec!["acp".to_string()], &blank), ["acp"]);
+    }
 
     #[test]
     fn grok_trusts_the_agents_folder_once_and_keeps_other_entries() {

@@ -173,6 +173,19 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         containerSupported: true,
     },
     {
+        provider: "agy",
+        displayName: "Antigravity CLI",
+        icon: "A",
+        blurb: "Google's coding agent",
+        primaryContextFile: "AGENTS.md",
+        mcpSupport: "stdio+http",
+        popoverMarkdown:
+            "Google's Antigravity coding agent, run unmodified through its own `agy acp`. Install it yourself with Google's installer (the card shows the command), then sign in with `agy login` using your Google account, a Gemini Enterprise account or a Google Cloud project. AgentMux does not bundle it and never uses its sign-in or models outside it.",
+        hostSupported: true,
+        // A closed Google binary: no shared copy in a container yet.
+        containerSupported: false,
+    },
+    {
         provider: "dsh",
         displayName: "DeepSeek Harness",
         icon: "D",

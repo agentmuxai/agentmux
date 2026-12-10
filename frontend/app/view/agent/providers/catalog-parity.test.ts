@@ -75,7 +75,7 @@ describe("srv ProviderConfig and the frontend catalog agree", () => {
 
     it("every harness is standard: no provider is a preview one", () => {
         for (const p of Object.values(PROVIDERS)) expect(p.tier, `${p.id} is not standard`).toBe("first_class");
-        expect(Object.keys(PROVIDERS).sort()).toEqual(["claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
+        expect(Object.keys(PROVIDERS).sort()).toEqual(["agy", "claude", "codex", "copilot", "dsh", "gemini", "grok", "hermes", "muse", "opencode", "pi"]);
     });
 
     it("srv names no companion package or prompt flag for a provider the catalog lacks", () => {

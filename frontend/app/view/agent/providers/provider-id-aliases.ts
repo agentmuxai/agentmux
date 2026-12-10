@@ -32,6 +32,8 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
     "muse-code": "muse",
     "hermes-agent": "hermes",
     "hermes-cli": "hermes",
+    "agy-cli": "agy",
+    "antigravity-cli": "agy",
 };
 
 /** Resolve a possibly-legacy provider ID to its canonical form. Returns the

@@ -150,7 +150,7 @@ mod tests {
         // the SAME change, not as a follow-up.
         const FRONTEND_OAUTH_TYPED: &[&str] = &["claude", "codex", "gemini", "copilot", "grok", "muse"];
         const ALL_KNOWN_PROVIDERS: &[&str] = &[
-            "claude", "codex", "gemini", "copilot", "pi", "opencode", "grok", "dsh", "muse", "hermes",
+            "claude", "codex", "gemini", "copilot", "pi", "opencode", "grok", "dsh", "muse", "hermes", "agy",
         ];
         for p in ALL_KNOWN_PROVIDERS {
             let is_oauth_class = matches!(provider_class(p), Some(ProviderClass::OAuth { .. }));

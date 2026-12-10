@@ -870,7 +870,8 @@ mod registry_only_tests {
     #[test]
     fn every_provider_with_no_npm_package_is_installed_by_a_download_or_uv() {
         let mut seen = 0;
-        for p in crate::backend::providers::all_providers().filter(|p| p.npm_package.is_empty()) {
+        // Antigravity CLI is a closed binary AgentMux does not install or bundle: the person's own copy, or Google's own installer at their click.
+        for p in crate::backend::providers::all_providers().filter(|p| p.npm_package.is_empty() && p.id != "agy") {
             assert!(crate::backend::cli_download::is_managed_install(p.id), "{} has no npm package and no managed install", p.id);
             assert!(installable_provider(p.id).is_ok(), "{}", p.id);
             seen += 1;
