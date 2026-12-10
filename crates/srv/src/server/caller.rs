@@ -144,7 +144,7 @@ pub(crate) async fn caller_middleware(
         )
             .into_response();
     }
-    // Whether a host grant's sender is a process AgentMux gave it to: reported, not yet refused.
+    // Records whether a host grant's sender is a process AgentMux gave it to.
     if let (Some(grant), Caller::Agent { uid }) = (&host_grant, &caller) {
         let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);
         super::grant_origin::observe(conn, grant, uid, req.uri().path()).await;

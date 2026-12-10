@@ -382,11 +382,11 @@ fn report_srv(report: &mut Report, srv: &Srv, answer: Result<(u16, Value), Strin
     }
 }
 
-/// How many requests on a host agent's credential AgentMux would have refused since it started, for any agent, from its
-/// counters (a counter that never fired is absent).
+/// How many requests on a host agent's credential AgentMux could not tie to a process it gave the credential to, since it
+/// started, for any agent, from its counters (a counter that never fired is absent).
 fn grant_report_line(body: &Value) -> String {
-    let n = body.pointer("/counters/m4.host_grant_origin_would_refuse").and_then(Value::as_u64).unwrap_or(0);
-    format!("host credential check (report only): {n} requests would have been refused since AgentMux started")
+    let n = body.pointer("/counters/m4.host_grant_sender_unmatched").and_then(Value::as_u64).unwrap_or(0);
+    format!("host credential senders: {n} requests not tied to a process the credential was given to, since AgentMux started")
 }
 
 /// One line on what srv saw and did, from its `mcp-health` answer.
@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn the_host_credential_count_is_read_from_the_counters_and_absent_is_none() {
-        let counted = json!({ "counters": { "m4.host_grant_origin_would_refuse": 3 } });
+        let counted = json!({ "counters": { "m4.host_grant_sender_unmatched": 3 } });
         assert!(grant_report_line(&counted).contains(": 3 requests"));
         assert!(grant_report_line(&json!({ "counters": {} })).contains(": 0 requests"));
     }
