@@ -168,7 +168,7 @@ mod tests {
     /// What the receiving install checks an envelope from `signer()` against.
     fn opened(text: &str) -> jekt_v2::Inbound {
         let key = ed25519_dalek::SigningKey::from_bytes(&signer().seed).verifying_key().to_bytes();
-        let expect = jekt_v2::Expect { msgid: "msg-0001-abcd", source: "beeb", target: "lazo", key: Some(&key), now: 1_792_000_100, window_secs: 2100, quote_tie: None };
+        let expect = jekt_v2::Expect { msgid: "msg-0001-abcd", source: "beeb", target: "lazo", key: Some(&key), now: 1_792_000_100, window_secs: 2100, quote_tie: None, seal_secret: None };
         jekt_v2::open(text, &expect)
     }
 

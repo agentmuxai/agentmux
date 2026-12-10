@@ -21,6 +21,18 @@ pub const PREFIX: &str = "amx-jekt-v2:";
 /// The lease feature an install advertises through the cloud relay when it opens Jekt v2 envelopes.
 pub const FEATURE: &str = "jekt-v2";
 
+/// The lease feature an install advertises when it opens an envelope whose body is sealed to it (part 5): a sender seals a body
+/// only to an install that says so, so a receiver without it never gets one.
+pub const FEATURE_SEALED: &str = "jekt-v2-sealed";
+
+/// The X25519 secret this install opens sealed bodies with, made from its own key (part 5, section 1); `None` when this install
+/// has no key to make it from.
+pub fn install_seal_secret() -> Option<[u8; 32]> {
+    let wan = super::storage::wan_identity::global()?;
+    let me = wan.instance_ensure(&super::reactive::registry::local_host_label()).ok()?;
+    Some(jekt_core::seal::secret_of(&SigningKey::from_bytes(&me.private_key)))
+}
+
 /// The Jekt versions this build speaks, as a peer advertises them (`jekt_versions`).
 pub const VERSIONS: [u64; 2] = [1, 2];
 
@@ -227,6 +239,8 @@ pub struct Expect<'a> {
     pub window_secs: i64,
     /// The sending instance's key, when this machine has a record tying that instance to the person (draft 8.4 step 1).
     pub quote_tie: Option<QuoteTie<'a>>,
+    /// The secret a body sealed to this install is opened with (`install_seal_secret`); with none, a sealed body is refused.
+    pub seal_secret: Option<&'a [u8; 32]>,
 }
 
 /// A sending instance this machine can check a quote against.
@@ -298,18 +312,25 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
         Ok(env) => env,
         Err(refusal) => return Inbound::Refused(refusal),
     };
-    if env.body.sealed.is_some() {
-        return Inbound::Refused(Refusal::UnsupportedBody);
-    }
     // The transport's own facts and the envelope's must agree (draft part 2, section 1.3).
     let same = env.id == expect.msgid && env.from.agent.eq_ignore_ascii_case(expect.source) && env.to.agent.eq_ignore_ascii_case(expect.target);
     if !same {
         return Inbound::Refused(Refusal::Malformed);
     }
+    // A body sealed to this install is opened with its secret, bound to this envelope (part 5, section 4); one this install cannot
+    // open is refused, never shown as it came.
+    let text = match (env.body.sealed.is_some(), expect.seal_secret) {
+        (false, _) => env.body.text.clone(),
+        (true, Some(secret)) => match env.open_body(secret) {
+            Ok(text) => text,
+            Err(refusal) => return Inbound::Refused(refusal),
+        },
+        (true, None) => return Inbound::Refused(Refusal::UnsupportedBody),
+    };
     let due = (env.receipt == Some(true)).then(|| envelope::envelope_hash(&wire["envelope"]).ok()).flatten().map(|hash| Box::new(Due { msg: env.id.clone(), env: hash }));
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
     let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote, service: None };
-    Inbound::V2 { text: env.body.text, delivery }
+    Inbound::V2 { text, delivery }
 }
 
 /// An envelope that names a service (draft part 4, section 4): the key is the one the registry holds for that name and `from.key`,
@@ -358,7 +379,7 @@ mod tests {
     }
 
     fn expect<'a>(key: Option<&'a [u8]>) -> Expect<'a> {
-        Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600, quote_tie: None }
+        Expect { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", key, now: NOW + 5, window_secs: 600, quote_tie: None, seal_secret: None }
     }
 
     #[test]
@@ -555,3 +576,7 @@ mod quote_tests;
 #[cfg(test)]
 #[path = "jekt_v2_service_tests.rs"]
 mod service_tests;
+
+#[cfg(test)]
+#[path = "jekt_v2_sealed_tests.rs"]
+mod sealed_tests;
