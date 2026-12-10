@@ -1,7 +1,7 @@
 # Spec: The Vault on Linux: a standard way to confirm it is you (Reveal, Copy, unencrypted export) and protected storage at rest
 
 **Task:** #49268 (the build follows it). **Author:** Agent2-6 (Vault). **Date:** 2026-12-05.
-**Status:** active — PR 1 of 4 (the pass, the host commands, the panel and the passphrase) shipped in PR #9314; PR 2 (the login password through PAM) is built in the next PR; polkit with the packaged files, and `systemd-creds` for the file store are still to build.
+**Status:** active — PR 1 of 4 (the pass, the host commands, the panel and the passphrase) shipped in PR #9314; PR 2 (the login password through PAM) in PR #9489; PR 3 (polkit and the packaged files) in PR #9824; PR 4 (`systemd-creds` for the file store) is built in the next PR. Not yet checked on a real desktop: the polkit dialog, a fingerprint reader, and `systemd-creds --user` on a machine with systemd 256 or later.
 Written against origin/main `b3a52b0b08`. It builds on `SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md` §5.3 and §5.7
 (Reveal and Copy through the OS's confirmation; what the person is asked and when) and on
 `SPEC_LINUX_PACKAGE_UPGRADE_AND_REPOSITORY_2026_10_24.md` §3 (the packages already install one polkit policy).
