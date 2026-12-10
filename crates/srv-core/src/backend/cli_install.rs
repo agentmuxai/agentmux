@@ -125,6 +125,18 @@ pub fn npm_bin(dir: &Path, cli_command: &str) -> PathBuf {
     }
 }
 
+/// Where `provider_id`'s CLI is when installed under `dir`: the venv's entry point for a uv install, the unpacked program
+/// for a release download, the npm shim otherwise. What an error names when the CLI is not there.
+pub fn expected_bin(dir: &Path, provider_id: &str, cli_command: &str) -> PathBuf {
+    if crate::backend::cli_uv::uv_spec(provider_id).is_some() {
+        crate::backend::cli_uv::venv_bin(dir, cli_command)
+    } else if crate::backend::cli_download::download_spec(provider_id).is_some() {
+        crate::backend::cli_download::download_bin(dir, cli_command)
+    } else {
+        npm_bin(dir, cli_command)
+    }
+}
+
 /// Written into a shared install dir only after npm succeeded and the shim was
 /// verified, under the install lock. npm creates `.bin` shims before its
 /// lifecycle scripts and the rest of the install finish, so a shim alone

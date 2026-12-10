@@ -318,6 +318,32 @@ pub async fn install_managed_cli(
     install_managed_into(paths, provider.id, provider.cli_command, on_line, cancel).await
 }
 
+/// The managed CLI of `provider_id`, installed on demand for `agent.open`: install it (as `install.start` does) and
+/// wait up to `wait`. A wait that runs out is [`cli_install::EnsureError::StillInstalling`] and does not stop the install:
+/// it carries on in its own task, and a later call waits on its lock and reuses the result.
+pub async fn ensure_managed_installed(paths: DataPaths, provider_id: &str, wait: Duration) -> Result<PathBuf, cli_install::EnsureError> {
+    let id = provider_id.to_string();
+    ensure_managed_with(wait, async move {
+        // Nothing cancels it: an open that stops waiting leaves the install running.
+        let cancel = AtomicBool::new(false);
+        install_managed_cli(&paths, &id, &|_, _| {}, &cancel).await
+    })
+    .await
+}
+
+/// [`ensure_managed_installed`] over any install, so a test needs no network.
+pub async fn ensure_managed_with<F>(wait: Duration, install: F) -> Result<PathBuf, cli_install::EnsureError>
+where
+    F: std::future::Future<Output = Result<InstallOutcome, DownloadError>> + Send + 'static,
+{
+    match tokio::time::timeout(wait, tokio::spawn(install)).await {
+        Ok(Ok(Ok(InstallOutcome::Installed(bin) | InstallOutcome::AlreadyInstalled(bin)))) => Ok(bin),
+        Ok(Ok(Err(e))) => Err(cli_install::EnsureError::Failed(e.to_string())),
+        Ok(Err(join)) => Err(cli_install::EnsureError::Failed(format!("the install task failed: {join}"))),
+        Err(_elapsed) => Err(cli_install::EnsureError::StillInstalling),
+    }
+}
+
 /// Install into the install dir; the caller holds the lock and has cleared
 /// leftovers. A failure removes the partial dir, so nothing unmarked is left.
 pub async fn install_managed_into(

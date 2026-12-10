@@ -345,3 +345,53 @@ async fn a_download_that_does_not_run_is_not_published() {
     assert!(matches!(err, DownloadError::NotRunnable(_)), "{err}");
     assert!(!cli_install::is_complete(&dir), "an install that does not run is never marked complete");
 }
+
+#[tokio::test]
+async fn ensure_managed_with_hands_back_the_installed_cli_and_the_one_already_there() {
+    let bin = PathBuf::from("/x/bin/tool");
+    let fresh = ensure_managed_with(Duration::from_secs(5), {
+        let bin = bin.clone();
+        async move { Ok(InstallOutcome::Installed(bin)) }
+    })
+    .await;
+    assert_eq!(fresh.unwrap(), bin);
+    let there = ensure_managed_with(Duration::from_secs(5), {
+        let bin = bin.clone();
+        async move { Ok(InstallOutcome::AlreadyInstalled(bin)) }
+    })
+    .await;
+    assert_eq!(there.unwrap(), bin);
+}
+
+#[tokio::test]
+async fn ensure_managed_with_says_why_an_install_failed() {
+    let failed = ensure_managed_with(Duration::from_secs(5), async { Err(DownloadError::NoSource("tool".to_string())) }).await;
+    assert!(matches!(failed, Err(cli_install::EnsureError::Failed(why)) if why.contains("tool")));
+}
+
+#[tokio::test]
+async fn ensure_managed_with_that_runs_out_of_time_leaves_the_install_running() {
+    let finished = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = finished.clone();
+    let slow = ensure_managed_with(Duration::from_millis(20), async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        flag.store(true, Ordering::SeqCst);
+        Ok(InstallOutcome::Installed(PathBuf::from("/x/bin/tool")))
+    })
+    .await;
+    assert!(matches!(slow, Err(cli_install::EnsureError::StillInstalling)));
+    assert!(!finished.load(Ordering::SeqCst), "still going when the wait ended");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(finished.load(Ordering::SeqCst), "the install carried on after the wait gave up");
+}
+
+#[test]
+fn the_expected_cli_path_follows_how_the_provider_is_installed() {
+    let dir = Path::new("/d");
+    let hermes = cli_install::expected_bin(dir, "hermes", "hermes").to_string_lossy().replace('\\', "/");
+    assert!(hermes.contains("/venv/") && !hermes.contains("node_modules"), "{hermes}");
+    let grok = cli_install::expected_bin(dir, "grok", "grok").to_string_lossy().replace('\\', "/");
+    assert!(grok.contains("/bin/") && !grok.contains("node_modules"), "{grok}");
+    let claude = cli_install::expected_bin(dir, "claude", "claude").to_string_lossy().replace('\\', "/");
+    assert!(claude.contains("node_modules/.bin"), "{claude}");
+}
