@@ -211,6 +211,7 @@ async fn spawn(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         account: str_arg(arguments, "account"),
         container: container_ask(arguments),
         route: route_ask(arguments),
+        pane: arguments.get("pane").and_then(Value::as_bool).unwrap_or(false),
         user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default(),
     };
     let url = format!("{}/api/v1/agent/spawn", cx.local_url.trim_end_matches('/'));
@@ -306,7 +307,7 @@ async fn spawn_many(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let mut specs = Vec::with_capacity(asked.len());
     for (i, w) in asked.iter().enumerate() {
         let brief = str_arg(w, "brief").ok_or_else(|| anyhow::anyhow!("Agents spawn: workers[{i}] needs a brief"))?;
-        specs.push(SpawnWorkerSpec { name: str_arg(w, "name"), model: str_arg(w, "model"), effort: str_arg(w, "effort"), account: str_arg(w, "account"), brief, container: container_ask(w), route: route_ask(w) });
+        specs.push(SpawnWorkerSpec { name: str_arg(w, "name"), model: str_arg(w, "model"), effort: str_arg(w, "effort"), account: str_arg(w, "account"), brief, container: container_ask(w), route: route_ask(w), pane: w.get("pane").and_then(Value::as_bool).unwrap_or(false) });
     }
     let briefs: Vec<String> = specs.iter().map(|s| s.brief.clone()).collect();
     let request = SpawnManyRequest { auth: sign_ui_automation_auth()?, workers: specs, user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default() };
