@@ -240,6 +240,18 @@ fn a_skills_key_of_the_persons_own_or_a_file_that_is_not_one_plain_mapping_is_le
 }
 
 #[test]
+fn a_home_that_cannot_be_made_is_an_error_and_the_agent_is_never_left_on_the_accounts_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    let own = shared.join("agents").join("u");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("config.yaml"), [0xff, 0xfe, 0x00]).unwrap();
+    let mut env = env_of(&[("OPENAI_BASE_URL", URL), ("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);
+    assert!(prepare_home(&mut env).is_err());
+    assert_eq!(env["HERMES_HOME"], own.to_str().unwrap(), "not the account's home, whatever failed");
+}
+
+#[test]
 fn a_config_that_is_not_text_is_an_error_and_is_left_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("config.yaml"), [0xff, 0xfe, 0x00]).unwrap();

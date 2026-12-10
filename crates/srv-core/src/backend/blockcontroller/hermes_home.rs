@@ -41,7 +41,8 @@ const ENDPOINT_SETTINGS: &str = "config.yaml.endpoint";
 pub(super) const SKILLS_DIR_VAR: &str = "AGENTMUX_SKILLS_DIR";
 
 /// Run on the spawn env before `hermes acp` starts: the agent is given its own `HERMES_HOME`. An agent with no uid to key a
-/// folder by, or whose account has no `HERMES_HOME`, keeps the account's.
+/// folder by, or whose account has no `HERMES_HOME`, keeps the account's. An error stops the launch: started on the account's
+/// home, or with a half-made one, the agent would mix its memory with the others' or reach the account's sign-in.
 pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result<()> {
     let named = |env: &HashMap<String, String>, key: &str| env.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let (Some(shared), Some(uid)) = (named(env, "HERMES_HOME"), named(env, "AGENTMUX_AGENT_UID")) else {
@@ -56,6 +57,8 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     let url = named(env, "OPENAI_BASE_URL");
     let model = named(env, "HERMES_MODEL");
     std::fs::create_dir_all(&home)?;
+    // Named first: a step below that fails must not leave the agent on the account's home (the launch is stopped by the error).
+    env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
     if url.is_none() {
         seed(shared, &home)?;
     } else {
@@ -66,9 +69,7 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     let archive = shared.join("skills");
     let mut skills: Vec<String> = archive.is_dir().then(|| archive.to_string_lossy().into_owned()).into_iter().collect();
     skills.extend(named(env, SKILLS_DIR_VAR).filter(|d| Path::new(d).is_dir()));
-    write_config(&home, url.as_deref(), model.as_deref(), &skills)?;
-    env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
-    Ok(())
+    write_config(&home, url.as_deref(), model.as_deref(), &skills)
 }
 
 /// An agent that names an endpoint: a home that holds the account's copies has them taken out, so the account's keys and `model:`

@@ -45,10 +45,7 @@ pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) -> 
     }
     if provider == "hermes" {
         // Every Hermes agent has a home of its own: its memory, skills and sessions are its own (`hermes_home`).
-        if let Err(e) = super::hermes_home::prepare_home(env) {
-            tracing::warn!(provider, error = %e, "[acp] the agent's own Hermes home could not be prepared");
-        }
-        return Ok(());
+        return super::hermes_home::prepare_home(env).map_err(|e| format!("This agent's own Hermes home could not be prepared: {e}."));
     }
     if provider != "dsh" {
         return Ok(());
