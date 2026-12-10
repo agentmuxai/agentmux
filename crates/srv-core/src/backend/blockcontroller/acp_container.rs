@@ -130,13 +130,22 @@ impl AcpController {
         let made = tokio::select! {
             made = async {
                 let manager = crate::backend::container::mounts::read_exec::installed_manager().await?;
-                manager.prepare_acp_container(&request).await?;
-                Ok::<_, String>(manager)
+                let env = manager.prepare_acp_container(&request).await?;
+                Ok::<_, String>((manager, env))
             } => made,
             _ = &mut kill_rx => return,
         };
         let launched = match made {
-            Ok(manager) => manager.launch_acp(&request).await,
+            Ok((manager, env)) => {
+                // The harness's MCP servers get the environment it ends up with (the listener's address, the tied token).
+                {
+                    let mut inner = self.inner.lock().unwrap();
+                    if inner.generation == generation {
+                        inner.mcp_env = env.iter().cloned().collect();
+                    }
+                }
+                manager.launch_acp(&request, env).await
+            }
             Err(e) => Err(e),
         };
         match launched {
@@ -219,15 +228,18 @@ fn error_in_pane(block_id: &str, broker: Option<&Arc<mps::Broker>>, filestore: O
 pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeConfig {
     env.insert("HERMES_HOME".to_string(), acp_start::provider_home("hermes"));
     let url = env.get("OPENAI_BASE_URL").map(|u| crate::backend::container::rewrite_local_url_for_container(u.trim())).filter(|u| !u.is_empty());
-    if let Some(url) = &url {
-        env.insert("OPENAI_BASE_URL".to_string(), url.clone());
+    if let Some(url) = url {
+        env.insert("OPENAI_BASE_URL".to_string(), url);
     }
-    let model = env.get("HERMES_MODEL").map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
     HomeConfig {
         file: "config.yaml".to_string(),
-        edit: Box::new(move |existing| match super::super::hermes_model_block::edit(existing, url.as_deref(), model.as_deref()) {
-            super::super::hermes_model_block::Edit::Write(text) => Some(text),
-            super::super::hermes_model_block::Edit::Keep => None,
+        // From the environment the harness is given in the end: a gateway address may be the forwarder's by then.
+        edit: Box::new(|existing, env| {
+            let named = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+            match super::super::hermes_model_block::edit(existing, named("OPENAI_BASE_URL").as_deref(), named("HERMES_MODEL").as_deref()) {
+                super::super::hermes_model_block::Edit::Write(text) => Some(text),
+                super::super::hermes_model_block::Edit::Keep => None,
+            }
         }),
     }
 }
