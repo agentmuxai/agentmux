@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::server::app_api::{memory_read_impl, memory_write_impl};
+use crate::server::app_api::{memory_read_impl, memory_write_impl, SelfOwner};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{op, trigger, DreamOp};
 

@@ -114,6 +114,35 @@ const OP_LABELS: Record<OpAction, string> = {
     restore: "memory.dreams.op.restore",
 };
 
+/** What a restore would write when an undo stopped at edited files: the operation's earlier text over their newest version. */
+function RestorePanel(props: {
+    op: DreamOpView;
+    files: string[];
+    busy: boolean;
+    disabled: boolean;
+    onRestore: () => void;
+    onCancel: () => void;
+}): JSX.Element {
+    return (
+        <div class="dreams-restore">
+            <Notice tone="warning">{t("memory.dreams.restore.explain", { files: props.files.join(", ") })}</Notice>
+            <pre class="dreams-op-diff">
+                <For each={diffLines(lineDiff(props.op.new_text, props.op.base_text))}>
+                    {(line) => <div class={diffLineClass(line)}>{line || " "}</div>}
+                </For>
+            </pre>
+            <div class="dreams-decisions">
+                <Button density="compact" tone="accent" busy={props.busy} disabled={props.disabled} onClick={props.onRestore}>
+                    {t(OP_LABELS.restore)}
+                </Button>
+                <Button density="compact" disabled={props.disabled} onClick={props.onCancel}>
+                    {t("memory.dreams.restore.cancel")}
+                </Button>
+            </div>
+        </div>
+    );
+}
+
 function OpView(props: {
     op: DreamOpView;
     dreamId: string;
@@ -185,22 +214,14 @@ function OpView(props: {
                 <Notice tone="warning">{t("memory.dreams.decision.stale", { files: moved().join(", ") })}</Notice>
             </Show>
             <Show when={stale().length > 0}>
-                <div class="dreams-restore">
-                    <Notice tone="warning">{t("memory.dreams.restore.explain", { files: stale().join(", ") })}</Notice>
-                    <pre class="dreams-op-diff">
-                        <For each={diffLines(lineDiff(props.op.new_text, props.op.base_text))}>
-                            {(line) => <div class={diffLineClass(line)}>{line || " "}</div>}
-                        </For>
-                    </pre>
-                    <div class="dreams-decisions">
-                        <Button density="compact" tone="accent" busy={busy() === "restore"} disabled={busy() !== null} onClick={() => run("restore")}>
-                            {t(OP_LABELS.restore)}
-                        </Button>
-                        <Button density="compact" disabled={busy() !== null} onClick={() => setStale([])}>
-                            {t("memory.dreams.restore.cancel")}
-                        </Button>
-                    </div>
-                </div>
+                <RestorePanel
+                    op={props.op}
+                    files={stale()}
+                    busy={busy() === "restore"}
+                    disabled={busy() !== null}
+                    onRestore={() => run("restore")}
+                    onCancel={() => setStale([])}
+                />
             </Show>
             <Show when={stale().length === 0 && opDecisionsFor(props.dreamState, props.op, props.wholeApplies).length > 0}>
                 <div class="dreams-decisions">
