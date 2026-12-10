@@ -426,9 +426,14 @@ pub struct ReseedReport {
 }
 
 /// A seeded agent the manifest no longer lists goes with the reseed, unless it uses a harness AgentMux no longer offers
-/// (`providers::retired_reason`): that agent stays, with its history, and shows as unavailable instead of vanishing.
+/// (`providers::retired_reason`): that agent stays, with its history, and shows as unavailable instead of vanishing. One on a
+/// harness that is only superseded (`providers::superseded_by`) stays too, and keeps working: a new install is not seeded with
+/// it, and an existing one is not taken away.
 fn is_removed_by_reseed(agent: &AgentDefinition, manifest_ids: &std::collections::HashSet<&str>) -> bool {
-    agent.is_seeded == 1 && !manifest_ids.contains(agent.id.as_str()) && crate::backend::providers::retired_reason(&agent.provider).is_none()
+    agent.is_seeded == 1
+        && !manifest_ids.contains(agent.id.as_str())
+        && crate::backend::providers::retired_reason(&agent.provider).is_none()
+        && crate::backend::providers::superseded_by(&agent.provider).is_none()
 }
 
 /// What an earlier manifest called a seeded agent, by id: a seeded agent that still has that name is given the manifest's.
@@ -643,6 +648,20 @@ mod tests {
         let left: Vec<String> = mstore.agent_def_list().unwrap().into_iter().map(|a| a.id).collect();
         assert!(left.contains(&"retired-seeded".to_string()), "{left:?}");
         assert!(!left.contains(&"old-seeded".to_string()), "{left:?}");
+    }
+
+    #[test]
+    fn a_seeded_agent_on_a_superseded_harness_is_kept_when_the_manifest_stops_listing_it() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        insert_tpl(&mstore, "tpl-claude", "Claude", 0);
+        insert_tpl(&mstore, "gemini", "Gemini", 0);
+        let mut gemini = mstore.agent_def_get("gemini").unwrap().unwrap();
+        gemini.provider = "gemini".to_string();
+        mstore.agent_def_update(&mut gemini).unwrap();
+        let manifest = manifest_with(&[("tpl-claude", "v1 desc")]);
+        assert!(reseed_if_needed(&mstore, &manifest).unwrap().is_none(), "nothing is removed, so nothing reseeds");
+        let left: Vec<String> = mstore.agent_def_list().unwrap().into_iter().map(|a| a.id).collect();
+        assert!(left.contains(&"gemini".to_string()), "{left:?}");
     }
 
     #[test]

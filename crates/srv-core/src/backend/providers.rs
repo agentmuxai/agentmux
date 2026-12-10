@@ -513,6 +513,16 @@ pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
     }
 }
 
+/// A harness that still runs but is no longer offered for a new agent, and the one that replaces it. Gemini CLI stopped serving
+/// personal Google accounts, so only a Gemini API key or an enterprise licence reaches it; Antigravity CLI (`agy`) replaces it.
+/// Agents already on it are kept as they are and keep working: they are not retired, so nothing here refuses them.
+pub fn superseded_by(provider_id: &str) -> Option<&'static str> {
+    match provider_id.trim().to_ascii_lowercase().as_str() {
+        "gemini" | "gemini-cli" => Some("agy"),
+        _ => None,
+    }
+}
+
 /// Why an agent that names `provider_id` cannot start in this build, or `None` when the harness is here. A harness AgentMux
 /// retired gives its own sentence ([`retired_reason`]); any other that is not here (an agent written by a newer AgentMux, or a
 /// harness taken out) says so. Either way the agent is kept with its history, and can be changed to another harness or deleted.
