@@ -34,7 +34,7 @@ mod probe_version;
 pub mod udp_peers;
 pub mod uid_refetch;
 
-pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList};
+pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList, BLOCKED_BY_MACOS_LOCAL_NETWORK};
 pub use agent_names::{agent_names_body, parse_agent_names_body, PeerAgents};
 pub use one_per_instance::{one_per_instance, peer_base_url};
 pub(crate) use udp_peers::DESKTOP_DISCOVERY_PORT;
@@ -1438,6 +1438,9 @@ pub struct LanDiscoveryController {
     /// longer than one `apply`. It stays `true` when a start fails, which is how
     /// the watchdog tells "wanted but down" (retry) from "off" (leave alone).
     desired: std::sync::atomic::AtomicBool,
+    /// The last diagnosis found macOS's Local Network switch to be what stops the announce. Set when the watchdog rebuilds on that
+    /// finding, cleared when the host is announced again or LAN goes off; published with the health.
+    blocked_by_os: std::sync::atomic::AtomicBool,
     instance_id: String,
     hostname: String,
     version: String,
@@ -1582,6 +1585,7 @@ impl LanDiscoveryController {
         Self {
             slot: Arc::new(RwLock::new(None)),
             desired: std::sync::atomic::AtomicBool::new(false),
+            blocked_by_os: std::sync::atomic::AtomicBool::new(false),
             instance_id,
             hostname,
             version,
@@ -1929,6 +1933,7 @@ impl LanDiscoveryController {
                         continue;
                     }
                     watchdog.reset();
+                    self.blocked_by_os.store(false, std::sync::atomic::Ordering::Relaxed);
                     // LAN went off: clear whatever the indicator was showing.
                     if last_sent.as_ref().is_some_and(|(state, _, _)| state != "off") {
                         self.publish_health("off", &[], 0);
@@ -1945,9 +1950,10 @@ impl LanDiscoveryController {
                         // UDP 5353. `mdns-sd` knows, but only tells the log what it can, and
                         // on Area54 this took several cloud round trips to find by hand.
                         let probe_these = missing.clone();
-                        let diagnosis = tokio::task::spawn_blocking(move || mdns_diag::diagnose(&probe_these))
+                        let (diagnosis, blocked_by_os) = tokio::task::spawn_blocking(move || mdns_diag::diagnose_with_cause(&probe_these))
                             .await
-                            .unwrap_or_else(|e| format!("the diagnosis did not run ({e})"));
+                            .unwrap_or_else(|e| (format!("the diagnosis did not run ({e})"), false));
+                        self.blocked_by_os.store(blocked_by_os, std::sync::atomic::Ordering::Relaxed);
                         tracing::warn!(
                             missing = ?missing,
                             attempt = watchdog.rebuilds(),
@@ -1958,6 +1964,9 @@ impl LanDiscoveryController {
                         self.rebuild();
                     }
                     mdns_health::Action::Nothing => {
+                        if matches!(health, mdns_health::MdnsHealth::Healthy) {
+                            self.blocked_by_os.store(false, std::sync::atomic::Ordering::Relaxed);
+                        }
                         if matches!(health, mdns_health::MdnsHealth::Healthy) && rebuilds_before > 0 {
                             tracing::info!(rebuilds = rebuilds_before, "mDNS is announced on this host's IPv4 addresses again");
                         }
@@ -1989,10 +1998,12 @@ impl LanDiscoveryController {
     }
 
     fn publish_health(&self, state: &str, missing: &[Ipv4Addr], rebuilds: u32) {
+        let blocked = state != "healthy" && state != "off" && self.blocked_by_os.load(std::sync::atomic::Ordering::Relaxed);
         let health = LanDiscoverability {
             state: state.to_string(),
             missing: missing.iter().map(|a| a.to_string()).collect(),
             rebuilds,
+            blocked_by: blocked.then(|| BLOCKED_BY_MACOS_LOCAL_NETWORK.to_string()),
         };
         self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesHealth>(&health, String::new()));
     }
