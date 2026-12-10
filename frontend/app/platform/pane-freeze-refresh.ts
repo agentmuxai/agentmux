@@ -22,9 +22,9 @@ export const PANE_FREEZE_REFRESH_CAP_MS = 150;
 
 /**
  * Dispatch the refresh and resolve once every answer is in, or the cap runs out. `null` when no browser pane
- * answers (the common case: a tab with no page under it adds no latency to the switch); `true` when at least one
- * pane painted a fresh frame; `false` when panes answered but none painted before the cap, so the caller can hold
- * the cover for one more try instead of fading over an empty placeholder (task #49764).
+ * answers — there is no page under the cover, or (for a dispatch at first display) its pane has not mounted yet;
+ * `true` when at least one pane painted a fresh frame; `false` when panes answered but none painted before the cap.
+ * The reveal asks once more when it did not get `true`, rather than fade over an empty placeholder (task #49764).
  */
 export function refreshPaneFreezeFrames(capMs = PANE_FREEZE_REFRESH_CAP_MS): Promise<boolean | null> {
     const waits: Promise<boolean>[] = [];
