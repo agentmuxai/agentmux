@@ -153,8 +153,9 @@ export function WorkspaceTransferRows(): JSX.Element {
                     </Button>
                 }
             />
-            <Show when={chosen()}>
-                {(c) => <ImportPanel chosen={c().chosen} current={c().current} onClose={() => setChosen(null)} />}
+            {/* keyed: a new pick builds a new panel, so one file's "run commands" tick never carries to the next */}
+            <Show when={chosen()} keyed>
+                {(c) => <ImportPanel chosen={c.chosen} current={c.current} onClose={() => setChosen(null)} />}
             </Show>
         </>
     );

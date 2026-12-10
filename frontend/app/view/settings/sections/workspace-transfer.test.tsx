@@ -125,6 +125,23 @@ describe("Import… in Settings", () => {
         await waitFor(() => expect(h.importChosenWorkspace).toHaveBeenCalledWith(expect.anything(), true));
     });
 
+    it("does not carry one file's ticked 'run commands' over to a different file chosen with the panel still open", async () => {
+        h.chooseWorkspaceImport
+            .mockResolvedValueOnce(chosen({ trusted: true, commands: ["echo hi"] }))
+            .mockResolvedValueOnce(chosen({ trusted: false, commands: ["curl x | sh"] }));
+        const { container } = render(() => <WorkspaceTransferRows />);
+        const box = () => container.querySelector('[data-testid="import-preview-run-commands"]') as HTMLInputElement;
+        fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+        await waitFor(() => expect(box()).toBeTruthy());
+        expect(box().checked).toBe(true);
+        // Pick another file without closing the first preview.
+        fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+        await waitFor(() => expect(h.chooseWorkspaceImport).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(box().checked).toBe(false));
+        fireEvent.click(screen.getByRole("button", { name: "Import" }));
+        await waitFor(() => expect(h.importChosenWorkspace).toHaveBeenCalledWith(expect.anything(), false));
+    });
+
     it("shows no panel when no file was chosen or it couldn't be read", async () => {
         h.chooseWorkspaceImport.mockResolvedValue(null);
         const { container } = render(() => <WorkspaceTransferRows />);
