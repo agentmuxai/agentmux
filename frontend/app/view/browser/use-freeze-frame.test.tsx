@@ -626,6 +626,9 @@ describe("under the window-tab switch cover", () => {
         beginTabSwitchCover("tab-2");
         clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
         await flush();
+        // The cover's frame is held and its capture has finished (one rAF after the data), so the reveal's ask has
+        // nothing in flight to reuse.
+        await vi.advanceTimersByTimeAsync(20);
         expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,AAAA");
 
         env.screenshot.mockResolvedValueOnce({ png_base64: "BBBB" });
@@ -637,6 +640,26 @@ describe("under the window-tab switch cover", () => {
         expect(env.screenshot).toHaveBeenCalledTimes(2);
         expect(waits).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(20);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,BBBB");
+    });
+
+    it("waits on a capture already in flight when the reveal asks again, instead of starting a second", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        const shot = deferredShot();
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        // The cover's own clip started the first capture; it is still running.
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+        const waits: Promise<unknown>[] = [];
+        window.dispatchEvent(
+            new CustomEvent(WpsDomEvent.PaneFreezeRefresh, { detail: { wait: (p: Promise<unknown>) => waits.push(p) } })
+        );
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+        expect(waits).toHaveLength(1);
+        shot.resolve({ png_base64: "BBBB" });
+        await vi.advanceTimersByTimeAsync(20);
+        await expect(waits[0]).resolves.toBe(true);
         expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,BBBB");
     });
 

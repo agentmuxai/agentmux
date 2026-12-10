@@ -249,6 +249,10 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
  * have only just become active, and the frame the cover took as it went up can be the old tab's or an empty page.
  * Only panes on screen under the cover answer: a pane in a hidden window tab is laid out at its last real size,
  * so its own rect would look like it, but its placeholder says otherwise.
+ *
+ * The reveal asks again when the first frame missed its short cap (`workspace.tsx`), and that second ask must wait
+ * on the capture already running: a second screenshot renders the page twice and makes the reveal wait for both,
+ * which is exactly the cover time the hold is meant to spend once (task #49764).
  */
 function handleFreezeRefresh(f: FreezeState, e: Event): void {
     if (!tabSwitchCoverHoldsPanes()) return;
@@ -256,7 +260,7 @@ function handleFreezeRefresh(f: FreezeState, e: Event): void {
     if (!el || isInHiddenPaneTab(el)) return;
     if (!freezeGatesOpen(f)) return;
     cancelFreezeClear(f);
-    (e as CustomEvent).detail?.wait?.(captureFreezeFrame(f));
+    (e as CustomEvent).detail?.wait?.(f.inflight ?? captureFreezeFrame(f));
 }
 
 export function useFreezeFrame(params: FreezeParams): FreezeFrame {
