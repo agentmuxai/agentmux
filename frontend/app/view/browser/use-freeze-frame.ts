@@ -5,6 +5,8 @@ import { createSignal, onCleanup, onMount, type Accessor, type JSX, type Setter 
 import { getApi } from "@/util/app-api";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { hidesPaneUnderOverlay, watchPaneClip } from "@/app/platform/pane-backend";
+import { isInHiddenPaneTab } from "@/app/platform/pane-overlay";
+import { PANE_FREEZE_REFRESH_EVENT } from "@/app/platform/pane-freeze-refresh";
 import { tabSwitchCoverHoldsPanes } from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
@@ -229,6 +231,21 @@ function handleOverlayClip(f: FreezeState, e: Event): void {
     detail?.wait?.(f.inflight ?? captureFreezeFrame(f));
 }
 
+/**
+ * The cover's reveal asks for the frame it is about to uncover (`platform/pane-freeze-refresh.ts`): the pane may
+ * have only just become active, and the frame the cover took as it went up can be the old tab's or an empty page.
+ * Only panes on screen under the cover answer: a pane in a hidden window tab is laid out at its last real size,
+ * so its own rect would look like it, but its placeholder says otherwise.
+ */
+function handleFreezeRefresh(f: FreezeState, e: Event): void {
+    if (!tabSwitchCoverHoldsPanes()) return;
+    const el = f.params.placeholderRef();
+    if (!el || isInHiddenPaneTab(el)) return;
+    if (!freezeGatesOpen(f)) return;
+    cancelFreezeClear(f);
+    (e as CustomEvent).detail?.wait?.(captureFreezeFrame(f));
+}
+
 export function useFreezeFrame(params: FreezeParams): FreezeFrame {
     const [freezeSnapshot, setFreezeSnapshot] = createSignal<string | null>(null);
     const [freezeStyle, setFreezeStyle] = createSignal<JSX.CSSProperties>({});
@@ -243,14 +260,17 @@ export function useFreezeFrame(params: FreezeParams): FreezeFrame {
     };
     const onFreezePrewarm = () => prewarmFreeze(f);
     const onOverlayClipChanged = (e: Event) => handleOverlayClip(f, e);
+    const onFreezeRefresh = (e: Event) => handleFreezeRefresh(f, e);
 
     onMount(() => {
         window.addEventListener("pane-overlay-clip-changed", onOverlayClipChanged);
         watchPaneClip();
         window.addEventListener("pane-freeze-prewarm", onFreezePrewarm);
+        window.addEventListener(PANE_FREEZE_REFRESH_EVENT, onFreezeRefresh);
         onCleanup(() => {
             window.removeEventListener("pane-overlay-clip-changed", onOverlayClipChanged);
             window.removeEventListener("pane-freeze-prewarm", onFreezePrewarm);
+            window.removeEventListener(PANE_FREEZE_REFRESH_EVENT, onFreezeRefresh);
             cancelFreezeClear(f);
         });
     });

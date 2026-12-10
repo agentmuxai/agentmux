@@ -13,6 +13,10 @@
     // (themes/floating-surfaces.test.ts).
     background: var(--modal-bg-color);
     pointer-events: auto;
+    // A newer switch re-arms this same element by dropping `is-fading`: with the inline duration and the default
+    // `transition-property: all`, that removal would animate the opacity back up and the cover would fade IN, at
+    // 80% at best. Nothing transitions on the opaque state.
+    transition-property: none;
 
     // The mark at the startup splash's size (index.html #startup-loading draws the same four-block turn at 96px),
     // so the cover looks like the app's own loading state rather than a new one.

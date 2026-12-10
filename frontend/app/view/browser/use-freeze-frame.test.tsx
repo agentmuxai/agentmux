@@ -21,6 +21,7 @@ import {
 } from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
+import { PANE_FREEZE_REFRESH_EVENT, refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
 
 const env = vi.hoisted(() => ({ screenshot: vi.fn(), views: { on: false }, clip: { on: false } }));
 
@@ -617,5 +618,45 @@ describe("under the window-tab switch cover", () => {
         clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
         await flush();
         expect(env.screenshot).toHaveBeenCalledTimes(2);
+    });
+
+    it("takes a fresh frame when the reveal starts, and hands that capture to the reveal to wait on", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,AAAA");
+
+        env.screenshot.mockResolvedValueOnce({ png_base64: "BBBB" });
+        const waits: Promise<unknown>[] = [];
+        window.dispatchEvent(
+            new CustomEvent(PANE_FREEZE_REFRESH_EVENT, { detail: { wait: (p: Promise<unknown>) => waits.push(p) } })
+        );
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(2);
+        expect(waits).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,BBBB");
+    });
+
+    it("asks nothing for a pane in a hidden window tab: it is not under the cover on screen", async () => {
+        const hidden = document.createElement("div");
+        hidden.setAttribute("data-window-tab-hidden", "");
+        hidden.appendChild(s.placeholder!);
+        document.body.appendChild(hidden);
+        mount();
+        beginTabSwitchCover("tab-2");
+        const done = refreshPaneFreezeFrames();
+        await flush();
+        await done;
+        expect(env.screenshot).not.toHaveBeenCalled();
+    });
+
+    it("takes nothing while no cover holds the pane", async () => {
+        mount();
+        const done = refreshPaneFreezeFrames();
+        await flush();
+        await done;
+        expect(env.screenshot).not.toHaveBeenCalled();
     });
 });

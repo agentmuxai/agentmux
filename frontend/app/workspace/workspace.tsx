@@ -37,6 +37,7 @@ import { focusManager } from "@/store/focusManager";
 import { markLoadedTabsShownWhenSettled } from "@/app/tab/tab-content-settled";
 import { paneContentSettled, paneContentTracked } from "@/store/pane-content-holds";
 import { drainWhenIdle, installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
+import { refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
 import { startAgentPrewarm } from "./agent-prewarm-driver";
 import { holdsPinnedPane, PinLayer } from "./pin-layer";
 import { TabSwitchCover } from "./tab-switch-cover";
@@ -125,8 +126,13 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                 const gen = cover.gen;
                 const mine = ++seq;
                 const stillCurrent = () => mine === seq && tabSwitchCover().gen === gen && tabSwitchCover().phase === "covered";
-                void whenTabSwitchSettled(cover.target, tabEls, stillCurrent).then((settled) => {
+                void whenTabSwitchSettled(cover.target, tabEls, stillCurrent).then(async (settled) => {
                     if (!settled) return;
+                    // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
+                    // uncovers the settled page instead of an empty placeholder that pops when the cover goes. A tab
+                    // with no browser pane under it adds no wait.
+                    await refreshPaneFreezeFrames();
+                    if (!stillCurrent()) return;
                     requestAnimationFrame(() =>
                         requestAnimationFrame(() => {
                             if (stillCurrent()) revealTabSwitchCover(gen);

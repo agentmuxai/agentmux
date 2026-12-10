@@ -14,7 +14,7 @@
  */
 
 import { BrainSpinner } from "@/app/element/BrainSpinner";
-import { registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
+import { flushPaneOverlayClipNow, registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
 import { onCleanup, onMount, Show, type JSX } from "solid-js";
 import { TAB_SWITCH_COVER_FADE_MS, tabSwitchCover } from "@/app/store/tab-switch-cover";
 import "./tab-switch-cover.scss";
@@ -24,7 +24,11 @@ function CoverSurface(props: { fading: boolean }): JSX.Element {
     let el: HTMLDivElement | undefined;
     let overlay: PaneOverlayHandle | undefined;
     onMount(() => {
-        if (el) overlay = registerPaneOverlay(el);
+        if (!el) return;
+        overlay = registerPaneOverlay(el);
+        // The click's own task, not the frame boundary: the host has to cut a native pane before this frame paints,
+        // or the page that was on screen draws over the cover for one frame.
+        flushPaneOverlayClipNow();
     });
     onCleanup(() => overlay?.release());
     return (

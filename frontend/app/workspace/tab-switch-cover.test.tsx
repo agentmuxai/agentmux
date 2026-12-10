@@ -13,9 +13,10 @@ vi.mock("@/app/platform/pane-overlay", () => ({
         releases.push(release);
         return { update: vi.fn(), release };
     }),
+    flushPaneOverlayClipNow: vi.fn(),
 }));
 
-import { registerPaneOverlay } from "@/app/platform/pane-overlay";
+import { flushPaneOverlayClipNow, registerPaneOverlay } from "@/app/platform/pane-overlay";
 import { TabSwitchCover } from "./tab-switch-cover";
 
 let dispose: (() => void) | undefined;
@@ -29,6 +30,7 @@ describe("the tab-switch cover on screen", () => {
         __resetTabSwitchCover();
         releases.length = 0;
         vi.mocked(registerPaneOverlay).mockClear();
+        vi.mocked(flushPaneOverlayClipNow).mockClear();
         host = document.createElement("div");
         document.body.appendChild(host);
         dispose = render(() => <TabSwitchCover />, host);
@@ -57,6 +59,9 @@ describe("the tab-switch cover on screen", () => {
         // explicit registration is what cuts the browser pane on macOS and Linux.
         expect(registerPaneOverlay).toHaveBeenCalledTimes(1);
         expect(vi.mocked(registerPaneOverlay).mock.calls[0][0]).toBe(el);
+        // Sent in the click's own task, not at the frame boundary: the host has to cut a native pane before this
+        // frame paints, or the page that was on screen draws over the cover for one frame.
+        expect(flushPaneOverlayClipNow).toHaveBeenCalledTimes(1);
     });
 
     it("fades out for the reveal, then leaves the page and gives the browser panes their hole back", () => {
