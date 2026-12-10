@@ -297,6 +297,80 @@ describe("LayoutModel", () => {
         expect(model.getter(model.additionalProps)).not.toBe(published);
     });
 
+    it("a restore after a maximize publishes the last-magnified z-index for the restored tile alone", () => {
+        const model = createLayoutModel();
+        const first = newLayoutNode(undefined, undefined, undefined, { blockId: "left" });
+        model.treeReducer({
+            type: LayoutTreeActionType.InsertNode,
+            node: first,
+            magnified: false,
+            focused: true,
+        } as LayoutTreeInsertNodeAction);
+        const second = newLayoutNode(undefined, undefined, undefined, { blockId: "right" });
+        model.treeReducer(
+            {
+                type: LayoutTreeActionType.SplitHorizontal,
+                targetNodeId: model.treeState.rootNode!.id,
+                newNode: second,
+                position: "after",
+                focused: false,
+            } as LayoutTreeSplitHorizontalAction,
+            false
+        );
+        model.updateTree();
+        model.magnifyNodeToggle(second.id);
+        const maximizedProps = model.getter(model.additionalProps);
+
+        model.magnifyNodeToggle(second.id);
+        const restoredProps = model.getter(model.additionalProps);
+        // The restored tile sits above the others while it comes back from the overlay...
+        expect(restoredProps[second.id].transform.zIndex).toBe("var(--z-layout-last-magnified)");
+        // ...and only its props were replaced: no other tile's style is rewritten for the restore.
+        expect(restoredProps[first.id]).toBe(maximizedProps[first.id]);
+
+        // A later maximize moves the marker off it; the stale z-index is cleared.
+        model.magnifyNodeToggle(first.id);
+        expect(model.getter(model.additionalProps)[second.id].transform.zIndex).toBeUndefined();
+    });
+
+    it("a floating pane follows the magnified size across a magnify toggle", () => {
+        const model = createLayoutModel();
+        model.magnifiedNodeSizeAtom = () => 0.8;
+        const first = newLayoutNode(undefined, undefined, undefined, { blockId: "left" });
+        model.treeReducer({
+            type: LayoutTreeActionType.InsertNode,
+            node: first,
+            magnified: false,
+            focused: true,
+        } as LayoutTreeInsertNodeAction);
+        const second = newLayoutNode(undefined, undefined, undefined, { blockId: "right" });
+        model.treeReducer(
+            {
+                type: LayoutTreeActionType.SplitHorizontal,
+                targetNodeId: model.treeState.rootNode!.id,
+                newNode: second,
+                position: "after",
+                focused: false,
+            } as LayoutTreeSplitHorizontalAction,
+            false
+        );
+        model.updateTree();
+
+        model.newEphemeralNode("float");
+        const ephemeral = model.ephemeralNode();
+        const floatingWidth = () => model.getter(model.additionalProps)[ephemeral.id]?.transform.width;
+        const size = 0.8;
+        expect(floatingWidth()).toBe(`${Math.ceil(800 * size)}px`); // 0.8 of the 800 px container
+
+        model.magnifyNodeToggle(second.id);
+        expect(model.magnifiedNodeId).toBe(second.id);
+        expect(floatingWidth()).toBe(`${Math.ceil(800 * (size * size))}px`); // 0.8 × 0.8: the floating pane shrinks with it
+
+        model.magnifyNodeToggle(second.id);
+        expect(model.magnifiedNodeId).toBeUndefined();
+        expect(floatingWidth()).toBe(`${Math.ceil(800 * size)}px`);
+    });
+
     it("a magnify toggle on the tab's only pane does nothing (the reducer refuses the root pane)", () => {
         const model = createLayoutModel();
         const only = newLayoutNode(undefined, undefined, undefined, { blockId: "solo" });

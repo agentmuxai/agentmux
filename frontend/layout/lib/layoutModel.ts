@@ -750,6 +750,7 @@ export class LayoutModel {
                 const newId = this.treeState.focusedNodeId;
                 this.focusedNodeIdStack = [newId, ...this.focusedNodeIdStack.filter((id) => id !== newId)];
             }
+            this.publishMagnifyProps();
         } else if (action.type !== LayoutTreeActionType.FocusNode) {
             this.updateTree();
         } else if (this.treeState.focusedNodeId) {
@@ -760,6 +761,54 @@ export class LayoutModel {
             this.focusedNodeIdStack = [newId, ...this.focusedNodeIdStack.filter((id) => id !== newId)];
         }
         this.commitTreeState();
+    }
+
+    /**
+     * The two derived values a magnify toggle changes that `updateTree()` would otherwise publish, without the geometry
+     * pass: the ephemeral (floating) pane is sized from `magnifiedNodeId`, and `placeLeaf` gives the last-magnified and
+     * last-ephemeral ids their z-index so the return animation sits above the other tiles. Only the entries that
+     * change are replaced: every other tile keeps the same props object, so its style is not rewritten and the layout
+     * read that moves the maximized leaf stays cheap (task #49800).
+     */
+    private publishMagnifyProps(): void {
+        const props = this.getter(this.additionalProps);
+        const nextProps: Record<string, LayoutNodeAdditionalProps> = { ...props };
+        let changed = false;
+
+        for (const [id, nodeProps] of Object.entries(props)) {
+            if (!nodeProps.transform) continue;
+            const wanted =
+                id === this.lastMagnifiedNodeId
+                    ? "var(--z-layout-last-magnified)"
+                    : id === this.lastEphemeralNodeId
+                      ? "var(--z-layout-last-ephemeral)"
+                      : undefined;
+            const shown = nodeProps.transform.zIndex;
+            const isMarker =
+                shown === "var(--z-layout-last-magnified)" || shown === "var(--z-layout-last-ephemeral)";
+            if (wanted === shown || (wanted === undefined && !isMarker)) continue;
+            const transform = { ...nodeProps.transform };
+            if (wanted === undefined) delete transform.zIndex;
+            else transform.zIndex = wanted;
+            nextProps[id] = { ...nodeProps, transform };
+            changed = true;
+        }
+
+        const ephemeralNode = this.getter(this.ephemeralNode);
+        if (ephemeralNode) {
+            // The pane's size term is `pct²` while a pane is magnified and `pct` otherwise. The leaf list already
+            // holds this pane (it is not rebuilt here), so the append `updateEphemeralNodeProps` also does is dropped.
+            this.updateEphemeralNodeProps(
+                ephemeralNode,
+                nextProps,
+                [],
+                this.getter(this.magnifiedNodeSizeAtom) ?? 0.8,
+                this.getBoundingRect()
+            );
+            changed = true;
+        }
+
+        if (changed) this.setter(this.additionalProps, nextProps);
     }
 
     /**
