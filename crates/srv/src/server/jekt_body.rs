@@ -14,6 +14,10 @@
 //! with the sending agent's WAN key, and that text is what is sealed and what the WAN signature covers. A message the envelope
 //! can't hold, or that would no longer fit once wrapped, goes as written.
 //!
+//! `jekt:require_sealed` (on unless the person turns it off): a Jekt v2 message to a lease that offers no sealing key is not sent, and the
+//! sender is told why in a sentence; it is never sent in the clear instead (Jekt v2 part 5, section 3). Off, such a message goes as an
+//! envelope with its words in it, as before.
+//!
 //! The signature covers the message's priority (`jekt_sign::sign_wan_jekt_v2`) when the lease advertises
 //! [`WAN_V2_FEATURE`]; a lease that doesn't gets the signature as before.
 
@@ -76,17 +80,30 @@ pub(crate) async fn for_relay<'r>(
     v2: Option<EnvelopeSend<'_>>,
 ) -> Result<Outgoing<'r>, String> {
     let holder = wan_lease::holder(base, &req.target_agent, source, token, &state.http_client).await;
-    wire_message(req, &holder, v2, |held, offer| async move {
+    let require_sealed = require_sealed(state);
+    wire_message(req, &holder, v2, require_sealed, |held, offer| async move {
         super::jekt_cloud::recipient(state, base, &req.target_agent, &held.channel, &offer, "messages").await
     })
     .await
 }
 
-/// [`for_relay`] with the lease answer and the checked key given.
+/// The `jekt:require_sealed` policy for the relay route: on unless the person set it to `false`.
+fn require_sealed(state: &super::AppState) -> bool {
+    policy(state.config_watcher.get_full_config().settings.jekt_require_sealed)
+}
+
+/// The setting's meaning: absent is on.
+fn policy(setting: Option<bool>) -> bool {
+    setting != Some(false)
+}
+
+/// [`for_relay`] with the lease answer and the checked key given. With `require_sealed`, an envelope that would go to a lease with
+/// no sealing key is refused instead of sent.
 async fn wire_message<'r, F, Fut>(
     req: &'r InjectionRequest,
     holder: &Holder,
     v2: Option<EnvelopeSend<'_>>,
+    require_sealed: bool,
     recipient: F,
 ) -> Result<Outgoing<'r>, String>
 where
@@ -101,6 +118,10 @@ where
     let envelope = |seal_to: Option<&jekt_v2::SealTo>| v2.filter(|_| has(jekt_v2::FEATURE)).and_then(|v2| envelope_text(req, v2, seal_to));
     let Some(offer) = held.seal.as_ref().filter(|_| has(body_seal::FEATURE)) else {
         return match envelope(None).filter(|text| text.len() <= crate::muxbus::relay::MAX_RELAY_MESSAGE_BYTES) {
+            Some(_) if require_sealed => Err(format!(
+                "{} has no key to seal a message to, so a signed Jekt v2 message would cross the relay unsealed; nothing was sent (jekt:require_sealed is on)",
+                req.target_agent
+            )),
             Some(text) => Ok(Outgoing { message: Cow::Owned(text.clone()), priority_signed, signed_text: Some(text) }),
             None => plain(priority_signed),
         };
@@ -145,7 +166,7 @@ mod tests {
     }
 
     async fn sent(req: &InjectionRequest, holder: &Holder, to: &Recipient) -> Result<String, String> {
-        wire_message(req, holder, None, |_, _| std::future::ready(Ok(to.clone()))).await.map(|out| out.message.into_owned())
+        wire_message(req, holder, None, false, |_, _| std::future::ready(Ok(to.clone()))).await.map(|out| out.message.into_owned())
     }
 
     #[tokio::test]
@@ -185,7 +206,7 @@ mod tests {
     async fn a_lease_that_opens_envelopes_gets_a_signed_envelope_that_is_sealed_and_signed_over() {
         let (keys, offer, to) = receiver();
         let (s, request) = (signer(), envelope_request("the plan, as written"));
-        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| std::future::ready(Ok(to))).await.unwrap();
+        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), false, |_, _| std::future::ready(Ok(to))).await.unwrap();
         let signed = out.signed_text.expect("the WAN signature covers the envelope");
         assert!(signed.starts_with(jekt_v2::PREFIX));
         assert!(body_seal::is_sealed(&out.message) && !out.message.contains("plan"), "{}", out.message);
@@ -209,7 +230,7 @@ mod tests {
         let send = |holder: Holder, to: Recipient| {
             let (s, request) = (signer(), request.clone());
             async move {
-                let out = wire_message(&request, &holder, Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| std::future::ready(Ok(to))).await.unwrap();
+                let out = wire_message(&request, &holder, Some((&s, 1_792_000_100, "msg-0001-abcd")), false, |_, _| std::future::ready(Ok(to))).await.unwrap();
                 (out.signed_text, out.message.into_owned())
             }
         };
@@ -244,7 +265,7 @@ mod tests {
         let terms = agentmux_common::message_terms::MessageTerms { quote_of: Some((now - 90).to_string()), ..Default::default() };
         let request = InjectionRequest { source_agent: Some("quote-sender".into()), terms: Some(Box::new(terms)), ..envelope_request("the person said yes") };
         let send = |request: InjectionRequest| async move {
-            wire_message(&request, &with_v2(None), Some((&signer(), now, "msg-0001-abcd")), |_, _| async { Err("never asked".to_string()) }).await.unwrap().signed_text.expect("an envelope")
+            wire_message(&request, &with_v2(None), Some((&signer(), now, "msg-0001-abcd")), false, |_, _| async { Err("never asked".to_string()) }).await.unwrap().signed_text.expect("an envelope")
         };
         let quote = envelope_of(&send(request).await)["quote"].clone();
         assert_eq!((quote["text"].as_str(), quote["person"].as_str()), (Some("yes, ship it"), Some("person-7")));
@@ -258,11 +279,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_lease_without_a_key_gets_the_envelope_as_it_is() {
+    async fn a_lease_without_a_key_gets_the_envelope_as_it_is_when_require_sealed_is_off() {
         let (s, request) = (signer(), envelope_request("hello"));
-        let out = wire_message(&request, &with_v2(None), Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| async { Err("never asked".to_string()) }).await.unwrap();
+        let out = wire_message(&request, &with_v2(None), Some((&s, 1_792_000_100, "msg-0001-abcd")), false, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
         assert_eq!(Some(out.message.as_ref()), out.signed_text.as_deref());
         assert!(matches!(opened(&out.message), jekt_v2::Inbound::V2 { .. }));
+    }
+
+    #[test]
+    fn require_sealed_is_on_unless_the_person_turned_it_off() {
+        assert!(policy(None) && policy(Some(true)) && !policy(Some(false)));
+        let settings: crate::backend::wconfig::SettingsType = serde_json::from_str("{}").unwrap();
+        assert!(policy(settings.jekt_require_sealed), "a settings file that does not mention it");
+    }
+
+    #[tokio::test]
+    async fn with_require_sealed_on_an_envelope_for_a_lease_with_no_key_is_refused_and_nothing_is_sent() {
+        let (s, request) = (signer(), envelope_request("the plan, as written"));
+        let at = Some((&s, 1_792_000_100, "msg-0001-abcd"));
+        let refused = wire_message(&request, &with_v2(None), at, true, |_, _| async { Err("never asked".to_string()) }).await.unwrap_err();
+        assert!(refused.starts_with("lazo has no key to seal a message to") && refused.contains("nothing was sent"), "{refused}");
+        assert!(!refused.contains("plan"), "the sentence does not repeat the words");
+        // Off, the same message goes as an envelope with its words in it.
+        let sent = wire_message(&request, &with_v2(None), at, false, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
+        assert!(sent.message.contains("plan") && sent.signed_text.is_some());
+    }
+
+    #[tokio::test]
+    async fn require_sealed_on_leaves_a_sealed_envelope_and_a_message_that_is_not_an_envelope_alone() {
+        let (keys, offer, to) = receiver();
+        let (s, request) = (signer(), envelope_request("the plan, as written"));
+        let at = Some((&s, 1_792_000_100, "msg-0001-abcd"));
+        // A lease that offers a key: sealed, as with the policy off.
+        let out = wire_message(&request, &with_v2(Some(offer)), at, true, |_, _| std::future::ready(Ok(to.clone()))).await.unwrap();
+        let signed = out.signed_text.expect("an envelope");
+        assert_eq!(body_seal::open(&out.message, &keys.0, &keys.1, "lazo").as_deref(), Ok(signed.as_str()));
+        // A lease that does not read envelopes gets the message as written: that is not a Jekt v2 message, so the policy is not asked.
+        let out = wire_message(&request, &held(None), at, true, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
+        assert_eq!((out.message.as_ref(), out.signed_text), ("the plan, as written", None));
+        // With no signer to make an envelope with, the message goes as written too.
+        let out = wire_message(&request, &with_v2(None), None, true, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
+        assert_eq!((out.message.as_ref(), out.signed_text), ("the plan, as written", None));
     }
 
     #[tokio::test]
@@ -271,14 +328,14 @@ mod tests {
         let (s, request) = (signer(), envelope_request("hello"));
         let none = |_: HeldBy, _: SealOffer| std::future::ready(Ok(to.clone()));
         // A lease that does not advertise the feature.
-        let out = wire_message(&request, &held(None), Some((&s, 1_792_000_100, "msg-0001-abcd")), none).await.unwrap();
+        let out = wire_message(&request, &held(None), Some((&s, 1_792_000_100, "msg-0001-abcd")), false, none).await.unwrap();
         assert_eq!((out.message.as_ref(), out.signed_text), ("hello", None));
         // A feature-advertising lease with nothing to sign with (the key was not published), a message that is already an envelope,
         // one with files, and one with no id.
         let carrying = InjectionRequest { message: format!("{}{{}}", jekt_v2::PREFIX), ..envelope_request("") };
         let files = InjectionRequest { cloud_files: Some(Default::default()), ..envelope_request("hello") };
         for (request, signer) in [(&request, None), (&carrying, Some((&s, 1, "msg-0001-abcd"))), (&files, Some((&s, 1, "msg-0001-abcd"))), (&req("hello"), Some((&s, 1, "")))] {
-            let out = wire_message(request, &with_v2(None), signer, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
+            let out = wire_message(request, &with_v2(None), signer, false, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
             assert_eq!((out.message.as_ref(), out.signed_text), (request.message.as_str(), None));
         }
     }
@@ -288,7 +345,7 @@ mod tests {
         let (keys, offer, to) = receiver();
         let (s, plain) = (signer(), "the plan, step by step, with who owns each. ".repeat(body_seal::MAX_BODY_BYTES / 44));
         let request = envelope_request(&plain);
-        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| std::future::ready(Ok(to))).await.unwrap();
+        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), false, |_, _| std::future::ready(Ok(to))).await.unwrap();
         // The envelope would not fit once sealed: the message goes sealed as it was, and the WAN signature covers that.
         assert!(out.signed_text.is_none());
         assert_eq!(body_seal::open(&out.message, &keys.0, &keys.1, "lazo").as_deref(), Ok(plain.as_str()));
@@ -320,7 +377,7 @@ mod tests {
         let out = |holder: Holder| {
             let to = to.clone();
             let request = request.clone();
-            async move { wire_message(&request, &holder, None, move |_, _| std::future::ready(Ok(to))).await.unwrap().priority_signed }
+            async move { wire_message(&request, &holder, None, false, move |_, _| std::future::ready(Ok(to))).await.unwrap().priority_signed }
         };
         assert!(out(held(Some(offer.clone()))).await);
         // An install that seals bodies and does not sign priority, one with no key, and no lease answer.
@@ -337,7 +394,7 @@ mod tests {
     async fn a_key_that_was_offered_but_does_not_check_out_means_nothing_is_sent() {
         let (_, offer, _) = receiver();
         let request = req("hello");
-        let refused = wire_message(&request, &held(Some(offer)), None, |_, _| {
+        let refused = wire_message(&request, &held(Some(offer)), None, false, |_, _| {
             std::future::ready(Err("has no key in the account's key directory yet; try again in a minute".to_string()))
         })
         .await;

@@ -1123,6 +1123,12 @@
     // token working. See docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §7.2.
     // "jekt:tokenless_sends": true,
 
+    // Refuse, at the sender, a Jekt v2 message that would cross the cloud relay with no key to
+    // seal it to: the sending agent is told in a sentence and nothing is sent, and the message
+    // is never sent unsealed instead. Default true (absent means on); set false to send such a
+    // message as an envelope with its words in it. Only the person changes it.
+    // "jekt:require_sealed": true,
+
     // -- Cloud and sharing --
 
     // Share terminals with paired devices: a device paired with this computer can watch its
