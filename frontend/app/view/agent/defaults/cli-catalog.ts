@@ -107,8 +107,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "A flexible agent that can run on your choice of model — Claude, OpenAI, Google, and more. Pick this if you want to try different models against the same task, or if you have API keys from several providers and want to switch easily.",
         hostSupported: true,
-        // No container image built yet — host-only until agentmux/pi ships.
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "copilot",

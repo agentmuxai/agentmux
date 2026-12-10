@@ -105,7 +105,7 @@ impl AcpController {
     /// The environment the harness is given in the container: this pane's own, as a container agent gets it (the token in the
     /// place of the instance key, host-only names left out), with what is the container's own for the harness, and the config
     /// file the harness's endpoint is written into.
-    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str) -> (HashMap<String, String>, Option<HomeConfig>) {
+    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str) -> (HashMap<String, String>, Vec<HomeConfig>) {
         let mut host = host_env.clone();
         let adapter = RuntimeKind::Container.adapter();
         if let Ok(local) = std::env::var("AGENTMUX_LOCAL_URL") {
@@ -113,12 +113,13 @@ impl AcpController {
         }
         let mut env: HashMap<String, String> = adapter.credentials(&self.block_id, &host).into_iter().collect();
         let home_config = match provider {
-            "hermes" => Some(hermes_container_env(&mut env)),
+            "hermes" => vec![hermes_container_env(&mut env)],
             "opencode" => {
                 opencode_container_env(&mut env);
-                None
+                Vec::new()
             }
-            _ => None,
+            "pi" => pi_container_env(&mut env),
+            _ => Vec::new(),
         };
         (env, home_config)
     }
@@ -254,6 +255,34 @@ pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeCon
 /// container's, as for every gateway variable (`credential::point_gateway_at_srv`).
 pub(super) fn opencode_container_env(env: &mut HashMap<String, String>) {
     env.insert("XDG_DATA_HOME".to_string(), acp_start::provider_home("opencode"));
+}
+
+/// Pi in a container (`pub(super)` for its tests): its folder is one of the agent's own volume. An agent on a model route gets
+/// Pi's two files there (`pi_route`): `models.json`, the config the route names the gateway in (its address is the container's by
+/// the time the files are written), and `settings.json`, the route's model as the only one enabled, with the sessions kept in
+/// the folder. An agent that is not on a route gets neither: Pi runs on the keys its own environment carries.
+pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeConfig> {
+    use crate::backend::model_gateway::launch::{ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
+    let home = acp_start::provider_home("pi");
+    env.insert("PI_CODING_AGENT_DIR".to_string(), home.clone());
+    let named = |env: &[(String, String)], key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
+    vec![
+        HomeConfig { file: "models.json".to_string(), edit: Box::new(move |_, env| named(env, ROUTE_FILE_VAR)) },
+        HomeConfig {
+            file: "settings.json".to_string(),
+            edit: Box::new(move |existing, env| {
+                named(env, ROUTE_FILE_VAR)?;
+                let model = named(env, ROUTE_MODEL_VAR)?;
+                // The container's paths use `/`, whatever joined them on the host this runs on.
+                let text = super::pi_route::settings(existing, &model, std::path::Path::new(&home));
+                let mut settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+                if let Some(dir) = settings["sessionDir"].as_str().map(|d| d.replace('\\', "/")) {
+                    settings["sessionDir"] = serde_json::json!(dir);
+                }
+                Some(settings.to_string())
+            }),
+        },
+    ]
 }
 
 #[cfg(test)]

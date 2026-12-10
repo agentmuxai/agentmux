@@ -26,7 +26,7 @@ use super::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, 
 use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 
 /// The harnesses that run in a container over ACP today.
-const HARNESSES: &[&str] = &["hermes", "opencode"];
+const HARNESSES: &[&str] = &["hermes", "opencode", "pi"];
 
 /// Whether `provider_id` (an alias is resolved) runs in a container as an ACP harness.
 pub fn runs_in_container(provider_id: &str) -> bool {
@@ -71,7 +71,8 @@ pub struct AcpContainer {
     pub args: Vec<String>,
     /// The session's environment, as the container is to see it.
     pub env: Vec<(String, String)>,
-    pub home_config: Option<HomeConfig>,
+    /// The config files the harness has in its home.
+    pub home_config: Vec<HomeConfig>,
     pub report: Option<PaneReport>,
 }
 
@@ -116,8 +117,8 @@ pub fn harness_argv(command: &str, args: &[String]) -> Vec<String> {
     argv
 }
 
-/// The tar that makes `home` (a folder under [`CONTAINER_CLAUDE_DIR`]) and, when given, one file in it, owned by the agent user.
-fn home_tar(home: &str, file: Option<(&str, &str)>) -> std::io::Result<Vec<u8>> {
+/// The tar that makes `home` (a folder under [`CONTAINER_CLAUDE_DIR`]) and the given files in it (name, text), owned by the agent user.
+fn home_tar(home: &str, files: &[(&str, &str)]) -> std::io::Result<Vec<u8>> {
     let rel = home.strip_prefix(&format!("{CONTAINER_CLAUDE_DIR}/")).unwrap_or(home).trim_matches('/');
     let mut builder = tar::Builder::new(Vec::new());
     let mut path = String::new();
@@ -133,7 +134,7 @@ fn home_tar(home: &str, file: Option<(&str, &str)>) -> std::io::Result<Vec<u8>> 
         dir.set_mtime(0);
         builder.append_data(&mut dir, &path, std::io::empty())?;
     }
-    if let Some((name, text)) = file {
+    for (name, text) in files {
         let mut header = tar::Header::new_gnu();
         header.set_size(text.len() as u64);
         header.set_mode(0o600);
@@ -294,18 +295,19 @@ impl ContainerManager {
     /// The harness's home folder in the container, with its config file made from what is there.
     async fn put_home(&self, req: &AcpContainer, env: &[(String, String)]) -> Result<(), String> {
         let home = provider_home(&req.provider_id);
-        let mut file: Option<(String, String)> = None;
-        if let Some(config) = &req.home_config {
+        let mut files: Vec<(String, String)> = Vec::new();
+        for config in &req.home_config {
             let path = format!("{home}/{}", config.file);
             let existing = match self.exec_read(&req.container_name, &["cat".to_string(), path], &[], Duration::from_secs(10), 1 << 20).await {
                 Ok(out) if out.exit == Some(0) => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
                 _ => None,
             };
             if let Some(text) = (config.edit)(existing.as_deref(), env) {
-                file = Some((config.file.clone(), text));
+                files.push((config.file.clone(), text));
             }
         }
-        let tar = home_tar(&home, file.as_ref().map(|(n, t)| (n.as_str(), t.as_str()))).map_err(|e| format!("could not pack the harness's files: {e}"))?;
+        let named: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+        let tar = home_tar(&home, &named).map_err(|e| format!("could not pack the harness's files: {e}"))?;
         self.inner
             .docker
             .upload_to_container(

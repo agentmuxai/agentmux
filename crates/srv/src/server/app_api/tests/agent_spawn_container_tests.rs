@@ -150,8 +150,10 @@ fn a_new_agent_defaults_to_a_container_unless_the_setting_says_native() {
 #[test]
 fn only_claude_code_and_the_acp_harnesses_with_a_shared_cli_run_in_a_container() {
     assert!(has_container_image("claude"));
-    assert!(has_container_image("hermes"));
-    for other in ["codex", "gemini", "pi", "copilot", ""] {
+    for harness in ["hermes", "opencode", "pi"] {
+        assert!(has_container_image(harness), "{harness}");
+    }
+    for other in ["codex", "gemini", "grok", "copilot", ""] {
         assert!(!has_container_image(other), "{other}");
     }
 }
