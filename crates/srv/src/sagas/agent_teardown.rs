@@ -631,7 +631,7 @@ async fn close_cli(
     // 5c. What still carries the agent's env tag got out of its tracker
     //     (started through systemd or launchd, or a best-effort miss).
     //     Reported, not killed: it may be an app the agent opened for the user.
-    for p in escaped(block_id, &survivors).await {
+    for p in escaped(block_id, &survivors, before.container.is_some()).await {
         publish_shutdown(
             state,
             block_id,
@@ -708,7 +708,13 @@ async fn terminate_members(state: &AppState, block_id: &str, deadline: std::time
 /// Live processes tagged with `block_id` (`process_tracker::scan`) that
 /// aren't already in `known`. Two scans [`ESCAPE_SETTLE`] apart: one the
 /// tracker's kill is still ending shows in the first only.
-async fn escaped(block_id: &str, known: &[agent_resources::ProcessEntry]) -> Vec<agent_resources::ProcessEntry> {
+///
+/// A container agent has none on the host: its processes carry the same tag, and Linux shows them to this scan under host
+/// pids until the container is stopped, which is what ends them (a later step), so they are no survivors to report.
+async fn escaped(block_id: &str, known: &[agent_resources::ProcessEntry], in_container: bool) -> Vec<agent_resources::ProcessEntry> {
+    if in_container {
+        return Vec::new();
+    }
     let scan = |id: String| async move {
         tokio::task::spawn_blocking(move || crate::backend::process_tracker::scan::tagged(&id))
             .await
