@@ -615,7 +615,7 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
         >
             <header class="drone-node-header">
                 <span class="drone-node-emoji">{meta.emoji}</span>
-                <span class="drone-node-label" title={nodeLabel(n) ? meta.label : undefined}>
+                <span class="drone-node-label" {...(nodeLabel(n) ? tip(meta.label, { label: true }) : {})}>
                     {nodeLabel(n) || meta.label}
                 </span>
                 <CloseButton
