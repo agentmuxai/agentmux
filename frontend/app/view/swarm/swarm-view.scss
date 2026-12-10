@@ -83,6 +83,22 @@
     }
 }
 
+// Narrower, where the row's fixed parts leave no line wide enough for a whole chip: the Supervisor chip goes (its
+// colour and tooltip still say the mode where it is shown, and the Agents list says it there), so the name's chip
+// group keeps room for a whole chip instead of cutting one to a stub (Kanban #49711).
+@container swarm-tree (max-width: 240px) {
+    .swarm-tree .swarm-agent-row .swarm-supervisor-chip {
+        display: none;
+    }
+
+    // The row's fixed parts leave the chip group narrower than one chip, so the group takes a line of its own at
+    // the row's full width: a chip is never cut to a stub, the name keeps its words, and the state word stays
+    // whole below it. The row grows to the lines they take (#49711).
+    .swarm-tree .swarm-agent-row .swarm-row-chips {
+        flex-basis: 100%;
+    }
+}
+
 // Narrower, where a status word no longer fits beside a seat badge and a Supervisor mode: the context size and
 // the Supervisor chip's mode word go (the chip's colour and tooltip still say the mode). The Supervisor button
 // stays whole.
@@ -204,6 +220,7 @@
 
 .swarm-agent-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     // One line of 36 px while the name's chips fit beside it; taller when they wrap (#49688). The row's other
     // parts (what it used, when it last spoke, its state) stay at its end, one line high, centred on the row.
