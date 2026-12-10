@@ -758,6 +758,7 @@ declared_routes! {
     GET "/api/v1/agent/preset/list" => handle_agent_preset_list;
     GET "/api/v1/agent/preset/get" => handle_agent_preset_get;
     GET "/api/v1/agent/identity/accounts" => handle_agent_identity_accounts;
+    GET "/api/v1/agent/identity/install-card" => jekt_install_card::handle_agent_identity_install_card;
     POST "/api/v1/agent/identity/validate", Always => handle_agent_identity_validate;
     POST "/api/v1/agent/identity/switch", Always => handle_agent_identity_switch;
     POST "/api/v1/agent/identity/check-limits", Always => handle_agent_identity_check_limits;
