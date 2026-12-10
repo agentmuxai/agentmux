@@ -220,3 +220,20 @@ async fn applying_one_operation_anyway_on_a_ready_dream_makes_it_partly_applied_
     dream_undo_op_impl(&state, "d1", "o2", false, "person", NOW + 2).unwrap();
     assert_eq!(read(&state, "c.md"), None);
 }
+
+#[tokio::test]
+async fn a_restore_keeps_an_edit_no_version_holds_yet() {
+    let (_tmp, state) = applied();
+    // An edit made outside AgentMux, which the drift detector has not recorded.
+    let dir = crate::server::app_api::SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap();
+    std::fs::write(dir.join("a.md"), "A2, edited by hand").unwrap();
+    assert_eq!(dream_undo_op_impl(&state, "d1", "o1", true, "person", NOW + 1).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A"));
+    let kept = state
+        .id_store
+        .agent_native_memory_versions_for_agent(AGENT)
+        .unwrap()
+        .into_iter()
+        .any(|v| v.filename == "a.md" && v.content == "A2, edited by hand");
+    assert!(kept, "the hand edit is a version in the history before the restore wrote over it");
+}

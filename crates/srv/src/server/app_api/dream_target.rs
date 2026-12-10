@@ -10,9 +10,11 @@
 //!
 //! Each file write of `MemoryTarget` is the ordinary versioned write, with the version recorded first and the label set by
 //! the caller (a caller of an RPC can never name it: `source_for_caller`), so the drift detector finds the file matching its
-//! latest version and records nothing. A removal deletes the file and its mirror row; the memory record notes it at the next
+//! latest version and records nothing. What is in a file when a write or a removal reaches it, and no version holds yet (an edit
+//! made outside AgentMux, not yet recorded), is kept as a version first, so a restore never loses it. A removal deletes the file and its mirror row; the memory record notes it at the next
 //! reconcile, as it does a file the agent removed.
 
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 use super::{AppState, SelfOwner};
@@ -54,8 +56,8 @@ impl<'a> MemoryTarget<'a> {
     }
 }
 
-/// The hash of a live memory file, `None` when it does not exist.
-fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
+/// The text of a live memory file, `None` when it does not exist.
+fn live_text(dir: &Path, file: &str) -> Result<Option<String>, String> {
     let path = dir.join(file);
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.file_type().is_file() => {
@@ -64,11 +66,31 @@ fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
             std::fs::File::open(&path)
                 .and_then(|f| f.take(crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES).read_to_end(&mut buf))
                 .map_err(|e| format!("{file}: {e}"))?;
-            Ok(Some(content_hash(&String::from_utf8_lossy(&buf))))
+            Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
         }
         Ok(_) => Err(format!("{file} is not a regular file")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{file}: {e}")),
+    }
+}
+
+/// The hash of a live memory file, `None` when it does not exist.
+fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
+    Ok(live_text(dir, file)?.map(|t| content_hash(&t)))
+}
+
+impl MemoryTarget<'_> {
+    /// Before a file is overwritten or removed: keep what is in it now, when no version holds it (an edit made outside
+    /// AgentMux that its drift detector has not recorded yet, or made while the agent was stopped). A file that matches its
+    /// latest version records nothing.
+    fn keep_live(&self, file: &str) -> Result<(), String> {
+        let Some(live) = live_text(&self.dir, file)? else { return Ok(()) };
+        let detail = json!({ "detected_via": "dream" }).to_string();
+        self.state
+            .id_store
+            .agent_native_memory_version_insert_if_changed(&self.owner_id, file, &live, "external_fs_write", &detail, "")
+            .map(|_| ())
+            .map_err(|e| format!("{file}: keeping the edit: {e}"))
     }
 }
 
@@ -81,6 +103,7 @@ impl Target for MemoryTarget<'_> {
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
         let (state, owner_id, dir) = (self.state, self.owner_id.as_str(), self.dir.as_path());
         std::fs::create_dir_all(dir).map_err(|e| format!("{file}: mkdir: {e}"))?;
+        self.keep_live(file)?;
         // The version first, as the write path does: the drift detector then finds the file matching its latest version.
         state
             .id_store
@@ -112,6 +135,7 @@ impl Target for MemoryTarget<'_> {
     }
 
     fn remove(&self, file: &str) -> Result<(), String> {
+        self.keep_live(file)?;
         match std::fs::remove_file(self.dir.join(file)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
