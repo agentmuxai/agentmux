@@ -450,6 +450,11 @@ pub struct SettingsType {
     /// those sends and leaves a send carrying an agent's own token alone. Absent means on.
     #[serde(rename = "jekt:tokenless_sends", default, skip_serializing_if = "Option::is_none")]
     pub jekt_tokenless_sends: Option<bool>,
+    /// Whether a Jekt v2 message that would cross the cloud relay with no key to seal it to is refused at the sender instead of
+    /// sent unsealed (Jekt v2 part 5, section 3): on by default. The sending agent is told in a sentence and nothing is sent; off
+    /// sends it as an envelope with its words in it. Absent means on.
+    #[serde(rename = "jekt:require_sealed", default, skip_serializing_if = "Option::is_none")]
+    pub jekt_require_sealed: Option<bool>,
 
     // -- Voice settings --
     //

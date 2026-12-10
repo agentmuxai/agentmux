@@ -772,6 +772,12 @@
           "description": "Let a program on this computer send an agent a message without a token (agentmux jekt send with no --token-file), as a shell script or a tmux helper does: AgentMux labels it unproven, at the info tier, and never starts a stopped agent for it. Default true (absent means on); set false to refuse those sends, which leaves a send carrying an agent's own token working. See docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §7.2.",
           "x-section": "Network"
         },
+        "jekt:require_sealed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Refuse, at the sender, a Jekt v2 message that would cross the cloud relay with no key to seal it to: the sending agent is told in a sentence and nothing is sent, and the message is never sent unsealed instead. Default true (absent means on); set false to send such a message as an envelope with its words in it. Only the person changes it.",
+          "x-section": "Network"
+        },
         "voice:enabled": {
           "type": "boolean",
           "description": "Globally controls whether the per-pane microphone button is rendered. Default true (absent means enabled) — set false to fully hide the buttons across all panes. See docs/specs/SPEC_VOICE_INPUT_PER_PANE_2026_05_19.md.",

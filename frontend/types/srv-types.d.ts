@@ -1289,6 +1289,7 @@ declare global {
         "network:lan_discovery"?: boolean;
         "network:remote_ops"?: boolean;
         "jekt:tokenless_sends"?: boolean;
+        "jekt:require_sealed"?: boolean;
         "cloud:publishpresence"?: boolean;
         "cloud:gateway"?: string;
         "swarm:sharesummaries"?: boolean;
