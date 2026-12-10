@@ -50,17 +50,22 @@ impl Found {
 /// What was found, by connection and the grant's block.
 static KEPT: Mutex<Option<HashMap<(u64, String), (Instant, Found)>>> = Mutex::new(None);
 
-/// Where a sender with this chain of processes stands against `holders`. `srv`: this process.
-fn judge(registry: Option<&AgentProcessRegistry>, holders: &[String], chain: Option<&[u32]>, srv: u32) -> Stands {
-    let Some(chain) = chain else { return Stands::Unplaced("the process table could not be read") };
-    let Some(registry) = registry else { return Stands::Unplaced("processes are not tracked here") };
-    match registry.placement(holders, chain) {
+/// Where a sender with this chain of processes stands, given where the registry places it. `srv`: this process.
+fn stands_of(placement: Placement, chain: &[u32], srv: u32) -> Stands {
+    match placement {
         Placement::Holder => Stands::Inside,
         Placement::AnotherBlock => Stands::Outside("the sender is one of another pane's processes"),
         Placement::NoBlock if chain.contains(&srv) => Stands::Unplaced("AgentMux started the sender and has no record of it"),
         Placement::NoBlock => Stands::Outside("the sender is none of the agent's processes"),
         Placement::Unknown => Stands::Unplaced("the agent's processes are not all known here"),
     }
+}
+
+/// Where a sender with this chain of processes stands against `holders`.
+fn judge(registry: Option<&AgentProcessRegistry>, holders: &[String], chain: Option<&[u32]>, srv: u32) -> Stands {
+    let Some(chain) = chain else { return Stands::Unplaced("the process table could not be read") };
+    let Some(registry) = registry else { return Stands::Unplaced("processes are not tracked here") };
+    stands_of(registry.placement(holders, chain), chain, srv)
 }
 
 /// `chain` as `pid(program) < parent(program)`.

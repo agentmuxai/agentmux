@@ -7,30 +7,19 @@ fn counted(name: &str) -> u64 {
     crate::backend::agent_resolve::uid_fallback_counts().into_iter().find(|(s, _)| *s == name).map_or(0, |(_, n)| n)
 }
 
-fn sleeper() -> std::process::Child {
-    let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "30", "127.0.0.1"]) } else { ("sleep", &["30"]) };
-    std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).spawn().expect("a process to track")
-}
-
 #[test]
 fn a_sender_is_inside_only_through_a_holder_block() {
-    let registry = AgentProcessRegistry::new(None);
-    // Children, never this process: dropping a tracker ends what is in it.
-    let (mut held, mut other) = (sleeper(), sleeper());
-    registry.assign_kind("grant-holder", held.id(), false).unwrap();
-    registry.assign_kind("grant-elsewhere", other.id(), false).unwrap();
-    let holders = vec!["grant-holder".to_string()];
-    let srv = std::process::id();
-    assert_eq!(judge(Some(&registry), &holders, Some(&[held.id()]), srv), Stands::Inside);
-    assert!(matches!(judge(Some(&registry), &holders, Some(&[other.id()]), srv), Stands::Outside(_)));
+    let (chain, srv) = ([41, 40], 7);
+    assert_eq!(stands_of(Placement::Holder, &chain, srv), Stands::Inside);
+    assert!(matches!(stands_of(Placement::AnotherBlock, &chain, srv), Stands::Outside(_)));
+    assert!(matches!(stands_of(Placement::NoBlock, &chain, srv), Stands::Outside(_)));
     // What this process started and has no record of, and a lookup with nothing to read.
-    assert!(matches!(judge(Some(&registry), &holders, Some(&[7, srv]), srv), Stands::Unplaced(_)));
+    assert!(matches!(stands_of(Placement::NoBlock, &[41, srv], srv), Stands::Unplaced(_)));
+    assert!(matches!(stands_of(Placement::Unknown, &chain, srv), Stands::Unplaced(_)));
+    let holders = vec!["grant-holder".to_string()];
+    let registry = AgentProcessRegistry::new(None);
     assert!(matches!(judge(Some(&registry), &holders, None, srv), Stands::Unplaced(_)));
-    assert!(matches!(judge(None, &holders, Some(&[held.id()]), srv), Stands::Unplaced(_)));
-    for child in [&mut held, &mut other] {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    assert!(matches!(judge(None, &holders, Some(&chain), srv), Stands::Unplaced(_)));
 }
 
 #[test]
