@@ -479,7 +479,7 @@ mod tests {
         let sealed = secrets_check(&Sealing::Sealed, Some("yes"));
         assert_eq!((sealed.level, sealed.detail.as_str()), (Level::Ok, "headless entries are sealed by systemd-creds (TPM2: yes)"));
         let plain = secrets_check(&Sealing::Plain("systemd 255 is older than 256, which added --user".into()), None);
-        assert!(plain.detail.starts_with("plain owner-only files: systemd-creds is not usable (systemd 255"), "{}", plain.detail);
+        assert!(plain.detail.starts_with("plain owner-only files: systemd-creds is not usable (systemd 255"));
     }
 
     fn good() -> Facts {
