@@ -33,6 +33,13 @@ pub fn runs_in_container(provider_id: &str) -> bool {
     HARNESSES.contains(&crate::backend::providers::resolve_provider_alias(provider_id))
 }
 
+/// Whether a new agent of `provider_id` is put in a container when nobody said where. A harness whose usual sign-in is an
+/// account's (Grok's `grok login`) is not: the account's sign-in is never carried into a container, so there it would start
+/// signed out. It still runs in a container for a person who asks for one, with a route or a key.
+pub fn container_by_default(provider_id: &str) -> bool {
+    runs_in_container(provider_id) && crate::backend::providers::resolve_provider_alias(provider_id) != "grok"
+}
+
 /// Where a harness keeps its own files in the container: inside the agent's own volume (the one at [`CONTAINER_CLAUDE_DIR`],
 /// which the image makes the agent's), so it lasts as long as the agent and no other agent's reaches it.
 pub fn provider_home(provider_id: &str) -> String {
