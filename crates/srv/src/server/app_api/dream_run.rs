@@ -21,14 +21,42 @@ use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::MemoryFile;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
-use crate::backend::memory::dream_runner::{run, CallFailed, End, ModelAnswer, Pass};
+use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
 use crate::backend::memory::dream_schedule::{pick, Candidate, Signals};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
 
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
 pub(crate) const SETTING_MODEL: &str = "dreams:model";
 pub(crate) const SETTING_MAX_TOKENS: &str = "dreams:maxtokens";
+/// `autonomous` or `review`: with either, a pass is checked by a second model (SPEC_DREAMS_V2 §2.4). Unset, a pass is v1's.
+pub(crate) const SETTING_MODE: &str = "dreams:mode";
+/// `cli` (the machine's login to the provider's CLI, v1) or `bedrock` (our private route).
+pub(crate) const SETTING_ROUTE: &str = "dreams:route";
+/// The checker's model: a model of the Bedrock route from another maker than the proposer's.
+pub(crate) const SETTING_CHECK_MODEL: &str = "dreams:checkmodel";
+
+/// The proposer on the private route, and the checker (step 0 of the spec measured this pair).
+pub(crate) const BEDROCK_PROPOSER: &str = "anthropic.claude-haiku-5-5";
+pub(crate) const BEDROCK_CHECKER: &str = "openai.gpt-oss-120b-1:0";
+/// The most output a call of a pass may be, its reasoning included (SPEC_DREAMS_V2 §7.2).
+const MAX_OUTPUT_TOKENS: u32 = 12_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// A pass that passes both checks is applied on its own.
+    Autonomous,
+    /// A pass waits for a person, with the checker's verdicts shown.
+    Review,
+}
+
+/// Where the proposer's call goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Via {
+    Cli,
+    Bedrock,
+}
 
 /// What the person set for Dreams.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,20 +65,41 @@ pub(crate) struct Settings {
     pub model: String,
     /// The most tokens a pass reads, counted at the measured rate: the notes that do not fit are left out and the entry says so.
     pub max_tokens: u64,
+    /// `None`: no second check, a pass is v1's (it waits for a person).
+    pub mode: Option<Mode>,
+    pub via: Via,
+    pub check_model: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { enabled: false, model: DEFAULT_MODEL.to_string(), max_tokens: Caps::default().max_input_tokens }
+        Self {
+            enabled: false,
+            model: DEFAULT_MODEL.to_string(),
+            max_tokens: Caps::default().max_input_tokens,
+            mode: None,
+            via: Via::Cli,
+            check_model: BEDROCK_CHECKER.to_string(),
+        }
     }
 }
 
 pub(crate) fn settings_from_extra(extra: &std::collections::HashMap<String, serde_json::Value>) -> Settings {
     let d = Settings::default();
+    let text = |key: &str| extra.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty()).map(str::to_string);
+    let via = if text(SETTING_ROUTE).as_deref() == Some("bedrock") { Via::Bedrock } else { Via::Cli };
+    let proposer = if via == Via::Bedrock { BEDROCK_PROPOSER.to_string() } else { d.model };
     Settings {
         enabled: extra.get(SETTING_ENABLED).and_then(|v| v.as_bool()).unwrap_or(d.enabled),
-        model: extra.get(SETTING_MODEL).and_then(|v| v.as_str()).filter(|m| !m.trim().is_empty()).map(str::to_string).unwrap_or(d.model),
+        model: text(SETTING_MODEL).unwrap_or(proposer),
         max_tokens: extra.get(SETTING_MAX_TOKENS).and_then(|v| v.as_u64()).filter(|n| *n >= 1_000).unwrap_or(d.max_tokens),
+        mode: match text(SETTING_MODE).as_deref() {
+            Some("autonomous") => Some(Mode::Autonomous),
+            Some("review") => Some(Mode::Review),
+            _ => None,
+        },
+        via,
+        check_model: text(SETTING_CHECK_MODEL).unwrap_or(d.check_model),
     }
 }
 
@@ -74,7 +123,7 @@ pub(crate) fn queue_dream(state: &AppState, agent_id: &str, trigger_kind: &str, 
         .id_store
         .dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50)
         .map_err(|e| format!("{L}: store: {e}"))?;
-    if let Some(d) = open.iter().find(|d| d.state == dstate::QUEUED || d.state == dstate::RUNNING) {
+    if let Some(d) = open.iter().find(|d| matches!(d.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING)) {
         return Err(format!("{L}: a dream of this memory is already {}", d.state));
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -111,16 +160,53 @@ fn memory_files(dir: &Path) -> Result<Vec<MemoryFile>, String> {
 pub(crate) struct Call {
     pub model: String,
     pub config_dir: Option<String>,
+    pub via: Via,
+    /// The dreamed agent: whose daily cap and spend a call on the private route counts to.
+    pub agent_id: String,
 }
+
+/// The second model of a pass, as `run_next_with` takes it: `call` gets the dreamed agent's id and the prompt.
+pub(crate) struct Second<K> {
+    pub proposer_family: String,
+    pub checker_family: String,
+    pub model: String,
+    pub autonomous: bool,
+    pub call: K,
+}
+
+/// The type of "no second model", for the tests that have none.
+#[cfg(test)]
+type NoSecond = fn(String, String) -> std::future::Ready<Result<ModelAnswer, CallFailed>>;
 
 /// Run the one queued dream the schedule allows now, if any: returns its id and how it ended. `account` says which account
 /// an agent's pass runs on; `call` makes the model call for the pass. `call` is not called when a rule holds the pass back,
 /// nor when the agent's account cannot be resolved: that pass is held with the reason, and no other account is tried.
+#[cfg(test)]
 pub(crate) async fn run_next<A, C, Fut>(state: &AppState, settings: &Settings, now_ms: i64, account: A, call: C) -> Result<Option<(String, End)>, String>
 where
     A: FnOnce(&str) -> DreamAccount,
     C: FnOnce(Call, String) -> Fut,
     Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    run_next_with(state, settings, now_ms, account, call, None::<Second<NoSecond>>).await
+}
+
+/// `run_next`, with the second check when `second` is given: the pass is checked by a model of another maker, and an
+/// autonomous pass that passes is applied here, on its own.
+pub(crate) async fn run_next_with<A, C, Fut, K, KFut>(
+    state: &AppState,
+    settings: &Settings,
+    now_ms: i64,
+    account: A,
+    call: C,
+    second: Option<Second<K>>,
+) -> Result<Option<(String, End)>, String>
+where
+    A: FnOnce(&str) -> DreamAccount,
+    C: FnOnce(Call, String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+    K: FnOnce(String, String) -> KFut,
+    KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
     const L: &str = "dream.run";
     let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
@@ -128,7 +214,7 @@ where
     if queued.is_empty() {
         return Ok(None);
     }
-    let signals = Signals { paused: !settings.enabled, pass_running: all.iter().any(|d| d.state == dstate::RUNNING), ..Default::default() };
+    let signals = Signals { paused: !settings.enabled, pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING), ..Default::default() };
     // What each candidate's memory holds. A memory that cannot be read is left out of this round and logged.
     let mut facts: Vec<(&Dream, std::path::PathBuf, Vec<MemoryFile>)> = Vec::new();
     for d in queued {
@@ -155,7 +241,8 @@ where
     let (config_dir, unusable) = match account(&dream.agent_id) {
         DreamAccount::Dir(dir) => (Some(dir), None),
         DreamAccount::Default => (None, None),
-        DreamAccount::Unresolved(why) => (None, Some(why)),
+        // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
+        DreamAccount::Unresolved(why) => (None, (settings.via == Via::Cli).then_some(why)),
     };
     let pass = Pass {
         dream_id: &dream.id,
@@ -166,14 +253,36 @@ where
         caps: Caps { max_input_tokens: settings.max_tokens, ..Caps::default() },
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
     };
-    let route = Call { model: settings.model.clone(), config_dir };
-    let end = run(&state.id_store, &pass, now_ms, move |prompt| async move {
-        if let Some(reason) = unusable {
-            return Err(CallFailed { reason, spent: None, skip: true });
-        }
-        call(route, prompt).await
-    })
+    let route = Call { model: settings.model.clone(), config_dir, via: settings.via, agent_id: dream.agent_id.clone() };
+    let agent = dream.agent_id.clone();
+    let checker = second.map(|s| Checker {
+        proposer_family: s.proposer_family,
+        checker_family: s.checker_family,
+        model: s.model,
+        autonomous: s.autonomous,
+        call: move |prompt: String| (s.call)(agent, prompt),
+    });
+    let end = run_with(
+        &state.id_store,
+        &pass,
+        now_ms,
+        move |prompt| async move {
+            if let Some(reason) = unusable {
+                return Err(CallFailed { reason, spent: None, skip: true });
+            }
+            call(route, prompt).await
+        },
+        checker,
+    )
     .await?;
+    if let End::Checked { .. } = &end {
+        // The pass passed both checks and no person approves it: apply the approved operations now.
+        match super::dream_exec::dream_apply_checked_impl(state, &dream.id, agentmux_common::time::now_ms()) {
+            Ok(super::dream_exec::Ran::Done { steps }) => tracing::info!(dream = %dream.id, steps, "dream pass: applied"),
+            Ok(super::dream_exec::Ran::Stale(files)) => tracing::info!(dream = %dream.id, ?files, "dream pass: refused, files changed"),
+            Err(e) => tracing::warn!(dream = %dream.id, "dream pass: the apply did not finish: {e}"),
+        }
+    }
     Ok(Some((dream.id.clone(), end)))
 }
 
@@ -187,18 +296,57 @@ const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 6
 pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i64) -> usize {
     let Ok(all) = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200) else { return 0 };
     let mut ended = 0;
-    for d in all.iter().filter(|d| d.state == dstate::RUNNING) {
+    for d in all.iter().filter(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING) {
         let since = d.started_at_ms.unwrap_or(d.created_at_ms);
         if now_ms.saturating_sub(since) < older_than_ms {
             continue;
         }
-        match state.id_store.dream_move(&d.id, dstate::RUNNING, dstate::FAILED, "interrupted: the pass did not end (srv quit or the pass stopped)", "", now_ms) {
+        const WHY: &str = "interrupted: the pass did not end (srv quit or the pass stopped)";
+        // A checking dream whose apply began has written files: a person finishes or reverts it. Any other one fails.
+        let begun = d.state == dstate::CHECKING
+            && state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false);
+        let moved = if begun {
+            let _ = state.id_store.dream_note(&d.id, WHY);
+            state.id_store.dream_move(&d.id, dstate::CHECKING, dstate::READY, "", "", now_ms)
+        } else {
+            state.id_store.dream_move(&d.id, &d.state, dstate::FAILED, WHY, "", now_ms)
+        };
+        match moved {
             Ok(true) => ended += 1,
             Ok(false) => {}
             Err(e) => tracing::warn!(dream = %d.id, "dream.sweep: {e}"),
         }
     }
     ended
+}
+
+/// The real call of the proposer, by the route the person chose.
+async fn call_model(state: &AppState, c: Call, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    match c.via {
+        Via::Cli => call_cli(c, prompt).await,
+        Via::Bedrock => ask_private(state, &c.model, &c.agent_id, prompt).await,
+    }
+}
+
+/// One call on our private route: no tools, one turn, counted to the dreamed agent. An answer cut off at the token limit
+/// is a failure; what it cost is kept.
+async fn ask_private(state: &AppState, model: &str, agent: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    let one = OneShot { route: "bedrock", model, system: dream_model::SYSTEM_PROMPT, prompt: &prompt, max_tokens: MAX_OUTPUT_TOKENS, agent };
+    let used = |a: &Answer| ModelAnswer {
+        text: a.text.clone(),
+        model: a.model.to_string(),
+        account_id: "bedrock".to_string(),
+        input_tokens: a.tokens.input + a.tokens.cache_read + a.tokens.cache_creation,
+        output_tokens: a.tokens.output,
+        cost_usd: Some(a.cost_usd),
+    };
+    match ask_once(state, one).await {
+        Err(why) => Err(CallFailed::from(why)),
+        Ok(a) if a.truncated => {
+            Err(CallFailed { reason: format!("the answer of a {} model was cut off at the token limit", a.family), spent: Some(used(&a)), skip: false })
+        }
+        Ok(a) => Ok(used(&a)),
+    }
 }
 
 /// The real call: the CLI of the provider, on the agent's account.
@@ -220,7 +368,23 @@ pub(crate) async fn tick(state: &AppState) {
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
-    match run_next(state, &settings, now, |id| agent_dream_account(&state.mstore, id), call_cli).await {
+    let proposer_family = match settings.via {
+        Via::Cli => "anthropic".to_string(),
+        Via::Bedrock => family_of("bedrock", &settings.model).unwrap_or_default().to_string(),
+    };
+    let second = settings.mode.map(|mode| Second {
+        proposer_family,
+        checker_family: family_of("bedrock", &settings.check_model).unwrap_or_default().to_string(),
+        model: settings.check_model.clone(),
+        autonomous: mode == Mode::Autonomous,
+        call: {
+            let (st, model) = (state.clone(), settings.check_model.clone());
+            move |agent: String, prompt: String| async move { ask_private(&st, &model, &agent, prompt).await }
+        },
+    });
+    let called = state.clone();
+    let call = move |c: Call, prompt: String| async move { call_model(&called, c, prompt).await };
+    match run_next_with(state, &settings, now, |id| agent_dream_account(&state.mstore, id), call, second).await {
         Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "dream pass ended"),
         Ok(None) => {}
         Err(e) => tracing::warn!("dream pass: {e}"),
