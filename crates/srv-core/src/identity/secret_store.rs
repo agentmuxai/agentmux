@@ -640,8 +640,9 @@ pub mod file {
         dir.join(digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
     }
 
-    /// Create `dir` if needed and make it owner-only (`0700`), also when it
-    /// already existed with wider permissions.
+    /// Create `dir` if needed and make it owner-only (`0700`; on Windows, an
+    /// access list of this account and the system), also when it already
+    /// existed with wider permissions.
     pub(super) fn prepare_dir(dir: &Path) -> Result<(), String> {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -658,6 +659,11 @@ pub mod file {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(|e| format!("secret store: cannot restrict {}: {e}", dir.display()))?;
+        }
+        // What is already in the folder follows its list. A file system that has no lists leaves it as it is.
+        #[cfg(windows)]
+        if let Err(e) = agentmux_common::owner_only::restrict_to_user(dir) {
+            tracing::warn!(error = %e, "secret store: could not limit the folder to this account");
         }
         Ok(())
     }
@@ -840,6 +846,20 @@ mod tests {
         assert_eq!(mode(&dir), 0o700);
         file::put(&dir, "k", "v").unwrap();
         assert_eq!(mode(&file::path_for(&dir, "k")), 0o600);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_store_is_owner_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        file::prepare_dir(&dir).unwrap();
+        file::put(&dir, "k", "v").unwrap();
+        for path in [file::path_for(&dir, "k"), dir] {
+            let sddl = agentmux_common::owner_only::sddl_of(&path).unwrap();
+            assert!(!sddl.contains(";;;BA)"), "{sddl}");
+            assert!(agentmux_common::owner_only::others_who_can_open(&path).unwrap().is_empty(), "{sddl}");
+        }
     }
 
     #[test]
