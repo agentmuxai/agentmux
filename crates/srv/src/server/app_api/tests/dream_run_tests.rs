@@ -398,8 +398,8 @@ fn an_unchosen_mode_is_autonomous_only_where_a_second_model_can_check() {
     assert_eq!(mode(&[(SETTING_MODE, json!("autonomous"))], false), Some(Mode::Autonomous), "chosen: its check fails and holds the pass if no model answers");
 }
 
-#[test]
-fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vault() {
+#[tokio::test]
+async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vault() {
     let state = crate::server::tests::test_state();
     assert!(!second_model_ready(&state), "no key, no second model");
     crate::backend::vault::seal::use_test_key();
