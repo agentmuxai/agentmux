@@ -41,7 +41,7 @@ fn signed(env: &Envelope) -> String {
 }
 
 fn expect<'a>() -> Expect<'a> {
-    Expect { msgid: MSG, source: "ci", target: "parlo", key: None, now: NOW + 5, window_secs: 600, quote_tie: None }
+    Expect { msgid: MSG, source: "ci", target: "parlo", key: None, now: NOW + 5, window_secs: 600, quote_tie: None, seal_secret: None }
 }
 
 fn refused(wire: &str, registry: &Services) -> Refusal {
