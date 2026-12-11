@@ -93,6 +93,13 @@ describe("modelMakerLogo", () => {
         expect(logo("amazon.ergo-1.0", "bedrock")).toBe("amazon");
         expect(logo("some-model", "bedrock")).toBeNull();
     });
+
+    it("recognizes a maker before a dot with no route, and falls back to a prefix on Bedrock", () => {
+        expect(logo("anthropic.claude-sonnet-5-5", "openrouter")).toBe("anthropic");
+        expect(logo("amazon.nova-pro")).toBe("amazon");
+        expect(logo("deepseek-v4.1", "bedrock")).toBe("deepseek");
+        expect(logo("some.model", "bedrock")).toBeNull();
+    });
 });
 
 describe("routeModelText", () => {

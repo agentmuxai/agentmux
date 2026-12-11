@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import type { ModelFacts } from "@/app/agent-model/model-tag";
 
-import { iconInputFor, iconInputForProvider, paneIconInput, samePaneIconInput } from "./pane-icon-input";
+import { iconInputFor, iconInputForHarness, iconInputForProvider, paneIconInput, samePaneIconInput } from "./pane-icon-input";
 
 const ROUTED = {
     route: "openrouter",
@@ -95,6 +95,22 @@ describe("paneIconInput, from the agent's live model facts", () => {
             facts({ id: "some-model", label: "Mystery Model", source: "route" })
         );
         expect(shown).toEqual({ harness: "claude", vendor: "", modelText: "Mystery Model" });
+    });
+
+    it("does not pair a stale pane route with the live model id", () => {
+        const meta = {
+            agentProvider: "claude",
+            "agent:route_model": { route: "bedrock", model: "anthropic.claude-old", label: "Old" },
+        };
+        const shown = paneIconInput(meta, [], facts({ id: "deepseek-v4.1", label: "DeepSeek V4.1", source: "route" }));
+        expect(shown?.vendor).toBe("deepseek");
+    });
+
+    it("recognizes a Bedrock maker id without pane route metadata", () => {
+        expect(
+            paneIconInput({ agentProvider: "claude" }, [], facts({ id: "anthropic.claude-sonnet-5-5", source: "route" }))?.vendor
+        ).toBe("anthropic");
+        expect(iconInputForHarness("claude", facts({ id: "amazon.nova-pro", source: "route" }))?.vendor).toBe("amazon");
     });
 
     it("maps an ACP harness's provider-prefixed model id to the maker", () => {

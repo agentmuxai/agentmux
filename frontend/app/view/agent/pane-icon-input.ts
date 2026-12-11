@@ -59,8 +59,10 @@ function inputFromFacts(harness: string, facts: ModelFacts, routed: RouteModel |
         if (routed) return { harness, vendor: modelMakerLogo(routed) ?? "", modelText: routeModelText(routed) };
         return { harness, vendor: resolveEffectiveVendor(harness, baseUrl) };
     }
+    // The route is the live model's only when the pane's meta names that same model: a stale route must not shape the id.
+    const routeFor = (value: string): string | undefined => (routed && routed.model === value ? routed.route : undefined);
     const maker =
-        (id ? makerLogoForModelId(id, routed?.route) : null) ?? (label ? makerLogoForModelId(label, routed?.route) : null);
+        (id ? makerLogoForModelId(id, routeFor(id)) : null) ?? (label ? makerLogoForModelId(label, routeFor(label)) : null);
     if (source === "route") {
         const text = label ? (routed && routed.model === id ? routeModelText(routed) : label) : undefined;
         return { harness, vendor: maker ?? "", modelText: text };

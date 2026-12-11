@@ -11,20 +11,12 @@
 
 import { readModelFacts, type ModelFacts } from "@/app/agent-model/model-tag";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { agentUidOfBlockMeta } from "@/app/view/swarm/swarm-open-parked";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-
-/** The agent id a pane's meta resolves to, by the keys the runtime store indexes on. */
-function agentUidOfMeta(meta: Record<string, unknown> | null | undefined): string {
-    for (const key of ["agentInstanceId", "agentId"]) {
-        const value = meta?.[key];
-        if (typeof value === "string" && value !== "") return value;
-    }
-    return "";
-}
 
 /** The pane agent's live runtime row, or null when nothing (or no store) knows it. Read inside a reactive scope. */
 export function effectiveAgentRuntime(meta: Record<string, unknown> | null | undefined): AgentRuntime | null {
-    const agentId = agentUidOfMeta(meta);
+    const agentId = agentUidOfBlockMeta(meta ?? undefined);
     if (!agentId) return null;
     try {
         return sharedAgentRuntime().rowOf(agentId) ?? null;

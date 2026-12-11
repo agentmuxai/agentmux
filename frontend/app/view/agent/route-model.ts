@@ -132,43 +132,41 @@ function makerFromSegment(segment: string): string | null {
     return MAKERS.has(segment) ? segment : null;
 }
 
+/** A segment whose maker sits before a dot (`anthropic.claude-…`, `amazon.nova-…`), when the part before it is a known maker. */
+function makerFromDotted(text: string): string | null {
+    const dot = text.indexOf(".");
+    if (dot <= 0) return null;
+    return makerFromSegment(text.slice(0, dot));
+}
+
 /**
- * The logo id of the maker of a model id: the part before the slash (`deepseek/…` is DeepSeek), a maker named in an
- * ACP harness's provider-prefixed id (`google-vertex/gemini-4-neon` is Google), the maker before the dot in a Bedrock
- * id (`anthropic.claude-…`), or a known maker prefix on a bare id (`claude-sonnet-5-5`). Null when nothing names a
- * maker: the caller draws a neutral mark, never the route's or the harness's mark in its place.
+ * The logo id of the maker of a model id: a maker named in a provider-prefixed id (`google-vertex/gemini-4-neon` is
+ * Google), a maker before a dot (`anthropic.claude-…`), the part before the slash (`deepseek/…` is DeepSeek), or a
+ * known maker prefix on a bare id (`claude-sonnet-5-5`, `deepseek-v4.1`). Null when nothing names a maker: the caller
+ * draws a neutral mark, never the route's or the harness's mark in its place.
  */
-export function makerLogoForModelId(modelId: string | null | undefined, route?: string | null): string | null {
+export function makerLogoForModelId(modelId: string | null | undefined, _route?: string | null): string | null {
     const id = str(modelId)
         .trim()
         .toLowerCase()
         .replace(/\s+/g, "-");
     if (!id) return null;
-    const onBedrock = str(route).toLowerCase() === "bedrock";
     const parts = id.split("/").filter(Boolean);
     if (parts.length > 1) {
         for (const part of parts) {
             const named = makerFromSegment(part);
             if (named) return named;
             if (GATEWAYS.has(part)) continue;
-            if (onBedrock) {
-                const dot = part.indexOf(".");
-                if (dot > 0) {
-                    const maker = makerFromSegment(part.slice(0, dot));
-                    if (maker) return maker;
-                }
-            }
+            const dotted = makerFromDotted(part);
+            if (dotted) return dotted;
             const prefix = makerFromPrefix(part);
             if (prefix) return prefix;
         }
         const first = parts[0];
         return GATEWAYS.has(first) ? null : (makerFromSegment(first) ?? first);
     }
-    if (onBedrock) {
-        const dot = id.indexOf(".");
-        if (dot > 0) return makerFromSegment(id.slice(0, dot)) ?? id.slice(0, dot);
-        return null;
-    }
+    const dotted = makerFromDotted(id);
+    if (dotted) return dotted;
     return makerFromPrefix(id);
 }
 
