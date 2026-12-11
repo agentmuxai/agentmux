@@ -1,5 +1,27 @@
 # AgentMux Version History
 
+## 0.60.71 — 2026-12-10
+
+- Drone steps have a label: shown on the canvas, edited in the step's panel, saved with the graph, listed in the Drone schema, and set on every bundled template's steps
+- Markdown preview: images load lazily from a shared cache without a forced layout each, and a hidden pane's images never load
+- Drone agent fields (to, for, leader, agent, instance) suggest the person's agents as they type, with the arrow keys, Enter and Escape, and still take a name that is not in the list
+- Drone: eleven small teaching templates, one idea each (the Run button, a schedule, passing an answer on, a web request, a check that branches, a task, a retry, a Vault credential, a file change, a local request, an AgentMux event), each with a README that explains its steps, shown first in the template list
+- Headless AgentMux seals its stored secrets with systemd-creds where the machine supports it, and says which way in its start-up log and in doctor
+- Dreams: per-pass, per-agent and fleet spend caps on the private route, with the held reasons
+- A Gemini CLI agent can move to Antigravity CLI from My Agents, and an agent may set AGY_ADC_AUTH and GOOGLE_CLOUD_QUOTA_PROJECT in its own environment
+- An error toast with a long unbroken word (an id or a path) wraps inside the toast instead of running under its copy and close buttons
+- An agent on Antigravity CLI finds the agy on this computer's PATH or in Google's installer folder, and says where it looked when there is none
+- A burst of refused or expired jekt messages to one recipient is always one note that counts them all, even when the receipts arrive at the same moment
+- A jekt message held for its agent gets an accepted receipt, then delivered, or expired when its sender's expiry passes first; the envelope's own expiry now stops a held message too
+- A script the person runs can notify an agent on this computer as a configured service: the route signs the notice with the service's own key and delivers it only if this install's service registry accepts it
+- Hovering a window tab no longer wakes the browser tabs that sit behind their pane's front tab
+- A sender told its held message was accepted is told delivered once the urgent resend that replaced it has landed
+- A service notice that declares an expiry is not delivered after it
+- fix(agent): remove the Free option chip from the composer bar
+- An Antigravity CLI agent signs in on its own: its own Google sign-in, else Google Cloud's credentials with the project gcloud is set to, else the sign-in panel; no variable to type
+- fix(agent): the New agent free-option note sits above Cancel and Create
+- Browser panes no longer go blank after switching to a window tab: hidden pages are no longer frozen
+
 ## 0.60.70 — 2026-12-10
 
 - 0.60.69 was not published: its release run failed on a CI runner that had no Ubuntu apt source. Everything listed under 0.60.69 below ships in this release, with what merged after it.
