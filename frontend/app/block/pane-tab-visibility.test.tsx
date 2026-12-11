@@ -22,7 +22,7 @@ vi.mock("@/app/store/block-component-registry", () => ({
 import { setBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { setBlockMinimized } from "@/app/block/pane-minimized";
 import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
-import { usePaneTabVisibility, type PaneTabVisibility } from "./pane-tab-visibility";
+import { useInFrontOfWindowTab, usePaneTabVisibility, type PaneTabVisibility } from "./pane-tab-visibility";
 
 function setup(blockId: string) {
     const [displayed, setDisplayed] = createSignal(true);
@@ -106,5 +106,33 @@ describe("usePaneTabVisibility", () => {
         }
         render(() => <Probe />);
         expect(v()).toBe("active");
+    });
+});
+
+describe("useInFrontOfWindowTab", () => {
+    it("says whether the tab would be on screen once its window tab is shown, whether or not that tab is shown now", () => {
+        let front!: () => boolean;
+        const [displayed, setDisplayed] = createSignal(false);
+        function Probe() {
+            front = useInFrontOfWindowTab("v-front");
+            return null;
+        }
+        render(() => (
+            <WindowTabDisplayedProvider value={displayed}>
+                <Probe />
+            </WindowTabDisplayedProvider>
+        ));
+        // The window tab is hidden, and the block is its pane's front tab: it will be shown.
+        expect(front()).toBe(true);
+        dormant.set("v-front", dormant.get("v-front") ?? createSignal(false));
+        dormant.get("v-front")![1](true);
+        // Behind another tab of its pane: the window tab's switch does not show it.
+        expect(front()).toBe(false);
+        dormant.get("v-front")![1](false);
+        setBlockMinimized("v-front", true);
+        expect(front()).toBe(false);
+        setBlockMinimized("v-front", false);
+        setDisplayed(true);
+        expect(front()).toBe(true);
     });
 });

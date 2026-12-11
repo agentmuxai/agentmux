@@ -28,7 +28,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/element/modal-layer", () => ({ useModalLayer: () => ({}) }));
-vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => (globalThis as any).__visibility }));
+vi.mock("@/app/block/pane-tab-visibility", () => ({
+    usePaneTabVisibility: () => (globalThis as any).__visibility,
+    useInFrontOfWindowTab: () => () => (globalThis as any).__inFront !== false,
+}));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabId: () => "t1" }));
 vi.mock("@/store/global", () => ({ getSettingsKeyAtom: (k: string) => () => state.settings[k] }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: (v: string) => state.log.push(`open pane ${v}`) }));
@@ -330,6 +333,19 @@ describe("waking and sleeping", () => {
         await v.settle(10_000);
         v.probe("abandoned");
         await expect(out()).toMatchFileSnapshot(snap("intent-abandoned"));
+    });
+
+    it("a hover on the window tab does not wake a tab that sits behind its pane's front tab", async () => {
+        (globalThis as any).__inFront = false;
+        try {
+            const v = mount({ visible: false, sleep: {}, paneCreated: true });
+            pressTabPill("t1");
+            await v.settle();
+            v.probe("behind the front tab: no wake");
+            expect(state.log.join("\n")).not.toContain("wake-start");
+        } finally {
+            delete (globalThis as any).__inFront;
+        }
     });
 
     it("a hover wake that has loaded is finished when the pane is shown, with no card", async () => {

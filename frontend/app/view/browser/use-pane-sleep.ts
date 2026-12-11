@@ -4,7 +4,7 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { getApi } from "@/util/app-api";
 import { getSettingsKeyAtom } from "@/store/global";
-import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { useInFrontOfWindowTab, usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { useWindowTabId } from "@/app/workspace/window-tab-visibility";
 import type { BrowserViewModel } from "./browser-model";
 import {
@@ -184,6 +184,10 @@ function useWakeTriggers(p: {
     w: ReturnType<typeof createWake>;
 }) {
     const { model, visible, sleeping, tabId, diag } = p;
+    // A tab behind its pane's front tab (or a minimized pane, or one behind a maximized pane) is not shown when its
+    // window tab is: waking it on the window tab's hover would load a page nobody sees, to put it back to sleep ten
+    // seconds on.
+    const inFront = useInFrontOfWindowTab(model.blockId);
     const { wake, armStuck, backToSleep, wakeRequested, wakeLoadedMs, wk } = p.w;
     createEffect(() => {
         if (!sleeping()) {
@@ -207,7 +211,7 @@ function useWakeTriggers(p: {
     // pointer still on the pill must not start again (and again).
     createEffect(
         on(prewakeTabId, (t) => {
-            if (t != null && t === tabId && sleeping()) wake("intent");
+            if (t != null && t === tabId && sleeping() && inFront()) wake("intent");
         }),
     );
     // srv asks for a wake when an agent's Browser call reaches the pane (spec §8).

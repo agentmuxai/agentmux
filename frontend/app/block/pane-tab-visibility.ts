@@ -32,10 +32,21 @@ export type PaneTabVisibility = "active" | "dormant" | "windowHidden";
 
 export function usePaneTabVisibility(blockId: string): Accessor<PaneTabVisibility> {
     const displayed = useWindowTabDisplayed();
+    const inFront = useInFrontOfWindowTab(blockId);
+    return () => (!displayed() ? "windowHidden" : inFront() ? "active" : "dormant");
+}
+
+/**
+ * Whether the pane tab would be on screen once its window tab is shown: the front tab of its pane, not minimized,
+ * not behind a maximized pane. Unlike `usePaneTabVisibility` it does not depend on whether the window tab is
+ * shown now (`"windowHidden"` wins over `"dormant"` there), so a window tab that is about to be shown can tell
+ * the tabs it will show from the ones it keeps behind them.
+ */
+export function useInFrontOfWindowTab(blockId: string): Accessor<boolean> {
     const dormant = isBlockDormant(blockId);
     const minimized = isBlockMinimized(blockId);
     // Its tile keeps its layout behind a maximized pane (`visibility: hidden`), so it is not on screen either: the
     // front member of a pane behind a maximized one is dormant, which collapses a browser pane's native page.
     const magnifyHidden = isBlockMagnifyHidden(blockId);
-    return () => (!displayed() ? "windowHidden" : dormant() || minimized() || magnifyHidden() ? "dormant" : "active");
+    return () => !(dormant() || minimized() || magnifyHidden());
 }
