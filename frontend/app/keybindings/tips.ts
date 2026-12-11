@@ -180,7 +180,7 @@ export const TIPS: TipRow[] = [
         gesture: "dblclick",
         where: "on a preview tab (italic)",
         label: "Keep it open instead of letting the next preview replace it",
-        source: { file: "frontend/app/doc-tabs/DocTabStrip.tsx", anchor: "(preview, double-click to keep)" },
+        source: { file: "frontend/app/doc-tabs/DocTabStrip.tsx", anchor: "docTabs.previewTip" },
     },
     {
         // SPEC_EDITOR_TAB_RENAME_2026_11_14.md §3.
