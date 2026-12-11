@@ -33,15 +33,14 @@ export function effectiveModelFacts(meta: Record<string, unknown> | null | undef
 
 /**
  * The harness the agent runs now, from the same live row: a move (for example to the Antigravity CLI) changes it
- * without a reload. Falls back to the pane's own provider or a quick launch's agent id, as the header does.
+ * without a reload. Falls back to the pane's own provider; a quick launch's agent id is left to `paneIconInput`, which
+ * knows which ids name a provider (a parked row's definition id must not become a harness).
  */
 export function effectiveProvider(meta: Record<string, unknown> | null | undefined): string | null {
     const row = effectiveAgentRuntime(meta);
     if (row?.provider) return row.provider;
     const provider = meta?.["agentProvider"];
-    if (typeof provider === "string" && provider.length > 0) return provider;
-    const agentId = meta?.["agentId"];
-    return typeof agentId === "string" && agentId.length > 0 ? agentId : null;
+    return typeof provider === "string" && provider.length > 0 ? provider : null;
 }
 
 /** The model facts of a runtime row My Agents already holds, or null. */
