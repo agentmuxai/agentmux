@@ -6,6 +6,7 @@
 
 import type { PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { remoteOf, remoteTabIcon, remoteTabName } from "@/app/block/pane-tab-remote";
+import { t } from "@/app/i18n/i18n";
 import { plotTypeOf, SysinfoViewModel, viewNameOf } from "./sysinfo-model";
 import { toAreaChoice } from "./sysinfo-overview-data";
 import { SysinfoView } from "./sysinfo-view";
@@ -18,7 +19,9 @@ export function sysinfoPaneTab(view: "sysinfo" | "cpuplot"): PaneTabManifest {
     return {
         apiVersion: 1,
         view,
-        label: "Sysinfo",
+        get label() {
+            return t("tower.panes.view.sysinfo");
+        },
         icon: "chart-line",
         ...(view === "sysinfo" ? { defaultColor: "magenta" } : { legacyOf: "sysinfo" }),
         // Its text zooms with the shared pane zoom (keys, Ctrl+scroll, all panes); its

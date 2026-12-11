@@ -425,7 +425,7 @@ function resolveWidgetDef(s: BarState, shortName: string) {
 function hideItem(s: BarState, key: string, group: boolean) {
     return UNHIDEABLE_WIDGET_KEYS.has(key)
         ? []
-        : [{ label: group ? "Hide group from widget bar" : "Hide from widget bar", icon: MENU_ICON.hide, click: () => hideFromWidgetBar(key, s.settings(), s.wmap()) }];
+        : [{ label: group ? t("widgetMenu.hideGroup") : t("widgetMenu.hide"), icon: MENU_ICON.hide, click: () => hideFromWidgetBar(key, s.settings(), s.wmap()) }];
 }
 
 function buildItemMenuItems(s: BarState, key: string, shortName: string): PopoverMenuItem[] {
@@ -437,8 +437,8 @@ function buildItemMenuItems(s: BarState, key: string, shortName: string): Popove
     if ((widgetDef?.children?.length ?? 0) > 0) {
         return [
             getPinnedKeys(s.settings(), s.wmap()).includes(shortName)
-                ? { label: "Unpin group from bar", icon: MENU_ICON.unpin, click: () => { unpinWidget(shortName, s.settings(), s.wmap()); } }
-                : { label: "Pin group to bar", icon: MENU_ICON.pin, click: () => { pinWidget(shortName, s.settings(), s.wmap()); } },
+                ? { label: t("widgetMenu.unpinGroup"), icon: MENU_ICON.unpin, click: () => { unpinWidget(shortName, s.settings(), s.wmap()); } }
+                : { label: t("widgetMenu.pinGroup"), icon: MENU_ICON.pin, click: () => { pinWidget(shortName, s.settings(), s.wmap()); } },
             ...hideItem(s, key, true),
         ];
     }
@@ -463,8 +463,8 @@ function buildItemMenuItems(s: BarState, key: string, shortName: string): Popove
     items.push({ type: "separator" } as PopoverMenuItem);
     items.push(
         getPinnedKeys(s.settings(), s.wmap()).includes(shortName)
-            ? { label: "Unpin from bar", icon: MENU_ICON.unpin, click: () => { unpinWidget(shortName, s.settings(), s.wmap()); } }
-            : { label: "Pin to bar", icon: MENU_ICON.pin, click: () => { pinWidget(shortName, s.settings(), s.wmap()); } }
+            ? { label: t("widgetMenu.unpin"), icon: MENU_ICON.unpin, click: () => { unpinWidget(shortName, s.settings(), s.wmap()); } }
+            : { label: t("widgetMenu.pin"), icon: MENU_ICON.pin, click: () => { pinWidget(shortName, s.settings(), s.wmap()); } }
     );
     items.push(...hideItem(s, key, false));
     return items;
@@ -527,7 +527,7 @@ function handlePinnedContextMenu(s: BarState, drag: Drag, e: MouseEvent, key: st
     if (isParent) {
         closeParentFlyout(s, key);
         openMenuAt(
-            [{ label: "Unpin group from bar", icon: MENU_ICON.unpin, click: () => unpinWidget(shortName, s.settings(), s.wmap()) }, ...hideItem(s, key, true)],
+            [{ label: t("widgetMenu.unpinGroup"), icon: MENU_ICON.unpin, click: () => unpinWidget(shortName, s.settings(), s.wmap()) }, ...hideItem(s, key, true)],
             e
         );
         return;
@@ -537,7 +537,7 @@ function handlePinnedContextMenu(s: BarState, drag: Drag, e: MouseEvent, key: st
         [
             ...actions.map((action) => ({ label: action.label, icon: action.icon, click: action.run })),
             { type: "separator" },
-            { label: "Unpin from bar", icon: MENU_ICON.unpin, click: () => unpinWidget(shortName, s.settings(), s.wmap()) },
+            { label: t("widgetMenu.unpin"), icon: MENU_ICON.unpin, click: () => unpinWidget(shortName, s.settings(), s.wmap()) },
             ...hideItem(s, key, false),
         ],
         e

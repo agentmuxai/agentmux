@@ -6,6 +6,7 @@
 // the Chat spec) and, later, the messengers.
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
+import { t } from "@/app/i18n/i18n";
 import { getChatClient, setChatClient } from "../chat/chat-client";
 import { createRpcChatClient } from "../chat/chat-client-rpc";
 
@@ -16,7 +17,9 @@ if (!getChatClient()) setChatClient(createRpcChatClient());
 export const peoplePaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "people",
-    label: "People",
+    get label() {
+        return t("people.title.plain");
+    },
     icon: "users",
     defaultColor: "cyan",
     // Applies `term:zoom` as CSS zoom; the pane fills edge to edge and the composer takes the keys.

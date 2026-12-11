@@ -14,6 +14,7 @@
 
 import { hostHas } from "@/util/host-caps";
 import { openViewInNewTab } from "@/app/tab/tab-presets";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -44,7 +45,7 @@ export function buildWidgetOpenActions(
     const view = (blockMeta?.["view"] as string) ?? null;
     if (!view) return [];
     const inNewTab: WidgetOpenAction = {
-        label: "Open in New Tab",
+        label: t("widgetMenu.openNewTab"),
         icon: MENU_ICON.open,
         run: () => fireAndForget(async () => openViewInNewTab(view, blockMeta)),
     };
@@ -52,12 +53,12 @@ export function buildWidgetOpenActions(
     if (!hostHas("multiWindow")) return [inNewTab];
     return [
         {
-            label: "Open in New Window",
+            label: t("widgetMenu.openNewWindow"),
             icon: MENU_ICON.open,
             run: () => fireAndForget(() => openWindowInheriting(() => getApi().openNewWindowWithView(view, blockMeta))),
         },
         {
-            label: "Open in Floating Pane",
+            label: t("widgetMenu.openFloating"),
             icon: MENU_ICON.floatingPane,
             run: () =>
                 fireAndForget(async () =>

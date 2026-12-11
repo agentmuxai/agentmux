@@ -5,6 +5,7 @@
 // frontend bind: an agent's account is changed through `agent.account.switch`
 // (SPEC_ACCOUNT_SWITCH_FROM_THE_COMPOSER_NO_BIND_2026_10_26.md).
 
+import { t } from "@/app/i18n/i18n";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import type { Account } from "./identity-model";
 
@@ -25,7 +26,7 @@ export function buildAccountRowMenu(
     const allowed = !account.context.never_failover;
     return [
         {
-            label: "Copy account ID",
+            label: t("identityMenu.copyAccountId"),
             icon: MENU_ICON.copy,
             click: () => {
                 void import("@/util/clipboard").then(({ writeText }) => writeText(account.id));
@@ -34,7 +35,7 @@ export function buildAccountRowMenu(
         ...(onSetFailover
             ? ([
                   {
-                      label: "Fail over to this account",
+                      label: t("identityMenu.failOver"),
                       type: "checkbox",
                       checked: allowed,
                       click: () => onSetFailover(!allowed),
@@ -44,7 +45,7 @@ export function buildAccountRowMenu(
         // Last, after a separator, so it is never the item under the
         // pointer when the menu opens.
         ...(onDelete
-            ? ([{ type: "separator" }, { label: "Delete account…", icon: MENU_ICON.delete, click: onDelete }] as ContextMenuItem[])
+            ? ([{ type: "separator" }, { label: t("accountsTab.action.delete"), icon: MENU_ICON.delete, click: onDelete }] as ContextMenuItem[])
             : []),
     ];
 }

@@ -8,6 +8,7 @@
 // from here; the card is where the update is started.
 
 import { placeMessage } from "@/app/deeplinks/place-markup";
+import { t } from "@/app/i18n/i18n";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { pushNotification, settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -53,19 +54,19 @@ export async function offerForkSlugUpdate(now: number = Date.now()): Promise<voi
         persistent: true,
         type: "info",
         icon: "id-badge",
-        title: `${count} agent${count === 1 ? " has" : "s have"} an outdated id`,
+        title: t("forkSlugNotice.title", { count }),
         ...placeMessage("agents.forkSlugs.toast"),
         timestamp: new Date(now).toISOString(),
         actions: [
             {
-                label: "Open Settings",
+                label: t("forkSlugNotice.openSettings"),
                 actionKey: action(() => {
                     dismiss();
                     openAgentsSettings();
                 }),
                 color: "green",
             },
-            { label: "Don't show again", actionKey: action(dismiss), color: "grey" },
+            { label: t("forkSlugNotice.dontShowAgain"), actionKey: action(dismiss), color: "grey" },
         ],
         onClose: dismiss,
     });

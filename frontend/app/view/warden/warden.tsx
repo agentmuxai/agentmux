@@ -6,13 +6,16 @@
 // (pane-sections.ts maps an old link to each).
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
+import { t } from "@/app/i18n/i18n";
 import { WARDEN_SECTIONS } from "./warden-sections";
 
 /** Warden as a native pane tab. */
 export const wardenPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "warden",
-    label: "Jobs",
+    get label() {
+        return t("tower.panes.view.warden");
+    },
     icon: "calendar-check",
     defaultColor: "violet",
     // A click on Jobs brings back the one already open in the tab.

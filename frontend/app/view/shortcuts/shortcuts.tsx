@@ -414,7 +414,9 @@ export const shortcutsPaneTab: PaneTabManifest = {
     apiVersion: 1,
     view: "shortcuts",
     aliases: ["launcher"],
-    label: "Shortcuts",
+    get label() {
+        return t("deeplinks.views.shortcuts");
+    },
     icon: "shapes",
     defaultColor: "rose",
     // The shared per-pane zoom (Ctrl+scroll, Ctrl/Cmd +/-/0, the all-panes gesture); 12 px is its
@@ -424,7 +426,7 @@ export const shortcutsPaneTab: PaneTabManifest = {
         const model = new ShortcutsViewModel(ctx.blockId);
         return {
             component: () => <ShortcutsView model={model} zoom={() => paneZoom(ctx.blockId, ctx.meta())} />,
-            liveTitle: () => ({ text: "Shortcuts" }),
+            liveTitle: () => ({ text: t("deeplinks.views.shortcuts") }),
             focus: () => model.giveFocus(),
             onKeyDown: (e) => model.keyDownHandler(e),
         };

@@ -48,7 +48,8 @@ type FocusProps = {
 
 
 // Committed memory is read against its limit, so its scale ends there.
-const commitMeta = { ...DefaultPlotMeta["mem:used"], maxy: "mem:commit:total", autoMaxY: false } as TimeSeriesMeta;
+const commitMeta = (): TimeSeriesMeta =>
+    ({ ...DefaultPlotMeta["mem:used"], maxy: "mem:commit:total", autoMaxY: false }) as TimeSeriesMeta;
 
 function createFocusState(props: FocusProps) {
     const rows = () => props.plotData;
@@ -149,7 +150,7 @@ function MemCharts({ s }: { s: FocusState }): JSX.Element {
                     s,
                     () => titled(t("sysinfo.focus.committed"), figures(s.rows(), "mem:commit:used", formatGB)),
                     [{ key: "mem:commit:used", label: t("sysinfo.focus.committed"), color: OUT }],
-                    (r) => yRange(r, "mem:commit:used", commitMeta),
+                    (r) => yRange(r, "mem:commit:used", commitMeta()),
                     formatGB,
                     { timeAxis: () => true }
                 )}
