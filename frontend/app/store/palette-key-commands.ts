@@ -13,7 +13,9 @@
  * command that has no entry; `command-registry-coverage.test.ts` fails on a table row in neither place.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { DEFAULT_KEYBINDINGS, type KeyBindingRow, type KeyPane } from "@/app/keybindings/defaults";
+import { rowLabel } from "@/app/keybindings/labels";
 import { DOC_TAB_HOSTS } from "@/app/keybindings/registry";
 import { supportsBackdrop } from "@/app/backdrop/meta";
 import { openBackdropMenu } from "@/app/backdrop/backdrop-menu";
@@ -34,7 +36,7 @@ function focusedView(): string | undefined {
 
 interface KeyCommandSpec {
     id: string;
-    label: string;
+    labelKey: string;
     category: string;
     icon?: string;
     keywords?: string;
@@ -45,32 +47,32 @@ interface KeyCommandSpec {
 }
 
 export const KEY_COMMANDS: readonly KeyCommandSpec[] = [
-    { id: "help:shortcuts", label: "Keyboard shortcuts", category: "Help", icon: "keyboard", keywords: "keys hotkeys chords list sheet help" },
-    { id: "pane:new", label: "New Pane", category: "Pane", icon: "plus", keywords: "add open pane launcher" },
-    { id: "tab:rename", label: "Rename Tab", category: "Tab", icon: "pen", keywords: "name title tab" },
-    { id: "tab:moveLeft", label: "Move Tab Left", category: "Tab", icon: "arrow-left", keywords: "reorder tab" },
-    { id: "tab:moveRight", label: "Move Tab Right", category: "Tab", icon: "arrow-right", keywords: "reorder tab" },
-    { id: "tab:goto:last", label: "Go to Last Tab", category: "Tab", icon: "arrow-right-to-bracket", keywords: "tab end" },
-    { id: "pane:focus:next", label: "Next Pane", category: "Pane", icon: "arrow-right", keywords: "focus cycle forward" },
-    { id: "pane:focus:prev", label: "Previous Pane", category: "Pane", icon: "arrow-left", keywords: "focus cycle backward" },
-    { id: "pane:swap:up", label: "Swap Pane Up", category: "Pane", icon: "arrow-up", keywords: "move exchange neighbour above" },
-    { id: "pane:swap:down", label: "Swap Pane Down", category: "Pane", icon: "arrow-down", keywords: "move exchange neighbour below" },
-    { id: "pane:swap:left", label: "Swap Pane Left", category: "Pane", icon: "arrow-left", keywords: "move exchange neighbour" },
-    { id: "pane:swap:right", label: "Swap Pane Right", category: "Pane", icon: "arrow-right", keywords: "move exchange neighbour" },
-    { id: "pane:resize:up", label: "Move Pane Border Up", category: "Pane", icon: "arrows-up-down", keywords: "resize taller shorter" },
-    { id: "pane:resize:down", label: "Move Pane Border Down", category: "Pane", icon: "arrows-up-down", keywords: "resize taller shorter" },
-    { id: "pane:resize:left", label: "Move Pane Border Left", category: "Pane", icon: "arrows-left-right", keywords: "resize wider narrower" },
-    { id: "pane:resize:right", label: "Move Pane Border Right", category: "Pane", icon: "arrows-left-right", keywords: "resize wider narrower" },
-    { id: "pane:refocus", label: "Refocus Pane", category: "Pane", icon: "crosshairs", keywords: "focus keyboard caret" },
-    { id: "pane:replaceWithLauncher", label: "Replace Pane with Shortcuts", category: "Pane", icon: "table-cells-large", keywords: "launcher empty pane replace" },
-    { id: "pane:changeConnection", label: "Change Connection", category: "Pane", icon: "plug", keywords: "ssh remote wsl host connection" },
-    { id: "pane:find", label: "Find in Pane", category: "Pane", icon: "magnifying-glass", keywords: "search text" },
-    { id: "pane:voice", label: "Voice Input", category: "Pane", icon: "microphone", keywords: "dictate speak talk" },
-    { id: "term:multiInput", label: "Type into All Terminals", category: "Pane", icon: "keyboard", keywords: "broadcast multi input terminals" },
-    { id: "view:zoom:resetAll", label: "Reset Zoom on All Panes", category: "View", icon: "magnifying-glass", keywords: "actual size zoom every pane" },
-    { id: "agent:focusComposer", label: "Focus the Message Box", category: "Agent", icon: "pen-to-square", keywords: "composer input type", view: "agent" },
-    { id: "dev:perfHud", label: "Performance HUD", category: "Dev", icon: "gauge", keywords: "fps frames perf overlay", dev: true },
-    { id: "dev:diagnostics", label: "Diagnostics Panel", category: "Dev", icon: "stethoscope", keywords: "diagnostics dispatch keys debug", dev: true },
+    { id: "help:shortcuts", labelKey: "settings.sections.keyboard", category: "Help", icon: "keyboard", keywords: "keys hotkeys chords list sheet help" },
+    { id: "pane:new", labelKey: "paletteKeys.paneNew", category: "Pane", icon: "plus", keywords: "add open pane launcher" },
+    { id: "tab:rename", labelKey: "paletteKeys.tabRename", category: "Tab", icon: "pen", keywords: "name title tab" },
+    { id: "tab:moveLeft", labelKey: "paletteKeys.tabMoveLeft", category: "Tab", icon: "arrow-left", keywords: "reorder tab" },
+    { id: "tab:moveRight", labelKey: "paletteKeys.tabMoveRight", category: "Tab", icon: "arrow-right", keywords: "reorder tab" },
+    { id: "tab:goto:last", labelKey: "paletteKeys.tabGotoLast", category: "Tab", icon: "arrow-right-to-bracket", keywords: "tab end" },
+    { id: "pane:focus:next", labelKey: "paletteKeys.paneNext", category: "Pane", icon: "arrow-right", keywords: "focus cycle forward" },
+    { id: "pane:focus:prev", labelKey: "paletteKeys.panePrev", category: "Pane", icon: "arrow-left", keywords: "focus cycle backward" },
+    { id: "pane:swap:up", labelKey: "paletteKeys.swapUp", category: "Pane", icon: "arrow-up", keywords: "move exchange neighbour above" },
+    { id: "pane:swap:down", labelKey: "paletteKeys.swapDown", category: "Pane", icon: "arrow-down", keywords: "move exchange neighbour below" },
+    { id: "pane:swap:left", labelKey: "paletteKeys.swapLeft", category: "Pane", icon: "arrow-left", keywords: "move exchange neighbour" },
+    { id: "pane:swap:right", labelKey: "paletteKeys.swapRight", category: "Pane", icon: "arrow-right", keywords: "move exchange neighbour" },
+    { id: "pane:resize:up", labelKey: "paletteKeys.borderUp", category: "Pane", icon: "arrows-up-down", keywords: "resize taller shorter" },
+    { id: "pane:resize:down", labelKey: "paletteKeys.borderDown", category: "Pane", icon: "arrows-up-down", keywords: "resize taller shorter" },
+    { id: "pane:resize:left", labelKey: "paletteKeys.borderLeft", category: "Pane", icon: "arrows-left-right", keywords: "resize wider narrower" },
+    { id: "pane:resize:right", labelKey: "paletteKeys.borderRight", category: "Pane", icon: "arrows-left-right", keywords: "resize wider narrower" },
+    { id: "pane:refocus", labelKey: "paletteKeys.refocus", category: "Pane", icon: "crosshairs", keywords: "focus keyboard caret" },
+    { id: "pane:replaceWithLauncher", labelKey: "paletteKeys.replaceWithShortcuts", category: "Pane", icon: "table-cells-large", keywords: "launcher empty pane replace" },
+    { id: "pane:changeConnection", labelKey: "paletteKeys.changeConnection", category: "Pane", icon: "plug", keywords: "ssh remote wsl host connection" },
+    { id: "pane:find", labelKey: "paletteKeys.find", category: "Pane", icon: "magnifying-glass", keywords: "search text" },
+    { id: "pane:voice", labelKey: "paletteKeys.voice", category: "Pane", icon: "microphone", keywords: "dictate speak talk" },
+    { id: "term:multiInput", labelKey: "paletteKeys.multiInput", category: "Pane", icon: "keyboard", keywords: "broadcast multi input terminals" },
+    { id: "view:zoom:resetAll", labelKey: "paletteKeys.zoomResetAll", category: "View", icon: "magnifying-glass", keywords: "actual size zoom every pane" },
+    { id: "agent:focusComposer", labelKey: "paletteKeys.focusComposer", category: "Agent", icon: "pen-to-square", keywords: "composer input type", view: "agent" },
+    { id: "dev:perfHud", labelKey: "keys.dev.perfHud", category: "Dev", icon: "gauge", keywords: "fps frames perf overlay", dev: true },
+    { id: "dev:diagnostics", labelKey: "paletteKeys.diagnostics", category: "Dev", icon: "stethoscope", keywords: "diagnostics dispatch keys debug", dev: true },
 ];
 
 /** Table commands with no palette entry, each with the reason. A row in neither list fails the coverage test. */
@@ -99,7 +101,7 @@ async function runInFocusedPane(command: string): Promise<void> {
 function specEntry(spec: KeyCommandSpec): CommandEntry {
     const entry: CommandEntry = {
         id: spec.id,
-        label: spec.label,
+        get label() { return t(spec.labelKey); },
         category: spec.category,
         icon: spec.icon,
         keywords: spec.keywords,
@@ -136,9 +138,9 @@ function paneRowEntry(row: KeyBindingRow, pane: KeyPane | "term"): CommandEntry 
     const category = pane === "term" ? "Terminal" : PANE_CATEGORY[pane];
     return {
         id: row.command,
-        label: row.label,
+        get label() { return rowLabel(row); },
         category,
-        keywords: `${category} ${row.label}`,
+        get keywords() { return `${category} ${rowLabel(row)}`; },
         when: () => paneHasFocus(pane),
         execute: () => runInFocusedPane(row.command),
     };
@@ -149,7 +151,7 @@ function placeEntries(): CommandEntry[] {
     return [
         {
             id: "pane:backdrop",
-            label: "Backdrop…",
+            get label() { return t("cmd.pane.backdrop"); },
             category: "Pane",
             icon: "fill-drip",
             keywords: "background colour color image theme pane backdrop",
@@ -158,7 +160,7 @@ function placeEntries(): CommandEntry[] {
         },
         {
             id: "open:bundles",
-            label: "Open Bundles",
+            get label() { return t("cmd.open.bundles"); },
             category: "Open",
             icon: "box-archive",
             keywords: "bundle agents import export abf memory",

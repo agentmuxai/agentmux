@@ -12,6 +12,7 @@ import { planChange } from "@/app/keybindings/edit";
 import { defaultKeysOf, type CommandBindings, type KeybindingIssue } from "@/app/keybindings/registry";
 import type { KeyCategory } from "@/app/keybindings/defaults";
 import { keyLabelWords } from "@/app/keybindings/help";
+import { categoryName, groupName } from "@/app/keybindings/labels";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 
 export type CategoryFilter = KeyCategory | "all";
@@ -56,9 +57,9 @@ export function keysStartWith(keys: string[], pressed: string, platform: KeyPlat
 
 const wordsOf = (v: CommandBindings, platform: KeyPlatform): string[] => [
     v.label,
-    v.helpGroup ?? "",
+    v.helpGroup ? groupName(v.helpGroup) : "",
     v.command,
-    v.category,
+    categoryName(v.category),
     ...v.keys.flatMap((k) => {
         const label = formatKey(k, platform);
         return [label, keyLabelWords(label), k];
@@ -80,7 +81,7 @@ export function shortcutBlocks(view: CommandBindings[], filters: ShortcutFilters
         const rows = blocks.get(v.category) ?? new Map<string, ShortcutRow>();
         blocks.set(v.category, rows);
         const id = v.helpGroup ?? v.command;
-        const row = rows.get(id) ?? { id, label: v.helpGroup ?? v.label, commands: [] };
+        const row = rows.get(id) ?? { id, label: v.helpGroup ? groupName(v.helpGroup) : v.label, commands: [] };
         row.commands.push(v);
         rows.set(id, row);
     }

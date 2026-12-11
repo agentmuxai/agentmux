@@ -5,6 +5,7 @@
 // and a timer. One store serves the window (the status bar, My Agents and the Swarm read it), so
 // srv is asked once and each agent's event is followed once.
 
+import { t } from "@/app/i18n/i18n";
 import { isSlowShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
@@ -55,7 +56,7 @@ function noteStarting(name: string, agentId: string): () => void {
             id,
             icon: "fa-hourglass-half",
             title: name,
-            message: `Starting ${name}…`,
+            message: t("agentRuntime.starting", { name }),
             timestamp: new Date().toISOString(),
             type: "info",
             persistent: true,

@@ -19,6 +19,7 @@ import type { PaneRowAction } from "../components/PaneRow";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { FailureVerdict } from "./failure-verdict";
 import { ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
+import { t } from "@/app/i18n/i18n";
 
 /** Handlers the pane wires to the recovery actions. */
 export interface FailureActions {
@@ -174,12 +175,12 @@ export interface FailureRow {
 function lapsedRow(f: AgentFailure, view: FailureViewState, on: FailureActions): FailureRow {
     return {
         sigil: ICON[f.code] ?? "⚠",
-        title: `${f.title || "Agent run failed"} · ${view.agoLabel ?? "earlier"}`,
-        meta: "no longer retrying",
+        title: `${f.title || t("failureRow.runFailed")} · ${view.agoLabel ?? t("failureRow.earlier")}`,
+        meta: t("failureRow.noLongerRetrying"),
         accent: "idle",
         actions: [
-            { glyph: "↻", label: "Retry", title: "Re-run the last turn", disabled: view.retrying, onClick: on.retry },
-            { close: true, title: "Dismiss", onClick: on.dismiss },
+            { glyph: "↻", label: t("myAgentsList.retry"), title: t("failureRow.rerunTitle"), disabled: view.retrying, onClick: on.retry },
+            { close: true, title: t("notice.dismiss"), onClick: on.dismiss },
         ],
         expanded: false,
         detail: f.detail,
@@ -192,18 +193,18 @@ function lapsedRow(f: AgentFailure, view: FailureViewState, on: FailureActions):
  */
 function usageLimitAction(f: AgentFailure, retry: PaneRowAction, openAccounts: PaneRowAction): PaneRowAction {
     if (f.title === ROUTE_CREDITS_TITLE) return retry;
-    return { ...openAccounts, label: "Accounts (switch / upgrade)", primary: true };
+    return { ...openAccounts, label: t("failureRow.accountsSwitch"), primary: true };
 }
 
 /** The row's meta line: the class, how the run ended, and what the pane is doing about it. */
 function metaLine(f: AgentFailure, view: FailureViewState): string {
     const meta: string[] = [f.code];
-    if (f.signal != null) meta.push(`signal ${f.signal}`);
-    else if (f.exitCode != null) meta.push(`exit ${f.exitCode}`);
-    if (f.retryable) meta.push("retryable");
+    if (f.signal != null) meta.push(t("failureRow.signal", { signal: String(f.signal) }));
+    else if (f.exitCode != null) meta.push(t("shellBlock.exit", { code: String(f.exitCode) }));
+    if (f.retryable) meta.push(t("failureRow.retryable"));
     if (view.reconnectHint) meta.push(view.reconnectHint);
     // The message this pane refused is not lost: say so, and what it was.
-    if (view.notSent) meta.push(`not sent: "${view.notSent.length > 60 ? `${view.notSent.slice(0, 57)}…` : view.notSent}"`);
+    if (view.notSent) meta.push(t("failureRow.notSent", { message: view.notSent.length > 60 ? `${view.notSent.slice(0, 57)}…` : view.notSent }));
     return meta.join(" · ");
 }
 
@@ -214,9 +215,9 @@ function metaLine(f: AgentFailure, view: FailureViewState): string {
  */
 function rowTitle(f: AgentFailure, view: FailureViewState): string {
     if (f.code === "usage_limit" && view.quotaLine) return view.quotaLine;
-    const title = f.title || "Agent run failed";
+    const title = f.title || t("failureRow.runFailed");
     if (view.autoRetryIn == null || (view.tries ?? 0) <= 0) return title;
-    return `${title}, tried ${view.tries} ${view.tries === 1 ? "time" : "times"}, next in ${view.autoRetryIn} s`;
+    return t("failureRow.tried", { title, count: view.tries ?? 0, seconds: String(view.autoRetryIn) });
 }
 
 /** Project a failure + view state + handlers into a PaneRow descriptor. */
@@ -224,14 +225,14 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
     if (view.verdict === "lapsed") return lapsedRow(f, view, on);
     const turnAttempted = view.turnAttempted ?? true;
 
-    const retryLabel = view.autoRetryIn != null ? `Retry now (${view.autoRetryIn}s)` : "Retry now";
+    const retryLabel = view.autoRetryIn != null ? t("failureRow.retryNowIn", { seconds: String(view.autoRetryIn) }) : t("failureRow.retryNow");
     const retry: PaneRowAction = {
-        glyph: "↻", label: retryLabel, title: "Re-run the last turn", primary: true,
+        glyph: "↻", label: retryLabel, title: t("failureRow.rerunTitle"), primary: true,
         disabled: view.retrying, onClick: on.retry,
     };
     const openAccounts: PaneRowAction = {
         // The Connectors pane's own icon (its widget and AgentMux logo item).
-        icon: "plug", label: "Connectors → Accounts", title: "Open Connectors → Accounts", onClick: on.openAccounts,
+        icon: "plug", label: t("failureRow.accounts"), title: t("failureRow.openAccounts"), onClick: on.openAccounts,
     };
 
     const actions: PaneRowAction[] = [];
@@ -263,8 +264,8 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
                     ? openAccounts
                     : {
                           icon: "plug",
-                          label: bindCandidates.length === 1 ? `Use ${bindCandidates[0].name}` : "Use account…",
-                          title: "Use an account that is already signed in for this agent",
+                          label: bindCandidates.length === 1 ? t("failureRow.useNamed", { name: bindCandidates[0].name }) : t("failureRow.useAccount"),
+                          title: t("failureRow.useAccountTitle"),
                           onClick: on.bindAccount,
                       };
             actions.push(
@@ -275,14 +276,14 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
                     // PLAN_LOGIN_CTA_SURFACE_CONSOLIDATION_2026_09_02 these were
                     // two separate widgets (a blue bar vs. this row) that could
                     // both be on screen at once, wired to the same relogin().
-                    label: turnAttempted ? "Login Again" : "Log in",
+                    label: turnAttempted ? t("failureRow.loginAgain") : t("failureRow.logIn"),
                     title: turnAttempted
-                        ? "Re-authenticate this agent"
-                        : "Sign in to this agent's provider",
+                        ? t("failureRow.loginAgainTitle")
+                        : t("failureRow.logInTitle"),
                     primary: true,
                     onClick: on.loginAgain,
                 },
-                { glyph: "🖥", label: "Login via terminal", title: "Open a terminal window where the browser login can complete", onClick: on.loginViaTerminal },
+                { glyph: "🖥", label: t("failureRow.loginTerminal"), title: t("failureRow.loginTerminalTitle"), onClick: on.loginViaTerminal },
                 accountsOrBind,
             );
             break;
@@ -294,7 +295,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             // Clear `icon` — this isn't an account action, so it must NOT
             // inherit openAccounts's plug icon (icon takes precedence over
             // glyph in PaneRow's render).
-            actions.push({ ...openAccounts, icon: undefined, glyph: "🧩", label: "Provider setup", title: "Fix the provider install", primary: true });
+            actions.push({ ...openAccounts, icon: undefined, glyph: "🧩", label: t("failureRow.providerSetup"), title: t("failureRow.providerSetupTitle"), primary: true });
             break;
         case "rate_limited":
         case "overloaded":
@@ -302,13 +303,13 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             actions.push(retry);
             break;
         case "max_turns":
-            actions.push({ ...retry, glyph: "▶", label: "Continue" });
+            actions.push({ ...retry, glyph: "▶", label: t("createPanel.install.continue") });
             break;
         case "context_exceeded":
             // Resuming a context-exceeded session just re-fails (the window is
             // still full), so the only real recovery is a fresh session.
             actions.push({
-                glyph: "🆕", label: "New session", title: "Start a fresh session — the current one's context window is full",
+                glyph: "🆕", label: t("failureRow.newSession"), title: t("failureRow.newSessionTitle"),
                 primary: true, onClick: on.newSession,
             });
             break;
@@ -324,10 +325,10 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             if (on.takeOver) {
                 actions.push({
                     glyph: "⇄",
-                    label: view.takingOver ? "Taking over…" : view.takeoverArmed ? "Confirm take over" : "Take over",
+                    label: view.takingOver ? t("failureRow.takingOver") : view.takeoverArmed ? t("failureRow.confirmTakeOver") : t("browser.driven.takeOver"),
                     title: view.takeoverArmed
-                        ? "Click again to stop this agent in the other AgentMux instance and run it here"
-                        : "Stop this agent in the other AgentMux instance and run it here",
+                        ? t("failureRow.takeOverConfirmTitle")
+                        : t("failureRow.takeOverTitle"),
                     primary: true,
                     danger: !!view.takeoverArmed,
                     disabled: !!view.takingOver,
@@ -341,8 +342,8 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             if (on.goThere) {
                 actions.push({
                     glyph: "→",
-                    label: "Go there",
-                    title: "Focus the pane that is running this agent",
+                    label: t("failureRow.goThere"),
+                    title: t("failureRow.goThereTitle"),
                     primary: !on.moveHere,
                     onClick: on.goThere,
                 });
@@ -350,10 +351,10 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             if (on.moveHere) {
                 actions.push({
                     glyph: "⇄",
-                    label: view.takingOver ? "Moving…" : view.takeoverArmed ? "Confirm move here" : "Move here",
+                    label: view.takingOver ? t("failureRow.moving") : view.takeoverArmed ? t("failureRow.confirmMoveHere") : t("failureRow.moveHere"),
                     title: view.takeoverArmed
-                        ? "Click again to stop this agent in the other pane and run it here"
-                        : "Stop this agent in the other pane and run it here",
+                        ? t("failureRow.moveHereConfirmTitle")
+                        : t("failureRow.moveHereTitle"),
                     primary: true,
                     danger: !!view.takeoverArmed,
                     disabled: !!view.takingOver,
@@ -362,7 +363,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             }
             break;
         default: // killed, no_output, unknown_non_zero, route_refused
-            actions.push({ ...retry, label: "Retry" });
+            actions.push({ ...retry, label: t("myAgentsList.retry") });
             break;
     }
 
@@ -371,8 +372,8 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
     const copyState = view.copyState ?? "idle";
     actions.push({
         glyph: copyState === "copied" ? "✓" : copyState === "failed" ? "⚠" : "⧉",
-        label: copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : f.stderrTail ? "Copy details" : "Copy error",
-        title: "Copy this error for a bug report",
+        label: copyState === "copied" ? t("copyDetails.copied") : copyState === "failed" ? t("failureRow.copyFailed") : f.stderrTail ? t("copyDetails.copy") : t("inlineNode.copyError"),
+        title: t("failureRow.copyTitle"),
         onClick: on.copyError,
     });
 
@@ -383,12 +384,12 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
     if (f.detail || f.stderrTail) {
         actions.push({
             glyph: view.expanded ? "▾" : "▸",
-            label: view.expanded ? "Hide details" : "Details",
-            title: "Show the explanation and any captured provider output",
+            label: view.expanded ? t("errorBanner.hideDetails") : t("installProgress.details"),
+            title: t("failureRow.detailsTitle"),
             onClick: on.toggleDetails,
         });
     }
-    actions.push({ close: true, title: "Dismiss", onClick: on.dismiss });
+    actions.push({ close: true, title: t("notice.dismiss"), onClick: on.dismiss });
 
     return {
         sigil: ICON[f.code] ?? "⚠",

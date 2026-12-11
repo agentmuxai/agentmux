@@ -107,7 +107,9 @@ export function setProviderModels(id: string, apiModels: ProviderModel[]): void 
         // only the label there produced a row that displayed "Fable 5.1" while
         // still passing `claude-fable-5` to `--model` — advertising one model
         // and selecting an older one.
-        return isAliasValue(m.value) ? { ...m, label } : { ...m, value: newest.value, label };
+        // Not a spread: a curated row's `description` is a getter that follows the app's language.
+        const row = Object.defineProperties({} as ProviderModel, Object.getOwnPropertyDescriptors(m));
+        return Object.assign(row, isAliasValue(m.value) ? { label } : { value: newest.value, label });
     });
 
     // 2. Surface families the curated list misses (grouped, newest per family).

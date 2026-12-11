@@ -12,6 +12,7 @@ import { createSignal } from "solid-js";
 
 import type { MuxBusDeliveryStatus } from "@/types/rpc/MuxBusDeliveryStatus";
 
+import { t } from "@/app/i18n/i18n";
 import { WpsEvent } from "@/app/store/mps-events";
 export type { MuxBusDeliveryStatus } from "@/types/rpc/MuxBusDeliveryStatus";
 export type { MuxBusDeliveryState } from "@/types/rpc/MuxBusDeliveryState";
@@ -77,16 +78,16 @@ export function muxbusIndicator(
         case "needs_sign_in":
             return {
                 tone: "error",
-                label: "MuxBus: sign in",
-                tip: `Signed out of MuxBus since ${clockTime(s.since_ms)}: agents get no messages from other computers or GitHub. Click to sign in.`,
+                label: t("muxbusDelivery.signInLabel"),
+                tip: t("muxbusDelivery.signInTip", { time: clockTime(s.since_ms) }),
                 signIn: true,
             };
         case "reconnecting":
             if (unreachableShown || nowMs - s.since_ms < RECONNECTING_QUIET_MS) return null;
             return {
                 tone: "warn",
-                label: "MuxBus reconnecting…",
-                tip: `Can't reach MuxBus since ${clockTime(s.since_ms)}${s.last_error ? ` (${s.last_error})` : ""}. Retrying on its own.`,
+                label: t("muxbusDelivery.reconnectingLabel"),
+                tip: t("muxbusDelivery.reconnectingTip", { time: clockTime(s.since_ms), error: errorNote(s.last_error) }),
                 signIn: false,
             };
         default:
@@ -94,19 +95,24 @@ export function muxbusIndicator(
     }
 }
 
+/** " (why)" after a time, when srv says why; else nothing. */
+const errorNote = (error: string | null | undefined): string => (error ? ` (${error})` : "");
+
 /** The state in one line, for Settings. */
 export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): string {
-    if (!s) return "Loading…";
-    const as = s.account_email ? ` as ${s.account_email}` : "";
+    if (!s) return t("kanban.drawer.loading");
+    const email = s.account_email;
     switch (s.state) {
         case "connected":
-            return `Connected${as}. Agents get messages from other computers and GitHub.`;
+            return email ? t("muxbusDelivery.connectedAs", { email }) : t("muxbusDelivery.connected");
         case "reconnecting":
-            return `Reconnecting since ${clockTime(s.since_ms)}${s.last_error ? ` (${s.last_error})` : ""}. Messages wait at MuxBus until it is back.`;
-        case "needs_sign_in":
-            return `Signed out of MuxBus since ${clockTime(s.since_ms)}${as}. Agents won't get messages from other computers or GitHub until you sign in.`;
+            return t("muxbusDelivery.reconnecting", { time: clockTime(s.since_ms), error: errorNote(s.last_error) });
+        case "needs_sign_in": {
+            const time = clockTime(s.since_ms);
+            return email ? t("muxbusDelivery.needsSignInAs", { time, email }) : t("muxbusDelivery.needsSignIn", { time });
+        }
         case "signed_out":
-            return "Not signed in. Agents get no messages from other computers or GitHub.";
+            return t("muxbusDelivery.signedOut");
     }
 }
 
@@ -118,16 +124,10 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
  */
 export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined): string | null {
     if (s?.state === "reconnecting") {
-        return (
-            `MuxBus can't be reached since ${clockTime(s.since_ms)}. Your sign-in is kept and reconnects by itself. ` +
-            "Signing out deletes it, and you can't sign in again until MuxBus is reachable."
-        );
+        return t("muxbusDelivery.signOutWhileDown", { time: clockTime(s.since_ms) });
     }
     if (s?.state === "connected" && s.sign_in_unreachable) {
-        return (
-            "AgentMux can't reach the MuxBus sign-in server right now. Your sign-in is kept and refreshes by itself. " +
-            "Signing out deletes it, and you can't sign in again until the server is reachable."
-        );
+        return t("muxbusDelivery.signOutWhileServerDown");
     }
     return null;
 }

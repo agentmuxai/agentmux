@@ -9,6 +9,7 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, FilterInput, Kbd, Pill, Select, Switch } from "@/app/element/ui";
 import { formatKey, type KeyPlatform } from "@/app/keybindings/keys";
+import { categoryName } from "@/app/keybindings/labels";
 import type { CommandBindings, KeybindingIssue } from "@/app/keybindings/registry";
 import { SectionHeader } from "../settings-controls";
 import { KeySearch } from "./keyboard-key-search";
@@ -55,7 +56,7 @@ export function KeyboardToolbar(p: {
                 ariaLabel={t("settings.keyboard.category.aria")}
                 value={p.f.category()}
                 onChange={(v) => p.f.setCategory(v as CategoryFilter)}
-                options={[{ value: "all", label: t("settings.keyboard.category.all") }, ...p.categories.map((c) => ({ value: c, label: c }))]}
+                options={[{ value: "all", label: t("settings.keyboard.category.all") }, ...p.categories.map((c) => ({ value: c, label: categoryName(c) }))]}
             />
             <label class="kb-toolbar-switch">
                 <Switch checked={p.f.changedOnly()} onChange={p.f.setChangedOnly} ariaLabel={t("settings.keyboard.changedOnly")} />
@@ -219,8 +220,8 @@ function CategoryList(p: { category: KeyCategory; blockOf: () => Map<KeyCategory
     const rowIds = createMemo(() => block().rows.map((r) => r.id));
     const rowById = createMemo(() => new Map(block().rows.map((r) => [r.id, r])));
     return (
-        <section class="kb-category" aria-label={p.category}>
-            <SectionHeader label={p.category} />
+        <section class="kb-category" aria-label={categoryName(p.category)}>
+            <SectionHeader label={categoryName(p.category)} />
             <ul class="kb-list" role="list">
                 <For each={rowIds()}>{(id) => <RowLine id={id} rowById={rowById} edit={p.edit} />}</For>
             </ul>

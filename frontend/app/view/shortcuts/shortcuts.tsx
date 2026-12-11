@@ -261,8 +261,6 @@ export class ShortcutsViewModel {
     }
 }
 
-/** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
- *  labels, the filter and the hints all scale with it; 1 when not given. */
 /** What Escape does now, for the hint line: clear the filter, go back, close, or nothing. */
 function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: boolean): string | null {
     if (filtering) return t("shortcuts.hint.clearFilter");
@@ -270,6 +268,8 @@ function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: b
     return openedBySplit ? t("shortcuts.hint.close") : null;
 }
 
+/** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
+ *  labels, the filter and the hints all scale with it; 1 when not given. */
 function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }): JSX.Element {
     const zoom = () => props.zoom?.() ?? 1;
     const model = props.model;

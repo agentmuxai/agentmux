@@ -15,6 +15,7 @@
 
 import { createRoot, createSignal } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { createInstallSession, type InstallSession } from "@/element/install/install-session";
 import { NpmStepTracker } from "@/element/install/npm-steps";
 import { pushNotification } from "@/app/store/flash-notifications";
@@ -51,7 +52,7 @@ function entryFor(providerId: string): Entry {
             tracker: () => new NpmStepTracker(displayName(providerId)),
             begin: async () => {
                 const prov = getProvider(providerId);
-                if (!prov?.npmPackage && !prov?.managedInstall) throw new Error(`${displayName(providerId)} isn't installed by AgentMux`);
+                if (!prov?.npmPackage && !prov?.managedInstall) throw new Error(t("installSessions.notManaged", { name: displayName(providerId) }));
                 // srv installs its own registry's package for this id.
                 return RpcApi.InstallStartCommand(TabRpcClient, { providerId: prov.id });
             },
@@ -67,10 +68,10 @@ function entryFor(providerId: string): Entry {
                 const name = displayName(providerId);
                 pushNotification({
                     icon: ok ? "fa-check" : "fa-triangle-exclamation",
-                    title: ok ? `${name} is installed` : `${name} didn't install`,
+                    title: ok ? t("installSessions.installed", { name }) : t("installSessions.failed", { name }),
                     message: ok
-                        ? `Click its card under New Agent to create the agent.`
-                        : (session.failure()?.message ?? "Open its card in a new agent pane to see why, and retry."),
+                        ? t("installSessions.createHint")
+                        : (session.failure()?.message ?? t("installSessions.failedHint")),
                     timestamp: new Date().toISOString(),
                     type: ok ? "info" : "error",
                     expiration: Date.now() + (ok ? 10_000 : 30_000),

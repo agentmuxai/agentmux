@@ -22,6 +22,7 @@ import { copyIntoWorkdir, fileCount, notifyDrop, paneWorkdir, type CopySource } 
 import { registerFileDropTarget, type FileDropHook } from "@/app/drag/file-drop";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { getAttachmentDraft, type AttachmentDraft } from "../attachments/attachment-draft";
+import { t } from "@/app/i18n/i18n";
 
 
 interface Opts {
@@ -76,12 +77,12 @@ export function trayVerdict(
     const room = draft.maxFiles() - draft.count();
     // The limit is only refreshed by an ingest, so a full tray is not refused here: a raised limit would never be seen.
     // The drop goes through and the app reports what is over.
-    if (room <= 0) return { ok: true, message: `Drop ${what}: this message is at its limit of ${draft.maxFiles()}, files over it are refused`, icon: "fa-triangle-exclamation" };
+    if (room <= 0) return { ok: true, message: t("dropAttach.atLimit", { what, max: String(draft.maxFiles()) }), icon: "fa-triangle-exclamation" };
     if (dragged > room) {
         const over = dragged - room;
-        return { ok: true, message: `Drop ${what}: ${room} will attach, ${over} over the limit of ${draft.maxFiles()}`, icon: "fa-triangle-exclamation" };
+        return { ok: true, message: t("dropAttach.overLimit", { what, room: String(room), over: String(over), max: String(draft.maxFiles()) }), icon: "fa-triangle-exclamation" };
     }
-    return { ok: true, message: `Drop ${what} to attach`, icon: "fa-paperclip" };
+    return { ok: true, message: t("dropAttach.toAttach", { what }), icon: "fa-paperclip" };
 }
 
 /** Register this agent pane as a file-drop target for as long as it's mounted. */
@@ -109,13 +110,13 @@ export function useAgentDropAttach(opts: Opts): void {
 
     const hook: FileDropHook = {
         accept(drag) {
-            if (!enabled()) return { ok: false, reason: "File drop is turned off (dnd:enabled)" };
-            const what = drag.count > 0 ? fileCount(drag.count) : "files";
+            if (!enabled()) return { ok: false, reason: t("dropAttach.turnedOff") };
+            const what = drag.count > 0 ? fileCount(drag.count) : t("dropAttach.files");
             if (toTray()) return trayVerdict(getAttachmentDraft(opts.blockId), drag.count, what);
             const cwd = paneWorkdir(opts.blockId);
             return cwd
-                ? { ok: true, message: `Copy ${what} to ${cwd}`, icon: "fa-copy" }
-                : { ok: false, reason: "No working folder for this agent" };
+                ? { ok: true, message: t("dropAttach.copyTo", { what, folder: cwd }), icon: "fa-copy" }
+                : { ok: false, reason: t("dropAttach.noFolder") };
         },
         async drop({ paths, files }) {
             if (!toTray()) {

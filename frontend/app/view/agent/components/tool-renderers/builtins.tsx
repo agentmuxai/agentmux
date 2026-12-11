@@ -47,7 +47,7 @@ function openWithTheSystemsApp(path: string): void {
     void RpcApi.FsOpenCommand(TabRpcClient, { path }).catch((e) =>
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: "Couldn't open the file",
+            title: t("toolBuiltins.openFailed"),
             message: withoutAskMarker(e instanceof Error ? e.message : String(e)),
             timestamp: new Date().toISOString(),
             type: "error",
@@ -138,19 +138,19 @@ export function withoutTrailingNotes(text: string): string {
  */
 function readFactsLine(node: ToolNode): string | null {
     const file = (node.result as { file?: ResultFileFacts } | undefined)?.file;
-    if (file?.kind === "unchanged") return "unchanged since the last Read";
+    if (file?.kind === "unchanged") return t("toolBuiltins.unchanged");
     const images = resultImagesOf(node.result);
     const parts: string[] = [];
     if (file?.kind === "pdf") {
         parts.push("PDF");
         const pages = (node.params as { pages?: unknown } | undefined)?.pages;
-        if (typeof pages === "string" && pages.trim() !== "") parts.push(`pages ${pages.trim()}`);
+        if (typeof pages === "string" && pages.trim() !== "") parts.push(t("toolBuiltins.pages", { pages: pages.trim() }));
     } else if (images.length > 0 || file?.kind === "image") {
         const type = images[0]?.mediaType
             .replace(/^image\//i, "")
             .replace(/\+xml$/i, "")
             .toUpperCase();
-        parts.push(type ? `${type} image` : "image");
+        parts.push(type ? t("toolBuiltins.typedImage", { type }) : t("toolBuiltins.image"));
         if (file?.width && file?.height) parts.push(`${file.width} × ${file.height}`);
     } else {
         return null;

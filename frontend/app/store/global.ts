@@ -4,6 +4,7 @@
 //
 // Global app state — migrated from Jotai atoms to SolidJS signals.
 
+import { t } from "@/app/i18n/i18n";
 import { placeMessage } from "@/app/deeplinks/place-markup";
 import { hostHas } from "@/util/host-caps";
 import { loadWindowSystem } from "@/app/host/window-system";
@@ -305,11 +306,11 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
     // Cloud delivery's state changed (srv `muxbus::delivery_status`).
     onMuxEvent(MUXBUS_STATUS_EVENT, (status) => acceptMuxbusDelivery(status));
     onMuxEvent(WpsEvent.ViewerPaired, (d) => {
-        const deviceName = String(d.device_name || "A device");
+        const deviceName = String(d.device_name || t("devices.paired.unnamed"));
         setViewerPairedAtom({ deviceId: d.device_id, deviceName });
         pushNotification({
             icon: "fa-mobile-screen",
-            title: "Device paired",
+            title: t("devices.paired.title"),
             ...placeMessage("devices.paired.toast", { device: deviceName }),
             timestamp: new Date().toISOString(),
             type: "info",

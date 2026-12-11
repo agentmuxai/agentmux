@@ -29,6 +29,7 @@ import {
     type PendingShutdown,
 } from "./shutdown-pending";
 import { readMuxEventHistory } from "@/app/store/mps-history";
+import { t } from "@/app/i18n/i18n";
 
 interface ShutdownPendingBannerProps {
     blockId: string;
@@ -87,9 +88,9 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
     const timer = setInterval(() => {
         const p = pending();
         if (!p) return;
-        const t = Date.now();
-        setNow(t);
-        if (p.deadline_ms - t <= LAST_CALL_MS && p.deadline_ms > t && lastCallFor !== p.request_id) {
+        const at = Date.now();
+        setNow(at);
+        if (p.deadline_ms - at <= LAST_CALL_MS && p.deadline_ms > at && lastCallFor !== p.request_id) {
             lastCallFor = p.request_id;
             playShutdownPendingTone();
         }
@@ -136,15 +137,15 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
                     title={`${pendingTitle(p(), props.agentId, props.agentName)}. ${countdownLine(p(), secondsLeft(p(), now()))}`}
                     actions={[
                         {
-                            label: keeping() ? "Keeping…" : "Keep running",
-                            title: p().others > 0 ? "Keep this agent running; the others still close" : "Cancel this shutdown and keep the agent running",
+                            label: keeping() ? t("shutdownPending.keeping") : t("workspaceStop.keep"),
+                            title: p().others > 0 ? t("shutdownPending.keepOneTitle") : t("shutdownPending.keepTitle"),
                             primary: true,
                             disabled: keeping() || closing(),
                             onClick: keep,
                         },
                         {
-                            label: closing() ? "Closing…" : p().effect === "stop" ? "Stop now" : "Close now",
-                            title: p().others > 0 ? "Don't wait for the countdown: close all of them now" : "Don't wait for the countdown: do it now",
+                            label: closing() ? t("paneTabStrip.closing") : p().effect === "stop" ? t("workspaceStop.stopNow") : t("shutdownPending.closeNow"),
+                            title: p().others > 0 ? t("shutdownPending.closeAllTitle") : t("shutdownPending.nowTitle"),
                             disabled: keeping() || closing(),
                             onClick: closeNow,
                         },

@@ -31,6 +31,7 @@ import { holdLeafRevealGate, scheduleLeafRevealLift } from "@/app/store/tab-reve
 import { HISTORY_AT_META_KEY, type HistoryAt } from "./history/history-start-at";
 import { getProvider } from "./providers";
 import { retiredProviderFormat } from "./providers/retired-providers";
+import { t } from "@/app/i18n/i18n";
 
 /** Block-meta key marking a block as a read-only history reader for the
  *  named agent, rather than a live launch. Never set alongside a live
@@ -40,7 +41,8 @@ export const HISTORY_TAB_FOR_META_KEY = "agent:historyTabFor";
 /** Tab / pane title for a history reader. Carries the agent's name so it
  *  can't be mistaken for (or lost among) other agents' history tabs. */
 export function historyTabLabel(agentName: unknown): string {
-    return `${typeof agentName === "string" && agentName.length > 0 ? agentName : "Agent"}'s History`;
+    const name = typeof agentName === "string" && agentName.length > 0 ? agentName : t("historyTab.unnamedAgent");
+    return t("historyTab.label", { name });
 }
 
 /** Block-meta key carrying the ORIGINAL live block's id — the history
@@ -144,7 +146,7 @@ async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<void> 
         } catch (e: unknown) {
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: "Agent History failed to open",
+                title: t("historyTab.openFailed"),
                 message: e instanceof Error ? e.message : String(e),
                 timestamp: new Date().toISOString(),
                 type: "error",

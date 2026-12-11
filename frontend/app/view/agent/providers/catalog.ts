@@ -1,6 +1,7 @@
 // Copyright 2025, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import type { ProviderDefinition, SystemPrereq } from "./types";
 
 /** Shared git prereq — claude-code calls `git` from session-start
@@ -15,9 +16,9 @@ const GIT_PREREQ: SystemPrereq = {
         linux: "https://git-scm.com/download/linux",
     },
     installLinkText: {
-        windows: "Install Git for Windows",
-        macos: "Install Git for macOS",
-        linux: "Install Git",
+        get windows() { return t("providerCatalog.installGitWindows"); },
+        get macos() { return t("providerCatalog.installGitMac"); },
+        get linux() { return t("providerCatalog.installGit"); },
     },
 };
 
@@ -41,9 +42,9 @@ export const NODE_PREREQ: SystemPrereq = {
         linux: "https://nodejs.org/",
     },
     installLinkText: {
-        windows: "Install Node.js",
-        macos: "Install Node.js",
-        linux: "Install Node.js",
+        get windows() { return t("providerCatalog.installNode"); },
+        get macos() { return t("providerCatalog.installNode"); },
+        get linux() { return t("providerCatalog.installNode"); },
     },
 };
 
@@ -62,9 +63,9 @@ const NPM_PREREQ: SystemPrereq = {
         linux: "https://nodejs.org/",
     },
     installLinkText: {
-        windows: "Install Node.js (includes npm)",
-        macos: "Install Node.js (includes npm)",
-        linux: "Install Node.js (includes npm)",
+        get windows() { return t("providerCatalog.installNodeNpm"); },
+        get macos() { return t("providerCatalog.installNodeNpm"); },
+        get linux() { return t("providerCatalog.installNodeNpm"); },
     },
 };
 
@@ -176,9 +177,9 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // exactly what users saw — a row reading "Fable 5.1" above the text
         // "Claude Fable 5". Keep version numbers in `label` only.
         models: [
-            { value: "opus", label: "Opus 5.5", description: "Highest quality", aliases: ["claude-opus"] },
-            { value: "sonnet", label: "Sonnet 5.5", default: true, description: "Balanced speed and quality", aliases: ["claude-sonnet"] },
-            { value: "haiku", label: "Haiku 5.5", description: "Fastest", aliases: ["claude-haiku"] },
+            { value: "opus", label: "Opus 5.5", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
+            { value: "sonnet", label: "Sonnet 5.5", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
+            { value: "haiku", label: "Haiku 5.5", get description() { return t("providerCatalog.fastest"); }, aliases: ["claude-haiku"] },
             // No confirmed generic "fable" alias (unlike opus/sonnet/haiku above) —
             // `claude --help` documents `--model` as taking "an alias for the latest
             // model (e.g. 'sonnet' or 'opus') or a model's full name", and lists no
@@ -186,7 +187,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
             // family already relied on by context-window.ts's 1M band. Unlike the
             // alias rows above, a concrete id does NOT self-resolve, so
             // `setProviderModels` refreshes this row's `value` as well as its label.
-            { value: "claude-fable-5-2", label: "Fable 5.2", description: "Long-horizon work" },
+            { value: "claude-fable-5-2", label: "Fable 5.2", get description() { return t("providerCatalog.longHorizon"); } },
         ],
     },
     codex: {
@@ -226,10 +227,10 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // id this catalog offered before (gpt-5.5, gpt-5.4, gpt-5.1-codex-max,
         // gpt-5.3-codex).
         models: [
-            { value: "gpt-6-astra", label: "GPT-6-Astra", default: true, description: "Frontier intelligence for the most demanding work" },
-            { value: "gpt-5.6-sol", label: "GPT-5.6-Sol", description: "Older generation workhorse" },
-            { value: "gpt-5.6-terra", label: "GPT-5.6-Terra", description: "Older, balanced" },
-            { value: "gpt-5.6-luna", label: "GPT-5.6-Luna", description: "Older, fast and efficient" },
+            { value: "gpt-6-astra", label: "GPT-6-Astra", default: true, get description() { return t("providerCatalog.frontier"); } },
+            { value: "gpt-5.6-sol", label: "GPT-5.6-Sol", get description() { return t("providerCatalog.olderWorkhorse"); } },
+            { value: "gpt-5.6-terra", label: "GPT-5.6-Terra", get description() { return t("providerCatalog.olderBalanced"); } },
+            { value: "gpt-5.6-luna", label: "GPT-5.6-Luna", get description() { return t("providerCatalog.olderFast"); } },
         ],
     },
     gemini: {

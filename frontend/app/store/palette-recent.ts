@@ -5,6 +5,7 @@
 // R29 to R33). The last 20, by command id, in the `palette:recent` setting: the same in every window and browser, and after a restart or an upgrade.
 // A command run by a key, a menu or an agent is not here; the list is what the person picked in the palette.
 
+import { t } from "@/app/i18n/i18n";
 import type { CommandEntry } from "@/app/store/command-registry";
 import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 
@@ -41,7 +42,7 @@ export function clearRecentCommands(): void {
 /** The palette command that empties the list (R32). Shown only while there is something to forget. */
 export const clearRecentEntry: CommandEntry = {
     id: "palette:clearRecent",
-    label: "Clear Recently Used Commands",
+    get label() { return t("cmd.window.clearRecent"); },
     category: "Window",
     icon: "clock-rotate-left",
     keywords: "recent history forget reset commands palette",

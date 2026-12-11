@@ -6,6 +6,7 @@
 // the way the person's own zoom does, tells the person with an Undo, and never moves focus. Published to the host as
 // `window.__agentmux_zoom`, which it calls in the window that holds the caller's pane.
 
+import { t } from "@/app/i18n/i18n";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { pushNotification } from "@/app/store/flash-notifications";
@@ -89,7 +90,7 @@ function announce(agent: string, changes: ZoomChange[]): void {
         type: "info",
         expiration: at + UNDO_MS,
         expiresWithActions: true,
-        actions: [{ label: "Undo", actionKey: `${id}:undo` }],
+        actions: [{ label: t("filesFooter.undo"), actionKey: `${id}:undo` }],
     });
 }
 
@@ -101,8 +102,8 @@ function undoNow(agent: string, changes: ZoomChange[], inScope?: (c: ZoomChange)
         pushNotification({
             id: `zoom-agent:${agent}:undone`,
             icon: "fa-magnifying-glass",
-            title: "Not undone",
-            message: "The zoom has changed since, so it was left as it is.",
+            title: t("shortcutNotice.notUndone"),
+            message: t("zoomNotice.changedSince"),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,

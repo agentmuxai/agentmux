@@ -6,7 +6,7 @@ import type { WindowEntry } from "@/store/global";
 import { IconButton, Tag } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { DISPLAY_NAME_MAX_LEN } from "@/util/window-title";
-import { LAST_WINDOW_TITLE } from "@/app/store/user-workspace";
+import { lastWindowTitle } from "@/app/store/user-workspace";
 import { keyLabel } from "@/app/keybindings";
 import { t } from "@/app/i18n/i18n";
 
@@ -110,7 +110,7 @@ export const OpenWindowRow = (props: OpenWindowRowProps): JSX.Element => (
             icon="trash-can"
             density="compact"
             class="instance-panel-row-action"
-            label={props.onlyOpenWindow() ? LAST_WINDOW_TITLE : t("openWindowRow.remove")}
+            label={props.onlyOpenWindow() ? lastWindowTitle() : t("openWindowRow.remove")}
             disabled={props.onlyOpenWindow()}
             onClick={(e) => {
                 e.stopPropagation();
