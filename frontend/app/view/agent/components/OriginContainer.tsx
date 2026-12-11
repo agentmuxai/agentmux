@@ -51,22 +51,22 @@ export function variantOf(node: SystemNoteNode): Variant {
     const origin = node.origin;
     const from = origin?.from;
     if (!origin) {
-        if (node.source === "cli") return { kind: "cli", label: "CLI message", icon: "terminal" };
-        if (node.source === "earlier") return { kind: "earlier", label: "Earlier message", icon: "clock-rotate-left" };
+        if (node.source === "cli") return { kind: "cli", label: t("originContainer.cliMessage"), icon: "terminal" };
+        if (node.source === "earlier") return { kind: "earlier", label: t("originContainer.earlierMessage"), icon: "clock-rotate-left" };
         return { kind: "system", label: "AgentMux", icon: "circle-info" };
     }
     switch (origin.kind) {
         case "agent":
-            if (from?.startsWith("?")) return { kind: "agent", label: `Message claiming to be ${from.slice(1)} (not proven)`, icon: "paper-plane" };
-            return { kind: "agent", label: from ? `Message from ${from}` : "Message from an agent", icon: "paper-plane" };
+            if (from?.startsWith("?")) return { kind: "agent", label: t("originContainer.claimingToBe", { from: from.slice(1) }), icon: "paper-plane" };
+            return { kind: "agent", label: from ? t("originContainer.messageFrom", { from }) : t("originContainer.messageFromAgent"), icon: "paper-plane" };
         case "service":
-            return { kind: "service", label: from ? `Notice from ${from}` : "Notice", icon: "bell" };
+            return { kind: "service", label: from ? t("originContainer.noticeFrom", { from }) : t("originContainer.notice"), icon: "bell" };
         case "schedule":
-            return { kind: "schedule", label: from ? `Scheduled: ${from}` : "Scheduled", icon: "clock" };
+            return { kind: "schedule", label: from ? t("originContainer.scheduledFrom", { from }) : t("originContainer.scheduled"), icon: "clock" };
         case "task":
-            return { kind: "task", label: "Task notice", icon: "list-check" };
+            return { kind: "task", label: t("originContainer.taskNotice"), icon: "list-check" };
         case "supervisor":
-            return { kind: "supervisor", label: "Supervisor", icon: "eye" };
+            return { kind: "supervisor", label: t("swarm.supervisor.bucket"), icon: "eye" };
         default:
             return { kind: origin.kind, label: "AgentMux", icon: "circle-info" };
     }
@@ -78,7 +78,8 @@ export function lateBy(origin: MessageOrigin | undefined): string | undefined {
     const ms = origin.delivered_ms - origin.sent_ms;
     if (ms <= DELAYED_AFTER_MS) return undefined;
     const min = Math.round(ms / 60_000);
-    return min < 60 ? `${min} min late` : `${Math.floor(min / 60)} h ${min % 60} min late`;
+    if (min < 60) return t("originContainer.minLate", { min: String(min) });
+    return t("originContainer.hoursLate", { h: String(Math.floor(min / 60)), min: String(min % 60) });
 }
 
 export interface OriginContainerProps {
@@ -124,14 +125,14 @@ function NoteVariant(props: { node: SystemNoteNode }): JSX.Element {
             {/* Colour marks a trust problem only: a sender nothing proved, a signature that did not hold. */}
             <Show when={props.node.origin?.trust}>
                 {(trust) => (
-                    <Tag tone={trust().endsWith("-verified") || props.node.origin?.sig === "expired" ? "neutral" : "warn"} detail={`Trust: ${trust()}`}>
+                    <Tag tone={trust().endsWith("-verified") || props.node.origin?.sig === "expired" ? "neutral" : "warn"} detail={t("jektParts.trust", { trust: trust() })}>
                         {trust()}
                     </Tag>
                 )}
             </Show>
             <Show when={props.node.origin?.sig}>
                 {(sig) => (
-                    <Tag tone={sigTone(sig())} detail={`Signature: ${sig()}`}>
+                    <Tag tone={sigTone(sig())} detail={t("jektParts.signature", { sig: sig() })}>
                         {sigLabel(sig())}
                     </Tag>
                 )}

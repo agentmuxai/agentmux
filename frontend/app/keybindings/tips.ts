@@ -215,7 +215,7 @@ export const TIPS: TipRow[] = [
         gesture: "drop",
         where: "files onto a terminal",
         label: "Copy them into the terminal's folder",
-        source: { file: "frontend/app/view/term/term.tsx", anchor: "No working directory for this terminal" },
+        source: { file: "frontend/app/view/term/term.tsx", anchor: "termView.drop.noWorkdir" },
     },
     // Library defaults (xterm), checked by hand on macOS and Linux (#4651)
     // and Windows (spec §10).

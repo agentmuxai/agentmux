@@ -22,7 +22,9 @@ import { createMemo, createSignal, onMount, type JSX } from "solid-js";
 export const helpPaneTab: PaneTabManifest = {
     apiVersion: 1,
     view: "help",
-    label: "Help",
+    get label() {
+        return t("deeplinks.views.help");
+    },
     icon: "circle-question",
     defaultColor: "green",
     capabilities: { paneZoom: {} },

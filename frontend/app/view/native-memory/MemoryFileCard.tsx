@@ -29,6 +29,7 @@
  */
 
 import type { JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { NativeMemoryFileMeta } from "@/app/store/rpc-api";
 import { MemoryTile, type MemoryTileBadge } from "./MemoryTile";
 import { memoryIndexOverLimit, tokensLabel, tokensTitle } from "./memory-tokens";
@@ -47,11 +48,10 @@ interface MemoryFileCardProps {
 export function formatFileAge(ms: number): string {
     if (!ms || !Number.isFinite(ms)) return "";
     const delta = Date.now() - ms;
-    if (delta < 0) return "just now";
-    if (delta < 60_000) return "just now";
-    if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}m ago`;
-    if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}h ago`;
-    return `${Math.floor(delta / 86_400_000)}d ago`;
+    if (delta < 60_000) return t("filesRows.justNow");
+    if (delta < 3_600_000) return t("ageShort.minutes", { n: String(Math.floor(delta / 60_000)) });
+    if (delta < 86_400_000) return t("ageShort.hours", { n: String(Math.floor(delta / 3_600_000)) });
+    return t("ageShort.days", { n: String(Math.floor(delta / 86_400_000)) });
 }
 
 /** The tile's label ("~110 tok · 2d ago"): tokens, not bytes
@@ -70,19 +70,19 @@ export const MemoryFileCard = (props: MemoryFileCardProps): JSX.Element => {
         ...(props.file.is_index
             ? [
                   {
-                      label: "index",
+                      label: t("memoryFile.badge.index"),
                       variant: "accent" as const,
-                      title: props.claude ? "Loaded by Claude Code: its first 200 lines, up to 25 KB" : undefined,
+                      title: props.claude ? t("memoryFile.indexTip") : undefined,
                   },
               ]
             : []),
         ...(overLimit()
             ? [
                   {
-                      label: "not all loaded",
+                      label: t("memoryFile.badge.notAllLoaded"),
                       variant: "warning" as const,
                       icon: "fa-triangle-exclamation",
-                      title: `Claude Code loads only the first 200 lines, up to 25 KB: ${overLimit()}.`,
+                      title: t("memoryFile.overLimitTip", { over: overLimit() }),
                   },
               ]
             : []),

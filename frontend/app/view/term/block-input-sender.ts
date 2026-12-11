@@ -14,6 +14,7 @@
  * concurrently by the engine and can reorder fast typing.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
 import { sendWSCommand } from "@/app/store/ws";
 import { sleep, stringToBase64 } from "@/util/util";
@@ -83,8 +84,8 @@ export class BlockInputSender {
             pushNotification({
                 id: toastId,
                 icon: "clipboard",
-                title: "Pasting…",
-                message: `Sending ${kb} KB in chunks`,
+                title: t("termPaste.title"),
+                message: t("termPaste.message", { kb: String(kb) }),
                 timestamp: new Date().toISOString(),
                 type: "info",
             });

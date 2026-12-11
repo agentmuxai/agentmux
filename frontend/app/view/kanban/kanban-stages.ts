@@ -7,6 +7,8 @@
 // its source. Pure: the board, the Settings editor and their tests share it. The rules mirror srv's
 // (`crates/srv-core/src/backend/storage/work_board_stages.rs`), which refuses a set that breaks one.
 
+import { t as tr } from "@/app/i18n/i18n";
+
 import {
     backlogOrder,
     columnOf,
@@ -67,7 +69,10 @@ export const NEEDS_SOURCE: ColumnId = "needs";
 export function defaultStages(): KanbanStage[] {
     return COLUMNS.map((c) => ({
         id: c.id,
-        name: c.label,
+        // A getter, so a default stage's name follows the app's language.
+        get name() {
+            return c.label;
+        },
         colour: STAGE_PALETTE.find((p) => p.token === c.id)?.id ?? "muted",
         takes: [c.id],
     }));
@@ -84,13 +89,13 @@ const nameKey = (name: string) => name.trim().toLowerCase();
 
 function nameProblem(s: KanbanStage, others: readonly KanbanStage[]): string | null {
     const name = s.name.trim();
-    if (!name) return "Give it a name";
-    if ([...name].length > MAX_STAGE_NAME) return `A name is at most ${MAX_STAGE_NAME} characters`;
+    if (!name) return tr("kanban.stage.noName");
+    if ([...name].length > MAX_STAGE_NAME) return tr("kanban.stage.nameTooLong", { max: String(MAX_STAGE_NAME) });
     // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f]/.test(name)) return "A name can't hold a control character";
-    if (others.some((o) => o !== s && nameKey(o.name) === nameKey(name))) return "Another stage has this name";
+    if (/[\u0000-\u001f\u007f]/.test(name)) return tr("kanban.stage.controlChar");
+    if (others.some((o) => o !== s && nameKey(o.name) === nameKey(name))) return tr("kanban.stage.duplicateName");
     if (nameKey(name) === "needs you" && !s.takes.includes(NEEDS_SOURCE)) {
-        return "“Needs you” is the name of the stage that shows what needs you";
+        return tr("kanban.stage.needsYouName");
     }
     return null;
 }
@@ -100,12 +105,12 @@ function sourceProblems(stages: readonly KanbanStage[]): StageProblem[] {
     for (const src of SOURCE_IDS) {
         const shown = stages.filter((s) => s.takes.includes(src));
         const label = COLUMNS.find((c) => c.id === src)?.label ?? src;
-        if (shown.length === 0) out.push({ message: `No stage shows ${label}` });
-        if (shown.length > 1) shown.forEach((s) => out.push({ stage: s.id, message: `${label} is shown by another stage too` }));
+        if (shown.length === 0) out.push({ message: tr("kanban.stage.notShown", { label }) });
+        if (shown.length > 1) shown.forEach((s) => out.push({ stage: s.id, message: tr("kanban.stage.shownTwice", { label }) }));
     }
     for (const s of stages) {
         if (s.takes.includes(NEEDS_SOURCE) && s.takes.length > 1) {
-            out.push({ stage: s.id, message: "This stage shows only what needs you" });
+            out.push({ stage: s.id, message: tr("kanban.stage.needsOnly") });
         }
     }
     return out;
@@ -115,12 +120,12 @@ function sourceProblems(stages: readonly KanbanStage[]): StageProblem[] {
  *  means the set can be applied. */
 export function validateStages(stages: readonly KanbanStage[]): StageProblem[] {
     const out: StageProblem[] = [];
-    if (stages.length < MIN_STAGES) out.push({ message: `A board needs at least ${MIN_STAGES} stages` });
-    if (stages.length > MAX_STAGES) out.push({ message: `A board has at most ${MAX_STAGES} stages` });
+    if (stages.length < MIN_STAGES) out.push({ message: tr("kanban.stage.atLeast", { min: String(MIN_STAGES) }) });
+    if (stages.length > MAX_STAGES) out.push({ message: tr("settings.kanban.atMost", { max: String(MAX_STAGES) }) });
     for (const s of stages) {
         const why = nameProblem(s, stages);
         if (why) out.push({ stage: s.id, message: why });
-        if (s.takes.length === 0) out.push({ stage: s.id, message: "Pick at least one thing for it to show" });
+        if (s.takes.length === 0) out.push({ stage: s.id, message: tr("kanban.stage.pickOne") });
     }
     return [...out, ...sourceProblems(stages)];
 }

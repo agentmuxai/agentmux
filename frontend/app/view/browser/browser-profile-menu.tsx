@@ -39,11 +39,11 @@ async function openTabAs(blockId: string, url: string, identity: string | undefi
     if (identity) meta[IDENTITY_META_KEY] = identity;
     try {
         const opened = await openBlockInStack(getLayoutModelForStaticTab(), { blockId }, "browser", meta);
-        if (!opened) throw new Error("the pane closed");
+        if (!opened) throw new Error(t("browserProfileMenu.paneClosed"));
     } catch (e) {
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: "Couldn't open the tab",
+            title: t("browserProfileMenu.openFailed"),
             message: e instanceof Error ? e.message : String(e),
             timestamp: new Date().toISOString(),
             type: "error",
@@ -93,9 +93,9 @@ const badgeIcon = (name: string, color: string) => (
 
 /** What a tab's identity is called: Personal, Incognito, or the profile's name. */
 function profileNameOf(id: ReturnType<typeof parseIdentity>, profile: { name: string } | undefined): string {
-    if (id.kind === "incognito") return "Incognito";
-    if (id.kind === "profile") return profile?.name ?? "A deleted profile";
-    return "Personal";
+    if (id.kind === "incognito") return t("browserBadge.incognito");
+    if (id.kind === "profile") return profile?.name ?? t("vault.form.deletedProfile");
+    return t("settings.browser.profile.personal");
 }
 
 // Follows the live profile list: an agent's own profile is made when it first opens a browser, after this
@@ -136,7 +136,7 @@ export function BrowserProfileButton(props: {
             },
             { label: "", divider: true },
             {
-                label: "Open new Incognito tab",
+                label: t("browserProfileMenu.newIncognito"),
                 icon: INCOGNITO_ICON,
                 shortcut: keyLabel("mod+shift+n"),
                 onSelect: () => openIncognitoTab(model, props.home()),
@@ -145,7 +145,7 @@ export function BrowserProfileButton(props: {
             // Personal and the profiles: choosing one opens a new tab in it, the
             // current one included ("another tab as me").
             {
-                label: "Personal",
+                label: t("settings.browser.profile.personal"),
                 icon: "user",
                 trailing: id.kind === "personal" ? currentMark() : undefined,
                 onSelect: () => void openTabAs(model.blockId, tabUrl(), undefined),
@@ -160,8 +160,8 @@ export function BrowserProfileButton(props: {
             });
         }
         list.push({ label: "", divider: true });
-        list.push({ label: "New profile…", icon: "plus", onSelect: () => setCreating(true) });
-        list.push({ label: "Manage profiles…", icon: "gear", onSelect: openProfileSettings });
+        list.push({ label: t("browserProfileMenu.newProfile"), icon: "plus", onSelect: () => setCreating(true) });
+        list.push({ label: t("browserProfileMenu.manage"), icon: "gear", onSelect: openProfileSettings });
         return list;
     });
 

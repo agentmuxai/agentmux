@@ -16,6 +16,7 @@
  * (current)`, and Enter is a no-op confirmation.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { getRuntimeConfig } from "../../buildRuntimeArgs";
 import { patchRuntime } from "../../runtime-apply";
 import { isPersistentLaunch, PROVIDER_FLAGS_META_KEY } from "../../launch-args";
@@ -50,7 +51,7 @@ async function updateRuntime(
 }
 
 function runtimeError(error: string): SlashResult {
-    return { kind: "error", message: `failed to update runtime config: ${error}` };
+    return { kind: "error", message: t("slashCmd.runtime.updateFailed", { error }) };
 }
 
 /**
@@ -83,13 +84,15 @@ function modelChoices(ctx: SlashCommandContext): SlashChoice[] {
 const modelCommand: SlashCommand = {
     name: "model",
     category: "runtime",
-    description: "Change the active model (applies to next turn)",
+    get description() {
+        return t("slashCmd.model.description");
+    },
     arg: { kind: "enum", required: true, choices: modelChoices },
     availability: "any-agent",
     handler: async (ctx, arg): Promise<SlashResult> => {
         const result = await updateRuntime(ctx, { model: arg });
         if (result.ok === false) return runtimeError(result.error);
-        return { kind: "ok", message: `model set to ${result.updated.model} (applies to next turn)` };
+        return { kind: "ok", message: t("slashCmd.model.set", { model: result.updated.model }) };
     },
 };
 
@@ -113,21 +116,23 @@ function effortChoices(ctx: SlashCommandContext): SlashChoice[] {
     // Codex: the running model's own levels (they differ per model).
     if (ctx.provider()?.id === "codex") {
         const model = effectiveModel(shownRuntime(ctx).model, ctx.block()?.meta?.[PROVIDER_FLAGS_META_KEY]);
-        return effortLevels("codex", model).map((v) => make(v, v, "Codex reasoning effort", v as EffortLevel));
+        return effortLevels("codex", model).map((v) => make(v, v, t("slashCmd.effort.codex"), v as EffortLevel));
     }
     return [
-        make("low", "low", "Minimal reasoning effort", "low"),
-        make("medium", "medium", "Balanced reasoning effort", "medium", ["med"]),
-        make("high", "high", "High reasoning effort", "high"),
-        make("xhigh", "xhigh", "Best for coding/agentic (Claude Code default)", "xhigh", ["extra-high", "x-high"]),
-        make("max", "max", "Maximum reasoning effort", "max"),
+        make("low", "low", t("slashCmd.effort.low"), "low"),
+        make("medium", "medium", t("slashCmd.effort.medium"), "medium", ["med"]),
+        make("high", "high", t("slashCmd.effort.high"), "high"),
+        make("xhigh", "xhigh", t("slashCmd.effort.xhigh"), "xhigh", ["extra-high", "x-high"]),
+        make("max", "max", t("slashCmd.effort.max"), "max"),
     ];
 }
 
 const effortCommand: SlashCommand = {
     name: "effort",
     category: "runtime",
-    description: "Change reasoning effort level (applies to next turn)",
+    get description() {
+        return t("slashCmd.effort.description");
+    },
     arg: { kind: "enum", required: true, choices: effortChoices },
     availability: "any-agent",
     handler: async (ctx, arg): Promise<SlashResult> => {
@@ -140,9 +145,10 @@ const effortCommand: SlashCommand = {
             effectiveModel(result.updated.model, ctx.block()?.meta?.[PROVIDER_FLAGS_META_KEY]),
         );
         if (notUsed !== null) {
-            return { kind: "ok", message: `effort recorded as ${result.updated.effort}, but it has no effect now — ${notUsed}` };
+            const message = t("slashCmd.effort.noEffect", { effort: result.updated.effort, reason: notUsed });
+            return { kind: "ok", message };
         }
-        return { kind: "ok", message: `effort set to ${result.updated.effort} (applies to next turn)` };
+        return { kind: "ok", message: t("slashCmd.effort.set", { effort: result.updated.effort }) };
     },
 };
 
@@ -172,15 +178,15 @@ function permissionChoices(ctx: SlashCommandContext): SlashChoice[] {
         };
     };
     return [
-        make("default", "Default", "Standard permission prompts", "default"),
-        make("auto", "Auto", "Auto-approve safe operations", "auto"),
-        make("acceptEdits", "Accept Edits", "Auto-approve file edits", "acceptEdits", [
+        make("default", t("permissionMode.default"), t("slashCmd.permission-mode.default"), "default"),
+        make("auto", t("permissionMode.auto"), t("slashCmd.permission-mode.auto"), "auto"),
+        make("acceptEdits", t("permissionMode.acceptEdits"), t("slashCmd.permission-mode.acceptEdits"), "acceptEdits", [
             "accept",
             "acceptedits",
             "accept-edits",
         ]),
-        make("plan", "Plan", "No tool execution — read-only planning", "plan"),
-        make("bypass", "Bypass", "Skip all permission prompts (dangerous)", "bypass", [
+        make("plan", t("permissionMode.plan"), t("slashCmd.permission-mode.plan"), "plan"),
+        make("bypass", t("permissionMode.bypass"), t("slashCmd.permission-mode.bypass"), "bypass", [
             "dangerous",
             "skip",
             "dangerously-skip-permissions",
@@ -192,7 +198,9 @@ const permissionModeCommand: SlashCommand = {
     name: "permission-mode",
     aliases: ["permission", "perm"],
     category: "runtime",
-    description: "Change permission mode (applies to next turn)",
+    get description() {
+        return t("slashCmd.permission-mode.description");
+    },
     arg: { kind: "enum", required: true, choices: permissionChoices },
     availability: "any-agent",
     handler: async (ctx, arg): Promise<SlashResult> => {
@@ -200,7 +208,7 @@ const permissionModeCommand: SlashCommand = {
         if (result.ok === false) return runtimeError(result.error);
         return {
             kind: "ok",
-            message: `permission mode set to ${result.updated.permissionMode} (applies to next turn)`,
+            message: t("slashCmd.permission-mode.set", { mode: result.updated.permissionMode }),
         };
     },
 };
@@ -213,7 +221,9 @@ const permissionModeCommand: SlashCommand = {
 const bypassCommand: SlashCommand = {
     name: "bypass",
     category: "runtime",
-    description: "Enable permission bypass for the next turn (dangerous)",
+    get description() {
+        return t("slashCmd.bypass.description");
+    },
     arg: { kind: "freeform", placeholder: "(empty) | off | default", required: false },
     availability: "any-agent",
     handler: async (ctx, arg): Promise<SlashResult> => {
@@ -226,14 +236,14 @@ const bypassCommand: SlashCommand = {
         } else {
             return {
                 kind: "error",
-                message: `/bypass: unknown arg '${arg}'. Use '/bypass' to enable or '/bypass off' to disable.`,
+                message: t("slashCmd.bypass.unknownArg", { arg }),
             };
         }
         const result = await updateRuntime(ctx, patch);
         if (result.ok === false) return runtimeError(result.error);
         return {
             kind: "ok",
-            message: `permission mode set to ${result.updated.permissionMode} (applies to next turn)`,
+            message: t("slashCmd.permission-mode.set", { mode: result.updated.permissionMode }),
         };
     },
 };
@@ -243,13 +253,15 @@ const bypassCommand: SlashCommand = {
 const planCommand: SlashCommand = {
     name: "plan",
     category: "runtime",
-    description: "Switch to plan mode (no tool execution)",
+    get description() {
+        return t("slashCmd.plan.description");
+    },
     arg: { kind: "none" },
     availability: "any-agent",
     handler: async (ctx): Promise<SlashResult> => {
         const result = await updateRuntime(ctx, { permissionMode: "plan" });
         if (result.ok === false) return runtimeError(result.error);
-        return { kind: "ok", message: "permission mode set to plan (applies to next turn)" };
+        return { kind: "ok", message: t("slashCmd.permission-mode.set", { mode: "plan" }) };
     },
 };
 
@@ -258,17 +270,15 @@ const planCommand: SlashCommand = {
 const runtimeCommand: SlashCommand = {
     name: "runtime",
     category: "runtime",
-    description: "Show current runtime config (permission / model / effort)",
+    get description() {
+        return t("slashCmd.runtime.description");
+    },
     arg: { kind: "none" },
     availability: "any-agent",
     handler: async (ctx): Promise<SlashResult> => {
         const r = shownRuntime(ctx);
-        const parts = [
-            `permission: ${r.permissionMode}`,
-            `model: ${r.model}`,
-            `effort: ${r.effort}`,
-        ];
-        return { kind: "ok", message: `runtime config — ${parts.join(" · ")}` };
+        const message = t("slashCmd.runtime.summary", { permission: r.permissionMode, model: r.model, effort: r.effort });
+        return { kind: "ok", message };
     },
 };
 

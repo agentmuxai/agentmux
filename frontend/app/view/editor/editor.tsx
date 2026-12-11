@@ -6,6 +6,7 @@
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { editorSplitBlockDef } from "./editor-split";
 import { EDITOR_ZOOM } from "./editor-zoom-parts";
+import { t } from "@/app/i18n/i18n";
 
 /** The editor as a native pane tab (Pane Tab contract Phase 2c). */
 export const editorPaneTab = lazyPaneTab({
@@ -15,7 +16,7 @@ export const editorPaneTab = lazyPaneTab({
     // an Editor, its files as tabs following their folder (the model's
     // migrateMediaMeta). SPEC_EDITOR_REVAMP_UNIFIED_VIEWERS_2026_10_15.md §4.12.
     aliases: ["media"],
-    label: "Editor",
+    get label() { return t("deeplinks.views.editor"); },
     icon: "file-lines",
     defaultColor: "violet",
     // Keep-alive per the repo owner's decision (SPEC_PANE_TAB_CONTRACT_V1 §5):

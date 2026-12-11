@@ -31,23 +31,26 @@ import { brandForProvider } from "./provider-brand";
 import { t } from "@/app/i18n/i18n";
 
 const STATUS: Record<AccountStatus, { tone: StatusTone; label: string }> = {
-    valid: { tone: "ok", label: "Valid" },
-    expired: { tone: "warn", label: "Expired" },
-    invalid: { tone: "error", label: "Invalid" },
-    checking: { tone: "busy", label: "Checking…" },
-    unknown: { tone: "idle", label: "Not checked" },
-    needs_reauth: { tone: "warn", label: "Reconnect needed" },
+    valid: { tone: "ok", get label() { return t("accountCard.status.valid"); } },
+    expired: { tone: "warn", get label() { return t("vault.status.expired"); } },
+    invalid: { tone: "error", get label() { return t("accountCard.status.invalid"); } },
+    checking: { tone: "busy", get label() { return t("connectors.state.checking"); } },
+    unknown: { tone: "idle", get label() { return t("mcp.probe.unknown"); } },
+    needs_reauth: { tone: "warn", get label() { return t("accountCard.status.needsReauth"); } },
 };
 
-const BLOCKED = { tone: "error", label: "Blocked by your organization" } as const;
+const BLOCKED = {
+    tone: "error",
+    get label() { return t("connectors.state.blocked"); },
+} as const;
 
 /** Short forms of KIND_LABELS, for a card's footer. */
 const KIND_SHORT: Record<AccountKind, string> = {
     oauth: "OAuth",
-    api_key: "API key",
-    pat: "Token",
-    role: "IAM role",
-    env_ref: "Env var",
+    get api_key() { return t("accountCard.kind.apiKey"); },
+    get pat() { return t("accountForm.kind.token"); },
+    get role() { return t("accountCard.kind.iamRole"); },
+    get env_ref() { return t("accountsTab.field.envVar"); },
 };
 
 export function accountStatus(status: AccountStatus): { tone: StatusTone; label: string } {
@@ -61,7 +64,7 @@ export function accountStatus(status: AccountStatus): { tone: StatusTone; label:
  */
 export function cardStatus(a: Pick<Account, "id" | "kind" | "status">): { tone: StatusTone; label: string } {
     if (oauthNote(a.id)?.blocked) return BLOCKED;
-    if (a.status === "valid" && a.kind === "oauth") return { tone: "ok", label: "Connected" };
+    if (a.status === "valid" && a.kind === "oauth") return { tone: "ok", label: t("connectors.state.connected") };
     return accountStatus(a.status);
 }
 

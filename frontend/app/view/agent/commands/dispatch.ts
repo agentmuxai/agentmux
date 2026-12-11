@@ -29,6 +29,7 @@
  * about the launch-log sink.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { parseSlashCommand } from "./parse";
 import type { SlashChoice, SlashCommand, SlashCommandContext, SlashResult } from "./types";
 import type { SlashCommandRegistry } from "./registry";
@@ -83,7 +84,7 @@ async function runValidatedHandler(
             if (cmd.arg.required) {
                 try {
                     const picked = await ctx.openPicker({
-                        title: `Select ${cmd.name}`,
+                        title: t("slashDispatch.select", { name: cmd.name }),
                         choices,
                     });
                     return cmd.handler(ctx, picked);
@@ -97,9 +98,7 @@ async function runValidatedHandler(
         if (!match) {
             return {
                 kind: "error",
-                message: `/${cmd.name}: unknown value '${arg}'. Try: ${choices
-                    .map((c) => c.value)
-                    .join(" | ")}`,
+                message: t("slashDispatch.unknownValue", { name: cmd.name, value: arg, choices: choices.map((c) => c.value).join(" | ") }),
             };
         }
         return cmd.handler(ctx, match.value);
@@ -109,7 +108,7 @@ async function runValidatedHandler(
         if (arg === "" && cmd.arg.required) {
             return {
                 kind: "error",
-                message: `/${cmd.name} requires an argument: ${cmd.arg.placeholder}`,
+                message: t("slashDispatch.requiresArgument", { name: cmd.name, placeholder: cmd.arg.placeholder }),
             };
         }
         return cmd.handler(ctx, arg);
@@ -120,7 +119,7 @@ async function runValidatedHandler(
         try {
             const choices = await cmd.arg.completions(ctx);
             const picked = await ctx.openPicker({
-                title: `Select ${cmd.name}`,
+                title: t("slashDispatch.select", { name: cmd.name }),
                 choices,
             });
             return cmd.handler(ctx, picked);
@@ -167,5 +166,5 @@ function formatResult(
     // handled:true, so the caller is about to suppress AgentInputCommand.
     // Handlers returning passthrough is an escape hatch; at present no
     // registered command does.
-    ctx.log("system", `/${cmd.name}: passthrough requested (ignored)`, "warn");
+    ctx.log("system", t("slashDispatch.passthrough", { name: cmd.name }), "warn");
 }

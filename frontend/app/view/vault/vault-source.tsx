@@ -23,10 +23,10 @@ const AWS = "aws-secret";
 const GITHUB = "github-secret";
 
 const KIND_OPTIONS = [
-    { value: "", label: "None" },
+    { value: "", get label() { return t("remotes.detail.none"); } },
     { value: AWS, label: "AWS Secrets Manager" },
-    { value: GITHUB, label: "GitHub Actions secret" },
-    { value: "other", label: "Somewhere else" },
+    { value: GITHUB, get label() { return t("vaultSource.githubKind"); } },
+    { value: "other", get label() { return t("vaultSource.otherKind"); } },
 ];
 
 /** The sections whose form offers a machine copy: an ID number or a card has none. */
@@ -52,9 +52,14 @@ export function machineCopy(fields: Record<string, string>): string {
     if (!kind) return "";
     if (kind === AWS) {
         const { source_region: region, source_profile: profile } = fields;
-        return `AWS secret ${location}${key ? `, key ${key}` : ""}${region ? `, region ${region}` : ""}${profile ? `, profile ${profile}` : ""}`;
+        return [
+            t("vaultSource.awsSecret", { location }),
+            key ? t("vaultSource.keyPart", { key }) : "",
+            region ? t("vaultSource.regionPart", { region }) : "",
+            profile ? t("vaultSource.profilePart", { profile }) : "",
+        ].join("");
     }
-    if (kind === GITHUB) return `GitHub secret ${key} of ${location}`;
+    if (kind === GITHUB) return t("vaultSource.githubSecret", { key, location });
     return key ? `${location}, ${key}` : location;
 }
 
@@ -71,8 +76,8 @@ export function sourceCheck(e: Pick<VaultEntryInfo, "source_checked">, now = Dat
     const checked = e.source_checked;
     if (!checked) return null;
     const when = formatWhen(checked.at, now);
-    if (checked.outcome === "same") return { state: "same", text: `same as the Vault's value, checked ${when}` };
-    if (checked.outcome === "different") return { state: "different", text: `different from the Vault's value, checked ${when}` };
+    if (checked.outcome === "same") return { state: "same", text: t("vaultSource.same", { when }) };
+    if (checked.outcome === "different") return { state: "different", text: t("vaultSource.different", { when }) };
     if (checked.outcome === "present") return { state: "present", text: t("vault.linked.present", { when }) };
     for (const [word, state, key] of [
         ["changed since recorded", "changed", "vault.linked.changed"],
@@ -83,7 +88,7 @@ export function sourceCheck(e: Pick<VaultEntryInfo, "source_checked">, now = Dat
         return { state, text: `${t(key, { when })}${said ? `: ${said}` : ""}` };
     }
     const why = checked.outcome.replace(/^could not read:?\s*/, "");
-    return { state: "unread", text: `could not be read, checked ${when}${why ? `: ${why}` : ""}` };
+    return { state: "unread", text: `${t("vaultSource.unread", { when })}${why ? `: ${why}` : ""}` };
 }
 
 /** What is said after one of an entry's other places (a line of `copies`, as written): what the newest check of it
@@ -134,14 +139,32 @@ export function MachineCopyLine(props: { entry: VaultEntryInfo; children?: JSX.E
 }
 
 const LOCATION: Record<string, { label: string; placeholder: string }> = {
-    [AWS]: { label: "Secret", placeholder: "its name or ARN, e.g. staging/app" },
-    [GITHUB]: { label: "Repository", placeholder: "owner/repo, or owner/repo@environment" },
-    other: { label: "Where", placeholder: "e.g. the build server's settings page" },
+    [AWS]: {
+        get label() { return t("accountsTab.section.secret"); },
+        get placeholder() { return t("vaultSource.secretExample"); },
+    },
+    [GITHUB]: {
+        get label() { return t("atlas.card.repository"); },
+        get placeholder() { return t("vaultSource.repoExample"); },
+    },
+    other: {
+        get label() { return t("vault.activity.where"); },
+        get placeholder() { return t("vaultSource.whereExample"); },
+    },
 };
 const KEY: Record<string, { label: string; placeholder: string }> = {
-    [AWS]: { label: "Key in the secret", placeholder: "e.g. db.password; empty for the whole secret" },
-    [GITHUB]: { label: "Secret name", placeholder: "e.g. DEPLOY_TOKEN" },
-    other: { label: "Name there", placeholder: "optional" },
+    [AWS]: {
+        get label() { return t("vaultSource.keyInSecret"); },
+        get placeholder() { return t("vaultSource.keyExample"); },
+    },
+    [GITHUB]: {
+        get label() { return t("vaultSource.secretName"); },
+        get placeholder() { return t("vaultKinds.example", { value: "DEPLOY_TOKEN" }); },
+    },
+    other: {
+        get label() { return t("vaultSource.nameThere"); },
+        get placeholder() { return t("accountForm.placeholder.optional"); },
+    },
 };
 
 /** The form's inputs for the link: the kind of place, then what that kind needs. */

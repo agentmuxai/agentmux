@@ -179,7 +179,7 @@ function useProviderChoice(props: AgentCreateFormProps, draft: CreateDraft) {
         let own: { value: string; label: string; default?: boolean }[];
         if (isHarnessProvider(id)) {
             const reported = getProvider(id)?.models ?? [];
-            own = reported.length > 0 ? [{ value: "", label: "Harness default", default: true }, ...reported.map((m) => ({ ...m, default: false }))] : [];
+            own = reported.length > 0 ? [{ value: "", label: t("agentCreate.model.harnessDefault"), default: true }, ...reported.map((m) => ({ ...m, default: false }))] : [];
         } else {
             own = providerSupportsModelFlag(id) ? getProvider(id)?.models ?? [] : [];
         }

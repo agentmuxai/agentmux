@@ -476,23 +476,23 @@ const handleShutdown = (s: RowPanelsState, row: RecentSessionRow, blockId: strin
 // The actions of the panel's first view.
 function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boolean): RowAction[] {
     const actions: RowAction[] = [
-        { label: "Rename", icon: "pen", onSelect: () => handleRenameOpen(s, row) },
-        ...(withDuplicate ? [{ label: "Duplicate", icon: "clone", onSelect: () => handleDuplicate(s, row) }] : []),
-        { label: "View History", icon: "clock-rotate-left", onSelect: () => handleViewHistory(s, row) },
+        { label: t("myAgentsRow.subtitleRename"), icon: "pen", onSelect: () => handleRenameOpen(s, row) },
+        ...(withDuplicate ? [{ label: t("myAgentsRow.duplicate"), icon: "clone", onSelect: () => handleDuplicate(s, row) }] : []),
+        { label: t("myAgentsRow.viewHistory"), icon: "clock-rotate-left", onSelect: () => handleViewHistory(s, row) },
         {
-            label: "Seat…",
+            label: t("agentBodyMenu.seat"),
             icon: "chair",
             testId: "agent-my-agents-seat",
             onSelect: () => openSubView(s, row, "seat"),
         },
         {
-            label: "Bundles…",
+            label: t("myAgentsRow.bundles"),
             icon: "layer-group",
             testId: "agent-my-agents-bundles",
             onSelect: () => openSubView(s, row, "bundles"),
         },
         {
-            label: "Environment…",
+            label: t("myAgentsRow.environment"),
             icon: "terminal",
             testId: "agent-my-agents-env",
             onSelect: () => openSubView(s, row, "env"),
@@ -515,13 +515,13 @@ function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boo
     const blockId = shutdownBlock(s, row);
     if (blockId)
         actions.push({
-            label: "Shut down",
+            label: t("paneClose.shutDown"),
             icon: "power-off",
             testId: "agent-my-agents-shutdown",
             onSelect: () => handleShutdown(s, row, blockId),
         });
     actions.push({
-        label: "Delete",
+        label: t("myAgentsRow.subtitleDelete"),
         icon: "trash-can",
         testId: "agent-my-agents-delete",
         tone: "danger",
@@ -533,7 +533,7 @@ function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boo
 function notifyDeleteFailed(row: RecentSessionRow, e: unknown): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Delete failed",
+        title: t("myAgentsRow.deleteFailed"),
         message: e instanceof Error ? e.message : String(e),
         timestamp: new Date().toISOString(),
         type: "error",
@@ -584,12 +584,8 @@ async function closeAgentPanes(row: RecentSessionRow): Promise<string[]> {
 function notifyPanesStayedOpen(row: RecentSessionRow, failedBlockIds: string[]): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Agent deleted, but a pane stayed open",
-        message:
-            `${failedBlockIds.length} pane${failedBlockIds.length === 1 ? "" : "s"} for ` +
-            `${row.instance_name || row.definition_name} could not be closed and ` +
-            `${failedBlockIds.length === 1 ? "is" : "are"} now running against a deleted ` +
-            `agent. Close ${failedBlockIds.length === 1 ? "it" : "them"} manually.`,
+        title: t("myAgentsRow.paneStayedOpen"),
+        message: t("myAgentsRow.panesNotClosed", { count: failedBlockIds.length, name: row.instance_name || row.definition_name }),
         timestamp: new Date().toISOString(),
         type: "error",
         expiration: Date.now() + 12000,

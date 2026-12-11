@@ -18,7 +18,7 @@ export function profileRows(): { key: string; label: string }[] {
     const named = browserProfiles()
         .filter((p) => !p.owner_agent)
         .map((p) => ({ key: `profile:${p.id}`, label: p.name }));
-    return [{ key: "personal", label: "Personal" }, ...named];
+    return [{ key: "personal", label: t("settings.browser.profile.personal") }, ...named];
 }
 
 export function VaultSigninVaults(): JSX.Element {

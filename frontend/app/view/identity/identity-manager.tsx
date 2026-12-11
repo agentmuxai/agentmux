@@ -22,6 +22,8 @@
 // `agent-identity-links-panel.tsx` (rendered by the agent pane's own
 // `view: "identity"` tab), which still reuses `statusBadge()`.
 
+import { t } from "@/app/i18n/i18n";
+
 /**
  * Map an oauth-class binding's account status to the small status-badge
  * descriptor rendered in the bindings table. Per spec §4.4. The
@@ -36,11 +38,11 @@ export function statusBadge(status: string | undefined): {
 } {
     switch (status) {
         case "valid":
-            return { label: "Valid", dot: "valid", reconnect: false };
+            return { label: t("identityStatus.valid"), dot: "valid", reconnect: false };
         case "expired":
-            return { label: "Expired", dot: "expired", reconnect: false };
+            return { label: t("vault.status.expired"), dot: "expired", reconnect: false };
         case "needs_reauth":
-            return { label: "Reconnect needed", dot: "needs_reauth", reconnect: true };
+            return { label: t("identityStatus.reconnectNeeded"), dot: "needs_reauth", reconnect: true };
         case "unknown":
         case undefined:
         case "":

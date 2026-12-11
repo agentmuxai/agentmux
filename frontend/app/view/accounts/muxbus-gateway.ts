@@ -8,6 +8,7 @@
  */
 
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
+import { t } from "@/app/i18n/i18n";
 
 /** What the status bar shows for the gateway, or null when there is nothing to say (production, nothing pending). */
 export interface GatewayNotice {
@@ -19,32 +20,32 @@ export interface GatewayNotice {
 
 /** The text of a gateway's source in a sentence: "set in Settings", "the environment variable", "the default". */
 export function gatewaySourceText(source: string): string {
-    if (source === "setting") return "set in Settings";
-    if (source === "environment variable") return "set by an environment variable, which wins over Settings";
-    return "the default";
+    if (source === "setting") return t("muxbusGateway.sourceSetting");
+    if (source === "environment variable") return t("muxbusGateway.sourceEnv");
+    return t("muxbusGateway.sourceDefault");
 }
 
 export function gatewayNotice(gateway: MuxBusGatewayStatus | undefined): GatewayNotice | null {
     if (!gateway) return null;
-    const pending = gateway.pendingRestart ? " Settings names another gateway: it applies when AgentMux starts again." : "";
+    const pending = gateway.pendingRestart ? ` ${t("muxbusGateway.pending")}` : "";
     if (gateway.refused) {
         return {
-            label: "Cloud gateway setting refused",
-            tip: `The cloud:gateway setting is not used (${gateway.refused}). AgentMux Cloud is ${gateway.label}.`,
+            label: t("muxbusGateway.refusedLabel"),
+            tip: t("muxbusGateway.refusedTip", { reason: gateway.refused, label: gateway.label }),
             warn: true,
         };
     }
     if (gateway.label !== "production") {
         return {
-            label: `Cloud: ${gateway.label}`,
-            tip: `AgentMux Cloud gateway: ${gateway.label} (${gatewaySourceText(gateway.source)}). Sign-in and messages go to ${gateway.base}.${pending}`,
+            label: t("muxbusGateway.otherLabel", { label: gateway.label }),
+            tip: t("muxbusGateway.otherTip", { label: gateway.label, source: gatewaySourceText(gateway.source), base: gateway.base, pending }),
             warn: gateway.pendingRestart,
         };
     }
     if (gateway.pendingRestart) {
         return {
-            label: "Cloud gateway changes on restart",
-            tip: `AgentMux Cloud is production now.${pending}`,
+            label: t("muxbusGateway.restartLabel"),
+            tip: t("muxbusGateway.restartTip", { pending }),
             warn: true,
         };
     }
@@ -53,10 +54,10 @@ export function gatewayNotice(gateway: MuxBusGatewayStatus | undefined): Gateway
 
 /** The line under the setting: the gateway in use, where it came from, and what is waiting for a restart. */
 export function gatewayLine(gateway: MuxBusGatewayStatus | undefined): string {
-    if (!gateway) return "Loading…";
-    const base = `In use: ${gateway.label} (${gatewaySourceText(gateway.source)}).`;
-    if (gateway.refused) return `${base} The setting is not used: ${gateway.refused}.`;
-    if (gateway.pendingRestart) return `${base} The setting names another gateway: it applies when AgentMux starts again.`;
+    if (!gateway) return t("kanban.drawer.loading");
+    const base = t("muxbusGateway.inUse", { label: gateway.label, source: gatewaySourceText(gateway.source) });
+    if (gateway.refused) return `${base} ${t("muxbusGateway.lineRefused", { reason: gateway.refused })}`;
+    if (gateway.pendingRestart) return `${base} ${t("muxbusGateway.linePending")}`;
     return base;
 }
 
@@ -74,12 +75,12 @@ export function gatewayTextProblem(text: string): string | null {
     try {
         url = new URL(value);
     } catch {
-        return "Use production, staging or an https address such as https://gateway.example.org.";
+        return t("muxbusGateway.badAddress");
     }
-    if (url.protocol !== "https:") return "A gateway of your own must be an https address.";
-    if (url.username !== "" || url.password !== "") return "The address has no user name or password in it.";
-    if (url.port !== "") return "The address is a host name without a port.";
-    if (url.hostname.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)) return "The address names a host, not an IP address.";
-    if (url.search !== "" || url.hash !== "" || !["", "/"].includes(url.pathname)) return "The address is only the host: no path, query or fragment.";
+    if (url.protocol !== "https:") return t("muxbusGateway.notHttps");
+    if (url.username !== "" || url.password !== "") return t("muxbusGateway.hasUser");
+    if (url.port !== "") return t("muxbusGateway.hasPort");
+    if (url.hostname.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)) return t("muxbusGateway.isIp");
+    if (url.search !== "" || url.hash !== "" || !["", "/"].includes(url.pathname)) return t("muxbusGateway.hasPath");
     return null;
 }
