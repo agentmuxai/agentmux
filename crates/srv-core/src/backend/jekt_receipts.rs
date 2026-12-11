@@ -150,6 +150,39 @@ impl Owed {
     }
 }
 
+/// Receipts owed for held copies that an urgent resend replaced, waiting for that resend (by its request id) to land.
+static REPLACED: Mutex<Vec<(String, Vec<Owed>)>> = Mutex::new(Vec::new());
+/// How many resends are waited for at most; the oldest is let go first.
+const REPLACED_CAP: usize = 128;
+
+/// An urgent resend (`request_id`) took the place of held copies that owe the receipts `owed`: they are told `delivered` when the
+/// resend lands ([`resend_landed`]), not before. A resend that never lands tells them nothing, so they stay at `accepted`.
+pub fn tell_when_resent(request_id: &str, owed: Vec<Owed>) {
+    if owed.is_empty() {
+        return;
+    }
+    let mut waiting = REPLACED.lock().unwrap_or_else(|e| e.into_inner());
+    if waiting.len() >= REPLACED_CAP {
+        waiting.remove(0);
+    }
+    waiting.push((request_id.to_string(), owed));
+}
+
+/// The receipts waiting on the resend `request_id`, taken so each is told once.
+pub fn take_waiting(request_id: &str) -> Vec<Owed> {
+    let mut waiting = REPLACED.lock().unwrap_or_else(|e| e.into_inner());
+    match waiting.iter().position(|(id, _)| id == request_id) {
+        Some(at) => waiting.remove(at).1,
+        None => Vec::new(),
+    }
+}
+
+/// The message `request_id` was delivered to its agent: the senders of the held copies it replaced are told `delivered`.
+pub fn resend_landed(request_id: Option<&str>) {
+    let Some(id) = request_id.filter(|id| !id.is_empty()) else { return };
+    take_waiting(id).iter().for_each(|o| o.send(State::Delivered));
+}
+
 /// The latest state a checked receipt gave a message sent from here, if any.
 pub fn state_of(msg: &str) -> Option<Kept> {
     ledger().kept.get(msg).cloned()
@@ -297,6 +330,22 @@ pub fn tell_sender(handler: &crate::backend::reactive::ReactiveHandler, msg: &st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_a_resend_replaced_is_owed_once_its_resend_has_landed_and_the_oldest_waiting_is_let_go_first() {
+        let owed = |msg: &str| Owed { msg: msg.into(), env: "hash".into(), from: "beeb".into(), to: "lazo".into() };
+        tell_when_resent("resend-a", vec![owed("m-a")]);
+        tell_when_resent("resend-none", vec![]);
+        assert_eq!(take_waiting("resend-none"), vec![], "nothing owed, nothing kept");
+        assert_eq!(take_waiting("resend-b"), vec![], "another message's landing tells nobody");
+        assert_eq!(take_waiting("resend-a"), vec![owed("m-a")]);
+        assert_eq!(take_waiting("resend-a"), vec![], "told once");
+        for n in 0..=REPLACED_CAP {
+            tell_when_resent(&format!("cap-{n}"), vec![owed("m-cap")]);
+        }
+        assert_eq!(take_waiting("cap-0"), vec![], "the oldest was let go");
+        assert_eq!(take_waiting(&format!("cap-{REPLACED_CAP}")), vec![owed("m-cap")]);
+    }
+
     use super::*;
     use ed25519_dalek::SigningKey;
     use jekt_core::{keys, receipt::Receipt, Refusal};

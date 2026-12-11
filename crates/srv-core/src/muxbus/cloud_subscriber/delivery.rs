@@ -221,10 +221,12 @@ pub(super) async fn claim_and_deliver(
         }
         // W3-S §2.5: only after it landed is this signature "seen" (a release and redeliver is not a replay).
         let owed = steps::owed_receipt(&req);
+        let resent = req.request_id.clone();
         if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
             steps::send_delivered(owed);
+            crate::backend::jekt_receipts::resend_landed(resent.as_deref());
         }
     }
 
