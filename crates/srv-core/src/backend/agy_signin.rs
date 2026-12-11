@@ -277,7 +277,9 @@ mod tests {
 
     #[test]
     fn only_the_agy_program_is_agy() {
-        assert!(is_agy_cli("C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe") && is_agy_cli("/home/u/.local/bin/agy") && is_agy_cli("agy.cmd"));
+        assert!(is_agy_cli("/home/u/.local/bin/agy") && is_agy_cli("agy.cmd") && is_agy_cli("/x/agy.exe"));
+        // A Windows path splits on its backslashes only on Windows.
+        assert_eq!(is_agy_cli("C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe"), cfg!(windows));
         assert!(!is_agy_cli("/usr/bin/claude") && !is_agy_cli("/opt/agy-tools/other"));
     }
 
