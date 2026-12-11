@@ -134,8 +134,6 @@ export interface PaneTabInstance {
     /** How the body right-click menu differs from the shared pane menu: pane sections it leaves out, and its last rows
      *  (below the Pin entry). */
     menuLayout?(): { omit?: string[]; tail?: ContextMenuItem[] };
-    /** The header has no pin button: "Pin to window tab" is in the menu only. */
-    pinInMenuOnly?: boolean;
     /** True when a right-click belongs to the program in the tab (a terminal
      *  whose program asked for mouse reports), so the host skips the pane menu. */
     keepsRightClick?(e: MouseEvent): boolean;

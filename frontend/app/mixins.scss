@@ -283,20 +283,7 @@
         // Close: the kit's CloseButton, `size="header"` (element/ui/CloseButton.tsx). The class stays so the
         // fit rules above can single it out.
 
-        // Floating pane "Always on top" tack. When on, the icon takes the theme
-        // accent (a pressed `.ui-button--chrome`, ui.scss); on a custom-colored header
-        // (`frame:hue`) the accent alone can be hard to see, so the on-state
-        // also gets the hover background. Scoped here so the search
-        // toggles are unchanged. SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4.
-        .block-frame-ontop[aria-pressed="true"] {
-            background: var(--highlight-bg-color);
-        }
-
-        // Docked pane "Pin to window" tack (SPEC_PIN_PANE_TO_WINDOW_2026_11_23 §8): the same thumbtack as the
-        // tack above, always shown, and highlighted while pinned.
-        .block-frame-pin[aria-pressed="true"] {
-            background: var(--highlight-bg-color);
-        }
+        // No pin or "Always on top" thumbtack here: both are pane-menu rows (2026-12-11).
 
         .block-frame-btn-separator {
             width: 1px;

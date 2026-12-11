@@ -1179,8 +1179,6 @@ declare global {
         /** How this view's body right-click menu differs from the shared pane menu: `omit` names pane sections it leaves
          *  out (a `PaneMenuSection`), `tail` is its last rows, below the pane's Pin entry. */
         bodyMenuLayout?: () => { omit?: string[]; tail?: ContextMenuItem[] };
-        /** The pane's header has no pin button: "Pin to window tab" is a row of its menu only. */
-        pinInMenuOnly?: boolean;
         /** `browserCtx` is populated only for a browser pane's synthetic
          *  context menu (its native overlay content has no real DOM
          *  `contextmenu` event to carry this info — see

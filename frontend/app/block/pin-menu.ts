@@ -1,13 +1,16 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The pane menu's "Pin to window tab" / "Unpin from window tab" (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9).
+// The pane menu's "Pin to window tab" / "Unpin from window tab" (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9)
+// and, in a floating window, its "Always on Top" tack. The pin is a menu action only: the pane header has no thumbtack
+// (2026-12-11), so this is where every pin control lives.
 
 import { atoms } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import { pinnedPane } from "@/app/store/pin-state";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { shortcutFor } from "@/app/keybindings";
+import { floatingOnTopMenuItems } from "./floating-ontop";
 import type { PaneMenuSection } from "./pane-actions";
 
 /** A floating pane is its own window: it has "Always on top" instead, and is not pinnable. */
@@ -35,4 +38,10 @@ export function pinMenuItems(blockId: string): ContextMenuItem[] {
             click: () => void togglePin(blockId),
         },
     ];
+}
+
+/** Everything the pane menu offers where the header's pin thumbtack used to be: the docked pin entry, or, in a floating
+ *  window, its "Always on Top" tack. */
+export function paneMenuPinItems(blockId: string): ContextMenuItem[] {
+    return [...pinMenuItems(blockId), ...floatingOnTopMenuItems(blockId)];
 }

@@ -117,8 +117,6 @@ type Over = {
     blockId?: string;
     /** The view's own end buttons (an agent pane's search and Messages). */
     endButtons?: number;
-    /** The agent conversation: "Pin to window tab" is a row of its menu, not a header button. */
-    pinInMenuOnly?: boolean;
     /** Replaces parts of the node model (the pane count and the maximized state). */
     node?: Record<string, unknown>;
 };
@@ -159,7 +157,6 @@ function setup(over: Over = {}) {
                         Array.from({ length: over.endButtons }, (_, i) => ({ elemtype: "iconbutton", icon: "search", title: `Aux ${i}`, click: () => {} }))
                     )
                   : undefined,
-              ...(over.pinInMenuOnly ? { pinInMenuOnly: true } : {}),
               getBodyContextMenuItems: () => [],
           } as never);
     const blockRef = { current: null as HTMLDivElement | null };
@@ -211,27 +208,29 @@ describe("the header", () => {
         const range = q(header, ".block-frame-header-scroll") as HTMLElement;
         expect(range).not.toBeNull();
         expect(q(range, ".block-frame-header-content")).not.toBeNull();
-        // The window controls stay after the range, and the grip with them: the grip, the pin tack, then minimize.
+        // The window controls stay after the range, and the grip with them: the grip, then minimize (there is no pin
+        // thumbtack in the header: it is a row of the pane's menu).
         expect(q(range, ".pane-grip")).toBeNull();
         const pinned = q(header, ".block-frame-end-icons") as HTMLElement;
         expect(pinned).not.toBeNull();
         expect(range.contains(pinned)).toBe(false);
         expect(q(pinned, ".block-frame-minimize")).not.toBeNull();
         expect(pinned.firstElementChild?.classList.contains("pane-grip")).toBe(true);
-        expect(pinned.children[1]?.classList.contains("block-frame-pin")).toBe(true);
-        expect(pinned.children[2]?.classList.contains("block-frame-minimize")).toBe(true);
+        expect(q(header, ".block-frame-pin")).toBeNull();
+        expect(pinned.children[1]?.classList.contains("block-frame-minimize")).toBe(true);
     });
 
-    it("draws no pin tack for a view whose pin is a row of its menu, and keeps it for every other pane", () => {
-        const agent = setup({ noHeader: false, meta: { view: "term" }, pinInMenuOnly: true });
-        const header = q(agent.view.container, ".block-frame-default-header") as HTMLElement;
+    it("draws no pin tack on any pane: pinning is a row of the pane's menu", () => {
+        const t = setup({ noHeader: false, meta: { view: "term" } });
+        const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
         expect(q(header, ".block-frame-pin")).toBeNull();
         expect(q(header, ".block-frame-minimize")).not.toBeNull();
-        const other = setup({ noHeader: false, meta: { view: "term" } });
-        expect(q(q(other.view.container, ".block-frame-default-header") as HTMLElement, ".block-frame-pin")).not.toBeNull();
+        menus.opened.length = 0;
+        fireEvent.contextMenu(header);
+        expect(menus.opened[0].map((i) => i.label ?? i.type)).toContain("Pin to window tab");
     });
 
-    it("draws none of the view's own buttons in the header: after the grip come the pin tack and minimize", () => {
+    it("draws none of the view's own buttons in the header: after the grip comes minimize", () => {
         const t = setup({ noHeader: false, meta: { view: "term" }, endButtons: 2 });
         const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
         // They are rows of the pane's menu (pane-action-menu.ts): the header holds the pane's own controls only.
@@ -240,9 +239,8 @@ describe("the header", () => {
         expect(q(header, ".block-frame-end-kept")).toBeNull();
         const grip = q(header, ".pane-grip") as HTMLElement;
         const minimize = q(header, ".block-frame-minimize") as HTMLElement;
-        const pin = q(header, ".block-frame-pin") as HTMLElement;
-        expect(grip.nextElementSibling).toBe(pin);
-        expect(pin.nextElementSibling).toBe(minimize);
+        expect(grip.nextElementSibling).toBe(minimize);
+        expect(q(header, ".block-frame-pin")).toBeNull();
     });
 
     it("puts the view's own buttons first in the header's right-click menu, above the shared pane items, each with its words", () => {
