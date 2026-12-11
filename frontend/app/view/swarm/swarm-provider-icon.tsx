@@ -6,7 +6,7 @@ import { DualProviderLogo } from "@/app/element/DualProviderLogo";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { iconInputFor, samePaneIconInput } from "@/app/view/agent/pane-icon-input";
-import { effectiveModelFacts } from "@/app/view/agent/icon-facts";
+import { effectiveModelFacts, effectiveProvider } from "@/app/view/agent/icon-facts";
 
 /** Why a remote row has no provider: its instance didn't say. */
 export const remoteProviderUnknown = (): string => t("swarm.provider.remoteUnknown");
@@ -26,7 +26,7 @@ export function SwarmProviderIcon(props: {
 }): JSX.Element {
     // Compared by value: a block-meta or runtime write that changes neither harness nor vendor builds no new icon.
     const shown = createMemo(
-        () => iconInputFor(props.meta, props.provider, effectiveModelFacts(props.meta)),
+        () => iconInputFor(props.meta, props.provider, effectiveModelFacts(props.meta), effectiveProvider(props.meta)),
         null,
         { equals: samePaneIconInput }
     );

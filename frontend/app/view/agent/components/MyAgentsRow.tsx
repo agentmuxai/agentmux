@@ -67,6 +67,7 @@ function createRowState(props: MyAgentsRowProps): RowState {
 export const MyAgentsRow = (props: MyAgentsRowProps): JSX.Element => {
     const s = createRowState(props);
     const { row } = s;
+    const runtime = () => s.list.runtimeOf?.(row.definition_id);
 
     return (
         <li
@@ -81,8 +82,8 @@ export const MyAgentsRow = (props: MyAgentsRowProps): JSX.Element => {
         >
             <Show
                 when={iconInputForHarness(
-                    row.provider,
-                    runtimeModelFacts(s.list.runtimeOf?.(row.definition_id)),
+                    runtime()?.provider || row.provider,
+                    runtimeModelFacts(runtime()),
                     row.model_vendor_base_url
                 )}
                 fallback={<ProviderLogo provider={row.provider} size={40} class="agent-recent-sessions-icon" />}

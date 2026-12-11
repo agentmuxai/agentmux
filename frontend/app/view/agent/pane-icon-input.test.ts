@@ -65,6 +65,11 @@ describe("paneIconInput", () => {
         expect(paneIconInput({ agentProvider: "codex-cli" }, [])?.harness).toBe("codex");
         expect(paneIconInput({ agentId: "codex" }, [])?.harness).toBe("codex");
     });
+
+    it("follows a harness change the runtime reports (a move), with no meta rewrite", () => {
+        expect(paneIconInput({ agentProvider: "claude" }, [], null, "agy")?.harness).toBe("agy");
+        expect(paneIconInput({ agentProvider: "claude" }, [], null, "claude")?.harness).toBe("claude");
+    });
 });
 
 describe("paneIconInput, from the agent's live model facts", () => {

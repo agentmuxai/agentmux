@@ -25,8 +25,10 @@ export interface PaneIconInput {
     modelText?: string;
 }
 
-/** The harness the pane was launched with: a definition's provider (an alias is resolved), or a quick launch's agent id. */
-function paneHarness(meta: Record<string, unknown>): string | null {
+/** The harness the pane was launched with: the live row's provider when it has one, else a definition's provider or a quick launch's agent id. */
+function paneHarness(meta: Record<string, unknown>, liveProvider?: string | null): string | null {
+    const live = liveProvider?.trim();
+    if (live) return resolveProviderAlias(live);
     const provider = meta["agentProvider"];
     if (typeof provider === "string" && provider.length > 0) return resolveProviderAlias(provider);
     const agentId = meta["agentId"];
@@ -74,10 +76,11 @@ function inputFromFacts(harness: string, facts: ModelFacts, routed: RouteModel |
 export function paneIconInput(
     meta: Record<string, unknown> | null | undefined,
     definitions: readonly AgentDefinition[],
-    facts?: ModelFacts | null
+    facts?: ModelFacts | null,
+    liveProvider?: string | null
 ): PaneIconInput | null {
     if (!meta) return null;
-    const harness = paneHarness(meta);
+    const harness = paneHarness(meta, liveProvider);
     if (!harness) return null;
     const routed = readRouteModel(meta);
     const definition = definitions.find((d) => d.id === meta["agentId"]);
@@ -94,9 +97,10 @@ export function paneIconInput(
 export function iconInputFor(
     meta: Record<string, unknown> | null | undefined,
     provider: string | null | undefined,
-    facts?: ModelFacts | null
+    facts?: ModelFacts | null,
+    liveProvider?: string | null
 ): PaneIconInput | null {
-    const fromPane = paneIconInput(meta, [], facts);
+    const fromPane = paneIconInput(meta, [], facts, liveProvider);
     if (fromPane) return fromPane;
     return iconInputForProvider(provider, facts, undefined);
 }

@@ -14,7 +14,7 @@ import type { PaneTabDescriptor, PaneTabIcon } from "@/element/pane-tab-model";
 import { HISTORY_TAB_FOR_META_KEY, historyTabLabel } from "./open-history-tab";
 import { dualLogoTitle } from "@/element/DualProviderLogo";
 import { paneIconInput } from "./pane-icon-input";
-import { effectiveModelFacts } from "./icon-facts";
+import { effectiveModelFacts, effectiveProvider } from "./icon-facts";
 import { setBlockMeta } from "@/app/store/block-meta";
 
 /** Same precedence as AgentViewModel.viewIcon; undefined falls through to
@@ -22,7 +22,7 @@ import { setBlockMeta } from "@/app/store/block-meta";
 export function agentTabIcon(meta: MetaType | undefined): PaneTabIcon | undefined {
     // The harness, with the model answering as its badge. The pill has no agent definitions at hand, so a
     // custom endpoint's own badge ("custom") is the header icon's, not the pill's.
-    const shown = paneIconInput(meta, [], effectiveModelFacts(meta));
+    const shown = paneIconInput(meta, [], effectiveModelFacts(meta), effectiveProvider(meta));
     if (shown) return { kind: "provider", provider: shown.harness, vendor: shown.vendor };
     const icon = meta?.["agentIcon"];
     if (typeof icon === "string" && icon.length > 0) return { kind: "fa", name: icon };
@@ -44,7 +44,7 @@ export const agentPaneTab: PaneTabDescriptor = {
     icon: ({ meta }) => agentTabIcon(meta),
     modelLine: ({ meta }) => {
         // Only on a route: off one, the pill has no definition to say what the agent runs on (a custom endpoint).
-        const shown = paneIconInput(meta, [], effectiveModelFacts(meta));
+        const shown = paneIconInput(meta, [], effectiveModelFacts(meta), effectiveProvider(meta));
         return shown?.modelText ? dualLogoTitle(shown.harness, shown.vendor, shown.modelText) : undefined;
     },
     renamer: ({ blockId, meta }) => {
