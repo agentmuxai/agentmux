@@ -21,6 +21,7 @@ pub mod account_availability;
 pub mod account_usage;
 pub mod jekt_held_summary;
 pub mod agent_env;
+pub mod agy_signin;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
 pub mod install_events;

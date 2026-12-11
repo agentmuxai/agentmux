@@ -407,7 +407,8 @@ pub(super) async fn open_agent_inner(
     let work_dir = steps::agent_work_dir(&agent);
     let routing_id = steps::routing_id(&agent);
     let auth_dir = steps::prepare_auth_dir(provider)?;
-    let env_vars = steps::launch_env(&mstore, &agent, provider, &auth_dir, &routing_id, controller_type)?;
+    let mut env_vars = steps::launch_env(&mstore, &agent, provider, &auth_dir, &routing_id, controller_type)?;
+    steps::apply_agy_signin(provider, &resolved_cli_path, &mut env_vars).await;
 
     let resume_session_id = steps::resume_session_for(&mstore, &agent).await;
     let mut meta = steps::pane_identity_meta(&mstore, &agent, provider);

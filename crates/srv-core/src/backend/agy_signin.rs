@@ -1,0 +1,272 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which sign-in an Antigravity CLI (`agy`) agent uses, found by AgentMux so the person types no variable.
+//!
+//! In this order:
+//! 1. agy's own Google sign-in (`agy` or `agy acp --login`). agy keeps it, in a store of its own; AgentMux never reads or copies
+//!    it. `agy usage` is the question to ask: it exits 0 with the account's quota when signed in, and 1 with "Please sign in"
+//!    when not.
+//! 2. Google Cloud's Application Default Credentials on this machine, with a project AgentMux can read from gcloud's own
+//!    configuration: the launch gets the variables agy needs for that route (`cloud_env`) from AgentMux, never from the
+//!    person's environment list. Only that those credentials exist is checked, never what is in them.
+//! 3. Neither: the sign-in panel (`agy acp --login`), and the agent starts once it succeeds.
+//!
+//! A person who chose a route by hand (a Gemini API key, `AGY_ADC_AUTH`, or `GOOGLE_CLOUD_PROJECT` in the agent's environment)
+//! keeps it: nothing is picked for them.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// The Vertex location `agy`'s `agent-platform` method is given.
+const LOCATION: &str = "global";
+
+/// How long `agy usage` may take to answer.
+const PROBE_SECS: u64 = 10;
+
+/// The sign-in an agent uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgySignIn {
+    /// agy's own Google sign-in.
+    Own,
+    /// Google Cloud's Application Default Credentials, billed to this project.
+    Cloud { project: String },
+    /// None: the person signs in.
+    Needed,
+}
+
+impl AgySignIn {
+    /// What the person is told it is, for the card and the launch log.
+    pub fn label(&self) -> Option<String> {
+        match self {
+            AgySignIn::Own => Some("Google account".to_string()),
+            AgySignIn::Cloud { project } => Some(format!("Google Cloud project {project}")),
+            AgySignIn::Needed => None,
+        }
+    }
+}
+
+/// `cli_path` is Antigravity CLI's program.
+pub fn is_agy_cli(cli_path: &str) -> bool {
+    Path::new(cli_path).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("agy"))
+}
+
+/// The person chose how this agent signs in: a Gemini API key, `AGY_ADC_AUTH` or a Google Cloud project in its environment.
+pub fn chosen_by_hand(env: &HashMap<String, String>) -> bool {
+    ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"].iter().any(|k| env.get(*k).is_some_and(|v| !v.trim().is_empty()))
+}
+
+/// The variables the launch gives an agent on Google Cloud's credentials (AgentMux's own: they are never written to the agent's
+/// environment list). `AGY_ADC_AUTH` makes the ACP step that asks agy to use them (`acp_auth`) run.
+pub fn cloud_env(project: &str) -> [(&'static str, String); 4] {
+    [
+        ("AGY_ADC_AUTH", "true".to_string()),
+        ("GOOGLE_CLOUD_PROJECT", project.to_string()),
+        ("GOOGLE_CLOUD_QUOTA_PROJECT", project.to_string()),
+        ("GOOGLE_CLOUD_LOCATION", LOCATION.to_string()),
+    ]
+}
+
+/// What this machine's Google Cloud setup says: the project gcloud is set to, and whether Application Default Credentials exist.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Gcloud {
+    pub project: Option<String>,
+    pub adc: bool,
+}
+
+/// gcloud's configuration folder: `CLOUDSDK_CONFIG`, else `%APPDATA%\gcloud` on Windows and `~/.config/gcloud` elsewhere.
+fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if let Some(dir) = var("CLOUDSDK_CONFIG") {
+        return Some(PathBuf::from(dir));
+    }
+    if cfg!(windows) {
+        var("APPDATA").map(|a| PathBuf::from(a).join("gcloud"))
+    } else {
+        dirs::home_dir().map(|h| h.join(".config").join("gcloud"))
+    }
+}
+
+/// The `project` of the `[core]` section of a gcloud configuration file.
+fn core_project(text: &str) -> Option<String> {
+    let mut in_core = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_core = line == "[core]";
+        } else if in_core {
+            if let Some((key, value)) = line.split_once('=') {
+                let value = value.trim();
+                if key.trim() == "project" && !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The project gcloud is set to: the environment's (`CLOUDSDK_CORE_PROJECT`), else the `[core]` project of its active
+/// configuration. A configuration name that is not a plain name is not followed.
+fn project_in(var: &dyn Fn(&str) -> Option<String>, dir: &Path) -> Option<String> {
+    if let Some(project) = var("CLOUDSDK_CORE_PROJECT") {
+        return Some(project);
+    }
+    let active = std::fs::read_to_string(dir.join("active_config")).unwrap_or_default();
+    let name = Some(active.trim()).filter(|n| !n.is_empty()).unwrap_or("default");
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        return None;
+    }
+    core_project(&std::fs::read_to_string(dir.join("configurations").join(format!("config_{name}"))).ok()?)
+}
+
+/// Read this machine's Google Cloud setup. `var` reads an environment variable (empty ones as absent).
+pub fn read_gcloud(var: &dyn Fn(&str) -> Option<String>) -> Gcloud {
+    let dir = config_dir(var);
+    let project = dir.as_deref().and_then(|d| project_in(var, d)).or_else(|| var("CLOUDSDK_CORE_PROJECT"));
+    let adc = var("GOOGLE_APPLICATION_CREDENTIALS").is_some_and(|p| Path::new(&p).is_file())
+        || dir.is_some_and(|d| d.join("application_default_credentials.json").is_file());
+    Gcloud { project, adc }
+}
+
+/// The order above, given what was found.
+pub fn decide(own: bool, gcloud: Gcloud) -> AgySignIn {
+    if own {
+        return AgySignIn::Own;
+    }
+    match gcloud {
+        Gcloud { project: Some(project), adc: true } => AgySignIn::Cloud { project },
+        _ => AgySignIn::Needed,
+    }
+}
+
+/// agy is signed in with its own Google account: `agy usage` exits 0 with the quota, and 1 with "Please sign in" when it is not.
+/// Any other answer (it timed out, or did not run) counts as not signed in.
+pub async fn own_login(cli_path: &str) -> bool {
+    let mut cmd = crate::backend::pane_env::make_cli_cmd(cli_path);
+    crate::backend::pane_env::sanitize_external_command(&mut cmd);
+    cmd.arg("usage").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    match tokio::time::timeout(std::time::Duration::from_secs(PROBE_SECS), cmd.output()).await {
+        Ok(Ok(out)) => out.status.success() && !out.stdout.iter().all(u8::is_ascii_whitespace),
+        _ => false,
+    }
+}
+
+/// The sign-in an agent on `cli_path` uses now.
+pub async fn resolve(cli_path: &str) -> AgySignIn {
+    let own = own_login(cli_path).await;
+    let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    decide(own, if own { Gcloud::default() } else { read_gcloud(&var) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn gcloud_folder(active: Option<&str>, config: &str, config_text: &str, adc: bool) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("configurations")).unwrap();
+        if let Some(active) = active {
+            std::fs::write(dir.path().join("active_config"), active).unwrap();
+        }
+        std::fs::write(dir.path().join("configurations").join(format!("config_{config}")), config_text).unwrap();
+        if adc {
+            std::fs::write(dir.path().join("application_default_credentials.json"), "{}").unwrap();
+        }
+        dir
+    }
+
+    fn lookup(dir: &Path, extra: &[(&'static str, String)]) -> impl Fn(&str) -> Option<String> {
+        let mut vars: HashMap<String, String> = extra.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        vars.insert("CLOUDSDK_CONFIG".to_string(), dir.to_string_lossy().into_owned());
+        move |name: &str| vars.get(name).cloned()
+    }
+
+    #[test]
+    fn a_route_the_person_chose_by_hand_is_left_alone() {
+        assert!(chosen_by_hand(&env(&[("GEMINI_API_KEY", "vault:k")])));
+        assert!(chosen_by_hand(&env(&[("AGY_ADC_AUTH", "true")])));
+        assert!(chosen_by_hand(&env(&[("GOOGLE_CLOUD_PROJECT", "p")])));
+        assert!(!chosen_by_hand(&env(&[("GOOGLE_CLOUD_LOCATION", "global"), ("GEMINI_API_KEY", " ")])), "a location alone, or an empty key, is no choice");
+        assert!(!chosen_by_hand(&env(&[])));
+    }
+
+    #[test]
+    fn agys_own_sign_in_comes_first_then_google_cloud_then_the_panel() {
+        let cloud = Gcloud { project: Some("p1".into()), adc: true };
+        assert_eq!(decide(true, Gcloud { project: Some("p1".into()), adc: true }), AgySignIn::Own, "a person signed in to agy keeps it, whatever else is set up");
+        assert_eq!(decide(false, cloud), AgySignIn::Cloud { project: "p1".into() });
+        assert_eq!(decide(false, Gcloud { project: Some("p1".into()), adc: false }), AgySignIn::Needed, "a project without credentials is no sign-in");
+        assert_eq!(decide(false, Gcloud { project: None, adc: true }), AgySignIn::Needed, "credentials without a project cannot be billed");
+        assert_eq!(decide(false, Gcloud::default()), AgySignIn::Needed);
+    }
+
+    #[test]
+    fn the_project_and_the_credentials_are_read_from_gcloud_s_own_files() {
+        let dir = gcloud_folder(None, "default", "[core]\naccount = a@example.com\nproject = my-proj\n\n[compute]\nregion = x\n", true);
+        let found = read_gcloud(&lookup(dir.path(), &[]));
+        assert_eq!(found, Gcloud { project: Some("my-proj".into()), adc: true });
+        assert_eq!(decide(false, found), AgySignIn::Cloud { project: "my-proj".into() });
+    }
+
+    #[test]
+    fn the_active_configuration_is_the_one_read_and_a_project_in_another_section_is_not_one() {
+        let dir = gcloud_folder(Some("work\n"), "work", "[compute]\nproject = not-this\n[core]\nproject = work-proj\n", false);
+        assert_eq!(read_gcloud(&lookup(dir.path(), &[])), Gcloud { project: Some("work-proj".into()), adc: false });
+        let other = gcloud_folder(None, "default", "[compute]\nproject = not-this\n", true);
+        assert_eq!(read_gcloud(&lookup(other.path(), &[])).project, None);
+    }
+
+    #[test]
+    fn a_configuration_name_that_is_not_a_plain_name_is_not_followed() {
+        let dir = gcloud_folder(Some("../../etc/x"), "default", "[core]\nproject = p\n", true);
+        assert_eq!(read_gcloud(&lookup(dir.path(), &[])).project, None);
+    }
+
+    #[test]
+    fn the_environment_names_the_project_and_the_credentials_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let creds = dir.path().join("creds.json");
+        std::fs::write(&creds, "{}").unwrap();
+        let vars = [("CLOUDSDK_CORE_PROJECT", "env-proj".to_string()), ("GOOGLE_APPLICATION_CREDENTIALS", creds.to_string_lossy().into_owned())];
+        assert_eq!(read_gcloud(&lookup(dir.path(), &vars)), Gcloud { project: Some("env-proj".into()), adc: true });
+        let missing = [("GOOGLE_APPLICATION_CREDENTIALS", dir.path().join("none.json").to_string_lossy().into_owned())];
+        assert!(!read_gcloud(&lookup(dir.path(), &missing)).adc, "a path with no file is no credentials");
+    }
+
+    #[test]
+    fn the_cloud_route_is_given_the_variables_agy_needs_and_the_card_says_which_sign_in() {
+        let vars: HashMap<_, _> = cloud_env("p1").into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert_eq!(vars["AGY_ADC_AUTH"], "true");
+        assert_eq!((vars["GOOGLE_CLOUD_PROJECT"].as_str(), vars["GOOGLE_CLOUD_QUOTA_PROJECT"].as_str()), ("p1", "p1"));
+        assert_eq!(vars["GOOGLE_CLOUD_LOCATION"], "global");
+        assert_eq!(AgySignIn::Own.label().as_deref(), Some("Google account"));
+        assert_eq!(AgySignIn::Cloud { project: "p1".into() }.label().as_deref(), Some("Google Cloud project p1"));
+        assert_eq!(AgySignIn::Needed.label(), None);
+    }
+
+    #[test]
+    fn only_the_agy_program_is_agy() {
+        assert!(is_agy_cli("C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe") && is_agy_cli("/home/u/.local/bin/agy") && is_agy_cli("agy.cmd"));
+        assert!(!is_agy_cli("/usr/bin/claude") && !is_agy_cli("/opt/agy-tools/other"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn agys_own_sign_in_is_the_exit_status_of_usage() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        assert!(own_login(&script("signed-in", "echo 'Weekly Limit Remaining 99%'")).await);
+        assert!(!own_login(&script("signed-out", "echo 'Error: Please sign in' >&2; exit 1")).await);
+        assert!(!own_login(&script("silent", "exit 0")).await, "an answer with nothing in it is not a sign-in");
+        assert!(!own_login(&dir.path().join("missing").to_string_lossy()).await, "no program is no sign-in");
+    }
+}

@@ -494,11 +494,12 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         styledArgs: [],
         outputFormat: "acp",
         styledOutputFormat: "acp",
-        // The person's own Google account or a Google Cloud project, kept by agy under its own folder (`~/.gemini`). `agy login`
-        // is its sign-in.
+        // The person's own Google account, or a Google Cloud project's credentials AgentMux finds on this computer. srv answers
+        // the check itself (`agy_signin`: agy's own sign-in, else Google Cloud, else the panel); `agy usage` is agy's own
+        // question. The panel runs `agy acp --login`, which signs in in the terminal by pasting a code.
         authType: "cli-managed",
-        authCheckCommand: [],
-        authLoginCommand: ["login"],
+        authCheckCommand: ["usage"],
+        authLoginCommand: ["acp", "--login"],
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
         npmPackage: "",

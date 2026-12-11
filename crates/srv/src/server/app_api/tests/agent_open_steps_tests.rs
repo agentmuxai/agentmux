@@ -192,6 +192,78 @@ fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_
     assert!(retired.contains("no longer available"), "a harness AgentMux retired keeps its own sentence: {retired}");
 }
 
+
+/// A program that answers `usage` the way agy does signed in (exit 0 with the quota) or signed out (exit 1, "Please sign in").
+#[cfg(unix)]
+fn fake_agy(dir: &std::path::Path, signed_in: bool) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(if signed_in { "agy-in" } else { "agy-out" });
+    let body = if signed_in { "echo 'Weekly Limit Remaining 99%'" } else { "echo 'Error: Please sign in to view account usage.' >&2; exit 1" };
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// The environment's own answers about Google Cloud, so a runner's do not reach the test.
+#[cfg(unix)]
+fn clear_gcloud_env() {
+    for name in ["CLOUDSDK_CORE_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_CONFIG"] {
+        std::env::remove_var(name);
+    }
+}
+
+/// A gcloud configuration folder, with a project and Application Default Credentials, or neither.
+#[cfg(unix)]
+fn gcloud_dir(project: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    if let Some(project) = project {
+        std::fs::create_dir_all(dir.path().join("configurations")).unwrap();
+        std::fs::write(dir.path().join("configurations").join("config_default"), format!("[core]\nproject = {project}\n")).unwrap();
+        std::fs::write(dir.path().join("application_default_credentials.json"), "{}").unwrap();
+    }
+    dir
+}
+
+/// The launch of an agy agent carries Google Cloud's variables only when agy has no sign-in of its own and this computer has
+/// the credentials and a project; a route the person chose, and any other harness, are left as they are.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agy_agent_launches_with_the_cloud_route_only_when_it_has_no_sign_in_of_its_own() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (signed_in, signed_out) = (fake_agy(dir.path(), true), fake_agy(dir.path(), false));
+    let (with_cloud, without) = (gcloud_dir(Some("p-found")), gcloud_dir(None));
+    let agy = providers::get_provider("agy").expect("the agy provider");
+    clear_gcloud_env();
+    let launch = |env: &[(&str, &str)]| env.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>();
+    let names = |m: &serde_json::Map<String, serde_json::Value>| {
+        let mut k: Vec<_> = m.keys().cloned().collect();
+        k.sort();
+        k
+    };
+
+    std::env::set_var("CLOUDSDK_CONFIG", with_cloud.path());
+    let mut own = launch(&[]);
+    apply_agy_signin(agy, &signed_in, &mut own).await;
+    let mut cloud = launch(&[]);
+    apply_agy_signin(agy, &signed_out, &mut cloud).await;
+    let mut by_hand = launch(&[("GEMINI_API_KEY", "vault:k")]);
+    apply_agy_signin(agy, &signed_out, &mut by_hand).await;
+    let mut other = launch(&[]);
+    apply_agy_signin(claude(), &signed_out, &mut other).await;
+    std::env::set_var("CLOUDSDK_CONFIG", without.path());
+    let mut asks = launch(&[]);
+    apply_agy_signin(agy, &signed_out, &mut asks).await;
+    std::env::remove_var("CLOUDSDK_CONFIG");
+
+    assert!(own.is_empty(), "agy's own sign-in is used as it is");
+    assert_eq!(names(&cloud), ["AGY_ADC_AUTH", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT"]);
+    assert_eq!((cloud["GOOGLE_CLOUD_PROJECT"].as_str(), cloud["AGY_ADC_AUTH"].as_str()), (Some("p-found"), Some("true")));
+    assert_eq!(names(&by_hand), ["GEMINI_API_KEY"], "the key the person set is the route");
+    assert!(other.is_empty(), "another harness is not touched");
+    assert!(asks.is_empty(), "neither: nothing is set, and the panel asks the person to sign in");
+}
+
 /// An agent on Antigravity CLI with no copy of it on this computer is told where AgentMux looked and where Google's own
 /// installer is, never a path inside AgentMux's version folder, and nothing is installed.
 #[tokio::test]
