@@ -6,6 +6,7 @@
 // (SPEC_TOWER_TASK_MANAGER_PANE_2026_10_08.md §6.2). With a connection it
 // samples that machine instead, through AgentMux's helper there (§8.2).
 
+import { t as tr } from "@/app/i18n/i18n";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { remotesList } from "@/app/store/remotes-store";
 import {
@@ -214,9 +215,9 @@ export class TowerViewModel {
             return this.hasTasks() ? "agent" : "app";
         });
         this.viewName = createMemo(() => {
-            if (!this.remote()) return towerTitle(ctx.meta()) ?? "Tower";
+            if (!this.remote()) return towerTitle(ctx.meta()) ?? tr("deeplinks.views.tower");
             const peer = this.peers().find((p) => p.connection === this.connection());
-            return `Tower · ${peer?.hostname || this.connection()}`;
+            return tr("towerTitle.on", { name: peer?.hostname || this.connection() });
         });
         // A store merged by `id`: a task or process still there keeps its
         // object across polls, so its row (an expanded command line, a text

@@ -12,6 +12,7 @@ import type { FsEntry } from "@/types/rpc/FsEntry";
 import { onCleanup, onMount } from "solid-js";
 import { samePath } from "./files-path";
 import type { FilesLocal } from "./files-view-state";
+import { t } from "@/app/i18n/i18n";
 
 export function useFilesDrag(fv: FilesLocal) {
     const { model, setDropRow } = fv;
@@ -22,18 +23,18 @@ export function useFilesDrag(fv: FilesLocal) {
     onMount(() => {
         const dispose = registerFileDropTarget(model.blockId, {
             needsPaths: true,
-            onNoPaths: () => model.setStatus({ text: "Those files have no path on disk, so they can't be copied here.", tone: "error" }),
+            onNoPaths: () => model.setStatus({ text: t("filesDrag.noPath"), tone: "error" }),
             accept(drag) {
-                if (model.phase() !== "ready") return { ok: false, reason: "Open a folder first" };
+                if (model.phase() !== "ready") return { ok: false, reason: t("filesDrag.openFirst") };
                 // From this same pane only a folder row is somewhere new; the
                 // verdict is asked once per drag, so the drop itself checks.
-                if (pathDragSource() === model.blockId) return { ok: true, message: "Drop on a folder to move it there", icon: "fa-folder-open" };
-                const what = drag.count === 1 ? (drag.names?.[0] ?? "1 item") : `${drag.count} items`;
+                if (pathDragSource() === model.blockId) return { ok: true, message: t("filesDrag.onFolder"), icon: "fa-folder-open" };
+                const what = (drag.count === 1 ? drag.names?.[0] : undefined) ?? t("filesItems.count", { count: drag.count });
                 const inApp = pathDragPaths();
                 const kind = inApp ? model.dropKind(inApp, pathDragSource() != null) : "copy";
                 return kind === "move"
-                    ? { ok: true, message: `Move ${what} here`, icon: "fa-right-left" }
-                    : { ok: true, message: `Copy ${what} here`, icon: "fa-copy" };
+                    ? { ok: true, message: t("filesDrag.moveHere", { what }), icon: "fa-right-left" }
+                    : { ok: true, message: t("filesDrag.copyHere", { what }), icon: "fa-copy" };
             },
             async drop({ paths }) {
                 // Onto a folder row: into that folder; anywhere else: here.

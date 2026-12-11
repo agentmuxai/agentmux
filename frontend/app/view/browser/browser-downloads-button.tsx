@@ -11,6 +11,7 @@ import { Button, type MenuEntry, MenuTrigger } from "@/app/element/ui";
 import { Show, type JSX } from "solid-js";
 import type { BrowserViewModel } from "./browser-model";
 import { pastStatus, shortName, type DownloadRow } from "./downloads";
+import { t } from "@/app/i18n/i18n";
 
 /** One finished download as a menu line: its name, what became of it, and, when it was saved, a click that shows it. */
 export function pastEntry(row: DownloadRow, reveal: (path: string) => void): MenuEntry {
@@ -32,9 +33,9 @@ export function DownloadsButton(props: { model: BrowserViewModel; pane: () => HT
     const items = (): MenuEntry[] => [
         ...model.pastDownloadsAtom().map((row) => pastEntry(row, (path) => model.revealDownload(path))),
         { label: "", divider: true },
-        { label: "Clear this list", onSelect: () => model.clearPastDownloads(), testId: "browser-past-downloads-clear" },
+        { label: t("browserDownloads.clear"), onSelect: () => model.clearPastDownloads(), testId: "browser-past-downloads-clear" },
     ];
-    const title = "Downloads: choose one to show it in its folder";
+    const title = () => t("browserDownloads.title");
     return (
         <Show when={model.pastDownloadsAtom().length > 0}>
             <MenuTrigger items={items()} placement="bottom-end" containWithin={props.pane} alignToAnchorSide>
@@ -42,8 +43,8 @@ export function DownloadsButton(props: { model: BrowserViewModel; pane: () => HT
                     tone="quiet"
                     class="ui-icon-button browser-nav-btn browser-downloads-btn"
                     data-testid="browser-downloads-button"
-                    title={title}
-                    aria-label={title}
+                    title={title()}
+                    aria-label={title()}
                 >
                     <i class="fa-solid fa-download" aria-hidden="true" />
                 </Button>

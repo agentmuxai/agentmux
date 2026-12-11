@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
-import { LATE_PROMPT_LIMIT } from "./agent-site-grants-model";
+import { latePromptLimit } from "./agent-site-grants-model";
 import { GrantsBody } from "./agent-site-grants-parts";
 import { createAgentSiteGrants } from "./agent-site-grants-state";
 
@@ -31,7 +31,7 @@ export function AgentSiteGrants(): JSX.Element {
         <div id={`setting-${AGENT_SITE_GRANTS_SETTING.id}`} class="setting-row agent-site-grants">
             <div class="setting-devices-description">{AGENT_SITE_GRANTS_SETTING.description}</div>
             <Notice tone="warning" title={<>{t("settingsGrants.limitTitle")}</>}>
-                {LATE_PROMPT_LIMIT}
+                {latePromptLimit()}
             </Notice>
             <Show when={s.error()}>
                 <div class="settings-config-error" role="alert">

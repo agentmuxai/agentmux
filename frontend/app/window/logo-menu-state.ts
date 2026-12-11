@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/store/global";
 import { hostHas } from "@/util/host-caps";
 import { OPACITY_MENUS_NOTE, pageCarriesWindowFade } from "@/util/window-fade";
@@ -96,27 +97,27 @@ function buildOpacityItems(): MenuItem[] {
 function buildWorkspacesItem(openWorkspaceItems: () => MenuItem[]): MenuItem {
     return {
         // SPEC_WORKSPACES_2026_10_23.md §3.2. Export and Import are in Settings → Window → Workspaces.
-        label: "Workspaces",
+        label: t("settings.window.group.workspaces"),
         icon: "grip",
         subItems: [
             {
-                label: "New Workspace…",
+                label: t("logoMenu.newWorkspace"),
                 icon: "plus",
                 onClick: workspaceAction((m) => m.newWorkspace()),
             },
             {
-                label: "Open Workspace",
+                label: t("logoMenu.openWorkspace"),
                 icon: "folder-open",
                 subItems: openWorkspaceItems(),
             },
             { label: "", divider: true },
             {
-                label: "Rename workspace…",
+                label: t("logoMenu.renameWorkspace"),
                 icon: "pen",
                 onClick: workspaceAction((m) => m.renameWorkspacePrompt()),
             },
             {
-                label: "Delete workspace…",
+                label: t("logoMenu.deleteWorkspace"),
                 icon: "trash-can",
                 onClick: workspaceAction((m) => m.deleteWorkspacePrompt()),
             },
@@ -143,14 +144,14 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
               ]
             : []),
         {
-            label: "Theme",
+            label: t("settings.appearance.theme.label"),
             icon: "palette",
             subItems: themeSubItems,
         },
         ...(hostHas("windowTransparency")
             ? [
                   {
-                      label: "Opacity",
+                      label: t("settings.appearance.opacity.label"),
                       icon: "circle-half-stroke",
                       subItems: opacitySubItems,
                   },
@@ -167,20 +168,20 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
         ...(devModeOn()
             ? [
                   {
-                      label: "DevTools",
+                      label: t("hostPopover.devtools"),
                       icon: "code",
                       onClick: () => getApi().toggleDevtools(),
                   },
               ]
             : []),
         {
-            label: "Online Docs",
+            label: t("logoMenu.docs"),
             icon: "book",
             onClick: () => getApi().openExternal("https://docs.agentmux.ai"),
         },
         { label: "", divider: true },
         {
-            label: "Exit",
+            label: t("logoMenu.exit"),
             icon: "right-from-bracket",
             // Warns first when an agent in this window is working.
             onClick: () =>

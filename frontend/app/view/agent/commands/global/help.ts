@@ -11,13 +11,16 @@
  * reads to mount <SlashHelpPanel />.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { SlashCommand, SlashResult } from "../types";
 
 export const helpCommand: SlashCommand = {
     name: "help",
     aliases: ["?"],
     category: "help",
-    description: "Show available slash commands",
+    get description() {
+        return t("slashCmd.help.description");
+    },
     arg: { kind: "none" },
     handler: async (ctx): Promise<SlashResult> => {
         ctx.openHelp();

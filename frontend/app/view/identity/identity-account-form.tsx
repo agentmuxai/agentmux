@@ -15,7 +15,7 @@ import { keepsPastedKey } from "./pasted-key";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { OAuthConnectPanel } from "@/app/view/accounts/OAuthConnectPanel";
-import { GITHUB_APP_KIND_LABEL, GITHUB_TOKEN_KIND_LABEL } from "@/app/view/accounts/github-account-copy";
+import { githubAppKindLabel, githubTokenKindLabel } from "@/app/view/accounts/github-account-copy";
 import { supportsOAuth } from "@/app/view/accounts/oauth-catalog";
 import { isBrokeredGithub, isServiceOAuthAccount, reconnectScopes } from "@/app/view/accounts/oauth-account-state";
 import "./identity-view.scss";
@@ -429,12 +429,12 @@ function KindField({ f }: { f: FormFields }): JSX.Element {
                 {/* Browser-login path for OAuth-capable providers. */}
                 <Show when={supportsOAuth(f.provider())}>
                     <option value="oauth">
-                        {f.provider() === "github" ? GITHUB_APP_KIND_LABEL : t("accountForm.kind.oauth")}
+                        {f.provider() === "github" ? githubAppKindLabel() : t("accountForm.kind.oauth")}
                     </option>
                 </Show>
                 {/* GitHub has no API key apart from a token: an account saved as one shows as the token. */}
                 <Show when={f.provider() === "github"}>
-                    <option value="pat">{GITHUB_TOKEN_KIND_LABEL}</option>
+                    <option value="pat">{githubTokenKindLabel()}</option>
                 </Show>
                 <Show when={f.provider() === "aws"}>
                     <option value="role">{t("accountForm.kind.iamRole")}</option>

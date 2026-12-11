@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+
 /**
  * The API block's GitHub presets (docs/specs/SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §3.5): not a new kind of
  * block, an API node with its method, URL, headers and body filled in for a common GitHub read or write. The
@@ -41,85 +43,105 @@ export const GITHUB_HEADERS: Record<string, string> = {
 export const GITHUB_PRESETS: readonly GithubPreset[] = [
     {
         id: "runs",
-        label: "Workflow runs (latest)",
+        get label() { return t("githubPresets.runs.label"); },
         path: "/actions/runs?per_page=20",
         method: "GET",
         writes: false,
-        hint: "The latest runs; add &status=completed, &event=schedule or &branch=main to the URL to narrow it.",
+        get hint() {
+            return t("githubPresets.runs.hint");
+        },
     },
     {
         id: "run",
-        label: "A workflow run",
+        get label() { return t("githubPresets.run.label"); },
         path: "/actions/runs/{{trigger.run_id}}",
         method: "GET",
         writes: false,
-        hint: "One run: its conclusion, branch, commit and attempt.",
+        get hint() {
+            return t("githubPresets.run.hint");
+        },
     },
     {
         id: "run-jobs",
-        label: "A run's jobs",
+        get label() { return t("githubPresets.run-jobs.label"); },
         path: "/actions/runs/{{trigger.run_id}}/jobs",
         method: "GET",
         writes: false,
-        hint: "Each job of the run with its steps; body.jobs lists them.",
+        get hint() {
+            return t("githubPresets.run-jobs.hint");
+        },
     },
     {
         id: "job-log-link",
-        label: "A job's log (step 1: the link)",
+        get label() { return t("githubPresets.job-log-link.label"); },
         path: "/actions/jobs/{{trigger.job_id}}/logs",
         method: "GET",
         writes: false,
-        hint: "GitHub answers 302 with the log's address in headers.location. A call with a credential follows no redirect, so read that address with a second API node that has no credential, and tail it ({{log.body | tail:200}}).",
+        get hint() {
+            return t("githubPresets.job-log-link.hint");
+        },
     },
     {
         id: "rerun-failed",
-        label: "Re-run failed jobs",
+        get label() { return t("githubPresets.rerun-failed.label"); },
         path: "/actions/runs/{{trigger.run_id}}/rerun-failed-jobs",
         method: "POST",
         writes: true,
-        hint: "Starts the failed jobs of a run again. The run id is a number, so the URL stays typed.",
+        get hint() {
+            return t("githubPresets.rerun-failed.hint");
+        },
     },
     {
         id: "pull",
-        label: "A pull request",
+        get label() { return t("githubPresets.pull.label"); },
         path: "/pulls/{{trigger.number}}",
         method: "GET",
         writes: false,
-        hint: "One pull request: its state, merged flag, author and body (the body is text from outside).",
+        get hint() {
+            return t("githubPresets.pull.hint");
+        },
     },
     {
         id: "pulls-closed",
-        label: "Recently closed pull requests",
+        get label() { return t("githubPresets.pulls-closed.label"); },
         path: "/pulls?state=closed&sort=updated&direction=desc&per_page=30",
         method: "GET",
         writes: false,
-        hint: "Each has merged_at, which is empty for one closed without a merge.",
+        get hint() {
+            return t("githubPresets.pulls-closed.hint");
+        },
     },
     {
         id: "releases",
-        label: "Releases (latest)",
+        get label() { return t("githubPresets.releases.label"); },
         path: "/releases?per_page=10",
         method: "GET",
         writes: false,
-        hint: "The latest releases with their tag and assets.",
+        get hint() {
+            return t("githubPresets.releases.hint");
+        },
     },
     {
         id: "comment",
-        label: "Comment on a pull request or issue",
+        get label() { return t("githubPresets.comment.label"); },
         path: "/issues/{{trigger.number}}/comments",
         method: "POST",
         body: '{"body": "{{text | jsonstr}}"}',
         writes: true,
-        hint: "Replace `text` with the reference that holds the comment. jsonstr keeps it one JSON string.",
+        get hint() {
+            return t("githubPresets.comment.hint");
+        },
     },
     {
         id: "merge",
-        label: "Merge a pull request",
+        get label() { return t("githubPresets.merge.label"); },
         path: "/pulls/{{trigger.number}}/merge",
         method: "PUT",
         body: '{"merge_method": "squash"}',
         writes: true,
-        hint: "Squash-merges it. GitHub refuses it while its checks or reviews are not met.",
+        get hint() {
+            return t("githubPresets.merge.hint");
+        },
     },
 ];
 
@@ -155,17 +177,17 @@ export function githubRepoOf(url: string): string {
     return m ? m[1] : "";
 }
 
-/** The words of the preset picker. Kept here, not in the JSX, until the drone view's text moves into the dictionary. */
+/** The words of the preset picker. Getters, so they follow the language. */
 export const PRESET_TEXT = {
-    repoLabel: "GitHub repo",
+    get repoLabel() { return t("githubPresets.repoLabel"); },
     repoPlaceholder: "owner/name",
-    presetLabel: "GitHub preset",
-    fill: "Fill from a preset…",
-    needRepo: "Give the repository as owner/name first.",
-    writesNote: "Changes something on GitHub. ",
-} as const;
+    get presetLabel() { return t("githubPresets.presetLabel"); },
+    get fill() { return t("githubPresets.fill"); },
+    get needRepo() { return t("githubPresets.needRepo"); },
+    get writesNote() { return t("githubPresets.writesNote"); },
+};
 
 /** A preset's name in the list; a preset that changes something on GitHub says so. */
 export function presetOptionLabel(g: Pick<GithubPreset, "label" | "writes">): string {
-    return g.writes ? `${g.label} (writes)` : g.label;
+    return g.writes ? t("githubPresets.writesOption", { label: g.label }) : g.label;
 }

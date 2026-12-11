@@ -17,7 +17,7 @@ import {
     appPlatform,
     appStatus,
     describeSignature,
-    FROM_CATALOG_LINE,
+    fromCatalogLine,
     fileSize,
     osNames,
     pillTone,
@@ -58,7 +58,7 @@ function SignatureLines(p: { app: SkillApp }): JSX.Element {
             </p>
             <Show when={p.app.from_catalog}>
                 <p class="skill-app-line">
-                    <i class="fa-solid fa-shield-halved" aria-hidden="true" /> {FROM_CATALOG_LINE}
+                    <i class="fa-solid fa-shield-halved" aria-hidden="true" /> {fromCatalogLine()}
                 </p>
             </Show>
         </>

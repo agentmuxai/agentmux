@@ -5,13 +5,16 @@
 // first Tower pane (tower-instance.tsx).
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
+import { t } from "@/app/i18n/i18n";
 import { towerTitle } from "./tower-title";
 
 /** Tower, the read-only task manager, as a native pane tab. */
 export const towerPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "tower",
-    label: "Tower",
+    get label() {
+        return t("deeplinks.views.tower");
+    },
     title: towerTitle,
     icon: "tower-observation",
     defaultColor: "amber",

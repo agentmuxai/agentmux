@@ -81,7 +81,7 @@ export function NavButtons(props: {
                     openMenuAt(
                         [
                             {
-                                label: "Set this page as Home",
+                                label: t("browserNav.setHome"),
                                 icon: MENU_ICON.home,
                                 enabled: !!model.urlAtom() && model.urlAtom() !== browserStartPageAtom(),
                                 click: () => void props.setCurrentAsStartPage(),

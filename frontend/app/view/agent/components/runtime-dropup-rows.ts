@@ -25,10 +25,10 @@ import {
     BACK_VALUE,
     disclosureRow,
     disclosureValue,
-    FREE_GROUP_NOTE,
+    freeGroupNote,
     freshRow,
     FRESH_VALUE,
-    GROK_SESSIONS_NOTE,
+    grokSessionsNote,
     parseCompactValue,
     parseDisclosureValue,
     parseRouteValue,
@@ -118,14 +118,14 @@ function addRoutesSection(s: DropupState, rows: Row[], options: OptionRow[]) {
     const add = adder(rows, options);
     add(freshRow(s.routes.fresh()));
     // Grok Build keeps a route's sessions in a home of their own, so the resume the row above offers can't cross.
-    if (s.props.providerId === "grok") rows.push({ kind: "note", section: "model", text: GROK_SESSIONS_NOTE });
+    if (s.props.providerId === "grok") rows.push({ kind: "note", section: "model", text: grokSessionsNote() });
     // AgentMux sees a compaction end only in Claude Code and Codex.
     for (const { route, rows: routeModels, firstFree } of routeRows(panel, s.props.contextTokens, !s.isHarness(), s.routes.fresh())) {
         const expanded = s.routes.isExpanded(route.id);
         add(disclosureRow(route, expanded));
         if (!expanded) continue;
         routeModels.forEach((row, i) => {
-            if (i === firstFree) rows.push({ kind: "note", section: "model", text: FREE_GROUP_NOTE });
+            if (i === firstFree) rows.push({ kind: "note", section: "model", text: freeGroupNote() });
             add(row);
         });
     }

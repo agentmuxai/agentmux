@@ -3,6 +3,7 @@
 //
 // A Tower pane's instance, loaded with the first one (tower.tsx).
 
+import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { TowerViewModel } from "./tower-model";
 import { TowerView } from "./tower-view";
@@ -14,7 +15,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         liveTitle: () => ({ text: model.viewName() }),
         settingsMenu: () => [
             {
-                label: "Share this computer's processes with paired devices",
+                label: t("towerInstance.share"),
                 type: "checkbox",
                 checked: model.sharing(),
                 click: () => model.setSharing(!model.sharing()),

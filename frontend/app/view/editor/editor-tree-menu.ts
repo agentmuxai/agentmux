@@ -5,6 +5,7 @@ import type { ContextMenuItem } from "@/app/components/context-menu";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import type { EditorViewModel } from "./editor-model";
+import { t } from "@/app/i18n/i18n";
 
 /** The question asked before something is thrown away. */
 export interface ConfirmRequest {
@@ -38,38 +39,38 @@ export function buildTreeContextMenuItems(
         // Background right-click → tree-level actions.
         const homeRoot = model.treeModel.rootsAtom().find((r) => r.isHome)?.path;
         if (!homeRoot) {
-            return [{ type: "action", label: "Refresh", icon: MENU_ICON.refresh, onSelect: () => void model.treeModel.refresh() }];
+            return [{ type: "action", label: t("toolchain.refresh"), icon: MENU_ICON.refresh, onSelect: () => void model.treeModel.refresh() }];
         }
         return [
-            { type: "action", label: "New File…", icon: MENU_ICON.newFile, onSelect: () => { void model.treeModel.expandFolder(homeRoot); actions.startNewEntry(homeRoot, "file"); } },
-            { type: "action", label: "New Folder…", icon: MENU_ICON.newFolder, onSelect: () => { void model.treeModel.expandFolder(homeRoot); actions.startNewEntry(homeRoot, "dir"); } },
+            { type: "action", label: t("editorTreeMenu.newFile"), icon: MENU_ICON.newFile, onSelect: () => { void model.treeModel.expandFolder(homeRoot); actions.startNewEntry(homeRoot, "file"); } },
+            { type: "action", label: t("editorTreeMenu.newFolder"), icon: MENU_ICON.newFolder, onSelect: () => { void model.treeModel.expandFolder(homeRoot); actions.startNewEntry(homeRoot, "dir"); } },
             { type: "separator" },
-            { type: "action", label: "Refresh", icon: MENU_ICON.refresh, onSelect: () => void model.treeModel.refresh() },
+            { type: "action", label: t("toolchain.refresh"), icon: MENU_ICON.refresh, onSelect: () => void model.treeModel.refresh() },
         ];
     }
     const name = path.split(/[/\\]/).pop() ?? path;
     if (isDir) {
         const isRoot = model.treeModel.rootsAtom().some((r) => r.path === path);
         const items: ContextMenuItem[] = [
-            { type: "action", label: "New File…", icon: MENU_ICON.newFile, onSelect: () => { void model.treeModel.expandFolder(path); actions.startNewEntry(path, "file"); } },
-            { type: "action", label: "New Folder…", icon: MENU_ICON.newFolder, onSelect: () => { void model.treeModel.expandFolder(path); actions.startNewEntry(path, "dir"); } },
+            { type: "action", label: t("editorTreeMenu.newFile"), icon: MENU_ICON.newFile, onSelect: () => { void model.treeModel.expandFolder(path); actions.startNewEntry(path, "file"); } },
+            { type: "action", label: t("editorTreeMenu.newFolder"), icon: MENU_ICON.newFolder, onSelect: () => { void model.treeModel.expandFolder(path); actions.startNewEntry(path, "dir"); } },
             { type: "separator" },
-            { type: "action", label: "Open in Terminal", icon: MENU_ICON.openTerminal, onSelect: () => void model.openInTerminal(path) },
+            { type: "action", label: t("editorTreeMenu.openInTerminal"), icon: MENU_ICON.openTerminal, onSelect: () => void model.openInTerminal(path) },
             { type: "action", label: revealInFileManagerLabel("folder"), icon: MENU_ICON.reveal, onSelect: () => void model.revealInExplorer(path) },
-            { type: "action", label: "Collapse Folder", onSelect: () => model.treeModel.collapseFolder(path) },
+            { type: "action", label: t("editorTreeMenu.collapse"), onSelect: () => model.treeModel.collapseFolder(path) },
         ];
         if (!isRoot) {
             items.push({ type: "separator" });
-            items.push({ type: "action", label: "Rename…", icon: MENU_ICON.rename, shortcut: "F2", onSelect: () => actions.startRename(path) });
+            items.push({ type: "action", label: t("editorTreeMenu.rename"), icon: MENU_ICON.rename, shortcut: "F2", onSelect: () => actions.startRename(path) });
             items.push({
                 type: "action",
-                label: "Delete",
+                label: t("vault.entries.delete"),
                 icon: MENU_ICON.delete,
                 danger: true,
                 onSelect: () => void model.deleteFile(path, true, (proceed) => {
                     actions.confirm({
-                        title: `Delete folder "${name}"?`,
-                        message: `This will permanently delete "${name}" and all its contents. This cannot be undone.`,
+                        title: t("editorTreeMenu.deleteFolderTitle", { name }),
+                        message: t("editorTreeMenu.deleteFolderMessage", { name }),
                         onConfirm: proceed,
                     });
                 }),
@@ -78,12 +79,12 @@ export function buildTreeContextMenuItems(
         return items;
     }
     return [
-        { type: "action", label: "Open", icon: MENU_ICON.open, onSelect: () => void model.openFile(path) },
-        { type: "action", label: "Open to the Side", icon: MENU_ICON.open, onSelect: () => void model.openToTheSide(path) },
-        { type: "action", label: "Open in New Tab", icon: MENU_ICON.open, onSelect: () => void model.openInNewTab(path) },
+        { type: "action", label: t("kanban.drawer.open"), icon: MENU_ICON.open, onSelect: () => void model.openFile(path) },
+        { type: "action", label: t("editorTreeMenu.openSide"), icon: MENU_ICON.open, onSelect: () => void model.openToTheSide(path) },
+        { type: "action", label: t("editorTreeMenu.openNewTab"), icon: MENU_ICON.open, onSelect: () => void model.openInNewTab(path) },
         { type: "separator" },
-        { type: "action", label: "Copy Path", icon: MENU_ICON.copy, onSelect: () => void actions.copy(path) },
-        { type: "action", label: "Copy Relative Path", icon: MENU_ICON.copy, onSelect: () => {
+        { type: "action", label: t("editorTreeMenu.copyPath"), icon: MENU_ICON.copy, onSelect: () => void actions.copy(path) },
+        { type: "action", label: t("editorTreeMenu.copyRelative"), icon: MENU_ICON.copy, onSelect: () => {
             const root = model.treeModel.rootsAtom().find((r) => path === r.path || path.startsWith(r.path + "/") || path.startsWith(r.path + "\\"));
             const rel = root ? path.slice(root.path.length).replace(/^[/\\]/, "") : path;
             void actions.copy(rel);
@@ -91,16 +92,16 @@ export function buildTreeContextMenuItems(
         { type: "separator" },
         { type: "action", label: revealInFileManagerLabel(), icon: MENU_ICON.reveal, onSelect: () => void model.revealInExplorer(path) },
         { type: "separator" },
-        { type: "action", label: "Rename…", icon: MENU_ICON.rename, shortcut: "F2", onSelect: () => actions.startRename(path) },
+        { type: "action", label: t("editorTreeMenu.rename"), icon: MENU_ICON.rename, shortcut: "F2", onSelect: () => actions.startRename(path) },
         {
             type: "action",
-            label: "Delete",
+            label: t("vault.entries.delete"),
             icon: MENU_ICON.delete,
             danger: true,
             onSelect: () => void model.deleteFile(path, false, (proceed) => {
                 actions.confirm({
-                    title: `Delete "${name}"?`,
-                    message: `This will permanently delete "${name}". This cannot be undone.`,
+                    title: t("editorTreeMenu.deleteFileTitle", { name }),
+                    message: t("editorTreeMenu.deleteFileMessage", { name }),
                     onConfirm: proceed,
                 });
             }),

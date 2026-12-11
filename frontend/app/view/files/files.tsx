@@ -5,11 +5,12 @@ import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import { baseName, META_PATH } from "./files-path";
 import { FILES_ZOOM } from "./files-zoom-parts";
+import { t } from "@/app/i18n/i18n";
 
 /** The pane's title: the folder's name, or "Files" before one is shown. */
 export function filesTitle(meta: MetaType | undefined): string {
     const path = meta?.[META_PATH];
-    if (typeof path !== "string" || path === "") return "Files";
+    if (typeof path !== "string" || path === "") return t("deeplinks.views.files");
     return baseName(path) || path;
 }
 
@@ -22,7 +23,7 @@ export function filesTitle(meta: MetaType | undefined): string {
 export const filesPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "files",
-    label: "Files",
+    get label() { return t("deeplinks.views.files"); },
     title: filesTitle,
     icon: "folder-open",
     defaultColor: "teal",
