@@ -23,9 +23,10 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
 import { ShareFaces } from "../people/share/share-faces";
 import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
+import { AtlasAgentIcon } from "./atlas-agent-icon";
 import { CardFacts } from "./atlas-card-facts";
 import { inContainer } from "./atlas-containers";
-import { edgePath, edgePoints } from "./atlas-edge-path";
+import { edgePath, edgePoints, type Pt } from "./atlas-edge-path";
 import { ExtraCard, ExtraNodes } from "./atlas-extras";
 import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
@@ -82,6 +83,8 @@ function Node(props: {
     host: HostStyle | undefined;
     /** Rings are drawn (more than one host). */
     ring: boolean;
+    /** The map's scale: under the shared floor the model badge is left off (atlas-agent-icon.tsx MIN_BADGE_SCALE). */
+    scale: number;
     selected: boolean;
     /** In the selection a fleet action reaches, or inside the box being dragged. */
     picked: boolean;
@@ -117,6 +120,7 @@ function Node(props: {
         >
             <span class="atlas-node__head">
                 <span class="atlas-node__top">
+                    <AtlasAgentIcon agent={a()} scale={props.scale} />
                     <span class="atlas-node__dot" />
                     <span class="atlas-node__name">{a().name}</span>
                     {/* Where the map is too small to list the tasks, how many there are. */}
@@ -253,6 +257,15 @@ function Card(props: {
 
 const NO_NODE_HEIGHTS: NodeHeights = new Map();
 
+/** The paths of the reports-to lines, for a task's number to keep clear of. */
+function reportLinePaths(data: AtlasData, layout: AtlasLayout): Pt[][] {
+    return data.graph().edges.flatMap((edge) => {
+        const from = layout.nodes.get(edge.from);
+        const to = layout.nodes.get(edge.to);
+        return from && to ? [edgePoints(from, to, layout.wrapped.get(edge.to) === edge.from, layout.gaps)] : [];
+    });
+}
+
 /** The map itself: the lines and a node per running agent, in map pixels. */
 function AtlasMap(props: {
     data: AtlasData;
@@ -274,13 +287,7 @@ function AtlasMap(props: {
     const framed = createMemo(() => new Set(shownAgents().filter(inContainer).map((a) => a.key)));
     const keepOut = createMemo(() => labelKeepOut(props.layout));
     // The lines of reports-to, for a task's number to keep clear of.
-    const reportLines = createMemo(() =>
-        props.data.graph().edges.flatMap((edge) => {
-            const from = props.layout.nodes.get(edge.from);
-            const to = props.layout.nodes.get(edge.to);
-            return from && to ? [edgePoints(from, to, props.layout.wrapped.get(edge.to) === edge.from, props.layout.gaps)] : [];
-        })
-    );
+    const reportLines = createMemo(() => reportLinePaths(props.data, props.layout));
     return (
         <div
             class="atlas-world"
@@ -335,6 +342,7 @@ function AtlasMap(props: {
                                 lines={props.lines}
                                 host={props.hosts.get(agent().machine)}
                                 ring={props.ring}
+                                scale={props.view.k}
                                 selected={props.selected === key}
                                 picked={props.picked(agent())}
                                 onSelect={props.onSelect}
