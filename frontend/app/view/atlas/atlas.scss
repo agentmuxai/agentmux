@@ -441,6 +441,22 @@
     min-width: 0;
 }
 
+// The agent's two icons: its harness, with the model answering as the small badge, as every other agent row draws
+// them. It keeps its own size and never shrinks; the name is what is cut.
+.atlas-node__icon {
+    flex: none;
+    overflow: visible;
+}
+
+// The harness was not reported: a muted ring the size of a mark, where the pair would be, so the name keeps its place.
+.atlas-node__icon--unknown {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--secondary-text-color);
+    font-size: var(--text-2xs);
+}
+
 .atlas-node__name {
     min-width: 0;
     overflow: hidden;

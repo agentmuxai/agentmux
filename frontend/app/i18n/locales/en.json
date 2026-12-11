@@ -3045,6 +3045,7 @@
     "atlas.layout.seatTip": "Every agent in one picture, under whom it reports to",
     "atlas.layout.aria": "Layout",
     "atlas.node.inContainer": "in a container",
+    "atlas.node.providerUnknown": "Its harness was not reported",
     "atlas.node.selected": "selected",
     "atlas.node.tasks": "Tasks: {{n}}",
     "atlas.node.moreTasks": "+{{n}} more",
