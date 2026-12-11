@@ -11,9 +11,15 @@
 // the content of a JSX child or one of those attributes written in braces, a string, a template literal, or the
 // string branches of a conditional, of ||, ?? and + (for example {open() ? "Hide" : "Show"}, label={`Save ${n}`}).
 //
-// What it cannot see, so a count of zero is not "the app is translated":
-//   - strings in .ts files (menus, command and setting registries, error messages and notices built in code,
-//     toasts, tray and window titles), and in the Rust side (srv and the host)
+// A second ratchet, with its own baseline `literals.code.baseline.json`, covers the tables the first one cannot see
+// (menus, command and setting registries, catalogs): in any .ts or .tsx file, words given to an object property named
+// label, title, description, tooltip, placeholder, hint, ariaLabel, message or detail. "Words" means the string starts
+// with a capital letter or has two words, so ids and enum values are not counted. A table built once at module level
+// should hold `get label() { return t("a.b"); }` or a `labelKey`, so a change of language reaches it.
+//
+// What neither can see, so a count of zero is not "the app is translated":
+//   - other strings built in code (returned sentences, notices and toasts passed as arguments, tray and window
+//     titles), and the Rust side (srv and the host)
 //   - text assembled from parts, or chosen by a function, before it reaches the JSX; text a component receives
 //     as a prop from such a file
 //   - text set from script (document.title, aria-live announcements, tooltips given to tip() or title set in
@@ -23,8 +29,8 @@
 //   - whether the translation is right, and layout when a translation is longer than the English
 //   - a string that is a code, a model name, a path or a keyword is counted though it should not be translated:
 //     list it in the baseline and leave it
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -32,16 +38,17 @@ import { describe, expect, it } from "vitest";
 const here = dirname(fileURLToPath(import.meta.url));
 const appDir = join(here, "..");
 const baselinePath = join(here, "literals.baseline.json");
+const codeBaselinePath = join(here, "literals.code.baseline.json");
 
 const ATTRIBUTES = new Set(["title", "aria-label", "ariaLabel", "placeholder", "alt", "label", "description", "tooltip", "text", "message"]);
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string, extensions = /\.tsx$/): string[] {
     const out: string[] = [];
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const path = join(dir, entry.name);
         if (entry.isDirectory()) {
-            if (entry.name !== "node_modules") out.push(...sourceFiles(path));
-        } else if (entry.name.endsWith(".tsx") && !/\.test\.tsx$/.test(entry.name)) {
+            if (entry.name !== "node_modules") out.push(...sourceFiles(path, extensions));
+        } else if (extensions.test(entry.name) && !/\.(test|spec)\.tsx?$|\.d\.ts$/.test(entry.name)) {
             out.push(path);
         }
     }
@@ -94,12 +101,52 @@ export function countLiterals(source: string, fileName = "file.tsx"): number {
     return count;
 }
 
-function currentCounts(): Record<string, number> {
+const TABLE_PROPERTIES = new Set(["label", "title", "description", "tooltip", "placeholder", "hint", "ariaLabel", "aria-label", "message", "detail"]);
+
+/** A capital first letter or two words: prose, not an id or an enum value. */
+const LOOKS_LIKE_WORDS = /^\s*\p{Lu}|\p{L}\s+\p{L}/u;
+
+/** The strings an expression can yield that read as words. */
+function wordStrings(node: ts.Expression): number {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return LOOKS_LIKE_WORDS.test(node.text) ? 1 : 0;
+    if (ts.isTemplateExpression(node)) {
+        const text = node.head.text + node.templateSpans.map((span) => span.literal.text).join("x");
+        const inner = node.templateSpans.reduce((n, span) => n + wordStrings(span.expression), 0);
+        return (LOOKS_LIKE_WORDS.test(text) ? 1 : 0) + inner;
+    }
+    if (ts.isParenthesizedExpression(node)) return wordStrings(node.expression);
+    if (ts.isConditionalExpression(node)) return wordStrings(node.whenTrue) + wordStrings(node.whenFalse);
+    if (ts.isBinaryExpression(node)) {
+        const op = node.operatorToken.kind;
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken) return wordStrings(node.right);
+        if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.PlusToken) {
+            return wordStrings(node.left) + wordStrings(node.right);
+        }
+    }
+    return 0;
+}
+
+/** How many words-like strings `source` gives to label-like object properties. */
+export function countTableLiterals(source: string, fileName = "file.ts"): number {
+    const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const tree = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind);
+    let count = 0;
+    const visit = (node: ts.Node) => {
+        if (ts.isPropertyAssignment(node) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))) {
+            if (TABLE_PROPERTIES.has(node.name.text)) count += wordStrings(node.initializer);
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(tree);
+    return count;
+}
+
+function currentCounts(count = countLiterals, extensions = /\.tsx$/): Record<string, number> {
     const counts: Record<string, number> = {};
-    for (const file of sourceFiles(appDir)) {
+    for (const file of sourceFiles(appDir, extensions)) {
         const text = readFileSync(file, "utf8");
         const key = "frontend/app/" + relative(appDir, file).replace(/\\/g, "/");
-        counts[key] = countLiterals(text, file);
+        counts[key] = count(text, file);
     }
     return counts;
 }
@@ -189,24 +236,44 @@ describe("countLiterals", () => {
     });
 });
 
-describe("literal text in the app", () => {
-    const baseline: Record<string, number> = JSON.parse(readFileSync(baselinePath, "utf8"));
-    const now = currentCounts();
+describe("countTableLiterals", () => {
+    it("counts words given to label-like properties, not ids, keys or other properties", () => {
+        const source = `export const rows = [
+            { id: "close", label: "Close", description: \`Close the \${kind} pane\` },
+            { label: busy ? "Stop it" : "go", title: t("a.b"), labelKey: "a.b", name: "Not counted" },
+            { message: "ok", detail: "rate_limit", get hint() { return t("c.d"); } },
+        ];`;
+        // "Close", the template and "Stop it".
+        expect(countTableLiterals(source)).toBe(3);
+    });
+});
+
+function writeOrCompare(now: Record<string, number>, path: string): void {
+    if (process.env.I18N_BASELINE_UPDATE === "1") {
+        const next = Object.fromEntries(
+            Object.entries(now)
+                .filter(([, n]) => n > 0)
+                .sort(([a], [b]) => a.localeCompare(b))
+        );
+        writeFileSync(path, JSON.stringify(next, null, 4) + "\n");
+        return;
+    }
+    const baseline: Record<string, number> = JSON.parse(readFileSync(path, "utf8"));
+    expect(ratchetProblems(now, baseline).stale, "run with I18N_BASELINE_UPDATE=1 to lower the baseline").toEqual([]);
+}
+
+describe.each([
+    { what: "literal text in the app", path: baselinePath, now: () => currentCounts() },
+    { what: "words in tables and code", path: codeBaselinePath, now: () => currentCounts(countTableLiterals, /\.tsx?$/) },
+])("$what", ({ path, now }) => {
+    const counts = now();
 
     it("is not more than the baseline allows", () => {
-        expect(ratchetProblems(now, baseline).over, "move the text into the dictionary, or list it in literals.baseline.json").toEqual([]);
+        const baseline: Record<string, number> = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+        expect(ratchetProblems(counts, baseline).over, `move the text into the dictionary, or list it in ${basename(path)}`).toEqual([]);
     });
 
     it("has come down as far as it can: a lower number is written to the baseline", () => {
-        if (process.env.I18N_BASELINE_UPDATE === "1") {
-            const next = Object.fromEntries(
-                Object.entries(now)
-                    .filter(([, n]) => n > 0)
-                    .sort(([a], [b]) => a.localeCompare(b))
-            );
-            writeFileSync(baselinePath, JSON.stringify(next, null, 4) + "\n");
-            return;
-        }
-        expect(ratchetProblems(now, baseline).stale, "run with I18N_BASELINE_UPDATE=1 to lower the baseline").toEqual([]);
+        writeOrCompare(counts, path);
     });
 });
