@@ -457,12 +457,6 @@
     order: 1;
 }
 
-// The open pane's Free tag: passive, beside the NATIVE / CONTAINER label.
-.agent-composer-strip-free {
-    display: inline-flex;
-    white-space: nowrap;
-}
-
 // Manual "Compact now" trigger — subtle chrome treatment (neutral, not a
 // loud CTA; Shell stays the strip's one
 // real call-to-action). Sits immediately adjacent to the context text,
