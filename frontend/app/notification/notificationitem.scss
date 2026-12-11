@@ -22,6 +22,8 @@
         // Clear of the close and pin buttons (absolute, top right): a long
         // title ran under the pin.
         padding-right: 72px;
+        // A long unbroken word (an id, a path) breaks inside the box instead of running on under those buttons.
+        overflow-wrap: anywhere;
 
         &.green {
             color: var(--success-text-color);
@@ -44,6 +46,21 @@
         opacity: 0.7;
         // A message of several lines (the attention toast's, one agent a line).
         white-space: pre-line;
+        // The same for a message: a path with no space in it wraps at the box's edge.
+        overflow-wrap: anywhere;
+
+        // A toast with no title starts with its message, which is then the line beside the buttons.
+        &:first-child {
+            padding-right: 72px;
+        }
+    }
+
+    // The text beside the icon takes the width left and no more. A flex child's minimum width is its content's,
+    // so a long unbroken word made the column wider than the toast, and the line ran under the copy and close
+    // buttons and past the edge; with a minimum of 0 the title's and the message's own padding and wrapping apply.
+    .notification-text {
+        flex: 1 1 auto;
+        min-width: 0;
     }
 
     // "Toast closes in 7s" (toast-countdown.tsx).
