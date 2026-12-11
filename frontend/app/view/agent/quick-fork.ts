@@ -47,6 +47,7 @@ import { Logger } from "@/util/logger";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { isContainerAgentType } from "@/util/runtime-kind";
+import { t } from "@/app/i18n/i18n";
 
 /** Block-meta key the non-Claude fallback banner (`ForkProviderFallbackBanner`,
  *  `agent-view.tsx`) reads. Set once, after a fork lands, when the
@@ -79,8 +80,8 @@ export interface QuickForkModel {
 function failedForkMessage(model: QuickForkModel, name: string): string {
     const held = model.sharedFolder;
     model.sharedFolder = null;
-    if (!held) return "The forked agent could not be launched.";
-    return `A container agent can write the folder ${name} works in. Open ${name} from the agent picker to go ahead.`;
+    if (!held) return t("quickFork.launchFailed");
+    return t("quickFork.sharedFolder", { name });
 }
 
 /**
@@ -300,7 +301,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
             // wrong (Codex's second-round review of PR #2746).
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: "Quick Fork failed",
+                title: t("quickFork.failed"),
                 message: failedForkMessage(model, forkedDef.name),
                 timestamp: new Date().toISOString(),
                 type: "error",
@@ -326,7 +327,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
         await cleanupPushedBlock();
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: "Quick Fork failed",
+            title: t("quickFork.failed"),
             message: e instanceof Error ? e.message : String(e),
             timestamp: new Date().toISOString(),
             type: "error",

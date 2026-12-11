@@ -199,7 +199,7 @@ function buildWidgetRows(): WidgetRow[] {
     const savedPorts = loadWidgetPorts();
     return EXTERNAL_WIDGETS.map((w) => ({
         id: w.id, label: w.label, icon: w.icon,
-        description: w.description, defaultPort: w.defaultPort,
+        get description() { return w.description; }, defaultPort: w.defaultPort,
         embedPath: w.embedPath, healthCheckPath: w.healthCheckPath,
         docsUrl: w.docsUrl, installKind: w.install.kind,
         installPkg: w.install.kind !== "manual" ? w.install.package : undefined,
