@@ -15,6 +15,9 @@ import { DEFAULT_THEME_LABEL, FEATURES, FEATURE_WIDGETS, MORNING_DRONE, featureP
 const read = (rel) => readFileSync(new URL(`../../../${rel}`, import.meta.url), "utf8");
 const THEMES = [...read("frontend/app/themes/omarchy/omarchy-themes.ts").matchAll(/id: "([^"]+)", label: "([^"]+)"/g)].map((m) => ({ id: m[1], label: m[2] }));
 const KINDS = JSON.parse(read("frontend/app/view/drone/drone-kinds.generated.json")).kinds.map((k) => k.kind);
+const ENGLISH = JSON.parse(read("frontend/app/i18n/locales/en.json"));
+/** The English name a pane's source gives its widget: a literal, or a getter that reads the dictionary. */
+const paneLabel = (source) => /label: "([^"]+)"/.exec(source)?.[1] ?? ENGLISH[/get label\(\) \{ return t\("([^"]+)"\)/.exec(source)?.[1]];
 
 describe("the feature highlights", () => {
     it("have distinct ids and shot ids", () => {
@@ -65,9 +68,9 @@ describe("the feature highlights", () => {
     it("name widgets as the app lists them", () => {
         const atlas = read("frontend/app/view/atlas/atlas.tsx");
         const drone = read("frontend/app/view/drone/drone.tsx");
-        expect(atlas).toContain(`label: "${FEATURE_WIDGETS.atlas.label}"`);
+        expect(paneLabel(atlas)).toBe(FEATURE_WIDGETS.atlas.label);
         expect(atlas).toContain(`icon: "${FEATURE_WIDGETS.atlas.icon}"`);
-        expect(drone).toContain(`label: "${FEATURE_WIDGETS.drone.label}"`);
+        expect(paneLabel(drone)).toBe(FEATURE_WIDGETS.drone.label);
         expect(drone).toContain(`icon: "${FEATURE_WIDGETS.drone.icon}"`);
     });
 
