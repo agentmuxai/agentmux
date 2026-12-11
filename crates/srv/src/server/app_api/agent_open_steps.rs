@@ -96,6 +96,13 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
             )
         });
     }
+    // The one lookup the picker and the Toolchain pane use too: AgentMux's install, else the user's own copy for a
+    // provider AgentMux doesn't install (agy). A harness AgentMux installs nothing of is answered here, before any
+    // install folder is looked at.
+    let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
+    if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
+        return Err(person_installed_missing(provider));
+    }
     let paths = agentmux_common::DataPaths::from_env()
         .ok_or_else(|| "DataPaths::from_env() failed".to_string())?;
     let npm_bin = crate::backend::cli_install::expected_bin(
@@ -105,13 +112,6 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
     )
     .to_string_lossy()
     .to_string();
-    // The one lookup the picker and the Toolchain pane use too:
-    // AgentMux's install, else the user's own copy for a provider
-    // AgentMux doesn't install (Kimi, Goose, …).
-    let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
-    if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
-        return Err(person_installed_missing(provider));
-    }
     let mut resolved_cli_path = located.unwrap_or_else(|| npm_bin.clone());
     if !std::path::Path::new(&resolved_cli_path).exists() {
         resolved_cli_path = install_missing_cli(&paths, provider, &npm_bin).await?;
