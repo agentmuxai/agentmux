@@ -16,7 +16,6 @@ import {
     freeTagFor,
     localTagFor,
     matchesFilters,
-    onFreeModelTag,
     plainNoteFor,
     providerFreeTag,
     type CardFilter,
@@ -301,12 +300,5 @@ describe("free models through a route", () => {
     it("gives none to a type no free route serves", () => {
         expect(providerFreeTag("muse", now)).toBeNull();
         expect(providerFreeTag("dsh", now)).toBeNull();
-    });
-
-    it("says a pane is on a free model only for a free variant", () => {
-        const on = { model: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra (free)", routeLabel: "OpenRouter" };
-        expect(onFreeModelTag("claude", on, now)!.lines[0]).toBe("Nemotron 3 Ultra via OpenRouter: no charge, requests are limited.");
-        expect(onFreeModelTag("claude", { ...on, model: "z-ai/glm-5.3" }, now)).toBeNull();
-        expect(onFreeModelTag("claude", null, now)).toBeNull();
     });
 });

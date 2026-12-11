@@ -222,16 +222,15 @@ describe("AgentComposerStrip — measured row layout", () => {
         columnGap = "4px";
         outerWidth = 200;
         const { container } = renderStrip();
-        // The Claude strip's Shell slot also holds the Free tag, one more child with a gap before it.
-        expect(narrowestOneRow(container)).toBe(568);
+        expect(narrowestOneRow(container)).toBe(560);
     });
 
     it("scales the gap inside a multi-child slot by the zoom as well, not only the gap between slots", () => {
         columnGap = "10px";
         outerWidth = 200;
         const { container } = renderStrip();
-        // 120 + 104 + (160 + 20 -> 184) + (110 + 2 x 20 -> 152, the Free tag a third child) = 560, plus 3 gaps of 8 x 2.
-        expect(narrowestOneRow(container)).toBe(608);
+        // 120 + 104 + (160 + 20 -> 184) + (110 + 20 -> 136) = 544, plus 3 gaps of 8 x 2.
+        expect(narrowestOneRow(container)).toBe(592);
     });
 
     it("reads the gap between a row's children from --space-2, 8 px when it can't", () => {
@@ -568,8 +567,8 @@ describe("AgentComposerStrip — the view eye", () => {
         const { container } = renderStrip({ authEmail: "alice@example.com", ...eyeProps });
         resizeTo(container, 1000);
         const slot = container.querySelector(".agent-composer-strip-log-btn")!.parentElement!;
-        const order = [...slot.children].map((el) => (el.matches(".runtime-badge") ? "badge" : el.matches(".agent-composer-strip-view") ? "eye" : el.matches(".agent-composer-strip-free") ? "free" : el.matches(".agent-composer-strip-log-btn") ? "shell" : "other"));
-        expect(order).toEqual(["free", "badge", "eye", "shell"]);
+        const order = [...slot.children].map((el) => (el.matches(".runtime-badge") ? "badge" : el.matches(".agent-composer-strip-view") ? "eye" : el.matches(".agent-composer-strip-log-btn") ? "shell" : "other"));
+        expect(order).toEqual(["badge", "eye", "shell"]);
         expect(layout(container).flatMap((r) => r.right)).toContain("hostShell");
     });
 

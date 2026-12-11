@@ -119,6 +119,11 @@ interface AgentCreateFormProps {
     onCancel: () => void;
     /** Creating: the panel can't be closed meanwhile. */
     onBusyChange?: (busy: boolean) => void;
+    /**
+     * Rendered last, directly above Cancel and Create, after every field: the
+     * free sign-up guide. One placement for every harness (#49860).
+     */
+    footer?: () => JSX.Element;
 }
 
 /**
@@ -583,6 +588,7 @@ export const AgentCreateForm = (props: AgentCreateFormProps): JSX.Element => {
                 <AgySignInRoutes />
             </Show>
             <BundlesField draft={draft} submitting={submitting} bundles={lists.realBundles} />
+            {props.footer?.()}
             <FormActions
                 submitting={submitting}
                 canSubmit={canSubmit}

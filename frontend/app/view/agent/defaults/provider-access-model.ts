@@ -113,14 +113,6 @@ export function providerFreeTag(provider: string, now: Date): AccessTag | null {
     };
 }
 
-/** The Free tag of a pane that is on a free route model now: that model, and the privacy line; null for any other. */
-export function onFreeModelTag(provider: string, model: { model: string; label: string; routeLabel: string } | null, now: Date): AccessTag | null {
-    const route = freeRouteFor(provider);
-    if (!route || !model?.model.endsWith(":free")) return null;
-    const lines = [t("access.pane.onFreeLead", { model: model.label.replace(" (free)", ""), route: model.routeLabel }), route.privacy.text];
-    return { label: "Free", tone: "accent", icon: "gift", lines, checked: checkedNote([route.privacy], now) };
-}
-
 /** The Local tag: the CLI documents a way to use a model on this computer. */
 export function localTagFor(access: ProviderAccess | undefined, now: Date): AccessTag | null {
     const local: LocalAccess | undefined = access?.local;

@@ -143,7 +143,7 @@ const accountsForTest = {
 
 // The Create step's own behaviour is AgentCreateForm.test.tsx's.
 vi.mock("./AgentCreateForm", async (importOriginal) => ({
-    AgentCreateForm: () => <div data-testid="agent-create-form" />,
+    AgentCreateForm: (props: any) => <div data-testid="agent-create-form">{props.footer?.()}</div>,
     createCreateDraft: (await importOriginal<typeof import("./AgentCreateForm")>()).createCreateDraft,
 }));
 
