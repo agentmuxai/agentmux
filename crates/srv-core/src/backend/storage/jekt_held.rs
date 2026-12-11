@@ -540,6 +540,13 @@ impl Store {
         Ok(())
     }
 
+    /// Remove one held message that is still unread, and say whether this call removed it: a message the inbox marked read since
+    /// the caller fetched it was received, and is left to its reader.
+    pub fn jekt_held_delete_unread(&self, request_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1 AND read_at_ms = 0", params![request_id])? > 0)
+    }
+
     /// Count a failed replay; returns the new attempt count.
     pub fn jekt_held_record_failure(&self, request_id: &str, error: &str) -> Result<i64, StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -837,6 +844,17 @@ mod idle_tests {
         assert_eq!(s.jekt_held_delete_expired(999).unwrap(), 0, "not yet");
         assert_eq!(s.jekt_held_delete_expired(1_000).unwrap(), 3, "whatever the hold reason");
         assert!(s.jekt_held_for_target("uid-y", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_the_call_that_removes_an_unread_message_removes_it() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&held("unread", "uid-y", 0)).unwrap();
+        s.jekt_held_insert(&held("read", "uid-y", 0)).unwrap();
+        s.jekt_held_mark_read("uid-y", &["read".to_string()], 5).unwrap();
+        assert!(!s.jekt_held_delete_unread("read").unwrap(), "received through the inbox: not this call's to remove");
+        assert!(s.jekt_held_delete_unread("unread").unwrap());
+        assert!(!s.jekt_held_delete_unread("unread").unwrap(), "only once");
     }
 
     #[test]
