@@ -14,6 +14,7 @@
  * ends it.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { toolDetailOf, toolNameOf } from "../../../agent-model/tool-descriptors";
 import type { DocumentNode, HiddenRunNode, ToolNode, ToolSeries, ToolSeriesStep } from "../../../agent-model/types";
 import { hiddenRunId } from "./verbosity";
@@ -71,7 +72,7 @@ function seriesOf(calls: ToolNode[], stillWaiting: boolean): ToolSeries {
     const steps = calls.map(
         (node): ToolSeriesStep => ({
             id: node.id,
-            label: toolDetailOf(node) || "Browser",
+            get label() { return toolDetailOf(node) || t("browserSeries.name"); },
             status: node.status,
             waiting: isGated(node) || (node === last && stillWaiting && answeredWaiting(node)),
         })
@@ -181,18 +182,18 @@ export function foldToolSeries(nodes: DocumentNode[], pinned: ReadonlySet<string
 
 /** The word for a step's state on the line and in the hover list. */
 export function stepStateText(step: Pick<ToolSeriesStep, "status" | "waiting">): string {
-    if (step.waiting) return "waiting for you";
+    if (step.waiting) return t("toolSeries.waiting");
     switch (step.status) {
         case "running":
-            return "running…";
+            return t("toolSeries.running");
         case "success":
-            return "done";
+            return t("swarm.background.done");
         case "failed":
-            return "failed";
+            return t("swarm.background.failed");
         case "denied":
-            return "denied";
+            return t("toolSeries.denied");
         case "canceled":
-            return "stopped";
+            return t("swarm.background.stopped");
         default:
             return step.status;
     }

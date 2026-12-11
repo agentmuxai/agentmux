@@ -40,6 +40,7 @@ import { splitSystemNotes } from "./system-notes";
 import { toolDetailOf, toolIcon } from "../../agent-model/tool-descriptors";
 import { parseSupervisorHeader } from "@/app/store/supervisor";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Detects the auto-generated startup payload by its literal first
@@ -131,7 +132,7 @@ export const UNPROVEN_SENDER = "?local-program";
 
 /** A jekt's sender as a person reads it: an unproven one says what sent it, not a name no agent carries. */
 export function jektSenderLabel(from: string): string {
-    return from === UNPROVEN_SENDER ? "a local program (unproven)" : from;
+    return from === UNPROVEN_SENDER ? t("streamParser.unprovenSender") : from;
 }
 
 /**
@@ -760,7 +761,7 @@ export class ClaudeCodeStreamParser {
                     params: event.params,
                     status: "awaiting_answer",
                     collapsed: false,
-                    summary: "❓ Waiting for your answer",
+                    get summary() { return `❓ ${t("streamParser.waitingForAnswer")}`; },
                     timestamp: callTimestamp,
                     question: {
                         type: "ask_user_question",
@@ -889,10 +890,10 @@ export class ClaudeCodeStreamParser {
         const methodIcon = AGENT_MESSAGE_ICONS[event.method] || "📨";
         const directionIcon = DIRECTION_ICONS[direction];
 
-        const summary =
+        const summary = () =>
             direction === "incoming"
-                ? `${directionIcon} From ${event.from} (${event.method})`
-                : `${methodIcon} To ${event.to} (${event.method})`;
+                ? `${directionIcon} ${t("streamParser.messageFrom", { from: event.from, method: event.method })}`
+                : `${methodIcon} ${t("streamParser.messageTo", { to: event.to, method: event.method })}`;
 
         return {
             type: "agent_message",
@@ -904,7 +905,7 @@ export class ClaudeCodeStreamParser {
             direction,
             timestamp: event.timestamp || Date.now(),
             collapsed: direction === "outgoing", // Collapse outgoing, expand incoming
-            summary,
+            get summary() { return summary(); },
         };
     }
 
@@ -1064,7 +1065,7 @@ export class ClaudeCodeStreamParser {
                     id: this.nextIdOf("note"),
                     text: supervisor ? supervisor.body : body.replace(/^\[AgentMux\] /, ""),
                     origin,
-                    ...(supervisor ? { detail: `${supervisor.mode} ${supervisor.n} of ${supervisor.of}` } : {}),
+                    get detail() { return supervisor ? t("streamParser.supervisorTurn", { mode: supervisor.mode, n: String(supervisor.n), of: String(supervisor.of) }) : undefined; },
                     ...(delay ? { delay } : {}),
                     ...(stamp ? { timestamp: stamp } : {}),
                 });

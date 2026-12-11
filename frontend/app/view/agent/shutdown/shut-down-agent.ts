@@ -12,6 +12,7 @@
  * its conversation is kept.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { errorDetail } from "@/app/notification/toast-debug";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -24,8 +25,6 @@ import { ShutdownConfirm } from "./shutdown-confirm";
 /** What srv says a shutdown would end (`self_quit::ShutdownPreview`). */
 export type ShutdownPreview = { working: boolean; claims: number; crons_targeting: string[] };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** Whether the shutdown asks first. */
 export function needsConfirm(p: ShutdownPreview): boolean {
     return p.working || p.claims > 0 || p.crons_targeting.length > 0;
@@ -34,16 +33,13 @@ export function needsConfirm(p: ShutdownPreview): boolean {
 /** The confirm's title and what ends, named. */
 export function shutdownConfirmText(name: string, p: ShutdownPreview): { title: string; description: string } {
     const parts: string[] = [];
-    if (p.working) parts.push("It is in the middle of a turn, which ends.");
-    if (p.claims > 0) parts.push(`${plural(p.claims, "work item it has claimed goes", "work items it has claimed go")} back to the pool.`);
+    if (p.working) parts.push(t("shutDownAgent.midTurn"));
+    if (p.claims > 0) parts.push(t("shutDownAgent.claims", { count: p.claims }));
     if (p.crons_targeting.length > 0) {
-        parts.push(
-            `${plural(p.crons_targeting.length, "cron job targets", "cron jobs target")} it (${p.crons_targeting.join(", ")}); ` +
-                `${p.crons_targeting.length === 1 ? "it is" : "they are"} kept.`
-        );
+        parts.push(t("shutDownAgent.crons", { count: p.crons_targeting.length, jobs: p.crons_targeting.join(", ") }));
     }
-    parts.push("The conversation is kept.");
-    return { title: `Shut down ${name}?`, description: parts.join(" ") };
+    parts.push(t("shutDownAgent.conversationKept"));
+    return { title: t("shutDownAgent.confirmTitle", { name }), description: parts.join(" ") };
 }
 
 async function shutDown(blockId: string, name: string, stopBackground: boolean): Promise<void> {
@@ -53,7 +49,7 @@ async function shutDown(blockId: string, name: string, stopBackground: boolean):
         if (summary?.status === "already_quitting") return;
         pushNotification({
             icon: "fa-power-off",
-            title: `${summary?.agent || name} shut down`,
+            title: t("shutDownAgent.done", { name: summary?.agent || name }),
             message: quitNoticeMessage(summary),
             timestamp: new Date().toISOString(),
             type: "info",
@@ -63,7 +59,7 @@ async function shutDown(blockId: string, name: string, stopBackground: boolean):
         endShutdownLog(blockId);
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `Couldn't shut down ${name}`,
+            title: t("shutDownAgent.failed", { name }),
             message: e instanceof Error ? e.message : String(e),
             timestamp: new Date().toISOString(),
             type: "error",

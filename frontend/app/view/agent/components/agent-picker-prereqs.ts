@@ -11,6 +11,7 @@ import { getPlatform } from "@/util/platformutil";
 import { resolveEffectiveLaunchProvider } from "../agent-launch-env";
 import { getProvider } from "../providers";
 import { needsProbe, prereqShortfall, shortfallLabel, type PrereqProbe } from "../providers/prereq-check";
+import { t } from "@/app/i18n/i18n";
 
 export function createPrereqs() {
     // System-tool prereq probe. Phase α of
@@ -69,10 +70,11 @@ export function createPrereqs() {
                     tool: r.tool,
                     label: shortfallLabel(r, shortfall),
                     installUrl: r.installUrls[platform],
-                    installLinkText:
-                        shortfall.kind === "too-old"
-                            ? `Update ${label}`
-                            : (r.installLinkText?.[platform] ?? `Install ${label}`),
+                    get installLinkText() {
+                        return shortfall.kind === "too-old"
+                            ? t("agentPrereqs.update", { name: label })
+                            : (r.installLinkText?.[platform] ?? t("settings.widgets.installAria", { name: label }));
+                    },
                 },
             ];
         });

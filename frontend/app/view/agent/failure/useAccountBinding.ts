@@ -26,6 +26,7 @@ import { computeAccountBindCandidates } from "./bind-account-candidates";
 import { boundLabel, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
 import { usePrepWindow, type PrepMeta } from "./prep-window";
 import { switchNotice } from "./switch-notice";
+import { t } from "@/app/i18n/i18n";
 
 /** Where the hook reads accounts and links from, and how it shows its picker; real ones by default. */
 export interface AccountBindingDeps {
@@ -228,22 +229,22 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
             if (notice) deps.notify(...notice);
             await refreshLinkedAccountId();
         } catch (e: any) {
-            deps.notify("error", `Couldn't switch to ${label}`, String(e?.message ?? e));
+            deps.notify("error", t("accountBinding.switchFailed", { name: label }), String(e?.message ?? e));
         }
     };
     // A sign-in that just added an account: the agent moves to it (now, or after its turn).
     const switchToNewAccount = (accountId: string) => {
         const all = deps.loadAccounts();
         const account = accountCache().find((a) => a.id === accountId) ?? all.find((a) => a.id === accountId);
-        void switchToId(accountId, account ? chipLabel(account, all) : "the new account");
+        void switchToId(accountId, account ? chipLabel(account, all) : t("accountBinding.newAccount"));
     };
     const onSwitchAccount = (e: MouseEvent) => {
         const current = linkedAccountId();
         const items: ContextMenuItem[] = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
         const actions: ContextMenuItem[] = [];
-        if (canLogIn()) actions.push({ label: "Log in", click: () => opts.onLogin?.() });
+        if (canLogIn()) actions.push({ label: t("failureRow.logIn"), click: () => opts.onLogin?.() });
         if (canSignInAnother()) {
-            actions.push({ label: "Sign in with another account\u2026", click: () => deps.signInAnother(opts.blockId, switchToNewAccount) });
+            actions.push({ label: t("accountBinding.signInAnother"), click: () => deps.signInAnother(opts.blockId, switchToNewAccount) });
         }
         if (items.length > 0 && actions.length > 0) items.push({ type: "separator" });
         items.push(...actions);

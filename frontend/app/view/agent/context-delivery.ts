@@ -22,6 +22,7 @@
 import { estimateTokenCount } from "@/util/format-count";
 import { contextCompactedNodeId, type CompactBoundaryData } from "./compact-boundary";
 import type { ContextDeliveryNode } from "../../agent-model/types";
+import { t } from "@/app/i18n/i18n";
 
 /** How Claude Code opens the summary. One of two signals; see `isSummaryFrame`. */
 const COMPACTION_SUMMARY_PREFIX = "This session is being continued from a previous conversation";
@@ -35,12 +36,12 @@ function asFrame(value: unknown): RawFrame | null {
     return value && typeof value === "object" ? (value as RawFrame) : null;
 }
 
-const REASON_LABEL: Record<ContextDeliveryNode["reason"], string> = {
-    startup: "new session",
-    clear: "after /clear",
-    compaction: "after compaction",
-    resume_fresh: "session continued",
-    command: "Claude Code command",
+const REASON_LABEL: Record<ContextDeliveryNode["reason"], () => string> = {
+    startup: () => t("contextDelivery.reasonStartup"),
+    clear: () => t("contextDelivery.reasonClear"),
+    compaction: () => t("contextDelivery.reasonCompaction"),
+    resume_fresh: () => t("contextDelivery.reasonResumeFresh"),
+    command: () => t("contextDelivery.reasonCommand"),
 };
 
 const MEMORY_KINDS = new Set(["global_memory", "personal_memory", "running_summary"]);
@@ -65,12 +66,12 @@ export function isTextCard(node: ContextDeliveryNode): boolean {
 /** The card's one-line title (spec §3.2). */
 export function contextDeliveryTitle(node: ContextDeliveryNode): string {
     if (isCompactionSummaryCard(node)) {
-        const how = node.trigger === "auto" ? "auto-compact" : node.trigger === "manual" ? "manual compact" : null;
-        return how ? `Agent given a summary of the conversation (${how})` : "Agent given a summary of the conversation";
+        const how = node.trigger === "auto" ? t("contextDelivery.autoCompact") : node.trigger === "manual" ? t("contextDelivery.manualCompact") : null;
+        return how ? t("contextDelivery.summaryTitleHow", { how }) : t("contextDelivery.summaryTitle");
     }
     if (isTextCard(node)) return node.items[0].name;
     const n = node.items.length;
-    const count = `${n} ${n === 1 ? "item" : "items"}`;
+    const count = t("contextDelivery.itemCount", { count: n });
     const indexed = node.items.filter((i) => i.delivered === "indexed").length;
     const leftOut = node.items.filter((i) => i.delivered === "omitted").length;
     const cut = node.items.filter((i) => i.delivered === "partial").length;
@@ -82,17 +83,17 @@ export function contextDeliveryTitle(node: ContextDeliveryNode): string {
         const inFull = node.items.filter(
             (i) => MEMORY_KINDS.has(i.kind) && !i.via && (i.delivered === undefined || i.delivered === "full")
         ).length;
-        parts.push(`${inFull} in full`, `${indexed} in index`);
+        parts.push(t("contextDelivery.inFull", { n: String(inFull) }), t("contextDelivery.inIndex", { n: String(indexed) }));
     }
-    if (leftOut > 0) parts.push(`${leftOut} left out`);
-    if (cut > 0) parts.push(`${cut} cut`);
+    if (leftOut > 0) parts.push(t("contextDelivery.leftOutCount", { n: String(leftOut) }));
+    if (cut > 0) parts.push(t("contextDelivery.cutCount", { n: String(cut) }));
     const tail = parts.join(" · ");
     // "Re-delivered" only after a compaction: a new session or /clear is a
     // first delivery, not a repeat.
     if (node.reason === "compaction" && node.items.every((i) => MEMORY_KINDS.has(i.kind))) {
-        return `Memory re-delivered after compaction · ${tail}`;
+        return t("contextDelivery.redelivered", { tail });
     }
-    return `Given to the agent · ${REASON_LABEL[node.reason]} · ${tail}`;
+    return t("contextDelivery.given", { reason: REASON_LABEL[node.reason](), tail });
 }
 
 /**
@@ -172,7 +173,7 @@ export function commandOutputNode(rawEvent: unknown, now: number): ContextDelive
         items: [
             {
                 kind: "command_output",
-                name: m[1] === "stderr" ? "Claude Code command error output" : "Claude Code command output",
+                get name() { return m[1] === "stderr" ? t("contextDelivery.commandErrorOutput") : t("contextDelivery.commandOutput"); },
                 sizeBytes: new TextEncoder().encode(body).length,
                 tokens: estimateTokenCount(body),
                 excerpt,
@@ -239,7 +240,7 @@ export class CompactionSummaryTracker {
             items: [
                 {
                     kind: "compaction_summary",
-                    name: "Conversation summary (written by Claude Code)",
+                    get name() { return t("contextDelivery.summaryItem"); },
                     sizeBytes: new TextEncoder().encode(text).length,
                     tokens: estimateTokenCount(text),
                     excerpt: compactionSummaryExcerpt(text),
@@ -256,18 +257,18 @@ export function rowBadge(item: { delivered?: string; reason?: string }): { label
     switch (item.delivered) {
         case "indexed":
             return {
-                label: "in index",
+                label: t("contextDelivery.badgeIndex"),
                 title: item.reason
-                    ? `Listed in the index, not in full: ${item.reason}`
-                    : "Listed by name and description. The agent reads the file when it is relevant.",
+                    ? t("contextDelivery.badgeIndexReason", { reason: item.reason })
+                    : t("contextDelivery.badgeIndexTitle"),
                 tone: "index",
             };
         case "omitted":
-            return { label: "left out", title: `Not given: ${item.reason ?? "the delivery was full"}`, tone: "cut" };
+            return { label: t("contextDelivery.badgeOmitted"), title: t("contextDelivery.badgeOmittedTitle", { reason: item.reason ?? t("contextDelivery.deliveryFull") }), tone: "cut" };
         case "partial":
             return {
-                label: "cut",
-                title: "Cut: only part of this fit in the delivery. The delivery says how much is left and where to read it.",
+                label: t("contextDelivery.badgeCut"),
+                title: t("contextDelivery.badgeCutTitle"),
                 tone: "cut",
             };
         default:
