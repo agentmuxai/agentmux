@@ -282,6 +282,15 @@ pub fn is_managed_install(provider_id: &str) -> bool {
     download_spec(provider_id).is_some() || crate::backend::cli_uv::uv_spec(provider_id).is_some()
 }
 
+/// A harness AgentMux installs nothing of (no npm package, no managed download: Antigravity CLI, a closed binary from Google's
+/// own installer). The copy the person has is the only one there is, so it is found on PATH or in its installer's folder
+/// whatever `cli:usepath` says: that setting chooses between AgentMux's copy and the person's, and here there is no first.
+pub fn is_person_installed(provider_id: &str) -> bool {
+    crate::backend::providers::get_provider(provider_id)
+        .is_some_and(|p| p.tier != crate::backend::providers::Tier::Custom && p.npm_package.is_empty())
+        && !is_managed_install(provider_id)
+}
+
 /// The pin a managed install of `provider_id` is keyed by.
 fn managed_version(provider_id: &str) -> Option<&'static str> {
     download_spec(provider_id)

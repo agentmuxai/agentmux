@@ -49,6 +49,45 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
     assert_eq!(unknown, None);
 }
 
+/// Antigravity CLI comes from Google's own installer and AgentMux installs none of it, so the copy on PATH is the one a launch
+/// runs, with no `cli:usepath`; a harness AgentMux does install is still not found on PATH until the person asks.
+#[tokio::test]
+async fn a_harness_agentmux_installs_nothing_of_is_found_on_path_without_the_setting() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let bin = tempfile::tempdir().unwrap();
+    for cli in ["agy", "claude", "grok"] {
+        let file = if cfg!(windows) { bin.path().join(format!("{cli}.cmd")) } else { bin.path().join(cli) };
+        std::fs::write(&file, if cfg!(windows) { "@echo off\r\n" } else { "#!/bin/sh\n" }).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![bin.path().to_path_buf()];
+    dirs.extend(std::env::split_paths(&old_path));
+    std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+
+    let agy = super::locate_provider_cli("agy").await;
+    let claude = super::locate_provider_cli("claude").await;
+    let grok = super::locate_provider_cli("grok").await;
+
+    std::env::set_var("PATH", old_path);
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    let agy = agy.expect("agy on PATH is found");
+    assert_eq!(agy.source, super::CliSource::SystemPath);
+    let found = std::fs::canonicalize(std::path::Path::new(&agy.path).parent().unwrap()).unwrap();
+    assert_eq!(found, std::fs::canonicalize(bin.path()).unwrap(), "{}", agy.path);
+    assert_eq!((claude, grok), (None, None), "AgentMux installs these: a copy on PATH is not theirs until asked for");
+    for (id, person) in [("agy", true), ("claude", false), ("grok", false), ("hermes", false), ("muse", false), ("no-such-provider", false)] {
+        assert_eq!(crate::backend::cli_download::is_person_installed(id), person, "{id}");
+    }
+}
+
 /// An agent made to run the copy on this computer finds the one on PATH whatever `cli:usepath` says, and as the user's own
 /// (never AgentMux's); the same lookup without that choice finds nothing, because AgentMux runs its own copy.
 #[tokio::test]

@@ -107,10 +107,14 @@ fn installer_folders_are_found_before_a_restart() {
         assert_eq!(hermes[1], home.join(".hermes").join("hermes-agent").join("venv").join("bin").join("hermes"));
     }
     assert!(super::hermes_install_paths(None, None).is_empty());
-    // Google's installer puts the Antigravity CLI in ~/.local/bin.
-    let agy = super::agy_install_paths(Some(home.clone()));
-    assert_eq!(agy, vec![home.join(".local").join("bin").join(if cfg!(windows) { "agy.exe" } else { "agy" })]);
-    assert!(super::agy_install_paths(None).is_empty());
+    // Google's installer puts the Antigravity CLI in %LOCALAPPDATA%\agy\bin on Windows and ~/.local/bin elsewhere.
+    let agy = super::agy_install_paths(Some(std::path::PathBuf::from("/l")), Some(home.clone()));
+    if cfg!(windows) {
+        assert_eq!(agy, vec![std::path::PathBuf::from("/l").join("agy").join("bin").join("agy.exe")]);
+    } else {
+        assert_eq!(agy, vec![home.join(".local").join("bin").join("agy")]);
+    }
+    assert!(super::agy_install_paths(None, None).is_empty());
 }
 
 #[test]
