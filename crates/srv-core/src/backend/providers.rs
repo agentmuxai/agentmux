@@ -405,7 +405,7 @@ pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
                 .map(std::path::PathBuf::from),
             dirs::home_dir(),
         ),
-        "agy" => agy_install_paths(dirs::home_dir()),
+        "agy" => agy_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
         "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
         _ => Vec::new(),
     }
@@ -421,11 +421,15 @@ pub fn apply_terminal_pane_meta(provider: &ProviderConfig, meta: &mut crate::bac
     }
 }
 
-/// Where Google's installer puts the Antigravity CLI: `~/.local/bin/agy` (`agy.exe` on Windows). Used only for a copy the person
-/// installed, or had Google's installer put in place at their request: AgentMux never bundles it.
-fn agy_install_paths(home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
-    let exe = if cfg!(windows) { "agy.exe" } else { "agy" };
-    home.map(|h| vec![h.join(".local").join("bin").join(exe)]).unwrap_or_default()
+/// Where Google's installer puts the Antigravity CLI (its `install.ps1` and `install.sh`, when no `--dir` is given):
+/// `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows, `~/.local/bin/agy` elsewhere. Used only for a copy the person installed, or
+/// had Google's installer put in place at their request: AgentMux never bundles it. A copy installed with `--dir` is on PATH.
+fn agy_install_paths(local_app_data: Option<std::path::PathBuf>, home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    if cfg!(windows) {
+        local_app_data.map(|d| d.join("agy").join("bin").join("agy.exe")).into_iter().collect()
+    } else {
+        home.map(|h| h.join(".local").join("bin").join("agy")).into_iter().collect()
+    }
 }
 
 /// Where Hermes Agent's own installer puts its program: the venv of its checkout, `%LOCALAPPDATA%\hermes\hermes-agent`

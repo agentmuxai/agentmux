@@ -998,7 +998,8 @@ async fn resolve_by_download(
 /// pane can't disagree (SPEC_AGENT_PICKER_INLINE_CREATE_2026_10_18.md §1).
 /// `None` for an unknown provider.
 pub(crate) async fn locate_provider_cli(provider_id: &str) -> Option<LocatedCli> {
-    locate_provider_cli_with(provider_id, crate::backend::providers::uses_path_cli(provider_id)).await
+    let use_path = crate::backend::providers::uses_path_cli(provider_id) || crate::backend::cli_download::is_person_installed(provider_id);
+    locate_provider_cli_with(provider_id, use_path).await
 }
 
 /// [`locate_provider_cli`]'s path, for the ambient calls: registered once at startup (`ambient::cli_locator`).

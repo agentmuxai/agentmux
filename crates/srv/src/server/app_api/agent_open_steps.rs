@@ -108,14 +108,25 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
     // The one lookup the picker and the Toolchain pane use too:
     // AgentMux's install, else the user's own copy for a provider
     // AgentMux doesn't install (Kimi, Goose, …).
-    let mut resolved_cli_path = crate::server::cli_handlers::locate_provider_cli(provider.id)
-        .await
-        .map(|l| l.path)
-        .unwrap_or_else(|| npm_bin.clone());
+    let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
+    if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
+        return Err(person_installed_missing(provider));
+    }
+    let mut resolved_cli_path = located.unwrap_or_else(|| npm_bin.clone());
     if !std::path::Path::new(&resolved_cli_path).exists() {
         resolved_cli_path = install_missing_cli(&paths, provider, &npm_bin).await?;
     }
     Ok(resolved_cli_path)
+}
+
+/// A harness AgentMux installs nothing of, and the person has no copy of: where it looked, and Google's own way to get one.
+fn person_installed_missing(provider: &providers::ProviderConfig) -> String {
+    let folders: Vec<String> = providers::known_install_paths(provider.id).iter().map(|p| p.display().to_string()).collect();
+    let looked = if folders.is_empty() { "this computer's PATH".to_string() } else { format!("this computer's PATH or in {}", folders.join(", ")) };
+    format!(
+        "CLI_NOT_AVAILABLE: {} not found on {looked}. AgentMux does not install it: get it from Google (https://antigravity.google/cli), then try again.",
+        provider.cli_command
+    )
 }
 
 /// Install the provider's pinned CLI because it is not on disk: the path of the new install, or why it could not be had.
