@@ -30,7 +30,7 @@ vi.mock("@floating-ui/dom", () => ({
     shift: vi.fn(() => ({})),
 }));
 
-import { AgentSeatPanel, NO_SHARED_DEFINITION_NOTE } from "./AgentSeatPanel";
+import { AgentSeatPanel, noSharedDefinitionNote } from "./AgentSeatPanel";
 
 const def = (id: string, name: string, seat?: AgentSeat, is_seeded = 0) => ({ id, name, is_seeded, seat });
 
@@ -113,7 +113,7 @@ describe("AgentSeatPanel", () => {
         render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
         await waitFor(() => expect(roleSelect().value).toBe("worker"));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
-        expect(await screen.findByText(NO_SHARED_DEFINITION_NOTE)).toBeInTheDocument();
+        expect(await screen.findByText(noSharedDefinitionNote())).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Clear" }));
         expect(await screen.findByText(/already reports to this agent/)).toBeInTheDocument();
     });
