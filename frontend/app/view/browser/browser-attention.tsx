@@ -12,7 +12,7 @@ import { tip } from "@/app/element/tip";
 import { useMotion } from "@/app/motion/solid";
 import { agentDisplayName, followAgentNames } from "@/app/store/agent-names";
 import { attentionLook, dialogMessage } from "./attention-kinds";
-import { asksEachLine, hasEnterSpacePower, hasTerminalPower, hasUploadsPower, LATE_PROMPT_LIMIT, LINE_PREVIEW_CHARS, minutesLabel, siteLabel } from "./bypass";
+import { asksEachLine, hasEnterSpacePower, hasTerminalPower, hasUploadsPower, latePromptLimit, LINE_PREVIEW_CHARS, minutesLabel, siteLabel } from "./bypass";
 import type { BrowserViewModel } from "./browser-model";
 
 type Part = { attention: Accessor<BrowserAttention> };
@@ -273,7 +273,7 @@ function AttentionDetails(props: Part & LineView): JSX.Element {
             </Show>
             <Show when={a().kind === "bypass" && hasTerminalPower(a().powers) && !asksEachLine(a().powers)}>
                 <div class="browser-attention-target">
-                    <Rich k="browser.attention.bypassTerminal" params={{ sites: sitesOf(a()), limit: LATE_PROMPT_LIMIT }} />
+                    <Rich k="browser.attention.bypassTerminal" params={{ sites: sitesOf(a()), limit: latePromptLimit() }} />
                 </div>
             </Show>
             <Show when={a().kind === "bypass" && hasEnterSpacePower(a().powers)}>

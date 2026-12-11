@@ -225,7 +225,7 @@ function EditorTreeColumn(props: {
             <div
                 class="editor-tree-resize-handle"
                 onMouseDown={props.onResize}
-                {...tip("Drag to resize file tree", { label: true })}
+                {...tip(t("editorView.resizeTree"), { label: true })}
             />
         </>
     );
@@ -347,7 +347,7 @@ function EditorTabBar(props: {
         const why = rename.refusal(tab.payload);
         return [
             {
-                label: tab.payload.isScratch ? "Save As…" : "Rename…",
+                label: tab.payload.isScratch ? t("editorView.saveAs") : t("editorTreeMenu.rename"),
                 icon: tab.payload.isScratch ? MENU_ICON.saveAs : MENU_ICON.rename,
                 enabled: !why,
                 sublabel: why ?? undefined,
@@ -384,7 +384,7 @@ function EditorTabBar(props: {
                 pathOf={(t) => (t.payload.isScratch || isDroppedPath(t.payload.filePath) ? undefined : t.payload.filePath || undefined)}
                 // Not while one of its boxes is open: the path would sit on the line under the box.
                 tooltipOff={(t) => saveAs.saveAsTabId() === t.id || naming(t.id)}
-                addTitle={`New scratch buffer (${keyLabel("ctrl+t")})`}
+                addTitle={t("editorView.newScratch", { keys: keyLabel("ctrl+t") })}
                 // Not while one of its boxes is open: the drag would take
                 // the box's text selection.
                 canDrag={(t) => saveAs.saveAsTabId() !== t.id && !naming(t.id)}
@@ -442,7 +442,7 @@ function EditorBody(props: {
                     <div
                         class="editor-preview-divider"
                         onMouseDown={props.onPreviewResize}
-                        {...tip("Drag to resize preview", { label: true })}
+                        {...tip(t("editorView.resizePreview"), { label: true })}
                     />
                 </Show>
                 <Show when={isMarkdown() && model.editorMode() !== "source"}>
@@ -478,7 +478,7 @@ function EditorDialogs(props: { tree: TreeMenu }): JSX.Element {
                         scope="pane"
                         title={dc().title}
                         description={dc().message}
-                        confirmLabel={dc().confirmLabel ?? t("editorView.confirmDelete")}
+                        confirmLabel={dc().confirmLabel ?? t("vault.entries.delete")}
                         destructive
                         onConfirm={() => { dc().onConfirm(); tree.setDeleteConfirm(null); }}
                         onCancel={() => tree.setDeleteConfirm(null)}

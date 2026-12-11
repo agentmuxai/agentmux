@@ -6,6 +6,7 @@
 // components and the validators.
 
 import type { BlockKind } from "./drone-types";
+import { t } from "@/app/i18n/i18n";
 
 interface BlockHandleSpec {
     /** xyflow handle id; "in" / "out" by convention. */
@@ -33,8 +34,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     variables: {
         kind: "variables",
         emoji: "🔢",
-        label: "Variables",
-        description: "Declare drone-scope variables. Read via {{var.name}}; any {{reference}} takes filters: {{a.log | tail:20 | lower}} (tail, head, json:path, lower, trunc, default, jsonstr: text safe inside a JSON string).",
+        get label() { return t("droneBlocks.variables.label"); },
+        get description() {
+            return t("droneBlocks.variables.description");
+        },
         color: "#a855f7",
         defaultData: {
             entries: [{ name: "example", value: "hello" }],
@@ -45,8 +48,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     agent: {
         kind: "agent",
         emoji: "🤖",
-        label: "Agent",
-        description: "Run an agent with a per-call task prompt.",
+        get label() { return t("deeplinks.views.agent"); },
+        get description() {
+            return t("droneBlocks.agent.description");
+        },
         color: "#3b82f6",
         defaultData: {
             // Phase 1.5: forge_agent_id was replaced by AgentRef (#835).
@@ -65,8 +70,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     message: {
         kind: "message",
         emoji: "✉️",
-        label: "Message",
-        description: "Send an agent a note. Every {{...}} value is put in as quoted data.",
+        get label() { return t("drone.field.message"); },
+        get description() {
+            return t("droneBlocks.message.description");
+        },
         color: "#06b6d4", // colour: fixed (the block's identity colour)
         defaultData: {
             to: "",
@@ -78,8 +85,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     task: {
         kind: "task",
         emoji: "📋",
-        label: "Task",
-        description: "File a Kanban task. Every {{...}} value is put in as quoted data.",
+        get label() { return t("drone.field.task"); },
+        get description() {
+            return t("droneBlocks.task.description");
+        },
         color: "#f59e0b", // colour: fixed (the block's identity colour)
         defaultData: {
             title: "",
@@ -93,8 +102,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     notify: {
         kind: "notify",
         emoji: "🔔",
-        label: "Notify",
-        description: "Tell the operator, as a notification. The title is fixed; every {{...}} value in the text is put in as quoted data.",
+        get label() { return t("droneBlocks.notify.label"); },
+        get description() {
+            return t("droneBlocks.notify.description");
+        },
         color: "#ec4899", // colour: fixed (the block's identity colour)
         defaultData: {
             title: "",
@@ -106,8 +117,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     app_query: {
         kind: "app_query",
         emoji: "🔎",
-        label: "App query",
-        description: "Read AgentMux's own state: MuxBus, one agent, Kanban tasks, LAN peers or recent job runs. Read-only.",
+        get label() { return t("droneBlocks.appQuery.label"); },
+        get description() {
+            return t("droneBlocks.appQuery.description");
+        },
         color: "#14b8a6", // colour: fixed (the block's identity colour)
         defaultData: {
             query: "muxbus",
@@ -123,8 +136,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     spawn: {
         kind: "spawn",
         emoji: "🚀",
-        label: "Spawn",
-        description: "Start a worker of an agent with a brief. The leader is fixed; every {{...}} value in the brief is put in as quoted data. The person is told first unless their settings allow it.",
+        get label() { return t("droneBlocks.spawn.label"); },
+        get description() {
+            return t("droneBlocks.spawn.description");
+        },
         color: "#8b5cf6", // colour: fixed (the block's identity colour)
         defaultData: {
             leader: "",
@@ -139,7 +154,9 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
         kind: "api",
         emoji: "🌐",
         label: "API",
-        description: "Make an HTTP request. Headers and body support {{...}}. A Vault entry can supply the Authorization header.",
+        get description() {
+            return t("droneBlocks.api.description");
+        },
         color: "#10b981",
         defaultData: {
             method: "GET",
@@ -153,8 +170,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     condition: {
         kind: "condition",
         emoji: "🔀",
-        label: "Condition",
-        description: "Boolean expression: a == b, or combine with && || ! ( ) and contains, matches, in_set, exists. Output `result` is true / false.",
+        get label() { return t("droneBlocks.condition.label"); },
+        get description() {
+            return t("droneBlocks.condition.description");
+        },
         color: "#eab308",
         defaultData: {
             expr: "",
@@ -168,8 +187,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     once: {
         kind: "once",
         emoji: "1️⃣",
-        label: "Once",
-        description: "Do this once for this key: the first run to reach it with a key goes out of `true`, a later run with the same key goes out of `false`. Keys are kept per drone on this computer.",
+        get label() { return t("jobs.fields.trigger.once"); },
+        get description() {
+            return t("droneBlocks.once.description");
+        },
         color: "#f59e0b", // colour: fixed (the block's identity colour)
         defaultData: {
             key: "",
@@ -183,8 +204,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     approval: {
         kind: "approval",
         emoji: "✋",
-        label: "Approval",
-        description: "Stop the run and ask the person. The card shows what is proposed and the items it was made from, with the ones from outside text marked. A yes goes on; a no, and silence, fail the block (approval_rejected, approval_timeout).",
+        get label() { return t("droneBlocks.approval.label"); },
+        get description() {
+            return t("droneBlocks.approval.description");
+        },
         color: "#ef4444", // colour: fixed (the block's identity colour)
         defaultData: {
             title: "",
@@ -196,8 +219,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     transform: {
         kind: "transform",
         emoji: "🧮",
-        label: "Transform",
-        description: "Shape a list or object with a chain of operations (map, filter, pick, sort, group, count, sum...). No code runs.",
+        get label() { return t("droneBlocks.transform.label"); },
+        get description() {
+            return t("droneBlocks.transform.description");
+        },
         color: "#14b8a6", // colour: fixed (the block's identity colour)
         defaultData: {
             input: "",
@@ -209,8 +234,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     wait: {
         kind: "wait",
         emoji: "⏳",
-        label: "Wait",
-        description: "Stop the run for a time (for: 30m, until: 2026-12-01T09:00:00Z) or for an event (on: a name; the run's Waiting event gives the key that ends it). It holds no process while it waits.",
+        get label() { return t("droneBlocks.wait.label"); },
+        get description() {
+            return t("droneBlocks.wait.description");
+        },
         color: "#64748b", // colour: fixed (the block's identity colour)
         defaultData: {
             for: "30m",
@@ -221,8 +248,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     join: {
         kind: "join",
         emoji: "🔗",
-        label: "Join",
-        description: "Bring branches that split back together. mode: all (default), any or n_of_m (with n). on_branch_error: fail (default) or skip, which leaves a failed branch out. What each branch said is {{this.outputs.<block>}}.",
+        get label() { return t("droneBlocks.join.label"); },
+        get description() {
+            return t("droneBlocks.join.description");
+        },
         color: "#64748b", // colour: fixed (the block's identity colour)
         defaultData: {
             mode: "all",
@@ -233,8 +262,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     run: {
         kind: "run",
         emoji: "⚙️",
-        label: "Run",
-        description: "Run a fixed command in a container with no network and only the folders it is given (mounts). command is a list: the program, then its arguments (no shell). Values from outside the drone (an event, a web response, an agent's answer) are refused in command, env and cwd. What it printed is {{this.stdout}}, {{this.stderr}} and {{this.exit_code}}. A non-zero exit fails the block unless it is in ok_exit_codes. timeout_seconds is at most 3600 (5 minutes when absent).",
+        get label() { return t("infoCard.run"); },
+        get description() {
+            return t("droneBlocks.run.description");
+        },
         color: "#a16207", // colour: fixed (the block's identity colour)
         defaultData: {
             command: [],
@@ -246,8 +277,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     drone: {
         kind: "drone",
         emoji: "🧩",
-        label: "Drone",
-        description: "Call another drone as a step. It runs on this run's remaining budget and is stopped with it. Inputs are read by the callee as {{trigger.name}}; what its Response says is {{this.value}}. A drone cannot call itself, and calls nest at most 4 deep.",
+        get label() { return t("deeplinks.views.drone"); },
+        get description() {
+            return t("droneBlocks.drone.description");
+        },
         color: "#0ea5e9", // colour: fixed (the block's identity colour)
         defaultData: {
             drone: "",
@@ -259,8 +292,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     foreach: {
         kind: "foreach",
         emoji: "🔁",
-        label: "For each",
-        description: "Run one block once per item of a list. Reads {{item}} and {{index}}; results come out as a list.",
+        get label() { return t("droneBlocks.foreach.label"); },
+        get description() {
+            return t("droneBlocks.foreach.description");
+        },
         color: "#6366f1", // colour: fixed (the block's identity colour)
         defaultData: {
             items: "",
@@ -274,8 +309,10 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     response: {
         kind: "response",
         emoji: "🏁",
-        label: "Response",
-        description: "Terminal output. Exactly one per drone.",
+        get label() { return t("droneBlocks.response.label"); },
+        get description() {
+            return t("droneBlocks.response.description");
+        },
         color: "#ef4444",
         defaultData: {
             template: "",

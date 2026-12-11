@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+
 // Bypass in an agent-driven browser pane: which sites a grant covers
 // (SPEC_BROWSER_PANE_BYPASS_2026_10_16.md §4.2). srv decides; this is the
 // same rule, so the header can show "paused" when the page leaves them.
@@ -39,7 +41,7 @@ export function originCovered(origins: string[], url: string | undefined): boole
 export const BYPASS_MINUTES = [15, 60, 240] as const;
 
 export function minutesLabel(m: number): string {
-    return m >= 60 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} min`;
+    return m >= 60 ? t("bypass.hours", { count: m / 60 }) : t("bypass.minutes", { minutes: String(m) });
 }
 
 /** Does a grant (or a request for one) carry the terminal power, either form? */
@@ -72,12 +74,12 @@ export interface PowerChip {
 export function powerChips(powers: readonly string[] | undefined): PowerChip[] {
     const chips: PowerChip[] = [];
     if (asksEachLine(powers)) {
-        chips.push({ label: "Terminal, asks", tip: "It types in the terminal, asking you before each line runs" });
+        chips.push({ label: t("bypass.terminalAsks"), tip: t("bypass.terminalAsksTip") });
     } else if (hasTerminalPower(powers)) {
-        chips.push({ label: "Terminal", tip: "It runs commands in the terminal" });
+        chips.push({ label: t("deeplinks.views.term"), tip: t("bypass.terminalTip") });
     }
-    if (hasEnterSpacePower(powers)) chips.push({ label: "Enter and Space", tip: "It presses Enter and Space, each as the click it is" });
-    if (hasUploadsPower(powers)) chips.push({ label: "Uploads", tip: "It fills a file chooser the page opens, from files in its workspace" });
+    if (hasEnterSpacePower(powers)) chips.push({ label: t("bypass.enterSpace"), tip: t("bypass.enterSpaceTip") });
+    if (hasUploadsPower(powers)) chips.push({ label: t("bypass.uploads"), tip: t("bypass.uploadsTip") });
     return chips;
 }
 
@@ -93,10 +95,10 @@ export function siteLabel(origin: string): string {
  *  request banner and Settings): the check for a password prompt between
  *  lines waits about 2.6 seconds, so a prompt that appears later can still
  *  get the next line typed into it. */
-export const LATE_PROMPT_LIMIT =
-    "Between lines the agent waits about 2.6 seconds and reads the screen for a password or code prompt before it types the next line, so a prompt that appears later (ssh to a slow host, say) can still get the next line typed into it. Run such a command yourself.";
+export const latePromptLimit = (): string =>
+    t("bypass.latePrompt");
 
 /** The strip's time note: a standing grant has no clock. */
 export function leftLabel(always: boolean | undefined, minutesLeft: number): string {
-    return always ? "always, until you revoke it in Settings" : `${minutesLeft} min left`;
+    return always ? t("bypass.always") : t("bypass.minutesLeft", { minutes: String(minutesLeft) });
 }

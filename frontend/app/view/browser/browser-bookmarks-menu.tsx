@@ -15,6 +15,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { findBookmark, toggleBookmark } from "./browser-bookmarks-logic";
 import type { BrowserViewModel } from "./browser-model";
 import { plainError } from "./plain-error";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * A saved bookmark's favicon, falling back to the app's existing "no
@@ -118,7 +119,7 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
             }
             setHasLoadedBookmarksOnce(true);
         } catch (e) {
-            setBookmarksError(plainError(e, "load your bookmarks", (m) => `Failed to load bookmarks: ${m}`));
+            setBookmarksError(plainError(e, "load your bookmarks", (error) => t("browserBookmarks.loadFailed", { error })));
         } finally {
             setBookmarksLoading(false);
         }
@@ -142,7 +143,7 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
             await RpcApi.SetBookmarksCommand(TabRpcClient, { bookmarks: next });
         } catch (e) {
             setBookmarks(previous);
-            setBookmarksError(plainError(e, "save your bookmarks", (m) => `Failed to save bookmarks: ${m}`));
+            setBookmarksError(plainError(e, "save your bookmarks", (error) => t("browserBookmarks.saveFailed", { error })));
         }
     };
 
@@ -196,7 +197,7 @@ export function useStartPage(model: BrowserViewModel): StartPage {
         try {
             await RpcApi.SetBrowserStartPageCommand(TabRpcClient, { url });
         } catch (e) {
-            setStartPageError(plainError(e, "save the Home page", (m) => `Failed to save the Home page: ${m}`));
+            setStartPageError(plainError(e, "save the Home page", (error) => t("browserBookmarks.homeSaveFailed", { error })));
         }
     };
 
@@ -227,7 +228,7 @@ export function useBookmarkMenuItems(
             // cannot carry, and a static one would look broken next to every other spinner in this
             // codebase. A label-only row for this brief, local-file-read loading state is honest rather
             // than a fake, non-spinning spinner (#2730).
-            return [{ label: "Loading…" }];
+            return [{ label: t("kanban.drawer.loading") }];
         }
         const items: MenuEntry[] = [];
         if (model.urlAtom()) {
@@ -238,12 +239,12 @@ export function useBookmarkMenuItems(
             // check-or-blank glyph, which would make the house icon never render at all for this
             // always-boolean row (#3288).
             items.push({
-                label: model.urlAtom() === browserStartPageAtom() ? "This Is Your Home Page" : "Set as Home Page",
+                label: model.urlAtom() === browserStartPageAtom() ? t("browserBookmarks.isHome") : t("browserBookmarks.setHome"),
                 icon: "house",
                 onSelect: startPage.setCurrentAsStartPage,
             });
             items.push({
-                label: list.currentBookmark() ? "Remove Bookmark" : "Bookmark This Page",
+                label: list.currentBookmark() ? t("browserBookmarks.remove") : t("browserBookmarks.add"),
                 icon: "star",
                 onSelect: list.toggleCurrentBookmark,
             });
@@ -260,9 +261,9 @@ export function useBookmarkMenuItems(
             }
         } else if (items.length > 0) {
             items.push({ label: "", divider: true });
-            items.push({ label: "No bookmarks yet", icon: "bookmark" });
+            items.push({ label: t("browserBookmarks.none"), icon: "bookmark" });
         } else {
-            items.push({ label: "No bookmarks yet", icon: "bookmark" });
+            items.push({ label: t("browserBookmarks.none"), icon: "bookmark" });
         }
         return items;
     });
