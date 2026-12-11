@@ -444,34 +444,28 @@ fn tell_sender_of(receipt: &str, kept: &crate::backend::jekt_receipts::Kept) {
     crate::backend::jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, kept);
 }
 
-/// A receipt owed for a relayed message that is about to be delivered: its id and the hash of its signed bytes, and the two
-/// agents (the one it was for, the one that sent it). Only for an envelope that asked for one (`receipt: true`).
-pub(super) struct Owed {
-    msg: String,
-    env: String,
-    from: String,
-    to: String,
-}
+/// The receipt a relayed message is owed (`Owed::of`), taken before it is delivered or held.
+pub(super) use crate::backend::jekt_receipts::Owed;
 
-/// The receipt `req` is owed, if its signed envelope asked for one. Never for a receipt, and never without a named sender.
+/// The receipt `req` is owed, if its signed envelope asked for one.
 pub(super) fn owed_receipt(req: &InjectionRequest) -> Option<Owed> {
-    if req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
-        return None;
-    }
-    let due = req.v2.as_ref()?.due.as_deref()?;
-    let to = req.source_agent.clone().filter(|s| !s.is_empty())?;
-    Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to })
+    Owed::of(req)
 }
 
-/// The message was delivered to its agent: send its sender the `delivered` receipt, signed with this install's key (the one
-/// the sender's machine checks it against). Quiet when it can't be made; it never fails the delivery.
+/// The message was delivered to its agent: send its sender the `delivered` receipt. Quiet when it can't be made; it never fails
+/// the delivery.
 pub(super) fn send_delivered(owed: Option<Owed>) {
-    use crate::backend::jekt_receipts::{self, State};
-    let Some(o) = owed else { return };
-    let Some(wan) = crate::backend::storage::wan_identity::global() else { return };
-    let Ok(me) = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()) else { return };
-    let Some(line) = jekt_receipts::make(&me.private_key, &o.msg, &o.env, State::Delivered, None, now_unix_secs()) else { return };
-    crate::muxbus::server_hooks::hooks().send_receipt(jekt_receipts::request(&o.from, &o.to, line));
+    if let Some(o) = owed {
+        o.send(crate::backend::jekt_receipts::State::Delivered);
+    }
+}
+
+/// The message was kept here for its agent to receive later: send its sender the `accepted` receipt (a message delivered at
+/// once gets `delivered` and no `accepted`). The held row carries the receipt on, so how it ends is told too.
+pub(super) fn send_accepted(owed: Option<Owed>) {
+    if let Some(o) = owed {
+        o.send(crate::backend::jekt_receipts::State::Accepted);
+    }
 }
 
 /// A claimed message's words and what its Jekt v2 envelope proved (`backend::jekt_v2`).
@@ -517,6 +511,11 @@ fn apply_opened(req: &mut InjectionRequest, opened: Option<&Opened>) {
         req.priority = Some(d.priority.to_string());
         if d.reply == "none" {
             req.reply = Some("none".to_string());
+        }
+        // The envelope's signed expiry is a deadline here as the relay's is: a message held for later is dropped, and its sender told
+        // `expired`, rather than delivered after it.
+        if let Some(at) = d.expires.map(|secs| secs.saturating_mul(1000)) {
+            req.expires_at_ms = Some(req.expires_at_ms.map_or(at, |relay| relay.min(at)));
         }
         req.v2 = Some(d.clone());
     }
@@ -948,6 +947,23 @@ mod tests {
         let text = format!("{}x", crate::backend::jekt_receipts::PREFIX);
         assert!(owed_receipt(&arrived(true, &text, Some("beeb"))).is_none(), "no receipt for a receipt");
         assert!(owed_receipt(&InjectionRequest { source_agent: Some("beeb".into()), ..Default::default() }).is_none(), "a version 1 message");
+    }
+
+    #[test]
+    fn an_envelopes_expiry_is_the_requests_deadline_and_the_earlier_of_it_and_the_relays_wins() {
+        let opened = |expires| Some((String::from("hello"), Some(crate::backend::jekt_v2::Delivery { expires, ..arrived(true, "hello", Some("beeb")).v2.unwrap() })));
+        let mut req = InjectionRequest::default();
+        apply_opened(&mut req, opened(Some(1_796_000_900)).as_ref());
+        assert_eq!(req.expires_at_ms, Some(1_796_000_900_000), "the envelope's seconds, in milliseconds");
+        let mut req = InjectionRequest { expires_at_ms: Some(1_796_000_500_000), ..Default::default() };
+        apply_opened(&mut req, opened(Some(1_796_000_900)).as_ref());
+        assert_eq!(req.expires_at_ms, Some(1_796_000_500_000), "the relay's own deadline is earlier");
+        let mut req = InjectionRequest { expires_at_ms: Some(1_796_001_500_000), ..Default::default() };
+        apply_opened(&mut req, opened(Some(1_796_000_900)).as_ref());
+        assert_eq!(req.expires_at_ms, Some(1_796_000_900_000), "the envelope's is earlier");
+        let mut req = InjectionRequest { expires_at_ms: Some(7), ..Default::default() };
+        apply_opened(&mut req, opened(None).as_ref());
+        assert_eq!(req.expires_at_ms, Some(7), "an envelope with no expiry changes nothing");
     }
 
     #[test]

@@ -209,6 +209,8 @@ pub(super) async fn claim_and_deliver(
             note_flow(&req, MessageFlowOutcome::Held);
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
+            // Taken, not delivered: the sender hears `accepted`, and the row keeps what is owed for how it ends.
+            steps::send_accepted(steps::owed_receipt(&req));
             continue;
         }
         // Not held, and its agent can't work now: injected it would start a turn that ends in an error (HTTP 429).

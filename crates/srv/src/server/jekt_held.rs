@@ -196,12 +196,15 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
     let mstore = state.mstore.clone();
     let now = agentmux_common::time::now_ms();
     let targets = tokio::task::spawn_blocking(move || {
-        match mstore.jekt_held_delete_expired(now) {
-            Ok(n) if n > 0 => {
+        match mstore.jekt_held_delete_expired_owed(now) {
+            Ok((n, owed)) if n > 0 => {
                 for _ in 0..n {
                     crate::backend::agent_resolve::record_uid_fallback("jekt.held_expired");
                 }
                 tracing::info!(expired = n, "durable jekt: held messages expired");
+                for o in owed {
+                    o.send(crate::backend::jekt_receipts::State::Expired);
+                }
             }
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "durable jekt: expiry failed"),
@@ -306,6 +309,9 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         let id = row.request_id.clone();
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_sender_expired");
+        if let Some(owed) = row.owed() {
+            owed.send(crate::backend::jekt_receipts::State::Expired);
+        }
         tracing::info!(
             target_uid = %row.target_uid,
             source_agent = %row.source_agent,
@@ -338,6 +344,9 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     if resp.success {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
+        if let Some(owed) = row.owed() {
+            owed.send(crate::backend::jekt_receipts::State::Delivered);
+        }
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
