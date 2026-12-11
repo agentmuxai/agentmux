@@ -509,28 +509,40 @@ impl Store {
     /// again to wake the agent (`urgent`), so it isn't delivered twice.
     /// Returns how many.
     pub fn jekt_held_delete_idle_copies(&self, target_uid: &str, source_agent: &str, message: &str) -> Result<usize, StoreError> {
+        Ok(self.jekt_held_delete_idle_copies_owed(target_uid, source_agent, message)?.0)
+    }
+
+    /// [`Self::jekt_held_delete_idle_copies`], and the receipts owed for the unread copies it removed: their words are
+    /// delivered by the resend, so their senders are told `delivered`.
+    pub fn jekt_held_delete_idle_copies_owed(
+        &self,
+        target_uid: &str,
+        source_agent: &str,
+        message: &str,
+    ) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>), StoreError> {
         use crate::muxbus::delivery_status::notes::without_delayed_prefix;
         let conn = self.conn().lock().unwrap();
         // A relayed message that came in late was held with the relay's "(sent .., delivered ..) " in front of its text,
         // so the copies are those that end in the message and are it once that prefix is off.
         let mut stmt = conn.prepare(
-            "SELECT request_id, message FROM db_jekt_held
+            "SELECT request_id, message, wan_json, read_at_ms FROM db_jekt_held
               WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason IN (?3, ?4) AND substr(message, -length(?5)) = ?5",
         )?;
-        let copies: Vec<String> = stmt
+        let copies: Vec<(String, String, bool)> = stmt
             .query_map(
                 params![target_uid, source_agent, crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, message],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .filter(|(_, held)| held == message || without_delayed_prefix(held) == message)
-            .map(|(id, _)| id)
+            .filter(|(_, held, _, _)| held == message || without_delayed_prefix(held) == message)
+            .map(|(id, _, wan_json, read_at)| (id, wan_json, read_at == 0))
             .collect();
-        for id in &copies {
+        for (id, _, _) in &copies {
             conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1", params![id])?;
         }
-        Ok(copies.len())
+        let owed = copies.iter().filter(|(_, _, unread)| *unread).filter_map(|(_, json, _)| owed_in(json)).collect();
+        Ok((copies.len(), owed))
     }
 
     /// Remove one held message (delivered, or dropped).
@@ -844,6 +856,24 @@ mod idle_tests {
         assert_eq!(s.jekt_held_delete_expired(999).unwrap(), 0, "not yet");
         assert_eq!(s.jekt_held_delete_expired(1_000).unwrap(), 3, "whatever the hold reason");
         assert!(s.jekt_held_for_target("uid-y", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_urgent_resend_hands_back_the_receipt_owed_for_each_unread_held_copy_it_replaces() {
+        use crate::backend::cold_hold::REASON_IDLE;
+        let s = Store::open_in_memory().unwrap();
+        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "sender".into() };
+        let copy = |id: &str, json: String| {
+            let mut row = held(id, "uid-y", 0);
+            row.hold_reason = REASON_IDLE.into();
+            row.wan_json = json;
+            row
+        };
+        s.jekt_held_insert(&copy("copy-owing", serde_json::json!({ "owed": owed("m-copy") }).to_string())).unwrap();
+        s.jekt_held_insert(&copy("copy-asked-nothing", String::new())).unwrap();
+        let (n, told) = s.jekt_held_delete_idle_copies_owed("uid-y", "sender", "hello").unwrap();
+        assert_eq!((n, told), (2, vec![owed("m-copy")]));
+        assert_eq!(s.jekt_held_delete_idle_copies_owed("uid-y", "sender", "hello").unwrap(), (0, vec![]), "told once");
     }
 
     #[test]

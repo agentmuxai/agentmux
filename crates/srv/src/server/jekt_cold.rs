@@ -73,7 +73,10 @@ pub(super) fn decide_why(
         // the held copy would arrive a second time behind it.
         let source = req.source_agent.clone().unwrap_or_default();
         let message = crate::backend::reactive::sanitize::sanitize_message(&req.message);
-        let _ = mstore.jekt_held_delete_idle_copies(target_uid, &source, &message);
+        // The held copy's words go now, in this message: its sender is told so, not left at `accepted`.
+        if let Ok((_, owed)) = mstore.jekt_held_delete_idle_copies_owed(target_uid, &source, &message) {
+            owed.iter().for_each(|o| o.send(crate::backend::jekt_receipts::State::Delivered));
+        }
         return (Decision::Deliver, "the sender asked for it to be delivered now (urgent)".to_string());
     }
     let Some(last) = last_output_ms else {
