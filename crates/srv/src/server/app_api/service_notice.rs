@@ -89,6 +89,8 @@ fn request_for(to: &str, signer: &str, text: String, delivery: Delivery) -> Inje
         priority: Some(delivery.priority.to_string()),
         reply: Some("none".to_string()),
         delivery_tier: Some("host".to_string()),
+        // The notice's own expiry is the request's deadline (seconds in the envelope, milliseconds here).
+        expires_at_ms: delivery.expires.map(|secs| secs.saturating_mul(1000)),
         v2: Some(delivery),
         ..Default::default()
     }
