@@ -113,6 +113,43 @@ pub fn request(from: &str, to: &str, line: String) -> crate::backend::reactive::
     }
 }
 
+/// A receipt owed for a message that reached an agent here: its id and the hash of its signed bytes, and the two agents (the one
+/// it was for, the one that sent it). Only for an envelope that asked for one (`receipt: true`). A message held for later keeps
+/// it with the held row, so the receipt for how it ends is still made.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Owed {
+    pub msg: String,
+    pub env: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl Owed {
+    /// The receipt `req` is owed, if its signed envelope asked for one. Never for a receipt, and never without a named sender.
+    pub fn of(req: &crate::backend::reactive::types::InjectionRequest) -> Option<Owed> {
+        if req.message.starts_with(PREFIX) {
+            return None;
+        }
+        let due = req.v2.as_ref()?.due.as_deref()?;
+        let to = req.source_agent.clone().filter(|s| !s.is_empty())?;
+        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to })
+    }
+
+    /// The receipt for `state`, signed with this install's key (`seed`) and carried as text (`make`).
+    pub fn line(&self, seed: &[u8; 32], state: State, at: i64) -> Option<String> {
+        make(seed, &self.msg, &self.env, state, None, at)
+    }
+
+    /// Send the sender the receipt for `state`, signed with this install's key (the one the sender's machine checks it against).
+    /// Quiet when it can't be made: a receipt never fails a delivery.
+    pub fn send(&self, state: State) {
+        let Some(wan) = crate::backend::storage::wan_identity::global() else { return };
+        let Ok(me) = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()) else { return };
+        let Some(line) = self.line(&me.private_key, state, agentmux_common::time::now_secs()) else { return };
+        crate::muxbus::server_hooks::hooks().send_receipt(request(&self.from, &self.to, line));
+    }
+}
+
 /// The latest state a checked receipt gave a message sent from here, if any.
 pub fn state_of(msg: &str) -> Option<Kept> {
     ledger().kept.get(msg).cloned()
@@ -306,6 +343,23 @@ mod tests {
         take(&line("ledger-msg-status", State::Refused, Some(Refusal::Expired), &instance()), &p);
         let refused = status("beeb", "ledger-msg-status").unwrap();
         assert_eq!((refused.state, refused.reason.as_deref(), refused.at), ("refused", Some("expired"), Some(NOW + 5)));
+    }
+
+    #[test]
+    fn what_a_held_message_owes_makes_accepted_then_a_final_receipt_the_sender_keeps() {
+        record("ledger-msg-owed", &hash(), "beeb", "Parlo", None, NOW);
+        let owed = Owed { msg: "ledger-msg-owed".into(), env: hash(), from: "parlo".into(), to: "beeb".into() };
+        let back: Owed = serde_json::from_str(&serde_json::to_string(&owed).unwrap()).unwrap();
+        assert_eq!(back, owed, "it is kept with a held row as JSON");
+        let p = proof("parlo", &instance());
+        let accepted = owed.line(&[9; 32], State::Accepted, NOW + 1).unwrap();
+        assert!(matches!(take(&accepted, &p), Taken::Kept(Kept { state: State::Accepted, .. })));
+        assert_eq!(status("beeb", "ledger-msg-owed").unwrap().state, "accepted");
+        let expired = owed.line(&[9; 32], State::Expired, NOW + 9).unwrap();
+        assert!(matches!(take(&expired, &p), Taken::Kept(Kept { state: State::Expired, .. })));
+        assert_eq!(status("beeb", "ledger-msg-owed").unwrap().state, "expired");
+        let late = owed.line(&[9; 32], State::Delivered, NOW + 10).unwrap();
+        assert!(matches!(take(&late, &p), Taken::Dropped(_)), "a second final receipt does not replace it");
     }
 
     #[test]

@@ -93,6 +93,16 @@ impl HeldJekt {
     pub fn is_quota(&self) -> bool {
         self.hold_reason == crate::backend::cold_hold::REASON_QUOTA
     }
+
+    /// The receipt this machine owes the sender of the message, when its envelope asked for one (kept in `wan_json`).
+    pub fn owed(&self) -> Option<crate::backend::jekt_receipts::Owed> {
+        owed_in(&self.wan_json)
+    }
+}
+
+/// The receipt owed that a `wan_json` carries (`{"owed":{...}}`).
+fn owed_in(wan_json: &str) -> Option<crate::backend::jekt_receipts::Owed> {
+    serde_json::from_value(serde_json::from_str::<serde_json::Value>(wan_json).ok()?.get("owed")?.clone()).ok()
 }
 
 /// What decides which of a target's held rows go now (`Store::jekt_held_ready_for`).
@@ -301,15 +311,28 @@ impl Store {
     /// hold reason: the sender said delivering it past that point is worth less
     /// than dropping it. A message with no sender expiry (NULL) is unaffected.
     pub fn jekt_held_delete_expired(&self, now_ms: i64) -> Result<usize, StoreError> {
+        Ok(self.jekt_held_delete_expired_owed(now_ms)?.0)
+    }
+
+    /// [`Self::jekt_held_delete_expired`], and the receipts owed for the unread messages it dropped because their sender's
+    /// expiry passed: the sender is told those `expired`. A message dropped for staying held a whole TTL, or one already read,
+    /// owes none: the sender never said it was worth less than waiting.
+    pub fn jekt_held_delete_expired_owed(&self, now_ms: i64) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>), StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.execute(
+        let owed = {
+            let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != ''")?;
+            let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            rows.iter().filter_map(|json| owed_in(json)).collect()
+        };
+        let dropped = conn.execute(
             "DELETE FROM db_jekt_held
               WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
                  OR (hold_reason NOT IN (?2, ?4) AND expires_at_ms <= ?1)
                  OR expires_at_ms + ?3 <= ?1
                  OR sender_expires_at_ms <= ?1",
             params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA],
-        )?)
+        )?;
+        Ok((dropped, owed))
     }
 
     /// Every target UID with a held message, the one waiting longest first.
@@ -486,28 +509,40 @@ impl Store {
     /// again to wake the agent (`urgent`), so it isn't delivered twice.
     /// Returns how many.
     pub fn jekt_held_delete_idle_copies(&self, target_uid: &str, source_agent: &str, message: &str) -> Result<usize, StoreError> {
+        Ok(self.jekt_held_delete_idle_copies_owed(target_uid, source_agent, message)?.0)
+    }
+
+    /// [`Self::jekt_held_delete_idle_copies`], and the receipts owed for the unread copies it removed: their words are
+    /// delivered by the resend, so their senders are told `delivered`.
+    pub fn jekt_held_delete_idle_copies_owed(
+        &self,
+        target_uid: &str,
+        source_agent: &str,
+        message: &str,
+    ) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>), StoreError> {
         use crate::muxbus::delivery_status::notes::without_delayed_prefix;
         let conn = self.conn().lock().unwrap();
         // A relayed message that came in late was held with the relay's "(sent .., delivered ..) " in front of its text,
         // so the copies are those that end in the message and are it once that prefix is off.
         let mut stmt = conn.prepare(
-            "SELECT request_id, message FROM db_jekt_held
+            "SELECT request_id, message, wan_json, read_at_ms FROM db_jekt_held
               WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason IN (?3, ?4) AND substr(message, -length(?5)) = ?5",
         )?;
-        let copies: Vec<String> = stmt
+        let copies: Vec<(String, String, bool)> = stmt
             .query_map(
                 params![target_uid, source_agent, crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, message],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .filter(|(_, held)| held == message || without_delayed_prefix(held) == message)
-            .map(|(id, _)| id)
+            .filter(|(_, held, _, _)| held == message || without_delayed_prefix(held) == message)
+            .map(|(id, _, wan_json, read_at)| (id, wan_json, read_at == 0))
             .collect();
-        for id in &copies {
+        for (id, _, _) in &copies {
             conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1", params![id])?;
         }
-        Ok(copies.len())
+        let owed = copies.iter().filter(|(_, _, unread)| *unread).filter_map(|(_, json, _)| owed_in(json)).collect();
+        Ok((copies.len(), owed))
     }
 
     /// Remove one held message (delivered, or dropped).
@@ -515,6 +550,13 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1", params![request_id])?;
         Ok(())
+    }
+
+    /// Remove one held message that is still unread, and say whether this call removed it: a message the inbox marked read since
+    /// the caller fetched it was received, and is left to its reader.
+    pub fn jekt_held_delete_unread(&self, request_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1 AND read_at_ms = 0", params![request_id])? > 0)
     }
 
     /// Count a failed replay; returns the new attempt count.
@@ -814,6 +856,62 @@ mod idle_tests {
         assert_eq!(s.jekt_held_delete_expired(999).unwrap(), 0, "not yet");
         assert_eq!(s.jekt_held_delete_expired(1_000).unwrap(), 3, "whatever the hold reason");
         assert!(s.jekt_held_for_target("uid-y", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_urgent_resend_hands_back_the_receipt_owed_for_each_unread_held_copy_it_replaces() {
+        use crate::backend::cold_hold::REASON_IDLE;
+        let s = Store::open_in_memory().unwrap();
+        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "sender".into() };
+        let copy = |id: &str, json: String| {
+            let mut row = held(id, "uid-y", 0);
+            row.hold_reason = REASON_IDLE.into();
+            row.wan_json = json;
+            row
+        };
+        s.jekt_held_insert(&copy("copy-owing", serde_json::json!({ "owed": owed("m-copy") }).to_string())).unwrap();
+        s.jekt_held_insert(&copy("copy-asked-nothing", String::new())).unwrap();
+        let (n, told) = s.jekt_held_delete_idle_copies_owed("uid-y", "sender", "hello").unwrap();
+        assert_eq!((n, told), (2, vec![owed("m-copy")]));
+        assert_eq!(s.jekt_held_delete_idle_copies_owed("uid-y", "sender", "hello").unwrap(), (0, vec![]), "told once");
+    }
+
+    #[test]
+    fn only_the_call_that_removes_an_unread_message_removes_it() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&held("unread", "uid-y", 0)).unwrap();
+        s.jekt_held_insert(&held("read", "uid-y", 0)).unwrap();
+        s.jekt_held_mark_read("uid-y", &["read".to_string()], 5).unwrap();
+        assert!(!s.jekt_held_delete_unread("read").unwrap(), "received through the inbox: not this call's to remove");
+        assert!(s.jekt_held_delete_unread("unread").unwrap());
+        assert!(!s.jekt_held_delete_unread("unread").unwrap(), "only once");
+    }
+
+    #[test]
+    fn the_sweep_hands_back_the_receipt_owed_for_a_message_its_senders_expiry_dropped_and_for_no_other() {
+        let s = Store::open_in_memory().unwrap();
+        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "beeb".into() };
+        let wan_json = |msg: &str| serde_json::json!({ "verified": true, "owed": owed(msg) }).to_string();
+        let row = |id: &str, expires: Option<i64>, json: String| {
+            let mut row = held(id, "uid-y", 0);
+            row.sender_expires_at_ms = expires;
+            row.wan_json = json;
+            row
+        };
+        s.jekt_held_insert(&row("sender-expired", Some(1_000), wan_json("m-expired"))).unwrap();
+        s.jekt_held_insert(&row("later", Some(5_000), wan_json("m-later"))).unwrap();
+        s.jekt_held_insert(&row("no-expiry", None, wan_json("m-none"))).unwrap();
+        s.jekt_held_insert(&row("asked-nothing", Some(1_000), String::new())).unwrap();
+        s.jekt_held_insert(&row("verdict-only", Some(1_000), "{\"verified\":true}".into())).unwrap();
+        let (dropped, told) = s.jekt_held_delete_expired_owed(1_000).unwrap();
+        assert_eq!(dropped, 3, "the three the sender's expiry passed for");
+        assert_eq!(told, vec![owed("m-expired")], "owed for the one that asked for a receipt");
+        assert_eq!(s.jekt_held_delete_expired_owed(1_000).unwrap(), (0, vec![]), "told once");
+        assert_eq!(s.jekt_held_for_target("uid-y", 10).unwrap().len(), 2);
+        // One the agent already read through the inbox was delivered, and is not told expired.
+        s.jekt_held_insert(&row("read", Some(2_000), wan_json("m-read"))).unwrap();
+        s.jekt_held_mark_read("uid-y", &["read".to_string()], 1_500).unwrap();
+        assert_eq!(s.jekt_held_delete_expired_owed(2_000).unwrap().1, vec![]);
     }
 
     #[test]

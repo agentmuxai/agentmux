@@ -189,6 +189,11 @@ pub(crate) enum ReplayOutcome {
     Taken,
 }
 
+/// The senders of messages dropped for their own expiry hear `expired`.
+fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
+    owed.iter().for_each(|o| o.send(crate::backend::jekt_receipts::State::Expired));
+}
+
 /// One pass: drop expired rows, then deliver to every target that is now
 /// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
 /// still absent costs a map lookup — no rate-limit token, no audit entry.
@@ -196,12 +201,13 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
     let mstore = state.mstore.clone();
     let now = agentmux_common::time::now_ms();
     let targets = tokio::task::spawn_blocking(move || {
-        match mstore.jekt_held_delete_expired(now) {
-            Ok(n) if n > 0 => {
+        match mstore.jekt_held_delete_expired_owed(now) {
+            Ok((n, owed)) if n > 0 => {
                 for _ in 0..n {
                     crate::backend::agent_resolve::record_uid_fallback("jekt.held_expired");
                 }
                 tracing::info!(expired = n, "durable jekt: held messages expired");
+                tell_expired(owed);
             }
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "durable jekt: expiry failed"),
@@ -304,8 +310,12 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     if row.sender_expires_at_ms.is_some_and(|expires| expires <= agentmux_common::time::now_ms()) {
         let mstore = state.mstore.clone();
         let id = row.request_id.clone();
-        let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
+        // Told `expired` only by the call that removed it unread: one the inbox marked read since was received.
+        let removed = tokio::task::spawn_blocking(move || mstore.jekt_held_delete_unread(&id)).await.ok().and_then(Result::ok).unwrap_or(false);
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_sender_expired");
+        if let Some(owed) = row.owed().filter(|_| removed) {
+            owed.send(crate::backend::jekt_receipts::State::Expired);
+        }
         tracing::info!(
             target_uid = %row.target_uid,
             source_agent = %row.source_agent,
@@ -338,6 +348,9 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     if resp.success {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
+        if let Some(owed) = row.owed() {
+            owed.send(crate::backend::jekt_receipts::State::Delivered);
+        }
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();

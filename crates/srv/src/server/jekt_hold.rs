@@ -467,7 +467,8 @@ fn wan_json_of(req: &InjectionRequest) -> String {
     if req.delivery_tier.as_deref() != Some("wan") || !verified_peer(req) {
         return String::new();
     }
-    serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance })).unwrap_or_default()
+    // What is owed the sender (a receipt it asked for) rides the row, so how the message ends is still told.
+    serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance, "owed": crate::backend::jekt_receipts::Owed::of(req) })).unwrap_or_default()
 }
 
 /// A message from another machine that proved who sent it (the cross-machine operations spec, §4.5):
@@ -657,6 +658,29 @@ mod tests {
         assert!(peer_waits(HoldReason::NotRunning, &lan, &missing));
         assert!(!peer_waits(HoldReason::NotRunning, &wan(WanInstanceStatus::Approved), &missing));
         assert!(peer_waits(HoldReason::Limited, &wan(WanInstanceStatus::Approved), &missing));
+    }
+
+    #[test]
+    fn a_held_relay_message_keeps_the_receipt_it_owes_and_one_that_asked_for_none_keeps_nothing() {
+        use crate::backend::jekt_v2::{Delivery, Due};
+        let v2 = |asked: bool| Delivery {
+            kind: "work",
+            reply: "optional",
+            priority: "normal",
+            expires: None,
+            due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into() })),
+            quote: None,
+            service: None,
+        };
+        let asked = InjectionRequest { target_agent: "lazo".into(), v2: Some(v2(true)), ..wan(WanInstanceStatus::Approved) };
+        let row = held_row(&asked, "r-owed".into(), 1);
+        let owed = row.owed().expect("the row carries it");
+        assert_eq!((owed.msg.as_str(), owed.from.as_str(), owed.to.as_str()), ("msg-held-owed-1", "lazo", "a"));
+        // The replay still restores the verdict beside it.
+        assert_eq!(super::super::jekt_held::request_from_held(&row).wan_verified, Some(true));
+        let not_asked = InjectionRequest { v2: Some(v2(false)), ..asked.clone() };
+        assert_eq!(held_row(&not_asked, "r-none".into(), 1).owed(), None);
+        assert_eq!(held_row(&wan(WanInstanceStatus::Approved), "r-v1".into(), 1).owed(), None, "a version 1 message");
     }
 
     #[test]
