@@ -9,6 +9,7 @@
  * fails when a registered view is missing from it and has no stated reason.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { atoms } from "@/app/store/global";
 import type { CommandEntry } from "@/app/store/command-registry";
 import { openPane } from "@/app/store/palette-open-pane";
@@ -40,7 +41,7 @@ export const OPEN_COMMAND_FOR_VIEW: Readonly<Record<string, string>> = {
 interface OpenSpec {
     view: string;
     id: string;
-    label: string;
+    labelKey: string;
     icon: string;
     keywords: string;
     /** What the widget bar's own entry would open, when the person's `widgets.json` has none. */
@@ -51,7 +52,7 @@ const OPEN_SPECS: OpenSpec[] = [
     {
         view: "editor",
         id: OPEN_COMMAND_FOR_VIEW.editor,
-        label: "Open Editor",
+        labelKey: "cmd.open.editor",
         icon: "file-code",
         keywords: "edit file text code document new file scratch notes",
         fallback: { meta: { view: "editor", "editor:tree_expanded": false, "editor:scratch": true } as MetaType },
@@ -59,7 +60,7 @@ const OPEN_SPECS: OpenSpec[] = [
     {
         view: "browser",
         id: OPEN_COMMAND_FOR_VIEW.browser,
-        label: "Open Browser",
+        labelKey: "cmd.open.browser",
         icon: "globe",
         keywords: "web internet page site url",
         fallback: { meta: { view: "browser" } },
@@ -67,7 +68,7 @@ const OPEN_SPECS: OpenSpec[] = [
     {
         view: "drone",
         id: OPEN_COMMAND_FOR_VIEW.drone,
-        label: "Open Drone (Workflows)",
+        labelKey: "cmd.open.drone",
         icon: "diagram-project",
         keywords: "workflow workflows dag blocks automation",
         fallback: { meta: { view: "drone" } },
@@ -88,7 +89,7 @@ function blockdefFor(spec: OpenSpec): BlockDef {
 export function openWidgetCommands(): CommandEntry[] {
     return OPEN_SPECS.map((spec) => ({
         id: spec.id,
-        label: spec.label,
+        get label() { return t(spec.labelKey); },
         category: "Open",
         icon: spec.icon,
         keywords: spec.keywords,
@@ -120,7 +121,7 @@ export function widgetEntries(): CommandEntry[] {
         .filter(([, widget]) => needsEntry(widget))
         .map(([key, widget]) => ({
             id: `open:widget:${key.replace(/^defwidget@/, "")}`,
-            label: `Open ${widget.label ?? key}`,
+            get label() { return t("deeplinks.palette.open", { name: widget.label ?? key }); },
             category: "Open",
             icon: plainIcon(widget.icon),
             iconColor: widget.color,

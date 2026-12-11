@@ -34,6 +34,17 @@ export interface SectionPaneSpec<Id extends string> {
     sections: readonly PaneSection<Id>[];
 }
 
+/** A section's words, read from `info` when asked for: its getters give them in the language of that moment, where a
+ *  spread would keep the one the app started in. */
+function sectionWords<Id extends string>(info: { id: Id; label: string; icon: string; tooltip?: string }) {
+    return {
+        id: info.id,
+        get label() { return info.label; },
+        icon: info.icon,
+        get tooltip() { return info.tooltip; },
+    };
+}
+
 /** A spec from the sections a manifest declares (store/section-panes.ts) and each one's component. */
 export function sectionPaneSpec<Id extends string>(
     view: string,
@@ -45,7 +56,7 @@ export function sectionPaneSpec<Id extends string>(
         view,
         defaultSection: sections.default,
         ariaLabel,
-        sections: sections.items.map((info) => ({ ...info, component: components[info.id] })),
+        sections: sections.items.map((info) => Object.assign(sectionWords(info), { component: components[info.id] })),
     };
 }
 
@@ -53,7 +64,7 @@ export function sectionPaneSpec<Id extends string>(
 export function sectionsOfSpec<Id extends string>(spec: SectionPaneSpec<Id>): PaneSections<Id> {
     return {
         default: spec.defaultSection,
-        items: spec.sections.map(({ id, label, icon, tooltip }) => ({ id, label, icon, tooltip })),
+        items: spec.sections.map(sectionWords),
     };
 }
 

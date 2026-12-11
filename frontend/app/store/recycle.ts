@@ -13,6 +13,7 @@
  * 4. Reload; the new document shows that picture while it boots (`showReloadCover`).
  */
 
+import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/app/store/global";
 import { pushFlashError } from "@/app/store/flash-notifications";
 import { reasonWithHold, recycleBlockers, registerRecycleBlocker } from "@/app/store/recycle-blockers";
@@ -26,8 +27,8 @@ function refuse(reasons: string[]): void {
     pushFlashError({
         id: "",
         icon: "triangle-exclamation",
-        title: "Can't reload the window yet",
-        message: `${reasons.join("; ")}. Try again when that's done.`,
+        title: t("recycle.cantReload"),
+        message: t("recycle.tryAgain", { reasons: reasons.join("; ") }),
         expiration: Date.now() + 8_000,
     });
 }

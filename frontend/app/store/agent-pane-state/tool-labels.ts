@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { phraseCommand } from "@/app/agent-model/command-phrase";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * What a running tool call is doing, in words, for the working row's live
@@ -19,6 +20,16 @@ export interface ToolActivity {
     family: ToolFamily;
     /** One call, alone: "Running the srv test suite", "Reading AgentFooter.tsx". */
     label: string;
+}
+
+/** A call's activity with its words read when shown, so a call held in the pane's state follows the app's language. */
+function activityOf(family: ToolFamily, words: () => string): ToolActivity {
+    return {
+        family,
+        get label() {
+            return words();
+        },
+    };
 }
 
 const MAX_LABEL = 80;
@@ -65,53 +76,59 @@ export function toolActivity(name: string, params: Record<string, unknown> | und
             const description = str(p.description);
             if (description) return { family: "bash", label: clip(asProgressive(description)) };
             const command = str(p.command);
-            return { family: "bash", label: command ? clip(asProgressive(phraseCommand(command))) : "Running a command" };
+            return activityOf("bash", () => (command ? clip(asProgressive(phraseCommand(command))) : t("toolActivity.runningCommand")));
         }
         case "Agent":
-        case "Task": {
-            const description = str(p.description);
-            const kind = str(p.subagent_type);
-            const who = kind && kind !== "general-purpose" ? `${kind} agent` : "Subagent";
-            return { family: "agent", label: description ? clip(`${who}: ${description}`) : `${who} working` };
-        }
+        case "Task":
+            return subagentActivity(str(p.description), str(p.subagent_type));
         case "Read":
         case "NotebookRead": {
             const path = str(p.file_path) ?? str(p.notebook_path) ?? str(p.path);
-            return { family: "read", label: path ? `Reading ${clip(basename(path), 60)}` : "Reading a file" };
+            return activityOf("read", () => (path ? t("toolActivity.reading", { name: clip(basename(path), 60) }) : t("toolActivity.readingFile")));
         }
         case "Grep":
         case "Glob": {
             const pattern = str(p.pattern);
-            return { family: "search", label: pattern ? `Searching for ${clip(pattern, 50)}` : "Searching the code" };
+            return activityOf("search", () => (pattern ? t("toolActivity.searchingFor", { pattern: clip(pattern, 50) }) : t("toolActivity.searchingCode")));
         }
         case "Edit":
         case "MultiEdit":
         case "NotebookEdit": {
             const path = str(p.file_path) ?? str(p.notebook_path);
-            return { family: "edit", label: path ? `Editing ${clip(basename(path), 60)}` : "Editing a file" };
+            return activityOf("edit", () => (path ? t("toolActivity.editing", { name: clip(basename(path), 60) }) : t("toolActivity.editingFile")));
         }
         case "Write": {
             const path = str(p.file_path);
-            return { family: "edit", label: path ? `Writing ${clip(basename(path), 60)}` : "Writing a file" };
+            return activityOf("edit", () => (path ? t("toolActivity.writing", { name: clip(basename(path), 60) }) : t("toolActivity.writingFile")));
         }
         case "WebSearch": {
             const query = str(p.query);
-            return { family: "web", label: query ? `Searching the web: ${clip(query, 60)}` : "Searching the web" };
+            return activityOf("web", () => (query ? t("toolActivity.searchingWebFor", { query: clip(query, 60) }) : t("toolActivity.searchingWeb")));
         }
         case "WebFetch": {
-            const url = str(p.url);
-            let host: string | null = null;
-            try {
-                host = url ? new URL(url).host : null;
-            } catch {
-                host = null;
-            }
-            return { family: "web", label: host ? `Reading ${host}` : "Fetching a page" };
+            const host = hostOf(str(p.url));
+            return activityOf("web", () => (host ? t("toolActivity.reading", { name: host }) : t("toolActivity.fetchingPage")));
         }
         case "TodoWrite":
-            return { family: "plan", label: "Updating the plan" };
+            return activityOf("plan", () => t("toolActivity.updatingPlan"));
         default:
-            return { family: "other", label: `Using ${clip(short, 40)}` };
+            return activityOf("other", () => t("toolActivity.using", { name: clip(short, 40) }));
+    }
+}
+
+/** A subagent call: its kind and what it was asked to do. */
+function subagentActivity(description: string | null, kind: string | null): ToolActivity {
+    return activityOf("agent", () => {
+        const who = kind && kind !== "general-purpose" ? t("toolActivity.kindAgent", { kind }) : t("toolActivity.subagent");
+        return description ? clip(`${who}: ${description}`) : t("toolActivity.working", { who });
+    });
+}
+
+function hostOf(url: string | null): string | null {
+    try {
+        return url ? new URL(url).host : null;
+    } catch {
+        return null;
     }
 }
 
@@ -131,7 +148,7 @@ export function toolWhat(name: string, params: Record<string, unknown> | undefin
     const activity = toolActivity(name, p);
     if (activity.family !== "other") return clip(activity.label, TOOL_WHAT_MAX);
     const title = name.replace(/\s+/g, " ").trim();
-    if (!title) return "a tool";
+    if (!title) return t("toolActivity.aTool");
     // A name ("SendMessage") or a short title ("Run tests") reads as it is; a title carrying a command line does not.
     if (title.startsWith("mcp__")) return clip(title.split("__").at(-1) ?? title, TOOL_WHAT_MAX);
     if (title.includes("`") || title.length > TOOL_WHAT_MAX) return clip(title.split(" ")[0], 24);
@@ -147,19 +164,19 @@ export function toolWhatFull(name: string, params: Record<string, unknown> | und
     const description = str(p.description);
     if (description) return asProgressive(description).replace(/\s+/g, " ").trim();
     const title = name.replace(/\s+/g, " ").trim();
-    if (!title) return "a tool";
+    if (!title) return t("toolActivity.aTool");
     const activity = toolActivity(name, p);
     // A tool this build knows is already its whole short words ("Reading a.ts"); a title may carry more than the readout.
     return activity.family !== "other" ? activity.label : title;
 }
 
-const FAMILY_PLURAL: Partial<Record<ToolFamily, (n: number) => string>> = {
-    read: (n) => `Reading ${n} files`,
-    search: (n) => `Running ${n} searches`,
-    edit: (n) => `Editing ${n} files`,
-    bash: (n) => `Running ${n} commands`,
-    agent: (n) => `${n} subagents working`,
-    web: (n) => `${n} web lookups`,
+const FAMILY_PLURAL: Partial<Record<ToolFamily, (count: number) => string>> = {
+    read: (count) => t("toolActivity.files", { count }),
+    search: (count) => t("toolActivity.searches", { count }),
+    edit: (count) => t("toolActivity.edits", { count }),
+    bash: (count) => t("toolActivity.commands", { count }),
+    agent: (count) => t("toolActivity.subagents", { count }),
+    web: (count) => t("toolActivity.lookups", { count }),
 };
 
 /** Several calls running at once, in one line: the single call's own label,
@@ -175,5 +192,5 @@ export function foldActivities(activities: readonly ToolActivity[]): string | nu
     // A subagent among them is the one worth naming.
     const agent = activities.find((a) => a.family === "agent");
     if (agent) return `${agent.label} (+${activities.length - 1})`;
-    return `${activities.length} tools running`;
+    return t("toolActivity.tools", { count: activities.length });
 }
