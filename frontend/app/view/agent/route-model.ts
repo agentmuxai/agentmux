@@ -5,6 +5,10 @@
  * The model an agent really runs, as srv records it on the pane: block meta `agent:route_model`
  * (`crates/srv-core/src/backend/model_gateway/launch.rs`). Absent or null on the harness's own sign-in, where the harness's
  * model is what answers. The pane header reads it for its model badge; the composer footer reads the same field.
+ *
+ * The badge is the maker of the model, never the route or the harness: a Claude Code pane moved to
+ * `deepseek/deepseek-v4.1-flash-1017` on OpenRouter badges DeepSeek, and a Bedrock `anthropic.claude-…` badges Anthropic,
+ * not Amazon Bedrock.
  */
 
 /** Block meta key srv writes the route and model under. */
@@ -33,20 +37,145 @@ export function readRouteModel(meta: Record<string, unknown> | null | undefined)
     return { route, routeLabel: str(r.route_label) || route, model, label: str(r.label) || model };
 }
 
-/** Model-id prefixes (OpenRouter's maker names) whose mark ProviderLogo knows under another id. */
-const MAKER_LOGO: Record<string, string> = { moonshotai: "moonshot", "z-ai": "zhipu", "x-ai": "xai", "meta-llama": "meta" };
+/** Model-id maker names whose mark ProviderLogo knows under another id. */
+const MAKER_LOGO: Record<string, string> = {
+    moonshotai: "moonshot",
+    "moonshot-ai": "moonshot",
+    "z-ai": "zhipu",
+    "x-ai": "xai",
+    "meta-llama": "meta",
+    mistralai: "mistral",
+    "ai21-labs": "ai21",
+    "amazon-aws": "amazon",
+    "google-vertex": "google",
+    "google-vertex-ai": "google",
+    vertex: "google",
+    vertexai: "google",
+    "azure-openai": "openai",
+};
+
+/** The makers whose id is also the mark's id. */
+const MAKERS: ReadonlySet<string> = new Set([
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "xai",
+    "meta",
+    "mistral",
+    "nvidia",
+    "qwen",
+    "moonshot",
+    "zhipu",
+    "cohere",
+    "ai21",
+    "amazon",
+    "perplexity",
+]);
+
+/** A gateway or hosting prefix in an ACP model id: skip it and name the model's maker from what follows. */
+const GATEWAYS: ReadonlySet<string> = new Set([
+    "openrouter",
+    "google-vertex",
+    "google-vertex-ai",
+    "vertex",
+    "vertexai",
+    "bedrock",
+    "azure",
+    "azure-openai",
+    "aws",
+    "amazon-bedrock",
+    "together",
+    "groq",
+    "fireworks",
+    "deepinfra",
+    "replicate",
+    "ollama",
+    "lmstudio",
+    "litellm",
+    "openai-compatible",
+    "anthropic-vertex",
+]);
 
 /**
- * The logo id of the maker of a route model: the part of its id before the slash ("deepseek/…" is DeepSeek).
- * A maker with no mark of its own shows its first letter, as any unknown provider does. An id with no maker in it
- * gives the route's id.
+ * A model id with no maker in it, matched on its own maker prefix (`claude-sonnet-5-5` is Anthropic, `gpt-6` OpenAI,
+ * `kimi-k3` Moonshot, `sonnet`/`gemini 4 neon` the family's maker). Ordered so a longer name wins before a shorter one.
  */
-export function modelMakerLogo(model: RouteModel): string {
-    const slash = model.model.indexOf("/");
-    // A Bedrock model's id is `<maker>.<model>` (`anthropic.claude-sonnet-5-5`): the maker before the dot.
-    const dot = model.model.indexOf(".");
-    const maker = slash > 0 ? model.model.slice(0, slash).toLowerCase() : model.route === "bedrock" && dot > 0 ? model.model.slice(0, dot).toLowerCase() : model.route;
-    return MAKER_LOGO[maker] ?? maker;
+const MAKER_PREFIX: readonly [RegExp, string][] = [
+    [/^claude(?:-|$)/, "anthropic"],
+    [/^(?:sonnet|opus|haiku|fable)(?:-|$)/, "anthropic"],
+    [/^(?:gpt|codex|chatgpt|o[1-9])(?:-|$)/, "openai"],
+    [/^gemini(?:-|$)/, "google"],
+    [/^deepseek(?:-|$)/, "deepseek"],
+    [/^grok(?:-|$)/, "xai"],
+    [/^llama(?:-|$)/, "meta"],
+    [/^(?:mistral|mixtral|codestral|devstral|pixtral)(?:-|$)/, "mistral"],
+    [/^(?:nemotron|nvidia)(?:-|$)/, "nvidia"],
+    [/^qwen(?:[0-9.-]|$)/, "qwen"],
+    [/^(?:kimi|moonshot)(?:-|$)/, "moonshot"],
+    [/^glm(?:-|$)/, "zhipu"],
+    [/^(?:command|cohere)(?:-|$)/, "cohere"],
+    [/^jamba(?:-|$)/, "ai21"],
+    [/^(?:nova|titan)(?:-|$)/, "amazon"],
+    [/^sonar(?:-|$)/, "perplexity"],
+];
+
+function makerFromPrefix(text: string): string | null {
+    for (const [prefix, maker] of MAKER_PREFIX) if (prefix.test(text)) return maker;
+    return null;
+}
+
+/** A segment that is a maker's own id or alias, never a gateway. */
+function makerFromSegment(segment: string): string | null {
+    const alias = MAKER_LOGO[segment];
+    if (alias) return alias;
+    return MAKERS.has(segment) ? segment : null;
+}
+
+/** A segment whose maker sits before a dot (`anthropic.claude-…`, `amazon.nova-…`), when the part before it is a known maker. */
+function makerFromDotted(text: string): string | null {
+    const dot = text.indexOf(".");
+    if (dot <= 0) return null;
+    return makerFromSegment(text.slice(0, dot));
+}
+
+/**
+ * The logo id of the maker of a model id: a maker named in a provider-prefixed id (`google-vertex/gemini-4-neon` is
+ * Google), a maker before a dot (`anthropic.claude-…`), the part before the slash (`deepseek/…` is DeepSeek), or a
+ * known maker prefix on a bare id (`claude-sonnet-5-5`, `deepseek-v4.1`). Null when nothing names a maker: the caller
+ * draws a neutral mark, never the route's or the harness's mark in its place.
+ */
+export function makerLogoForModelId(modelId: string | null | undefined, _route?: string | null): string | null {
+    const id = str(modelId)
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, "-");
+    if (!id) return null;
+    const parts = id.split("/").filter(Boolean);
+    if (parts.length > 1) {
+        for (const part of parts) {
+            const named = makerFromSegment(part);
+            if (named) return named;
+            if (GATEWAYS.has(part)) continue;
+            const dotted = makerFromDotted(part);
+            if (dotted) return dotted;
+            const prefix = makerFromPrefix(part);
+            if (prefix) return prefix;
+        }
+        const first = parts[0];
+        return GATEWAYS.has(first) ? null : (makerFromSegment(first) ?? first);
+    }
+    const dotted = makerFromDotted(id);
+    if (dotted) return dotted;
+    return makerFromPrefix(id);
+}
+
+/**
+ * The logo id of the maker of a route model. A model id that names no maker gives null, never the route's mark:
+ * OpenRouter and Bedrock serve other makers' models.
+ */
+export function modelMakerLogo(model: RouteModel): string | null {
+    return makerLogoForModelId(model.model, model.route);
 }
 
 /** `DeepSeek V4.1 Flash via OpenRouter`: the model and where it is served from, for a tooltip. */

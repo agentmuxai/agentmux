@@ -51,16 +51,54 @@ describe("modelMakerLogo", () => {
         expect(logo("z-ai/glm-5.3")).toBe("zhipu");
         expect(logo("x-ai/grok-4")).toBe("xai");
         expect(logo("meta-llama/llama-4-maverick")).toBe("meta");
+        expect(logo("mistralai/mistral-large-3")).toBe("mistral");
     });
 
-    it("falls back to the route when the id names no maker", () => {
-        expect(logo("some-model")).toBe("openrouter");
+    it("is the maker on a bare model id, without a route or a slash", () => {
+        expect(logo("claude-sonnet-5-5")).toBe("anthropic");
+        expect(logo("gpt-6-astra")).toBe("openai");
+        expect(logo("o4-mini")).toBe("openai");
+        expect(logo("gemini-3-pro")).toBe("google");
+        expect(logo("deepseek-v4.1")).toBe("deepseek");
+        expect(logo("grok-4.7")).toBe("xai");
+        expect(logo("llama-4-maverick")).toBe("meta");
+        expect(logo("kimi-k3")).toBe("moonshot");
+        expect(logo("glm-5.3")).toBe("zhipu");
+        expect(logo("qwen3.8-max")).toBe("qwen");
+        expect(logo("nemotron-5")).toBe("nvidia");
+        expect(logo("command-r-plus")).toBe("cohere");
+        expect(logo("jamba-2")).toBe("ai21");
+        expect(logo("nova-pro")).toBe("amazon");
     });
 
-    it("is the maker before the dot in a Bedrock model's id", () => {
+    it("names the maker in an ACP harness's provider-prefixed id", () => {
+        expect(logo("google-vertex/gemini-4-neon")).toBe("google");
+        expect(logo("openrouter/deepseek/deepseek-v4.1")).toBe("deepseek");
+        expect(logo("openrouter/gemini-4-neon")).toBe("google");
+        expect(logo("azure-openai/gpt-6")).toBe("openai");
+        expect(logo("anthropic/claude-sonnet-5-5")).toBe("anthropic");
+        expect(logo("deepseek/deepseek-v4.1")).toBe("deepseek");
+        // A label rather than an id: spaces are normalized, then the family names the maker.
+        expect(logo("Gemini 4 Neon")).toBe("google");
+        expect(logo("Sonnet 5.5")).toBe("anthropic");
+    });
+
+    it("is null when nothing names a maker: never the route's mark for another maker's model", () => {
+        expect(logo("some-model")).toBeNull();
+        expect(logo("openrouter/some-model")).toBeNull();
+    });
+
+    it("is the maker before the dot in a Bedrock model's id, never Bedrock", () => {
         expect(logo("anthropic.claude-sonnet-5-5", "bedrock")).toBe("anthropic");
         expect(logo("amazon.ergo-1.0", "bedrock")).toBe("amazon");
-        expect(logo("some-model", "bedrock")).toBe("bedrock");
+        expect(logo("some-model", "bedrock")).toBeNull();
+    });
+
+    it("recognizes a maker before a dot with no route, and falls back to a prefix on Bedrock", () => {
+        expect(logo("anthropic.claude-sonnet-5-5", "openrouter")).toBe("anthropic");
+        expect(logo("amazon.nova-pro")).toBe("amazon");
+        expect(logo("deepseek-v4.1", "bedrock")).toBe("deepseek");
+        expect(logo("some.model", "bedrock")).toBeNull();
     });
 });
 

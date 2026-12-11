@@ -13,6 +13,7 @@ import { computerChoices } from "./components/my-agents-move";
 import { agentModels } from "./agent-models";
 import { buildAgentPaneIcon } from "./components/AgentPaneIcon";
 import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
+import { effectiveModelFacts, effectiveProvider } from "./icon-facts";
 import { useAgentDefinitions } from "./components/AgentPicker";
 import { getProvider, isAccountListed, PROVIDERS } from "./providers";
 import { Logger } from "@/util/logger";
@@ -184,7 +185,10 @@ export class AgentViewModel {
         // Compared by value: a meta write that leaves the harness and the model alone builds no new icon, and a
         // model switched in place changes the badge.
         const iconInput = createMemo(
-            () => paneIconInput(this.blockAtom()?.meta, this.agentDefinitions()),
+            () => {
+                const meta = this.blockAtom()?.meta;
+                return paneIconInput(meta, this.agentDefinitions(), effectiveModelFacts(meta), effectiveProvider(meta));
+            },
             null,
             { equals: samePaneIconInput }
         );

@@ -10,6 +10,7 @@ import { Button, IconButton, Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { hasProcess } from "@/app/store/agent-runtime";
 import { DualProviderLogo } from "@/element/DualProviderLogo";
+import { ProviderLogo } from "@/element/ProviderLogo";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { formatTimeAgo } from "@/util/format-time";
 import { parseRuntimeKind } from "@/util/runtime-kind";
@@ -17,8 +18,9 @@ import clsx from "clsx";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-format";
 import { SeatTag } from "../../../agent-model/seat-tag";
-import { resolveEffectiveVendor } from "../providers/catalog";
 import { retiredProviderReason, supersededProvider } from "../providers/retired-providers";
+import { iconInputForHarness } from "../pane-icon-input";
+import { runtimeModelFacts } from "../icon-facts";
 import { RemovedHarnessActions } from "./RemovedHarnessActions";
 import { AgentRuntimeChip } from "./AgentRuntimeChip";
 import { handoverDetail, handoverLabel } from "./my-agents-computer";
@@ -65,6 +67,7 @@ function createRowState(props: MyAgentsRowProps): RowState {
 export const MyAgentsRow = (props: MyAgentsRowProps): JSX.Element => {
     const s = createRowState(props);
     const { row } = s;
+    const runtime = () => s.list.runtimeOf?.(row.definition_id);
 
     return (
         <li
@@ -77,12 +80,24 @@ export const MyAgentsRow = (props: MyAgentsRowProps): JSX.Element => {
             }}
             data-definition-id={row.definition_id}
         >
-            <DualProviderLogo
-                harness={row.provider}
-                vendor={resolveEffectiveVendor(row.provider, row.model_vendor_base_url)}
-                size={40}
-                class="agent-recent-sessions-icon"
-            />
+            <Show
+                when={iconInputForHarness(
+                    runtime()?.provider || row.provider,
+                    runtimeModelFacts(runtime()),
+                    row.model_vendor_base_url
+                )}
+                fallback={<ProviderLogo provider={row.provider} size={40} class="agent-recent-sessions-icon" />}
+            >
+                {(input) => (
+                    <DualProviderLogo
+                        harness={input().harness}
+                        vendor={input().vendor}
+                        vendorLabel={input().modelText}
+                        size={40}
+                        class="agent-recent-sessions-icon"
+                    />
+                )}
+            </Show>
             <span class="agent-recent-sessions-body">
                 <span class="agent-recent-sessions-line1">
                     <RowEntry s={s} />
