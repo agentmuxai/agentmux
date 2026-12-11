@@ -101,8 +101,8 @@ function MediaPermissionAsk(props: { req: PermissionRequest; onAnswer: (allow: b
             // app prompt trains people to accept them.
             title={question(props.req)}
             description={t("paneMedia.prompt.description")}
-            confirmLabel="Allow"
-            cancelLabel="Don't allow"
+            confirmLabel={t("decision.allow")}
+            cancelLabel={t("desktopRequest.deny")}
             destructive={true}
             onConfirm={() => props.onAnswer(true)}
             onCancel={() => props.onAnswer(false)}

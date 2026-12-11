@@ -19,7 +19,7 @@ export function ShutdownConfirm(
             scope="pane"
             title={props.title}
             description={props.description}
-            confirmLabel="Shut down"
+            confirmLabel={t("paneClose.shutDown")}
             destructive
             onConfirm={() => {
                 props.close();

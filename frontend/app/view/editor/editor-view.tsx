@@ -478,7 +478,7 @@ function EditorDialogs(props: { tree: TreeMenu }): JSX.Element {
                         scope="pane"
                         title={dc().title}
                         description={dc().message}
-                        confirmLabel={dc().confirmLabel ?? "Delete"}
+                        confirmLabel={dc().confirmLabel ?? t("editorView.confirmDelete")}
                         destructive
                         onConfirm={() => { dc().onConfirm(); tree.setDeleteConfirm(null); }}
                         onCancel={() => tree.setDeleteConfirm(null)}
