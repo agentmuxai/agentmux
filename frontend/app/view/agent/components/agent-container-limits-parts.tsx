@@ -12,9 +12,24 @@ import type { ContainerLimitsState } from "./agent-container-limits-state";
 import { t } from "@/app/i18n/i18n";
 
 const MODES: { value: LimitMode; label: string }[] = [
-    { value: "auto", label: "Automatic" },
-    { value: "custom", label: "Set a limit" },
-    { value: "none", label: "No limit" },
+    {
+        value: "auto",
+        get label() {
+            return t("containerLimits.mode.auto");
+        },
+    },
+    {
+        value: "custom",
+        get label() {
+            return t("containerLimits.mode.custom");
+        },
+    },
+    {
+        value: "none",
+        get label() {
+            return t("containerLimits.mode.none");
+        },
+    },
 ];
 
 /** One limit: its mode, the amount box while it is a set limit, and the notes under it. */

@@ -22,7 +22,7 @@ import "./AgentSeatPanel.scss";
 import { RosterRow, SeatEditor, SeatIntro } from "./AgentSeatPanelParts";
 import { createAgentSeat, type AgentSeatPanelProps } from "./AgentSeatPanelState";
 
-export { createSeatForm, NO_SHARED_DEFINITION_NOTE, type SeatForm } from "./AgentSeatPanelState";
+export { createSeatForm, noSharedDefinitionNote, type SeatForm } from "./AgentSeatPanelState";
 
 /** The marker's value: what the refusal tells an agent to do instead (an agent sets a seat as itself through its own API). */
 export const SEAT_PANEL_AGENT_ROUTE = "An agent sets a seat as itself with Agents set_seat.";

@@ -13,6 +13,7 @@
  * (View) is the eye in the composer's control row, and an agent's bundles are in My Agents.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { ModalLayerRequest } from "@/app/element/modal-layer";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { setStartsAgentsWithoutAsking, setUsesGoogleWithoutAsking, startsAgentsWithoutAsking, usesGoogleWithoutAsking } from "@/app/store/agent-grants";
@@ -57,15 +58,15 @@ export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
     const agentId = menuAgentId(host);
     if (!agentId) return [];
     return [
-        ...(host.find ? [{ label: "Find", icon: MENU_ICON.find, sublabel: host.findShortcut || undefined, click: host.find }] : []),
+        ...(host.find ? [{ label: t("pdf.find"), icon: MENU_ICON.find, sublabel: host.findShortcut || undefined, click: host.find }] : []),
         {
-            label: "Agent History",
+            label: t("agentHistory.title"),
             icon: MENU_ICON.history,
             click: () => void openOrFocusHistoryTab({ currentBlockId: host.blockId, agentId }),
         },
-        { label: "Quick Fork", icon: MENU_ICON.fork, click: host.quickFork },
+        { label: t("agentBodyMenu.quickFork"), icon: MENU_ICON.fork, click: host.quickFork },
         { type: "separator" },
-        { label: "Shut down", icon: MENU_ICON.shutdown, click: host.shutDown },
+        { label: t("paneClose.shutDown"), icon: MENU_ICON.shutdown, click: host.shutDown },
     ];
 }
 
@@ -77,14 +78,14 @@ export function agentBodyMenuTail(host: AgentBodyMenuHost): ContextMenuItem[] {
     const agentName = (host.meta?.["agentName"] as string | undefined) || agentId;
     const more: ContextMenuItem[] = [
         {
-            label: "Seat…",
+            label: t("agentBodyMenu.seat"),
             icon: MENU_ICON.seat,
             click: () => host.openModal?.({ kind: "agent-seat", agentId, agentName }),
         },
         ...(host.otherComputers
             ? [
                   {
-                      label: "Move to computer…",
+                      label: t("agentMove.action"),
                       icon: MENU_ICON.moveToComputer,
                       click: () => host.openModal?.({ kind: "agent-move", agentId, agentName }),
                   },
@@ -93,17 +94,17 @@ export function agentBodyMenuTail(host: AgentBodyMenuHost): ContextMenuItem[] {
         ...(isContainerAgentMode(host.meta?.["agentMode"])
             ? [
                   {
-                      label: "Container limits…",
+                      label: t("agentBodyMenu.containerLimits"),
                       icon: MENU_ICON.seat,
                       click: () => host.openModal?.({ kind: "agent-container-limits", agentId, agentName }),
                   },
               ]
             : []),
-        { label: "Personal memory", icon: MENU_ICON.memory, click: () => void openMemory("personal", { agentId }) },
+        { label: t("agentBodyMenu.personalMemory"), icon: MENU_ICON.memory, click: () => void openMemory("personal", { agentId }) },
         { type: "separator" },
         // The card's Always allow, shown and taken back here (spec §4).
         {
-            label: "Starts agents without asking",
+            label: t("agentBodyMenu.startsWithoutAsking"),
             type: "checkbox",
             checked: startsAgentsWithoutAsking(agentId),
             click: () => void setStartsAgentsWithoutAsking(agentId, !startsAgentsWithoutAsking(agentId)).catch(() => {}),
@@ -112,7 +113,7 @@ export function agentBodyMenuTail(host: AgentBodyMenuHost): ContextMenuItem[] {
         ...(usesGoogleWithoutAsking(agentId)
             ? [
                   {
-                      label: "Uses Google without asking",
+                      label: t("agentBodyMenu.googleWithoutAsking"),
                       type: "checkbox" as const,
                       checked: true,
                       click: () => void setUsesGoogleWithoutAsking(agentId, false).catch(() => {}),
@@ -120,5 +121,5 @@ export function agentBodyMenuTail(host: AgentBodyMenuHost): ContextMenuItem[] {
               ]
             : []),
     ];
-    return [{ label: "More", icon: MENU_ICON.more, type: "submenu", submenu: more }];
+    return [{ label: t("filesToolbar.more"), icon: MENU_ICON.more, type: "submenu", submenu: more }];
 }
