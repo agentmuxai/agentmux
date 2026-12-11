@@ -83,3 +83,14 @@ fn a_signer_nobody_configured_and_a_kind_a_service_may_not_send_are_a_bad_reques
     assert_eq!(work.status, StatusCode::BAD_REQUEST);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_notice_that_expires_is_not_delivered_after_its_expiry() {
+    let dir = root("expiry");
+    let asked = NoticeRequest { expires_in: Some(600), ..request("ci", "status") };
+    let (text, delivery) = prepare(&dir, &registry(vec![Kind::Status], "*"), INSTANCE, &asked, ID, NOW).unwrap();
+    assert_eq!(request_for("parlo", "ci", text, delivery).expires_at_ms, Some((NOW + 600) * 1000), "the envelope's expiry, in milliseconds");
+    let (text, delivery) = prepare(&dir, &registry(vec![Kind::Status], "*"), INSTANCE, &request("ci", "status"), ID, NOW).unwrap();
+    assert_eq!(request_for("parlo", "ci", text, delivery).expires_at_ms, None, "a notice that asked for none has none");
+    let _ = std::fs::remove_dir_all(dir);
+}
