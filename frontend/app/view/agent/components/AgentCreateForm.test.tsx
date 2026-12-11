@@ -56,6 +56,7 @@ import { resetCapabilities } from "@/app/store/toolchain-capabilities";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { AgentDefinition } from "@/app/store/rpc-api";
+import type { JSX } from "solid-js";
 
 const template: AgentDefinition = {
     id: "tpl-claude",
@@ -116,6 +117,8 @@ interface RenderOpts {
     onCreated?: AnyMock;
     onCancel?: AnyMock;
     onBusyChange?: AnyMock;
+    /** Rendered last, directly above Cancel and Create. */
+    footer?: () => JSX.Element;
 }
 
 function renderForm(opts: RenderOpts = {}) {
@@ -126,7 +129,7 @@ function renderForm(opts: RenderOpts = {}) {
     const onCancel: AnyMock = opts.onCancel ?? vi.fn();
     const onBusyChange: AnyMock = opts.onBusyChange ?? vi.fn();
     const result = render(() => (
-        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} />
+        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} footer={opts.footer} />
     ));
     return { ...result, draft, onCreated, onCancel, onBusyChange };
 }
@@ -168,6 +171,23 @@ describe("AgentCreateForm", () => {
         await flush();
         fireEvent.input(nameInput(), { target: { value: "Reviewer" } });
         expect(submitButton().disabled).toBe(false);
+    });
+
+    // #49860: the free sign-up guide (the form's footer) goes last, directly
+    // above Cancel and Create, after every field, for every harness.
+    it("renders its footer last, directly above Cancel and Create, after the fields", async () => {
+        const { container } = renderForm({ footer: () => <div data-testid="form-footer" /> });
+        await settle();
+        const form = container.querySelector(".agent-create-form")!;
+        const footer = container.querySelector('[data-testid="form-footer"]') as HTMLElement;
+        const actions = container.querySelector(".agent-create-actions") as HTMLElement;
+        const bundles = container.querySelector('[data-testid="create-from-template-bundles"]') as HTMLElement;
+        const order = [...form.children];
+        expect(footer).toBeTruthy();
+        expect(actions).toBeTruthy();
+        expect(order[order.length - 1]).toBe(actions);
+        expect(order[order.length - 2]).toBe(footer);
+        expect(order.indexOf(footer)).toBeGreaterThan(order.indexOf(bundles));
     });
 
     it("Enter does not submit an empty name", async () => {

@@ -53,22 +53,23 @@ function CreateStep(props: { p: PanelParts }): JSX.Element {
     const { s, free } = props.p;
     const { props: panelProps } = s;
     return (
-        <>
-            {/* A provider with a free sign-in route, for someone with no
-                account for it yet: the link to sign up, then the steps. */}
-            <Show when={free.showFreeGuide()}>
-                <FreeStartGuide provider={s.providerId() ?? panelProps.template.provider} name={s.name()} />
-            </Show>
-            <AgentCreateForm
-                template={panelProps.template}
-                draft={panelProps.draft}
-                runtime={s.runtime}
-                cliSource={panelProps.cliSource}
-                onCreated={panelProps.onCreated}
-                onCancel={() => panelProps.onClose()}
-                onBusyChange={panelProps.onBusyChange}
-            />
-        </>
+        <AgentCreateForm
+            template={panelProps.template}
+            draft={panelProps.draft}
+            runtime={s.runtime}
+            cliSource={panelProps.cliSource}
+            onCreated={panelProps.onCreated}
+            onCancel={() => panelProps.onClose()}
+            onBusyChange={panelProps.onBusyChange}
+            footer={() => (
+                // A provider with a free sign-in route, for someone with no
+                // account for it yet: the link to sign up, then the steps. It
+                // goes last, directly above Cancel and Create, for every harness.
+                <Show when={free.showFreeGuide()}>
+                    <FreeStartGuide provider={s.providerId() ?? panelProps.template.provider} name={s.name()} />
+                </Show>
+            )}
+        />
     );
 }
 
