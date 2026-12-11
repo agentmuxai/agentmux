@@ -351,6 +351,8 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         if let Some(owed) = row.owed() {
             owed.send(crate::backend::jekt_receipts::State::Delivered);
         }
+        // A held urgent resend that has now landed: the copies it replaced are told too.
+        crate::backend::jekt_receipts::resend_landed(Some(&row.request_id));
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
