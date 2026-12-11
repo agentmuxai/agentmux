@@ -180,7 +180,7 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "Google's Antigravity coding agent, run unmodified through its own `agy acp`. Install it with Google's own installer (the card shows the command and can run it at your click), then sign in with `agy login` using your Google account, a Gemini Enterprise account or a Google Cloud project. AgentMux does not bundle it and never uses its sign-in or models outside it.",
+            "Google's Antigravity coding agent, run unmodified through its own `agy acp`. Install it with Google's own installer (the card shows the command and can run it at your click), then sign in with your Google account (the sign-in panel runs `agy acp --login`), or let AgentMux use the Google Cloud credentials on this computer. AgentMux does not bundle it and never uses its sign-in or models outside it.",
         hostSupported: true,
         // A closed Google binary: no shared copy in a container yet.
         containerSupported: false,

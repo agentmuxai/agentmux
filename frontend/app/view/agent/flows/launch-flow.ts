@@ -233,6 +233,16 @@ function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: bo
     return method ? { authenticated: true, email: null, auth_method: method } as CheckCliAuthResult : undefined;
 }
 
+// The routes a person can set by hand in an Antigravity CLI agent's environment. srv's sign-in check (`agy_signin`) searches
+// for a sign-in only when none of them is set, so the check is sent the ones this agent has (and no other variable of it).
+const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"];
+
+function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Record<string, string> | undefined) {
+    if (provider.id !== "agy") return authEnv;
+    const env = blockEnv(blockId);
+    return { ...Object.fromEntries(AGY_ROUTE_VARS.filter((name) => env[name]?.trim()).map((name) => [name, env[name]])), ...authEnv };
+}
+
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
     const { blockId, provider, log } = opts;
     const setPhase = opts.setLaunchPhase ?? (() => {});
@@ -392,8 +402,8 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     log("auth", `checking ${provider.cliCommand} authentication...`);
     let needsLogin = false;
     try {
-        const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, effectiveAuthEnv, 30000);
-        if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, effectiveAuthEnv, log))) {
+        const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, authCheckEnv(provider, blockId, effectiveAuthEnv), 30000);
+        if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, authCheckEnv(provider, blockId, effectiveAuthEnv), log))) {
             const emailPart = authResult.email ? ` as ${authResult.email}` : "";
             const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
             log("auth", `authenticated${emailPart}${methodPart}`);

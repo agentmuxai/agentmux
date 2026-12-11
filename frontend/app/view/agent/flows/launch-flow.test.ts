@@ -213,6 +213,29 @@ describe("runLaunchFlow, an agent with its own model server", () => {
     });
 });
 
+describe("runLaunchFlow, an Antigravity CLI agent whose person set a route in its environment", () => {
+    const agy = { ...claude, id: "agy", cliCommand: "agy", authCheckCommand: ["usage"], authType: "cli-managed", authConfigDirEnvVar: "AGENTMUX_AGY_HOME", baseUrlEnvVar: undefined } as any;
+    const withEnv = (env: Record<string, string>) => hub.getObjectValue.mockReturnValue({ meta: { "cmd:env": env } });
+
+    it("sends the route with the sign-in check, and only the route, so srv does not ask for a sign-in", async () => {
+        withEnv({ GEMINI_API_KEY: "vault:k1", AGENTMUX_AUTH_KEY: "secret", PATH: "/bin" });
+        hub.checkCliAuth.mockResolvedValue({ authenticated: true, auth_method: "set in the agent's environment" });
+        const result = await runLaunchFlow({ blockId: "block-1", provider: agy, log: vi.fn(), authEnv: {} });
+        expect(result).toBe("success");
+        expect(hub.checkCliAuth).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ auth_env: { GEMINI_API_KEY: "vault:k1" } }), expect.anything());
+    });
+
+    it("sends nothing of the agent's environment for an agent with no route, or for another harness", async () => {
+        withEnv({ PATH: "/bin", GOOGLE_CLOUD_LOCATION: "global" });
+        hub.checkCliAuth.mockResolvedValue({ authenticated: true });
+        await runLaunchFlow({ blockId: "block-1", provider: agy, log: vi.fn(), authEnv: {} });
+        expect(hub.checkCliAuth).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ auth_env: {} }), expect.anything());
+        withEnv({ GEMINI_API_KEY: "vault:k1" });
+        await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} });
+        expect(hub.checkCliAuth).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ auth_env: {} }), expect.anything());
+    });
+});
+
 describe("runLaunchFlow, an agent on a model route", () => {
     // The route's key answers for it and srv's launch gate lets it through, so a sign-in would be asked for nothing.
     const route = (content: string | null) => {

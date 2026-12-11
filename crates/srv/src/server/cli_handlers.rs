@@ -458,6 +458,10 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
             return Ok(signed_out);
         }
     }
+    // Antigravity CLI signs in three ways, and AgentMux picks the first that works (`agy_signin`).
+    if crate::backend::agy_signin::is_agy_cli(&cmd.cli_path) {
+        return Ok(agy_auth_result(&cmd).await);
+    }
 
     let (authenticated, email, auth_method, raw_output) =
         run_auth_check(&cmd.cli_path, &cmd.auth_check_args, &cmd.auth_env).await?;
@@ -491,6 +495,14 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
         raw_output,
         store_problem: None,
     })
+}
+
+/// Antigravity CLI's check: signed in when its own Google sign-in works, or Google Cloud's credentials and a project are on
+/// this computer, or the person chose a route by hand in the agent's environment. `auth_method` says which.
+async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
+    let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
+    let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
+    CheckCliAuthResult { authenticated: label.is_some(), auth_method: label, ..CheckCliAuthResult::signed_out("") }
 }
 
 /// Phase 1 of the Claude auth check: `Some(result)` answers "signed out" without

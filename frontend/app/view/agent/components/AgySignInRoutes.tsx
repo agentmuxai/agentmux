@@ -3,8 +3,8 @@
 
 /**
  * The create form's note for an Antigravity CLI agent: the three ways it can sign in, what each bills and where it is set.
- * AgentMux writes none of them for the person (a Vault key is named in the agent's environment, and the Google Cloud route
- * reads the credentials `gcloud` keeps on this computer), so the form says what to set rather than offering a half-made choice.
+ * AgentMux picks between agy's own sign-in and Google Cloud's credentials itself (`agy_signin` in srv), so the person sets no
+ * variable for either; a Vault key is the one route the person names in the agent's environment.
  */
 
 import type { JSX } from "solid-js";
