@@ -24,6 +24,11 @@ import antigravitySvg from "@lobehub/icons-static-svg/icons/antigravity-color.sv
 import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
 import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
+import mistralColorSvg from "@lobehub/icons-static-svg/icons/mistral-color.svg?raw";
+import nvidiaColorSvg from "@lobehub/icons-static-svg/icons/nvidia-color.svg?raw";
+import cohereColorSvg from "@lobehub/icons-static-svg/icons/cohere-color.svg?raw";
+import ai21ColorSvg from "@lobehub/icons-static-svg/icons/ai21-brand-color.svg?raw";
+import perplexityColorSvg from "@lobehub/icons-static-svg/icons/perplexity-color.svg?raw";
 import qwenSvg from "@lobehub/icons-static-svg/icons/qwen.svg?raw";
 import zhipuSvg from "@lobehub/icons-static-svg/icons/zhipu.svg?raw";
 import openrouterColorSvg from "@lobehub/icons-static-svg/icons/openrouter-color.svg?raw";
@@ -53,6 +58,12 @@ const MAKER_MARKS = new Map<string, string>([
     ["deepseek", deepseekColorSvg],
     ["qwen", qwenColorSvg],
     ["zhipu", zhipuColorSvg],
+    ["mistral", mistralColorSvg],
+    ["nvidia", nvidiaColorSvg],
+    ["cohere", cohereColorSvg],
+    ["ai21", ai21ColorSvg],
+    ["perplexity", perplexityColorSvg],
+    ["amazon", awsSvg],
     ["openrouter", openrouterColorSvg],
     ["bedrock", bedrockColorSvg],
     ["xai", xaiSvg],

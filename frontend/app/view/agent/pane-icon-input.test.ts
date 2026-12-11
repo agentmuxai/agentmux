@@ -4,8 +4,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentDefinition } from "@/app/store/rpc-api";
+import type { ModelFacts } from "@/app/agent-model/model-tag";
 
-import { iconInputFor, paneIconInput, samePaneIconInput } from "./pane-icon-input";
+import { iconInputFor, iconInputForProvider, paneIconInput, samePaneIconInput } from "./pane-icon-input";
 
 const ROUTED = {
     route: "openrouter",
@@ -13,6 +14,8 @@ const ROUTED = {
     model: "deepseek/deepseek-v4.1-flash-1017",
     label: "DeepSeek V4.1 Flash",
 };
+
+const facts = (over: Partial<ModelFacts>): ModelFacts => ({ provider: "claude", ...over });
 
 const def = (id: string, model_vendor_base_url = "") => ({ id, model_vendor_base_url }) as unknown as AgentDefinition;
 
@@ -64,6 +67,60 @@ describe("paneIconInput", () => {
     });
 });
 
+describe("paneIconInput, from the agent's live model facts", () => {
+    it("badges the maker of the model the agent runs now, not the harness or a stale pane", () => {
+        const meta = { agentProvider: "claude", agentInstanceId: "uid-1" };
+        const deepseek = paneIconInput(meta, [], facts({ id: "deepseek/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash", source: "route" }));
+        expect(deepseek).toEqual({ harness: "claude", vendor: "deepseek", modelText: "DeepSeek V4.1 Flash" });
+        const kimi = paneIconInput(meta, [], facts({ id: "moonshotai/kimi-k3", label: "Kimi K3", source: "route" }));
+        expect(kimi?.vendor).toBe("moonshot");
+        expect(samePaneIconInput(deepseek, kimi)).toBe(false);
+    });
+
+    it("uses the pane's route words when the facts are that same route model", () => {
+        const meta = { agentProvider: "claude", "agent:route_model": ROUTED };
+        const shown = paneIconInput(meta, [], facts({ id: ROUTED.model, label: "DeepSeek V4.1 Flash", source: "route" }));
+        expect(shown).toEqual({ harness: "claude", vendor: "deepseek", modelText: "DeepSeek V4.1 Flash via OpenRouter" });
+    });
+
+    it("draws no badge for a route model whose maker is unknown, and never the harness's", () => {
+        const shown = paneIconInput(
+            { agentProvider: "claude" },
+            [],
+            facts({ id: "some-model", label: "Mystery Model", source: "route" })
+        );
+        expect(shown).toEqual({ harness: "claude", vendor: "", modelText: "Mystery Model" });
+    });
+
+    it("draws no badge when the model is unknown", () => {
+        expect(paneIconInput({ agentProvider: "claude" }, [], facts({ source: "unknown" }))?.vendor).toBe("");
+    });
+
+    it("takes an off-route model's maker from its id, else the harness's own", () => {
+        expect(paneIconInput({ agentProvider: "dsh" }, [], facts({ id: "deepseek-v4.1", source: "effective" }))?.vendor).toBe("deepseek");
+        expect(paneIconInput({ agentProvider: "claude" }, [], facts({ id: "sonnet", label: "Sonnet 5.5", source: "effective" }))?.vendor).toBe(
+            "anthropic"
+        );
+        expect(paneIconInput({ agentProvider: "claude" }, [], facts({ id: "some-model", source: "effective" }))?.vendor).toBe("anthropic");
+    });
+
+    it("keeps a custom endpoint's own badge when the model names no maker", () => {
+        const defs = [def("def-1", "http://localhost:1234")];
+        const shown = paneIconInput(
+            { agentProvider: "claude", agentId: "def-1" },
+            defs,
+            facts({ id: "sonnet", source: "effective" })
+        );
+        expect(shown?.vendor).toBe("custom");
+    });
+
+    it("keeps the pane's route while a switch is only requested", () => {
+        const meta = { agentProvider: "claude", "agent:route_model": ROUTED };
+        const shown = paneIconInput(meta, [], facts({ id: "moonshotai/kimi-k3", source: "requested" }));
+        expect(shown).toEqual({ harness: "claude", vendor: "deepseek", modelText: "DeepSeek V4.1 Flash via OpenRouter" });
+    });
+});
+
 describe("samePaneIconInput", () => {
     it("compares by value, so a meta write that changes nothing builds no new icon", () => {
         const a = paneIconInput({ agentProvider: "claude", "agent:route_model": ROUTED }, []);
@@ -81,6 +138,11 @@ describe("iconInputFor", () => {
         expect(iconInputFor(meta, undefined)?.vendor).toBe("deepseek");
     });
 
+    it("takes the runtime's model for a row with only a provider string", () => {
+        const shown = iconInputFor(undefined, "claude", facts({ id: "deepseek/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash", source: "route" }));
+        expect(shown).toEqual({ harness: "claude", vendor: "deepseek", modelText: "DeepSeek V4.1 Flash" });
+    });
+
     it("is the harness with its usual maker when only a provider is known", () => {
         expect(iconInputFor(undefined, "claude")).toEqual({ harness: "claude", vendor: "anthropic" });
         expect(iconInputFor({ agentIcon: "robot" }, "codex")).toEqual({ harness: "codex", vendor: "openai" });
@@ -93,5 +155,11 @@ describe("iconInputFor", () => {
     it("is null when nothing is known, never a guess", () => {
         for (const provider of [undefined, null, "", "  "]) expect(iconInputFor(undefined, provider)).toBeNull();
         expect(iconInputFor({ agentIcon: "robot" }, null)).toBeNull();
+    });
+
+    it("reads a provider-only row (My Agents) with its runtime facts", () => {
+        expect(iconInputForProvider("claude", facts({ id: "deepseek-v4.1", source: "route" }))?.vendor).toBe("deepseek");
+        expect(iconInputForProvider("claude")?.vendor).toBe("anthropic");
+        expect(iconInputForProvider("", facts({ id: "deepseek-v4.1" }))).toBeNull();
     });
 });
