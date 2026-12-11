@@ -27,6 +27,7 @@ fn owed(req: &InjectionRequest) -> Option<(String, String)> {
 /// `req` was delivered to its agent: send the sender its `delivered` receipt, when one is owed. Never waits and never fails the
 /// delivery: it is made and sent on its own.
 pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
+    jekt_receipts::resend_landed(req.request_id.as_deref());
     let Some((msg, env)) = owed(req) else { return };
     let Some(shell) = receipt_request(req, String::new()) else { return };
     let state = state.clone();

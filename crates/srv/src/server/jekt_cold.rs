@@ -73,9 +73,10 @@ pub(super) fn decide_why(
         // the held copy would arrive a second time behind it.
         let source = req.source_agent.clone().unwrap_or_default();
         let message = crate::backend::reactive::sanitize::sanitize_message(&req.message);
-        // The held copy's words go now, in this message: its sender is told so, not left at `accepted`.
+        // The held copy's words go in this message: its sender is told `delivered` once this one has landed, not left at
+        // `accepted` and not told before it is known to have arrived.
         if let Ok((_, owed)) = mstore.jekt_held_delete_idle_copies_owed(target_uid, &source, &message) {
-            owed.iter().for_each(|o| o.send(crate::backend::jekt_receipts::State::Delivered));
+            crate::backend::jekt_receipts::tell_when_resent(req.request_id.as_deref().unwrap_or(""), owed);
         }
         return (Decision::Deliver, "the sender asked for it to be delivered now (urgent)".to_string());
     }
@@ -389,6 +390,28 @@ mod tests {
         let left = m.jekt_held_for_target("uid-l", 10).unwrap();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].source_agent, "agenty");
+    }
+
+    #[test]
+    fn an_urgent_resend_tells_the_replaced_copies_senders_only_when_it_has_landed() {
+        use crate::backend::jekt_receipts::{take_waiting, Owed};
+        let (m, i, _d) = stores();
+        let owed = Owed { msg: "m-first".into(), env: "hash".into(), from: "loap".into(), to: "agentx".into() };
+        let mut row = super::super::jekt_hold::held_row(&req("deploy is done"), "r1".into(), NOW - 1000);
+        row.target_uid = "uid-l".into();
+        row.source_agent = "agentx".into();
+        row.hold_reason = REASON_IDLE.into();
+        row.wan_json = serde_json::json!({ "owed": owed }).to_string();
+        m.jekt_held_insert(&row).unwrap();
+
+        let mut again = req("deploy is done");
+        again.priority = Some("urgent".into());
+        again.request_id = Some("resend-1".into());
+        assert_eq!(decision(&m, &i, &again, COLD), "deliver");
+        assert!(m.jekt_held_for_target("uid-l", 10).unwrap().is_empty(), "the copy is replaced");
+        assert_eq!(take_waiting("another-resend"), vec![], "waiting on this resend only");
+        assert_eq!(take_waiting("resend-1"), vec![owed], "owed, and not yet told: it is told when the resend lands");
+        assert_eq!(take_waiting("resend-1"), vec![], "once");
     }
 
     #[test]
