@@ -57,13 +57,17 @@ function inputFromFacts(harness: string, facts: ModelFacts, routed: RouteModel |
         if (routed) return { harness, vendor: modelMakerLogo(routed) ?? "", modelText: routeModelText(routed) };
         return { harness, vendor: resolveEffectiveVendor(harness, baseUrl) };
     }
-    const maker = id ? makerLogoForModelId(id, routed?.route) : null;
+    const maker =
+        (id ? makerLogoForModelId(id, routed?.route) : null) ?? (label ? makerLogoForModelId(label, routed?.route) : null);
     if (source === "route") {
         const text = label ? (routed && routed.model === id ? routeModelText(routed) : label) : undefined;
         return { harness, vendor: maker ?? "", modelText: text };
     }
     // effective, observed, or a row that predates model_source: the harness's own model, whose id may still name its maker.
-    return { harness, vendor: maker ?? resolveEffectiveVendor(harness, baseUrl) };
+    // A custom endpoint is its own vendor whatever the model calls itself: the harness is not talking to the maker.
+    const fallback = resolveEffectiveVendor(harness, baseUrl);
+    if (baseUrl) return { harness, vendor: fallback };
+    return { harness, vendor: maker ?? fallback };
 }
 
 /** The pane's icon input, or null when no agent has launched into it (the header falls back to `agentIcon`). */

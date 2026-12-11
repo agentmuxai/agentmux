@@ -47,14 +47,63 @@ const MAKER_LOGO: Record<string, string> = {
     mistralai: "mistral",
     "ai21-labs": "ai21",
     "amazon-aws": "amazon",
+    "google-vertex": "google",
+    "google-vertex-ai": "google",
+    vertex: "google",
+    vertexai: "google",
+    "azure-openai": "openai",
 };
+
+/** The makers whose id is also the mark's id. */
+const MAKERS: ReadonlySet<string> = new Set([
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "xai",
+    "meta",
+    "mistral",
+    "nvidia",
+    "qwen",
+    "moonshot",
+    "zhipu",
+    "cohere",
+    "ai21",
+    "amazon",
+    "perplexity",
+]);
+
+/** A gateway or hosting prefix in an ACP model id: skip it and name the model's maker from what follows. */
+const GATEWAYS: ReadonlySet<string> = new Set([
+    "openrouter",
+    "google-vertex",
+    "google-vertex-ai",
+    "vertex",
+    "vertexai",
+    "bedrock",
+    "azure",
+    "azure-openai",
+    "aws",
+    "amazon-bedrock",
+    "together",
+    "groq",
+    "fireworks",
+    "deepinfra",
+    "replicate",
+    "ollama",
+    "lmstudio",
+    "litellm",
+    "openai-compatible",
+    "anthropic-vertex",
+]);
 
 /**
  * A model id with no maker in it, matched on its own maker prefix (`claude-sonnet-5-5` is Anthropic, `gpt-6` OpenAI,
- * `kimi-k3` Moonshot). Ordered so a longer name wins before a shorter one.
+ * `kimi-k3` Moonshot, `sonnet`/`gemini 4 neon` the family's maker). Ordered so a longer name wins before a shorter one.
  */
 const MAKER_PREFIX: readonly [RegExp, string][] = [
     [/^claude(?:-|$)/, "anthropic"],
+    [/^(?:sonnet|opus|haiku|fable)(?:-|$)/, "anthropic"],
     [/^(?:gpt|codex|chatgpt|o[1-9])(?:-|$)/, "openai"],
     [/^gemini(?:-|$)/, "google"],
     [/^deepseek(?:-|$)/, "deepseek"],
@@ -71,33 +120,56 @@ const MAKER_PREFIX: readonly [RegExp, string][] = [
     [/^sonar(?:-|$)/, "perplexity"],
 ];
 
-function makerFromSlash(modelId: string): string | null {
-    const slash = modelId.indexOf("/");
-    if (slash <= 0) return null;
-    const maker = modelId.slice(0, slash);
-    return MAKER_LOGO[maker] ?? maker;
+function makerFromPrefix(text: string): string | null {
+    for (const [prefix, maker] of MAKER_PREFIX) if (prefix.test(text)) return maker;
+    return null;
+}
+
+/** A segment that is a maker's own id or alias, never a gateway. */
+function makerFromSegment(segment: string): string | null {
+    const alias = MAKER_LOGO[segment];
+    if (alias) return alias;
+    return MAKERS.has(segment) ? segment : null;
 }
 
 /**
- * The logo id of the maker of a model id: the part before the slash (`deepseek/…` is DeepSeek), the maker before the
- * dot in a Bedrock id (`anthropic.claude-…`), or a known maker prefix on a bare id (`claude-sonnet-5-5`). Null when
- * nothing names a maker: the caller draws a neutral mark, never the route's or the harness's mark in its place.
+ * The logo id of the maker of a model id: the part before the slash (`deepseek/…` is DeepSeek), a maker named in an
+ * ACP harness's provider-prefixed id (`google-vertex/gemini-4-neon` is Google), the maker before the dot in a Bedrock
+ * id (`anthropic.claude-…`), or a known maker prefix on a bare id (`claude-sonnet-5-5`). Null when nothing names a
+ * maker: the caller draws a neutral mark, never the route's or the harness's mark in its place.
  */
 export function makerLogoForModelId(modelId: string | null | undefined, route?: string | null): string | null {
-    const id = str(modelId).trim().toLowerCase();
+    const id = str(modelId)
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, "-");
     if (!id) return null;
-    const slashed = makerFromSlash(id);
-    if (slashed) return slashed;
-    if (str(route).toLowerCase() === "bedrock") {
-        const dot = id.indexOf(".");
-        if (dot > 0) {
-            const maker = id.slice(0, dot);
-            return MAKER_LOGO[maker] ?? maker;
+    const onBedrock = str(route).toLowerCase() === "bedrock";
+    const parts = id.split("/").filter(Boolean);
+    if (parts.length > 1) {
+        for (const part of parts) {
+            const named = makerFromSegment(part);
+            if (named) return named;
+            if (GATEWAYS.has(part)) continue;
+            if (onBedrock) {
+                const dot = part.indexOf(".");
+                if (dot > 0) {
+                    const maker = makerFromSegment(part.slice(0, dot));
+                    if (maker) return maker;
+                }
+            }
+            const prefix = makerFromPrefix(part);
+            if (prefix) return prefix;
         }
+        const first = parts[0];
+        return GATEWAYS.has(first) ? null : (makerFromSegment(first) ?? first);
+    }
+    if (onBedrock) {
+        const dot = id.indexOf(".");
+        if (dot > 0) return makerFromSegment(id.slice(0, dot)) ?? id.slice(0, dot);
         return null;
     }
-    for (const [prefix, maker] of MAKER_PREFIX) if (prefix.test(id)) return maker;
-    return null;
+    return makerFromPrefix(id);
 }
 
 /**

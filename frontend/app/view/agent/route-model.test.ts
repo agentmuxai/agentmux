@@ -71,8 +71,21 @@ describe("modelMakerLogo", () => {
         expect(logo("nova-pro")).toBe("amazon");
     });
 
+    it("names the maker in an ACP harness's provider-prefixed id", () => {
+        expect(logo("google-vertex/gemini-4-neon")).toBe("google");
+        expect(logo("openrouter/deepseek/deepseek-v4.1")).toBe("deepseek");
+        expect(logo("openrouter/gemini-4-neon")).toBe("google");
+        expect(logo("azure-openai/gpt-6")).toBe("openai");
+        expect(logo("anthropic/claude-sonnet-5-5")).toBe("anthropic");
+        expect(logo("deepseek/deepseek-v4.1")).toBe("deepseek");
+        // A label rather than an id: spaces are normalized, then the family names the maker.
+        expect(logo("Gemini 4 Neon")).toBe("google");
+        expect(logo("Sonnet 5.5")).toBe("anthropic");
+    });
+
     it("is null when nothing names a maker: never the route's mark for another maker's model", () => {
         expect(logo("some-model")).toBeNull();
+        expect(logo("openrouter/some-model")).toBeNull();
     });
 
     it("is the maker before the dot in a Bedrock model's id, never Bedrock", () => {

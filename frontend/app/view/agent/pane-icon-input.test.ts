@@ -92,6 +92,23 @@ describe("paneIconInput, from the agent's live model facts", () => {
         expect(shown).toEqual({ harness: "claude", vendor: "", modelText: "Mystery Model" });
     });
 
+    it("maps an ACP harness's provider-prefixed model id to the maker", () => {
+        // Pi reports "google-vertex/gemini-4-neon" for Zeno: Google's mark, not the harness's or a blank badge.
+        const shown = paneIconInput(
+            { agentProvider: "pi" },
+            [],
+            facts({ provider: "pi", id: "google-vertex/gemini-4-neon", label: "Gemini 4 Neon", source: "route" })
+        );
+        expect(shown).toEqual({ harness: "pi", vendor: "google", modelText: "Gemini 4 Neon" });
+        // With only the label (no id), the same maker is read from the words.
+        const labelOnly = paneIconInput(
+            { agentProvider: "pi" },
+            [],
+            facts({ provider: "pi", label: "google-vertex/gemini-4-neon", source: "route" })
+        );
+        expect(labelOnly?.vendor).toBe("google");
+    });
+
     it("draws no badge when the model is unknown", () => {
         expect(paneIconInput({ agentProvider: "claude" }, [], facts({ source: "unknown" }))?.vendor).toBe("");
     });
