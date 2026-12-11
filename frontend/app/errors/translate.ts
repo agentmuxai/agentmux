@@ -17,6 +17,7 @@
  */
 
 import { ERROR_CATALOG } from "./catalog";
+import { t } from "@/app/i18n/i18n";
 
 export interface TranslatedError {
     /** The stable AMX code, or `AMX-LEGACY` for un-typed errors. */
@@ -74,7 +75,7 @@ export function translateError(raw: unknown): TranslatedError {
     }
 
     // Path 3: arbitrary value (string, number, undefined) — coerce.
-    return legacyEntry(typeof raw === "string" ? raw : String(raw ?? "unknown error"));
+    return legacyEntry(typeof raw === "string" ? raw : String(raw ?? t("errorCatalog.unknownError")));
 }
 
 function renderEntry(wire: WireError): TranslatedError {
@@ -84,8 +85,8 @@ function renderEntry(wire: WireError): TranslatedError {
     if (!entry) {
         return {
             code: wire.code,
-            title: "Something went wrong",
-            message: rawMessage || `An unexpected error occurred (${wire.code}).`,
+            title: t("errorCatalog.legacy.title"),
+            message: rawMessage || t("errorCatalog.unknownCode", { code: wire.code }),
             rawMessage,
         };
     }
@@ -110,7 +111,7 @@ function legacyEntry(message: string): TranslatedError {
     const entry = ERROR_CATALOG["AMX-LEGACY"];
     return {
         code: "AMX-LEGACY",
-        title: entry?.title ?? "Something went wrong",
+        title: entry?.title ?? t("errorCatalog.legacy.title"),
         message: entry ? entry.message({ message }) : message,
         rawMessage: message,
     };

@@ -182,7 +182,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     });
     const colorItems: ContextMenuItem[] = [
         {
-            label: "Default",
+            label: t("settings.terminal.theme.default"),
             checked: !currentSlot,
             live: () => ({ checked: !pickOf(now()) }),
             keepOpen: true,
@@ -201,7 +201,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
         colorItems.push(
             { type: "separator" as const },
             {
-                label: `Use for all ${paneTabLabelFor(widgetView)} panes`,
+                label: t("blockFrame.useForAll", { name: paneTabLabelFor(widgetView) }),
                 icon: MENU_ICON.paneColorAll,
                 live: () => ({ enabled: !!pickOf(now()) }),
                 keepOpen: true,
@@ -221,7 +221,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     const backdropItems = supportsBackdrop(blockData?.meta?.view) ? [backdropSubmenuItem(blockData, live)] : [];
     return [
         { type: "separator" as const },
-        { label: "Color", icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
+        { label: t("blockFrame.color"), icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
         ...backdropItems,
     ];
 }
@@ -314,7 +314,7 @@ function ViewNameEditor(props: { name: string; onSave: (v: string) => void }): J
                         setEditing(true);
                     }}
                     onDblClick={(e) => e.stopPropagation()}
-                    {...tip("Click to rename")}
+                    {...tip(t("blockFrame.clickToRename"))}
                 >
                     {props.name}
                 </div>
@@ -373,7 +373,7 @@ function OptMinimizeButton(props: { minimized: boolean; toggleMinimize: (opts?: 
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: props.minimized ? <PaneRestoreGlyph /> : "regular@window-minimize",
-        title: props.minimized ? "Restore" : "Minimize",
+        title: props.minimized ? t("paneControls.restore") : t("windowControls.minimize"),
         // Shift keeps today's header chip; a plain click puts the tabs in a neighbouring pane
         // (SPEC_MINIMIZE_MERGES_INTO_EXPANDED_NEIGHBOUR_2026_10_30.md decision 4).
         click: (e) => props.toggleMinimize({ chip: e?.shiftKey === true }),
@@ -386,7 +386,7 @@ function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void
     const magnifyDecl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: props.magnified ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
-        title: props.magnified ? "Restore" : "Maximize",
+        title: props.magnified ? t("paneControls.restore") : t("windowControls.maximize"),
         click: props.toggleMagnify,
         disabled: props.disabled,
     }));
@@ -478,14 +478,14 @@ function EndIcons(props: {
                     decl={{
                         elemtype: "iconbutton",
                         icon: "circle-plus",
-                        title: "Add to Layout",
+                        title: t("blockFrame.addToLayout"),
                         click: () => {
                             props.nodeModel.addEphemeralNodeToLayout();
                         },
                     }}
                 />
             </Show>
-            <CloseButton size="header" class="block-frame-default-close" tooltip={false} {...tip("Close")} onClick={props.nodeModel.onClose} />
+            <CloseButton size="header" class="block-frame-default-close" tooltip={false} {...tip(t("windowControls.close"))} onClick={props.nodeModel.onClose} />
         </Show>
     );
 }
@@ -812,7 +812,7 @@ function BlockFrame_Header(
                     >
                         <i
                             class="fa-solid fa-triangle-exclamation"
-                            {...tip("Error Rendering View Header: " + props.error.message, { label: true })}
+                            {...tip(t("blockFrame.headerError", { error: props.error.message }), { label: true })}
                         />
                     </div>
                 </Show>

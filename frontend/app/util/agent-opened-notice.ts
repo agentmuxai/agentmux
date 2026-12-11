@@ -13,6 +13,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { pushNotification } from "@/app/store/global";
 import { loadObject, revealBlock } from "@/app/util/reveal-block";
 import type { PaneAgentOpenedEvent } from "@/types/rpc/PaneAgentOpenedEvent";
+import { t } from "@/app/i18n/i18n";
 
 const NOTICE_MS = 8000;
 const DRAW_MS = 400;
@@ -43,12 +44,12 @@ export async function handleAgentOpened(d: PaneAgentOpenedEvent | undefined, dep
     deps.push({
         id,
         icon: "fa-window-restore",
-        title: `${await nameFor(d, deps)} opened`,
-        message: "An agent opened it; it is not in front of you.",
+        title: t("agentOpened.title", { name: await nameFor(d, deps) }),
+        message: t("agentOpened.message"),
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + NOTICE_MS,
-        actions: [{ label: "Show", actionKey: `${id}:show` }],
+        actions: [{ label: t("browserPopups.show"), actionKey: `${id}:show` }],
     });
     return true;
 }

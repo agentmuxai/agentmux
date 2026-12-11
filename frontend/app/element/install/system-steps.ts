@@ -25,6 +25,7 @@ import {
     type LineTone,
     type StepTracker,
 } from "./install-types";
+import { t } from "@/app/i18n/i18n";
 
 export type SystemStepId = "prepare" | "permission" | "install" | "verify" | "restart";
 type InstallStep = GenericInstallStep<SystemStepId>;
@@ -121,9 +122,9 @@ export class SystemStepTracker implements StepTracker {
                 ...this.steps,
                 {
                     id: "restart",
-                    label: "Restart AgentMux to finish",
+                    label: t("systemSteps.restartToFinish"),
                     status: "pending",
-                    subline: "Quit and reopen AgentMux, then check again.",
+                    subline: t("systemSteps.quitAndReopen"),
                 },
             ];
         } else {
@@ -153,7 +154,7 @@ export class SystemStepTracker implements StepTracker {
             failedStep = this.has("permission") ? "permission" : failedStep;
         }
 
-        const failedLabel = this.steps.find((s) => s.id === failedStep)?.label ?? "installing";
+        const failedLabel = this.steps.find((s) => s.id === failedStep)?.label ?? t("installSteps.installing");
         const message = failureMessage(category, { name: this.name, failedLabel, missingTool });
 
         let reached = false;
@@ -176,10 +177,10 @@ export class SystemStepTracker implements StepTracker {
     }
 
     private plan(): InstallStep[] {
-        const steps: InstallStep[] = [{ id: "prepare", label: "Get ready", status: "pending" }];
-        if (this.needsElevation) steps.push({ id: "permission", label: "Ask for permission", status: "pending" });
-        steps.push({ id: "install", label: `Install ${this.name}`, status: "pending" });
-        steps.push({ id: "verify", label: `Check ${this.name} is available`, status: "pending" });
+        const steps: InstallStep[] = [{ id: "prepare", label: t("systemSteps.getReady"), status: "pending" }];
+        if (this.needsElevation) steps.push({ id: "permission", label: t("systemSteps.askPermission"), status: "pending" });
+        steps.push({ id: "install", label: t("systemSteps.install", { name: this.name }), status: "pending" });
+        steps.push({ id: "verify", label: t("systemSteps.checkAvailable", { name: this.name }), status: "pending" });
         return steps;
     }
 
@@ -219,7 +220,7 @@ export class SystemStepTracker implements StepTracker {
  * Homebrew's `==> ` prefix dropped, progress-bar-only lines ignored.
  */
 function toSubline(text: string): string | undefined {
-    const t = text.replace(/^==>\s*/, "").trim();
-    if (!/[A-Za-z]{2}/.test(t)) return undefined;
-    return t.length > SUBLINE_MAX ? `${t.slice(0, SUBLINE_MAX - 1)}…` : t;
+    const line = text.replace(/^==>\s*/, "").trim();
+    if (!/[A-Za-z]{2}/.test(line)) return undefined;
+    return line.length > SUBLINE_MAX ? `${line.slice(0, SUBLINE_MAX - 1)}…` : line;
 }

@@ -251,7 +251,7 @@ export const TIPS: TipRow[] = [
         get label() {
             return t("tips.row.tabPreviewDblclick");
         },
-        source: { file: "frontend/app/doc-tabs/DocTabStrip.tsx", anchor: "(preview, double-click to keep)" },
+        source: { file: "frontend/app/doc-tabs/DocTabStrip.tsx", anchor: "docTabs.previewTip" },
     },
     {
         // SPEC_EDITOR_TAB_RENAME_2026_11_14.md §3.

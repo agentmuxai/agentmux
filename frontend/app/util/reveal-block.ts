@@ -37,6 +37,7 @@ import { withoutTrail } from "@/app/store/trail-hooks";
 import { emitPaneLocate } from "./pane-locate";
 import { paneIdentity } from "./pane-identity";
 import { selectTrace } from "./select-trace";
+import { t } from "@/app/i18n/i18n";
 
 export interface RevealOptions {
     /** The tab holding the block, when the caller already knows it. */
@@ -156,7 +157,7 @@ function blockMetaText(blockId: string, key: string): string | undefined {
 function blockName(blockId: string): string {
     const meta = MOS.getObjectValue<Block>(MOS.makeORef("block", blockId))?.meta;
     const name = [meta?.["agentName"], meta?.["title"], meta?.["name"]].find((v) => typeof v === "string" && v.trim());
-    return typeof name === "string" ? name.trim() : "that pane";
+    return typeof name === "string" ? name.trim() : t("revealBlock.thatPane");
 }
 
 /** Two animation frames: what a tab switch schedules for after its RPC (a refocus) has had its turn. */
@@ -232,7 +233,7 @@ const liveDeps: SelectionDeps = {
 function publishRevealFailure(intent: Intent, reason: string, detail?: string): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: `Couldn't show ${blockName(intent.blockId)}`,
+        title: t("revealBlock.couldNotShow", { name: blockName(intent.blockId) }),
         message: failText(reason, detail),
         timestamp: new Date().toISOString(),
         type: "info",

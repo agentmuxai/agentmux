@@ -6,6 +6,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openRemotesInPane } from "@/app/view/remotes/open-remotes";
 import type { ConnStatus } from "@/types/rpc/ConnStatus";
+import { t } from "@/app/i18n/i18n";
 
 // newConnList -> connList => filteredList -> remoteItems -> sortedRemoteItems => remoteSuggestion
 // filteredList -> createNew
@@ -86,7 +87,7 @@ export function getReconnectItem(
         status: "connected",
         icon: "arrow-right-arrow-left",
         iconColor: "var(--grey-text-color)",
-        label: `Reconnect to ${connStatus.connection}`,
+        label: t("connTypeahead.reconnectTo", { name: connStatus.connection }),
         value: "",
         onSelect: async (_: string) => {
             const prtn = RpcApi.ConnConnectCommand(
@@ -135,7 +136,7 @@ export function getDisconnectItem(
         status: "connected",
         icon: "xmark",
         iconColor: "var(--grey-text-color)",
-        label: `Disconnect ${connStatus.connection}`,
+        label: t("connTypeahead.disconnect", { name: connStatus.connection }),
         value: "",
         onSelect: async (_: string) => {
             const prtn = RpcApi.ConnDisconnectCommand(TabRpcClient, connection, { timeout: 60000 });
@@ -160,7 +161,7 @@ export function getManageRemotesItem(
         icon: "server",
         iconColor: "var(--grey-text-color)",
         value: "Manage remotes…",
-        label: "Manage remotes…",
+        label: t("filesPlaces.manageRemotes"),
         onSelect: () => {
             setChangeConnModalOpen(false);
             openRemotesInPane(blockId, connection || undefined).catch((e) => console.log("could not open Remotes", e));
@@ -185,7 +186,7 @@ export function getNewConnectionSuggestionItem(
         status: "connected",
         icon: "plus",
         iconColor: "var(--grey-text-color)",
-        label: `${connSelected} (New Connection)`,
+        label: t("connTypeahead.newConnection", { name: connSelected }),
         value: "",
         onSelect: (_: string) => {
             changeConnection(connSelected);

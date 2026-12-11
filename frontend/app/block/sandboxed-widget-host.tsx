@@ -246,7 +246,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         own.start();
         iframe!.contentWindow?.postMessage({ type: "agentmux:connect", protocols: [PROTOCOL] }, "*", [channel.port2]);
         setTimeout(() => {
-            if (state === session && !state.ready && port && !disposed && generation() === started) stop(`${pkg.name} didn't start (no hello within ${HELLO_TIMEOUT_MS / 1000} s).`);
+            if (state === session && !state.ready && port && !disposed && generation() === started) stop(t("sandboxedWidget.didNotStart", { name: pkg.name, seconds: String(HELLO_TIMEOUT_MS / 1000) }));
         }, HELLO_TIMEOUT_MS);
     };
 
@@ -304,7 +304,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                         src={src()}
                     />
                 ) as HTMLIFrameElement;
-                onFrameLoads(el, connect, () => stop(`${pkg.name} left its page and was stopped.`));
+                onFrameLoads(el, connect, () => stop(t("sandboxedWidget.leftPage", { name: pkg.name })));
                 iframe = el;
                 return el;
             };

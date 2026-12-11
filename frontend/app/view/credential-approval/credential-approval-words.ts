@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The longest realm or site the window shows; the server chose the realm, so it is bounded. */
+import { t } from "@/app/i18n/i18n";
+
 const SHOWN_MAX = 80;
 
 /**
@@ -45,32 +47,33 @@ type Asked = {
  * login only if the site accepts it, and there is no "Always" for a login that has never answered this prompt before.
  */
 export function approvalWords(a: Asked): ApprovalWords {
-    const who = plainText(a.maskedUsername, 40) || "this account";
+    const who = plainText(a.maskedUsername, 40) || t("credentialApproval.thisAccount");
     const origin = plainText(a.origin);
     const shownRealm = plainText(a.realm);
-    const siteLine = shownRealm ? `${origin || "This site"} says: ${shownRealm}` : origin || "This site";
+    const named = origin || t("credentialApproval.thisSite");
+    const siteLine = shownRealm ? t("credentialApproval.siteSays", { site: named, realm: shownRealm }) : named;
     if (a.firstUse && !a.isProxy) {
-        const site = origin || "this site";
-        const realm = shownRealm ? `realm “${shownRealm}” on ${site}` : site;
+        const site = origin || t("credentialApproval.thisSiteInline");
+        const realm = shownRealm ? t("credentialApproval.realmOnSite", { realm: shownRealm, site }) : site;
         return {
             origin,
             realm: shownRealm,
             siteLine,
-            title: "Use saved sign-in for the browser's sign-in box?",
-            body: `This is the browser's own sign-in box for ${realm}, not part of the page. One saved sign-in for this site names no realm yet: ${who}.`,
-            note: "If the site accepts it, AgentMux remembers the realm on that sign-in. The agent never sees the password.",
-            allow: "Allow once",
-            deny: "Deny",
+            title: t("credentialApproval.firstUseTitle"),
+            body: t("credentialApproval.firstUseBody", { where: realm, who }),
+            note: t("credentialApproval.firstUseNote"),
+            allow: t("vault.use.allowOnce"),
+            deny: t("vault.use.deny"),
         };
     }
     return {
         origin,
         realm: shownRealm,
         siteLine,
-        title: a.isProxy ? "Use saved proxy credential?" : "Use saved sign-in?",
-        body: `AgentMux has a saved credential for ${who}. Approve to sign in without exposing the password to the agent controlling this pane.`,
+        title: a.isProxy ? t("credentialApproval.proxyTitle") : t("credentialApproval.title"),
+        body: t("credentialApproval.body", { who }),
         note: "",
-        allow: "Approve",
-        deny: "Deny",
+        allow: t("jobs.approval.approve"),
+        deny: t("vault.use.deny"),
     };
 }

@@ -11,6 +11,7 @@ import type { AuditHistoryLink } from "@/types/rpc/AuditHistoryLink";
 import type { AuditQueryReq } from "@/types/rpc/AuditQueryReq";
 import type { AuditQueryResult } from "@/types/rpc/AuditQueryResult";
 import type { AuditTotals } from "@/types/rpc/AuditTotals";
+import { t } from "@/app/i18n/i18n";
 
 export const AUDIT_PAGE = 50;
 
@@ -22,15 +23,15 @@ export const AUDIT_SOUND_META_KEY = "audit:sound";
 export const AUDIT_MESSAGE_META_KEY = "audit:message";
 
 /** The kinds the query knows, in the order the chips show them. */
-export const KIND_CHIPS: { kind: string; label: string }[] = [
-    { kind: "jekt", label: "Jekts" },
-    { kind: "action", label: "Actions" },
-    { kind: "registry", label: "Registrations" },
-    { kind: "agent_start", label: "Starts" },
-    { kind: "agent_end", label: "Ends" },
-    { kind: "tool", label: "Tool calls" },
-    { kind: "turn", label: "Turns" },
-    { kind: "thought", label: "Thoughts" },
+export const KIND_CHIPS: { kind: string; label: string; single: string }[] = [
+    { kind: "jekt", label: "Jekts", single: "Jekt" },
+    { kind: "action", get label() { return t("auditShared.kinds.action"); }, get single() { return t("auditShared.kind.action"); } },
+    { kind: "registry", get label() { return t("auditShared.kinds.registry"); }, get single() { return t("auditShared.kind.registry"); } },
+    { kind: "agent_start", get label() { return t("auditShared.kinds.start"); }, get single() { return t("auditShared.kind.start"); } },
+    { kind: "agent_end", get label() { return t("auditShared.kinds.end"); }, get single() { return t("auditShared.kind.end"); } },
+    { kind: "tool", get label() { return t("auditShared.kinds.tool"); }, get single() { return t("auditShared.kind.tool"); } },
+    { kind: "turn", get label() { return t("auditShared.kinds.turn"); }, get single() { return t("auditShared.kind.turn"); } },
+    { kind: "thought", get label() { return t("auditShared.kinds.thought"); }, get single() { return t("auditShared.kind.thought"); } },
 ];
 
 /** What the list shows until a chip is changed: everything but the bulk (tool calls and thoughts). */
@@ -39,10 +40,10 @@ export const DEFAULT_KINDS: readonly string[] = ["jekt", "action", "registry", "
 export type AuditRange = "all" | "1h" | "24h" | "7d";
 
 export const RANGES: { value: AuditRange; label: string; ms: number }[] = [
-    { value: "all", label: "All time", ms: 0 },
-    { value: "1h", label: "Last hour", ms: 60 * 60 * 1000 },
-    { value: "24h", label: "Last 24 hours", ms: 24 * 60 * 60 * 1000 },
-    { value: "7d", label: "Last 7 days", ms: 7 * 24 * 60 * 60 * 1000 },
+    { value: "all", get label() { return t("auditShared.range.all"); }, ms: 0 },
+    { value: "1h", get label() { return t("tower.memory.col.lastHour"); }, ms: 60 * 60 * 1000 },
+    { value: "24h", get label() { return t("auditShared.range.day"); }, ms: 24 * 60 * 60 * 1000 },
+    { value: "7d", get label() { return t("auditShared.range.week"); }, ms: 7 * 24 * 60 * 60 * 1000 },
 ];
 
 /**
@@ -55,9 +56,9 @@ const RANGE_STEP_MS = 60_000;
 export type AuditScope = "channel" | "machine" | "lan";
 
 export const SCOPES: { value: AuditScope; label: string }[] = [
-    { value: "channel", label: "This channel" },
-    { value: "machine", label: "This machine" },
-    { value: "lan", label: "LAN" },
+    { value: "channel", get label() { return t("auditShared.scope.channel"); } },
+    { value: "machine", get label() { return t("auditShared.scope.machine"); } },
+    { value: "lan", get label() { return t("statusBar.hostPanel.lan"); } },
 ];
 
 /** The scopes whose other channels and computers are asked, not pushed: the list looks again every few seconds. */
@@ -140,7 +141,7 @@ export function sectionsOf(entries: readonly AuditEntry[], own: string | undefin
 function sectionLabel(section: AuditSection, channel: string): string {
     const named = (field: "host" | "version") => section.entries.find((e) => e.provenance?.[field])?.provenance?.[field];
     // A channel with no name (a dev home) is left out; "this channel" is only for a section that says nothing at all.
-    return [named("host"), channel, named("version")].filter(Boolean).join(" · ") || "this channel";
+    return [named("host"), channel, named("version")].filter(Boolean).join(" · ") || t("auditShared.thisChannel");
 }
 
 /** How many entries of `fresh` (the newest page) the list shown does not hold. */
@@ -163,7 +164,7 @@ export function reuseRows(previous: readonly AuditEntry[], next: readonly AuditE
 
 /** The pill that jumps to the newest entries: a full page of them is "at least", since the rest is not asked for. */
 export function newPillLabel(count: number): string {
-    return count >= AUDIT_PAGE ? `${AUDIT_PAGE}+ new` : `${count} new`;
+    return count >= AUDIT_PAGE ? t("auditShared.newAtLeast", { n: String(AUDIT_PAGE) }) : t("auditShared.new", { n: String(count) });
 }
 
 /** A row's failure shows in its colour; srv words a failed jekt or action as "failed" in the summary. */
@@ -181,15 +182,15 @@ export function costLabel(cost: AuditCost): string {
     const tokens = cost.input + cost.cache_read + cost.output;
     const approx = cost.basis === "estimated" ? "~" : "";
     const usd = cost.usd !== undefined ? ` · ${approx}$${cost.usd.toFixed(cost.usd < 0.01 ? 4 : 2)}` : "";
-    return `${approx}${formatTokens(tokens)} tokens${usd}`;
+    return `${t("auditShared.tokens", { tokens: `${approx}${formatTokens(tokens)}` })}${usd}`;
 }
 
 export function totalsLabel(totals: AuditTotals): string {
     const approx = totals.estimated ? "~" : "";
     const tokens = totals.input + totals.cache_read + totals.output;
     const usd = totals.usd !== undefined ? ` · ${approx}$${totals.usd.toFixed(2)}` : "";
-    const noun = totals.entries === 1 ? "entry" : "entries";
-    return `${totals.entries} ${noun} · ${approx}${formatTokens(tokens)} tokens${usd}`;
+    const entries = t("auditShared.entries", { count: totals.entries, n: String(totals.entries) });
+    return `${entries} · ${t("auditShared.tokens", { tokens: `${approx}${formatTokens(tokens)}` })}${usd}`;
 }
 
 /** One button on a row: opens an agent's history at the entry, reveals its live pane, or opens the Kanban task it was
@@ -209,18 +210,19 @@ export function prNumber(url: string): string {
 function linksOf(end: Pick<AuditEnd, "links">, key: string, who: string): AuditLinkItem[] {
     const items: AuditLinkItem[] = [];
     if (end.links.history) {
-        items.push({ key: `${key}-history`, label: who ? `${who}'s history` : "In history", kind: "history", link: end.links.history });
+        items.push({ key: `${key}-history`, label: who ? t("auditShared.link.whoHistory", { who }) : t("auditShared.link.history"), kind: "history", link: end.links.history });
     }
     if (end.links.pane) {
-        items.push({ key: `${key}-pane`, label: who ? `${who}'s pane` : "In its pane", kind: "pane", blockId: end.links.pane.block_id });
+        items.push({ key: `${key}-pane`, label: who ? t("auditShared.link.whoPane", { who }) : t("auditShared.link.pane"), kind: "pane", blockId: end.links.pane.block_id });
     }
     const task = end.links.task;
     // The task link opens the Kanban's default board by number; a task on another board has no such link.
     if (task && task.task_ref.startsWith("#")) {
-        const owner = who ? `${who}'s ` : "";
-        items.push({ key: `${key}-task`, label: `${owner}task ${task.task_ref}`, kind: "task", href: `agentmux://task/${task.num}` });
+        const ref = task.task_ref;
+        items.push({ key: `${key}-task`, label: who ? t("auditShared.link.whoTask", { who, ref }) : t("auditShared.link.task", { ref }), kind: "task", href: `agentmux://task/${task.num}` });
         if (task.pr_url) {
-            items.push({ key: `${key}-pr`, label: `${owner}PR ${prNumber(task.pr_url)}`.trim(), kind: "pr", href: task.pr_url });
+            const number = prNumber(task.pr_url);
+            items.push({ key: `${key}-pr`, label: (who ? t("auditShared.link.whoPr", { who, number }) : t("auditShared.link.pr", { number })).trim(), kind: "pr", href: task.pr_url });
         }
     }
     return items;
@@ -232,10 +234,10 @@ function linksOf(end: Pick<AuditEnd, "links">, key: string, who: string): AuditL
  */
 export function entryLinks(entry: AuditEntry): AuditLinkItem[] {
     if (entry.kind === "jekt") {
-        return [...(entry.from ? linksOf(entry.from, "from", "Sender") : []), ...(entry.to ? linksOf(entry.to, "to", "Receiver") : [])];
+        return [...(entry.from ? linksOf(entry.from, "from", t("auditShared.who.sender")) : []), ...(entry.to ? linksOf(entry.to, "to", t("auditShared.who.receiver")) : [])];
     }
     if (entry.kind === "action") {
-        return [...linksOf(entry, "actor", "Actor"), ...(entry.to ? linksOf(entry.to, "target", "Target") : [])];
+        return [...linksOf(entry, "actor", t("auditShared.who.actor")), ...(entry.to ? linksOf(entry.to, "target", t("auditShared.who.target")) : [])];
     }
     return linksOf(entry, "own", "");
 }
@@ -243,5 +245,5 @@ export function entryLinks(entry: AuditEntry): AuditLinkItem[] {
 /** What the "not recorded" answer says, for the kinds the query has no entries for yet. */
 export function notRecordedNote(kinds: string[]): string {
     const names = kinds.map((k) => KIND_CHIPS.find((c) => c.kind === k)?.label.toLowerCase() ?? k);
-    return `Not recorded yet: ${names.join(" and ")}.`;
+    return t("auditShared.notRecorded", { names: names.join(t("auditShared.listAnd")) });
 }

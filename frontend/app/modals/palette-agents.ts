@@ -22,6 +22,7 @@ import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import { afterPaint } from "@/perf/instant-path";
 import { createMemo, createSignal, onMount } from "solid-js";
 import { agentEntries } from "./palette-agent-entries";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Where the agent is open, anywhere in this AgentMux. The panes this window knows come first, from memory, so selecting
@@ -54,7 +55,7 @@ export async function goToAgent(agent: Pick<AgentRuntime, "agent_id" | "name">):
     if (why) {
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `Couldn't open ${agent.name}`,
+            title: t("openFailed.named", { name: agent.name }),
             message: why,
             timestamp: new Date().toISOString(),
             type: "error",

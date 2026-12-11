@@ -15,6 +15,7 @@ import { readText as clipboardReadText, writeText as clipboardWriteText } from "
 import { shortcutFor } from "@/app/keybindings";
 import { devModeOn } from "@/app/store/dev-mode";
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { t } from "@/app/i18n/i18n";
 
 /** A menu item's shortcut, from the shortcut table; undefined when it has none. */
 const hint = (command: string): string | undefined => shortcutFor(command) || undefined;
@@ -159,7 +160,7 @@ export function buildPaneContextMenu(
         } else {
             // Copy — disabled when nothing is selected
             clipboard.push({
-                label: "Copy",
+                label: t("blockFrame.copy"),
                 icon: MENU_ICON.copy,
                 enabled: selection.length > 0,
                 click: () => {
@@ -174,7 +175,7 @@ export function buildPaneContextMenu(
         // Paste — only shown for input-accepting panes (terminals)
         if (paneAcceptsInput(blockData)) {
             clipboard.push({
-                label: "Paste",
+                label: t("paneMenu.paste"),
                 icon: MENU_ICON.paste,
                 click: () => {
                     void (async () => {
@@ -196,8 +197,8 @@ export function buildPaneContextMenu(
 
     const split: ContextMenuItem[] = has("split")
         ? [
-              { label: "Split Right", icon: MENU_ICON.splitRight, sublabel: hint("split:right"), click: () => void handleSplitPane(blockData, "right") },
-              { label: "Split Down", icon: MENU_ICON.splitDown, sublabel: hint("split:down"), click: () => void handleSplitPane(blockData, "down") },
+              { label: t("paneMenu.splitRight"), icon: MENU_ICON.splitRight, sublabel: hint("split:right"), click: () => void handleSplitPane(blockData, "right") },
+              { label: t("paneMenu.splitDown"), icon: MENU_ICON.splitDown, sublabel: hint("split:down"), click: () => void handleSplitPane(blockData, "down") },
           ]
         : [];
 
@@ -206,13 +207,13 @@ export function buildPaneContextMenu(
     const last = opts.tail?.length ? [...pin, ...opts.tail] : [];
     const paneActions: ContextMenuItem[] = [
         ...(has("magnify") && has("magnifyItem")
-            ? [{ label: opts.magnified ? "Un-Magnify Pane" : "Magnify Pane", icon: opts.magnified ? MENU_ICON.unmagnify : MENU_ICON.magnify, sublabel: hint("pane:magnify"), click: opts.onMagnifyToggle }]
+            ? [{ label: opts.magnified ? t("paneMenu.unmagnify") : t("paneMenu.magnify"), icon: opts.magnified ? MENU_ICON.unmagnify : MENU_ICON.magnify, sublabel: hint("pane:magnify"), click: opts.onMagnifyToggle }]
             : []),
         ...(has("magnify") && opts.onMinimizeToHeader
-            ? [{ label: "Minimize to Header", icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
+            ? [{ label: t("paneMenu.minimizeToHeader"), icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
             : []),
         ...(opts.tail?.length ? [] : pin),
-        ...(has("close") ? [{ label: "Close Pane", icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
+        ...(has("close") ? [{ label: t("paneMenu.closePane"), icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
     ];
 
     // Inspect Element — opens CEF DevTools focused on whatever was
@@ -223,7 +224,7 @@ export function buildPaneContextMenu(
         has("inspect") && opts.inspectAt && devModeOn()
             ? [
                   {
-                      label: "Inspect Element",
+                      label: t("paneMenu.inspectElement"),
                       icon: MENU_ICON.inspect,
                       click: () => {
                           try {

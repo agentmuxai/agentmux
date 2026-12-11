@@ -36,15 +36,15 @@ export function MicButton(props: MicButtonProps): JSX.Element {
     const blockedTitle = () => {
         switch (voice.lastError()) {
             case "not-allowed":
-                return "Microphone blocked — enable mic access in your OS privacy settings, then click again";
+                return t("micButton.blocked");
             case "audio-capture":
-                return "No microphone detected";
+                return t("micButton.noMicrophone");
             case "not-configured":
             case "service-not-allowed":
                 // The toast's words for the same cause (app-init.ts), its link as the place's name.
                 return `${t("voice.notSetUp.title")}. ${placeText("voice.notSetUp.message")}`;
             default:
-                return "Voice input unavailable";
+                return t("micButton.unavailable");
         }
     };
 
@@ -92,7 +92,7 @@ export function MicButton(props: MicButtonProps): JSX.Element {
                         icon: isBlocked() ? "microphone-slash" : "microphone",
                         title: isBlocked()
                             ? blockedTitle()
-                            : (props.paneTitle ?? `Voice input (${shortcutFor("pane:voice")})`),
+                            : (props.paneTitle ?? t("micButton.voiceInput", { keys: shortcutFor("pane:voice") })),
                         active: activeAtom,
                     }}
                 />

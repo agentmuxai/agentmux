@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { createSignal, JSX, onCleanup } from "solid-js";
 import "./copybutton.scss";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
+import { t } from "@/app/i18n/i18n";
 
 type CopyButtonProps = {
     title: string;
@@ -63,7 +64,7 @@ const CopyButton = ({ title, className, onClick }: CopyButtonProps): JSX.Element
             decl={{
                 elemtype: "iconbutton",
                 icon: isCopied() ? "check" : isError() ? "triangle-exclamation" : "copy",
-                title: isError() ? "Copy failed — see console" : title,
+                title: isError() ? t("copyButton.failed") : title,
                 className: clsx("copy-button", { copied: isCopied(), error: isError() }),
                 disabled: isPending(),
                 click: handleOnClick,

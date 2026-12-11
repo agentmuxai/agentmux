@@ -19,7 +19,7 @@ import type { AuditEntry } from "@/types/rpc/AuditEntry";
 import { costLabel, entryLinks, isFailure, KIND_CHIPS, type AuditLinkItem } from "./audit-shared";
 import { t } from "@/app/i18n/i18n";
 
-const kindLabel = (kind: string): string => KIND_CHIPS.find((c) => c.kind === kind)?.label.replace(/s$/, "") ?? kind;
+const kindLabel = (kind: string): string => KIND_CHIPS.find((c) => c.kind === kind)?.single ?? kind;
 
 export const AuditRow = (props: { entry: AuditEntry; now: number; paneBlockId: string; sound?: boolean; lit?: boolean }): JSX.Element => {
     const failed = () => isFailure(props.entry);

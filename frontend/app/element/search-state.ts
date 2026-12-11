@@ -11,6 +11,7 @@ import { createSignalAtom, type SignalAtom } from "@/util/util";
 import { autoUpdate, computePosition, offset, type Middleware } from "@floating-ui/dom";
 import { createEffect, onCleanup } from "solid-js";
 import { keyLabel } from "@/app/keybindings";
+import { t } from "@/app/i18n/i18n";
 
 export type SearchProps = SearchAtoms & {
     anchorRef?: { current: HTMLElement | null };
@@ -85,13 +86,13 @@ function createFloating(props: SearchProps) {
 const createToggleButtonDecl = (
     atom: SignalAtom<boolean> | undefined,
     icon: string,
-    title: string
+    title: () => string
 ): ToggleIconButtonDecl | null =>
     atom
         ? {
               elemtype: "toggleiconbutton",
               icon,
-              title,
+              get title() { return title(); },
               active: atom,
           }
         : null;
@@ -155,7 +156,7 @@ export function createSearch(props: SearchProps) {
     const prevDecl: IconButtonDecl = {
         elemtype: "iconbutton",
         icon: "chevron-up",
-        title: `Previous Result (${keyLabel("shift+Enter")})`,
+        get title() { return t("search.previousResult", { keys: keyLabel("shift+Enter") }); },
         get disabled() { return numResultsAtom() === 0; },
         click: onPrevWrapper,
     };
@@ -163,16 +164,16 @@ export function createSearch(props: SearchProps) {
     const nextDecl: IconButtonDecl = {
         elemtype: "iconbutton",
         icon: "chevron-down",
-        title: `Next Result (${keyLabel("Enter")})`,
+        get title() { return t("search.nextResult", { keys: keyLabel("Enter") }); },
         get disabled() { return numResultsAtom() === 0; },
         click: onNextWrapper,
     };
 
     const close = () => isOpenAtom._set(false);
 
-    const regexDecl = createToggleButtonDecl(props.regex, "custom@regex", "Regular Expression");
-    const wholeWordDecl = createToggleButtonDecl(props.wholeWord, "custom@whole-word", "Whole Word");
-    const caseSensitiveDecl = createToggleButtonDecl(props.caseSensitive, "custom@case-sensitive", "Case Sensitive");
+    const regexDecl = createToggleButtonDecl(props.regex, "custom@regex", () => t("search.regex"));
+    const wholeWordDecl = createToggleButtonDecl(props.wholeWord, "custom@whole-word", () => t("search.wholeWord"));
+    const caseSensitiveDecl = createToggleButtonDecl(props.caseSensitive, "custom@case-sensitive", () => t("search.caseSensitive"));
 
     return {
         isOpen: isOpenAtom,

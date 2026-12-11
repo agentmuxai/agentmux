@@ -394,7 +394,7 @@ export function createHeaderTailBg(tabIds: Accessor<string[]>): Accessor<string 
 /** What a pill's tooltip adds for an agent tab: the summary line the Swarm row shows, or the browser identity its icon marks. */
 export function tabSummaryOf(id: string, tabInfos: Accessor<Map<string, PaneTabInfo>>): string | undefined {
     const badge = tabInfos().get(id)?.badge;
-    if (badge) return `Browsing as ${badge.label}`;
+    if (badge) return t("paneChrome.browsingAs", { name: badge.label });
     const meta = blockMeta(id);
     if (meta?.view !== "agent") return undefined;
     return readPaneSummary(meta) ?? undefined;
@@ -491,7 +491,7 @@ export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
             });
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: "Rename failed",
+                title: t("paneChrome.renameFailed"),
                 message: e instanceof Error ? e.message : String(e),
                 timestamp: new Date().toISOString(),
                 type: "error",
@@ -512,7 +512,7 @@ export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
 function openPaneTabMenu(e: MouseEvent, layoutModel: NodeModel["layoutModel"], nodeModel: NodeModel, blockId: string, inFront: boolean): void {
     const extra: ContextMenuItem[] = [];
     if (mergeableDocumentPanes(layoutModel, nodeModel.nodeId).length >= 2) {
-        extra.push({ label: "Merge document tabs", icon: "object-group", click: () => void mergeDocumentPanesInStack(layoutModel, nodeModel.nodeId) });
+        extra.push({ label: t("paneChrome.mergeDocumentTabs"), icon: "object-group", click: () => void mergeDocumentPanesInStack(layoutModel, nodeModel.nodeId) });
     }
     const show = () => {
         const vm = nodeModel.activeViewModel?.() ?? null;

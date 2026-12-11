@@ -9,6 +9,7 @@
 import type { EndedAsk } from "@/app/notification/ended-asks";
 import type { Summary, SummaryClick } from "./summary";
 import type { PartId } from "./summary-kinds";
+import { t } from "@/app/i18n/i18n";
 
 export const PART_ICON: Record<PartId, string> = {
     agents: "robot",
@@ -22,59 +23,57 @@ export const PART_ICON: Record<PartId, string> = {
 };
 
 export const SUMMARY_TEXT = {
-    title: "Waiting on you",
-    empty: "Nothing waits on you.",
-    swarm: "Open the Swarm",
+    get title() { return t("summaryText.title"); },
+    get empty() { return t("summaryText.empty"); },
+    get swarm() { return t("summaryText.openSwarm"); },
     section: {
-        asks: "Asks",
-        browser: "Browser",
+        get asks() { return t("summaryText.section.asks"); },
+        get browser() { return t("deeplinks.views.browser"); },
         vault: "Vault",
-        signedout: "Signed out",
-        quota: "Out of quota",
-        held: "Messages waiting",
-        tasks: "Tasks",
-        agents: "Agents",
+        get signedout() { return t("atlas.state.signedOut"); },
+        get quota() { return t("atlas.state.limited"); },
+        get held() { return t("summaryText.section.held"); },
+        get tasks() { return t("atlas.card.tasks"); },
+        get agents() { return t("settings.sections.agents"); },
     } as Record<PartId, string>,
-    anotherWindow: " (in another window)",
-    ended: "Recently ended",
+    get anotherWindow() { return t("attentionToast.anotherWindow"); },
+    get ended() { return t("summaryText.ended"); },
 };
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** What a part says in its tooltip: the number spelled out. */
 export function partTip(id: PartId, n: number): string {
     switch (id) {
         case "agents":
-            return `${plural(n, "agent is", "agents are")} running`;
+            return t("summaryText.tip.agents", { count: n });
         case "asks":
-            return `${plural(n, "agent asks", "agents ask")} you something`;
+            return t("summaryText.tip.asks", { count: n });
         case "browser":
-            return `${plural(n, "browser pane needs", "browser panes need")} you`;
+            return t("summaryText.tip.browser", { count: n });
         case "vault":
-            return `${plural(n, "Vault request waits", "Vault requests wait")} on you`;
+            return t("summaryText.tip.vault", { count: n });
         case "signedout":
-            return `${plural(n, "agent is", "agents are")} signed out`;
+            return t("summaryText.tip.signedout", { count: n });
         case "quota":
-            return `${plural(n, "agent is", "agents are")} out of quota`;
+            return t("summaryText.tip.quota", { count: n });
         case "held":
-            return `${plural(n, "stopped agent has", "stopped agents have")} messages waiting`;
+            return t("summaryText.tip.held", { count: n });
         case "tasks":
-            return `${plural(n, "Kanban task needs", "Kanban tasks need")} you`;
+            return t("summaryText.tip.tasks", { count: n });
     }
 }
 
 /** The asks that already ended, in words. */
 export function endedTip(n: number): string {
-    return `${plural(n, "ask", "asks")} ended in the last 2 minutes`;
+    return t("summaryText.endedTip", { count: n });
 }
 
 /** The whole sentence, for the item's label and the narrow bar's badge. */
 export function summaryTip(s: Summary): string {
     const shown = s.parts.filter((p) => p.count > 0);
     const text = shown.map((p) => partTip(p.id, p.count)).join(", ");
-    if (s.waiting > 0) return `${text}. Click to see who`;
-    if (s.ended.length > 0) return `${[text, endedTip(s.ended.length)].filter(Boolean).join(", ")}. Click to see them`;
-    return `${text}. Click to open the Swarm`;
+    if (s.waiting > 0) return t("summaryText.clickWho", { text });
+    if (s.ended.length > 0) return t("summaryText.clickThem", { text: [text, endedTip(s.ended.length)].filter(Boolean).join(", ") });
+    return t("summaryText.clickSwarm", { text });
 }
 
 const clock = (ms: number): string => {
@@ -84,19 +83,20 @@ const clock = (ms: number): string => {
 
 /** How an ask that ended ended, and how long it had waited: "answered after 1:12". */
 export function endedLine(a: Pick<EndedAsk, "how" | "since" | "endedAt">): string {
-    return `${a.how === "answered" ? "answered" : "closed unanswered"} after ${clock(a.endedAt - a.since)}`;
+    const time = clock(a.endedAt - a.since);
+    return a.how === "answered" ? t("summaryText.answeredAfter", { time }) : t("summaryText.closedAfter", { time });
 }
 
 /** A row's button: where it goes, in a word. */
 export function rowButton(click: SummaryClick, parked: boolean): string {
     switch (click.to) {
         case "pane":
-            return parked ? "Open" : "Go";
+            return parked ? t("kanban.drawer.open") : t("summaryText.go");
         case "kanban":
         case "swarm":
-            return "Open";
+            return t("kanban.drawer.open");
         default:
-            return "Answer";
+            return t("vaultRowAsks.answer");
     }
 }
 
@@ -104,18 +104,18 @@ export function rowButton(click: SummaryClick, parked: boolean): string {
 export function rowButtonLabel(click: SummaryClick, name: string, parked: boolean): string {
     switch (click.to) {
         case "pane":
-            return `${parked ? "Open" : "Go to"} ${name}`;
+            return parked ? t("deeplinks.palette.open", { name }) : t("attentionToast.goTo", { name });
         case "kanban":
-            return "Open the Kanban";
+            return t("summaryText.openKanban");
         case "swarm":
-            return `Open ${name} in the Swarm`;
+            return t("summaryText.openInSwarm", { name });
         default:
-            return `Answer ${name}`;
+            return t("summaryText.answerName", { name });
     }
 }
 
 /** The countdown of a Vault use that goes ahead on silence: "goes ahead in 0:12 unless you deny". */
 export function goesAheadText(atMs: number, nowMs: number): string {
     const left = Math.max(0, Math.ceil((atMs - nowMs) / 1000));
-    return `goes ahead in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} unless you deny`;
+    return t("summaryText.goesAhead", { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` });
 }
