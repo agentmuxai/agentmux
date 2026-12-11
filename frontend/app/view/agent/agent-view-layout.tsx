@@ -8,6 +8,7 @@
  * reads the hook groups the view built.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { resolveContextMenuRegion } from "@/app/block/context-menu-region";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { isStopping, isWorking, type AgentPaneState } from "@/app/store/agent-pane-state/types";
@@ -84,7 +85,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
         const sel = window.getSelection()?.toString();
         if (!sel) return;
         e.preventDefault();
-        showCopyContextMenu([{ label: "Copy", value: sel }], e);
+        showCopyContextMenu([{ label: t("markdownCodeblock.copy"), value: sel }], e);
     };
 
     return (
@@ -265,7 +266,7 @@ function compactThenSwitchFor(
 ): (route: string, modelId: string) => Promise<void> {
     let compacting = false;
     return async (route, modelId) => {
-        if (compacting) throw new Error("A compaction is already running");
+        if (compacting) throw new Error(t("agentViewLayout.compactionRunning"));
         compacting = true;
         try {
             await compactThenSwitch({
@@ -275,7 +276,7 @@ function compactThenSwitchFor(
                 switchTo: async () => {
                     const { failed } = await RpcApi.AgentModelSwitchCommand(TabRpcClient, { blockid: blockId, route, model: modelId, restart: true, fresh: false, handoff: null });
                     // Saved, but a pane that could not restart still runs the old model: the card stays and says so.
-                    if (failed.length > 0) throw new Error(`Saved, but the running pane did not switch: ${failed.join("; ")}`);
+                    if (failed.length > 0) throw new Error(t("agentViewLayout.notSwitched", { failed: failed.join("; ") }));
                 },
             });
             await dismissModelUndone(blockId);

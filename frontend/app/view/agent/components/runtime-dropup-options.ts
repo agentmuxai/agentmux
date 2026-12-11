@@ -3,6 +3,7 @@
 
 /** What AgentRuntimeDropup offers and the rows it lays out: the option lists, the mode colours and the row types. */
 
+import { t } from "@/app/i18n/i18n";
 import type { PermissionMode } from "../../../agent-model/types";
 import type { ProviderModel } from "../providers";
 
@@ -26,11 +27,48 @@ export const PERMISSION_COLORS: Record<PermissionMode, string> = {
 // Mode: trigger shows the short `label`; the panel shows `menuLabel` (the
 // descriptive form) when present — matches the prior StripSelect convention.
 export const MODE_OPTIONS = [
-    { value: "bypass", label: "Bypass", menuLabel: "Bypass (no prompts)" },
-    { value: "auto", label: "Auto", menuLabel: "Auto (AI classifier)" },
-    { value: "acceptEdits", label: "Accept Edits" },
-    { value: "plan", label: "Plan", menuLabel: "Plan (read-only)" },
-    { value: "default", label: "Default", menuLabel: "Default (prompt all)" },
+    {
+        value: "bypass",
+        get label() {
+            return t("permissionMode.bypass");
+        },
+        get menuLabel() {
+            return t("permissionMode.bypassMenu");
+        },
+    },
+    {
+        value: "auto",
+        get label() {
+            return t("permissionMode.auto");
+        },
+        get menuLabel() {
+            return t("permissionMode.autoMenu");
+        },
+    },
+    {
+        value: "acceptEdits",
+        get label() {
+            return t("permissionMode.acceptEdits");
+        },
+    },
+    {
+        value: "plan",
+        get label() {
+            return t("permissionMode.plan");
+        },
+        get menuLabel() {
+            return t("permissionMode.planMenu");
+        },
+    },
+    {
+        value: "default",
+        get label() {
+            return t("permissionMode.default");
+        },
+        get menuLabel() {
+            return t("permissionMode.defaultMenu");
+        },
+    },
 ] as const;
 
 // Fallback when a provider defines no static model list — matches the prior
