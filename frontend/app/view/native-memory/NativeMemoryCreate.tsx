@@ -8,6 +8,7 @@
  */
 
 import { Button, Field, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type JSX } from "solid-js";
 import { createMemoryFile, MEMORY_MD_TEMPLATE } from "./memory-file-create";
 
@@ -26,8 +27,8 @@ interface NativeMemoryCreateProps {
     onCreated: (filename: string, agentId: string) => void;
 }
 
-const LIST_UNKNOWN_TITLE = "Wait until this agent's files have loaded.";
-const READ_ONLY_TITLE = "This agent's memory folder isn't confirmed yet. You can add files after it launches.";
+const listUnknownTitle = () => t("nativeMemory.create.listUnknown");
+const readOnlyTitle = () => t("nativeMemory.create.readOnly");
 
 export function NativeMemoryCreate(props: NativeMemoryCreateProps): JSX.Element {
     const [naming, setNaming] = createSignal(false);
@@ -47,7 +48,7 @@ export function NativeMemoryCreate(props: NativeMemoryCreateProps): JSX.Element 
 
     const create = async (rawFilename: string, content: string): Promise<boolean> => {
         if (props.listUnknown) {
-            setError(LIST_UNKNOWN_TITLE);
+            setError(listUnknownTitle());
             return false;
         }
         setBusy(true);
@@ -77,10 +78,10 @@ export function NativeMemoryCreate(props: NativeMemoryCreateProps): JSX.Element 
                             density="compact"
                             icon="plus"
                             disabled={props.readOnly || props.listUnknown || busy()}
-                            title={props.readOnly ? READ_ONLY_TITLE : props.listUnknown ? LIST_UNKNOWN_TITLE : undefined}
+                            title={props.readOnly ? readOnlyTitle() : props.listUnknown ? listUnknownTitle() : undefined}
                             onClick={startNaming}
                         >
-                            New file
+                            {t("nativeMemory.create.newFile")}
                         </Button>
                         <Show when={!props.hasIndex}>
                             <Button
@@ -89,19 +90,19 @@ export function NativeMemoryCreate(props: NativeMemoryCreateProps): JSX.Element 
                                 icon="file-lines"
                                 busy={busy()}
                                 disabled={props.readOnly}
-                                title={props.readOnly ? READ_ONLY_TITLE : "Starts the index Claude loads every session"}
+                                title={props.readOnly ? readOnlyTitle() : t("nativeMemory.create.indexTip")}
                                 onClick={() => create("MEMORY.md", MEMORY_MD_TEMPLATE)}
                             >
-                                Create MEMORY.md
+                                {t("nativeMemory.create.createIndex")}
                             </Button>
                         </Show>
                     </div>
                 }
             >
                 <Field
-                    label="File name"
+                    label={t("nativeMemory.create.fileName")}
                     layout="stacked"
-                    hint="Letters, numbers, - and _; .md is added"
+                    hint={t("nativeMemory.create.nameHint")}
                     error={error() ?? undefined}
                 >
                     <TextInput
@@ -126,10 +127,10 @@ export function NativeMemoryCreate(props: NativeMemoryCreateProps): JSX.Element 
                 </Field>
                 <div class="native-memory-create-actions">
                     <Button density="compact" onClick={stopNaming}>
-                        Cancel
+                        {t("nativeMemory.create.cancel")}
                     </Button>
                     <Button density="compact" tone="accent" busy={busy()} onClick={() => submitName()}>
-                        Create
+                        {t("nativeMemory.create.create")}
                     </Button>
                 </div>
             </Show>

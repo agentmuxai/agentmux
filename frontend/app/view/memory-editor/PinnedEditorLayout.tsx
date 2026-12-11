@@ -25,6 +25,7 @@
 import { createSignal, onCleanup, type JSX } from "solid-js";
 import "./memory-editor.scss";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 
 const STORAGE_PREFIX = "memoryEditor:split:";
@@ -143,9 +144,9 @@ export function PinnedEditorLayout(props: PinnedEditorLayoutProps): JSX.Element 
                 class="memory-pinned-handle"
                 role="separator"
                 aria-orientation="horizontal"
-                aria-label="Resize editor"
+                aria-label={t("memoryEditor.resize.aria")}
                 aria-valuenow={fraction() !== null ? Math.round((fraction() as number) * 100) : undefined}
-                {...tip("Drag to resize · double-click to reset")}
+                {...tip(t("memoryEditor.resize.tip"))}
                 tabIndex={0}
                 onPointerDown={onPointerDown}
                 onDblClick={resetSplit}

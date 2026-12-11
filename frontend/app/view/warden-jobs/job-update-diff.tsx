@@ -12,12 +12,13 @@ import { TemplateApproval } from "./job-template-approval";
 import { UpdateView } from "./job-update-diff-parts";
 import { createUpdateDiff, type JobUpdateDiffProps } from "./job-update-diff-state";
 
+import { t } from "@/app/i18n/i18n";
 import "./job-editor.scss";
 
 export function JobUpdateDiff(props: JobUpdateDiffProps): JSX.Element {
     const s = createUpdateDiff(props);
     return (
-        <section class="warden-jobs-update" aria-label={`Update for ${props.job.name}`}>
+        <section class="warden-jobs-update" aria-label={t("jobs.updateDiff.title", { name: props.job.name })}>
             <Show when={s.approving()} fallback={<UpdateView s={s} name={props.job.name} onClose={props.onClose} />}>
                 {(info) => (
                     <TemplateApproval

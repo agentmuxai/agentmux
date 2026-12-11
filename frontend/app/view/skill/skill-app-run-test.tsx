@@ -10,6 +10,7 @@
 
 import { createSignal, Show, type JSX } from "solid-js";
 import { Button, Select } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentDefinition } from "@/types/rpc/AgentDefinition";
@@ -35,7 +36,9 @@ export function RunTest(p: { skillId: string; app: SkillApp; here: AppSkillHere 
         try {
             const task = testTask(p.app, p.skillId, platform, p.here);
             const res = await RpcApi.KanbanActCommand(TabRpcClient, { action: "create", title: task.title, payload: task.payload, agent: agent(), review: false });
-            setFiled(`Task${res.num ? ` #${res.num}` : ""} filed for ${agent()}: it starts when they take it. The result is recorded under Tests.`);
+            setFiled(
+                t(res.num ? "skill.app.testFiledNum" : "skill.app.testFiled", { num: String(res.num ?? ""), agent: agent() }),
+            );
             setOpen(false);
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
@@ -48,26 +51,25 @@ export function RunTest(p: { skillId: string; app: SkillApp; here: AppSkillHere 
         <Show when={hasTestTask(p.app, platform)}>
             <div class="skill-app-run-test">
                 <Button density="compact" disabled={missing()} aria-expanded={open()} onClick={() => setOpen(!open())}>
-                    Run test
+                    {t("skill.app.runTest")}
                 </Button>
                 <Show when={missing()}>
-                    <span class="skill-app-muted"> {p.app.name} is not found on this computer: install it first.</span>
+                    <span class="skill-app-muted"> {t("skill.app.testMissing", { app: p.app.name })}</span>
                 </Show>
                 <Show when={open()}>
-                    <div class="skill-app-line" role="group" aria-label="Run test">
+                    <div class="skill-app-line" role="group" aria-label={t("skill.app.runTest")}>
                         <p class="skill-app-muted">
-                            Files a task for the agent you pick. It does not run the test itself: that agent drives {p.app.name} with Desktop under your
-                            grant for it, so your prompt and the audit log are the usual ones.
+                            {t("skill.app.testExplain", { app: p.app.name })}
                         </p>
                         <Select
                             density="compact"
-                            ariaLabel="Agent to run the test"
+                            ariaLabel={t("skill.app.testAgentAria")}
                             value={agent()}
                             onChange={setAgent}
-                            options={[{ value: "", label: "Choose an agent" }, ...p.agents.map((a) => ({ value: a.name, label: a.name }))]}
+                            options={[{ value: "", label: t("skill.app.testChoose") }, ...p.agents.map((a) => ({ value: a.name, label: a.name }))]}
                         />{" "}
                         <Button tone="accent" density="compact" busy={busy()} disabled={!agent()} onClick={() => void file()}>
-                            File the task
+                            {t("skill.app.testFile")}
                         </Button>
                     </div>
                 </Show>

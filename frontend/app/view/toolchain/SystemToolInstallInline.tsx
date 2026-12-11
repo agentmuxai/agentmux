@@ -25,6 +25,7 @@
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { InstallConfirm } from "@/element/install/InstallConfirm";
 import { InstallProgress } from "@/element/install/InstallProgress";
 import { createInstallSession } from "@/element/install/install-session";
@@ -129,11 +130,11 @@ export const SystemToolInstallInline = (props: SystemToolInstallInlineProps): JS
     const status = () => {
         switch (session.state()) {
             case "running":
-                return "Installing…";
+                return t("toolchain.systemInstall.installing");
             case "done":
-                return "Installed";
+                return t("toolchain.systemInstall.installed");
             case "failed":
-                return "Failed";
+                return t("toolchain.systemInstall.failed");
             default:
                 return "";
         }
@@ -151,7 +152,7 @@ export const SystemToolInstallInline = (props: SystemToolInstallInlineProps): JS
                             brandIcon={brandIcon()}
                         >
                             <Button tone="accent" onClick={() => session.start()}>
-                                {info().resolvedVersion ? `Install v${info().resolvedVersion} now` : "Install"}
+                                {info().resolvedVersion ? t("toolchain.systemInstall.installNow", { version: info().resolvedVersion }) : t("toolchain.install")}
                             </Button>
                         </InstallConfirm>
                     }
@@ -165,7 +166,7 @@ export const SystemToolInstallInline = (props: SystemToolInstallInlineProps): JS
                     <InstallProgress session={session} kind="system-tool" />
                     <Show when={session.state() === "failed"}>
                         <div>
-                            <Button onClick={() => session.start()}>Retry</Button>
+                            <Button onClick={() => session.start()}>{t("toolchain.systemInstall.retry")}</Button>
                         </div>
                     </Show>
                 </Show>

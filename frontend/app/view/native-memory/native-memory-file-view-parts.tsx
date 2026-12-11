@@ -15,6 +15,7 @@ import { MemoryContent } from "@/app/view/memory-editor/MemoryContent";
 import { MemoryHistory } from "@/app/view/memory-editor/MemoryHistory";
 import { keyLabel } from "@/app/keybindings";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { NativeMemoryFile } from "./native-memory-file-view-state";
 
 type Props = { t: NativeMemoryFile };
@@ -33,7 +34,7 @@ function EditorActions(props: Props & { confirm: PaneConfirm }): JSX.Element {
                         disabled={history.contentAtom() === null}
                         onClick={props.t.startEdit}
                     >
-                        Edit
+                        {t("nativeMemory.file.edit")}
                     </Button>
                 }
             >
@@ -43,9 +44,9 @@ function EditorActions(props: Props & { confirm: PaneConfirm }): JSX.Element {
                     class="memory-editor-btn is-primary"
                     disabled={draft.savingAtom()}
                     onClick={() => props.t.save()}
-                    title={`Save (${keyLabel("mod+s")})`}
+                    title={t("nativeMemory.file.saveTip", { key: keyLabel("mod+s") })}
                 >
-                    {draft.savingAtom() ? "Saving…" : "Save"}
+                    {draft.savingAtom() ? t("nativeMemory.file.saving") : t("nativeMemory.file.save")}
                 </Button>
                 <Button
                     density="compact"
@@ -54,11 +55,11 @@ function EditorActions(props: Props & { confirm: PaneConfirm }): JSX.Element {
                     // Its click waits for the person's answer to the discard question, which is not work in progress.
                     pending={false}
                     onClick={() => requestCancel({ isDirty: draft.dirtyAtom, onCancel: props.t.cancel, confirm: askDiscard(props.confirm) })}
-                    title={`Cancel (${keyLabel("Escape")})`}
+                    title={t("nativeMemory.file.cancelTip", { key: keyLabel("Escape") })}
                 >
-                    Cancel
+                    {t("nativeMemory.file.cancel")}
                 </Button>
-                <span class="memory-editor-status">{draft.dirtyAtom() ? "Unsaved changes" : "No changes"}</span>
+                <span class="memory-editor-status">{draft.dirtyAtom() ? t("nativeMemory.file.unsaved") : t("nativeMemory.file.noChanges")}</span>
             </Show>
         </div>
     );
@@ -76,7 +77,7 @@ export function FileTop(props: Props & { confirm: PaneConfirm }): JSX.Element {
             <MemoryConflictBanner
                 model={draft}
                 toText={(v) => v}
-                noun="this file"
+                noun={t("nativeMemory.file.noun")}
                 onDiscarded={() => void history.loadContent()}
             />
             <MemoryHistory model={history} revertDisabled={draft.savingAtom()} />
@@ -96,7 +97,7 @@ export function FileBottom(props: Props): JSX.Element {
             autoFocus
             draft={draft.draftAtom() ?? ""}
             onDraftInput={(v) => draft.setDraft(v)}
-            textareaLabel={`Edit ${filename}`}
+            textareaLabel={t("nativeMemory.file.editAria", { name: filename })}
         />
     );
 }

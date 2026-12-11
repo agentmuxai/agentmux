@@ -9,6 +9,7 @@
  */
 
 import { Show, type Accessor, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { SwarmAgents } from "../swarm/swarm-agent-list";
 import { BroadcastDock } from "../swarm/swarm-broadcast";
 import { FleetResultPanel, SuperviseActions } from "../swarm/swarm-fleet-toolbar";
@@ -34,7 +35,7 @@ export function AtlasFleetBar(props: {
                     <div class="atlas-fleet__row">
                         <SwarmSelectToggle model={model} ids={props.nodeKeys} />
                         <Show when={model.selectedBlockIdsAtom().size === 0}>
-                            <span class="atlas-fleet__hint">Drag a box around agents, or click them.</span>
+                            <span class="atlas-fleet__hint">{t("atlas.fleet.dragHint")}</span>
                         </Show>
                         <SuperviseActions model={model} allBlockIds={props.swarm.shownSelectableKeys} />
                     </div>

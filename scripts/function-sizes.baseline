@@ -322,7 +322,7 @@
 132 frontend/app/view/settings/sections/animations-section.tsx::AnimationsSection
 115 frontend/app/view/settings/sections/widget-bar-settings.tsx::WidgetBarSettings
 104 frontend/app/view/settings/sections/widget-catalog.tsx::WidgetCatalog
-137 frontend/app/view/shortcuts/shortcuts.tsx::ShortcutsView
+136 frontend/app/view/shortcuts/shortcuts.tsx::ShortcutsView
 104 frontend/app/view/swarm/swarm-agent-list.tsx::SwarmAgentList
 126 frontend/app/view/swarm/swarm-fleet-toolbar.tsx::SuperviseActions
 128 frontend/app/view/swarm/swarm-view.tsx::SubagentRow

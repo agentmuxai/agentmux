@@ -12,6 +12,7 @@
 import { createSignal, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { invalidateInstallCheck } from "@/app/view/agent/install-check-cache";
@@ -34,7 +35,7 @@ export const ProviderUninstallInline = (props: ProviderUninstallInlineProps): JS
             const result = await RpcApi.InstallUninstallCommand(TabRpcClient, { providerId: props.providerId });
             if (!result.removed) {
                 // The copy in use is an older AgentMux version's own (instances/v<version>/cli), not the shared one.
-                setError(`Nothing was removed: this copy of ${props.label} is in an older AgentMux version's folder, which Uninstall does not touch.`);
+                setError(t("toolchain.uninstall.nothingRemoved", { label: props.label }));
                 return;
             }
             invalidateInstallCheck(props.providerId);
@@ -51,7 +52,7 @@ export const ProviderUninstallInline = (props: ProviderUninstallInlineProps): JS
             {/* The question is its own line, so Remove and Cancel stay together under it. */}
             <Show when={asking()}>
                 <p class="toolchain-detail-note">
-                    Remove AgentMux's copy of {props.label}? Your own copy and your sign-in are not touched.
+                    {t("toolchain.uninstall.ask", { label: props.label })}
                 </p>
             </Show>
             <div class="toolchain-detail-row">
@@ -59,15 +60,15 @@ export const ProviderUninstallInline = (props: ProviderUninstallInlineProps): JS
                     when={asking()}
                     fallback={
                         <Button onClick={() => setAsking(true)} disabled={busy()}>
-                            Uninstall
+                            {t("toolchain.uninstall.button")}
                         </Button>
                     }
                 >
                     <Button tone="accent" onClick={() => remove()} disabled={busy()}>
-                        Remove
+                        {t("toolchain.uninstall.confirm")}
                     </Button>
                     <Button onClick={() => setAsking(false)} disabled={busy()}>
-                        Cancel
+                        {t("toolchain.uninstall.cancel")}
                     </Button>
                 </Show>
             </div>

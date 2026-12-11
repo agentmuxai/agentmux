@@ -4,6 +4,7 @@
 
 import { EmptyPaneLogo } from "@/app/element/EmptyPaneLogo";
 import { FilterInput, Kbd } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { atoms, MOS } from "@/app/store/global";
 import { replaceBlock } from "@/app/store/block-layout-actions";
 import { closeBlockInStack, getLayoutModelForStaticTab } from "@/layout/index";
@@ -262,6 +263,13 @@ export class ShortcutsViewModel {
 
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
  *  labels, the filter and the hints all scale with it; 1 when not given. */
+/** What Escape does now, for the hint line: clear the filter, go back, close, or nothing. */
+function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: boolean): string | null {
+    if (filtering) return t("shortcuts.hint.clearFilter");
+    if (hasParent) return t("shortcuts.hint.goBack");
+    return openedBySplit ? t("shortcuts.hint.close") : null;
+}
+
 function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }): JSX.Element {
     const zoom = () => props.zoom?.() ?? 1;
     const model = props.model;
@@ -300,8 +308,7 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     });
 
     // What Escape does now, for the hint line (the stages are in keyDownHandler).
-    const escapeHint = () =>
-        searchTerm() !== "" ? "clear the filter" : model.activeParent() ? "go back" : model.openedBySplit() ? "close" : null;
+    const escapeHint = () => escapeHintText(searchTerm() !== "", !!model.activeParent(), model.openedBySplit());
 
     // A column: the filter on top, the tiles scrolling in the middle, the hints below. Each has a
     // row of its own, so none can sit over another however small the pane is (shortcuts.scss).
@@ -316,7 +323,7 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
                         onInput={(q) => model.searchTerm._set(q)}
                         onKeyDown={keydownWrapper(model.keyDownHandler.bind(model))}
                         inputRef={(el) => (model.inputRef.current = el)}
-                        placeholder="Filter shortcuts"
+                        placeholder={t("shortcuts.filter")}
                         testId="shortcuts-filter"
                     />
                 </div>
@@ -373,7 +380,7 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
                     when={filteredWidgets().length > 0}
                     fallback={
                         <span>
-                            Nothing matches "{searchTerm()}". Press <Kbd>Esc</Kbd> to clear the filter.
+                            {t("shortcuts.noMatch", { term: searchTerm() })} <Kbd>{t("shortcuts.key.esc")}</Kbd> {t("shortcuts.noMatchClear")}
                         </span>
                     }
                 >
@@ -382,15 +389,15 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
                         <Kbd>↓</Kbd>
                         <Kbd>←</Kbd>
                         <Kbd>→</Kbd>
-                        <span class="ml-1">move</span>
+                        <span class="ml-1">{t("shortcuts.hint.move")}</span>
                     </span>
                     <span class="inline-flex items-center gap-1.5">
-                        <Kbd>Enter</Kbd> open
+                        <Kbd>{t("shortcuts.key.enter")}</Kbd> {t("shortcuts.hint.open")}
                     </span>
                     <Show when={escapeHint()}>
                         {(hint) => (
                             <span class="inline-flex items-center gap-1.5">
-                                <Kbd>Esc</Kbd> {hint()}
+                                <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
                             </span>
                         )}
                     </Show>
