@@ -638,18 +638,12 @@ export class AgentViewModel {
         return agentBodyMenuItems(this.bodyMenuHost());
     }
 
-    /** A conversation's header carries no pin: "Pin to window tab" is a row of the right-click menu only. The picker and
-     *  a history tab keep the header pin. Reactive: it follows the pane's agent. */
-    get pinInMenuOnly(): boolean {
-        return showsConversation(this.blockAtom()?.meta);
-    }
-
     /**
      * What the conversation's right-click menu leaves out of the shared pane menu and adds at its bottom: Magnify and
      * Close Pane are in the pane's header already, and "More" is the last row, with "Pin to window tab" just above it.
      */
     bodyMenuLayout(): { omit: string[]; tail: ContextMenuItem[] } {
-        if (!this.pinInMenuOnly) return { omit: [], tail: [] };
+        if (!showsConversation(this.blockAtom()?.meta)) return { omit: [], tail: [] };
         return { omit: ["magnifyItem", "close"], tail: agentBodyMenuTail(this.bodyMenuHost()) };
     }
 
