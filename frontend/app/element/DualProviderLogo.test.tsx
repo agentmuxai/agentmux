@@ -110,6 +110,17 @@ describe("DualProviderLogo", () => {
         await Promise.resolve();
         expect(container.querySelector(".dual-provider-logo-badge")).toBeNull();
     });
+
+    it("draws the new harness artwork when the runtime harness changes under a mounted logo", async () => {
+        const [harness, setHarness] = createSignal("claude");
+        const { container } = render(() => <DualProviderLogo harness={harness()} size={16} bare />);
+        const artwork = () => container.querySelector(".dual-provider-logo > .provider-logo")!.innerHTML;
+        const before = artwork();
+        setHarness("codex");
+        await Promise.resolve();
+        expect(artwork()).not.toBe(before);
+        expect(container.querySelector(".dual-provider-logo > .provider-logo")).not.toBeNull();
+    });
 });
 
 describe("DualProviderLogo's small badge", () => {
