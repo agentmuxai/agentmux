@@ -38,10 +38,10 @@ import type { FilesWindow } from "./files-view-window";
 import { PLACES_PART, placesZoomOf } from "./files-zoom-parts";
 
 const COLUMNS: { key: SortKey; label: string; class: string }[] = [
-    { key: "name", label: "Name", class: "files-col-name" },
-    { key: "modified", label: "Modified", class: "files-col-modified" },
-    { key: "size", label: "Size", class: "files-col-size" },
-    { key: "kind", label: "Kind", class: "files-col-kind" },
+    { key: "name", get label() { return t("drone.landing.sortName"); }, class: "files-col-name" },
+    { key: "modified", get label() { return t("infoCard.modified"); }, class: "files-col-modified" },
+    { key: "size", get label() { return t("infoCard.size"); }, class: "files-col-size" },
+    { key: "kind", get label() { return t("infoCard.kindLabel"); }, class: "files-col-kind" },
 ];
 
 /**

@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+
 /** Sniff content that's unsafe to hand to CodeMirror. Returns a human-readable
  *  refusal message (used as the tab's loadError) or null when the content is
  *  fine to render. Cheap — scans up to the first 4096 bytes for NUL.
@@ -23,7 +25,7 @@ export function sniffRefusal(content: string, allowBinary = false): SniffRefusal
     const sniffLen = allowBinary ? 0 : Math.min(content.length, MAX_BYTES_FOR_NUL_SNIFF);
     for (let i = 0; i < sniffLen; i++) {
         if (content.charCodeAt(i) === 0) {
-            return { kind: "binary", message: "This file looks binary (contains NUL bytes) and can't be displayed in the editor." };
+            return { kind: "binary", message: t("editorSniff.binary") };
         }
     }
     // Single-line-too-long sniff — even a "text" file is unsafe to render if
@@ -32,7 +34,7 @@ export function sniffRefusal(content: string, allowBinary = false): SniffRefusal
     const firstNewline = content.indexOf("\n");
     const lineLen = firstNewline === -1 ? content.length : firstNewline;
     if (lineLen > MAX_SINGLE_LINE_CHARS) {
-        return { kind: "wide", message: `This file's first line is ${lineLen.toLocaleString()} characters long — too wide to render. Open it in an external editor.` };
+        return { kind: "wide", message: t("editorSniff.wide", { chars: lineLen.toLocaleString() }) };
     }
     return null;
 }

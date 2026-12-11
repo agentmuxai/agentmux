@@ -5,6 +5,7 @@
 // first Drone pane (drone-instance.tsx).
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
+import { t } from "@/app/i18n/i18n";
 
 /** Drone as a native pane tab (Pane Tab contract Phase 2c). */
 export const dronePaneTab = lazyPaneTab({
@@ -14,7 +15,7 @@ export const dronePaneTab = lazyPaneTab({
     // (SPEC_RENAME_WORKFLOWS_TO_DRONE_2026_05_18); persisted blocks still say
     // "workflows".
     aliases: ["workflows"],
-    label: "Drone",
+    get label() { return t("deeplinks.views.drone"); },
     icon: "diagram-project",
     defaultColor: "blue",
     // The shared per-pane zoom scales its bar, controls and run panel, not the graph, which has its

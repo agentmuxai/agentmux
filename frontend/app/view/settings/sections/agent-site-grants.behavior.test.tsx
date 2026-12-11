@@ -114,7 +114,7 @@ vi.mock("@/app/element/ui", () => ({
     ),
 }));
 vi.mock("@/app/view/browser/bypass", () => ({
-    LATE_PROMPT_LIMIT: "A line already on its way can't be stopped.",
+    latePromptLimit: () => "A line already on its way can't be stopped.",
     siteLabel: (origin: string) => origin.replace(/^https?:\/\//, ""),
 }));
 
