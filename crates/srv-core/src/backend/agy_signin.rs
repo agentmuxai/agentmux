@@ -157,6 +157,34 @@ pub async fn resolve(cli_path: &str) -> AgySignIn {
     decide(own, if own { Gcloud::default() } else { read_gcloud(&var) })
 }
 
+/// `resolve` for a caller that is not async (the controller's start): it runs on a thread of its own, so it answers from inside a
+/// runtime too. No answer within the probe's time, or a failure to ask, is "none".
+pub fn resolve_blocking(cli_path: &str) -> AgySignIn {
+    let cli_path = cli_path.to_string();
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map(|runtime| runtime.block_on(resolve(&cli_path)))
+            .unwrap_or(AgySignIn::Needed)
+    })
+    .join()
+    .unwrap_or(AgySignIn::Needed)
+}
+
+/// An agy agent's launch environment, when the person chose no route by hand: with no sign-in of agy's own and Google Cloud's
+/// credentials and a project on this computer, it carries the variables for that route (`cloud_env`), which the ACP
+/// `authenticate` step (`acp_auth`) reads. Every launch of an ACP agent goes through here (the controller's start), whichever way
+/// the pane was opened. The agent's own variables and any other harness are left as they are.
+pub fn apply_to_launch(provider: &str, cli_path: &str, env: &mut HashMap<String, String>) {
+    if provider != "agy" || chosen_by_hand(env) {
+        return;
+    }
+    if let AgySignIn::Cloud { project } = resolve_blocking(cli_path) {
+        env.extend(cloud_env(&project).into_iter().map(|(name, value)| (name.to_string(), value)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,17 +281,60 @@ mod tests {
         assert!(!is_agy_cli("/usr/bin/claude") && !is_agy_cli("/opt/agy-tools/other"));
     }
 
+    /// A stand-in for agy: a program with `body` as its script.
+    #[cfg(unix)]
+    fn script_in(dir: &Path, name: &str, body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// Every ACP launch of an agy agent, however its pane was opened, carries the cloud route's variables only when agy has no
+    /// sign-in of its own and this computer has the credentials and a project; a route the person chose, and any other harness,
+    /// are left as they are.
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_carries_the_cloud_route_only_when_agy_has_no_sign_in_of_its_own() {
+        let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let signed_in = script_in(dir.path(), "agy-in", "echo 'Weekly Limit Remaining 99%'");
+        let signed_out = script_in(dir.path(), "agy-out", "echo 'Error: Please sign in' >&2; exit 1");
+        let with_cloud = gcloud_folder(None, "default", "[core]\nproject = p-found\n", true);
+        let without = gcloud_folder(None, "default", "[core]\nproject = p-found\n", false);
+        let launch = |provider: &str, cli: &str, pairs: &[(&str, &str)]| {
+            let mut env = env(pairs);
+            apply_to_launch(provider, cli, &mut env);
+            let mut names: Vec<String> = env.keys().cloned().collect();
+            names.sort();
+            (names, env)
+        };
+        for name in ["CLOUDSDK_CORE_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"] {
+            std::env::remove_var(name);
+        }
+        std::env::set_var("CLOUDSDK_CONFIG", with_cloud.path());
+        let (own, _) = launch("agy", &signed_in, &[]);
+        let (cloud_names, cloud) = launch("agy", &signed_out, &[]);
+        let (by_hand, _) = launch("agy", &signed_out, &[("GEMINI_API_KEY", "k")]);
+        let (other, _) = launch("claude", &signed_out, &[]);
+        std::env::set_var("CLOUDSDK_CONFIG", without.path());
+        let (asks, _) = launch("agy", &signed_out, &[]);
+        std::env::remove_var("CLOUDSDK_CONFIG");
+
+        assert!(own.is_empty(), "agy's own sign-in is used as it is");
+        assert_eq!(cloud_names, ["AGY_ADC_AUTH", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT"]);
+        assert_eq!((cloud["GOOGLE_CLOUD_PROJECT"].as_str(), cloud["AGY_ADC_AUTH"].as_str()), ("p-found", "true"));
+        assert_eq!(by_hand, ["GEMINI_API_KEY"], "the key the person set is the route");
+        assert!(other.is_empty(), "another harness is not touched");
+        assert!(asks.is_empty(), "no credentials: nothing is set, and the panel asks the person to sign in");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn agys_own_sign_in_is_the_exit_status_of_usage() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let script = |name: &str, body: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path.to_string_lossy().into_owned()
-        };
+        let script = |name: &str, body: &str| script_in(dir.path(), name, body);
         assert!(own_login(&script("signed-in", "echo 'Weekly Limit Remaining 99%'")).await);
         assert!(!own_login(&script("signed-out", "echo 'Error: Please sign in' >&2; exit 1")).await);
         assert!(!own_login(&script("silent", "exit 0")).await, "an answer with nothing in it is not a sign-in");

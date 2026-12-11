@@ -492,11 +492,11 @@ describe("AgentCreateForm", () => {
         const { unmount } = renderForm({ tpl: { ...template, provider: "agy", name: "Antigravity CLI" } as AgentDefinition });
         await settle();
         expect(screen.getByTestId("create-agy-routes")).toBeTruthy();
-        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("agy login");
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("agy acp --login");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("GEMINI_API_KEY=vault:");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("prepaid credits");
         const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
-        expect(cloud).toContain("AGY_ADC_AUTH=true");
+        expect(cloud).toContain("you set no variable");
         expect(cloud).toContain("every agent on this computer shares");
         unmount();
         renderForm({ tpl: { ...template, provider: "codex" } as AgentDefinition });

@@ -119,26 +119,6 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
     Ok(resolved_cli_path)
 }
 
-/// An Antigravity CLI agent whose person chose no sign-in by hand gets the one AgentMux finds (`agy_signin`): when agy has no
-/// sign-in of its own and this computer has Google Cloud's credentials and a project, the launch carries the variables for that
-/// route. They are the launch's, never the agent's environment list. Any other harness, and a route chosen by hand, are left as they are.
-pub(super) async fn apply_agy_signin(provider: &providers::ProviderConfig, cli_path: &str, env_vars: &mut serde_json::Map<String, serde_json::Value>) {
-    use crate::backend::agy_signin::{chosen_by_hand, cloud_env, resolve, AgySignIn};
-    if provider.id != "agy" {
-        return;
-    }
-    let named: std::collections::HashMap<String, String> =
-        env_vars.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect();
-    if chosen_by_hand(&named) {
-        return;
-    }
-    if let AgySignIn::Cloud { project } = resolve(cli_path).await {
-        for (name, value) in cloud_env(&project) {
-            env_vars.insert(name.to_string(), json!(value));
-        }
-    }
-}
-
 /// A harness AgentMux installs nothing of, and the person has no copy of: where it looked, and Google's own way to get one.
 fn person_installed_missing(provider: &providers::ProviderConfig) -> String {
     let folders: Vec<String> = providers::known_install_paths(provider.id).iter().map(|p| p.display().to_string()).collect();
