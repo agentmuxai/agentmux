@@ -66,6 +66,7 @@
 /agentmux/reactive/unregister	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/remote/op	everyone	open
 /agentmux/service	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
+/agentmux/service/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/stream-file	everyone	open
 /agentmux/stream-file/x	everyone	open
 /agentmux/stream-local-file	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
