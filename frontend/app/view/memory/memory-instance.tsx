@@ -5,6 +5,7 @@
 // every agent's startup file), each agent's Personal Memory, Skills, and the
 // Bundles that package them.
 
+import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { BundleManager } from "@/app/view/bundle/bundle-manager";
 import { DreamsManager } from "@/app/view/dreams/dreams-manager";
@@ -27,6 +28,6 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const model = new SectionPaneModel(ctx, MEMORY_SPEC);
     return {
         component: () => <SectionPaneView model={model} />,
-        liveTitle: () => ({ text: `Memory · ${model.viewName()}` }),
+        liveTitle: () => ({ text: `${t("deeplinks.views.memory")} · ${model.viewName()}` }),
     };
 }

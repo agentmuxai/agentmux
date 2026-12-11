@@ -50,7 +50,9 @@ export interface LazyPaneTab extends Omit<PaneTabManifest, "create"> {
 type PaneTabModule = Awaited<ReturnType<LazyPaneTab["load"]>>;
 
 export function lazyPaneTab(spec: LazyPaneTab): PaneTabManifest {
-    const { members, load, ...manifest } = spec;
+    const { members, load } = spec;
+    // Copied by descriptor, not spread: a spread would read a `get label()` once, and the name would not follow the language.
+    const manifest: Omit<PaneTabManifest, "create"> = withoutLoader(spec);
     // One load per pane type, shared by the panes waiting for it; forgotten if
     // it fails, so Try again loads again.
     let loaded: PaneTabModule | undefined;
@@ -63,12 +65,19 @@ export function lazyPaneTab(spec: LazyPaneTab): PaneTabManifest {
                 throw e;
             }
         ));
-    return {
-        ...manifest,
+    return Object.assign(manifest, {
         preload: () => void loadOnce().catch(() => {}),
-        create: (ctx) =>
+        create: (ctx: PaneTabHostContext) =>
             loaded ? buildReal(manifest.view, members, loaded, ctx) : createStandIn(manifest, members, loadOnce, ctx),
-    };
+    });
+}
+
+/** The manifest part of a lazy spec, its getters kept as getters. */
+function withoutLoader(spec: LazyPaneTab): Omit<PaneTabManifest, "create"> {
+    const fields: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(spec);
+    delete fields.members;
+    delete fields.load;
+    return Object.defineProperties({}, fields) as Omit<PaneTabManifest, "create">;
 }
 
 /** The real instance, with drift in its members logged. */

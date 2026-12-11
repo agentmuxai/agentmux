@@ -7,6 +7,7 @@
 // the Layouts menu, SPEC_WORKSPACES_2026_10_23.md §3.2: a new version copies
 // the previous one's workspaces, and Import… opens another build's export.)
 
+import { t } from "@/app/i18n/i18n";
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -27,30 +28,34 @@ const pad = (n: number): string => String(n).padStart(2, "0");
  *  A layout whose save time isn't recorded says when its build last ran. */
 export function whenSaved(l: OtherBuildLayout, now: Date = new Date()): string {
     const at = new Date(l.saved_at_ms);
-    const verb = l.saved_at_exact ? "closed" : "last used";
+    const closed = l.saved_at_exact;
     const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
     const startOfDay = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const days = Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000);
-    if (days === 0) return `${verb} ${time} today`;
-    if (days === 1) return `${verb} yesterday at ${time}`;
+    if (days === 0) return t(closed ? "restoreBuild.closedToday" : "restoreBuild.lastUsedToday", { time });
+    if (days === 1) return t(closed ? "restoreBuild.closedYesterday" : "restoreBuild.lastUsedYesterday", { time });
     const date = at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    return `${verb} ${date} at ${time}`;
+    return t(closed ? "restoreBuild.closedOn" : "restoreBuild.lastUsedOn", { date, time });
 }
 
-const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+const tabCount = (count: number): string => t("workspaceModals.import.tabs", { count });
 
 /** "4 tabs, 10 agents", with the windows when there are several. */
 export function layoutSummary(l: OtherBuildLayout): string {
-    const parts = [count(l.tabs, "tab")];
-    if (l.windows > 1) parts.unshift(count(l.windows, "window"));
-    parts.push(l.agents.length > 0 ? count(l.agents.length, "agent") : count(l.panes, "pane"));
+    const parts = [tabCount(l.tabs)];
+    if (l.windows > 1) parts.unshift(t("workspaceModals.import.windows", { count: l.windows }));
+    parts.push(
+        l.agents.length > 0
+            ? t("swarm.fleet.agentCount", { count: l.agents.length })
+            : t("restoreBuild.panes", { count: l.panes })
+    );
     return parts.join(", ");
 }
 
 function agentsLine(l: OtherBuildLayout): string {
     if (l.agents.length === 0) return "";
     const shown = l.agents.slice(0, 6).join(", ");
-    return l.agents.length > 6 ? `${shown} and ${l.agents.length - 6} more` : shown;
+    return l.agents.length > 6 ? t("blockStats.andMore", { names: shown, count: l.agents.length - 6 }) : shown;
 }
 
 function notify(type: "info" | "warning" | "error", title: string, message: string): void {
@@ -85,14 +90,14 @@ export async function restoreLayoutFromOtherBuild(l: OtherBuildLayout): Promise<
             version: l.version,
         });
     } catch (err) {
-        notify("error", `Couldn't restore the layout from ${l.version}`, errorText(err));
+        notify("error", t("restoreBuild.failed", { version: l.version }), errorText(err));
         return;
     }
     if (result.other_windows > 0) {
         await reopenRestoredWindows();
     }
-    const added = result.replaced_default ? "" : " beside your tabs";
-    notify("info", `Restored the layout from ${l.version}`, `${count(result.tab_ids.length, "tab")}${added}.`);
+    const added = result.replaced_default ? "restoreBuild.added" : "restoreBuild.addedBeside";
+    notify("info", t("restoreBuild.restored", { version: l.version }), t(added, { tabs: tabCount(result.tab_ids.length) }));
 }
 
 async function listLayouts(): Promise<{ offer: boolean; layouts: OtherBuildLayout[] }> {
@@ -117,12 +122,16 @@ export async function offerLayoutFromOtherBuild(now: number = Date.now()): Promi
         persistent: true,
         type: "info",
         icon: "clock-rotate-left",
-        title: `Restore the layout from ${l.version} (${whenSaved(l, new Date(now))}): ${layoutSummary(l)}?`,
-        message: `${agents ? `${agents}. ` : ""}This build had no layout of its own to restore.`,
+        title: t("restoreBuild.offer", {
+            version: l.version,
+            when: whenSaved(l, new Date(now)),
+            summary: layoutSummary(l),
+        }),
+        message: agents ? t("restoreBuild.noLayoutAgents", { agents }) : t("restoreBuild.noLayout"),
         timestamp: new Date(now).toISOString(),
         actions: [
-            { label: "Restore", actionKey: action(() => void restoreLayoutFromOtherBuild(l)), color: "green" },
-            { label: "Not now", actionKey: action(() => {}), color: "grey" },
+            { label: t("session.notice.restore"), actionKey: action(() => void restoreLayoutFromOtherBuild(l)), color: "green" },
+            { label: t("browserSigninOffer.notNow"), actionKey: action(() => {}), color: "grey" },
         ],
     });
 }

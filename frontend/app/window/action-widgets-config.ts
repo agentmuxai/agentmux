@@ -13,6 +13,7 @@
  *   widget:icononly — icons only, no labels
  */
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { createBlock } from "@/store/block-layout-actions";
@@ -348,7 +349,7 @@ export function buildPaneWidgetMenuItems(
     const toLeafItem = (widget: WidgetConfigType): ContextMenuItem | null => {
         const view = widget.blockdef?.meta?.["view"] as string | undefined;
         if (!view || NON_PANE_WIDGET_VIEWS.has(view)) return null;
-        return { label: widget.label ?? "Unnamed", icon: widget.icon, iconColor: widgetMenuIconColor(widget), click: () => onSelect(widget.blockdef) };
+        return { label: widget.label ?? t("widgetMenu.unnamed"), icon: widget.icon, iconColor: widgetMenuIconColor(widget), click: () => onSelect(widget.blockdef) };
     };
 
     const grouped = getEffectiveGroupedChildKeys(wmap, settings);
@@ -369,7 +370,7 @@ export function buildPaneWidgetMenuItems(
                 .map(toLeafItem)
                 .filter((item): item is ContextMenuItem => item != null);
             if (submenu.length > 0) {
-                items.push({ label: widget.label ?? "Unnamed", icon: widget.icon, iconColor: widgetMenuIconColor(widget), type: "submenu", submenu });
+                items.push({ label: widget.label ?? t("widgetMenu.unnamed"), icon: widget.icon, iconColor: widgetMenuIconColor(widget), type: "submenu", submenu });
             }
             continue;
         }

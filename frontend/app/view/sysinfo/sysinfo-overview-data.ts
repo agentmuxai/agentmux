@@ -9,6 +9,8 @@
  * docs/reports/REPORT_SYSINFO_REWRITE_AND_MODERN_MONITOR_2026_10_13.md section 5.3.
  */
 
+import { t } from "@/app/i18n/i18n";
+
 import { formatValue, niceCeil } from "./sysinfo-chart";
 import { isStepRow } from "./sysinfo-gap";
 import type { DataItem } from "./sysinfo-types";
@@ -109,7 +111,7 @@ export function formatGB(gb: number | null | undefined): string {
 /** "29% now, 16% – 62%": a chart's title figures over the window. */
 export function figures(rows: DataItem[], key: string, f: (v: number) => string): string {
     const s = windowStats(rows, key);
-    return s ? `${f(s.now)} now, ${f(s.min)} – ${f(s.max)}` : "";
+    return s ? t("sysinfoMeasure.figures", { now: f(s.now), min: f(s.min), max: f(s.max) }) : "";
 }
 
 /** A chart's title: its name, then its figures when it has any. */
@@ -125,12 +127,19 @@ export type AreaChoice = FocusArea | "everything";
 const DEFAULT_AREA: AreaChoice = "cpu";
 
 /** The area buttons, in order. */
+const focusChoice = <V extends AreaChoice>(value: V, labelKey: string) => ({
+    value,
+    get label() {
+        return t(labelKey);
+    },
+});
+
 export const FOCUS_CHOICES = [
-    { value: "cpu", label: "CPU" },
-    { value: "mem", label: "Memory" },
-    { value: "disk", label: "Disk" },
-    { value: "net", label: "Network" },
-    { value: "everything", label: "Everything" },
+    focusChoice("cpu", "sysinfo.cpu"),
+    focusChoice("mem", "tower.view.memory"),
+    focusChoice("disk", "sysinfoView.disk"),
+    focusChoice("net", "sysinfoView.network"),
+    focusChoice("everything", "sysinfoView.everything"),
 ] as const;
 
 /** A saved area, or the default for anything else. `advanced` is what Everything was saved as before it was renamed. */

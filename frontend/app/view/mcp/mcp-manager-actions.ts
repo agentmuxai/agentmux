@@ -6,6 +6,7 @@
  * right-click menu. Plain functions over the state; nothing here creates a computation.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import type { McpServerCatalogItem } from "@/types/rpc/McpServerCatalogItem";
 import type { McpPreloadEntry } from "./mcp-preload-catalog";
@@ -59,7 +60,7 @@ export function createMcpActions(s: McpState) {
         const agents = model.agentsAtom();
         return [
             {
-                label: "Edit",
+                label: t("mcp.detail.edit"),
                 icon: MENU_ICON.rename,
                 click: () => {
                     s.setObservedOpen(null);
@@ -67,9 +68,9 @@ export function createMcpActions(s: McpState) {
                 },
             },
             agents.length === 0
-                ? { label: "Bind to agent", icon: MENU_ICON.bind, sublabel: "no agents", enabled: false }
+                ? { label: t("mcp.detail.bindTo"), icon: MENU_ICON.bind, sublabel: t("lanPeer.noAgents"), enabled: false }
                 : {
-                      label: "Bind to agent",
+                      label: t("mcp.detail.bindTo"),
                       icon: MENU_ICON.bind,
                       type: "submenu",
                       submenu: agents.map((a) => ({
@@ -79,7 +80,7 @@ export function createMcpActions(s: McpState) {
                   },
             // Last, after a separator, so it is never under the pointer.
             { type: "separator" },
-            { label: "Delete…", icon: MENU_ICON.delete, click: () => requestDelete(server) },
+            { label: t("mcp.detail.delete"), icon: MENU_ICON.delete, click: () => requestDelete(server) },
         ];
     };
 

@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { atoms } from "@/store/global";
 import { MENU_ICON } from "@/app/util/menu-icons";
@@ -510,8 +511,8 @@ class SysinfoViewModel {
             })
         );
         return [
-            { label: "Simple", submenu: simple },
-            { label: "Advanced", submenu: areas },
+            { label: t("sysinfoMenu.simple"), submenu: simple },
+            { label: t("settings.sections.advanced"), submenu: areas },
         ];
     }
 
@@ -523,7 +524,7 @@ class SysinfoViewModel {
     }
 
     getSettingsMenuItems(): ContextMenuItem[] {
-        return [{ label: "Plot Type", icon: MENU_ICON.plotType, submenu: this.areaMenuItems() }, { type: "separator" }];
+        return [{ label: t("sysinfoMenu.plotType"), icon: MENU_ICON.plotType, submenu: this.areaMenuItems() }, { type: "separator" }];
     }
 
     getBodyContextMenuItems(): ContextMenuItem[] {
