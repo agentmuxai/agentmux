@@ -310,6 +310,9 @@ declared_routes! {
     // Not recorded: the Audit's read of another channel's own rows, every ten seconds while it is listed. A record of
     // each would be rows in the Audit it reads.
     POST "/agentmux/audit/own", Never => app_api::audit_query::handle_audit_own;
+    // A script the person runs notifies an agent here as a service (Jekt v2 part 4): full key only, never LAN, and an agent's
+    // token is refused (`app_api::service_notice`).
+    POST "/agentmux/service/notice", Always => app_api::service_notice::handle_service_notice;
     POST "/agentmux/reactive/register", Always => reactive::handle_reactive_register;
     // Holder side of a takeover — full auth only, never LAN (spec §4.6).
     POST "/agentmux/agent/release", Always => agent_takeover::handle_agent_release;

@@ -38,6 +38,7 @@ POST /agentmux/reactive/register	Always
 POST /agentmux/reactive/unregister	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
+POST /agentmux/service/notice	Always
 POST /agentmux/work	Always
 POST /agentmux/work/:id/accept	Always
 POST /agentmux/work/:id/ask	Always

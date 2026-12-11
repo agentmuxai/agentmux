@@ -326,6 +326,7 @@ pub mod jekt_seal;
 pub mod jekt_card;
 pub mod jekt_receipts;
 pub mod jekt_quotes;
+pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
 pub mod lan_seal;

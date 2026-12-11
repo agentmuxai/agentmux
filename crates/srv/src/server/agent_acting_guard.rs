@@ -36,6 +36,7 @@ pub(super) const GUARDED: &[(&str, &str)] = &[
     ("POST", "/agentmux/reactive/inject-files"),
     ("POST", "/agentmux/reactive/register"),
     ("POST", "/agentmux/reactive/ensure-signing-key"),
+    ("POST", "/agentmux/service/notice"),
     ("GET", "/agentmux/reactive/transcript"),
     ("GET", "/agentmux/reactive/history/search"),
     ("POST", "/api/v1/agent/memory/session-start/part"),
