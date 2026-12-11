@@ -56,6 +56,7 @@ import { resetCapabilities } from "@/app/store/toolchain-capabilities";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { AgentDefinition } from "@/app/store/rpc-api";
+import type { JSX } from "solid-js";
 
 const template: AgentDefinition = {
     id: "tpl-claude",
@@ -116,6 +117,8 @@ interface RenderOpts {
     onCreated?: AnyMock;
     onCancel?: AnyMock;
     onBusyChange?: AnyMock;
+    /** Rendered last, directly above Cancel and Create. */
+    footer?: () => JSX.Element;
 }
 
 function renderForm(opts: RenderOpts = {}) {
@@ -126,7 +129,7 @@ function renderForm(opts: RenderOpts = {}) {
     const onCancel: AnyMock = opts.onCancel ?? vi.fn();
     const onBusyChange: AnyMock = opts.onBusyChange ?? vi.fn();
     const result = render(() => (
-        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} />
+        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} footer={opts.footer} />
     ));
     return { ...result, draft, onCreated, onCancel, onBusyChange };
 }
@@ -168,6 +171,23 @@ describe("AgentCreateForm", () => {
         await flush();
         fireEvent.input(nameInput(), { target: { value: "Reviewer" } });
         expect(submitButton().disabled).toBe(false);
+    });
+
+    // #49860: the free sign-up guide (the form's footer) goes last, directly
+    // above Cancel and Create, after every field, for every harness.
+    it("renders its footer last, directly above Cancel and Create, after the fields", async () => {
+        const { container } = renderForm({ footer: () => <div data-testid="form-footer" /> });
+        await settle();
+        const form = container.querySelector(".agent-create-form")!;
+        const footer = container.querySelector('[data-testid="form-footer"]') as HTMLElement;
+        const actions = container.querySelector(".agent-create-actions") as HTMLElement;
+        const bundles = container.querySelector('[data-testid="create-from-template-bundles"]') as HTMLElement;
+        const order = [...form.children];
+        expect(footer).toBeTruthy();
+        expect(actions).toBeTruthy();
+        expect(order[order.length - 1]).toBe(actions);
+        expect(order[order.length - 2]).toBe(footer);
+        expect(order.indexOf(footer)).toBeGreaterThan(order.indexOf(bundles));
     });
 
     it("Enter does not submit an empty name", async () => {
@@ -226,6 +246,7 @@ describe("AgentCreateForm", () => {
             // claude's catalog default.
             model: "sonnet",
             slug: "mary",
+            modelVendorBaseUrl: "",
         });
     });
 
@@ -485,6 +506,22 @@ describe("AgentCreateForm", () => {
         await settle();
         expect(screen.queryByTestId("create-from-template-vendor-base-url-input")).toBeNull();
         expect((await submitAndGetPayload()).model_vendor_base_url).toBe("");
+    });
+
+    it("tells an Antigravity CLI agent's person its three sign-in routes, and no other harness's", async () => {
+        const { unmount } = renderForm({ tpl: { ...template, provider: "agy", name: "Antigravity CLI" } as AgentDefinition });
+        await settle();
+        expect(screen.getByTestId("create-agy-routes")).toBeTruthy();
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("agy acp --login");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("GEMINI_API_KEY=vault:");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("prepaid credits");
+        const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
+        expect(cloud).toContain("you set no variable");
+        expect(cloud).toContain("every agent on this computer shares");
+        unmount();
+        renderForm({ tpl: { ...template, provider: "codex" } as AgentDefinition });
+        await settle();
+        expect(screen.queryByTestId("create-agy-routes")).toBeNull();
     });
 
     describe("the container image choice", () => {

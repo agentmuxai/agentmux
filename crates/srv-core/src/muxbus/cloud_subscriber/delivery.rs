@@ -205,10 +205,8 @@ pub(super) async fn claim_and_deliver(
         // a failed turn, or given back to the relay to come again. Or a routine message to a session gone
         // cold, which waits for its next activity as a local or LAN one does (#2263).
         if hooks.hold_wan_for_unavailable(mstore, handler, &req) || hooks.hold_relayed(&req).await {
-            steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::HeldHere);
-            note_flow(&req, MessageFlowOutcome::Held);
+            kept_here(inj, agent_id, &delivered_at, &checked, &req, &pr_flow);
             delivered_count += 1;
-            steps::record_delivered(&checked, &pr_flow);
             continue;
         }
         // Not held, and its agent can't work now: injected it would start a turn that ends in an error (HTTP 429).
@@ -221,12 +219,14 @@ pub(super) async fn claim_and_deliver(
             release(base, http, &agent_token, agent_id, &inj.id, &delivered_at).await;
             continue;
         }
-        // W3-S §2.5: only now, after it landed, is this signature "seen" —
-        // a release-and-redeliver after a failed delivery must not read as
-        // a replay.
+        // W3-S §2.5: only after it landed is this signature "seen" (a release and redeliver is not a replay).
+        let owed = steps::owed_receipt(&req);
+        let resent = req.request_id.clone();
         if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
+            steps::send_delivered(owed);
+            crate::backend::jekt_receipts::resend_landed(resent.as_deref());
         }
     }
 
@@ -236,6 +236,15 @@ pub(super) async fn claim_and_deliver(
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// A claimed message was kept here for its agent to receive later: logged, noted, and counted as taken. Its sender hears `accepted`
+/// (not `delivered`), and the held row keeps what is owed for how it ends.
+fn kept_here(inj: &PendingInj, agent_id: &str, delivered_at: &str, checked: &steps::Checked, req: &InjectionRequest, pr_flow: &[crate::backend::pr_flow::Accepted]) {
+    steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::HeldHere);
+    note_flow(req, MessageFlowOutcome::Held);
+    steps::record_delivered(checked, pr_flow);
+    steps::send_accepted(steps::owed_receipt(req));
 }
 
 /// Opens the sealed bodies of a pull first, so the checks and the delivery after it read the text as it was sent (a body
@@ -249,8 +258,8 @@ fn open_or_leave(agent_id: &str, body: &mut PendingResp) -> bool {
 }
 
 /// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second
-/// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), or files that could not
-/// be fetched (its claim is given back).
+/// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), a Jekt v2 envelope that
+/// failed a check, or files that could not be fetched (its claim is given back).
 #[allow(clippy::too_many_arguments)]
 async fn prepare(
     base: &str,
@@ -269,7 +278,17 @@ async fn prepare(
     if steps::is_repeat(inj, agent_id, &checked) || steps::set_aside_if_overtaken(inj, &checked, target, set_aside) {
         return None;
     }
-    let mut req = steps::request(inj, target, &checked, mstore);
+    if steps::take_receipt(inj, &checked) {
+        return None;
+    }
+    let opened = match steps::open_envelope(inj, target, &checked) {
+        Ok(opened) => opened,
+        Err(why) => {
+            tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code = why.code(), "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            return None;
+        }
+    };
+    let mut req = steps::request(inj, target, &checked, mstore, opened.as_ref());
     steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at).await.ok()?;
     Some((checked, req))
 }

@@ -11,11 +11,12 @@ import {
     settingsAtom,
 } from "@/store/global";
 import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { onHostPopoverRequest } from "./host-popover-request";
 import { currentLanIndicator } from "./lan-indicator-current";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { LanDiamond, MuxBusDot } from "./ConnectIndicators";
-import { PairDevicePanel } from "./PairDevicePanel";
+import { PairChooser } from "./PairChooser";
 import { PairingBadge, PairingRows, usePillPairing } from "./host-popover-pairing";
 import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
@@ -66,15 +67,15 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
                 <PairingRows p={props} />
             </Show>
 
-            {/* Pairing a device with this computer's viewer: a QR with a
-                one-time code and the certificate's fingerprint, never the
-                instance key (agentmux-mobile's
-                SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2). It
-                replaces the old `agentmux://connect` QR, which carried the
-                instance's full auth key. */}
-            <Show when={props.hostInfo()}>
-                <PairDevicePanel lanDiscoveryEnabled={props.lanDiscoveryEnabled} />
-            </Show>
+            {/* Pairing: a computer running AgentMux (six-digit code) or a mobile device with the app (a QR code with a
+                one-time code and the certificate's fingerprint, never the instance key: agentmux-mobile's
+                SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2). Two choices, so one is not taken for the other. */}
+            <PairChooser
+                pairing={serverCapIs("lan.discovery", "never") ? undefined : props.pairing}
+                lanInstances={props.lanInstances}
+                canPairMobile={() => !!props.hostInfo()}
+                lanDiscoveryEnabled={props.lanDiscoveryEnabled}
+            />
 
             <PublishPresenceRow p={props} />
             <MuxBusCloud p={props} t={t} />
@@ -89,6 +90,9 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
 };
 
 HostPopoverPanel.displayName = "HostPopoverPanel";
+
+/** Whether the pill is shown: it has a host name to show. A request to open the panel is ignored while it is not. */
+const hostKnown = (): boolean => !!getHostName() && getHostName() !== "unknown";
 
 const HostPopover = (): JSX.Element => {
     const [popoverOpen, setPopoverOpen] = createSignal(false);
@@ -144,9 +148,10 @@ const HostPopover = (): JSX.Element => {
         if (showMuxbusCloud()) void muxbus.refresh();
         setPopoverOpen(true);
     };
+    onHostPopoverRequest(() => { if (hostKnown() && !popoverOpen()) void handleClick(); });
 
     return (
-        <Show when={getHostName() && getHostName() !== "unknown"}>
+        <Show when={hostKnown()}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
                 data-tip={tr("hostInfo.tip")}

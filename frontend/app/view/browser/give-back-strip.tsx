@@ -11,6 +11,8 @@ import { createSignal, Show, type JSX } from "solid-js";
 import type { BrowserViewModel } from "./browser-model";
 import { ActionLogStrip } from "./driven-by-strip";
 import { plainError } from "./plain-error";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 /** What the header shows when no agent drives the pane: Give back, if one did and the person took the pane, and the
  *  log of what an agent did there. */
@@ -35,25 +37,27 @@ export function GiveBackStrip(props: { model: BrowserViewModel; agent: string })
     };
     return (
         <div class="browser-driven-by browser-driven-by--ended" role="status">
-            <i class="fa-solid fa-hand" aria-hidden="true" />
-            <div class="browser-driven-by-message">
-                <span>
-                    You are driving this pane. <b>{who()}</b> can't act in it until you give it back.
-                </span>
-                <Show when={error()}>
-                    <span class="browser-bypass-strip-error" role="alert">
-                        {error()}
+            <div class="browser-driven-by-who">
+                <i class="fa-solid fa-hand" aria-hidden="true" />
+                <div class="browser-driven-by-message">
+                    <span>
+                        <Rich k="browserGiveBack.driving" params={{ agent: who() }} />
                     </span>
-                </Show>
+                    <Show when={error()}>
+                        <span class="browser-bypass-strip-error" role="alert">
+                            {error()}
+                        </span>
+                    </Show>
+                </div>
             </div>
             <div class="browser-driven-by-actions">
                 <Button
                     density="compact"
                     class="browser-give-back"
-                    title={`Let ${who()} drive this pane again; it takes it back with its next retake.`}
+                    title={t("browserGiveBack.tip", { agent: who() })}
                     onClick={giveBack}
                 >
-                    Give back to {who()}
+                    {t("browserGiveBack.button", { agent: who() })}
                 </Button>
             </div>
         </div>

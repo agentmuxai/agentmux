@@ -19,9 +19,16 @@ import githubSvg from "@lobehub/icons-static-svg/icons/github.svg?raw";
 import awsSvg from "@lobehub/icons-static-svg/icons/aws-color.svg?raw";
 import opencodeSvg from "@lobehub/icons-static-svg/icons/opencode.svg?raw";
 import grokSvg from "@lobehub/icons-static-svg/icons/grok.svg?raw";
+import hermesSvg from "@lobehub/icons-static-svg/icons/hermesagent.svg?raw";
+import antigravitySvg from "@lobehub/icons-static-svg/icons/antigravity-color.svg?raw";
 import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
 import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
+import mistralColorSvg from "@lobehub/icons-static-svg/icons/mistral-color.svg?raw";
+import nvidiaColorSvg from "@lobehub/icons-static-svg/icons/nvidia-color.svg?raw";
+import cohereColorSvg from "@lobehub/icons-static-svg/icons/cohere-color.svg?raw";
+import ai21ColorSvg from "@lobehub/icons-static-svg/icons/ai21-brand-color.svg?raw";
+import perplexityColorSvg from "@lobehub/icons-static-svg/icons/perplexity-color.svg?raw";
 import qwenSvg from "@lobehub/icons-static-svg/icons/qwen.svg?raw";
 import zhipuSvg from "@lobehub/icons-static-svg/icons/zhipu.svg?raw";
 import openrouterColorSvg from "@lobehub/icons-static-svg/icons/openrouter-color.svg?raw";
@@ -51,6 +58,12 @@ const MAKER_MARKS = new Map<string, string>([
     ["deepseek", deepseekColorSvg],
     ["qwen", qwenColorSvg],
     ["zhipu", zhipuColorSvg],
+    ["mistral", mistralColorSvg],
+    ["nvidia", nvidiaColorSvg],
+    ["cohere", cohereColorSvg],
+    ["ai21", ai21ColorSvg],
+    ["perplexity", perplexityColorSvg],
+    ["amazon", awsSvg],
     ["openrouter", openrouterColorSvg],
     ["bedrock", bedrockColorSvg],
     ["xai", xaiSvg],
@@ -58,6 +71,10 @@ const MAKER_MARKS = new Map<string, string>([
     ["meta", metaColorSvg],
     // The Muse Code harness (id "muse"): the Muse model's mark, not Meta's, which stays the vendor in DualProviderLogo.
     ["muse", museColorSvg],
+    // The Hermes Agent harness (Nous Research).
+    ["hermes", hermesSvg],
+    // The Antigravity CLI harness (Google): its own mark, not Gemini's.
+    ["agy", antigravitySvg],
 ]);
 
 // At badge size (8-10 px) a dark colour mark is a blob on the dark theme: the

@@ -1,6 +1,6 @@
 # Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849)
 
-**Status:** active — approved 2026-12-07; part 1 of 4 is merged (PR #9390), part 2 is its own PR, part 3 (the Swarm and Settings panels, and the answers for machines pinned before pairing existed) is its own PR, part 4 is not started. Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
+**Status:** active — approved 2026-12-07; parts 1 to 3 are merged (PRs #9390, #9427 and #9499: the pairing panels are in the status bar's network panel and in Settings, with the answers for machines pinned before pairing existed), part 4 is not started. Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
 **Builds on:** `SPEC_LAN_KEY_CONTINUITY_2026_10_29.md` (the trusted-install rule and the pins), `SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md` (the agent keys and the markers), `SPEC_LAN_JEKT_SIGNED_BY_SRV_2026_10_25.md`, `SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` (the install key and the account's directory), `SPEC_VAULT_SHARED_ACROSS_MACHINES_LAN_AND_CLOUD_2026_11_01.md` §8.2 (the code that both screens show).
 **Used by:** the Chat spec (#49450), which needs the person, the verdict and the gate of sections 3, 6 and 9.
 
@@ -15,7 +15,7 @@
 | D5 | What another person's agents may do is only: send a message to the agents I share with that person, and be listed with the status of the agents they share. No remote operation, no Terminal, no Vault, no files, no broadcast, no `sensitive` tier. | Yes (section 6). |
 | D6 | The marker for another person's words is a new value, `TRUST=person-verified`, with a `PERSON=` field. `lan-verified` keeps meaning "my own fleet". | Yes (section 7). |
 | D7 | Every request on the LAN routes carries an install-signed envelope, so the gate knows which install it came from before it reads the body. A request without one is attributed by the certificate or pin it carries, as today, and is otherwise unproven. | Yes (section 5.1). |
-| D8 | A pin that predates this keeps working: with an account, the directory decides at once; with none, for 7 days, and at the first start the Swarm lists each such peer to be confirmed by hand. A peer nobody confirms is unpaired when the 7 days end. | Yes (section 10). |
+| D8 | A pin that predates this keeps working: with an account, the directory decides at once; with none, for 7 days, and at the first start the network panel lists each such peer to be confirmed by hand. A peer nobody confirms is unpaired when the 7 days end. | Yes (section 10). |
 | D9 | A pin made for another person's install never vouches for one of my own installs. | Yes (section 5.4). |
 
 Each is a choice between a stricter rule now and a looser one later; each can be changed in the build's first PR without touching the others.
@@ -26,7 +26,7 @@ AgentMux today treats every machine on the network as one person's fleet: a peer
 
 1. A machine that is not on my own account is **listed but not trusted** until a person pairs it, and a pairing needs a **code** that a machine in the middle cannot pass.
 2. At pairing the person says whether the machine is **another of their own** or **another person's**, and another person's agents reach mine as that person's words, with their own marker and with strictly less power than my own fleet's.
-3. A pairing can be **ended**, from the Swarm or Settings, in one panel.
+3. A pairing can be **ended**, from the network panel or Settings, in one panel.
 
 ## 2. What this changes, and what it reuses
 
@@ -74,14 +74,16 @@ Every install seen on the LAN is in exactly one state, shown by that name:
 
 Each person answers on their own screen at the end of pairing. The pairing records **the lower answer**: if one side says "my own" and the other says "another person's", it is `paired-person` on both, and each is told which side said what. This stops a machine from putting itself in the fleet by its own word.
 
+When both installs are signed in to one account, the screen leads with "my own computer" (the accent button) and says "Recommended: both computers are signed in to the same account". The person id (3.1) is announced to the whole network, so two equal ids prove nothing: a machine that copies one would be recommended. The match is a proof instead: a signed-in install puts SHA-256 of a domain string, the account's id, the session id, its own install id and the other's in its hello or accept, and the other side recomputes it from its own account id. The proof is bound to one session and one direction, shows no account id or email, and a machine that is signed out, signed in to another account, or only copying the id sends none that holds. It only decides what the screen leads with: the answer is still the person's, and the lower of the two is the one recorded.
+
 ## 4. The pairing
 
 Pairing is done by a person on each machine, in the app. Nothing in it can be started or answered by an agent: the routes below accept only the person's own session (the host's token on the desktop; the cookie and tab token of a Headless page, as in `SPEC_HEADLESS_UPGRADES_ITSELF` section 7), and MuxAPI has no action for it.
 
 ### 4.1 The steps
 
-1. **Ask.** On machine A the person opens the Swarm, chooses the listed machine B and presses **Pair**. A sends B a *hello*: its install id and key, its person id and display name, and a commitment `C = SHA-256(nA)` to a fresh 128-bit nonce `nA`, signed by A's install key. B holds at most eight pending hellos, each two minutes, and answers a given address at most five hellos a minute.
-2. **Accept.** B shows, in its Swarm, "**<A's name>** (claimed) on **<host>** wants to pair" with **Pair** and **Ignore**. Nothing else happens on B until its person presses **Pair**. (This is also why the machine that is only listed cannot be made to show anything but a request.)
+1. **Ask.** On machine A the person opens the network panel (the host name in the status bar), chooses the listed machine B and presses **Pair**. A sends B a *hello*: its install id and key, its person id and display name, and a commitment `C = SHA-256(nA)` to a fresh 128-bit nonce `nA`, signed by A's install key. B holds at most eight pending hellos, each two minutes, and answers a given address at most five hellos a minute.
+2. **Accept.** B shows, in its network panel, "**<A's name>** (claimed) on **<host>** wants to pair" with **Pair** and **Ignore**. Nothing else happens on B until its person presses **Pair**. (This is also why the machine that is only listed cannot be made to show anything but a request.)
 3. **Exchange.** B answers with its own install id and key, person id, name and a fresh nonce `nB`, signed. A then reveals `nA`; B checks it against `C`. Both compute
    `code = decimal(SHA-256("agentmux-pair-v1" ‖ the two installs' ids and keys in byte order ‖ nA ‖ nB))`, taken as six digits.
 4. **Compare, or type.** A shows the code in large digits. B shows an input: "Type the code shown on <A's name>". A person who prefers to compare presses "Show it here instead": B then shows the same code and asks "Does it match?". The default is to type, because a code that has to be read is read, and a "yes" is pressed without looking.
@@ -94,7 +96,7 @@ Each message is one signed message (`hello`, `accept`, `reveal`, `answer`, `seal
 
 - It is a function of both installs' keys and both nonces, so a machine between A and B, which must present its own key to each, produces a different code on each side; the person sees them differ and no pairing is made.
 - The first nonce is committed before the second is known, so the middle machine cannot choose its keys or nonce after seeing the other's to make the two codes equal. It has one chance in a million per session.
-- The code is single use and lives two minutes; the session ends on the third wrong code or on cancel; after two failed sessions with one address, that address is refused for ten minutes. Every failed session is a line in the Swarm ("a pairing with <host> did not match") so a failed attempt is never silent.
+- The code is single use and lives two minutes; the session ends on the third wrong code or on cancel; after two failed sessions with one address, that address is refused for ten minutes. Every failed session is a line in the network panel ("a pairing with <host> did not match") so a failed attempt is never silent.
 - A code is never sent over the network and never stored; only its inputs travel. It reveals nothing a LAN listener could use later: it is not a key.
 
 ### 4.3 What the code does not do
@@ -135,7 +137,7 @@ My own agents' lookups (who hosts an agent, which key it signs with, what a mach
 
 The refusal of an unpaired jekt is answered with the reason ("not paired with this machine") so the sender's Swarm can show it, and is counted on the receiver: "<host> tried to reach you (3 times)" with **Pair** beside it. No agent is woken and no text of the refused message is kept.
 
-The two fleet routes (`fleet`, `fleet/events`) answer a caller that is not my own fleet with the names, where each runs and its state, which the mDNS record already shows, and nothing else.
+The two fleet routes (`fleet`, `fleet/events`) are gated like the others that name my agents. An install of my own fleet (`account`, `paired-own`, `legacy`) reads the whole feed. A device paired through the viewer pairing (a phone or a computer), which has no install key, reads the minimal feed (the names, where each runs and its state) when its request carries its viewer token, and loses that the moment it is unpaired. A `paired-person` install is told nothing is shared with it, until sharing filters the answer. Anyone else (an unpaired install, a request with no envelope and no paired device's token) is refused with the reason once the grace of section 10 has ended; until then it reads the minimal feed and the first such request of the day from each caller is logged with the reason, so the machine that still needs pairing or an upgrade can be found while it keeps working.
 
 ### 5.3 Both sides enforce it
 
@@ -176,11 +178,11 @@ A jekt from a `paired-person` install carries `TRUST=person-verified` and `PERSO
 
 ## 8. Unpair and revoke
 
-- **Unpair.** On the peer's row in the Swarm, and in Settings under Devices, a panel inside the row: "Unpair <name>? Its agents stop reaching yours and yours stop reaching them. [Unpair] [Keep]". No modal. A machine that is `account` has no Unpair: it follows the account (sign it out of the account to remove it).
+- **Unpair.** On the peer's row in the network panel, and in Settings under Devices, a panel inside the row: "Unpair <name>? Its agents stop reaching yours and yours stop reaching them. [Unpair] [Keep]". No modal. A machine that is `account` has no Unpair: it follows the account (sign it out of the account to remove it).
 - **What it does.** It deletes the record (keeping the short revoked entry), deletes the pins made for that person's agents, closes any open Chat membership of that person, and sends the peer a signed notice if it is reachable. A peer that is not reachable learns on its next request (refused with "unpaired by <name>"). Pairing again needs a new code.
 - **Revoke by the peer.** The notice, received, ends the pairing here as if I had done it, and says so ("<name> unpaired you").
 - **Away.** A paired peer not seen for sixty seconds is "away" (its agents are listed as unreachable, nothing is queued for it except by the existing mailbox rules); it is not unpaired.
-- **Event.** Each of paired, unpaired, revoked-by-peer, away and back is one typed event, `lan:pairing`, with `{ install_id, person_id, state, reason }`, for the Swarm and for Chat.
+- **Event.** Each of paired, unpaired, revoked-by-peer, away and back is one typed event, `lan:pairing`, with `{ install_id, person_id, state, reason }`, for the network panel and for Chat.
 
 ## 9. What Chat needs (the interface)
 
@@ -198,12 +200,12 @@ Names, so Chat's LAN tier can be written against them:
 
 At the first start of the new version every pin that exists is classified once:
 
-- **With an account signed in:** each install the pins are bound to is asked of the directory. Listed live and not revoked: `account`, nothing changes. Not listed (a stranger's machine pinned by first sight, an install of another account, a host that is not signed in, a retired one): it stays `legacy` for the same 7 days, like one whose directory answer is missing, because the person trusted it before pairing existed and it must not stop working on the day of the upgrade; when the 7 days end it is `unpaired`, its pins kept but inert. A pin made after the gate began has no grace: not listed is `unpaired` at once. The Swarm says "<host> was trusted before pairing existed and is not on your account: **Pair** or **Forget**" with the agents that were pinned. Its messages stop being delivered from that moment.
-- **With no account, or no answer from the directory:** each pinned install is `legacy`: everything keeps working as today for **7 days**. On the first start after the upgrade the Swarm opens a panel (inside the Swarm, no modal) that lists every `legacy` peer, with its host, the agents that were pinned for it and the day its grace ends, and three buttons for each:
+- **With an account signed in:** each install the pins are bound to is asked of the directory. Listed live and not revoked: `account`, nothing changes. Not listed (a stranger's machine pinned by first sight, an install of another account, a host that is not signed in, a retired one): it stays `legacy` for the same 7 days, like one whose directory answer is missing, because the person trusted it before pairing existed and it must not stop working on the day of the upgrade; when the 7 days end it is `unpaired`, its pins kept but inert. A pin made after the gate began has no grace: not listed is `unpaired` at once. The network panel says "<host> was trusted before pairing existed and is not on your account: **Pair** or **Forget**" with the agents that were pinned. Its messages stop being delivered from that moment.
+- **With no account, or no answer from the directory:** each pinned install is `legacy`: everything keeps working as today for **7 days**. On the first start after the upgrade the network panel shows a panel (inside it, no modal) that lists every `legacy` peer, with its host, the agents that were pinned for it and the day its grace ends, and three buttons for each:
   - **Mine**: it becomes `paired-own`, marked "confirmed by hand" (no code was used);
   - **Someone else's**: it becomes `paired-person` (section 6), also marked "confirmed by hand", and the peer sees it as `unpaired` until it pairs by code;
   - **Unpair**: it becomes `unpaired`, its pins kept but inert.
-  The panel stays in the Swarm until the list is empty and shows the count on the Swarm's tab. On the first successful directory answer within the 7 days an install is classified as above whether or not the person has answered. A `legacy` peer nobody has confirmed is `unpaired` when its 7 days end.
+  The panel stays in the network panel until the list is empty, and the count shows on the status bar's pill. On the first successful directory answer within the 7 days an install is classified as above whether or not the person has answered. A `legacy` peer nobody has confirmed is `unpaired` when its 7 days end.
 - **A pin bound to no install** (a pin from a host that sent no certificate) is `legacy` in the same way.
 - **Nothing is deleted** by the migration. A person who pairs a `legacy` or `unpaired` install by code keeps its pins and they bind to that pairing.
 - **Mixed versions.** An own host that has not upgraded sends no envelope and keeps working: through the certificate or pin it carries (5.1), and for a request that carries none (a remote operation, files, names and the fleet feed) because the install it announces is one this machine had already trusted when it took the gate (the set recorded once, at that first start), is still part of the person's own fleet by the rules of 3.2, and the 7 days of this section have not ended. A new install id that sends no envelope is refused, as 5.1 says, and so is every install after the 7 days. Each excused request is logged once per install per day with the sender's AgentMux version, so the people who run the fleet can see which machines still need to upgrade. A paired person's machine must be on the new version to pair at all. A machine on the new version never lowers what an old one may do.
@@ -212,7 +214,7 @@ At the first start of the new version every pin that exists is classified once:
 
 1. The stored states, the classification, `lan_gate::admit`, the origin resolution (envelope, certificate, pin binding), the directory cache, the marker and `origin` record, with the gate applied to every route of 5.2. No pairing yet: everything not `account` or `legacy` is unpaired.
 2. The pairing protocol and its routes, the code, the limits, the stored records, the typed event.
-3. The pairing panels, in the status bar's network panel and in Settings (they started in the Swarm and moved): the list with states, Pair, the incoming request, the code entry, the relation and sharing, Unpair, the "tried to reach you" counter, the legacy notice.
+3. The pairing panels, in the status bar's network panel and in Settings (they started in the Swarm and moved; the Swarm keeps one line that opens the network panel): the list with states, Pair, the incoming request, the code entry, the relation and sharing, Unpair, the "tried to reach you" counter, the legacy notice.
 4. The Chat contract (`lan.people.list`, `lan.peers.list`, the gate call), the Operator Config line for the marker, and the docs page.
 
 Each is its own PR with a changeset. The build starts only after the operator's approval of this spec.
@@ -231,8 +233,8 @@ Each is its own PR with a changeset. The build starts only after the operator's 
 - **Migration.** With an account: a listed pinned install becomes `account`, an unlisted one `unpaired` with its pins inert and the notice; without: `legacy` for 7 days then `unpaired`; the first-start panel's **Mine**, **Someone else's** and **Unpair** give `paired-own`, `paired-person` and `unpaired` and mark the first two "confirmed by hand"; a peer nobody confirmed is `unpaired` after 7 days; pairing a `legacy` install by code keeps its pins; nothing is deleted.
 - **Person ids and handles.** A stored person id and display name are never overwritten by an announce: a different claim from a paired install is shown to the person as a change and applies only when they confirm it. A handle cannot be a reserved name (the names of services and roles, `user`, `swarm`, `broadcast`, `github-consumer`, `muxreview`, and any agent id this machine uses) or equal to the name of any agent on this machine, in any letter case; a nickname that would be is refused with the reason, and a peer's own name is made unique by a suffix.
 - **The install key.** An install that has no install key creates one when it first needs it for pairing or for an envelope, signed in or not, and the key it creates is the one every later check uses.
-- **Surfaces.** The Swarm row and panels, the incoming-request panel, the code entry, Unpair as a panel inside the row (no modal), and the "tried to reach you" counter are each covered by a component test.
-- **Look checks** on macOS and Linux for the Swarm row states, the pairing panel (the large code, the input, the compare view) and the unpair panel, at the sizes the Swarm is used at, in the light and dark themes, before the panels merge (the workspace rule for visual changes).
+- **Surfaces.** The network panel's rows and panels, the incoming-request panel, the code entry, Unpair as a panel inside the row (no modal), and the "tried to reach you" counter are each covered by a component test.
+- **Look checks** on macOS and Linux for the peer row states in the network panel, the pairing panel (the large code, the input, the compare view) and the unpair panel, at the size of the network panel, in the light and dark themes, before the panels merge (the workspace rule for visual changes).
 
 ## 13. Out of scope
 

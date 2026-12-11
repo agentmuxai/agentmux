@@ -120,6 +120,8 @@ const RICH: &[(&str, fn(usize) -> Vec<String>)] = &[
     ("pi", json_rpc_tools),
     ("opencode", json_rpc_tools),
     ("muse", json_rpc_tools),
+    ("hermes", json_rpc_tools),
+    ("agy", json_rpc_tools),
 ];
 
 /// The text as it stands inside a JSON string (escaped as the writer escaped it).

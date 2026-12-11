@@ -101,6 +101,21 @@ describe("AcpTranslator — standard session/update", () => {
         }
     });
 
+    it("a call still open when the turn ends is ended with it (Hermes sends no update for a patch, write_file or read_file call)", () => {
+        const t = new AcpTranslator();
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h1", title: "patch: a.ts", kind: "edit", status: "pending" }));
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h2", title: "read: b.ts", kind: "read", status: "pending" }));
+        t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "h2", status: "completed" }));
+        const ev = t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } });
+        expect(ev.map((e) => e.type)).toEqual(["tool_result", "session_end"]);
+        expect(ev[0]).toMatchObject({ type: "tool_result", id: "h1", status: "success" });
+        // Ended once: the same turn's end again adds nothing, and a cancelled turn's open call has failed.
+        expect(t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } }).map((e) => e.type)).toEqual(["session_end"]);
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h3", title: "patch: c.ts", kind: "edit", status: "pending" }));
+        const [cancelled] = t.translate({ jsonrpc: "2.0", id: 3, result: { stopReason: "cancelled" } });
+        expect(cancelled).toMatchObject({ type: "tool_result", id: "h3", status: "failed" });
+    });
+
     it("an update that fills in the input or a better title re-emits the same call", () => {
         const t = new AcpTranslator();
         t.translate(update({ sessionUpdate: "tool_call", toolCallId: "c6", title: "Read", kind: "read", status: "pending" }));
@@ -201,6 +216,11 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         );
         expect(err("Internal error")).toEqual(text("**Error:** Internal error"));
         expect(err({ details: 1 })).toEqual(text("**Error:** Internal error"));
+        // Hermes with no provider configured: the reason is the object's `details`.
+        expect(err({ details: "No LLM provider configured. Run `hermes model` to select a provider." })).toEqual(
+            text("**Error:** Internal error: No LLM provider configured. Run `hermes model` to select a provider.")
+        );
+        expect(err({ details: "Internal error" })).toEqual(text("**Error:** Internal error"));
     });
 
     it("says how to sign in when the agent needs it (ACP's auth_required)", () => {

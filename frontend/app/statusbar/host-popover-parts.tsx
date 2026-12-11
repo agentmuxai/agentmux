@@ -13,10 +13,13 @@ import { devModeOn } from "@/app/store/dev-mode";
 import { Show, type JSX } from "solid-js";
 import { firewallMessage } from "./lan-indicator";
 import { createLanFirewallSetup, LanFirewallSetupAnswer, LanFirewallSetupButton } from "./LanFirewallNotice";
+import { LanLocalNetworkNotice } from "./LanLocalNetworkNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { isLinux, isMacOS } from "@/util/platformutil";
 import { Button, Switch } from "@/app/element/ui";
+import { CopyButton } from "@/app/element/copybutton";
+import { getApi } from "@/util/app-api";
 import type { HostInfo, HostPanelState, HostPopoverPanelProps } from "./host-popover-state";
 
 type Props = { p: HostPopoverPanelProps };
@@ -155,7 +158,9 @@ export function LanRows(props: Props): JSX.Element {
                     </div>
                 )}
             </Show>
-            <Show when={p.lanDiscoveryEnabled() && p.lanDiscoverability()?.state === "undiscoverable"}>
+            <LanLocalNetworkNotice lanOn={p.lanDiscoveryEnabled()} health={p.lanDiscoverability()} />
+            {/* The Local Network notice names the cause; the general line below would name the wrong one. */}
+            <Show when={p.lanDiscoveryEnabled() && p.lanDiscoverability()?.state === "undiscoverable" && !p.lanDiscoverability()?.blocked_by}>
                 <div
                     class="status-bar-popover-row"
                     data-testid="lan-undiscoverable"
@@ -281,6 +286,22 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                 <div class="status-bar-popover-row" style={{ "font-size": "0.85em", color: "var(--warning-text-color)" }}>
                     <span>⚠ {muxbus.error()}</span>
                 </div>
+            </Show>
+            {/* The sign-in page's address, while the person is signing in: to open again, or to copy when no browser opened. */}
+            <Show when={muxbus.signInUrl()}>
+                {(url) => (
+                    <div class="status-bar-popover-row" style={{ "font-size": "0.85em" }}>
+                        <a href={url()} target="_blank" rel="noopener noreferrer">
+                            {tr("signin.openPage")}
+                        </a>
+                        <CopyButton
+                            title={tr("signin.copyLink")}
+                            onClick={async () => {
+                                await getApi().writeClipboardText(url());
+                            }}
+                        />
+                    </div>
+                )}
             </Show>
         </Show>
     );

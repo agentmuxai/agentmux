@@ -240,6 +240,10 @@ pub(crate) async fn prestart(deps: &super::input::AgentTurnDeps, block_id: Strin
         return Ok(());
     };
     let agent_mode = crate::backend::obj::meta_get_string(&block.meta, "agentMode", "host");
+    // An ACP harness's controller makes its own container as the pane starts; a second, Claude-shaped start would only race it.
+    if crate::backend::container::acp_start::runs_in_container(&crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "")) {
+        return Ok(());
+    }
     let status = crate::backend::blockcontroller::get_controller(&block_id).map(|c| c.get_runtime_status().shellprocstatus);
     if !prestart_applies(&agent_mode, status.as_deref().unwrap_or("")) {
         return Ok(());

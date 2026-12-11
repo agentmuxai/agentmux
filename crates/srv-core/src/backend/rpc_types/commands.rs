@@ -115,6 +115,10 @@ pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
 pub const COMMAND_PINS_ASKS: &str = "pins.asks";
 /// The person allows or refuses one agent's ask to change a pin (operator only).
 pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
+/// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
+pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
+/// The person allows or refuses one agent's proposal to add a service (the window only).
+pub const COMMAND_SERVICES_ASK_ANSWER: &str = "services.ask.answer";
 /// The person's standing browser grants, the presets and the known powers (the user only).
 pub const COMMAND_BROWSER_GRANTS_LIST: &str = "browsergrants.list";
 /// Give an agent powers on one site, until revoked (the user only).
@@ -178,6 +182,9 @@ pub const COMMAND_CHAT_REMOVEMEMBER: &str = "chat.removemember";
 pub const COMMAND_CHAT_TYPING: &str = "chat.typing";
 pub const COMMAND_CHAT_PRESENCE: &str = "chat.presence";
 pub const COMMAND_CHAT_SETPRESENCE: &str = "chat.setpresence";
+pub const COMMAND_CHAT_BLOCK: &str = "chat.block";
+pub const COMMAND_CHAT_UNBLOCK: &str = "chat.unblock";
+pub const COMMAND_CHAT_BLOCKS: &str = "chat.blocks";
 /// The API retry a pane's CLI is waiting on, as of now (`backend::agent_api_retry`).
 pub const COMMAND_AGENT_API_RETRY: &str = "agentapiretry";
 /// Each service's reachability, as of now (`connectivity`).
@@ -775,6 +782,9 @@ pub const COMMAND_IDENTITY_ACCOUNT_USAGE: &str = "identity.account.usage";
 /// The messages held for agents, by agent and reason, as counts (`server::jekt_held_summary`). The operator's window,
 /// and any registered agent: it names no sender and no body.
 pub const COMMAND_JEKT_HELD_SUMMARY: &str = "jekt.held.summary";
+/// This install's Jekt identity card and fingerprint, for Settings > Devices: the operator's window and any registered agent
+/// may read it (public values only).
+pub const COMMAND_JEKT_INSTALL_CARD: &str = "jekt.install_card";
 /// Move an episode's idle agents to another signed-in account. The operator's
 /// window only.
 pub const COMMAND_IDENTITY_ACCOUNT_MOVE_AGENTS: &str = "identity.account.move_agents";

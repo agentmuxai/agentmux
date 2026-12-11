@@ -1,12 +1,14 @@
 # Copyright 2026, AgentMux Corp.
 # SPDX-License-Identifier: Apache-2.0
 #
-# The Windows driver's eyes and hands, started once before the product is launched so that its own start-up (the compile of the
-# helper below) is never counted in a marker. It then watches for the product's first window, takes the window's first frame the
-# moment it is seen, reports the first frame that differs from it, and types a marker character until the input region changes.
-# Each answer is one JSON line on standard output: {"event": "ready" | "window" | "content" | "echo", "t": <epoch ms or null>, ...}.
-# With -EvidenceDir it also saves a small picture of the window at each step, so a person can check the markers by eye.
-# With -StopAfter content it stops once content is seen and never types (a memory run must not type into the product).
+# The Windows driver's eyes, started once before the product is launched so that its own start-up (the compile of the
+# helper below) is never counted in a marker. It watches for the product's first window, takes the window's first frame the
+# moment it is seen, reports the first frame that differs from it, then observes the window and reports when its start screen was
+# complete. It types nothing and clicks nothing.
+# Each answer is one JSON line on standard output: {"event": "ready" | "window" | "content" | "echo", "t": <epoch ms or null>, ...}
+# ("echo" is the name of the third marker on every platform; here it is the start screen complete).
+# With -EvidenceDir it also saves a small picture of the window at each step and once a second while it observes, so a person can
+# check the markers by eye. With -StopAfter content it stops once content is seen (a memory run needs no third marker).
 # The processes that count are read from a file the driver keeps current, so the tree can grow while the helper watches.
 # Times are the system clock in epoch milliseconds, the same clock the driver reads process start times on.
 # Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md section 4.1.
@@ -14,12 +16,14 @@ param(
     [Parameter(Mandatory = $true)][string]$PidsFile,
     [int]$TimeoutMs = 600000,
     [int]$ContentTimeoutMs = 120000,
-    [int]$EchoTimeoutMs = 120000,
     [int]$Cols = 96,
     [int]$Rows = 54,
     [double]$ContentFraction = 0.02,
-    [int]$QuietMs = 500,
-    [double]$QuietFraction = 0.003,
+    [int]$ObserveMs = 30000,
+    [int]$ObserveMaxMs = 60000,
+    [int]$MaskMs = 10000,
+    [int]$StableMs = 5000,
+    [double]$CompleteFraction = 0.003,
     [string]$EvidenceDir = "",
     [ValidateSet("content", "echo")][string]$StopAfter = "echo"
 )
@@ -39,9 +43,6 @@ public static class Probe {
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     struct RECT { public int L, T, R, B; }
     struct POINT { public int X, Y; }
@@ -57,14 +58,6 @@ public static class Probe {
             found = h.ToInt64(); return false;
         }, IntPtr.Zero);
         return found;
-    }
-    // Brings the window to the front (a press of Alt lets a background process take the foreground) and says whether it is there.
-    public static bool Foreground(long hwnd) {
-        var h = new IntPtr(hwnd);
-        if (GetForegroundWindow() == h) return true;
-        SetForegroundWindow(h);
-        if (GetForegroundWindow() != h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); }
-        return GetForegroundWindow() == h;
     }
     // A picture of the window's client area, at most maxWidth wide, saved as a PNG; false when the window is gone.
     public static bool SavePng(long hwnd, string path, int maxWidth) {
@@ -106,21 +99,32 @@ public static class Probe {
         for (int i = 0; i < grid.Length; i++) grid[i] = counts[i] == 0 ? (byte)0 : (byte)(sums[i] / counts[i]);
         return grid;
     }
-    // One step of the settle test: how many cells changed since the last frame, and how many cells have been changing lately
-    // (activity fades by decay at each frame and a change adds one; above noisy a cell counts as changing lately).
-    public static int[] Activity(byte[] a, byte[] b, float[] activity, int minDelta, float noisy, float decay) {
-        int changed = 0, lately = 0;
-        for (int i = 0; i < a.Length; i++) {
-            bool did = Math.Abs(a[i] - b[i]) >= minDelta;
-            if (did) changed++;
-            activity[i] = activity[i] * decay + (did ? 1f : 0f);
-            if (activity[i] > noisy) lately++;
+    // The start screen is complete at the earliest frame from which every later frame looks like the last one. Cells that changed at
+    // least twice since maskFrom are the window's own moving parts (a graph, a counter, a cursor): they and their neighbours are left
+    // out. Returns the time of that frame and how many cells were left out; the time is -1 when most of the window never stops moving.
+    public static long[] StartScreen(byte[][] frames, long[] times, long maskFrom, int cols, int rows, int minDelta, int limit) {
+        int n = frames.Length, cells = cols * rows;
+        var changes = new int[cells];
+        for (int k = 1; k < n; k++) {
+            if (times[k] < maskFrom) continue;
+            for (int i = 0; i < cells; i++) if (Math.Abs(frames[k][i] - frames[k - 1][i]) >= minDelta) changes[i]++;
         }
-        return new int[] { changed, lately };
-    }
-    // The cells that changed between two frames: they are what a window changes by itself (a clock, a graph), and are left out of the typing test.
-    public static void Mark(byte[] a, byte[] b, bool[] mask, int minDelta) {
-        for (int i = 0; i < a.Length; i++) if (Math.Abs(a[i] - b[i]) >= minDelta) mask[i] = true;
+        var mask = new bool[cells];
+        for (int i = 0; i < cells; i++) {
+            if (changes[i] < 2) continue;
+            int cy = i / cols, cx = i % cols;
+            for (int y = Math.Max(0, cy - 1); y <= Math.Min(rows - 1, cy + 1); y++)
+                for (int x = Math.Max(0, cx - 1); x <= Math.Min(cols - 1, cx + 1); x++) mask[y * cols + x] = true;
+        }
+        int masked = 0;
+        for (int i = 0; i < cells; i++) if (mask[i]) masked++;
+        if (masked > cells / 4) return new long[] { -1, masked };
+        int first = n - 1;
+        for (int k = n - 2; k >= 0; k--) {
+            if (Changed(frames[k], frames[n - 1], mask, 0, cols, minDelta) > limit) break;
+            first = k;
+        }
+        return new long[] { times[first], masked };
     }
     public static int Changed(byte[] a, byte[] b, bool[] mask, int fromRow, int cols, int minDelta) {
         if (a == null || b == null || a.Length != b.Length) return 0;
@@ -143,11 +147,20 @@ function Shot($name) {
     if (-not $EvidenceDir -or $hwnd -eq 0) { return }
     try { [void](New-Item -ItemType Directory -Force -Path $EvidenceDir); [void][Probe]::SavePng($hwnd, (Join-Path $EvidenceDir ("{0}-{1}.png" -f $name, (Now-Ms))), 640) } catch { }
 }
+# The pointer is moved to the right edge of the screen, so no button under it shows a tooltip or a hover colour in the frames compared.
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($screen.Right - 1), [int]($screen.Top + $screen.Height / 2))
+} catch { }
 Say "ready" (Now-Ms) $null
 
 # 1. The first window of the tree. The process list is read again on every pass: the tree grows while the product starts.
 $deadline = (Now-Ms) + $TimeoutMs
 $hwnd = 0; $first = $null
+$frames = New-Object 'System.Collections.Generic.List[byte[]]'
+$times = New-Object 'System.Collections.Generic.List[long]'
+function Keep($g) { if ($null -ne $g) { $frames.Add($g); $times.Add((Now-Ms)) } }
 while ((Now-Ms) -lt $deadline -and $hwnd -eq 0) {
     $ids = [uint32[]]@(Get-Content -LiteralPath $PidsFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [uint32]$_ })
     if ($ids.Count -gt 0) {
@@ -155,6 +168,7 @@ while ((Now-Ms) -lt $deadline -and $hwnd -eq 0) {
         if ($h -ne 0) {
             $stamp = Now-Ms
             $first = [Probe]::Grid($h, $Cols, $Rows)   # the window's first frame, taken at its first sighting
+            Keep $first
             $hwnd = $h
         }
     }
@@ -180,6 +194,7 @@ while ((Now-Ms) -lt $until -and $null -eq $content) {
         if ($h -ne 0 -and $h -ne $hwnd) { $content = Now-Ms; $hwnd = $h }
         continue
     }
+    Keep $g
     if ($null -eq $first) { $first = $g; continue }
     if ([Probe]::Changed($first, $g, $null, 0, $Cols, 12) -gt $limit) { $content = Now-Ms }
 }
@@ -188,50 +203,33 @@ Shot "content"
 if ($null -eq $content) { Say "echo" $null $null; exit 0 }
 if ($StopAfter -eq "content") { exit 0 }
 
-# 3. Interactive. The window is settled when it has not changed for QuietMs: not one change in more than a few cells, and no cell that has
-# been changing lately (a progress panel that ticks, a splash that animates). A clock or a graph that changes once a second leaves quiet
-# gaps between its ticks, so it does not stop the window settling. The marker is the moment the last change ended. Then the cells that
-# change by themselves are learned for a moment, a marker character is typed, and the window must answer it in a cell that does not.
-$cells = $Cols * $Rows
-$limitCells = [Math]::Max(3, [int]($cells * $QuietFraction))
-$activity = New-Object single[] $cells
-$prev = [Probe]::Grid($hwnd, $Cols, $Rows)
-$quietFrom = $null; $settled = $null
-$until = (Now-Ms) + $EchoTimeoutMs
-$nextShot = (Now-Ms) + 10000
-while ((Now-Ms) -lt $until -and $null -eq $settled) {
-    if ((Now-Ms) -ge $nextShot) { Shot "settling"; $nextShot += 10000 }
-    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-    $t = Now-Ms
-    if ($null -eq $g -or $null -eq $prev) { $prev = $g; $quietFrom = $null; continue }
-    $r = [Probe]::Activity($prev, $g, $activity, 12, 0.3, 0.8)
-    $prev = $g
-    if ($r[0] -le $limitCells -and $r[1] -le $limitCells) {
-        if ($null -eq $quietFrom) { $quietFrom = $t } elseif (($t - $quietFrom) -ge $QuietMs) { $settled = $quietFrom }
-    } else { $quietFrom = $null }
-}
-if ($null -eq $settled) { Say "echo" $null @{ error = "the window never settled: it kept changing until the wait ended" }; exit 0 }
-Shot "settled"
-if (-not [Probe]::Foreground($hwnd)) { Say "echo" $null @{ error = "the window could not be brought to the front, so nothing was typed"; settledAt = $settled }; exit 0 }
-Add-Type -AssemblyName System.Windows.Forms
-$mask = New-Object bool[] $cells
-$prev = [Probe]::Grid($hwnd, $Cols, $Rows)
-$learn = (Now-Ms) + 1200
-while ((Now-Ms) -lt $learn) {
-    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-    if ($null -eq $g -or $null -eq $prev) { $prev = $g; continue }
-    [Probe]::Mark($prev, $g, $mask, 12)
-    $prev = $g
-}
-$echo = $null
-for ($try = 0; $try -lt 3 -and $null -eq $echo; $try++) {
-    $before = [Probe]::Grid($hwnd, $Cols, $Rows)
-    [System.Windows.Forms.SendKeys]::SendWait("x")
-    $answerBy = (Now-Ms) + 1500
-    while ((Now-Ms) -lt $answerBy -and $null -eq $echo) {
+# 3. The start screen complete. The window is observed for ObserveMs from its first sighting, and the marker is the earliest frame
+# from which it looked as it does at the end, its moving parts left out. It must have looked so for StableMs; when it has not, the
+# observation goes on, up to ObserveMaxMs. Content that came late still gets MaskMs and StableMs of watching after it, and the marker
+# is never before the content. Nothing is typed, so a product whose start screen takes no input is measured the same way.
+$limitCells = [Math]::Max(3, [int]($Cols * $Rows * $CompleteFraction))
+$end = [Math]::Max([long]($stamp + $ObserveMs), [long]($content + $MaskMs + $StableMs))
+$cap = [Math]::Max([long]($stamp + $ObserveMaxMs), [long]($content + $ObserveMs))
+$nextShot = Now-Ms
+$complete = $null; $problem = $null; $found = $null
+while ($null -eq $complete -and $null -eq $problem) {
+    while ((Now-Ms) -lt $end) {
+        if ((Now-Ms) -ge $nextShot) { Shot "frame"; $nextShot = (Now-Ms) + 1000 }
         $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-        if ($null -ne $g -and [Probe]::Changed($before, $g, $mask, 0, $Cols, 20) -ge 2) { $echo = $settled }
+        if ($null -eq $g) {
+            $ids = [uint32[]]@(Get-Content -LiteralPath $PidsFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [uint32]$_ })
+            $h = if ($ids.Count -gt 0) { [Probe]::FindWindow($ids) } else { 0 }
+            if ($h -ne 0) { $hwnd = $h }
+        }
+        Keep $g
+        Start-Sleep -Milliseconds 20
     }
+    $last = $times[$times.Count - 1]
+    $found = [Probe]::StartScreen($frames.ToArray(), $times.ToArray(), $last - $MaskMs, $Cols, $Rows, 12, $limitCells)
+    # The content is stamped just after its frame is read, so a screen that is complete in that very frame is stamped with the content.
+    if ($found[0] -ge 0 -and ($last - $found[0]) -ge $StableMs) { $complete = [Math]::Max([long]$found[0], [long]$content) }
+    elseif ($end -lt $cap) { $end = [Math]::Min([long]($end + 10000), [long]$cap) }
+    else { $problem = "the window was still changing when the observation ended" }
 }
-Shot "echo"
-if ($null -eq $echo) { Say "echo" $null @{ error = "the window settled but did not answer the typed character"; settledAt = $settled } } else { Say "echo" $echo $null }
+Shot "final"
+if ($null -eq $complete) { Say "echo" $null @{ error = $problem; maskedCells = $found[1] } } else { Say "echo" $complete @{ maskedCells = $found[1] } }

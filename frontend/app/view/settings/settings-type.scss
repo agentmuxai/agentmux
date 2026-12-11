@@ -1,0 +1,102 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The type of the Settings view: one set of sizes, weights and colours for every section, so a setting reads at a glance.
+// Theme tokens only (light and dark both come from them). A section does not style its own text: a row's name and its
+// explanation take these through the shared Field, and a section's own note takes the classes at the end. A new setting
+// gets all of it by being a Field in `.settings-view-container`, with no styling of its own.
+//
+//   heading      a group's title: larger, bold, in the main colour
+//   name         a setting's name: bold, at the body size, in the main colour
+//   explanation  what a setting does: a step smaller, never bold, in the muted colour
+//   value        a default, a path, a key name or an example inside an explanation: italic, in the main colour
+//   warning      a "needs restart" or caution note: the warning colour, medium weight, and always a word (never colour alone)
+//   link         the link colour, underlined
+//
+// The classes `.settings-value` and `.settings-warning` are for markup inside an explanation (settings-markup.tsx).
+
+.settings-view-container {
+    --settings-heading-size: var(--text-lg);
+    --settings-name-size: var(--text-base);
+    --settings-explain-size: var(--text-sm);
+    --settings-explain-leading: var(--leading-normal);
+
+    // A setting's name.
+    .ui-field-label {
+        font-size: var(--settings-name-size);
+        font-weight: var(--font-weight-bold);
+        color: var(--main-text-color);
+    }
+
+    // What a setting does, and the short note under its control.
+    .ui-field-description,
+    .ui-field-hint {
+        font-size: var(--settings-explain-size);
+        font-weight: var(--font-weight-normal);
+        line-height: var(--settings-explain-leading);
+        color: var(--secondary-text-color);
+    }
+
+    // A group's title (it was a small, upper-case label).
+    .settings-subheader {
+        font-size: var(--settings-heading-size);
+        font-weight: var(--font-weight-bold);
+        letter-spacing: normal;
+        text-transform: none;
+        color: var(--main-text-color);
+    }
+
+    // The section's own notes and descriptions, which each sized and coloured themselves: the explanation.
+    .settings-note,
+    .settings-section-note,
+    .setting-devices-description,
+    .setting-devices-empty,
+    .setting-devices-muted,
+    .setting-presence-note,
+    .setting-fork-slugs-description,
+    .setting-fork-slugs-note,
+    .setting-fork-slugs-place,
+    .widget-row-description,
+    .kb-transfer-note {
+        font-size: var(--settings-explain-size);
+        font-weight: var(--font-weight-normal);
+        line-height: var(--settings-explain-leading);
+        color: var(--secondary-text-color);
+    }
+
+    // Values written as plain emphasis or code inside an explanation take the same rule as a marked value.
+    .ui-field-description :is(em, i, code, kbd),
+    .ui-field-hint :is(em, i, code, kbd) {
+        font-style: italic;
+        font-weight: var(--font-weight-normal);
+        color: var(--main-text-color);
+    }
+
+    // A caution that is a whole note on its own line.
+    .setting-snap {
+        font-weight: var(--font-weight-medium);
+        color: var(--warning-text-color);
+    }
+
+    // Links, in the theme's link colour (a place link already is).
+    a:not(.ui-button):not(.place-link) {
+        color: var(--link-color);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+}
+
+// The two marks a string may carry (settings-markup.tsx). Not under the view's class: a row's explanation is also shown in a
+// hover that is drawn outside the view, and the marks must read the same there.
+//   value    a default, a range, a key name or an example: italic, in the main colour
+//   warning  a caution: the warning colour and medium weight; its words always say what it is ("Restart required.")
+.settings-value {
+    font-style: italic;
+    font-weight: var(--font-weight-normal);
+    color: var(--main-text-color);
+}
+
+.settings-warning {
+    font-weight: var(--font-weight-medium);
+    color: var(--warning-text-color);
+}

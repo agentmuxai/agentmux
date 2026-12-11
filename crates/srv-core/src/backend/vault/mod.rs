@@ -61,6 +61,7 @@ pub mod sync_seal;
 pub mod sync_store;
 pub mod sync_take;
 mod sync_take_grants;
+pub mod tidy;
 pub mod transfer;
 pub mod uses;
 pub mod vaults;
@@ -257,6 +258,9 @@ fn validate(kind: &kinds::Kind, label: &str, fields: &BTreeMap<String, String>, 
         if k == signins::PROXY && v != "yes" {
             return Err("proxy is \"yes\" for a proxy's sign-in, or left out".into());
         }
+        if k == signins::ALSO {
+            signins::settle_also(v)?;
+        }
     }
     source_link::validate(fields)?;
     linked::validate(fields, !parts.0.is_empty())?;
@@ -359,7 +363,8 @@ fn new_id_besides(store: &Store, kind: &str, label: &str, taken: &[String]) -> R
     base = base.trim_end_matches('-').to_string();
     for n in 1..1000 {
         let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
-        if !taken.contains(&id) && store.vault_get(&id).map_err(|e| e.to_string())?.is_none() {
+        // An archived entry still holds its id: the new one must not take it.
+        if !taken.contains(&id) && store.vault_get_any(&id).map_err(|e| e.to_string())?.is_none() {
             return Ok(id);
         }
     }
@@ -465,6 +470,7 @@ fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, l
         return Err("a login is shared with an agent after it is saved (the Share button on its card), never when it is made".into());
     }
     signins::normalize_site(kind.name, &mut fields);
+    signins::normalize_also(kind.name, &mut fields);
     signins::settle_profile(kind.name, &mut fields);
     card::settle(kind.name, &mut fields, &mut entry.parts)?;
     validate(kind, &entry.label, &fields, &entry.tags, &entry.parts)?;
@@ -550,7 +556,7 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
         let names: Vec<&str> = GENERATED_KINDS.iter().map(|(k, _)| *k).collect();
         return Err(format!("generate makes {} entries, not {:?}: an ID number or a card is the person's, so ask for it with request", names.join(", "), req.kind));
     };
-    if let Some(name) = [shares::SHARED, signins::PROFILE].into_iter().find(|f| req.fields.contains_key(*f)) {
+    if let Some(name) = [shares::SHARED, signins::PROFILE, signins::ALSO].into_iter().find(|f| req.fields.contains_key(*f)) {
         return Err(inspect::person_only_refusal(name));
     }
     if let Some(site) = req.fields.get(signins::SITE).filter(|s| !s.trim().is_empty()) {
@@ -605,6 +611,7 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     drop_empty(&mut change.parts);
     let mut fields = trimmed(std::mem::take(&mut change.fields));
     signins::normalize_site(kind.name, &mut fields);
+    signins::normalize_also(kind.name, &mut fields);
     signins::settle_profile(kind.name, &mut fields);
     let old_fields: BTreeMap<String, String> = serde_json::from_str(&row.fields).unwrap_or_default();
     // Who a login is shared with changes only by `shares::add` and `shares::remove`, which check the Vault and end an
@@ -839,6 +846,11 @@ pub fn value_for_fill(store: &Store, id: &str, created_at: i64, part: &str) -> R
     if row.created_at != created_at {
         return Err(format!("{} was replaced while the person was deciding: nothing was typed", row.label));
     }
+    // A login's user name is a plain field of the entry, not a sealed part: it is the one part of a login an agent may fill.
+    if row.kind == "login" && part == "username" {
+        let user = signins::fields_of(&row).get("username").cloned().filter(|u| !u.is_empty());
+        return user.map(zeroize::Zeroizing::new).ok_or_else(|| format!("{} has no user name saved", row.label));
+    }
     if linked::is_backed_row(&row) {
         return backed_part(&row, part);
     }
@@ -876,7 +888,8 @@ pub fn value_for_command(store: &Store, t: &FillTarget) -> Result<zeroize::Zeroi
 }
 
 pub fn delete(store: &Store, id: &str) -> Result<(), String> {
-    let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
+    // An archived entry is deleted here too: the person emptying "Recently archived".
+    let row = store.vault_get_any(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     store.vault_delete(id).map_err(|e| e.to_string())?;
     // An agent asking again for the entry it was given must not get this id.
     requests::requests().forget_entry(id);
@@ -912,12 +925,13 @@ pub fn link_ids(store: &Store, ids: &[&str]) -> Result<std::collections::HashMap
 
 /// The entry a link id names, if it still exists.
 pub fn entry_of_link(store: &Store, link_id: &str) -> Result<Option<String>, String> {
-    store.vault_entry_of_link(link_id).map_err(|e| e.to_string())
+    store.vault_open_entry_of_link(link_id).map_err(|e| e.to_string())
 }
 
 /// Every entry for the pane, and why the values couldn't be opened if they
 /// couldn't (the tails are then empty).
 pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<String>), String> {
+    tidy::purge(store);
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
     versions::prune(store);
@@ -1011,5 +1025,7 @@ mod card_scan_tests;
 mod history_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tidy_tests;
 #[cfg(test)]
 mod transfer_tests;

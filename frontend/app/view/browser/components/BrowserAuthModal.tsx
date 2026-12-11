@@ -13,6 +13,7 @@ import { createSignal, onCleanup, type JSX } from "solid-js";
 
 import { Button } from "@/element/button";
 import { TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 interface BrowserAuthModalPanelProps {
     origin: string;
@@ -62,16 +63,16 @@ export const BrowserAuthModalPanel = (props: BrowserAuthModalPanelProps): JSX.El
         <>
             <header class="modal-panel-header">
                 <h2 class="modal-panel-title">
-                    {props.isProxy ? "Proxy authentication required" : "Authentication required"}
+                    {props.isProxy ? t("browserAuth.proxyTitle") : t("browserAuth.title")}
                 </h2>
                 <p class="modal-panel-description">
-                    <strong>{props.origin || "This site"}</strong>
-                    {props.realm ? <> says: <em>{props.realm}</em></> : null}
+                    <strong>{props.origin || t("browserAuth.thisSite")}</strong>
+                    {props.realm ? <> {t("browserAuth.says")} <em>{props.realm}</em></> : null}
                 </p>
             </header>
             <div class="modal-panel-body browser-auth-modal-body">
                 <label class="browser-auth-modal-field">
-                    <span>Username</span>
+                    <span>{t("browserAuth.username")}</span>
                     <TextInput
                         variant="plain"
                         class="browser-auth-modal-input"
@@ -83,7 +84,7 @@ export const BrowserAuthModalPanel = (props: BrowserAuthModalPanelProps): JSX.El
                     />
                 </label>
                 <label class="browser-auth-modal-field">
-                    <span>Password</span>
+                    <span>{t("browserAuth.password")}</span>
                     <TextInput
                         variant="plain"
                         type="password"
@@ -100,12 +101,12 @@ export const BrowserAuthModalPanel = (props: BrowserAuthModalPanelProps): JSX.El
                         checked={saveCredential()}
                         onChange={(e) => setSaveCredential(e.currentTarget.checked)}
                     />
-                    <span>Save this credential</span>
+                    <span>{t("browserAuth.save")}</span>
                 </label>
             </div>
             <footer class="modal-panel-footer">
-                <Button onClick={cancel} data-modal-dismiss>Cancel</Button>
-                <Button onClick={submit} className="green solid">Sign in</Button>
+                <Button onClick={cancel} data-modal-dismiss>{t("browserAuth.cancel")}</Button>
+                <Button onClick={submit} className="green solid">{t("browserAuth.signIn")}</Button>
             </footer>
         </>
     );

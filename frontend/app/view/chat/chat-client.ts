@@ -20,6 +20,8 @@ export interface ChatPostRequest {
     conversation: string;
     body: string;
     reply_to?: string;
+    /** The principals (`kind:id`) the text mentions: srv does not read the text. */
+    mentions?: string[];
     /** Files already in the attachment store, named by hash. */
     attachments?: ChatAttachmentRef[];
     /** The pane's id for the message, echoed back so the stored message replaces the pending one. */
@@ -68,8 +70,19 @@ export interface ChatClient {
     /** `principalKey` is `kind:id`; the signed-in person's own key leaves the conversation. Null when the conversation is gone for this person (they left). */
     removeMember(conversation: string, principalKey: string): Promise<ChatConversation | null>;
     setMuted(conversation: string, muted: boolean): Promise<ChatConversation>;
+    /** Who the signed-in person has blocked. A block is theirs alone: nobody is told, and nobody leaves a conversation. */
+    blocked(): Promise<ChatPrincipal[]>;
+    /** `principalKey` is `kind:id`. */
+    block(principalKey: string): Promise<void>;
+    unblock(principalKey: string): Promise<void>;
     /** The people of paired machines, for the member picker. */
     people(): Promise<ChatPerson[]>;
+    /** Replaces the text of your own message. */
+    edit(messageId: string, body: string): Promise<ChatMessage>;
+    /** Deletes your own message, or any in a channel you own: a tombstone stays. */
+    remove(messageId: string): Promise<ChatMessage>;
+    /** Puts your reaction on a message (`on`), or takes it off. */
+    react(messageId: string, emoji: string, on: boolean): Promise<ChatMessage>;
     /** Calls back for every chat:changed; returns the way to stop. */
     subscribe(handler: (event: ChatChanged) => void): () => void;
 }

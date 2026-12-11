@@ -37,7 +37,7 @@ export const PRIMITIVES = new Set([
  */
 export const KEEP = new Map([
     ["frontend/app/window/window-close.ts", { openModal: 2, why: "closing or removing a window: the whole window" }],
-    ["frontend/app/window/workspaces.ts", { openModal: 7, why: "switch, create, rename, pick, delete and import a workspace: the whole window" }],
+    ["frontend/app/window/workspaces.ts", { openModal: 6, why: "switch, create, rename, pick and delete a workspace: the whole window" }],
     ["frontend/app/tab/tabcontent.tsx", { tabScope: 1, why: "the tab's own modal layer: it hosts nothing today (a pane's questions are the pane's); a question about the whole tab would go here" }],
     ["frontend/app/view/agent/components/MessageImageLightbox.tsx", { tabScope: 1, why: "a picture or video of an agent's message enlarged over the whole tab, not a question: a preview, closed by Esc or a click outside" }],
     ["frontend/app/view/agent/attachments/AttachmentLightbox.tsx", { tabScope: 1, why: "an attachment enlarged over the whole tab, not a question: a preview, closed by Esc or a click outside" }],
@@ -49,7 +49,7 @@ export const KEEP = new Map([
     ["frontend/app/statusbar/ConfigStatus.tsx", { openModal: 1, why: "the config error: the status bar is the window's" }],
     ["frontend/app/store/ui-event-subs.ts", { openModal: 1, why: "srv's user-input request carries no pane or agent" }],
     ["frontend/app/window/window-close-confirm.tsx", { confirmModal: 2, why: "the confirmations of closing or removing a window: the whole window" }],
-    ["frontend/app/window/workspace-modals.tsx", { confirmModal: 2, why: "the workspace confirmations: the whole window" }],
+    ["frontend/app/window/workspace-modals.tsx", { confirmModal: 1, why: "the workspace confirmations: the whole window" }],
 ]);
 
 const SCRIPT_EXT = new Set([".ts", ".tsx", ".js", ".jsx"]);

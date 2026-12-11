@@ -199,46 +199,46 @@ pub(crate) fn memory_write_impl<'o>(
     let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.write"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.write: mkdir: {e}"))?;
 
-    // Version history recorded BEFORE the live-file write below — reagent
-    // P1: closes the same fs-watch race described in
-    // native_memory_handlers.rs's write_file handler. This is the path the
-    // MemoryWrite MCP tool actually calls in production — instrumenting it
-    // matters at least as much as the WebSocket RPC path, since it's what
-    // an agent's own MemoryWrite tool call hits. Non-fatal on failure — a
-    // durability/review layer on top of the write, not the write itself.
-    //
-    // Keyed by the RESOLVED canonical id, not the raw `agent_id` (slug)
-    // parameter — reagent P1: this surface previously stored versions
-    // slug-keyed while the WS RPC surface stores them keyed by the
-    // resolved `AgentDefinition.id`, so a version written here was
-    // invisible to a WS-RPC-based history/diff/revert call for the same
-    // logical agent whenever slug != id. See `resolve_agent_uuid`'s own
-    // doc for the full resolution-order rationale.
-    //
-    // Hard-fails on resolution failure — reagent P2 (re-review): this used
-    // to silently fall back to the raw slug via `unwrap_or_else`, while
-    // memory_history_impl/memory_diff_impl/memory_revert_impl all hard-fail
-    // on the identical call. The owner's directory above already resolved
-    // (proving it resolves via at least one lookup path), so a
-    // failure here is very likely transient (e.g. a registry-file I/O
-    // hiccup) rather than "unknown agent" — but silently keying this
-    // version by the raw slug on that failure would reintroduce the exact
-    // disjoint-keyspace bug (a write invisible to history/diff/revert) this
-    // PR exists to fix. A visible, retriable write failure is strictly
-    // safer than a silent data-integrity split.
-    let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| e.under("memory.write"))?;
-    let (source, detail) = match &provenance {
+    // Keyed by the RESOLVED canonical id, not the raw slug: the WS RPC surface stores versions under
+    // `AgentDefinition.id`, so a slug-keyed version would be invisible to its history, diff and revert.
+    // A failed resolution fails the write rather than falling back to the slug: it is most likely
+    // transient, and a visible, retriable failure is safer than splitting the keyspace.
+    let version_agent_id = owner.owner_id(&state.mstore).map_err(|e| e.under("memory.write"))?;
+    record_before_write(state, agent_id, &version_agent_id, &dir, filename, content, provenance.as_ref());
+    let dest = write_atomically(&dir, filename, content)?;
+    mirror_written(state, agent_id, &version_agent_id, filename, content, &dest);
+
+    // Keyed by `version_agent_id`, as the WS RPC surface (native_memory_handlers.rs) keys the same event:
+    // a frontend subscriber only has that id, never the App-API slug (SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md).
+    state.broker.publish_event_for::<crate::backend::mps_events::AgentMemoryChanged>(&version_agent_id, &(), vec![], 0);
+    Ok(())
+}
+
+/// The version history and the agent's memory record, written BEFORE the live file so the fs watch
+/// can't see the file change first (as in native_memory_handlers.rs's write_file). Non-fatal on
+/// failure: a durability and review layer on top of the write, not the write itself.
+fn record_before_write(
+    state: &AppState,
+    agent_id: &str,
+    version_agent_id: &str,
+    dir: &std::path::Path,
+    filename: &str,
+    content: &str,
+    provenance: Option<&MemoryWriteProvenance<'_>>,
+) {
+    let (source, detail) = match provenance {
         Some(p) => (crate::backend::storage::agent_native_memory_versions::source_for_caller(p.source), p.detail),
         None => ("agent_inferred", "{}"),
     };
-    if let Err(e) = state.id_store.agent_native_memory_version_insert(&version_agent_id, filename, content, source, detail, "") {
+    if let Err(e) = state.id_store.agent_native_memory_version_insert(version_agent_id, filename, content, source, detail, "") {
         tracing::warn!(agent_id, filename, error = %e, "memory.write: version insert failed (non-fatal)");
     }
-    // And into the agent's memory record, likewise first
-    // (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.1).
-    crate::backend::memory::reconcile::record_agentmux_write(&version_agent_id, &dir, filename, content.as_bytes(), source, detail);
+    // SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.1.
+    crate::backend::memory::reconcile::record_agentmux_write(version_agent_id, dir, filename, content.as_bytes(), source, detail);
+}
 
+/// `content` in `dir/filename` by a temp file and a rename, so a reader never sees half of it.
+fn write_atomically(dir: &std::path::Path, filename: &str, content: &str) -> Result<std::path::PathBuf, ApiError> {
     let dest = dir.join(filename);
     let tmp = dir.join(format!(".{}.{}.tmp", filename, uuid::Uuid::new_v4()));
     if let Err(e) = std::fs::write(&tmp, content) {
@@ -249,16 +249,15 @@ pub(crate) fn memory_write_impl<'o>(
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("memory.write: rename: {e}").into());
     }
+    Ok(dest)
+}
 
-    // reagent P1 on PR #2674 (found on memory_revert_impl, same gap exists
-    // here): this App-API path backing the `MemoryWrite` MCP tool never
-    // updated the `db_agent_native_memory` mirror row, unlike its WS-RPC
-    // sibling `agent:memory:write_file` in native_memory_handlers.rs. Per
-    // `read_file`'s own fallback logic, a channel with no live copy of the
-    // file falls back to the mirror and treats a stale row as permanent —
-    // so a write issued through the MCP tool never propagated cross-channel.
+/// The `db_agent_native_memory` mirror row, as the WS RPC `agent:memory:write_file` updates it: a
+/// channel with no live copy of the file falls back to the mirror and treats a stale row as permanent.
+/// Non-fatal on failure.
+fn mirror_written(state: &AppState, agent_id: &str, version_agent_id: &str, filename: &str, content: &str, dest: &std::path::Path) {
     let metadata_type = crate::server::native_memory_handlers::parse_memory_frontmatter_type(content);
-    let dest_meta = std::fs::metadata(&dest).ok();
+    let dest_meta = std::fs::metadata(dest).ok();
     let size_bytes = dest_meta.as_ref().map(|m| m.len() as i64).unwrap_or(content.len() as i64);
     let mtime_ms = dest_meta
         .and_then(|m| m.modified().ok())
@@ -266,7 +265,7 @@ pub(crate) fn memory_write_impl<'o>(
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
     if let Err(e) = state.id_store.agent_native_memory_upsert(
-        &version_agent_id,
+        version_agent_id,
         filename,
         content,
         metadata_type.as_deref(),
@@ -276,19 +275,6 @@ pub(crate) fn memory_write_impl<'o>(
     ) {
         tracing::warn!(agent_id, filename, error = %e, "memory.write: mirror upsert failed (non-fatal)");
     }
-
-    // Keyed by `version_agent_id` (the resolved canonical UUID), not the raw
-    // `agent_id` slug parameter — SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md:
-    // the WS RPC surface (native_memory_handlers.rs) publishes this same
-    // event keyed by `agent.id`, and a frontend subscriber only ever has
-    // that UUID (`AgentDefinition.id`), never the App-API-only slug
-    // namespace. Slug-keying here would silently split writes made through
-    // this surface (the MemoryWrite MCP tool) into a keyspace no UI
-    // subscriber can ever match — the exact class of bug this file's own
-    // `resolve_agent_uuid` doc comment already warns about for version
-    // storage; the same reasoning applies to this event.
-    state.broker.publish_event_for::<crate::backend::mps_events::AgentMemoryChanged>(&version_agent_id, &(), vec![], 0);
-    Ok(())
 }
 
 // ---- Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_API_

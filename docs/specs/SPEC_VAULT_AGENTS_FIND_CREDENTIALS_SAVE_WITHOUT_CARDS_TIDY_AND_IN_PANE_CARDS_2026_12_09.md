@@ -1,7 +1,7 @@
 # Spec: Vault: agents find credentials themselves, saving asks nobody, agents tidy the Vault, no full-window cards
 
 **Task:** #49603 (the build is #49604). **Author:** Wren@narko. **Date:** 2026-12-09.
-**Status:** active — approved 2026-12-09 with the five recommended answers (§8); built one PR per item (§7): item 1 is #9558, item 2 is #9562 (the PR that commits this file); items 3 to 5 remain.
+**Status:** active — approved 2026-12-09 with the five recommended answers (§8); built one PR per item (§7): item 1 is #9558, item 2 is #9562 (the PR that commits this file), item 3 is #9593; item 4 is built (archive, merge, the strip's Undo, the pane's "Recently archived" list and the steward's weekly tidy job); item 5 is built (#9702, #9704, and the card for a question that names no pane).
 Written against origin/main `ebb766532b`. Vault owner: Agent2-6 (told before any change to their code).
 Builds on `SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md` (adds and edits ask nobody) and
 `SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md` (the cards).
@@ -93,6 +93,7 @@ draw the card) and the SSH approval window (`SshApprovalWindow`).
   (the pane's page is not there yet), the card waits for the pane and the call times out as today. No window is opened.
 - **R5.2.** The SSH access and ssh-prompt approval becomes a panel in the pane of the agent that asked, the same pattern
   (`data-operator-only`, small, follows chrome zoom, no overlay).
+  A question that names no pane is the same panel in a card above the status bar of the full windows. No window is opened.
 - **R5.3.** No other Vault or browser card is a window or a full-window overlay: a grep for subwindow views and fixed overlays in
   `frontend/app/view/vault`, `browser` and `agent` finds none left.
 - Look checks on macOS and Linux (and Windows) before merge, per the visual rule; the panel is the existing pattern.

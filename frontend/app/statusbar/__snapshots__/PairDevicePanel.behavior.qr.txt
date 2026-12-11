@@ -1,4 +1,4 @@
-Button "Pair a device" click
+Button "Show the QR code" click
 ViewerPairStartCommand
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}
 console.error [PairDevicePanel] failed to render the pairing QR code: canvas is gone
@@ -19,7 +19,7 @@ console.error [PairDevicePanel] failed to render the pairing QR code: canvas is 
       <div class="status-bar-qr-note">
         "Pairing lets that device watch this computer's agents, read-only (and its processes, if you share them in Tower). Show this code only to your own devices. Another AgentMux computer pairs with the copied link, in its Tower."
 -- the library can't load
-Button "Pair a device" click
+Button "Show the QR code" click
 ViewerPairStartCommand
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}
 console.error [PairDevicePanel] failed to load the QR code library: no such chunk

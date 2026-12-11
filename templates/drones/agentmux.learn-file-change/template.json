@@ -1,0 +1,52 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-file-change",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: start a drone when a file changes",
+  "description": "When a file appears or changes in a folder you name, a message tells the agent you name which folder it was. It shows the File change trigger.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "folder": {
+        "type": "string",
+        "title": "Folder to watch",
+        "description": "The absolute path of a project folder, at least three levels deep."
+      },
+      "glob": {
+        "type": "string",
+        "title": "Which files",
+        "description": "Only files whose name matches, such as **/*.md.",
+        "default": "**/*"
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "folder",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "event",
+    "source": "file_watch",
+    "filter": {
+      "path": "{{param.folder}}",
+      "glob": "{{param.glob}}"
+    }
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

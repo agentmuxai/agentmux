@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What the Vault asks the desktop to confirm: that it is the person at the desktop, before it shows or
+     copies a stored value (and, later, before an unencrypted export). auth_self is the person's own
+     password, never an administrator's, asked every time (auth_self_keep would remember it), and never
+     without a person at the desktop. docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §4.2 -->
+<policyconfig>
+  <vendor>AgentMux</vendor>
+  <vendor_url>https://agentmux.ai</vendor_url>
+  <action id="ai.agentmux.vault-confirm">
+    <description>Confirm it is you before AgentMux shows or copies a Vault secret</description>
+    <message>Authentication is required to show or copy a secret from the AgentMux Vault</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+  <action id="ai.agentmux.vault-export">
+    <description>Confirm it is you before AgentMux exports Vault secrets unencrypted</description>
+    <message>Authentication is required to export AgentMux Vault secrets without encryption</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

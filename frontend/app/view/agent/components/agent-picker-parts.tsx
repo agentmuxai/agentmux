@@ -23,7 +23,7 @@ import { AgentPickerFilterBar } from "./AgentPickerFilterBar";
 import { SharedFolderPanel } from "./SharedFolderPanel";
 import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
 import { MyAgentsList } from "./MyAgentsList";
-import { omarchyTags, type OmarchyEntry } from "./agent-picker-omarchy";
+import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent-picker-omarchy";
 import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
@@ -189,8 +189,8 @@ function TemplateGrid(part: {
                     // Templates have no session zone: no
                     // "+ New" pill.
                     hasCurrentSession={false}
-                    // The first card is the picker's default choice.
-                    defaultFocus={part.items[0]?.id === agent.id}
+                    // The first card is the picker's default choice, unless the person's Omarchy default has a card above.
+                    defaultFocus={part.items[0]?.id === agent.id && !s.omarchy.defaultEntry()}
                     blockId={props.model.blockId}
                 />
             )}
@@ -219,9 +219,16 @@ function OmarchyCard(part: { s: AgentPickerState; props: AgentPickerProps; entry
             expanded={templates.openGroup() === "omarchy" && templates.openTemplate() === agent.id}
             onLaunch={(a, evt) => templates.handleTemplateSelect(a, evt, "omarchy")}
             hasCurrentSession={false}
+            // The person's Omarchy default takes the keyboard, so Enter starts it.
+            defaultFocus={s.omarchy.defaultEntry()?.omarchy.id === entry.omarchy.id}
             blockId={props.model.blockId}
         />
     );
+}
+
+/** What the Omarchy group says when the person's default agent is not one of its cards. */
+function defaultNoteText(note: OmarchyDefaultNote): string {
+    return note.kind === "none" ? t("agentPicker.omarchy.noDefault") : t("agentPicker.omarchy.unsupportedDefault", { name: note.name });
 }
 
 /** The Omarchy group: the agents Omarchy installed that AgentMux can run. Absent unless Omarchy is here. */
@@ -235,11 +242,22 @@ function OmarchyTier(part: { s: AgentPickerState; props: AgentPickerProps }): JS
     return (
         <Show when={omarchy.entries().length > 0}>
             <div class="agent-picker-templates-header" data-testid="agent-omarchy-header">
-                <span>{t("agentPicker.omarchy.header")}</span>
+                <span>
+                    {omarchy.version()
+                        ? t("agentPicker.omarchy.headerVersion", { version: omarchy.version() as string })
+                        : t("agentPicker.omarchy.header")}
+                </span>
             </div>
             <p class="agent-picker-templates-hint" data-testid="agent-omarchy-hint">
                 {t("agentPicker.omarchy.hint")}
             </p>
+            <Show when={omarchy.defaultNote()}>
+                {(note) => (
+                    <p class="agent-picker-templates-hint" data-testid="agent-omarchy-default-note">
+                        {defaultNoteText(note())}
+                    </p>
+                )}
+            </Show>
             <div data-testid="agent-omarchy-list">
                 <CardGrid
                     class="agent-picker-list"

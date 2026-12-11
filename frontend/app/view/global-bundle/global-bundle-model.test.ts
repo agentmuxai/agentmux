@@ -160,7 +160,7 @@ describe("GlobalBundleViewModel system/ordinary split", () => {
         expect(byFilename["CLAUDE.md"].sort()).toEqual(["Claude Code"]);
         expect(byFilename["GEMINI.md"].sort()).toEqual(["Gemini CLI"]);
         expect(byFilename["AGENTS.md"].sort()).toEqual(
-            ["Codex CLI", "GitHub Copilot CLI", "Pi", "OpenCode", "Grok Build", "DeepSeek Harness", "Muse Code"].sort()
+            ["Codex CLI", "GitHub Copilot CLI", "Pi", "OpenCode", "Grok Build", "DeepSeek Harness", "Muse Code", "Hermes Agent", "Antigravity CLI"].sort()
         );
         // A harness removed from the catalog must not appear in any group.
         expect(byFilename["QWEN.md"]).toBeUndefined();

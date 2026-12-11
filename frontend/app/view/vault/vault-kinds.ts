@@ -10,7 +10,7 @@
 import type { PaneSections } from "@/app/store/pane-sections";
 import type { VaultSection } from "@/types/rpc/VaultSection";
 
-export type VaultPaneSection = VaultSection | "kept" | "activity";
+export type VaultPaneSection = VaultSection | "kept" | "activity" | "archived";
 
 export interface VaultInput {
     name: string;
@@ -121,6 +121,8 @@ export const VAULT_KINDS: VaultKind[] = [
             { name: "profile", label: "Browser profile", profile: true },
             { name: "realm", label: "Realm", kept: true },
             { name: "proxy", label: "Proxy", kept: true },
+            // Further exact https origins the login is also used on (an agent proposes them, the person accepts each).
+            { name: "also_sites", label: "Also used on", kept: true },
             EXPIRES,
             NOTES,
         ],
@@ -136,6 +138,7 @@ export const SECTION_LABELS: Record<VaultPaneSection, string> = {
     notes: "Notes",
     kept: "Kept by AgentMux",
     activity: "Activity",
+    archived: "Recently archived",
 };
 
 export function isVaultPaneSection(v: unknown): v is VaultPaneSection {

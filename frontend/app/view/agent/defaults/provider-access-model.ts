@@ -10,6 +10,7 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { freeRouteFor } from "./free-routes";
 import {
     getProviderAccess,
     type AccessClaim,
@@ -87,6 +88,31 @@ export function freeTagFor(access: ProviderAccess | undefined, now: Date): Acces
     };
 }
 
+/** A tooltip's most lines. */
+const TAG_LINES = 4;
+
+/**
+ * The Free tag a provider shows: its own sign-in's free tier, else the free models its harness reaches through a
+ * route. A tier's tooltip also names the route when a line is left.
+ */
+export function providerFreeTag(provider: string, now: Date): AccessTag | null {
+    const own = freeTagFor(getProviderAccess(provider), now);
+    const route = freeRouteFor(provider);
+    if (!route) return own;
+    if (own) {
+        if (own.lines.length >= TAG_LINES) return own;
+        return { ...own, lines: [...own.lines, t("access.free.alsoRoute")] };
+    }
+    const checked = checkedNote([route.models, route.privacy], now);
+    return {
+        label: "Free",
+        tone: checked.state === "stale" ? "neutral" : "accent",
+        icon: "gift",
+        lines: [route.lead, route.models.text, route.how, route.privacy.text],
+        checked,
+    };
+}
+
 /** The Local tag: the CLI documents a way to use a model on this computer. */
 export function localTagFor(access: ProviderAccess | undefined, now: Date): AccessTag | null {
     const local: LocalAccess | undefined = access?.local;
@@ -105,7 +131,7 @@ export function localTagFor(access: ProviderAccess | undefined, now: Date): Acce
 /** The tags a provider's card shows, in the kit's order: Free, then Local. */
 export function accessTagsFor(provider: string, now: Date): AccessTag[] {
     const access = getProviderAccess(provider);
-    return [freeTagFor(access, now), localTagFor(access, now)].filter((t): t is AccessTag => t !== null);
+    return [providerFreeTag(provider, now), localTagFor(access, now)].filter((t): t is AccessTag => t !== null);
 }
 
 /** The line for the new-agent panel when a provider has a plain answer to give. */
@@ -128,7 +154,7 @@ export interface FilterableCard {
 function hasFilter(card: FilterableCard, filter: CardFilter, now: Date): boolean {
     switch (filter) {
         case "free":
-            return freeTagFor(getProviderAccess(card.provider), now) !== null;
+            return providerFreeTag(card.provider, now) !== null;
         case "local":
             return localTagFor(getProviderAccess(card.provider), now) !== null;
         case "installed":

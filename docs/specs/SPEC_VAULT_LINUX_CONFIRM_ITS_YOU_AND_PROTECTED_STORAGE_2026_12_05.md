@@ -1,7 +1,7 @@
 # Spec: The Vault on Linux: a standard way to confirm it is you (Reveal, Copy, unencrypted export) and protected storage at rest
 
 **Task:** #49268 (the build follows it). **Author:** Agent2-6 (Vault). **Date:** 2026-12-05.
-**Status:** active — PR 1 of 4 (the pass, the host commands, the panel and the passphrase) is in PR #9314; PAM, polkit with the packaged files, and `systemd-creds` for the file store are still to build.
+**Status:** active — PR 1 of 4 (the pass, the host commands, the panel and the passphrase) shipped in PR #9314; PR 2 (the login password through PAM) in PR #9489; PR 3 (polkit and the packaged files) in PR #9824; PR 4 (`systemd-creds` for the file store) is built in the next PR. Not yet checked on a real desktop: the polkit dialog, a fingerprint reader, and `systemd-creds --user` on a machine with systemd 256 or later.
 Written against origin/main `b3a52b0b08`. It builds on `SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md` §5.3 and §5.7
 (Reveal and Copy through the OS's confirmation; what the person is asked and when) and on
 `SPEC_LINUX_PACKAGE_UPGRADE_AND_REPOSITORY_2026_10_24.md` §3 (the packages already install one polkit policy).
@@ -199,6 +199,7 @@ depend on what a daemon decides to ask.
   srv's `reveal` operation refuses, and records the refusal in the entry's activity, unless it holds a fresh pass for
   exactly that entry, part and action; it spends the pass as it answers. The pass is never in the page's storage and never
   logged. So the guarantee does not rest on the host's check alone: **srv refuses a reveal without a fresh pass.**
+
 ## 5. Which way is used, and what each install gets
 
 **Automatic order:** polkit, then PAM, then the passphrase. The first that is available *and* answers is used; "available"

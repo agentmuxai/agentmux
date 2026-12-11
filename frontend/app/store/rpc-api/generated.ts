@@ -97,6 +97,7 @@ import type { BundleImportCommitResponse } from "@/types/rpc/BundleImportCommitR
 import type { BundleImportPreviewResponse } from "@/types/rpc/BundleImportPreviewResponse";
 import type { CancelProviderAuthReq } from "@/types/rpc/CancelProviderAuthReq";
 import type { CaptureMaskReportResult } from "@/types/rpc/CaptureMaskReportResult";
+import type { ChatBlocksResult } from "@/types/rpc/ChatBlocksResult";
 import type { ChatConversation } from "@/types/rpc/ChatConversation";
 import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
@@ -184,6 +185,8 @@ import type { CommandBundleImportCommitData } from "@/types/rpc/CommandBundleImp
 import type { CommandBundleImportPreviewData } from "@/types/rpc/CommandBundleImportPreviewData";
 import type { CommandCaptureMaskReportData } from "@/types/rpc/CommandCaptureMaskReportData";
 import type { CommandChatAddMemberData } from "@/types/rpc/CommandChatAddMemberData";
+import type { CommandChatBlockData } from "@/types/rpc/CommandChatBlockData";
+import type { CommandChatBlocksData } from "@/types/rpc/CommandChatBlocksData";
 import type { CommandChatCreateData } from "@/types/rpc/CommandChatCreateData";
 import type { CommandChatDeleteData } from "@/types/rpc/CommandChatDeleteData";
 import type { CommandChatEditData } from "@/types/rpc/CommandChatEditData";
@@ -327,6 +330,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
 import type { CommandSessionExportData } from "@/types/rpc/CommandSessionExportData";
 import type { CommandSessionRestoreData } from "@/types/rpc/CommandSessionRestoreData";
@@ -502,6 +506,7 @@ import type { InstallSystemToolReq } from "@/types/rpc/InstallSystemToolReq";
 import type { InstallSystemToolResult } from "@/types/rpc/InstallSystemToolResult";
 import type { InstallToolResult } from "@/types/rpc/InstallToolResult";
 import type { JektHeldSummaryResult } from "@/types/rpc/JektHeldSummaryResult";
+import type { JektInstallCardResult } from "@/types/rpc/JektInstallCardResult";
 import type { JobReporterAddReq } from "@/types/rpc/JobReporterAddReq";
 import type { JobReporterForgetReq } from "@/types/rpc/JobReporterForgetReq";
 import type { JobReportersResult } from "@/types/rpc/JobReportersResult";
@@ -654,6 +659,8 @@ import type { RunCliLoginResult } from "@/types/rpc/RunCliLoginResult";
 import type { RunDroneReq } from "@/types/rpc/RunDroneReq";
 import type { RunDroneResp } from "@/types/rpc/RunDroneResp";
 import type { SensitiveDecideResult } from "@/types/rpc/SensitiveDecideResult";
+import type { ServicesAskAnswerResult } from "@/types/rpc/ServicesAskAnswerResult";
+import type { ServicesAsksResult } from "@/types/rpc/ServicesAsksResult";
 import type { SessionArchiveResult } from "@/types/rpc/SessionArchiveResult";
 import type { SessionExportResult } from "@/types/rpc/SessionExportResult";
 import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
@@ -1123,6 +1130,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<ChatConversation | null> {
     return client.rpcCall("chat.removemember", data, opts);
+  },
+  // command "chat.block"
+  ChatBlockCommand(client: RpcClient, data: CommandChatBlockData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.block", data, opts);
+  },
+  // command "chat.unblock"
+  ChatUnblockCommand(client: RpcClient, data: CommandChatBlockData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.unblock", data, opts);
+  },
+  // command "chat.blocks"
+  ChatBlocksCommand(client: RpcClient, data: CommandChatBlocksData, opts?: RpcOpts): Promise<ChatBlocksResult> {
+    return client.rpcCall("chat.blocks", data, opts);
   },
   // command "chat.typing"
   ChatTypingCommand(client: RpcClient, data: CommandChatTypingData, opts?: RpcOpts): Promise<void> {
@@ -2823,6 +2842,18 @@ export const GeneratedApi = {
   PinsAsksCommand(client: RpcClient, data: any, opts?: RpcOpts): Promise<PinsAsksResult> {
     return client.rpcCall("pins.asks", data, opts);
   },
+  // command "services.ask.answer"
+  ServicesAskAnswerCommand(
+    client: RpcClient,
+    data: CommandServicesAskAnswerData,
+    opts?: RpcOpts
+  ): Promise<ServicesAskAnswerResult> {
+    return client.rpcCall("services.ask.answer", data, opts);
+  },
+  // command "services.asks"
+  ServicesAsksCommand(client: RpcClient, data: any, opts?: RpcOpts): Promise<ServicesAsksResult> {
+    return client.rpcCall("services.asks", data, opts);
+  },
   // command "pins.forget"
   PinsForgetCommand(client: RpcClient, data: CommandPinsChangeData, opts?: RpcOpts): Promise<PinnedSendersResult> {
     return client.rpcCall("pins.forget", data, opts);
@@ -3644,6 +3675,10 @@ export const GeneratedApi = {
   // command "jekt.held.summary"
   JektHeldSummaryCommand(client: RpcClient, opts?: RpcOpts): Promise<JektHeldSummaryResult> {
     return client.rpcCall("jekt.held.summary", {}, opts);
+  },
+  // command "jekt.install_card"
+  JektInstallCardCommand(client: RpcClient, opts?: RpcOpts): Promise<JektInstallCardResult> {
+    return client.rpcCall("jekt.install_card", {}, opts);
   },
   // command "agent.account.switch"
   AgentAccountSwitchCommand(

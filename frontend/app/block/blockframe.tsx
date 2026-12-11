@@ -43,12 +43,10 @@ import { getEffectiveTitle, isUsableFocusRingColor, pickReadableTextColor } from
 import { BlockFrameProps } from "./blocktypes";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
-import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
-import { PinToWindowButton } from "./pin-to-window";
 import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
-import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
+import { paneMenuPinItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
 import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
@@ -252,7 +250,7 @@ function handleHeaderContextMenu(
             onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
-            pinItems: pinMenuItems(blockData.oid),
+            pinItems: paneMenuPinItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
             omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
         },
@@ -400,7 +398,6 @@ function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void
 }
 
 function EndIcons(props: {
-    viewModel: ViewModel;
     nodeModel: NodeModel;
     onContextMenu: (e: MouseEvent) => void;
     /** The currently active blockId, reactive — NOT `nodeModel.blockId`
@@ -449,11 +446,9 @@ function EndIcons(props: {
                 hot-reload can pair this (new) header with a pre-canMinimize
                 cached model — degrade to showing the button (the toggle's own
                 countExpandedLeaves guard still enforces the policy). */}
-            {/* The pin tack, first of a docked pane's window controls. Not on a maximized pane, nor on the only pane of its
-                tab: neither can be pinned. A pinned pane always has it, to unpin. */}
-            <Show when={!ephemeral() && !floatingLabel() && (paneIsPinned(props.blockId()) || (numLeafs() > 1 && !magnified()))}>
-                <PinToWindowButton blockId={props.blockId} />
-            </Show>
+            {/* No pin or tack in the header's control area: the operator asked for every pin control to live in the
+                pane's right-click menu (2026-12-11). "Pin to window tab" / "Unpin from window tab" and a floating
+                window's "Always on Top" are menu rows (pin-menu.ts); the keyboard shortcut and MuxAPI are unchanged. */}
 
             <Show when={!ephemeral() && numLeafs() > 1 && (props.nodeModel.canMinimize?.() ?? true)}>
                 <OptMinimizeButton minimized={minimized() && !magnified()} toggleMinimize={props.nodeModel.toggleMinimize} />
@@ -471,11 +466,6 @@ function EndIcons(props: {
                             </>
                         }
                     >
-                        {/* "Always on top" tack, outermost of the window controls
-                        (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). */}
-                        <Show when={canTackFloatingPane(floatingLabel())}>
-                            <FloatingAlwaysOnTopButton label={floatingLabel()!} blockId={floatingStateBlockId()} />
-                        </Show>
                         {/* Redock just left of Maximize, part of the primary window controls
                         (SPEC_FLOATING_PANE_REDOCK_BUTTON_2026_10_15,
                         SPEC_FLOATING_PANE_WINDOW_CONTROLS_REFINEMENTS_2026_10_16 §3.1). */}
@@ -845,7 +835,6 @@ function BlockFrame_Header(
                     <PaneGrip dragDisabled={props.nodeModel.isMagnified() || props.nodeModel.isEphemeral()} />
                 </Show>
                 <EndIcons
-                    viewModel={props.viewModel}
                     nodeModel={props.nodeModel}
                     onContextMenu={onContextMenu}
                     blockId={props.blockId}

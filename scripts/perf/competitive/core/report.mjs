@@ -17,6 +17,7 @@ const OS_ORDER = ["windows", "macos", "linux"];
 const KIND_NAMES = { desktop: "Desktop apps", cli: "Command-line agents" };
 const MARKER_NAMES = { t1Ms: "T1 first window", t2Ms: "T2 first content", t3Ms: "T3 first echoed input", t4Ms: "T4 agent ready" };
 const STATE_ORDER = ["S0", "S1", "S5", "SW"];
+const START_SCREEN_RULE = "the earliest moment from which the window looked as it did at the end of at least 30 s of watching, leaving out the parts that move by themselves (a graph, a counter, a cursor). Nothing is typed, so it says when the start screen was drawn, not that it took input.";
 const MB = 1024 * 1024;
 
 /** The numbers the report compares, trends and flags: where to find each in a product's summary. */
@@ -143,7 +144,10 @@ function trendFor(s, prev, config, flag) {
             continue;
         }
         if (before.version !== p.version) flag("info", `${id} on ${s.host.id}: version ${before.version} last month, ${p.version} now`);
+        const sameMetric = before.memoryMetric === p.memoryMetric;
+        if (!sameMetric && p.memoryMetric) flag("info", `${id} on ${s.host.id}: memory is not compared with last month, which measured ${before.memoryMetric ?? "another number"} where this month measures ${p.memoryMetric}`);
         for (const h of HEADLINES) {
+            if (h.unit !== "ms" && !sameMetric) continue;
             const now = h.pick(p);
             const was = h.pick(before);
             if (!now?.n || !was?.n) continue;
@@ -167,7 +171,9 @@ function loadTable(rows, kind) {
         if (!m) continue;
         body.push([r.name + (r.include === "load-and-idle-only" ? " ‡" : ""), r.version, `${r.validRuns}/${r.runs}`, ...markers.map((k) => spread(m[k], seconds))]);
     }
-    return body.length ? table(["Product", "Version", "Valid runs", ...markers.map((k) => MARKER_NAMES[k])], body) : null;
+    const complete = rows.filter((r) => r.markers?.[kind] && r.t3Rule === "start-screen-complete").length;
+    const name = (k) => (k !== "t3Ms" || !complete ? MARKER_NAMES[k] : complete === body.length ? "T3 start screen complete" : "T3 start screen complete, or first echoed input");
+    return body.length ? table(["Product", "Version", "Valid runs", ...markers.map(name)], body) : null;
 }
 
 function memoryTable(rows) {
@@ -185,7 +191,8 @@ function growthTable(rows) {
 /** The report as Markdown. */
 export function renderMarkdown(report) {
     const out = [`# Competitive benchmark: ${report.month}`, ""];
-    out.push("Memory is the platform's headline number summed over the product's whole process tree (private working set on Windows, physical footprint on macOS, proportional set size on Linux). Each cell is the median over the valid runs with the lowest and highest in brackets. A difference is written only when the ranges do not overlap and the medians differ by at least 10% of the smaller one.", "");
+    out.push("Memory is the platform's headline number summed over the product's whole process tree (private bytes on Windows, physical footprint on macOS, proportional set size on Linux). Each cell is the median over the valid runs with the lowest and highest in brackets. A difference is written only when the ranges do not overlap and the medians differ by at least 10% of the smaller one.", "");
+    if (report.platforms.some((p) => p.kinds.some((k) => k.rows.some((r) => r.t3Rule === "start-screen-complete")))) out.push(`T3 start screen complete: ${START_SCREEN_RULE}`, "");
     out.push("‡ measured on load and idle memory only (the product cannot be pointed at a mock model). † measured while the product talked to the mock model, not a real one.", "");
     if (report.flags.length) {
         out.push("## Flags", "");

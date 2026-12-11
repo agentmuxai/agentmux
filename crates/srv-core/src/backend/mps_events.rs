@@ -188,6 +188,8 @@ events! {
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
     /// The agents' asks to move or forget a pin, waiting for the person.
     PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
+    /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
+    ServiceAsks: super::mps::EVENT_SERVICE_ASKS => ServiceAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
     Vault: super::mps::EVENT_VAULT => VaultEvent,
     /// A pane's process status changed (`broker::process`).
@@ -533,6 +535,13 @@ pub struct FolderOverlapAsksEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct PinAsksEvent {
     pub asks: Vec<crate::backend::pin_asks::PinAsk>,
+}
+
+/// `serviceasks`: the proposals now waiting for the person.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ServiceAsksEvent {
+    pub asks: Vec<crate::backend::service_asks::ServiceAsk>,
 }
 
 /// `vault`: the Vault changed (`changed_ms`), or its requests did. Any
@@ -917,7 +926,7 @@ mod tests {
         assert_eq!((empty.eventtype.as_str(), empty.data), ("laninstances", Some(serde_json::json!([]))));
         let error = LanDiscoveryError { error: "bind failed".into() };
         assert_eq!(serde_json::to_value(&error).unwrap(), serde_json::json!({ "error": "bind failed" }));
-        let health = LanDiscoverability { state: "degraded".into(), missing: vec!["192.0.2.7".into()], rebuilds: 1 };
+        let health = LanDiscoverability { state: "degraded".into(), missing: vec!["192.0.2.7".into()], rebuilds: 1, blocked_by: None };
         assert_eq!(serde_json::to_value(&health).unwrap(), serde_json::json!({ "state": "degraded", "missing": ["192.0.2.7"], "rebuilds": 1 }));
     }
 

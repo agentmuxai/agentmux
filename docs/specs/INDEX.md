@@ -274,7 +274,13 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_HOST_GRANT_HOLDERS_2026_12_10`](SPEC_HOST_GRANT_HOLDERS_2026_12_10.md) | A host agent's credential works from that agent's processes | draft | 2026-12-10 |  |
+| [`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09`](SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md) | Spec: ACP agents run in containers (Hermes first, then the other ACP harnesses) | active | 2026-12-09 |  |
 | [`SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09`](SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09.md) | Spec: A new agent's first reply says it is an AgentMux agent and gives three or four pointers (task #49636) | active | 2026-12-09 |  |
+| [`SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09`](SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md) | Dreams v2: autonomous passes with a cross-provider check, a layer over conversation history, and a private hosted model | active | 2026-12-09 |  |
+| [`SPEC_HERMES_AGENT_HARNESS_2026_12_09`](SPEC_HERMES_AGENT_HARNESS_2026_12_09.md) | Spec: Hermes Agent (Nous Research) as an agent harness over ACP | active | 2026-12-09 |  |
+| [`SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09`](SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09.md) | Spec: model routes (OpenRouter, Bedrock) on every harness that can use them | active | 2026-12-09 |  |
+| [`SPEC_OMARCHY_NATIVE_AGENTS_2026_12_09`](SPEC_OMARCHY_NATIVE_AGENTS_2026_12_09.md) | Spec: Omarchy's own agents work inside AgentMux | active | 2026-12-09 |  |
 | [`SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09`](SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09.md) | Spec: Vault: agents find credentials themselves, saving asks nobody, agents tidy the Vault, no full-window cards | active | 2026-12-09 |  |
 | [`SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08`](SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md) | Spec: a signed pacman repository for Arch and Omarchy, next to apt and dnf | draft | 2026-12-08 |  |
 | [`SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07`](SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md) | Spec: Chat, conversations in the People pane: channels, private messages and group messages | active | 2026-12-07 |  |
@@ -312,6 +318,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25`](SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25.md) | Spec: tear-off, the host arms the pane's picture at the press (#48707) | active | 2026-11-25 |  |
 | [`SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25`](SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md) | Spec: An agent adds or edits a Vault entry without asking the person; the history line is the record | active | 2026-11-25 |  |
 | [`SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24`](SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md) | Spec: a message the person types reaches the agent marked as theirs; agent messages and notes are never presented as theirs | active | 2026-11-24 |  |
+| [`SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24`](SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24.md) | Spec: a browser pane the agent opened that is not on screen, or too small to use | active | 2026-11-24 |  |
 | [`SPEC_MUXAPI_ZOOM_2026_11_24`](SPEC_MUXAPI_ZOOM_2026_11_24.md) | Spec: MuxAPI zoom: an agent reads and sets pane and chrome zoom by value, fits a pane to its content, checks what is cut off, and does the same on another AgentMux instance | active | 2026-11-24 |  |
 | [`SPEC_PIN_PANE_TO_WINDOW_2026_11_23`](SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md) | Spec: Pin a pane to the window: it stays on screen, in the same place, in every window tab | superseded | 2026-11-23 | replaced by [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02`](SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md) |
 | [`SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22`](SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md) | Spec: Agents place their panes: open floating (browser included), with a size and position, then resize, move and dock them | active | 2026-11-22 |  |

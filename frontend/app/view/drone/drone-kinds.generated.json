@@ -694,6 +694,30 @@
         },
         {
           "choices": [],
+          "description": "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more.",
+          "fixed": false,
+          "name": "secrets",
+          "required": false,
+          "title": "Secrets"
+        },
+        {
+          "choices": [],
+          "description": "Up to 4 host folders: [{ \"path\": \"/srv/repo\", \"to\": \"/work\", \"write\": false }]. The folder is at `to` in the container, read-only unless write is true. Written in the graph, not a {{reference}}. Never the home folder, AgentMux's own data, a system folder or a credential folder. A folder that is written is listed with the drone's writes outside AgentMux.",
+          "fixed": false,
+          "name": "mounts",
+          "required": false,
+          "title": "Mounted folders"
+        },
+        {
+          "choices": [],
+          "description": "Up to 8 files inside the mounts that must be exactly what the step was written against: [{ \"path\": \"/work/build.sh\", \"sha256\": \"<64 lowercase hex>\" }]. The file is read once and hashed; the container is given a read-only copy of those same bytes in its place, so a changed file stops the step before it starts. A program in the image is pinned by naming the image by digest (name@sha256:...).",
+          "fixed": false,
+          "name": "pin",
+          "required": false,
+          "title": "Pinned files"
+        },
+        {
+          "choices": [],
           "description": "A directory inside the container.",
           "fixed": false,
           "name": "cwd",

@@ -155,6 +155,15 @@ pub struct InjectionRequest {
     #[serde(skip)]
     pub marker_target: Option<String>,
     pub message: String,
+    /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
+    /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
+    /// can claim it and it never travels or is held.
+    #[serde(skip)]
+    pub v2: Option<crate::backend::jekt_v2::Delivery>,
+    /// The public key a LAN signature was checked against, kept so the envelope in the message can be checked with it. srv sets
+    /// it; `skip` as for `v2`.
+    #[serde(skip)]
+    pub lan_signer_key: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +176,10 @@ pub struct InjectionRequest {
     /// The MSGID this message answers; a reply to a `reply: none` message is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// What the sender asked of the message beyond its words (kind, reply-by, lifetime, task, thread), settled by the sender's
+    /// srv (`jekt_v2::settle`). Boxed: it is mostly absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Box<agentmux_common::message_terms::MessageTerms>>,
     /// Sensitivity tier declared by the sender. When absent, defaults to `Coord`.
     /// The handler may escalate to `Sensitive` based on keyword scanning.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tier")]

@@ -58,12 +58,22 @@ const model = {
 let placeholder: Box;
 let clipBox: Box | null;
 let windowLabel = "main";
+// The pane's page is held (a window resize or an in-app drag) and, for a window resize, kept inside its pane.
+let heldNow = false;
+let keepInsideNow = false;
 let sync: PaneRectSync;
 const log: Sent[] = [];
 
 function Mount() {
     let ph: HTMLDivElement | undefined;
-    sync = usePaneRectSync({ model, placeholderRef: () => ph, windowLabel, diag: () => {} });
+    sync = usePaneRectSync({
+        model,
+        placeholderRef: () => ph,
+        windowLabel,
+        diag: () => {},
+        held: () => heldNow,
+        keepInside: () => keepInsideNow,
+    });
     return (
         <div data-role="clip" style={clipBox ? { "overflow-x": "hidden", "overflow-y": "hidden" } : {}}>
             <div ref={ph} />
@@ -121,6 +131,8 @@ beforeEach(() => {
     placeholder = { x: 10, y: 20, width: 300, height: 200 };
     clipBox = null;
     windowLabel = "main";
+    heldNow = false;
+    keepInsideNow = false;
     h.visible = "active";
     h.sent = [];
     log.length = 0;
@@ -230,5 +242,77 @@ describe("a Browser pane's page stays inside its pane, for each event that moves
         placeholder = { x: 10, y: 20, width: 0, height: 0 };
         sync.syncPosition();
         expect(log.at(-1)!.rect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+    });
+
+    it("a window resize holds the page, and it is still never outside its pane: the held rect cut to the pane", async () => {
+        await mounted();
+        heldNow = true;
+        keepInsideNow = true;
+        // The right edge is dragged in: the pane shrinks and its left edge moves right, as when its neighbours scale.
+        for (const box of [
+            { x: 10, y: 20, width: 260, height: 200 },
+            { x: 40, y: 20, width: 230, height: 180 },
+            { x: 80, y: 30, width: 150, height: 140 },
+        ]) {
+            placeholder = box;
+            sync.syncPosition();
+            log.forEach(expectInside);
+        }
+        // Cut to the part the held rect and the pane share: never left where it was, over a neighbour.
+        expect(log.at(-1)!.rect).toEqual({ x: 80, y: 30, width: 150, height: 140 });
+        // The pane grows again: the page does not grow past the size it was held at.
+        placeholder = { x: 0, y: 0, width: 600, height: 500 };
+        sync.syncPosition();
+        expect(log.at(-1)!.rect).toEqual({ x: 10, y: 20, width: 300, height: 200 });
+        log.forEach(expectInside);
+    });
+
+    it("a window resize that leaves the held rect and the pane apart: the page is hidden, not left over a neighbour", async () => {
+        await mounted();
+        heldNow = true;
+        keepInsideNow = true;
+        placeholder = { x: 500, y: 400, width: 100, height: 100 };
+        sync.syncPosition();
+        expect(log.at(-1)!.rect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+        // And it is not brought back at the pane's full rect by the next frame of the same resize.
+        placeholder = { x: 480, y: 380, width: 140, height: 120 };
+        sync.syncPosition();
+        expect(log.at(-1)!.rect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+    });
+
+    it("the resize ends: the page is sent the pane's rect", async () => {
+        await mounted();
+        heldNow = true;
+        keepInsideNow = true;
+        placeholder = { x: 80, y: 30, width: 150, height: 140 };
+        sync.syncPosition();
+        heldNow = false;
+        keepInsideNow = false;
+        placeholder = { x: 80, y: 30, width: 400, height: 300 };
+        sync.syncPosition();
+        expect(log.at(-1)!.rect).toEqual({ x: 80, y: 30, width: 400, height: 300 });
+        log.forEach(expectInside);
+    });
+
+    it("the resize ends with the pane inside the held rect: the page is still sent its rect, and its registry rect is refreshed", async () => {
+        await mounted();
+        heldNow = true;
+        keepInsideNow = true;
+        placeholder = { x: 40, y: 20, width: 200, height: 150 }; // inside the held rect
+        sync.syncPosition();
+        expect(log.at(-1)!.rect).toEqual({ x: 40, y: 20, width: 200, height: 150 });
+        heldNow = false;
+        keepInsideNow = false;
+        sync.syncPosition(); // the pane's own rect equals the last one cut to
+        expect(log.at(-1)!.rect).toEqual({ x: 40, y: 20, width: 200, height: 150 });
+        expect(sync.pageRectCss()).toEqual({ x: 40, y: 20, w: 200, h: 150 });
+    });
+
+    it("an in-app drag holds the page where it is, as before: nothing is sent while the tile moves", async () => {
+        await mounted();
+        heldNow = true;
+        placeholder = { x: 600, y: 300, width: 100, height: 100 };
+        sync.syncPosition();
+        expect(log).toHaveLength(0);
     });
 });

@@ -355,9 +355,16 @@ fn restrict_permissions(dir: &Path, file: &Path) {
     let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
 }
 
-// Windows: the file inherits the per-user ACL of the profile directory it
-// lives under; there is no mode bit to set.
-#[cfg(not(unix))]
+// Windows has an access list instead of a mode: the folder and the files are given to the user and the system, with
+// nothing inherited from the folders above. A file system that has no lists leaves the store as it is.
+#[cfg(windows)]
+fn restrict_permissions(dir: &Path, file: &Path) {
+    if let Err(e) = agentmux_common::owner_only::restrict_database_to_user(dir, file) {
+        tracing::warn!(error = %e, "wan identity: could not limit the store's files to this account");
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn restrict_permissions(_dir: &Path, _file: &Path) {}
 
 impl WanIdentityStore {
@@ -997,5 +1004,17 @@ mod tests {
         let (dir, _store) = temp_store();
         let file = dir.path().join("wan-identity").join("wan.db");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_file_is_owner_only() {
+        let (dir, _store) = temp_store();
+        let folder = dir.path().join("wan-identity");
+        for path in [folder.join("wan.db"), folder] {
+            let sddl = agentmux_common::owner_only::sddl_of(&path).unwrap();
+            assert!(sddl.starts_with("D:P") && !sddl.contains(";;;BA)"), "{sddl}");
+            assert!(agentmux_common::owner_only::others_who_can_open(&path).unwrap().is_empty(), "{sddl}");
+        }
     }
 }

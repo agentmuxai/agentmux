@@ -13,6 +13,11 @@
 //!   .../contents/f`, `POST .../releases`) would only fail at GitHub with "Resource not accessible by integration". It
 //!   is refused here instead, naming the command that does the job: `git push`, `gh pr merge --delete-branch`.
 //!
+//! - `gh push-workflows --reason "<why>"` is not a `gh` command: it asks srv (`POST /api/v1/github/workflow-grant`) to let this
+//!   agent's `git push` change `.github/workflows` in one repository for ten minutes. GitHub refuses such a push for a token
+//!   without workflows write, which is every agent's unless the person listed it; this is the reasoned, recorded way to ask
+//!   for the one push, like `gh-agent sudo`. `--end` ends it early.
+//!
 //! `github-container -- <gh args>` is what the `gh` function calls for a container's command. It exits 0 when it did the
 //! job, 1 when it refused or failed (the reason on stderr), and 3 when the command is not one of these and `gh` should
 //! run as usual.
@@ -121,7 +126,12 @@ fn repo_of_flag(value: Option<&str>) -> Result<(String, String), String> {
 /// The repository a merge is on: the one the merge names, else a leading `-R`, else `GH_REPO`, else the working
 /// directory's. A `GH_REPO` that is not a plain repository is refused, not replaced by the working directory's.
 fn merge_repo(merge: &Merge, lead_repo: Option<(String, String)>) -> Result<(String, String), String> {
-    if let Some(found) = merge.repo.clone().or(lead_repo) {
+    resolve_repo(merge.repo.clone(), lead_repo)
+}
+
+/// [`merge_repo`] for any command: `named` is the command's own repository, `lead_repo` a `-R` in front of it.
+fn resolve_repo(named: Option<(String, String)>, lead_repo: Option<(String, String)>) -> Result<(String, String), String> {
+    if let Some(found) = named.or(lead_repo) {
         return Ok(found);
     }
     if let Some(env) = std::env::var("GH_REPO").ok().filter(|r| !r.is_empty()) {
@@ -238,6 +248,11 @@ pub fn lead_repo_flag(args: &[String]) -> Option<(Option<(String, String)>, &[St
 
 /// `github-container -- <gh args>`.
 pub fn run_github_container(gh_args: &[String]) -> i32 {
+    if let Some((lead_repo, rest)) = lead_repo_flag(gh_args) {
+        if rest.first().map(String::as_str) == Some("push-workflows") {
+            return run_push_workflows(rest, lead_repo);
+        }
+    }
     if !narrowing_machine(std::env::var("AGENTMUX_PUBLISH_GUARD").ok().as_deref()) {
         return NOT_HANDLED;
     }
@@ -275,6 +290,78 @@ pub fn run_github_container(gh_args: &[String]) -> i32 {
             eprintln!("agentmux: gh pr merge #{} on {owner}/{repo} was not done: {why}", merge.number);
             1
         }
+    }
+}
+
+/// What `gh push-workflows` asked for: the repository it names (else the working directory's), the reason, or to end it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WorkflowPush {
+    pub repo: Option<(String, String)>,
+    pub reason: String,
+    pub end: bool,
+}
+
+const PUSH_WORKFLOWS_USAGE: &str = "gh push-workflows --reason \"<what workflow change you are pushing>\" [-R OWNER/REPO]   (--end to end it early)";
+
+/// `gh push-workflows`'s arguments (`args` start with `push-workflows`).
+pub fn parse_push_workflows(args: &[String]) -> Result<WorkflowPush, String> {
+    let mut p = WorkflowPush::default();
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        let a = a.as_str();
+        match a {
+            "--end" => p.end = true,
+            "--reason" | "-m" => p.reason = it.next().cloned().ok_or_else(|| format!("--reason needs the reason. Usage: {PUSH_WORKFLOWS_USAGE}"))?,
+            "-R" | "--repo" => p.repo = Some(repo_of_flag(it.next().map(String::as_str))?),
+            _ if a.starts_with("--reason=") => p.reason = a["--reason=".len()..].to_string(),
+            _ if a.starts_with("--repo=") => p.repo = Some(repo_of_flag(Some(&a["--repo=".len()..]))?),
+            _ => return Err(format!("{a} is not an option of push-workflows. Usage: {PUSH_WORKFLOWS_USAGE}")),
+        }
+    }
+    if !p.end && p.reason.trim().is_empty() {
+        return Err(format!("say why: {PUSH_WORKFLOWS_USAGE}"));
+    }
+    Ok(p)
+}
+
+fn run_push_workflows(args: &[String], lead_repo: Option<(String, String)>) -> i32 {
+    let parsed = parse_push_workflows(args).and_then(|p| resolve_repo(p.repo.clone(), lead_repo).map(|r| (p, r)));
+    let (push, (owner, repo)) = match parsed {
+        Ok(found) => found,
+        Err(why) => {
+            eprintln!("agentmux: gh push-workflows not run: {why}");
+            return 1;
+        }
+    };
+    match ask_workflow_grant(&owner, &repo, &push) {
+        Ok(said) => {
+            println!("{said}");
+            0
+        }
+        Err(why) => {
+            eprintln!("agentmux: gh push-workflows on {owner}/{repo} was not done: {why}");
+            1
+        }
+    }
+}
+
+/// The request srv gets: a repository and a reason (or to end), nothing else.
+pub fn workflow_grant_body(owner: &str, repo: &str, p: &WorkflowPush) -> Value {
+    if p.end {
+        json!({ "owner": owner, "repo": repo, "revoke": true })
+    } else {
+        json!({ "owner": owner, "repo": repo, "reason": p.reason })
+    }
+}
+
+fn ask_workflow_grant(owner: &str, repo: &str, p: &WorkflowPush) -> Result<String, String> {
+    let client = WpsClient::from_env().ok_or_else(|| "AGENTMUX_LOCAL_URL / AGENTMUX_AUTH_KEY aren't set: run this from an agent's own shell".to_string())?;
+    let agent_token = std::env::var("AGENTMUX_AGENT_TOKEN").ok();
+    let rt = tokio::runtime::Runtime::new().map_err(|e| format!("couldn't start: {e}"))?;
+    match rt.block_on(client.post_json_status("/api/v1/github/workflow-grant", agent_token.as_deref(), &workflow_grant_body(owner, repo, p), Duration::from_secs(20))) {
+        Ok((status, answer)) if (200..300).contains(&status) => Ok(answer.get("message").and_then(Value::as_str).unwrap_or_default().to_string()),
+        Ok((status, answer)) => Err(answer.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("AgentMux refused ({status})"))),
+        Err(e) => Err(format!("couldn't reach AgentMux: {e}")),
     }
 }
 
@@ -335,6 +422,27 @@ mod tests {
         assert!(no(&["pr", "merge", "1", "--squash", "--rebase"]).contains("choose one"));
         assert!(no(&["pr", "merge", "https://github.com/o/r/issues/3"]).contains("by its number"));
         assert_eq!(parse_merge(&args(&["pr", "merge", "--help"])), Ok(Parsed::Help));
+    }
+
+    #[test]
+    fn push_workflows_takes_a_reason_a_repository_and_nothing_else() {
+        let p = parse_push_workflows(&args(&["push-workflows", "--reason", "fix the cron", "-R", "o/r"])).unwrap();
+        assert_eq!((p.reason.as_str(), p.repo, p.end), ("fix the cron", Some(("o".to_string(), "r".to_string())), false));
+        let p = parse_push_workflows(&args(&["push-workflows", "--reason=fix the cron", "--repo=o/r"])).unwrap();
+        assert_eq!(p.reason, "fix the cron");
+        assert!(parse_push_workflows(&args(&["push-workflows", "--end"])).unwrap().end);
+        let bad: [&[&str]; 5] = [&["push-workflows"], &["push-workflows", "--reason"], &["push-workflows", "--reason", "  "], &["push-workflows", "--reason", "x", "--admin"], &["push-workflows", "-R", "o/r/x", "--reason", "x"]];
+        for case in bad {
+            assert!(parse_push_workflows(&args(case)).is_err(), "{case:?}");
+        }
+    }
+
+    #[test]
+    fn the_workflow_request_to_srv_is_a_repository_and_a_reason() {
+        let body = workflow_grant_body("o", "r", &WorkflowPush { repo: None, reason: "fix the cron".into(), end: false });
+        assert_eq!(body, json!({ "owner": "o", "repo": "r", "reason": "fix the cron" }));
+        let end = workflow_grant_body("o", "r", &WorkflowPush { repo: None, reason: String::new(), end: true });
+        assert_eq!(end, json!({ "owner": "o", "repo": "r", "revoke": true }));
     }
 
     #[test]

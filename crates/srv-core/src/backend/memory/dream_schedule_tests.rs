@@ -48,6 +48,13 @@ fn each_hold_names_its_reason() {
     let capped = Candidate { spent_today_micro_usd: 500, ..cand(&d) };
     assert_eq!(hold_of(&capped, Signals { daily_cap_micro_usd: Some(500), ..quiet() }), hold::DAILY_CAP);
     assert_eq!(hold_of(&capped, Signals { daily_cap_micro_usd: Some(501), ..quiet() }), "ran");
+    // The fleet's budget holds every agent's dream, a person's too, and an unreached one holds nothing.
+    let fleet = |cap, spent| Signals { fleet_cap_micro_usd: cap, fleet_spent_micro_usd: spent, ..quiet() };
+    assert_eq!(hold_of(&cand(&d), fleet(Some(5_000), 5_000)), hold::NIGHTLY);
+    assert_eq!(hold_of(&cand(&d), fleet(Some(5_000), 4_999)), "ran");
+    assert_eq!(hold_of(&cand(&d), fleet(None, u64::MAX)), "ran", "no cap is no hold");
+    let asked = dream("d2", memory_kind::PERSONAL, trigger::PERSON, NOW);
+    assert_eq!(hold_of(&cand(&asked), fleet(Some(5_000), 5_000)), hold::NIGHTLY, "a dream a person asked for waits for the budget too");
 }
 
 #[test]

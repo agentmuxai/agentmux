@@ -139,6 +139,10 @@ vi.mock("./muxbus-sign-in", () => ({
     MUXBUS_SIGN_IN_SETTING: { id: "devices.muxbus", label: "MuxBus sign-in" },
     MuxBusSignIn: () => <div data-stand="MuxBusSignIn" />,
 }));
+vi.mock("./jekt-install-card", () => ({
+    JEKT_CARD_SETTING: { id: "devices.jekt_card", label: "Jekt card" },
+    JektInstallCard: () => <div data-stand="JektInstallCard" />,
+}));
 vi.mock("./pinned-senders", () => ({
     PINNED_SENDERS_SETTING: { id: "devices.pinned_senders", label: "Pinned senders" },
     PinnedSenders: () => <div data-stand="PinnedSenders" />,

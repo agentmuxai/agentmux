@@ -17,6 +17,8 @@ import { createSignal, Show, type JSX } from "solid-js";
 import type { BrowserViewModel } from "./browser-model";
 import { ActionLogPanel, BypassConfirm, BypassStrip, PlainStrip } from "./driven-by-strip-parts";
 import { createDrivenBy } from "./driven-by-strip-state";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 export function DrivenByStrip(props: { model: BrowserViewModel; agent: string }): JSX.Element {
     const t = createDrivenBy(props);
@@ -51,25 +53,27 @@ export function ActionLogStrip(props: { model: BrowserViewModel }): JSX.Element 
     const entries = () => props.model.actionsAtom().entries;
     // Whoever drove it last: the newest entry's agent.
     followAgentNames();
-    const agent = () => agentDisplayName(entries()[entries().length - 1]?.agent || "") || "The agent";
+    const agent = () => agentDisplayName(entries()[entries().length - 1]?.agent || "") || t("browserDriven.theAgent");
     return (
         <>
             <div class="browser-driven-by browser-driven-by--ended" role="status">
-                <i class="fa-solid fa-list" aria-hidden="true" />
-                <div class="browser-driven-by-message">
-                    <span>
-                        <b>{agent()}</b>'s actions here
-                    </span>
+                <div class="browser-driven-by-who">
+                    <i class="fa-solid fa-list" aria-hidden="true" />
+                    <div class="browser-driven-by-message">
+                        <span>
+                            <Rich k="browserDriven.actionsHere" params={{ agent: agent() }} />
+                        </span>
+                    </div>
                 </div>
                 <div class="browser-driven-by-actions">
                     <Button
                         density="compact"
                         class="browser-actions-log-button"
                         pressed={showLog()}
-                        title={`What ${agent()} did in this pane`}
+                        title={t("browser.driven.logTitle", { agent: agent() })}
                         onClick={() => setShowLog(!showLog())}
                     >
-                        Log ({props.model.actionsAtom().count})
+                        {t("browser.driven.log", { n: String(props.model.actionsAtom().count) })}
                     </Button>
                 </div>
             </div>

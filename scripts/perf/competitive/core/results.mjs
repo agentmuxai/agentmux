@@ -135,6 +135,27 @@ function summarizeGrowth(runs) {
     };
 }
 
+/**
+ * A product's memory runs may only be pooled when they measured the same thing: the metric of the newest valid memory or growth run, and
+ * the runs without the ones that measured another. With no such run the metric is null.
+ */
+function oneMetric(runs) {
+    const measured = (r) => r.kind === "memory" || r.kind === "growth";
+    const newest = runs.filter((r) => measured(r) && r.valid).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1);
+    const metric = newest?.metric ?? null;
+    return { metric, runs: runs.filter((r) => !measured(r) || r.metric === metric) };
+}
+
+/**
+ * The third marker is pooled only over launches that measured the same thing: the rule of the newest valid launch (none is the first
+ * echoed input), with the third marker of launches under another rule left out.
+ */
+function oneT3Rule(runs) {
+    const launches = runs.filter((r) => r.kind !== "memory" && r.kind !== "growth" && r.valid);
+    const rule = launches.sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1)?.t3Rule ?? null;
+    return { rule, runs: runs.map((r) => ((r.t3Rule ?? null) === rule ? r : { ...r, markers: { ...r.markers, t3Ms: null } })) };
+}
+
 /** The monthly summary of `runs`, which must all be from one host and one month. */
 export function summarizeRuns(runs, month) {
     if (runs.length === 0) throw new Error("no runs to summarize");
@@ -151,16 +172,20 @@ export function summarizeRuns(runs, month) {
     const products = {};
     for (const [id, of] of [...byProduct].sort(([a], [b]) => a.localeCompare(b))) {
         const versions = [...new Set(of.map((r) => r.product.version))].sort(compareVersions);
+        const pooled = oneMetric(of);
+        const t3 = oneT3Rule(of);
         products[id] = {
+            ...(pooled.metric ? { memoryMetric: pooled.metric } : {}),
+            ...(t3.rule ? { t3Rule: t3.rule } : {}),
             client: of[0].product.client,
             kind: of[0].product.kind,
             version: versions[versions.length - 1],
             versions,
             runs: of.length,
             validRuns: of.filter((r) => r.valid).length,
-            markers: summarizeMarkers(of),
-            memory: summarizeMemory(of),
-            growth: summarizeGrowth(of),
+            markers: summarizeMarkers(t3.runs),
+            memory: summarizeMemory(pooled.runs),
+            growth: summarizeGrowth(pooled.runs),
         };
     }
     const summary = { schemaVersion: SCHEMA_VERSION, month, host: { id: host.id, os: host.os, osBuild: host.osBuild }, products };

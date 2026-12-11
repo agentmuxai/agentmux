@@ -14,7 +14,7 @@ export function plainText(text: string, max: number = SHOWN_MAX): string {
         .join("");
 }
 
-/** What the credential-approval window asks, and what its buttons say. */
+/** What the saved sign-in question asks, and what its buttons say. */
 export type ApprovalWords = {
     /** The site and the realm as the window shows them (filtered and bounded). */
     origin: string;

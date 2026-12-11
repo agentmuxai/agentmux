@@ -13,16 +13,6 @@
 // the status bar.
 .notification,
 .notification-bubble {
-    &.hovered {
-        // Slight lift from `--modal-bg-color` so the row's hover state
-        // is visibly distinct from the popover surface beneath it
-        // (codex P2 on PR #531). Compositing the standard
-        // `--hover-bg-color` overlay onto the modal bg gives the same
-        // ~4% brightness bump the previous raw `#292929` hex provided
-        // without reintroducing a literal.
-        background: color-mix(in srgb, var(--modal-bg-color), var(--main-text-color) 4%);
-    }
-
     .notification-title {
         font-size: var(--text-base);
         font-style: normal;
@@ -32,6 +22,8 @@
         // Clear of the close and pin buttons (absolute, top right): a long
         // title ran under the pin.
         padding-right: 72px;
+        // A long unbroken word (an id, a path) breaks inside the box instead of running on under those buttons.
+        overflow-wrap: anywhere;
 
         &.green {
             color: var(--success-text-color);
@@ -54,6 +46,21 @@
         opacity: 0.7;
         // A message of several lines (the attention toast's, one agent a line).
         white-space: pre-line;
+        // The same for a message: a path with no space in it wraps at the box's edge.
+        overflow-wrap: anywhere;
+
+        // A toast with no title starts with its message, which is then the line beside the buttons.
+        &:first-child {
+            padding-right: 72px;
+        }
+    }
+
+    // The text beside the icon takes the width left and no more. A flex child's minimum width is its content's,
+    // so a long unbroken word made the column wider than the toast, and the line ran under the copy and close
+    // buttons and past the edge; with a minimum of 0 the title's and the message's own padding and wrapping apply.
+    .notification-text {
+        flex: 1 1 auto;
+        min-width: 0;
     }
 
     // "Toast closes in 7s" (toast-countdown.tsx).
@@ -163,9 +170,21 @@
     display: flex;
     flex-direction: column;
     position: relative;
+
+    // A slight lift from `--modal-bg-color` so the row's hover state is visibly
+    // distinct from the popover surface beneath it (codex P2 on PR #531).
+    // Compositing the standard `--hover-bg-color` overlay onto the modal bg gives
+    // the same ~4% brightness bump the previous raw `#292929` hex provided
+    // without reintroducing a literal.
+    &.hovered {
+        background: color-mix(in srgb, var(--modal-bg-color), var(--main-text-color) 4%);
+    }
 }
 
-// The floating toast card.
+// The floating toast card: the opposite of the theme (#49797). Its surface and its text are the theme's swapped
+// (theme.scss's --inverse-bg-color/--inverse-text-color), so a toast stands off the page behind it — light on a
+// dark theme, dark on a light one — instead of being the same colour as it, which is what made a toast easy to
+// miss.
 .notification-bubble {
     position: relative;
     display: flex;
@@ -174,8 +193,72 @@
     align-items: flex-start;
     gap: var(--space-3);
     border-radius: 0;
-    border: 0.5px solid var(--tint-4);
-    background: var(--modal-bg-color);
-    color: var(--main-text-color);
+    border: 0.5px solid color-mix(in srgb, var(--inverse-text-color) 14%, transparent);
+    background: var(--inverse-bg-color);
+    color: var(--inverse-text-color);
     box-shadow: 0px 8px 32px 0px rgba(0, 0, 0, 0.25);
+
+    // A step from the toast's own surface, the lift above in reverse: 4% of its text colour over it.
+    &.hovered {
+        background: color-mix(in srgb, var(--inverse-bg-color), var(--inverse-text-color) 4%);
+    }
+
+    // The line buttons' tint is the one thing that cannot come along: it is a wash of the label's own colour, which
+    // pulls the button's surface toward the label and costs the contrast the inverted surface has just bought. The
+    // line and the tone still carry the button; the fill stays the toast's. On the card, so the controls on its own
+    // edge have it too.
+    --ui-tint-rest: 0%;
+    --ui-tint-hover: 0%;
+
+    // What the toast holds reads the theme's own colours, tuned for the theme's surface; on the inverted one they
+    // are re-pointed at their inverse counterparts (theme.scss), so a link, a status title or icon and a
+    // line-style button keep their meaning and their contrast. The re-pointing is on this inner box, not on the
+    // card: a card about a pane with a backdrop carries the pane's tokens inline, and the inverse tokens are
+    // resolved on the card from them (backdrop/_aliases.scss) — re-pointing them there would make them resolve
+    // against themselves.
+    .notification-inner {
+        --main-text-color: var(--inverse-text-color);
+        --secondary-text-color: var(--inverse-secondary-text-color);
+        --link-color: var(--inverse-link-color);
+        --success-text-color: var(--inverse-success-text-color);
+        --warning-text-color: var(--inverse-warning-text-color);
+        --error-text-color: var(--inverse-error-text-color);
+        --error-color: var(--inverse-error-color);
+        --accent-color: var(--inverse-accent-color);
+        --accent-fg-color: var(--inverse-accent-fg-color);
+    }
+
+    // The message and the countdown are read on the inverted surface too, so they take its secondary colour at
+    // full opacity: the theme's 0.7/0.8 fade also faded a link inside a message below AA.
+    .notification-message,
+    .toast-countdown {
+        opacity: 1;
+        color: var(--secondary-text-color);
+    }
+
+    // The controls on the card's own edge are outside `.notification-inner`, so they take the inverted tokens here.
+    // The copy control is a line button of its own (a quiet one), so its tone tokens are set too, not just the
+    // span's colour: the button paints its own label.
+    .copy-btn {
+        color: var(--inverse-secondary-text-color);
+
+        .ui-button {
+            --ui-fg: var(--inverse-secondary-text-color);
+            --ui-fg-hover: var(--inverse-text-color);
+            --ui-tone: var(--inverse-text-color);
+        }
+
+        &.copied .ui-button {
+            --ui-fg: var(--inverse-success-text-color);
+        }
+    }
+
+    .pin-btn,
+    .lock-btn {
+        color: var(--inverse-secondary-text-color);
+    }
+
+    .close-btn {
+        --ui-close-fg: var(--inverse-secondary-text-color);
+    }
 }

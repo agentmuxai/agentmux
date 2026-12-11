@@ -38,6 +38,7 @@ POST /agentmux/reactive/register	Always
 POST /agentmux/reactive/unregister	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
+POST /agentmux/service/notice	Always
 POST /agentmux/work	Always
 POST /agentmux/work/:id/accept	Always
 POST /agentmux/work/:id/ask	Always
@@ -120,6 +121,7 @@ POST /api/v1/agent/self/mcp-health	Never
 POST /api/v1/agent/self/quit	Always
 POST /api/v1/agent/self/ready	Always
 POST /api/v1/agent/self/upgrade	Always
+POST /api/v1/agent/service-ask	Handler
 POST /api/v1/agent/skill	Always
 POST /api/v1/agent/spawn	Always
 POST /api/v1/agent/spawn_many	Always
@@ -145,6 +147,7 @@ POST /api/v1/fleet/bulk-stop	Always
 POST /api/v1/github/pr-merge	Always
 POST /api/v1/github/push-scan	Always
 POST /api/v1/github/token	Always
+POST /api/v1/github/workflow-grant	Always
 POST /api/v1/google/calendar	Always
 POST /api/v1/google/connect	Always
 POST /api/v1/google/connect/cancel	Always
@@ -250,6 +253,7 @@ POST /api/v1/ui/shortcuts/reset	Always
 POST /api/v1/ui/shortcuts/run	Always
 POST /api/v1/ui/shortcuts/set	Always
 POST /api/v1/ui/zoom/:action	Always
+POST /api/v1/vault/archive	Always
 POST /api/v1/vault/check	Always
 POST /api/v1/vault/generate	Always
 POST /api/v1/vault/health	Never
@@ -257,6 +261,7 @@ POST /api/v1/vault/history	Never
 POST /api/v1/vault/import	Always
 POST /api/v1/vault/import_batch	Always
 POST /api/v1/vault/list	Never
+POST /api/v1/vault/merge	Always
 POST /api/v1/vault/request	Always
 POST /api/v1/vault/rotate	Always
 POST /api/v1/vault/share	Always

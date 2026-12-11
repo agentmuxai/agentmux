@@ -90,10 +90,49 @@ fn a_host_command_and_the_things_not_given_yet_are_refused_with_a_reason() {
     assert!(host.contains("named allowance") && host.contains("`where: container`"), "{host}");
     assert!(parse(&node(json!({ "command": ["ls"], "where": "elsewhere" }))).is_err());
     assert!(parse(&node(json!({ "command": ["ls"], "where": "container" }))).is_ok());
-    for key in ["mounts", "hosts", "network", "vault", "secrets", "stdin"] {
+    for key in ["hosts", "network", "stdin"] {
         let err = parse(&node(json!({ "command": ["ls"], key: [] }))).unwrap_err();
         assert!(err.contains(key) && err.contains("not supported yet"), "{key}: {err}");
     }
+}
+
+#[test]
+fn a_secret_is_a_variable_name_and_a_vault_entry_written_in_the_graph() {
+    let ok = parse(&node(json!({ "command": ["deploy"], "secrets": { "DEPLOY_TOKEN": "api-key-deploy", "DB_PASS": "login-db.password" } }))).unwrap();
+    assert_eq!(ok.secrets.len(), 2);
+    assert!(ok.secrets.contains(&("DEPLOY_TOKEN".to_string(), "api-key-deploy".to_string())));
+    // Never in argv, and never an entry taken from a value, a version, a blank, or not text.
+    for (bad, why) in [
+        (json!({ "A B": "e" }), "not a name"),
+        (json!({ "T": "{{trigger.entry}}" }), "written in the drone"),
+        (json!({ "T": "api-key-x@previous" }), "no @version"),
+        (json!({ "T": "  " }), "is named"),
+        (json!({ "T": 5 }), "id of a Vault entry"),
+    ] {
+        let err = parse(&node(json!({ "command": ["x"], "secrets": bad }))).unwrap_err();
+        assert!(err.contains(why), "{why}: {err}");
+    }
+    assert!(parse(&node(json!({ "command": ["x"], "secrets": ["A"] }))).is_err());
+    // One name is a plain value or a secret, not both.
+    let both = parse(&node(json!({ "command": ["x"], "env": { "T": "plain" }, "secrets": { "T": "api-key-x" } }))).unwrap_err();
+    assert!(both.contains("both `env` and `secrets`"), "{both}");
+    let many: serde_json::Map<String, Value> = (0..9).map(|i| (format!("S{i}"), json!("api-key-x"))).collect();
+    assert!(parse(&node(json!({ "command": ["x"], "secrets": many }))).unwrap_err().contains("at most 8"));
+}
+
+#[test]
+fn a_secrets_value_is_not_in_the_composed_command() {
+    // The value is added when the command starts; what is composed from the graph holds the names only.
+    let n = node(json!({ "command": ["deploy", "--force"], "secrets": { "DEPLOY_TOKEN": "api-key-deploy" } }));
+    let (one, _) = compose(&n, &ExecutionScope::new()).unwrap();
+    assert!(one.env.is_empty() && !one.argv.iter().any(|a| a.contains("DEPLOY_TOKEN")));
+}
+
+#[test]
+fn the_output_is_cleaned_of_a_granted_value_before_it_is_kept() {
+    let scrubber = crate::backend::vault::scrub::Scrubber::new(&[("api-key-deploy".to_string(), "tok-1234567890".to_string())]);
+    let out = scrubber.scrub("sent tok-1234567890 ok").into_owned();
+    assert!(!out.contains("tok-1234567890"), "{out}");
 }
 
 #[test]
@@ -139,4 +178,33 @@ fn a_long_error_is_cut_to_its_end() {
     let err = outcome_of(&done(1, "", &long), &[0]).unwrap_err();
     assert!(err.ends_with("the end") && err.contains('…'), "{err}");
     assert!(err.chars().count() < 400, "{}", err.chars().count());
+}
+
+#[test]
+fn a_run_step_is_given_only_the_folders_it_names_and_they_are_read_only_by_default() {
+    let spec = parse(&node(json!({ "command": ["ls", "/work"], "mounts": [{ "path": "/srv/repo", "to": "/work" }, { "path": "/srv/out", "to": "/out", "write": true }] }))).unwrap();
+    assert_eq!(spec.mounts.iter().map(|m| (m.to.as_str(), m.write)).collect::<Vec<_>>(), [("/work", false), ("/out", true)]);
+    assert!(parse(&node(json!({ "command": ["ls"] }))).unwrap().mounts.is_empty(), "none unless named");
+    assert!(parse(&node(json!({ "command": ["ls"], "mounts": "/srv/repo" }))).is_err());
+    assert!(parse(&node(json!({ "command": ["ls"], "mounts": [{ "path": "/srv/{{trigger.dir}}", "to": "/w" }] }))).is_err(), "a folder is written in the graph");
+    // The folders are looked at on the disk when the step runs, so the composed command has none yet.
+    let scope = ExecutionScope::with_trigger(json!({}));
+    let (one, _) = compose(&node(json!({ "command": ["ls"], "mounts": [{ "path": "/srv/repo", "to": "/work" }] })), &scope).unwrap();
+    assert!(one.mounts.is_empty());
+}
+
+#[test]
+fn a_run_step_may_pin_files_inside_its_folders() {
+    let good = "a".repeat(64);
+    let spec = parse(&node(json!({
+        "command": ["sh", "/work/build.sh"],
+        "mounts": [{ "path": "/srv/repo", "to": "/work" }],
+        "pin": [{ "path": "/work/build.sh", "sha256": good }],
+    })))
+    .unwrap();
+    assert_eq!(spec.pins.len(), 1);
+    assert!(parse(&node(json!({ "command": ["ls"] }))).unwrap().pins.is_empty());
+    // A pin names a file in a folder the step is given, so one with no folder is refused.
+    let err = parse(&node(json!({ "command": ["ls"], "pin": [{ "path": "/work/build.sh", "sha256": good }] }))).unwrap_err();
+    assert!(err.contains("mounts"), "{err}");
 }

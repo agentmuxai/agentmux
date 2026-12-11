@@ -13,6 +13,13 @@
 
 pub mod acp;
 pub mod acp_prelaunch;
+mod acp_auth;
+mod agy_home;
+mod grok_route;
+mod hermes_home;
+mod hermes_model_block;
+mod pi_route;
+mod route_home;
 pub mod acp_mcp;
 pub mod agent_lock;
 pub mod app_server;
@@ -869,7 +876,11 @@ pub fn deliver_agent_message_from(
     let ctrl =
         get_controller(block_id).ok_or_else(|| format!("no controller for block {block_id}"))?;
     // The person's own words carry the mark only srv writes; every other origin has its marker in the text already.
-    let message = from.as_model_text(message);
+    let marked = from.as_model_text(message);
+    let names = [ctrl.agent_id(), ctrl.stable_agent_id()];
+    let names: Vec<&str> = names.iter().flatten().map(String::as_str).collect();
+    crate::backend::jekt_quotes::note_person_input(&from, &names, message, &marked);
+    let message = marked;
     // srv's held `[AgentMux]` notes go with this message; they are held
     // again if it doesn't go, or goes as keystrokes.
     let (message, held) = crate::backend::reactive::held_notes::attach(block_id, &message);

@@ -49,6 +49,104 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
     assert_eq!(unknown, None);
 }
 
+/// A program that answers `usage` the way agy does signed in (exit 0 with the quota) or signed out (exit 1, "Please sign in").
+#[cfg(unix)]
+fn fake_agy(dir: &std::path::Path, signed_in: bool) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(if signed_in { "agy-in" } else { "agy-out" });
+    let body = if signed_in { "echo 'Weekly Limit Remaining 99%'" } else { "echo 'Error: Please sign in to view account usage.' >&2; exit 1" };
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// The environment's own answers about Google Cloud, so a runner's do not reach the test.
+#[cfg(unix)]
+fn clear_gcloud_env() {
+    for name in ["CLOUDSDK_CORE_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_CONFIG"] {
+        std::env::remove_var(name);
+    }
+}
+
+/// A gcloud configuration folder, with a project and Application Default Credentials, or neither.
+#[cfg(unix)]
+fn gcloud_dir(project: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    if let Some(project) = project {
+        std::fs::create_dir_all(dir.path().join("configurations")).unwrap();
+        std::fs::write(dir.path().join("configurations").join("config_default"), format!("[core]\nproject = {project}\n")).unwrap();
+        std::fs::write(dir.path().join("application_default_credentials.json"), "{}").unwrap();
+    }
+    dir
+}
+
+/// The three ways an agy agent signs in, in order: agy's own sign-in, Google Cloud's credentials with a project, and neither
+/// (the panel); and a route the person chose by hand is not second-guessed.
+#[cfg(unix)]
+#[tokio::test]
+async fn agy_is_signed_in_by_its_own_account_then_google_cloud_and_otherwise_asks() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (signed_in, signed_out) = (fake_agy(dir.path(), true), fake_agy(dir.path(), false));
+    let (with_cloud, without) = (gcloud_dir(Some("p-found")), gcloud_dir(None));
+    async fn ask(cli: &str, env: &[(&str, &str)]) -> super::CheckCliAuthResult {
+        let auth_env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        super::agy_auth_result(&super::CommandCheckCliAuthData { cli_path: cli.to_string(), auth_check_args: vec![], auth_env }).await
+    }
+    clear_gcloud_env();
+    std::env::set_var("CLOUDSDK_CONFIG", with_cloud.path());
+    let own = ask(&signed_in, &[]).await;
+    let cloud = ask(&signed_out, &[]).await;
+    let by_hand = ask(&signed_out, &[("GOOGLE_CLOUD_PROJECT", "mine")]).await;
+    std::env::set_var("CLOUDSDK_CONFIG", without.path());
+    let asks = ask(&signed_out, &[]).await;
+    std::env::remove_var("CLOUDSDK_CONFIG");
+
+    assert_eq!((own.authenticated, own.auth_method.as_deref()), (true, Some("Google account")));
+    assert_eq!((cloud.authenticated, cloud.auth_method.as_deref()), (true, Some("Google Cloud project p-found")));
+    assert_eq!((by_hand.authenticated, by_hand.auth_method.as_deref()), (true, Some("set in the agent's environment")));
+    assert_eq!((asks.authenticated, asks.auth_method), (false, None), "neither: the person is asked to sign in");
+}
+
+/// Antigravity CLI comes from Google's own installer and AgentMux installs none of it, so the copy on PATH is the one a launch
+/// runs, with no `cli:usepath`; a harness AgentMux does install is still not found on PATH until the person asks.
+#[tokio::test]
+async fn a_harness_agentmux_installs_nothing_of_is_found_on_path_without_the_setting() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let bin = tempfile::tempdir().unwrap();
+    for cli in ["agy", "claude", "grok"] {
+        let file = if cfg!(windows) { bin.path().join(format!("{cli}.cmd")) } else { bin.path().join(cli) };
+        std::fs::write(&file, if cfg!(windows) { "@echo off\r\n" } else { "#!/bin/sh\n" }).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![bin.path().to_path_buf()];
+    dirs.extend(std::env::split_paths(&old_path));
+    std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+
+    let agy = super::locate_provider_cli("agy").await;
+    let claude = super::locate_provider_cli("claude").await;
+    let grok = super::locate_provider_cli("grok").await;
+
+    std::env::set_var("PATH", old_path);
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    let agy = agy.expect("agy on PATH is found");
+    assert_eq!(agy.source, super::CliSource::SystemPath);
+    let found = std::fs::canonicalize(std::path::Path::new(&agy.path).parent().unwrap()).unwrap();
+    assert_eq!(found, std::fs::canonicalize(bin.path()).unwrap(), "{}", agy.path);
+    assert_eq!((claude, grok), (None, None), "AgentMux installs these: a copy on PATH is not theirs until asked for");
+    for (id, person) in [("agy", true), ("claude", false), ("grok", false), ("hermes", false), ("muse", false), ("no-such-provider", false)] {
+        assert_eq!(crate::backend::cli_download::is_person_installed(id), person, "{id}");
+    }
+}
+
 /// An agent made to run the copy on this computer finds the one on PATH whatever `cli:usepath` says, and as the user's own
 /// (never AgentMux's); the same lookup without that choice finds nothing, because AgentMux runs its own copy.
 #[tokio::test]

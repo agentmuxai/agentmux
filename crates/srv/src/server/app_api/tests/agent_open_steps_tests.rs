@@ -192,6 +192,33 @@ fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_
     assert!(retired.contains("no longer available"), "a harness AgentMux retired keeps its own sentence: {retired}");
 }
 
+/// An agent on Antigravity CLI with no copy of it on this computer is told where AgentMux looked and where Google's own
+/// installer is, never a path inside AgentMux's version folder, and nothing is installed.
+#[tokio::test]
+async fn an_agy_agent_with_no_agy_on_this_computer_is_told_where_it_looked_and_where_to_get_it() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let agy = providers::get_provider("agy").expect("the agy provider");
+    let found_on_this_machine = crate::server::cli_handlers::locate_provider_cli("agy").await.is_some();
+    let mut def = test_agent_def("agy-missing", "Agy Missing", "agy", "host", 1, "");
+    let store = store_with(&mut def);
+
+    let result = resolve_cli_path(&store, &def.id, agy).await;
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    if found_on_this_machine {
+        assert!(result.is_ok(), "{result:?}");
+    } else {
+        let err = result.unwrap_err();
+        assert!(err.starts_with("CLI_NOT_AVAILABLE") && err.contains("PATH") && err.contains("https://antigravity.google/cli"), "{err}");
+        let folder = providers::known_install_paths("agy")[0].display().to_string();
+        assert!(err.contains(&folder), "names where it looked: {err}");
+        assert!(!err.contains("node_modules") && !err.contains("versions"), "no path inside AgentMux's own folder: {err}");
+        assert!(!home.path().join("cli").exists(), "nothing was installed");
+    }
+}
+
 /// An agent made to run the copy on this computer gets that copy or an error saying so: never an install of AgentMux's own.
 /// `dsh` is a harness AgentMux installs itself, so a missing copy would otherwise start an install.
 #[tokio::test]

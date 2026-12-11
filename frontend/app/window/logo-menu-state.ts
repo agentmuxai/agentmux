@@ -95,8 +95,7 @@ function buildOpacityItems(): MenuItem[] {
 
 function buildWorkspacesItem(openWorkspaceItems: () => MenuItem[]): MenuItem {
     return {
-        // SPEC_WORKSPACES_2026_10_23.md §3.2. Import… and Export…
-        // replace Save layout… and Open layout….
+        // SPEC_WORKSPACES_2026_10_23.md §3.2. Export and Import are in Settings → Window → Workspaces.
         label: "Workspaces",
         icon: "grip",
         subItems: [
@@ -109,16 +108,6 @@ function buildWorkspacesItem(openWorkspaceItems: () => MenuItem[]): MenuItem {
                 label: "Open Workspace",
                 icon: "folder-open",
                 subItems: openWorkspaceItems(),
-            },
-            {
-                label: "Import…",
-                icon: "file-import",
-                onClick: workspaceAction((m) => m.importWorkspace()),
-            },
-            {
-                label: "Export…",
-                icon: "file-export",
-                onClick: workspaceAction((m) => m.exportWorkspace()),
             },
             { label: "", divider: true },
             {

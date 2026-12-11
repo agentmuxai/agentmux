@@ -65,6 +65,7 @@ import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { resetThemeAnsi } from "@/app/backdrop/ansi";
 import { getPaneScope } from "@/app/backdrop/scope";
 import { BlockFrame, buildPaneColorSubmenu } from "./blockframe";
+import { registerContextMenuRegion } from "./context-menu-region";
 
 registerPaneTab({
     apiVersion: 1,
@@ -105,6 +106,8 @@ type Over = {
     manageConnection?: boolean;
     dragging?: boolean;
     bodyItems?: any[];
+    /** The view's own menu layout (the agent conversation): sections it drops and its last rows. */
+    layout?: { omit?: string[]; tail?: any[] };
     /** The `bg` the view model reports: a terminal's own theme background, not the block's meta. */
     bg?: string;
     /** Mount for this block id (a second frame for a block that already has one) instead of a fresh block. */
@@ -142,6 +145,7 @@ function setup(over: Over = {}) {
         manageConnection: over.manageConnection ? util.createSignalAtom(true) : undefined,
         blockBg: over.bg ? () => ({ bg: over.bg }) : undefined,
         getBodyContextMenuItems: (ctx?: unknown) => over.bodyItems?.map((i) => ({ ...i, ctx })) ?? [],
+        ...(over.layout ? { bodyMenuLayout: () => over.layout } : {}),
     } as any;
     const blockRef = { current: null as HTMLDivElement | null };
     const onClick = vi.fn();
@@ -419,10 +423,34 @@ describe("the body's right-click menu", () => {
             "separator",
             "Magnify Pane",
             "Minimize to Header",
-            "Pin to window",
+            "Pin to window tab",
             "Close Pane",
           ]
         `);
+    });
+
+    it("a view's layout drops Magnify and Close Pane and ends the menu with Pin to window tab, then its tail", () => {
+        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["magnifyItem", "close"], tail: [{ label: "More" }] } });
+        fireEvent.contextMenu(frame(t.view.container), { clientX: 1, clientY: 2 });
+        const labels = h.menus[0].items.map((i) => i.label ?? i.type);
+        expect(labels).not.toContain("Magnify Pane");
+        expect(labels).not.toContain("Close Pane");
+        expect(labels.slice(-3)).toEqual(["separator", "Pin to window tab", "More"]);
+        // Minimize to Header was not asked to go, so it stays.
+        expect(labels).toContain("Minimize to Header");
+    });
+
+    it("a region that leaves the view's items out (the shell drawer) leaves its layout out too: no tail, and Magnify, Close and the pin stay with the pane's", () => {
+        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["magnifyItem", "close"], tail: [{ label: "More" }] } });
+        const drawer = document.createElement("div");
+        frame(t.view.container).appendChild(drawer);
+        const off = registerContextMenuRegion(drawer, { omit: ["viewItems", "clipboard", "split"] });
+        fireEvent.contextMenu(drawer, { clientX: 1, clientY: 2 });
+        const labels = h.menus[0].items.map((i) => i.label ?? i.type);
+        expect(labels).not.toContain("More");
+        expect(labels).not.toContain("Find");
+        expect(labels).toEqual(expect.arrayContaining(["Magnify Pane", "Pin to window tab", "Close Pane"]));
+        off();
     });
 
     it("does nothing for a drag preview", () => {

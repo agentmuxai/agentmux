@@ -50,6 +50,12 @@ export interface CliCatalogEntry {
     containerSupported: boolean;
     /** Default container image tag when containerSupported is true. */
     containerImage?: string;
+    /**
+     * False for a CLI whose usual sign-in is an account's, which a container does not carry: a new agent is then in a
+     * container only when the person or the template asks for one, not by the setting. Absent counts as true. Matches
+     * srv's `acp_start::container_by_default`.
+     */
+    containerByDefault?: boolean;
 }
 
 const CLI_CATALOG: CliCatalogEntry[] = [
@@ -107,8 +113,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "A flexible agent that can run on your choice of model — Claude, OpenAI, Google, and more. Pick this if you want to try different models against the same task, or if you have API keys from several providers and want to switch easily.",
         hostSupported: true,
-        // No container image built yet — host-only until agentmux/pi ships.
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "copilot",
@@ -134,8 +140,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "The most-used open-source coding agent. Works with 75+ model providers and comes with free models, so it runs before you sign in. Sign in with `opencode auth login` to use your own providers.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
     },
     {
         provider: "grok",
@@ -148,7 +154,35 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "xAI's coding agent. AgentMux installs it for you; then sign in with `grok login` (a Grok or X account: a SuperGrok or X Premium subscription on it is used; without one, it is free to try, with limits) or set XAI_API_KEY.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
+        // Its account sign-in is not carried into a container.
+        containerByDefault: false,
+    },
+    {
+        provider: "hermes",
+        displayName: "Hermes Agent",
+        icon: "H",
+        blurb: "Nous Research's open-source agent",
+        primaryContextFile: "AGENTS.md",
+        mcpSupport: "stdio+http",
+        popoverMarkdown:
+            "Nous Research's open-source agent. AgentMux installs it for you; then sign in with `hermes setup` (your own Nous Portal account or a provider key such as OpenRouter), or name an OpenAI-compatible endpoint in the agent's environment (`OPENAI_BASE_URL`, and `HERMES_MODEL` for the model it serves). Only its coding agent runs: its messaging gateway, cron and Kanban are never started.",
+        hostSupported: true,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
+        containerSupported: true,
+    },
+    {
+        provider: "agy",
+        displayName: "Antigravity CLI",
+        icon: "A",
+        blurb: "Google's coding agent",
+        primaryContextFile: "AGENTS.md",
+        mcpSupport: "stdio+http",
+        popoverMarkdown:
+            "Google's Antigravity coding agent, run unmodified through its own `agy acp`. Install it with Google's own installer (the card shows the command and can run it at your click), then sign in with your Google account (the sign-in panel runs `agy acp --login`), or let AgentMux use the Google Cloud credentials on this computer. AgentMux does not bundle it and never uses its sign-in or models outside it.",
+        hostSupported: true,
+        // A closed Google binary: no shared copy in a container yet.
         containerSupported: false,
     },
     {

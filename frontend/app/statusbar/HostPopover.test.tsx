@@ -21,8 +21,9 @@ vi.mock("@/app/util/menu-position", () => ({
         style: { position: "fixed", left: "0px", top: "0px" },
     })),
 }));
+const hostName = vi.hoisted(() => ({ value: "narko" }));
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => hostName.value,
     getApi: () => ({
         getAuthKey: () => "k",
         // The real CEF mapping, over the IPC mock below.
@@ -98,6 +99,7 @@ const muxbus = {
     loading: () => false,
     signingIn: () => false,
     error: () => null,
+    signInUrl: () => null,
     refresh: async () => {},
     connect: async () => {},
     cancel: () => {},
@@ -209,25 +211,27 @@ describe("HostPopoverPanel — Instance row and Data-path link", () => {
     });
 });
 
-describe("HostPopoverPanel — pairing a device", () => {
+describe("HostPopoverPanel — pairing a mobile device", () => {
     afterEach(() => {
         cleanup();
     });
 
     // The old QR carried the instance's full auth key in an
-    // `agentmux://connect` link; "Pair a device" replaces it (agentmux-mobile's
+    // `agentmux://connect` link; "Pair a mobile device" replaces it (agentmux-mobile's
     // SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2).
-    it("offers Pair a device and no longer shows the auth-key QR", () => {
+    it("offers Pair a mobile device and no longer shows the auth-key QR", () => {
         renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
-        expect(screen.getByRole("button", { name: "Pair a device" })).toBeEnabled();
+        fireEvent.click(screen.getByRole("button", { name: "Pair a mobile device" }));
+        expect(screen.getByRole("button", { name: "Show the QR code" })).toBeEnabled();
         expect(screen.queryByRole("button", { name: "Show QR code" })).not.toBeInTheDocument();
         expect(document.body.innerHTML).not.toContain("agentmux://connect");
     });
 
     it("explains that pairing needs LAN discovery while it is off", () => {
         renderPanel();
-        expect(screen.getByRole("button", { name: "Pair a device" })).toBeDisabled();
-        expect(screen.getByText(/Turn on LAN discovery to pair a device/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Pair a mobile device" }));
+        expect(screen.getByRole("button", { name: "Show the QR code" })).toBeDisabled();
+        expect(screen.getByText(/Turn on LAN discovery to pair a mobile device/)).toBeInTheDocument();
     });
 });
 
@@ -300,7 +304,7 @@ describe("MuxBus Cloud visibility setting", () => {
         expect(screen.queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
         // The Ports section and the LAN part are untouched.
         expect(screen.getByText("IPC")).toBeInTheDocument();
-        expect(screen.getByText("Pair a device")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Pair a mobile device" })).toBeInTheDocument();
     });
 
     it("panel: hides the sign-in prompt and the keychain notice for a signed-out user", () => {
@@ -405,6 +409,33 @@ describe("MuxBus Cloud visibility setting", () => {
         expect(panel.textContent).toContain("Pat (claimed) on pats-laptop wants to pair");
         expect(screen.getByRole("button", { name: "Pair" })).toBeInTheDocument();
         pairingMock.list = null;
+    });
+
+    it("trigger: a request from the Swarm opens the network panel, and a second one does not close it", async () => {
+        const { requestHostPopover } = await import("./host-popover-request");
+        const { queryByRole } = renderTrigger(signedIn);
+        expect(queryByRole("dialog")).toBeNull();
+        requestHostPopover();
+        await waitFor(() => expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument());
+        requestHostPopover();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument();
+    });
+
+    it("trigger: a request while the pill is hidden (no host name yet) opens nothing, now or when the name arrives", async () => {
+        const { requestHostPopover } = await import("./host-popover-request");
+        hostName.value = "unknown";
+        try {
+            renderTrigger(signedIn);
+            invokeCommandMock.mockClear();
+            requestHostPopover();
+            await new Promise((r) => setTimeout(r, 20));
+            expect(screen.queryByRole("dialog")).toBeNull();
+            // The open path was never taken, so nothing is left open for when the name arrives.
+            expect(invokeCommandMock).not.toHaveBeenCalledWith("get_host_info", expect.anything());
+        } finally {
+            hostName.value = "narko";
+        }
     });
 
     it("panel: no pairing block where this window cannot pair", () => {

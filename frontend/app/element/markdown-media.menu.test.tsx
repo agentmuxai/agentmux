@@ -21,6 +21,7 @@ vi.mock("@/app/element/local-media", async () => {
         ...actual,
         fetchMediaRange: async () => ({ blob: new Blob([new Uint8Array(8)]), total: 5_000_000 }),
         fetchMediaBlob: async () => new Blob([new Uint8Array(16)]),
+        fetchMediaBlobResult: async () => ({ blob: new Blob([new Uint8Array(16)]), etag: null, notModified: false }),
     };
 });
 vi.mock("@/app/motion/resize-contract", () => ({ withHeightContinuity: (_el: HTMLElement, fn: () => void) => fn() }));

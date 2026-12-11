@@ -12,6 +12,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import type { FilesModel } from "./files-model";
 import { opProgressParts } from "./files-ops";
 import { gitSummary } from "./files-view-text";
+import { t } from "@/app/i18n/i18n";
 
 export function FilesFooter(props: { model: FilesModel; summary: () => string }): JSX.Element {
     const model = props.model;
@@ -32,7 +33,7 @@ export function FilesFooter(props: { model: FilesModel; summary: () => string })
                             />
                         </span>
                         <Button tone="quiet" class="files-status-undo" onClick={() => model.ops.cancel(op.op_id)}>
-                            Cancel
+                            {t("filesFooter.cancel")}
                         </Button>
                     </div>
                 )}
@@ -48,7 +49,7 @@ export function FilesFooter(props: { model: FilesModel; summary: () => string })
                             {summary()}
                             <Show when={model.git()}>
                                 {(g) => (
-                                    <span class="files-git-summary" {...tip("git branch, commits ahead/behind its upstream, and changes under this folder")}>
+                                    <span class="files-git-summary" {...tip(t("filesFooter.gitTip"))}>
                                         <i class="fa fa-code-branch" aria-hidden="true" /> {gitSummary(g())}
                                     </span>
                                 )}
@@ -61,7 +62,7 @@ export function FilesFooter(props: { model: FilesModel; summary: () => string })
                             {msg().text}
                             <Show when={msg().undo}>
                                 <Button tone="quiet" class="files-status-undo" onClick={() => model.undo()}>
-                                    Undo
+                                    {t("filesFooter.undo")}
                                 </Button>
                             </Show>
                         </span>
@@ -70,6 +71,13 @@ export function FilesFooter(props: { model: FilesModel; summary: () => string })
             </div>
         </>
     );
+}
+
+/** What is already at the destination, and, when it is not the same kind as what is being moved or copied, what is. */
+function conflictText(destIsDir: boolean, sourceIsDir: boolean, moving: boolean): string {
+    if (destIsDir === sourceIsDir) return destIsDir ? t("filesFooter.sameFolder") : t("filesFooter.sameFile");
+    if (destIsDir) return moving ? t("filesFooter.folderMoved") : t("filesFooter.folderCopied");
+    return moving ? t("filesFooter.fileMoved") : t("filesFooter.fileCopied");
 }
 
 /** A copy or move found something already at the destination (§7.2). */
@@ -86,36 +94,35 @@ function ConflictDialog(props: {
     let first: HTMLButtonElement | undefined;
     return (
         <Modal open={true} scope="pane" size="sm" panelClass="files-conflict-panel" closeOnBackdropClick={false} onClose={props.onCancel} initialFocus={() => first ?? null}>
-            <ModalHeader title={`“${name()}” already exists here`} />
+            <ModalHeader title={t("filesFooter.exists", { name: name() })} />
             <ModalBody>
                 <div class="files-conflict-body">
                     <div>
-                        {c().dest_is_dir ? "A folder" : "A file"} with that name is already in the destination
-                        {c().source_is_dir && c().dest_is_dir ? "." : `${c().dest_is_dir !== c().source_is_dir ? `, and the one being ${props.op.kind === "move" ? "moved" : "copied"} is a ${c().source_is_dir ? "folder" : "file"}.` : "."}`}
+                        {conflictText(c().dest_is_dir, c().source_is_dir, props.op.kind === "move")}
                     </div>
                     <Show when={!c().source_is_dir && !c().dest_is_dir}>
                         <div class="files-conflict-sides">
-                            <div>Existing: {side(c().dest_size ?? undefined, c().dest_mtime ?? undefined)}</div>
-                            <div>Incoming: {side(c().source_size ?? undefined, c().source_mtime ?? undefined)}</div>
+                            <div>{t("filesFooter.existing", { facts: side(c().dest_size ?? undefined, c().dest_mtime ?? undefined) })}</div>
+                            <div>{t("filesFooter.incoming", { facts: side(c().source_size ?? undefined, c().source_mtime ?? undefined) })}</div>
                         </div>
                     </Show>
                     <label class="files-conflict-all">
-                        <input type="checkbox" checked={all()} onChange={(e) => setAll(e.currentTarget.checked)} /> Do this for every conflict
+                        <input type="checkbox" checked={all()} onChange={(e) => setAll(e.currentTarget.checked)} /> {t("filesFooter.all")}
                     </label>
                 </div>
             </ModalBody>
             <ModalFooter>
                 <Button ref={first} class="files-button" onClick={() => props.onResolve("keep_both", all())}>
-                    Keep both
+                    {t("filesFooter.keepBoth")}
                 </Button>
                 <Button class="files-button" onClick={() => props.onResolve("skip", all())}>
-                    Skip
+                    {t("filesFooter.skip")}
                 </Button>
                 <Button tone="danger" class="files-button files-button-danger" onClick={() => props.onResolve("replace", all())}>
-                    Replace
+                    {t("filesFooter.replace")}
                 </Button>
                 <Button class="files-button" data-modal-dismiss onClick={props.onCancel}>
-                    Stop
+                    {t("filesFooter.stop")}
                 </Button>
             </ModalFooter>
         </Modal>

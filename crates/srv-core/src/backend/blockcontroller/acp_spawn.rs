@@ -56,6 +56,47 @@ struct LineState {
     turn_over: bool,
 }
 
+/// The agent's process, on whichever side of Docker it runs: the three pipes of either are read and written by the same
+/// controller code, and the waiter ends either the same way (`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md` section 3).
+pub(super) enum AcpProcess {
+    /// A child of srv, in the block's process tracker.
+    Host(tokio::process::Child),
+    /// One long-lived exec in the agent's container (`container::acp_channel`), started by `acp_container`.
+    Container(crate::backend::container::acp_channel::ContainerAcpProcess),
+}
+
+impl AcpProcess {
+    /// The pid whose descendants are ended with it: a host process's own; a container's is not a pid of this machine.
+    fn root_pid(&self) -> Option<u32> {
+        match self {
+            AcpProcess::Host(child) => child.id(),
+            AcpProcess::Container(_) => None,
+        }
+    }
+
+    /// Ends the process and what it started.
+    async fn kill(&mut self) {
+        match self {
+            AcpProcess::Host(child) => {
+                let _ = agentmux_common::process::kill_child_and_group(child).await;
+            }
+            AcpProcess::Container(process) => process.kill().await,
+        }
+    }
+
+    /// Waits for the process to end: its exit code (`-1` when none was reported) and, when the code alone does not say why,
+    /// the reason.
+    async fn wait(&mut self) -> (i32, Option<String>) {
+        match self {
+            AcpProcess::Host(child) => (child.wait().await.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1), None),
+            AcpProcess::Container(process) => {
+                let exit = process.wait().await;
+                (exit.code, exit.reason)
+            }
+        }
+    }
+}
+
 impl AcpController {
     /// Start the child with its three pipes; it is in the block's process tracker before it runs.
     pub(super) fn launch_child(
@@ -109,7 +150,7 @@ impl AcpController {
     }
 
     /// Drain stderr with explicit error/EOF logging.
-    pub(super) fn spawn_stderr_drain(&self, stderr_pipe: tokio::process::ChildStderr) {
+    pub(super) fn spawn_stderr_drain<R: tokio::io::AsyncRead + Send + Unpin + 'static>(&self, stderr_pipe: R) {
         let block_id_stderr = self.block_id.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr_pipe).lines();
@@ -146,7 +187,7 @@ impl AcpController {
         msg_rx
     }
 
-    pub(super) fn spawn_stdin_writer(&self, stdin: tokio::process::ChildStdin, mut msg_rx: mpsc::Receiver<String>) {
+    pub(super) fn spawn_stdin_writer<W: tokio::io::AsyncWrite + Send + Unpin + 'static>(&self, stdin: W, mut msg_rx: mpsc::Receiver<String>) {
         let block_id_stdin = self.block_id.clone();
         tokio::spawn(async move {
             let mut stdin = tokio::io::BufWriter::new(stdin);
@@ -168,7 +209,7 @@ impl AcpController {
     }
 
     /// Reads NDJSON lines from the agent and broadcasts them via MPS.
-    pub(super) fn spawn_stdout_reader(&self, stdout: tokio::process::ChildStdout) {
+    pub(super) fn spawn_stdout_reader<R: tokio::io::AsyncRead + Send + Unpin + 'static>(&self, stdout: R) {
         let block_id_stdout = self.block_id.clone();
         let broker_clone = self.broker.clone();
         let filestore_clone = self.filestore.clone();
@@ -217,18 +258,24 @@ impl AcpController {
         });
     }
 
-    pub(super) fn spawn_process_waiter(&self, mut child: tokio::process::Child, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
+    pub(super) fn spawn_process_waiter(&self, process: AcpProcess, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
         let generation = self.begin_process();
+        self.wait_for_process(generation, process, kill_rx);
+    }
+
+    /// The waiter of the process that began `generation` (`begin_process`).
+    pub(super) fn wait_for_process(&self, generation: u64, mut process: AcpProcess, kill_rx: tokio::sync::oneshot::Receiver<bool>) {
         let block_id_wait = self.block_id.clone();
         let inner_wait = self.inner.clone();
         let broker_wait = self.broker.clone();
         let health_wait = self.health_monitor.clone();
+        let (filestore_wait, mstore_wait) = (self.filestore.clone(), self.mstore.clone());
         let outstanding_prompt_ids_wait = self.outstanding_prompt_ids.clone();
-        let root_pid = child.id();
+        let root_pid = process.root_pid();
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
-                    let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
+                    process.kill().await;
                     tracing::info!(block_id = %block_id_wait, "ACP process killed");
                     reap_children_of(&block_id_wait, root_pid);
 
@@ -265,11 +312,11 @@ impl AcpController {
                         super::super::publish_controller_status(broker, &status);
                     }
                 }
-                status = child.wait() => {
-                    let exit_code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+                (exit_code, reason) = process.wait() => {
                     tracing::info!(
                         block_id = %block_id_wait,
                         exit_code = exit_code,
+                        reason = reason.as_deref().unwrap_or(""),
                         "ACP process exited"
                     );
                     reap_children_of(&block_id_wait, root_pid);
@@ -281,8 +328,10 @@ impl AcpController {
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
                     AcpController::set_status(&mut inner, STATUS_DONE);
+                    let in_container = inner.in_container;
                     drop(inner);
 
+                    let turn_was_active = health_wait.is_active_turn();
                     health_wait.set_active_turn(false);
                     // See the matching comment in the kill_rx branch above —
                     // same reasoning applies to a natural process exit.
@@ -294,6 +343,11 @@ impl AcpController {
                         let status = agent_runtime_status(&block_id_wait, 0, STATUS_DONE, exit_code, false);
                         super::super::publish_controller_status(broker, &status);
                     }
+                    // A harness in a container says why it ended; one on this computer is seen by its exit code.
+                    if in_container {
+                        let end = super::container_start::HarnessEnd { code: exit_code, reason: reason.as_deref(), turn_was_active };
+                        end.note_in_pane(&block_id_wait, broker_wait.as_ref(), filestore_wait.as_ref(), &mstore_wait);
+                    }
                 }
             }
         });
@@ -302,6 +356,11 @@ impl AcpController {
     /// ACP v1 handshake: `initialize` only. Its result decides between
     /// `session/new` and `session/load`; the stdout reader sends that.
     pub(super) fn send_initialize(&self, working_dir: &str) {
+        self.send_initialize_at(session_cwd(working_dir));
+    }
+
+    /// [`send_initialize`](Self::send_initialize) for a session whose folder is `cwd` as the harness sees it.
+    pub(super) fn send_initialize_at(&self, cwd: String) {
         let init_id = self.next_id();
         let init_req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -312,7 +371,7 @@ impl AcpController {
         .to_string();
         let mut inner = self.inner.lock().unwrap();
         inner.init_request_id = Some(init_id);
-        inner.session_cwd = session_cwd(working_dir);
+        inner.session_cwd = cwd;
         if let Some(ref tx) = inner.stdin_tx {
             if tx.try_send(init_req).is_err() {
                 tracing::error!(block_id = %self.block_id, "[acp] initialize dropped — channel full or closed; agent will not start");
@@ -347,6 +406,7 @@ impl AcpStdoutReader {
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
             self.on_prompt_resolved(&json, &mut state);
+            self.note_provider_limit(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
             self.watch_commands(&json);
             if !state.replaying && !state.recovered_error {
@@ -482,12 +542,13 @@ impl AcpStdoutReader {
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false)
                 };
+                let in_container = inner.in_container;
                 let env = &inner.mcp_env;
-                let lookup = |k: &str| env.get(k).cloned().or_else(|| std::env::var(k).ok());
+                let lookup = |k: &str| env.get(k).cloned().or_else(|| if in_container { None } else { std::env::var(k).ok() });
                 let servers = inner.mcp_json.as_deref().map_or_else(Vec::new, |raw| {
                     let (http, sse) = (takes("http"), takes("sse"));
                     let path = env.get("PATH").map(String::as_str);
-                    let resolve = |c: &str| super::super::acp_mcp::resolve_command(c, path);
+                    let resolve = |c: &str| if in_container { None } else { super::super::acp_mcp::resolve_command(c, path) };
                     let mut servers = super::super::acp_mcp::acp_mcp_servers(raw, http, sse, resolve, lookup);
                     // dsh starts the MCP server with only the env listed here, not the agent's own.
                     super::super::acp_mcp::carry_agentmux_env(&mut servers, env);
@@ -497,7 +558,26 @@ impl AcpStdoutReader {
                 let resume = inner.resume_session_id.clone();
                 let loading = if restore != SessionRestore::No { resume.clone() } else { None };
                 let req = session_request(resume.as_deref(), restore, &inner.session_cwd, &inner.mcp_servers);
-                Some((req, loading))
+                // An agent on Application Default Credentials signs in first: its session request waits for the answer.
+                match super::super::acp_auth::authenticate_method(&inner.mcp_env) {
+                    Some(method) => {
+                        self.send_authenticate(&mut inner, method, (req, loading));
+                        None
+                    }
+                    None => Some((req, loading)),
+                }
+            } else if is(inner.authenticate_request_id) {
+                inner.authenticate_request_id = None;
+                let held = inner.after_authenticate.take();
+                if json.get("result").is_some() {
+                    held
+                } else {
+                    // Refused (no credentials found): no session will open, as when `session/new` is refused.
+                    inner.pending_prompt = None;
+                    inner.session_failed = true;
+                    state.turn_ended_by_error = true;
+                    None
+                }
             } else if is(inner.session_request_id) && json.get("error").is_some() && inner.loading_session.is_some() {
                 inner.loading_session = None;
                 state.recovered_error = true;
@@ -538,10 +618,30 @@ impl AcpStdoutReader {
         loaded
     }
 
+    /// Asks the agent to sign in with `method`, keeping `first` (its session request) for when it answers.
+    fn send_authenticate(&self, inner: &mut AcpInner, method: &str, first: ((&'static str, serde_json::Value), Option<String>)) {
+        let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        let (name, params) = super::super::acp_auth::authenticate_request(method);
+        inner.authenticate_request_id = Some(id);
+        inner.after_authenticate = Some(first);
+        let req = serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": name, "params": params }).to_string();
+        if let Some(ref tx) = inner.stdin_tx {
+            if tx.try_send(req).is_err() {
+                tracing::error!(block_id = %self.block_id_stdout, "[acp] authenticate dropped — channel full or closed; agent will not start");
+            }
+        }
+    }
+
     /// The provider of this reader's pane, from the store.
     fn pane_provider(&self) -> Option<String> {
         let block = self.mstore_clone.as_ref()?.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten()?;
         Some(crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "")).to_string())
+    }
+
+    /// Whether this reader's pane was launched on a model route.
+    fn on_route(&self) -> bool {
+        let block = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten());
+        block.is_some_and(|b| crate::backend::model_gateway::launch::pane_on_route(&b.meta))
     }
 
     /// What a message says of the harness's model and effort (`session/new`, `session/load`, `session/resume`, a
@@ -549,15 +649,15 @@ impl AcpStdoutReader {
     /// menu offers, the pane carries what it runs and can take, and the answer to a switch ends that switch's wait. A session
     /// that has just opened is then moved to what the person picked for the pane.
     fn observe_harness_options(&self, json: &serde_json::Value, opened: Option<&str>) {
-        let Some(config_options) = harness_options::config_options_of(json) else { return };
-        let options = harness_options::options_of(config_options);
+        let Some(options) = harness_options::options_in(json) else { return };
         let provider = self.pane_provider();
         if let Some(model) = provider.as_deref().and_then(|p| model_the_harness_reports(p, json)) {
             crate::backend::context_reading::observe_acp_model(&self.block_id_stdout, &model);
         } else {
             self.publish_effective(&options);
         }
-        if let Some(provider) = provider.as_deref() {
+        // On a route the harness lists the route's model, not its own: that list is not what its menu offers other agents.
+        if let Some(provider) = provider.as_deref().filter(|_| !self.on_route()) {
             harness_options::record(provider, harness_options::catalog_models(json.get("result").or_else(|| json.get("params")).unwrap_or(json), &options));
         }
         self.write_pane_options(&options);
@@ -603,6 +703,12 @@ impl AcpStdoutReader {
                 choice["model"] = model;
             }
         }
+        // On a route the model is the route's: a pick among the harness's own models does not apply to it.
+        if crate::backend::model_gateway::launch::pane_on_route(&block.meta) {
+            if let Some(picked) = choice.as_object_mut() {
+                picked.remove("model");
+            }
+        }
         let held = local_to_hosted_fallback(&choice, options);
         {
             let mut inner = self.inner_clone.lock().unwrap();
@@ -626,11 +732,14 @@ impl AcpStdoutReader {
         let Some(tx) = tx else { return };
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
-            let request = serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
-                "params": { "sessionId": session, "configId": config_id, "value": value },
-            });
+            let request = harness_options::switch_request(id, session, &config_id, &options.wire_value(&config_id, &value));
+            // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
+            if config_id == harness_options::MODELS_BLOCK_ID {
+                let (nobody, _) = tokio::sync::oneshot::channel();
+                self.inner_clone.lock().unwrap().option_switches.insert(id, (nobody, Some(value.clone())));
+            }
             if tx.try_send(request.to_string()).is_err() {
+                self.inner_clone.lock().unwrap().option_switches.remove(&id);
                 tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
             }
         }
@@ -644,12 +753,29 @@ impl AcpStdoutReader {
     /// The answer to a switch `switch_harness_option` sent: ends its wait, with the harness's own words when it refused.
     fn answer_option_switch(&self, json: &serde_json::Value) {
         let Some(id) = json.get("id").and_then(|v| v.as_u64()) else { return };
-        let Some(waiting) = self.inner_clone.lock().unwrap().option_switches.remove(&id) else { return };
+        let Some((waiting, moved_model)) = self.inner_clone.lock().unwrap().option_switches.remove(&id) else { return };
         let answer = match json.get("error") {
             Some(e) if !e.is_null() => Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("the harness refused").to_string()),
             _ => Ok(()),
         };
+        // A `session/set_model` answer is empty: the pane's model is what the switch asked for once the harness took it.
+        if let (Ok(()), Some(model)) = (&answer, moved_model) {
+            self.show_model_switched_to(model);
+        }
         let _ = waiting.send(answer);
+    }
+
+    /// Show `model` as the one the harness runs after a `session/set_model` it took (its answer carries no options).
+    fn show_model_switched_to(&self, model: String) {
+        let options = {
+            let mut inner = self.inner_clone.lock().unwrap();
+            if let Some(select) = inner.harness.model.as_mut() {
+                select.current = model;
+            }
+            inner.harness.clone()
+        };
+        self.publish_effective(&options);
+        self.write_pane_options(&options);
     }
 
     fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
@@ -1077,6 +1203,9 @@ fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options:
         name_of(&select.current)
     ))
 }
+
+#[path = "acp_quota.rs"]
+mod quota;
 
 #[cfg(test)]
 #[path = "acp_spawn_tests.rs"]

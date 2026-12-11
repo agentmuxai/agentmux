@@ -3,9 +3,10 @@
 
 /**
  * The agent pane's right-click menu (`AgentViewModel.getBodyContextMenuItems`):
- * Agent History and Quick Fork for the pane's conversation and Shut down, the one act
+ * Find, Agent History and Quick Fork for the pane's conversation and Shut down, the one act
  * that ends the agent (closing the pane keeps it running), stay at the top; the
- * agent's own settings are under "More": Seat…, Move to computer…, Container limits…,
+ * agent's own settings are under "More", the very last row of the menu, below the pane's
+ * "Pin to window tab" (`agentBodyMenuTail`): Seat…, Move to computer…, Container limits…,
  * Personal memory, and the "without asking" toggles ("Starts agents without asking" is
  * its Always allow, taken back here). The pane header has no
  * button of its own (SPEC_DROP_THE_AGENT_STASH_2026_10_24.md, D6). What the pane shows
@@ -28,74 +29,96 @@ export interface AgentBodyMenuHost {
     otherComputers?: boolean;
     /** Opens a modal in the pane's own layer; null while the pane's view isn't mounted. */
     openModal: ((req: ModalLayerRequest) => void) | null;
+    /** Opens the conversation's find bar, as its shortcut does (omitted: no bar is mounted, so no Find row). */
+    find?: () => void;
+    /** The find shortcut, shown beside the row. */
+    findShortcut?: string;
     quickFork: () => void;
     /** Shuts the pane's agent down (asks first when something would be lost). */
     shutDown: () => void;
 }
 
-export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
+/** The agent this menu is for, or undefined: no entry on the history tab itself (nothing to open, and no live agent to
+ *  edit) and none before an agent is loaded. */
+function menuAgentId(host: Pick<AgentBodyMenuHost, "meta">): string | undefined {
     const agentId = host.meta?.["agentId"] as string | undefined;
-    // No entry on the history tab itself (nothing to open, and no live agent to
-    // edit) and none before an agent is loaded.
-    if (!agentId || host.meta?.[HISTORY_TAB_FOR_META_KEY]) return [];
-    const items: ContextMenuItem[] = [
+    return !agentId || host.meta?.[HISTORY_TAB_FOR_META_KEY] ? undefined : agentId;
+}
+
+/** The pane shows a live agent's conversation (not the picker, not a history tab): what the conversation's own menu
+ *  layout and the pin-in-the-menu rule are for. */
+export function showsConversation(meta: Record<string, unknown> | undefined): boolean {
+    return menuAgentId({ meta }) !== undefined;
+}
+
+/** The top of the menu: Find, Agent History, Quick Fork, then Shut down. No separator at either end: the menu's builder
+ *  puts one between groups, and the menu drops any that would double or dangle. */
+export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
+    const agentId = menuAgentId(host);
+    if (!agentId) return [];
+    return [
+        ...(host.find ? [{ label: "Find", icon: MENU_ICON.find, sublabel: host.findShortcut || undefined, click: host.find }] : []),
         {
             label: "Agent History",
             icon: MENU_ICON.history,
             click: () => void openOrFocusHistoryTab({ currentBlockId: host.blockId, agentId }),
         },
         { label: "Quick Fork", icon: MENU_ICON.fork, click: host.quickFork },
+        { type: "separator" },
+        { label: "Shut down", icon: MENU_ICON.shutdown, click: host.shutDown },
     ];
-    // The agent's own settings hang off the saved definition; they sit under "More" so the top level keeps the three things done most.
-    if (host.hasDefinition) {
-        const agentName = (host.meta?.["agentName"] as string | undefined) || agentId;
-        const more: ContextMenuItem[] = [
-            {
-                label: "Seat…",
-                icon: MENU_ICON.seat,
-                click: () => host.openModal?.({ kind: "agent-seat", agentId, agentName }),
-            },
-            ...(host.otherComputers
-                ? [
-                      {
-                          label: "Move to computer…",
-                          icon: MENU_ICON.moveToComputer,
-                          click: () => host.openModal?.({ kind: "agent-move", agentId, agentName }),
-                      },
-                  ]
-                : []),
-            ...(isContainerAgentMode(host.meta?.["agentMode"])
-                ? [
-                      {
-                          label: "Container limits…",
-                          icon: MENU_ICON.seat,
-                          click: () => host.openModal?.({ kind: "agent-container-limits", agentId, agentName }),
-                      },
-                  ]
-                : []),
-            { label: "Personal memory", icon: MENU_ICON.memory, click: () => void openMemory("personal", { agentId }) },
-            { type: "separator" },
-            // The card's Always allow, shown and taken back here (spec §4).
-            {
-                label: "Starts agents without asking",
-                type: "checkbox",
-                checked: startsAgentsWithoutAsking(agentId),
-                click: () => void setStartsAgentsWithoutAsking(agentId, !startsAgentsWithoutAsking(agentId)).catch(() => {}),
-            },
-            // A Google "Always" can only be given on its card, so the entry is there to take it back.
-            ...(usesGoogleWithoutAsking(agentId)
-                ? [
-                      {
-                          label: "Uses Google without asking",
-                          type: "checkbox" as const,
-                          checked: true,
-                          click: () => void setUsesGoogleWithoutAsking(agentId, false).catch(() => {}),
-                      },
-                  ]
-                : []),
-        ];
-        items.push({ type: "separator" }, { label: "More", icon: MENU_ICON.more, type: "submenu", submenu: more });
-    }
-    items.push({ type: "separator" }, { label: "Shut down", icon: MENU_ICON.shutdown, click: host.shutDown }, { type: "separator" });
-    return items;
+}
+
+/** "More": the agent's own settings, the last row of the menu (below "Pin to window tab"). Nothing for a quick-launch
+ *  pane, whose agent has no saved definition. */
+export function agentBodyMenuTail(host: AgentBodyMenuHost): ContextMenuItem[] {
+    const agentId = menuAgentId(host);
+    if (!agentId || !host.hasDefinition) return [];
+    const agentName = (host.meta?.["agentName"] as string | undefined) || agentId;
+    const more: ContextMenuItem[] = [
+        {
+            label: "Seat…",
+            icon: MENU_ICON.seat,
+            click: () => host.openModal?.({ kind: "agent-seat", agentId, agentName }),
+        },
+        ...(host.otherComputers
+            ? [
+                  {
+                      label: "Move to computer…",
+                      icon: MENU_ICON.moveToComputer,
+                      click: () => host.openModal?.({ kind: "agent-move", agentId, agentName }),
+                  },
+              ]
+            : []),
+        ...(isContainerAgentMode(host.meta?.["agentMode"])
+            ? [
+                  {
+                      label: "Container limits…",
+                      icon: MENU_ICON.seat,
+                      click: () => host.openModal?.({ kind: "agent-container-limits", agentId, agentName }),
+                  },
+              ]
+            : []),
+        { label: "Personal memory", icon: MENU_ICON.memory, click: () => void openMemory("personal", { agentId }) },
+        { type: "separator" },
+        // The card's Always allow, shown and taken back here (spec §4).
+        {
+            label: "Starts agents without asking",
+            type: "checkbox",
+            checked: startsAgentsWithoutAsking(agentId),
+            click: () => void setStartsAgentsWithoutAsking(agentId, !startsAgentsWithoutAsking(agentId)).catch(() => {}),
+        },
+        // A Google "Always" can only be given on its card, so the entry is there to take it back.
+        ...(usesGoogleWithoutAsking(agentId)
+            ? [
+                  {
+                      label: "Uses Google without asking",
+                      type: "checkbox" as const,
+                      checked: true,
+                      click: () => void setUsesGoogleWithoutAsking(agentId, false).catch(() => {}),
+                  },
+              ]
+            : []),
+    ];
+    return [{ label: "More", icon: MENU_ICON.more, type: "submenu", submenu: more }];
 }

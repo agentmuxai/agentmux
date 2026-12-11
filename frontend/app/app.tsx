@@ -63,8 +63,6 @@ import { checkSeparatorParity, setupDprTracking } from "./init/dpr";
 import { NotificationBubbles } from "./notification/notificationbubbles";
 import { UpgradeOverlay } from "./upgrade/UpgradeOverlay";
 import { BrowserPaneOutsideClickBridge } from "./window/browser-pane-outside-click-bridge";
-import { CredentialApprovalWindow } from "./view/credential-approval/CredentialApprovalWindow";
-import { SshApprovalWindow } from "./view/ssh-approval/SshApprovalWindow";
 
 import "./app.scss";
 import "./element/custom-glyphs.scss";
@@ -403,29 +401,9 @@ const AppInner = () => {
     // Cold path (open_floating_pane_window) opens the window with floatingPaneId
     // in the URL from the start, so both paths are correct here.
     const IS_FLOATING_PANE = new URLSearchParams(window.location.search).has("floatingPaneId");
-    // The credential-approval subwindow (`open_subwindow` with
-    // `initial_view=credential-approval` — see `credential_broker` in
-    // agentmux-cef) is a cold-path-only window: unlike floatingPaneId,
-    // there's no pool-promote path that could inject this param after
-    // module load, so reading it once here (rather than at mount time) is
-    // safe. Checked BEFORE the client/windowData gate below — this window
-    // never opens a workspace/backend window object at all (see
-    // app-init.ts's guard against firing `pane.open` for this view), so it
-    // must never wait on atoms that will never populate.
-    const IS_CREDENTIAL_APPROVAL = new URLSearchParams(window.location.search).get("initialView") === "credential-approval";
-    // Same shape, for an agent's SSH access and its ssh's prompts (agentmux-cef
-    // `ssh_approval`).
-    const IS_SSH_APPROVAL = new URLSearchParams(window.location.search).get("initialView") === "ssh-approval";
     const client = atoms.client;
     const windowData = atoms.muxWindow;
     const isFullScreen = atoms.isFullScreen;
-
-    if (IS_CREDENTIAL_APPROVAL) {
-        return <CredentialApprovalWindow />;
-    }
-    if (IS_SSH_APPROVAL) {
-        return <SshApprovalWindow />;
-    }
 
     // Latches once client and window have both loaded; never resets (a
     // window's page is never re-initialized in place). Lets the fallback tell

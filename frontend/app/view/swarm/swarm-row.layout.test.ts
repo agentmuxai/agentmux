@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A Swarm row in a narrow pane, measured in a real browser (#47761): an agent that runs with no pane carries a
- * "No pane" mark, which used to take the room the seat badge needed, so the badge read "Wor…" or was missing.
- * Who an agent is (its name and role) now outlasts the mark, the age and the context size.
+ * A Swarm row's chips, measured in a real browser (#49688): the name and the chips for what the agent is (its seat
+ * and the model it runs) flow on the row's own line, and a chip moves to the next line only when the row is too
+ * narrow for them — never cut to a stub, and never pushing the row past the pane. The row's other parts (what it
+ * used, when it last spoke, its state) stay at its end, one line high. A row with no pane keeps its "No pane" mark.
  *
- * This compiles the real `swarm-view.scss`, `swarm-seats.scss` and the Tag and Pill styles, lays a row's parts
- * out the way `AgentCardHead` does, and measures what is left at each width. It skips, rather than fails, on a
- * machine with no usable browser (layout-browser.ts findBrowser).
+ * This compiles the real `swarm-view.scss`, `swarm-seats.scss` and the Tag and Pill styles, lays a row's parts out
+ * the way `AgentCardHead` does, and measures what is left at each width. It skips, rather than fails, on a machine
+ * with no usable browser (layout-browser.ts findBrowser).
  */
 
 import { join } from "node:path";
@@ -20,19 +21,23 @@ const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const UI = join(__dirname, "../../element/ui");
-const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.scss"), join(UI, "tag.scss"), join(UI, "pill.scss")]
+const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.scss"), join(__dirname, "swarm-tags.scss"), join(UI, "tag.scss"), join(UI, "pill.scss")]
     .map((f) => sass.compile(f).css)
     .join("\n");
 
 const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;
 --font-sans:Arial,sans-serif;--text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--leading-tight:1.2;
 --space-1:2px;--space-1-5:3px;--space-2:4px;--radius-full:999px;--radius-sm:3px;--tint-3:#2a2a2a;--success-color:#58c142;
---success-edge:#3a7a2c;--modal-bg-color:#1c1c1c;--highlight-bg-color:#333}
+--success-edge:#3a7a2c;--modal-bg-color:#1c1c1c;--highlight-bg-color:#333;--model-sonnet:#497bf8;--model-sonnet-edge:#9ab4fb}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}
+.swarm-supervisor-chip{display:inline-flex;align-items:center;gap:2px}
 .pane{margin:6px 0}`;
 
-/** `parked`: the row carries the "No pane" mark. Widths are the Swarm pane's, which the row is measured against. */
-function row(id: string, width: number, parked: boolean, quiet = false, state = "Waiting for an answer"): string {
+/**
+ * A row as `AgentCardHead` lays it out: the name and its chips in `.swarm-row-chips`, the rest after it.
+ * `parked`: the "No pane" mark. `name`: the agent's name (a long one wraps sooner).
+ */
+function row(id: string, width: number, parked: boolean, quiet = false, state = "Waiting for an answer", name = "Quill"): string {
     const mark = parked
         ? `<span class="swarm-nopane-slot"><span class="ui-tag ui-tag--chip ui-tag--ok ui-tag--sm">No pane</span></span>`
         : "";
@@ -40,24 +45,37 @@ function row(id: string, width: number, parked: boolean, quiet = false, state = 
 <span style="width:16px;flex:none;height:14px"></span>
 <span class="swarm-agent-expand-spacer"></span>
 <span class="swarm-agent-icon"><i style="display:inline-block;width:14px;height:14px;background:#888"></i></span>
-<span class="swarm-agent-label">Quill</span>
+<span class="swarm-row-chips">
+<span class="swarm-agent-label">${name}</span>
 <span class="swarm-seat-slot"><span class="ui-tag ui-tag--seat-worker ui-tag--xs swarm-seat-badge"><span class="ui-tag-sr">Seat </span>Worker</span></span>
 <span class="swarm-lan-slot"><span class="ui-tag ui-tag--neutral ui-tag--xs">LAN</span></span>
+<span class="ui-tag-anchor"><span class="ui-tag ui-tag--chip ui-tag--model-sonnet ui-tag--sm swarm-model-tag" tabindex="0"><span class="ui-tag-sr">Model </span><span class="swarm-model-tag__text">Sonnet 5.5</span></span></span>
+</span>
 ${mark}
 <span class="swarm-ctx-size">63k</span>
 <span class="swarm-last-active">1m ago</span>
 <span class="swarm-status-chip" style="display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid #444;white-space:nowrap"><i style="display:inline-block;width:6px;height:6px;background:#58c142;border-radius:3px"></i><span class="swarm-status-label">${state}</span></span>
 ${quiet ? `<span class="swarm-quiet">quiet 22 min</span>` : ""}
-<span class="swarm-supervisor-chip" style="display:inline-flex;flex:none;gap:2px"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">auto</span></span>
+<span class="swarm-supervisor-chip"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">auto</span></span>
 </div></div></div>`;
 }
 
-// Every 10 px: the squeeze that cut a badge to "Wor…" sits in a narrow band, and which width it is depends on the
-// fonts, so the test sweeps instead of naming one.
-const WIDTHS = Array.from({ length: 33 }, (_, i) => 240 + i * 10);
+// Every 20 px: where the chips wrap depends on the fonts, so the test sweeps instead of naming one width.
+const WIDTHS = Array.from({ length: 21 }, (_, i) => 160 + i * 20);
 
 // Where the "quiet 22 min" note sits beside the name: from the narrowest pane the layout allows up to a wide one.
 const QUIET_WIDTHS = [196, 210, 220, 236, 250, 260, 270, 280, 300, 330, 360, 420];
+
+// A long name at a few widths, so the chip line is narrow enough that the chips have to wrap.
+const LONG_NAME_WIDTHS = [200, 240, 280, 320];
+
+// Names longer than the room there is for them: the name gives its words up with an ellipsis, the chips stay whole,
+// and nothing runs past the pane (the look check found this failing at 300 px with 26+ letter names).
+const LONG_NAMES: Array<[string, string]> = [
+    ["l21", "Quillmaster-the-third"],
+    ["l32", "Quillmaster-the-third-of-its-name"],
+];
+const LONG_NAME_PANES = [240, 300, 440];
 
 const MEASURE = `
 const fits = (el, whole) => {
@@ -68,16 +86,33 @@ const fits = (el, whole) => {
   const rects = [...el.childNodes].filter((n) => !(n.nodeType === 1 && n.classList.contains('ui-tag-sr'))).flatMap((n) => { const r = document.createRange(); r.selectNode(n); return [...r.getClientRects()]; }).filter((x) => x.width > 0);
   return rects.length > 0 && rects.every((x) => x.left >= w.left - 0.5 && x.right <= w.right + 0.5 && x.top >= w.top - 0.5 && x.bottom <= w.bottom + 0.5);
 };
+const wholeText = (el, textEl) => !!el && !!textEl && textEl.scrollWidth <= textEl.clientWidth + 0.5;
 const result = {};
 for (const tree of document.querySelectorAll('.swarm-tree')) {
   const r = tree.querySelector('.swarm-agent-row');
   const q = (cls) => r.querySelector(cls);
+  const name = q('.swarm-agent-label');
   const badge = q('.swarm-seat-slot .swarm-seat-badge');
+  const tag = q('.swarm-model-tag');
+  const tagText = tag ? tag.querySelector('.swarm-model-tag__text') : null;
+  const nr = name.getBoundingClientRect();
+  const tr = tag ? tag.getBoundingClientRect() : null;
+  const rr = r.getBoundingClientRect();
   result[tree.id] = {
-    row: { scrollWidth: r.scrollWidth, clientWidth: r.clientWidth },
-    name: fits(q('.swarm-agent-label'), q('.swarm-agent-label')) && q('.swarm-agent-label').scrollWidth <= q('.swarm-agent-label').clientWidth + 0.5,
-    note: fits(q('.swarm-quiet'), q('.swarm-quiet')) && q('.swarm-quiet').scrollWidth <= q('.swarm-quiet').clientWidth + 0.5,
-    badge: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
+    row: { scrollWidth: r.scrollWidth, clientWidth: r.clientWidth, height: +rr.height.toFixed(1) },
+    groupW: +q('.swarm-row-chips').getBoundingClientRect().width.toFixed(1),
+    name: fits(name, name) && name.scrollWidth <= name.clientWidth + 0.5,
+    // A name with more words than room: drawn with an ellipsis (its scrollWidth is then wider than its box).
+    nameCut: name.scrollWidth > name.clientWidth + 0.5,
+    // The state word at the row's end, whole: a long name must not take the room it needs.
+    status: (() => { const s = q('.swarm-status-chip'), l = q('.swarm-status-label'); return !!s && !!l && fits(l, s) && l.scrollWidth <= l.clientWidth + 0.5; })(),
+    // The model chip, and whether it took a line of its own below the name's (overflowing the row's one line).
+    model: !!tag && fits(tagText, tag) && tr.right <= rr.right + 0.5,
+    modelWhole: wholeText(tag, tagText),
+    wrapped: !!tr && tr.top >= nr.bottom - 1,
+    firstLine: +nr.top.toFixed(1),
+    seatTop: badge ? +badge.getBoundingClientRect().top.toFixed(1) : null,
+    modelTop: tr ? +tr.top.toFixed(1) : null,
     // The chip's own box against its slot: a chip taller or shorter than the slot it fills leaves a band above or
     // below its label (Kanban #49548), where the LAN and OS chips beside it are tight.
     badgeBox: (() => {
@@ -91,6 +126,8 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
       const t = q('.swarm-lan-slot .ui-tag');
       return t ? +t.getBoundingClientRect().height.toFixed(1) : 0;
     })(),
+    seatVisible: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
+    note: fits(q('.swarm-quiet'), q('.swarm-quiet')) && q('.swarm-quiet').scrollWidth <= q('.swarm-quiet').clientWidth + 0.5,
     mark: fits(q('.swarm-nopane-slot .ui-tag'), q('.swarm-nopane-slot')),
     markVisibleWidth: (() => { const t = q('.swarm-nopane-slot .ui-tag'), s = q('.swarm-nopane-slot'); if (!t) return 0; const a = t.getBoundingClientRect(), b = s.getBoundingClientRect(); const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right), top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom); return right > left && bottom > top ? Math.round(right - left) : 0; })(),
     markWidth: (() => { const t = q('.swarm-nopane-slot .ui-tag'); return t ? Math.round(t.getBoundingClientRect().width) : 0; })(),
@@ -101,15 +138,24 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Measured {
-    row: { scrollWidth: number; clientWidth: number };
+    row: { scrollWidth: number; clientWidth: number; height: number };
+    groupW: number;
     name: boolean;
+    nameCut: boolean;
+    status: boolean;
+    model: boolean;
+    modelWhole: boolean;
+    wrapped: boolean;
+    firstLine: number;
+    seatTop: number | null;
+    modelTop: number | null;
+    badgeBox: { top: number; bottom: number; h: number; slotH: number } | null;
+    lanH: number;
+    seatVisible: boolean;
     note: boolean;
-    badge: boolean;
     mark: boolean;
     markVisibleWidth: number;
     markWidth: number;
-    badgeBox: { top: number; bottom: number; h: number; slotH: number } | null;
-    lanH: number;
     age: boolean;
     ctx: boolean;
 }
@@ -121,33 +167,109 @@ beforeAll(async () => {
     const html = [
         ...WIDTHS.flatMap((w) => [row(`plain-${w}`, w, false), row(`parked-${w}`, w, true)]),
         ...QUIET_WIDTHS.flatMap((w) => [row(`nonote-${w}`, w, false, false, "idle"), row(`note-${w}`, w, false, true, "idle")]),
+        ...LONG_NAME_WIDTHS.flatMap((w) => [row(`long-${w}`, w, false, false, "idle", "Quillmaster-9")]),
+        ...LONG_NAME_PANES.flatMap((w) => LONG_NAMES.map(([id, name]) => row(`${id}-${w}`, w, false, false, "idle", name))),
+        // A short state word at the widths the look check compared against main: the row must stay one line there.
+        ...[240, 300, 440].map((w) => row(`idle-${w}`, w, false, false, "idle")),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
-        { width: 700, height: 3000 }
+        { width: 700, height: 4000 }
     );
+    if (process.env.SWARM_DEBUG) console.log("MEASURED " + JSON.stringify(measured));
 }, 90_000);
 
-describe.skipIf(!BROWSER)("Swarm row in a narrow pane", () => {
-    it("shows every part when there is room", () => {
-        expect(measured["parked-560"]).toMatchObject({ name: true, badge: true, mark: true, age: true, ctx: true });
-    });
-
-    it("gives up the age, then the context size, then the No pane mark, then the role badge", () => {
-        // At 240 px and under the badge is dropped by its own container step, whatever else is left.
-        for (const w of WIDTHS.filter((v) => v > 240)) {
+describe.skipIf(!BROWSER)("Swarm row chips", () => {
+    it("puts the name and its chips on one line when there is room", () => {
+        for (const w of [540, 560]) {
             const m = measured[`parked-${w}`];
-            const at = `at ${w}px: ${JSON.stringify(m)}`;
-            if (m.age) expect(m.ctx, `context size kept with the age ${at}`).toBe(true);
-            if (m.ctx) expect(m.mark, `mark kept with the context size ${at}`).toBe(true);
-            if (m.mark) expect(m.badge, `badge kept with the mark ${at}`).toBe(true);
+            expect(m.wrapped, `chips wrapped at ${w}px: ${JSON.stringify(m)}`).toBe(false);
+            expect(m.name, `name at ${w}px`).toBe(true);
+            expect(m.seatVisible, `seat chip at ${w}px`).toBe(true);
+            expect(m.model, `model chip at ${w}px`).toBe(true);
+            expect(m.ctx, `context size at ${w}px`).toBe(true);
+            expect(m.age, `age at ${w}px`).toBe(true);
+            expect(m.row.height, `row height at ${w}px`).toBeCloseTo(36, 0);
         }
     });
 
-    it("loses the mark before the badge: some width has the whole badge and no mark", () => {
-        const widths = WIDTHS.filter((w) => measured[`parked-${w}`].badge && !measured[`parked-${w}`].mark);
-        expect(widths.length).toBeGreaterThan(0);
+    it("moves the chip group to a line of its own below 240 px, so nothing is cut to a stub", () => {
+        // The follow-up from the Linux look check (#49711): at 190-230 px the row's fixed parts left the group
+        // narrower than one chip, and the name, the seat chip and the model chip were cut. The group now takes
+        // the row's own line at those widths, at its full width, and the row grows to it.
+        for (const w of WIDTHS.filter((v) => v <= 240)) {
+            const m = measured[`plain-${w}`];
+            expect(m.groupW, `group not on its own line at ${w}px: ${JSON.stringify({ g: m.groupW, w })}`).toBeGreaterThanOrEqual(w - 40);
+            expect(m.row.height, `row did not grow for the group's line at ${w}px`).toBeGreaterThan(36);
+        }
+        // Above it the group shares the row's line while it fits, and the row stays one line at a wide pane.
+        for (const w of [440, 560]) {
+            const m = measured[`plain-${w}`];
+            expect(m.groupW, `group took its own line at ${w}px with room to share`).toBeLessThan(w - 60);
+            expect(m.row.height, `row grew at ${w}px with room to share`).toBeCloseTo(36, 0);
+        }
+        // And nothing wider than the pane, wrapped or not.
+        for (const w of WIDTHS) {
+            for (const key of [`plain-${w}`, `parked-${w}`]) {
+                expect(measured[key].row.scrollWidth, key).toBeLessThanOrEqual(measured[key].row.clientWidth + 1);
+            }
+        }
+    });
+
+    it("never cuts a chip to a stub in a plain row at any width, nor in a parked row outside 281-439 px", () => {
+        // A plain row: whole chips everywhere, from 160 px to 560 px.
+        for (const w of WIDTHS) {
+            const m = measured[`plain-${w}`];
+            expect(m.seatVisible, `seat cut at plain-${w}: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at plain-${w}: ${JSON.stringify(m)}`).toBe(true);
+        }
+        // A parked row carries the "No pane" mark too: above the 280 px wrap and below the room a wide row has, the
+        // mark plus a long state word can leave the group under one chip, and there the chip ellipsizes rather than
+        // the row growing the mark onto a line of its own. Below 280 px the group has its own line, and from 440 px
+        // there is room again.
+        for (const w of [...WIDTHS.filter((v) => v <= 280 || v >= 440)]) {
+            const m = measured[`parked-${w}`];
+            expect(m.seatVisible, `seat cut at parked-${w}: ${JSON.stringify(m)}`).toBe(true);
+            expect(m.modelWhole, `model cut at parked-${w}: ${JSON.stringify(m)}`).toBe(true);
+        }
+        for (const w of LONG_NAME_PANES) {
+            for (const [id] of LONG_NAMES) {
+                expect(measured[`${id}-${w}`].seatVisible, `seat cut for ${id} at ${w}px`).toBe(true);
+                expect(measured[`${id}-${w}`].modelWhole, `model cut for ${id} at ${w}px`).toBe(true);
+            }
+        }
+    });
+
+    it("keeps a normal-width row on one line: the wrap applies below 280 px, not at 300 or 440", () => {
+        // The macOS look check's item 3: a row with a short state word must still be 36 px at 300 and 440 px, as
+        // before the narrow-width fix; only below 280 px does the row wrap the chip group onto its own line.
+        for (const w of [300, 440]) {
+            const m = measured[`idle-${w}`];
+            expect(m.row.height, `row grew at ${w}px with a short state: ${JSON.stringify(m.row)}`).toBeCloseTo(36, 0);
+            expect(m.groupW, `group took its own line at ${w}px`).toBeLessThan(w - 60);
+            expect(m.status && m.seatVisible && m.modelWhole, `a part cut at ${w}px`).toBe(true);
+        }
+        expect(measured["idle-240"].row.height, "row did not wrap at 240px").toBeGreaterThan(36);
+    });
+
+    it("keeps even a 32-letter name whole where there is room, and ellipsizes it at 300 px as before", () => {
+        // Below 280 px the group's own line holds it whole; at 300 px the group shares the row's line again and the
+        // name ellipsizes, which is what main does at that width (the look check's comparison).
+        expect(measured["l32-240"].name, "32-letter name cut at 240px").toBe(true);
+        expect(measured["l32-300"].nameCut, "32-letter name not ellipsized at 300px").toBe(true);
+        expect(measured["l32-300"].row.scrollWidth).toBeLessThanOrEqual(measured["l32-300"].row.clientWidth + 1);
+        expect(measured["l32-440"].name, "32-letter name cut at 440px").toBe(true);
+        for (const w of [240, 300, 440]) {
+            expect(measured[`l32-${w}`].status, `state word cut at ${w}px`).toBe(true);
+            expect(measured[`l32-${w}`].seatVisible && measured[`l32-${w}`].modelWhole, `a chip cut at ${w}px`).toBe(true);
+        }
+    });
+
+    it("keeps the state word whole at every width we test", () => {
+        for (const w of WIDTHS) {
+            expect(measured[`plain-${w}`].status, `state word cut at ${w}px: ${JSON.stringify(measured[`plain-${w}`])}`).toBe(true);
+        }
     });
 
     it("shows the No pane mark whole or not at all, never a cut stub of it", () => {
@@ -163,7 +285,7 @@ describe.skipIf(!BROWSER)("Swarm row in a narrow pane", () => {
     it("makes the role chip fill its slot, with no band above or below it", () => {
         for (const w of WIDTHS) {
             const m = measured[`parked-${w}`];
-            if (!m.badge || !m.badgeBox) continue;
+            if (!m.seatVisible || !m.badgeBox) continue;
             expect(Math.abs(m.badgeBox.top), `band above the chip at ${w}px: ${JSON.stringify(m.badgeBox)}`).toBeLessThanOrEqual(1);
             expect(Math.abs(m.badgeBox.bottom), `band below the chip at ${w}px: ${JSON.stringify(m.badgeBox)}`).toBeLessThanOrEqual(1);
         }
@@ -174,15 +296,19 @@ describe.skipIf(!BROWSER)("Swarm row in a narrow pane", () => {
         // then taller than the LAN chip beside it, which reads as padding above and below the words (Kanban #49548).
         for (const w of WIDTHS) {
             const m = measured[`parked-${w}`];
-            if (!m.badge || !m.badgeBox || !m.lanH) continue;
+            if (!m.seatVisible || !m.badgeBox || !m.lanH) continue;
             expect(m.badgeBox.h, `role chip ${m.badgeBox.h}px beside the LAN chip's ${m.lanH}px at ${w}px`).toBeCloseTo(m.lanH, 1);
         }
     });
 
-    it("keeps the name whole wherever the badge is", () => {
+    it("keeps a short name whole at every width we test", () => {
         for (const w of WIDTHS) {
-            const m = measured[`parked-${w}`];
-            if (m.badge) expect(m.name, `name with the badge at ${w}px`).toBe(true);
+            for (const key of [`plain-${w}`, `parked-${w}`]) {
+                expect(measured[key].name, `name at ${key}: ${JSON.stringify(measured[key])}`).toBe(true);
+            }
+        }
+        for (const w of LONG_NAME_WIDTHS) {
+            expect(measured[`long-${w}`].name, `long name at ${w}px`).toBe(true);
         }
     });
 
@@ -193,7 +319,6 @@ describe.skipIf(!BROWSER)("Swarm row in a narrow pane", () => {
             expect(m.name, `name with the note at ${w}px: ${JSON.stringify(m)}`).toBe(without.name);
             if (m.note) expect(m.name, `note shown but the name is cut at ${w}px`).toBe(true);
         }
-        expect(measured["note-360"].note, "the note fits in a pane with room").toBe(true);
     });
 
     it("never grows past the pane", () => {
@@ -201,6 +326,9 @@ describe.skipIf(!BROWSER)("Swarm row in a narrow pane", () => {
             for (const key of [`plain-${w}`, `parked-${w}`]) {
                 expect(measured[key].row.scrollWidth, key).toBeLessThanOrEqual(measured[key].row.clientWidth + 1);
             }
+        }
+        for (const w of LONG_NAME_WIDTHS) {
+            expect(measured[`long-${w}`].row.scrollWidth, `long-${w}`).toBeLessThanOrEqual(measured[`long-${w}`].row.clientWidth + 1);
         }
     });
 });

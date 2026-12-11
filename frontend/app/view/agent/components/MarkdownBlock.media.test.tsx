@@ -18,10 +18,14 @@ vi.mock("@/util/app-api", () => ({ getApi: () => ({ getAuthKey: () => "k" }) }))
 import { AgentMediaProvider, AgentPaneProviders } from "../agent-media";
 import type { MarkdownNode } from "../../../agent-model/types";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { __resetImageBlobCache } from "@/app/element/markdown-media-images";
 
 const node: MarkdownNode = { type: "markdown", id: "m1", content: "After: ![toolbar](shots/after.png)" };
 
 beforeEach(() => {
+    // The image bytes are one module-wide cache: a case that mounts a path an earlier case loaded would otherwise be
+    // served from it and fetch nothing.
+    __resetImageBlobCache();
     h.fetch.mockReset().mockImplementation(async () => ({
         ok: true,
         headers: new Headers({ "Content-Length": "4" }),

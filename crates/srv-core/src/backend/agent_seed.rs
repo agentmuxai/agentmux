@@ -426,9 +426,32 @@ pub struct ReseedReport {
 }
 
 /// A seeded agent the manifest no longer lists goes with the reseed, unless it uses a harness AgentMux no longer offers
-/// (`providers::retired_reason`): that agent stays, with its history, and shows as unavailable instead of vanishing.
+/// (`providers::retired_reason`): that agent stays, with its history, and shows as unavailable instead of vanishing. One on a
+/// harness that is only superseded (`providers::superseded_by`) stays too, and keeps working: a new install is not seeded with
+/// it, and an existing one is not taken away.
 fn is_removed_by_reseed(agent: &AgentDefinition, manifest_ids: &std::collections::HashSet<&str>) -> bool {
-    agent.is_seeded == 1 && !manifest_ids.contains(agent.id.as_str()) && crate::backend::providers::retired_reason(&agent.provider).is_none()
+    agent.is_seeded == 1
+        && !manifest_ids.contains(agent.id.as_str())
+        && crate::backend::providers::retired_reason(&agent.provider).is_none()
+        && crate::backend::providers::superseded_by(&agent.provider).is_none()
+}
+
+/// What an earlier manifest called a seeded agent, by id: a seeded agent that still has that name is given the manifest's.
+/// A name the person chose is theirs and is kept.
+const EARLIER_SEED_NAMES: &[(&str, &str)] = &[("claude", "Claude"), ("codex", "Codex"), ("copilot", "Copilot")];
+
+/// Whether the seeded agent `id` still has the name an earlier manifest gave it, and the manifest names it otherwise now.
+fn has_earlier_seed_name(id: &str, name: &str, manifest_name: &str) -> bool {
+    name != manifest_name && EARLIER_SEED_NAMES.iter().any(|(earlier_id, earlier)| *earlier_id == id && *earlier == name)
+}
+
+/// The name a reseed gives a seeded agent: the manifest's for a new one or one that has the name an earlier manifest gave it,
+/// otherwise the one it has.
+fn seeded_name(existing: Option<&AgentDefinition>, def: &SeedAgent) -> String {
+    match existing {
+        Some(e) if !has_earlier_seed_name(&def.id, &e.name, &def.name) => e.name.clone(),
+        _ => def.name.clone(),
+    }
 }
 
 /// Re-seed if the manifest version is newer than what's in the DB.
@@ -439,7 +462,7 @@ fn reseed_if_needed(
 ) -> Result<Option<ReseedReport>, StoreError> {
     let existing = mstore.agent_def_list()?;
 
-    // Check if any seeded agent needs updating by comparing providers/descriptions
+    // Check if any seeded agent needs updating by comparing names and descriptions
     let manifest_ids: std::collections::HashSet<&str> =
         manifest.agents.iter().map(|a| a.id.as_str()).collect();
     let existing_map: std::collections::HashMap<&str, &AgentDefinition> =
@@ -454,7 +477,7 @@ fn reseed_if_needed(
             Some(existing_agent) => {
                 // Only compare identity fields, NOT provider/agent_type/environment
                 // which the user may have changed via the Agent settings UI.
-                if existing_agent.description != agent_def.description {
+                if existing_agent.description != agent_def.description || has_earlier_seed_name(&agent_def.id, &existing_agent.name, &agent_def.name) {
                     needs_reseed = true;
                     break;
                 }
@@ -485,7 +508,7 @@ fn reseed_if_needed(
         let mut agent = AgentDefinition {
             id: agent_def.id.clone(),
             slug: agent_def.id.clone(),
-            name: agent_def.name.clone(),
+            name: seeded_name(existing_map.get(agent_def.id.as_str()).copied(), agent_def),
             icon: agent_def.icon.clone(),
             provider: agent_def.provider.clone(),
             description: agent_def.description.clone(),
@@ -628,6 +651,20 @@ mod tests {
     }
 
     #[test]
+    fn a_seeded_agent_on_a_superseded_harness_is_kept_when_the_manifest_stops_listing_it() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        insert_tpl(&mstore, "tpl-claude", "Claude", 0);
+        insert_tpl(&mstore, "gemini", "Gemini", 0);
+        let mut gemini = mstore.agent_def_get("gemini").unwrap().unwrap();
+        gemini.provider = "gemini".to_string();
+        mstore.agent_def_update(&mut gemini).unwrap();
+        let manifest = manifest_with(&[("tpl-claude", "v1 desc")]);
+        assert!(reseed_if_needed(&mstore, &manifest).unwrap().is_none(), "nothing is removed, so nothing reseeds");
+        let left: Vec<String> = mstore.agent_def_list().unwrap().into_iter().map(|a| a.id).collect();
+        assert!(left.contains(&"gemini".to_string()), "{left:?}");
+    }
+
+    #[test]
     fn reseed_preserves_user_hidden_on_existing_templates() {
         // The user previously hid `tpl-claude`. A description-only
         // manifest change triggers a re-seed; the user's hide preference
@@ -648,6 +685,24 @@ mod tests {
         let tpl = after.iter().find(|a| a.id == "tpl-claude").unwrap();
         assert_eq!(tpl.user_hidden, 1, "hide preference must survive reseed");
         assert_eq!(tpl.description, "v2 desc", "description must update");
+    }
+
+    #[test]
+    fn the_earlier_name_of_a_seeded_agent_is_replaced_and_a_name_the_person_chose_is_kept() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        insert_tpl(&mstore, "claude", "Claude", 1);
+        insert_tpl(&mstore, "codex", "My Codex", 0);
+        let mut manifest = manifest_with(&[("claude", "v1 desc"), ("codex", "v1 desc")]);
+        manifest.agents[0].name = "Claude Code".to_string();
+        manifest.agents[1].name = "Codex CLI".to_string();
+
+        let report = reseed_if_needed(&mstore, &manifest).unwrap().expect("the earlier name reseeds");
+        assert_eq!((report.created, report.updated), (0, 2));
+        let claude = mstore.agent_def_get("claude").unwrap().unwrap();
+        assert_eq!(claude.name, "Claude Code");
+        assert_eq!(claude.user_hidden, 1, "the person's hide preference survives");
+        assert_eq!(mstore.agent_def_get("codex").unwrap().unwrap().name, "My Codex", "the person's own name is kept");
+        assert!(reseed_if_needed(&mstore, &manifest).unwrap().is_none(), "a second pass, and a person's own name, change nothing");
     }
 
     #[test]

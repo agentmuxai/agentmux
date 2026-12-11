@@ -1,0 +1,101 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//! Sending a Jekt v2 receipt for a message that was delivered here (draft part 1 section 7.4, part 3). Only for a message
+//! whose signed envelope asked for one (`receipt: true`), and only to the sender it came from.
+
+use super::AppState;
+use crate::backend::jekt_receipts::{self, State};
+use crate::backend::reactive::types::InjectionRequest;
+
+
+/// The message that carries a receipt line from the agent the message was for to the agent that sent it. `None` when `req`
+/// is not one that is owed a receipt: no sender is named.
+fn receipt_request(req: &InjectionRequest, line: String) -> Option<InjectionRequest> {
+    let sender = req.source_agent.as_deref().filter(|s| !s.is_empty() && *s != "cron")?;
+    Some(jekt_receipts::request(&req.target_agent, sender, line))
+}
+
+/// Whether `req` was delivered here and its signed envelope asked for a receipt: the receipt it is owed.
+fn owed(req: &InjectionRequest) -> Option<(String, String)> {
+    if req.message.starts_with(jekt_receipts::PREFIX) || req.delivery_tier.as_deref() != Some("lan") {
+        return None;
+    }
+    let due = req.v2.as_ref()?.due.as_deref()?;
+    Some((due.msg.clone(), due.env.clone()))
+}
+
+/// `req` was delivered to its agent: send the sender its `delivered` receipt, when one is owed. Never waits and never fails the
+/// delivery: it is made and sent on its own.
+pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
+    jekt_receipts::resend_landed(req.request_id.as_deref());
+    let Some((msg, env)) = owed(req) else { return };
+    let Some(shell) = receipt_request(req, String::new()) else { return };
+    let state = state.clone();
+    tokio::spawn(async move {
+        let Ok(me) = super::lan_pairing::me(&state).await else { return };
+        let at = agentmux_common::time::now_secs();
+        let Some(line) = jekt_receipts::make(&me.seed, &msg, &env, State::Delivered, None, at) else { return };
+        send(&state, InjectionRequest { message: line, ..shell }, &msg).await;
+    });
+}
+
+async fn send(state: &AppState, out: InjectionRequest, msg: &str) {
+    let answer = Box::pin(super::reactive::deliver(state, super::ReactiveAuthVia::FullAuthKey, "", out)).await;
+    tracing::debug!(msg, success = answer.get("success").and_then(|v| v.as_bool()), "a delivered receipt was sent");
+}
+
+/// Send a receipt the relay's delivery path made (a message that came by the cloud relay), in the background. Nothing is
+/// sent before the relay has been given the server's state.
+pub(super) fn send_relayed(req: InjectionRequest) {
+    let Some(state) = super::jekt_cold::relay_state() else { return };
+    let state = state.clone();
+    tokio::spawn(async move {
+        send(&state, req, "relayed").await;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::jekt_v2::{Delivery, Due};
+
+    fn arrived(tier: &str, asked: bool, text: &str) -> InjectionRequest {
+        InjectionRequest {
+            target_agent: "jack-target".into(),
+            source_agent: Some("jack-sender".into()),
+            message: text.into(),
+            delivery_tier: Some(tier.into()),
+            v2: Some(Delivery {
+                kind: "work",
+                reply: "optional",
+                priority: "normal",
+                expires: None,
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
+                quote: None,
+                service: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_receipt_is_owed_only_to_a_lan_message_whose_envelope_asked_for_one() {
+        assert_eq!(owed(&arrived("lan", true, "hello")), Some(("msg-owed-0001".to_string(), "hash".to_string())));
+        assert_eq!(owed(&arrived("lan", false, "hello")), None, "the sender did not ask");
+        assert_eq!(owed(&arrived("host", true, "hello")), None, "not from a LAN peer");
+        let text = format!("{}x", jekt_receipts::PREFIX);
+        assert_eq!(owed(&arrived("lan", true, &text)), None, "no receipt for a receipt");
+        let plain = InjectionRequest { delivery_tier: Some("lan".into()), ..Default::default() };
+        assert_eq!(owed(&plain), None, "a version 1 message has no envelope to ask");
+    }
+
+    #[test]
+    fn the_receipt_goes_from_the_receiving_agent_to_the_sending_agent_and_wants_no_answer() {
+        let out = receipt_request(&arrived("lan", true, "hello"), "line".into()).unwrap();
+        assert_eq!((out.source_agent.as_deref(), out.target_agent.as_str()), (Some("jack-target"), "jack-sender"));
+        assert_eq!((out.message.as_str(), out.reply.as_deref(), out.delivery_tier.as_deref()), ("line", Some("none"), Some("host")));
+        let mut unsourced = arrived("lan", true, "hello");
+        unsourced.source_agent = None;
+        assert!(receipt_request(&unsourced, "line".into()).is_none());
+    }
+}

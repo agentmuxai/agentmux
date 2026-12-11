@@ -458,10 +458,11 @@ async fn what_the_sender_declared_and_signed_reaches_the_marker_unchanged() {
     claim(&base, &agent, handler, pulled, true).await;
 
     let typed = typed.lock().unwrap().join("\n");
-    for label in ["FROM=camper", "TIER=sensitive", "DELIVERY=wan", "TRUST=network-claimed", "PRIORITY=high", "MSGID=inj-1"] {
+    for label in ["FROM=camper", "TIER=sensitive", "DELIVERY=wan", "TRUST=network-claimed", "PRIORITY=normal", "MSGID=inj-1"] {
         assert!(typed.contains(label), "{label} missing: {typed}");
     }
     assert!(!typed.contains("SIG="), "unsigned: no SIG label: {typed}");
+    assert!(!typed.contains("PRIORITY=high"), "a priority is only ever normal or urgent: {typed}");
     assert!(typed.contains("do the thing"));
 }
 

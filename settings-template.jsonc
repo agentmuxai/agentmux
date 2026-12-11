@@ -176,7 +176,7 @@
     // Switch to a window tab with less work up front: an agent pane waits until the tab is
     // drawn before it measures its transcript, and the live end of a transcript skips drawing
     // the rows that are off screen.
-    // "window:lighttabshow": false,
+    // "window:lighttabshow": true,
 
     // While the pointer rests on a window tab, draw the agent transcripts in it that changed
     // since you last saw it, one pane at a time, so the tab shows every pane at once when you
@@ -640,6 +640,21 @@
     // pane says which.
     // "dreams:maxtokens": 120000,
 
+    // Have a Dreams pass checked by a second model from another maker. "off": no second check,
+    // a pass waits for you. "review": the checker's verdicts are shown and a pass still waits
+    // for you to apply it. "autonomous": a pass that passes both checks is applied on its own,
+    // and any pass can be undone. Empty, not chosen: autonomous where a second model can check
+    // a pass, and off where none can.
+    // "dreams:mode": "",
+
+    // Where a Dreams pass's model call goes. "cli": the sign-in of the agent whose memory it
+    // reads. "bedrock": AgentMux's private cloud route.
+    // "dreams:route": "cli",
+
+    // The model that checks a Dreams pass, on the private cloud route. It must be from another
+    // maker than the model that proposed the pass, or the pass is held.
+    // "dreams:checkmodel": "openai.gpt-oss-120b-1:0",
+
     // Remove the files of an agent's ended Claude sessions (it moved to another session, or its
     // newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps
     // is proved to hold what they hold. On unless you turn it off; a session whose files the
@@ -821,6 +836,10 @@
     // Run agents' process trees at below-normal CPU priority, so their builds and tests yield
     // to AgentMux and your foreground apps.
     // "agent:belownormalpriority": true,
+
+    // Refuse an agent's credential when it is used by a process outside that agent's own
+    // processes.
+    // "agent:hostcredentialcheck": true,
 
     // The most memory, in GB, that one agent's processes may use together (Windows and Linux
     // only; not macOS). Past it, the agent's own processes are refused memory or ended, so a
@@ -1122,6 +1141,12 @@
     // means on); set false to refuse those sends, which leaves a send carrying an agent's own
     // token working. See docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §7.2.
     // "jekt:tokenless_sends": true,
+
+    // Refuse, at the sender, a Jekt v2 message that would cross the cloud relay with no key to
+    // seal it to: the sending agent is told in a sentence and nothing is sent, and the message
+    // is never sent unsealed instead. Default true (absent means on); set false to send such a
+    // message as an envelope with its words in it. Only the person changes it.
+    // "jekt:require_sealed": true,
 
     // -- Cloud and sharing --
 

@@ -6,7 +6,8 @@
 // the result, in a window of many agent panes, with and without agents streaming, before and after a change.
 //
 //   node scripts/perf/minimize-click-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12]
-//        [--repeat 4] [--merge-repeat 2] [--max-repeat 4] [--close-repeat 2] [--streaming 4] [--lines 1500] [--out DIR]
+//        [--repeat 4] [--merge-repeat 2] [--max-repeat 4] [--restore-repeat 4] [--close-repeat 2] [--streaming 4]
+//        [--lines 1500] [--out DIR]
 //
 // Drives a `task dev` build on its own isolated home over CDP (never the machine's own instance), as tab-switch-lab.mjs
 // does: one window tab of --agents scripted agents, each given a transcript of --lines lines. A measurement is one real
@@ -22,7 +23,9 @@
 //   - a CPU profile of the same 3 s, reduced to the functions with the most self time.
 // Cases: `chip` (Shift + click: the pane becomes a header chip, restored by the next click) and `merge` (a plain click:
 // the pane's tabs move into a neighbour, which cannot be restored, so each merge uses a pane of its own), each idle and
-// `busy` (--streaming agents are given a turn just before the click, so their panes are mid-stream).
+// `busy` (--streaming agents are given a turn just before the click, so their panes are mid-stream). `maximize` clicks the
+// pane's Magnify button and `restore` clicks it again from the maximized state (each maximized first, not counted): the
+// restore is where a tab's other panes come back, so its number is the one to read for a pane that was maximized.
 // With --patch (a patch of the frontend that Vite serves from the clone) the lab applies it and takes it off between
 // measurements, as tab-switch-lab.mjs does, so before and after are measured in one session on the same transcripts; the
 // tree must start with the patch NOT applied and ends as it started.
@@ -136,6 +139,15 @@ export const PROBE = `(() => {
   return true;
 })()`;
 
+/** The first frame after the last slow frame (a gap over 32 ms) that began at or after the press, in ms from the press. */
+function settledFrame(frames, t0) {
+  if (t0 == null) return null;
+  const after = (frames ?? []).filter((f) => f >= t0);
+  let settled = null;
+  for (let i = 1; i < after.length; i++) if (after[i] - after[i - 1] > 32) settled = after[i];
+  return settled == null ? null : Math.round(settled - t0);
+}
+
 /** The first frame that starts after the motion's event, in ms from the press; null when no motion was seen or no frame followed. */
 function movedFrame(raw, t0) {
   if (raw.moveAt == null || t0 == null) return null;
@@ -157,6 +169,9 @@ export function summarizeClick(raw) {
     presentation: click ? Math.round(click.start + click.dur - click.procEnd) : null,
     clickMs: click ? Math.round(click.dur) : null,
     changedAfter: raw.changedAt != null && t0 != null ? Math.round(raw.changedAt - t0) : null,
+    // From the press to the first frame after the last slow frame (a gap over 32 ms) that began after the press: when the
+    // page has stopped paying for the click and is drawing again. Null when no frame after the press was slow.
+    settledAfter: settledFrame(raw.frames, t0),
     // From the press to the first frame in which the pane is visibly leaving (a close's fade, or its ghost).
     animAfter: raw.animAt != null && t0 != null ? Math.round(raw.animAt - t0) : null,
     // From the press to the first transition or animation the page starts on a tile or a ghost (any control), and to the
@@ -312,9 +327,11 @@ function parseArgs(argv) {
     rounds: Number(get("--rounds", 1)),
     // Maximize (the pane's Magnify button; restored by a second click, which is not counted) and Close (a pane of its own
     // each, as for a merge). 0 leaves them out; by default all four controls are measured (a run with the defaults once
-    // left Maximize and Close out and answered nothing about them).
+    // left Maximize and Close out and answered nothing about them). Restore clicks the Magnify button again from the
+    // maximized state, which is the click that brings the tab's other panes back.
     maxRepeat: Number(get("--max-repeat", 4)),
     closeRepeat: Number(get("--close-repeat", 2)),
+    restoreRepeat: Number(get("--restore-repeat", 4)),
   };
 }
 
@@ -373,7 +390,10 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
   await sleep(WATCH_MS);
   const { profile } = await d.session.send("Profiler.stop");
   const raw = await d.eval(`window.__minLab.read()`);
-  return { click: summarizeClick(raw), top: topSelf(profile), callers: callersOf(profile, { n: 15 }), callers1s: callersOf(profile, { n: 15, windowMs: 1000 }) };
+  // What the app says about this same click, when the build carries the control timing line (controlTiming.ts): its `ms`
+  // is the click to the frame after the one that shows the result, which the page's own Event Timing cannot see.
+  const controlLine = await d.eval(`typeof __controlTrace === "function" ? (__controlTrace().slice(-1)[0] ?? null) : null`).catch(() => null);
+  return { click: summarizeClick(raw), controlLine, top: topSelf(profile), callers: callersOf(profile, { n: 15 }), callers1s: callersOf(profile, { n: 15, windowMs: 1000 }) };
 }
 
 /** Gives `n` agents a turn and lets their panes start streaming. */
@@ -464,6 +484,21 @@ async function main() {
           else console.log(`  maximize-${label}: ${up.skipped}`);
           await sleep(1500);
           await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
+          await sleep(1500);
+        }
+        // restore: maximize first (not counted), then click the same button from the maximized state and measure that
+        // click, which is the one that brings the tab's other panes back.
+        for (let i = 0; i < args.restoreRepeat; i++) {
+          if (busy) await startStreaming(d, panes, args.streaming);
+          const up = await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
+          if (up.skipped) {
+            console.log(`  restore-${label}: ${up.skipped}`);
+            break;
+          }
+          await sleep(1500);
+          const r = await clickOnce(d, chipPane.blockId, false, args.restMs, ".block-frame-magnify");
+          if (!r.skipped) (results[key][`restore-${label}`] ??= []).push(r);
+          else console.log(`  restore-${label}: ${r.skipped}`);
           await sleep(1500);
         }
         // close: a pane of its own each time, which cannot be brought back

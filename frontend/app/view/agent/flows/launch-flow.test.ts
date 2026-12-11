@@ -33,6 +33,7 @@ const hub = vi.hoisted(() => ({
     getMuxObjectAtom: vi.fn(),
     getObjectValue: vi.fn(),
     agentInput: vi.fn(),
+    getAgentContent: vi.fn(),
 }));
 
 vi.mock("@/app/errors/translate", () => ({
@@ -47,6 +48,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         GetIdentityAccountCommand: (...args: unknown[]) => hub.getIdentityAccount(...args),
         ControllerResyncCommand: (...args: unknown[]) => hub.controllerResync(...args),
         AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args),
+        GetAgentContentCommand: (...args: unknown[]) => hub.getAgentContent(...args),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -78,7 +80,7 @@ vi.mock("@/app/store/global", () => ({
 }));
 
 import { beginAgentOpen, finishAgentOpen, openTraceEnv, resetAgentOpenTracesForTests } from "../open-trace";
-import { runLaunchFlow } from "./launch-flow";
+import { RUNTIME_CHECK_ATTEMPTS, RUNTIME_CHECK_RETRY_MS, runLaunchFlow } from "./launch-flow";
 
 const claude = {
     id: "claude",
@@ -88,6 +90,7 @@ const claude = {
     authLoginCommand: ["auth", "login"],
     authType: "oauth",
     authConfigDirEnvVar: "CLAUDE_CONFIG_DIR",
+    baseUrlEnvVar: "ANTHROPIC_BASE_URL",
     requiresLoginTty: true,
     // No headlessLoginUrlUnsupported: mirrors the real catalog since
     // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for Claude
@@ -97,6 +100,7 @@ const claude = {
 } as any;
 
 beforeEach(() => {
+    hub.getObjectValue.mockReset();
     hub.resolveCli.mockReset().mockResolvedValue({ cli_path: "x", source: "found", version: "1.0" });
     hub.setMeta.mockReset().mockResolvedValue(undefined);
     hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: false });
@@ -172,6 +176,85 @@ describe("runLaunchFlow — no auto-login on Phase 2", () => {
         });
 
         expect(result).toBe("auth_failed");
+    });
+});
+
+describe("runLaunchFlow, an agent with its own model server", () => {
+    // srv takes the Claude sign-in out of such a spawn (spawn_env/endpoint.rs), so asking for one would
+    // stop a local-model agent for a login it never uses.
+    const pointedAt = (url: string, name = "ANTHROPIC_BASE_URL") =>
+        hub.getObjectValue.mockReturnValue({ meta: { "cmd:env": { [name]: url } } });
+    const run = () => runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} });
+
+    it("starts a host agent without checking or asking for a sign-in", async () => {
+        pointedAt("http://127.0.0.1:11434");
+        expect(await run()).toBe("success");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+    });
+
+    it("starts a container agent with no account bound", async () => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentMode: "container", agentId: "agent-1" } }));
+        pointedAt("http://models.lan:1234", "anthropic_base_url");
+        expect(await run()).toBe("success");
+    });
+
+    it.each(["https://api.anthropic.com", "https://API.anthropic.com:443/v1", "  "])(
+        "still asks for a sign-in when the address is %j",
+        async (url) => {
+            pointedAt(url);
+            expect(await run()).toBe("auth_failed");
+        },
+    );
+
+    it("still asks for a sign-in of a provider that takes no server address", async () => {
+        pointedAt("http://127.0.0.1:11434");
+        const result = await runLaunchFlow({ blockId: "block-1", provider: { ...claude, baseUrlEnvVar: undefined }, log: vi.fn() });
+        expect(result).toBe("auth_failed");
+    });
+});
+
+describe("runLaunchFlow, an Antigravity CLI agent whose person set a route in its environment", () => {
+    const agy = { ...claude, id: "agy", cliCommand: "agy", authCheckCommand: ["usage"], authType: "cli-managed", authConfigDirEnvVar: "AGENTMUX_AGY_HOME", baseUrlEnvVar: undefined } as any;
+    const withEnv = (env: Record<string, string>) => hub.getObjectValue.mockReturnValue({ meta: { "cmd:env": env } });
+
+    it("sends the route with the sign-in check, and only the route, so srv does not ask for a sign-in", async () => {
+        withEnv({ GEMINI_API_KEY: "vault:k1", AGENTMUX_AUTH_KEY: "secret", PATH: "/bin" });
+        hub.checkCliAuth.mockResolvedValue({ authenticated: true, auth_method: "set in the agent's environment" });
+        const result = await runLaunchFlow({ blockId: "block-1", provider: agy, log: vi.fn(), authEnv: {} });
+        expect(result).toBe("success");
+        expect(hub.checkCliAuth).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ auth_env: { GEMINI_API_KEY: "vault:k1" } }), expect.anything());
+    });
+
+    it("sends nothing of the agent's environment for an agent with no route, or for another harness", async () => {
+        withEnv({ PATH: "/bin", GOOGLE_CLOUD_LOCATION: "global" });
+        hub.checkCliAuth.mockResolvedValue({ authenticated: true });
+        await runLaunchFlow({ blockId: "block-1", provider: agy, log: vi.fn(), authEnv: {} });
+        expect(hub.checkCliAuth).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ auth_env: {} }), expect.anything());
+        withEnv({ GEMINI_API_KEY: "vault:k1" });
+        await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} });
+        expect(hub.checkCliAuth).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ auth_env: {} }), expect.anything());
+    });
+});
+
+describe("runLaunchFlow, an agent on a model route", () => {
+    // The route's key answers for it and srv's launch gate lets it through, so a sign-in would be asked for nothing.
+    const route = (content: string | null) => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentId: "agent-1" } }));
+        hub.getAgentContent.mockReset().mockResolvedValue(content === null ? null : { content });
+    };
+    afterEach(() => hub.getAgentContent.mockReset());
+    const run = () => runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} });
+
+    it("starts without checking or asking for a sign-in", async () => {
+        route('{"route":"openrouter","model":"z-ai/glm-5"}');
+        expect(await run()).toBe("success");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+        expect(hub.getAgentContent).toHaveBeenCalledWith({}, { agent_id: "agent-1", content_type: "agent:model_route" });
+    });
+
+    it("still asks an agent with no route to sign in", async () => {
+        route(null);
+        expect(await run()).toBe("auth_failed");
     });
 });
 
@@ -309,7 +392,7 @@ describe("runLaunchFlow — mount-time auth check resolves the linked account's 
         hub.checkCliAuth.mockResolvedValue({ authenticated: true, email: "user@example.com" });
         // What the launch put in cmd:env (agent-model.ts): kept, not replaced
         // (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
-        hub.getObjectValue.mockReturnValueOnce({
+        hub.getObjectValue.mockReturnValue({
             meta: { "cmd:env": { AGENTMUX_AGENT_ID: "loap-loap-2-loap-3", CLAUDE_CONFIG_DIR: "/stale" } },
         });
 
@@ -596,6 +679,54 @@ describe("runLaunchFlow — a container agent has no host CLI", () => {
         const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn() });
         expect(result).toBe("fatal");
         expect(hub.resolveCli).not.toHaveBeenCalled();
+    });
+
+    // The pane that read "Working…" for ever: a restart re-created the containers, the daemon answered the
+    // availability probe after its timeout, and the launch took that silence for "no runtime" and ended fatal,
+    // which leaves the pane not ready for good.
+    describe("a runtime check that gets no answer", () => {
+        const noAnswer = { status: "unavailable", probeFailed: true };
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("is not taken for a missing runtime: the launch goes on and starts the container", async () => {
+            hub.getCapability.mockReturnValue(noAnswer);
+            const log = vi.fn();
+            const run = runLaunchFlow({ blockId: "block-1", provider: claude, log, authEnv: {} });
+            await vi.advanceTimersByTimeAsync(RUNTIME_CHECK_RETRY_MS * RUNTIME_CHECK_ATTEMPTS);
+            const result = await run;
+
+            expect(result).toBe("success");
+            expect(hub.ensureCapability).toHaveBeenCalledTimes(RUNTIME_CHECK_ATTEMPTS);
+            expect(hub.agentInput).toHaveBeenCalledTimes(1);
+            expect(log).toHaveBeenCalledWith("docker", expect.stringContaining("could not confirm"), "warn");
+            expect(log).not.toHaveBeenCalledWith("docker", "Container runtime not found", "error");
+        });
+
+        it("is asked again, and the answer of the second ask decides", async () => {
+            hub.getCapability.mockReturnValueOnce(noAnswer).mockReturnValue({ status: "available" });
+            const log = vi.fn();
+            const run = runLaunchFlow({ blockId: "block-1", provider: claude, log, authEnv: {} });
+            await vi.advanceTimersByTimeAsync(RUNTIME_CHECK_RETRY_MS);
+
+            expect(await run).toBe("success");
+            expect(hub.ensureCapability).toHaveBeenCalledTimes(2);
+            expect(log).toHaveBeenCalledWith("docker", "container runtime available");
+        });
+
+        it("a second ask that is answered with a no is still fatal", async () => {
+            hub.getCapability.mockReturnValueOnce(noAnswer).mockReturnValue({ status: "unavailable", probeFailed: false });
+            const run = runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn() });
+            await vi.advanceTimersByTimeAsync(RUNTIME_CHECK_RETRY_MS);
+
+            expect(await run).toBe("fatal");
+            expect(hub.agentInput).not.toHaveBeenCalled();
+        });
     });
 });
 

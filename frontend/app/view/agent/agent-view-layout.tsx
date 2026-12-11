@@ -285,6 +285,26 @@ function compactThenSwitchFor(
     };
 }
 
+/**
+ * What the composer strip's model menu does that reaches past the strip. "/compact" is deliberately not a registered
+ * SlashCommand (see AgentComposerStrip): it goes through sendWithState for the state it captures before TurnStart. A pane
+ * whose launch stopped at "sign in" has no agent to restart; moved onto a route it needs no sign-in, so it is launched.
+ */
+function stripModelActions(
+    commands: { sendWithState: (text: string) => Promise<void> },
+    compactThenSwitchTo: (route: string, model: string) => Promise<void>,
+    block: () => { meta?: object } | null | undefined,
+    status: { startLaunchFlow: () => Promise<void> }
+) {
+    return {
+        onCompact: () => void commands.sendWithState("/compact"),
+        onCompactThenSwitch: compactThenSwitchTo,
+        onMovedToRoute: () => {
+            if ((block()?.meta as Record<string, unknown> | undefined)?.["agent:launch_blocked"]) void status.startLaunchFlow();
+        },
+    };
+}
+
 /** Below the transcript: the panels, the preparing row, the composer strip and the composer. */
 function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
     const { model, agentId, found, shown, turn, streams, sending, failure, late } = v;
@@ -363,10 +383,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 providerId={provider()?.id ?? ""}
                 agentMode={meta.agentMode()}
                 compacting={paneModel.state.compacting}
-                // "/compact" is deliberately not a registered SlashCommand (see AgentComposerStrip); it goes through
-                // sendWithState for the state it captures before TurnStart.
-                onCompact={() => void commands.sendWithState("/compact")}
-                onCompactThenSwitch={compactThenSwitchTo}
+                {...stripModelActions(commands, compactThenSwitchTo, block, turn.status)}
                 viewChip={viewChipLabel(shown.viewControls.resolved())}
                 viewOpen={shown.viewControls.popoverOpen()}
                 onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}

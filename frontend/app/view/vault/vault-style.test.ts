@@ -75,13 +75,14 @@ describe("the Vault's stylesheets", () => {
         expect(chip![1]).toMatch(/text-overflow:\s*ellipsis;/);
     });
 
-    it("lays an entry's row out as one grid at every width, the value and the buttons under the title in a narrow list", () => {
+    it("lays an entry's row out as the label's line, then everything else wrapping to the right", () => {
         const css = sass.compile(join(dir, "vault-view.scss"), { loadPaths: [join(dir, "../../..")] }).css;
-        const grid = css.match(/\.vault-table\.vault-entry-table tr\s*\{([^}]*)\}/);
-        expect(grid![1]).toMatch(/display:\s*grid;/);
-        expect(grid![1]).toMatch(/grid-template-areas:\s*"main value actions";/);
-        expect(css).toContain("@container vault (max-width: 36em)");
-        expect(css).toMatch(/"main main"\s*"value actions"/);
+        const row = css.match(/\.vault-table\.vault-entry-table tr\s*\{([^}]*)\}/);
+        expect(row![1]).toMatch(/flex-wrap:\s*wrap;/);
+        expect(row![1]).toMatch(/justify-content:\s*flex-end;/);
+        expect(css).toMatch(/\.vault-table\.vault-entry-table tbody td\.vault-entry-main\s*\{[^}]*flex:\s*1 0 100%;/);
+        expect(css).toMatch(/\.vault-table\.vault-entry-table tbody td\.vault-entry-meta\s*\{[^}]*display:\s*contents;/);
+        expect(css).toMatch(/\.vault-table\.vault-entry-table tbody td\.vault-actions\s*\{[^}]*flex:\s*0 0 auto;/);
     });
 
     it("clears a stacked cell's own line and padding with a rule that outranks the shared table's", () => {

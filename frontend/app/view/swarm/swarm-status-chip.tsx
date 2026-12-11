@@ -8,10 +8,10 @@ import { AsciiSpinner } from "@/app/element/AsciiSpinner";
 import { useTick } from "@/app/hook/useTick";
 import { isActiveStatus, rankAgentStatus } from "@/app/store/agent-status";
 import { questionCountdown } from "@/app/store/question-timer";
-import { Show, createMemo, type JSX } from "solid-js";
+import { Show, createMemo, type Accessor, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import type { AgentDisplayStatus } from "./swarm-display-status";
-import { longRunningToolRows } from "./swarm-longrunning";
+import { longRunningToolRows, type LongRunningToolRow } from "./swarm-longrunning";
 
 /**
  * The chip collapses the finer AgentDisplayStatus to three states:
@@ -48,9 +48,14 @@ function chipWord(chip: ChipStatus): string {
 }
 
 /** A working agent's longest-running tool call (30 s or more), as its kind of work: the chip shows it in place of the slash. */
-function currentOperation(blockId: string | undefined): { bucket: Bucket; since: number } | null {
-    const oldest = longRunningToolRows(blockId ?? null, Date.now()).at(-1);
+function operationOf(rows: LongRunningToolRow[]): { bucket: Bucket; since: number } | null {
+    // Rows come newest first, so the oldest is last.
+    const oldest = rows.at(-1);
     return oldest ? { bucket: activityBucket({ command: oldest.command }), since: oldest.startedAt } : null;
+}
+
+function currentOperation(blockId: string | undefined): { bucket: Bucket; since: number } | null {
+    return operationOf(longRunningToolRows(blockId ?? null, Date.now()));
 }
 
 // Reads `props.status`, not a destructured `status`: in Solid a destructured
@@ -66,11 +71,27 @@ export function AgentStatusChip(props: {
     awaitingUser?: boolean;
     browserRequest?: boolean;
     blockId?: string;
+    /** The row's own long-running calls, already read for its header and buckets. Passed by a Swarm
+     *  row so the chip does not classify the pane's whole transcript a second time each tick; a
+     *  remote row has no document store here and leaves it out. */
+    rows?: Accessor<LongRunningToolRow[]>;
 }): JSX.Element {
-    const chip = () => chipStatus(props.status, props.awaitingUser, props.browserRequest);
+    const chip = createMemo(() => chipStatus(props.status, props.awaitingUser, props.browserRequest));
     const countdown = () => (chip() === "question" && props.blockId ? questionCountdown(props.blockId) : null);
     const tick = useTick(1000);
-    const operation = createMemo(() => (chip() === "working" ? (tick(), currentOperation(props.blockId)) : null));
+    const operation = createMemo(
+        () => {
+            if (chip() !== "working") return null;
+            if (props.rows) return operationOf(props.rows());
+            // No row to hand its rows down (a remote row): this pane's own transcript, once a second.
+            tick();
+            return currentOperation(props.blockId);
+        },
+        // The same call ticking again is not a new operation: the animation keeps its instance
+        // instead of being rebuilt once a second on the row's new array.
+        undefined,
+        { equals: (a, b) => a?.bucket === b?.bucket && a?.since === b?.since }
+    );
     return (
         <span class={`swarm-status-chip swarm-status-chip--${chip()}`}>
             {/* The two animated states carry the ASCII spinner (the composer's

@@ -3,19 +3,20 @@ model.setBypass false
 -- failed
 <div>
   <div class="browser-driven-by browser-driven-by--bypass" role="status">
-    <i aria-hidden="true" class="fa-solid fa-bolt">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Auto-approve on:"
-        <strong>
-          "Naki"
-      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
-        "2 sites"
-      <span class="browser-bypass-left">
-        "42 min left"
-      <span class="browser-bypass-strip-error" role="alert">
-        "Couldn't stop auto-approve: srv said no"
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-bolt">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Auto-approve on:"
+          <strong>
+            "Naki"
+        <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
+          "2 sites"
+        <span class="browser-bypass-left">
+          "42 min left"
+        <span class="browser-bypass-strip-error" role="alert">
+          "Couldn't stop auto-approve: srv said no"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -29,19 +30,20 @@ model.setBypass false
 -- unreachable
 <div>
   <div class="browser-driven-by browser-driven-by--bypass" role="status">
-    <i aria-hidden="true" class="fa-solid fa-bolt">
-    <div class="browser-driven-by-message">
-      <span>
-        <strong>
-          "Auto-approve on:"
-        <strong>
-          "Naki"
-      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
-        "2 sites"
-      <span class="browser-bypass-left">
-        "42 min left"
-      <span class="browser-bypass-strip-error" role="alert">
-        "AgentMux didn't answer in time when asked to stop auto-approve, so it isn't certain it was done. Check this pane before trying again."
+    <div class="browser-driven-by-who">
+      <i aria-hidden="true" class="fa-solid fa-bolt">
+      <div class="browser-driven-by-message">
+        <span>
+          <strong>
+            "Auto-approve on:"
+          <strong>
+            "Naki"
+        <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
+          "2 sites"
+        <span class="browser-bypass-left">
+          "42 min left"
+        <span class="browser-bypass-strip-error" role="alert">
+          "AgentMux didn't answer in time when asked to stop auto-approve, so it isn't certain it was done. Check this pane before trying again."
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"

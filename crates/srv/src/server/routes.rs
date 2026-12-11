@@ -193,6 +193,10 @@ fn cors_layer() -> CorsLayer {
             // SPEC_AGENT_PANE_RICH_OUTPUT_2026_09_27.md §5). The request also
             // carries X-AuthKey, so it's preflighted and Range must be listed.
             header::RANGE,
+            // The Markdown preview revalidates a cached image with the validator
+            // stream-local-file sent (local-media.ts). Also preflighted (X-AuthKey),
+            // so the conditional request's header must be listed too.
+            header::IF_NONE_MATCH,
         ])
         // Custom response headers are invisible to cross-origin `fetch()`
         // callers (Response.headers.get(...) silently returns null) unless
@@ -215,7 +219,15 @@ fn cors_layer() -> CorsLayer {
         // `X-ZoneFileOffset` says where that response's body starts in the
         // file (later than asked once a terminal's output was trimmed);
         // `fetchMuxFile` reads it to resume at the file's absolute end.
-        .expose_headers(vec!["X-ZoneFileInfo".parse().unwrap(), "X-ZoneFileOffset".parse().unwrap(), header::CONTENT_RANGE])
+        // `ETag` is stream-local-file's validator: the Markdown preview keeps a
+        // cached image's bytes and revalidates them with it, which needs the
+        // header readable here (and `If-None-Match` allowed above).
+        .expose_headers(vec![
+            "X-ZoneFileInfo".parse().unwrap(),
+            "X-ZoneFileOffset".parse().unwrap(),
+            header::CONTENT_RANGE,
+            header::ETAG,
+        ])
 }
 
 declared_routes! {
@@ -298,6 +310,9 @@ declared_routes! {
     // Not recorded: the Audit's read of another channel's own rows, every ten seconds while it is listed. A record of
     // each would be rows in the Audit it reads.
     POST "/agentmux/audit/own", Never => app_api::audit_query::handle_audit_own;
+    // A script the person runs notifies an agent here as a service (Jekt v2 part 4): full key only, never LAN, and an agent's
+    // token is refused (`app_api::service_notice`).
+    POST "/agentmux/service/notice", Always => app_api::service_notice::handle_service_notice;
     POST "/agentmux/reactive/register", Always => reactive::handle_reactive_register;
     // Holder side of a takeover — full auth only, never LAN (spec §4.6).
     POST "/agentmux/agent/release", Always => agent_takeover::handle_agent_release;
@@ -758,6 +773,7 @@ declared_routes! {
     GET "/api/v1/agent/preset/list" => handle_agent_preset_list;
     GET "/api/v1/agent/preset/get" => handle_agent_preset_get;
     GET "/api/v1/agent/identity/accounts" => handle_agent_identity_accounts;
+    GET "/api/v1/agent/identity/install-card" => jekt_install_card::handle_agent_identity_install_card;
     POST "/api/v1/agent/identity/validate", Always => handle_agent_identity_validate;
     POST "/api/v1/agent/identity/switch", Always => handle_agent_identity_switch;
     POST "/api/v1/agent/identity/check-limits", Always => handle_agent_identity_check_limits;
@@ -854,7 +870,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/list", Never => crate::server::browser_sessions::handle_ui_browser_list;
     POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
     POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;
-    POST "/api/v1/host/browser_popup", Plumbing => ui_handlers::handle_host_browser_popup;
+    POST "/api/v1/host/browser_popup", Plumbing => ui_popup_handlers::handle_host_browser_popup;
     POST "/api/v1/host/browser_popup_window", Plumbing => ui_handlers::handle_host_browser_popup_window;
     POST "/api/v1/ui/browser/navigate", Always => ui_handlers::handle_ui_browser_navigate;
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
@@ -923,6 +939,8 @@ declared_routes! {
     POST "/api/v1/github/push-scan", Always => app_api::push_scan::handle_push_scan, layer(axum::extract::DefaultBodyLimit::max(app_api::push_scan::MAX_BODY_BYTES));
     // A container agent's `gh pr merge`, run by the host's gh-agent: the container's own token cannot write contents.
     POST "/api/v1/github/pr-merge", Always => app_api::pr_merge::handle_pr_merge;
+    // A container agent's reasoned, ten-minute ask to push one repository's workflow files (`gh push-workflows`).
+    POST "/api/v1/github/workflow-grant", Always => app_api::workflow_grant::handle_workflow_grant;
     // Records itself (`app_api::aws_credentials`): a fresh session and every refusal, but not a cache hit, which the
     // AWS CLI asks for on every command and the layer would record each time.
     POST "/api/v1/aws/credentials", Never => app_api::aws_credentials::handle_aws_credentials;
@@ -1048,6 +1066,11 @@ declared_routes! {
     POST "/api/v1/agent/seats", Handler => app_api::agent_seats::handle_agent_seats;
     POST "/api/v1/agent/folder-overlap-ask", Handler => app_api::folder_overlap_ask::handle_folder_overlap_ask;
     POST "/api/v1/agent/pin-ask", Handler => app_api::pin_ask::handle_pin_ask;
+    POST "/api/v1/agent/service-ask", Handler => app_api::service_ask::handle_service_ask;
+    GET "/api/v1/agent/message-receipt" => app_api::message_receipt::handle_message_receipt;
+    // What this machine has pinned to agent names, read-only (the `Agents pins` action): fingerprints and refused values,
+    // never a key. An agent's token is required; it is the list an agent's own connection may read over RPC.
+    GET "/api/v1/agent/pins" => app_api::pins::handle_pins_list;
     POST "/api/v1/agent/migrate-ids", Handler => app_api::agent_migrate_ids::handle_agent_migrate_ids;
     POST "/api/v1/agent/rename", Handler => app_api::agent_rename::handle_agent_rename;
     POST "/api/v1/agent/export", Handler => app_api::agent_export::handle_agent_export;

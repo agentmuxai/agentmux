@@ -59,6 +59,7 @@ pub mod codex_compact;
 pub mod codex_context;
 pub mod codex_usage;
 pub mod codex_mcp;
+mod codex_route;
 pub mod codex_fresh;
 pub mod gemini_mcp;
 pub mod container_spawn;

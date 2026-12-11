@@ -183,6 +183,8 @@ export const WpsEvent = {
     FolderOverlapAsks: "folderoverlapasks",
     /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
     PinAsks: "pinasks",
+    /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */
+    ServiceAsks: "serviceasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
     Vault: "vault",
     /** srv recorded an incident (a corrupt transcript zone, `backend::transcript::damage`): its notice shows now, not at the next window start. */
@@ -290,4 +292,17 @@ export const WpsEvent = {
     NotificationState: "notification:state",
     // Published by the frontend itself (singleton-modal.ts).
     SingletonClaim: "singleton:claim",
+} as const;
+
+/**
+ * DOM events the frontend raises on `window` for its own parts (not srv's broker). Named here so one file holds
+ * every event name; they are deliberately not in `WpsEvent`, which mps-events.test.ts checks against the backend's
+ * source.
+ */
+export const WpsDomEvent = {
+    /**
+     * The tab-switch cover's reveal asks the browser panes under it for a fresh frame of their page, before the
+     * fade (`platform/pane-freeze-refresh.ts`); a pane answers only when the cover holds it.
+     */
+    PaneFreezeRefresh: "pane-freeze-refresh",
 } as const;

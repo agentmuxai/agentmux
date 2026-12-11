@@ -323,12 +323,27 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(screen.queryByTestId("agent-card-user-maks")).toBeNull();
     });
 
+    it("offers no template on a harness another has replaced, and keeps the others", async () => {
+        const template = (id: string, provider: string) => baseDef({ id, slug: id, name: id, provider, is_seeded: 1 });
+        vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
+            template("tpl-claude", "claude"),
+            template("tpl-gemini", "gemini"),
+            template("tpl-agy", "agy"),
+        ]);
+        vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: true, version: null } as any);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.getByTestId("agent-card-tpl-agy")).toBeTruthy());
+        expect(screen.getByTestId("agent-card-tpl-claude")).toBeTruthy();
+        expect(screen.queryByTestId("agent-card-tpl-gemini")).toBeNull();
+    });
+
     it("lists the harnesses whose CLI is installed first, each group in its own order", async () => {
         const template = (id: string, provider: string) => baseDef({ id, slug: id, name: id, provider, is_seeded: 1 });
         vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
             template("tpl-a", "claude"),
             template("tpl-b", "codex"),
-            template("tpl-c", "gemini"),
+            template("tpl-c", "pi"),
             template("tpl-d", "codex"),
         ]);
         vi.mocked(RpcApi.InstallCheckCommand).mockImplementation(
@@ -1043,8 +1058,8 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         runsFromPath: true,
         ...over,
     });
-    const detect = (agents: Array<Record<string, unknown>>) =>
-        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents } as any);
+    const detect = (agents: Array<Record<string, unknown>>, defaultAgent: string | null = null, version: string | null = null) =>
+        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents, defaultAgent, version } as any);
     const group = () => screen.getByTestId("agent-omarchy-list");
     const theirs = () => group().querySelector("[data-testid='agent-card-tpl-claude']")!;
     const ours = () => screen.getByTestId("agent-templates-list").querySelector("[data-testid='agent-card-tpl-claude']")!;
@@ -1066,6 +1081,37 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         expect(theirs().getAttribute("data-title-suffix")).toBe("(Omarchy)");
         expect(theirs().getAttribute("data-extra-tags")).toBe("omarchy-default,omarchy-signed-in");
         expect(ours().getAttribute("data-title-suffix")).toBe("(AgentMux)");
+    });
+
+    it("gives the keyboard to the person's Omarchy default, not to the first New Agent card", async () => {
+        detect([omarchyAgent("claude", { isDefault: true })], "claude");
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        expect(theirs().getAttribute("data-default-focus")).toBe("true");
+        expect(screen.queryByTestId("agent-omarchy-default-note")).toBeNull();
+    });
+
+    it("says how to choose a default when there is none, and names one AgentMux can't run", async () => {
+        detect([omarchyAgent("claude")], null);
+        const model = makeMockModel();
+        const first = render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-default-note")).not.toBeNull());
+        expect(theirs().getAttribute("data-default-focus")).toBe("false");
+        expect(screen.getByTestId("agent-omarchy-default-note").textContent).toContain("omarchy default agent");
+        first.unmount();
+        detect([omarchyAgent("claude")], "amp");
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-default-note")).not.toBeNull());
+        expect(screen.getByTestId("agent-omarchy-default-note").textContent).toContain("amp");
+    });
+
+    it("names Omarchy's version in the group's heading when it is known", async () => {
+        detect([omarchyAgent("claude")], null, "4.6.0");
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        expect(screen.getByTestId("agent-omarchy-header").textContent).toContain("4.6.0");
     });
 
     it("lists only the agents Omarchy has that the picker has a harness for", async () => {

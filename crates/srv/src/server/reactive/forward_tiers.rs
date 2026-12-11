@@ -314,12 +314,8 @@ impl<'a> Tiers<'a> {
                 Ok(false) => continue,
                 Err(refusal) => return Some(refusal),
             }
-            let lan_forwarded = lan_v2::sign_and_log(
-                &state.mstore,
-                caller_uid,
-                self.forwarded_req.clone(),
-                &peer_url,
-            );
+            let enveloped = lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key).await;
+            let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
             let outcome = forward_inject_to_peer(
                 state,
                 req,

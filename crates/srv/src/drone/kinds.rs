@@ -273,6 +273,9 @@ const RUN: &[Param] = &[
     p("command", Ty::List, "Command", "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.").req().default("[]"),
     p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]).trimmed(),
     p("env", Ty::Object, "Environment", "Environment variables: names and text."),
+    p("secrets", Ty::Object, "Secrets", "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more."),
+    p("mounts", Ty::List, "Mounted folders", "Up to 4 host folders: [{ \"path\": \"/srv/repo\", \"to\": \"/work\", \"write\": false }]. The folder is at `to` in the container, read-only unless write is true. Written in the graph, not a {{reference}}. Never the home folder, AgentMux's own data, a system folder or a credential folder. A folder that is written is listed with the drone's writes outside AgentMux."),
+    p("pin", Ty::List, "Pinned files", "Up to 8 files inside the mounts that must be exactly what the step was written against: [{ \"path\": \"/work/build.sh\", \"sha256\": \"<64 lowercase hex>\" }]. The file is read once and hashed; the container is given a read-only copy of those same bytes in its place, so a changed file stops the step before it starts. A program in the image is pinned by naming the image by digest (name@sha256:...)."),
     p("cwd", Ty::Text, "Folder", "A directory inside the container."),
     p("image", Ty::Text, "Image", "The container image; this AgentMux's base image when left out. Written in the graph, not a {{reference}}.").fixed(),
     p("ok_exit_codes", Ty::List, "Good exit codes", "The exit codes that are not a failure ([0] when left out)."),
@@ -325,7 +328,7 @@ pub static KINDS: &[Kind] = &[
     kind(BlockKind::Join, "join", "Bring branches that split back together.", Effect::Inside, OUT, JOIN, r#"{"kind":"join","mode":"all","on_branch_error":"skip"}"#),
     Kind {
         container_note: Some("where: host is not for a container agent: use where: container, or ask a native agent or the person"),
-        ..kind(BlockKind::Run, "run", "Run a fixed command line in a container with no network and no mounts.", Effect::RunsCommand, OUT, RUN, r#"{"kind":"run","command":["echo","hello"],"timeout_seconds":60}"#)
+        ..kind(BlockKind::Run, "run", "Run a fixed command line in a container with no network and only the folders it is given.", Effect::RunsCommand, OUT, RUN, r#"{"kind":"run","command":["echo","hello"],"timeout_seconds":60}"#)
     },
     kind(BlockKind::Drone, "drone", "Call another drone as a step.", Effect::CallsDrone, OUT, DRONE, r#"{"kind":"drone","drone":"<a drone's id>","inputs":{"repo":"{{var.repo}}"}}"#),
     kind(BlockKind::ForEach, "foreach", "Run one node once per item of a list.", Effect::Inside, OUT, FOREACH, r#"{"kind":"foreach","items":"{{api.body.items}}","body":"per_item","max_items":50}"#),
@@ -433,7 +436,7 @@ impl Kind {
 pub fn envelope() -> Value {
     json!({
         "graph": {
-            "nodes": "[{ id, data: { kind, ...that kind's fields }, position?: {x, y} }]: an id is unique and not empty. A node with no position is laid out for you.",
+            "nodes": "[{ id, data: { kind, label?, ...that kind's fields }, position?: {x, y} }]: an id is unique and not empty. A node with no position is laid out for you. `label` is a short name for the step, shown on the canvas in place of the kind's name: give every step one that says what it does.",
             "edges": "[{ id, source, target, sourceHandle?, targetHandle? }]: source and target are node ids. A Condition or Once leaves by sourceHandle `true` or `false`; an Approval's no or silence leaves by `error`.",
         },
         "references": "A field may hold {{node_id.field}} (what a node returned), {{var.name}}, {{trigger.name}} (what started the run: outside text unless its field is typed), {{this.*}}, {{item}} and {{index}} (inside a For each). A filter follows a pipe: {{a.log | tail:20 | lower}} (tail, head, json:path, lower, trunc, default, jsonstr).",

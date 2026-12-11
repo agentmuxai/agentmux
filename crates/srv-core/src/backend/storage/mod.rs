@@ -22,6 +22,7 @@ pub mod agent_native_memory;
 pub mod agent_native_memory_versions;
 pub mod jekt_held;
 pub mod dreams;
+pub mod dreams_spend;
 pub mod job_cloud;
 pub mod job_events;
 pub mod job_incidents;
@@ -37,9 +38,12 @@ pub mod background_tasks;
 pub mod content;
 pub mod bulletins;
 pub mod chat;
+pub mod chat_block;
 pub mod chat_lan;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod chat_block_tests;
 #[cfg(test)]
 mod chat_lan_tests;
 pub mod coord_posts;
@@ -82,6 +86,7 @@ pub mod store;
 pub mod timed_mutex;
 pub mod vault;
 mod vault_account_key;
+pub mod vault_archive;
 pub mod vault_changes;
 pub mod vault_sync;
 pub mod vault_versions;

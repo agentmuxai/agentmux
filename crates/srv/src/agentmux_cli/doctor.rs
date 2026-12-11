@@ -187,7 +187,9 @@ pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
         (None, Ok(s)) => s.port,
         (None, Err(e)) => return crate::fail(&e),
     };
-    let checks = crate::said(evaluate(&crate::facts(paths, port, None, None)));
+    let mut checks = evaluate(&crate::facts(paths, port, None, None));
+    checks.extend(secrets_check_here());
+    let checks = crate::said(checks);
     if json {
         println!("{}", serde_json::json!({ "ok": !failed(&checks), "checks": checks }));
     } else {
@@ -196,6 +198,30 @@ pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
         }
     }
     if failed(&checks) { 1 } else { 0 }
+}
+
+/// How the file store keeps secrets on this machine (Linux): sealed by `systemd-creds`, or plain files and why not.
+fn secrets_check_here() -> Option<Check> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let sealing = agentmux_srv_core::identity::secret_sealing::probe(&agentmux_srv_core::identity::secret_sealing::SystemCreds);
+    Some(secrets_check(&sealing, tpm2_answer().as_deref()))
+}
+
+/// What `systemd-analyze has-tpm2` prints (yes, partial or no), when it can be run.
+fn tpm2_answer() -> Option<String> {
+    let out = std::process::Command::new("systemd-analyze").arg("has-tpm2").no_window().output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty())
+}
+
+fn secrets_check(sealing: &agentmux_srv_core::identity::secret_sealing::Sealing, tpm2: Option<&str>) -> Check {
+    use agentmux_srv_core::identity::secret_sealing::Sealing;
+    let tpm = tpm2.map_or(String::new(), |t| format!(" (TPM2: {t})"));
+    match sealing {
+        Sealing::Sealed => check("secrets", Level::Ok, format!("headless entries are sealed by systemd-creds{tpm}"), None),
+        Sealing::Plain(why) => check("secrets", Level::Ok, format!("plain owner-only files: systemd-creds is not usable ({why}){tpm}"), None),
+    }
 }
 
 pub fn evaluate(f: &Facts) -> Vec<Check> {
@@ -446,6 +472,15 @@ pub fn mode_of(path: &Path) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secrets_line_says_which_way_the_file_store_keeps_them() {
+        use agentmux_srv_core::identity::secret_sealing::Sealing;
+        let sealed = secrets_check(&Sealing::Sealed, Some("yes"));
+        assert_eq!((sealed.level, sealed.detail.as_str()), (Level::Ok, "headless entries are sealed by systemd-creds (TPM2: yes)"));
+        let plain = secrets_check(&Sealing::Plain("systemd 255 is older than 256, which added --user".into()), None);
+        assert!(plain.detail.starts_with("plain owner-only files: systemd-creds is not usable (systemd 255"));
+    }
 
     fn good() -> Facts {
         Facts {

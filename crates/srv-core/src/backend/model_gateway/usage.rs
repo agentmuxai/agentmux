@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a response used, read from the bytes as they pass: the usage block of a Messages response, or of
-//! the `message_start` and `message_delta` events of a stream. Nothing else in the body is kept.
+//! What a response used, read from the bytes as they pass: the usage block of a Messages, Chat Completions or Responses
+//! response, of the `message_start` and `message_delta` events of a Messages stream, of the chunk of a Chat Completions
+//! stream that carries it, or of the event that ends a Responses stream. Nothing else in the body is kept.
 
 use crate::agents::types::TokenCounts;
 use serde_json::Value;
@@ -67,6 +68,21 @@ impl UsageTap {
             Some("message_delta") => self.usage(event.get("usage")),
             // An answer the gateway ended in an error was still generated and charged: its error carries what it used.
             Some("error") => self.usage(event.get("usage")),
+            // The event that ends a Responses stream holds the whole response.
+            Some("response.completed" | "response.incomplete" | "response.failed") => {
+                let response = event.get("response").unwrap_or(&Value::Null);
+                if let Some(model) = response.get("model").and_then(Value::as_str) {
+                    self.model = Some(model.to_string());
+                }
+                self.usage(response.get("usage"));
+            }
+            // A Chat Completions chunk has no `type`; its usage is `null` until the last one.
+            None => {
+                if let Some(model) = event.get("model").and_then(Value::as_str) {
+                    self.model = Some(model.to_string());
+                }
+                self.usage(event.get("usage"));
+            }
             _ => {}
         }
     }
@@ -86,6 +102,24 @@ impl UsageTap {
         }
         if let Some(n) = read("cache_read_input_tokens") {
             self.counts.cache_read = n;
+        }
+        // Chat Completions counts what the cache served and wrote inside `prompt_tokens`; here they are kept apart, as
+        // Messages keeps them.
+        if let Some(prompt) = read("prompt_tokens") {
+            let detail = |key: &str| usage.get("prompt_tokens_details").and_then(|d| d.get(key)).and_then(Value::as_u64).unwrap_or(0);
+            let (cached, written) = (detail("cached_tokens"), detail("cache_write_tokens"));
+            self.counts.input = prompt.saturating_sub(cached + written);
+            self.counts.cache_read = cached;
+            self.counts.cache_creation = written;
+        }
+        // Responses counts what the cache served inside `input_tokens`, and says how much in `input_tokens_details`.
+        if let (Some(all), Some(details)) = (read("input_tokens"), usage.get("input_tokens_details")) {
+            let cached = details.get("cached_tokens").and_then(Value::as_u64).unwrap_or(0);
+            self.counts.input = all.saturating_sub(cached);
+            self.counts.cache_read = cached;
+        }
+        if let Some(n) = read("completion_tokens") {
+            self.counts.output = n;
         }
         if let Some(split) = usage.get("cache_creation").filter(|v| v.is_object()) {
             let part = |key: &str| split.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -143,6 +177,16 @@ mod tests {
     }
 
     #[test]
+    fn a_responses_stream_counts_what_the_cache_served_apart() {
+        let mut tap = UsageTap::new(true);
+        tap.push(b"data: {\"type\":\"response.created\",\"response\":{\"model\":\"m\",\"usage\":null}}\n\n");
+        tap.push(b"data: {\"type\":\"response.completed\",\"response\":{\"model\":\"m\",\"usage\":{\"input_tokens\":500,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":20,\"cost\":0.002}}}\n\n");
+        let (counts, model, cost) = tap.finish();
+        assert_eq!((counts.input, counts.cache_read, counts.output), (400, 100, 20));
+        assert_eq!((model.as_deref(), cost), (Some("m"), Some(0.002)));
+    }
+
+    #[test]
     fn the_five_minute_and_one_hour_cache_writes_are_read_when_the_usage_separates_them() {
         let mut tap = UsageTap::new(false);
         tap.push(br#"{"model":"m","usage":{"input_tokens":9,"output_tokens":3,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200}}}"#);
@@ -161,6 +205,28 @@ mod tests {
         let (counts, model, cost) = tap.finish();
         assert_eq!((counts.input, counts.output, model.as_deref()), (9, 3, Some("m")));
         assert_eq!(cost, None, "no charge reported: the price table estimates it");
+    }
+
+    #[test]
+    fn a_chat_completions_stream_is_read_from_its_last_chunk() {
+        let stream = concat!(
+            "data: {\"model\":\"a/m\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":null}\n\n",
+            "data: {\"model\":\"a/m\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":30,\"cache_write_tokens\":10},\"cost\":0.002}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let mut tap = UsageTap::new(true);
+        tap.push(stream.as_bytes());
+        let (counts, model, cost) = tap.finish();
+        assert_eq!((counts.input, counts.output, counts.cache_read, counts.cache_creation), (60, 7, 30, 10));
+        assert_eq!((model.as_deref(), cost), (Some("a/m"), Some(0.002)));
+    }
+
+    #[test]
+    fn a_plain_chat_completions_response_is_read() {
+        let mut tap = UsageTap::new(false);
+        tap.push(br#"{"model":"a/m","usage":{"prompt_tokens":9,"completion_tokens":3}}"#);
+        let (counts, _, _) = tap.finish();
+        assert_eq!((counts.input, counts.output, counts.cache_read), (9, 3, 0));
     }
 
     #[test]

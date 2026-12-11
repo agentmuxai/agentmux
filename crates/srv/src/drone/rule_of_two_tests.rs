@@ -338,6 +338,17 @@ fn every_shipped_drone_template_passes_the_check_it_is_turned_on_under() {
             "agentmux.pull-request-digest" => json!({ "repo": "acme/site", "owner": "loap" }),
             "agentmux.release-notes-draft" => json!({ "repo": "acme/site", "from": "v1.2.0", "to": "v1.3.0", "owner": "loap" }),
             "agentmux.follow-up-later" => json!({ "to": "loap", "message": "Is the build ready?" }),
+            "agentmux.learn-run-button" => json!({ "owner": "loap" }),
+            "agentmux.learn-schedule" => json!({ "owner": "loap" }),
+            "agentmux.learn-ask-an-agent" => json!({ "question": "Name three colours.", "owner": "loap" }),
+            "agentmux.learn-web-request" => json!({ "repo": "acme/site", "owner": "loap" }),
+            "agentmux.learn-branch-on-check" => json!({ "repo": "acme/site", "owner": "loap" }),
+            "agentmux.learn-file-a-task" => json!({ "title": "Look at the failing build" }),
+            "agentmux.learn-retry-a-request" => json!({ "repo": "acme/site", "owner": "loap" }),
+            "agentmux.learn-use-a-credential" => json!({ "owner": "loap" }),
+            "agentmux.learn-file-change" => json!({ "folder": "/home/me/work/notes", "owner": "loap" }),
+            "agentmux.learn-local-request" => json!({ "secret_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "owner": "loap" }),
+            "agentmux.learn-app-event" => json!({ "owner": "loap" }),
             other => panic!("no example for {other}"),
         };
         v.as_object().cloned().unwrap()

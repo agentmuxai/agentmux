@@ -9,7 +9,7 @@
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 
-import { Button, Field, Pill, TextInput, type PillTone } from "@/app/element/ui";
+import { Button, Pill, type PillTone } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -32,22 +32,17 @@ const STATE_PILL: Record<string, { label: () => string; tone: PillTone }> = {
     invalid: { label: () => t("drone.templates.invalid"), tone: "error" },
 };
 
-/** A chosen template's name and settings, and the button that makes the drone. */
+/** A chosen template's settings, and the button that makes the drone. The drone takes the template's name; it is renamed on the canvas or in the list. */
 export const TemplateForm = (p: {
     info: JobTemplateInfo;
-    name: string;
     values: Record<string, ParamValue>;
     errors: Record<string, string>;
     busy: boolean;
-    onName: (name: string) => void;
     onChange: (key: string, value: ParamValue) => void;
     onMake: () => void;
     onBack: () => void;
 }): JSX.Element => (
     <div class="drone-templates-form">
-        <Field label={t("drone.templates.name")} layout="compact">
-            <TextInput value={p.name} maxLength={200} onInput={(e) => p.onName(e.currentTarget.value)} />
-        </Field>
         <Show when={p.info.manifest}>
             {(manifest) => (
                 <JobParamsForm
@@ -114,21 +109,24 @@ const TemplateList = (p: {
     </Show>
 );
 
-/** Make a drone from an approved template, its settings checked first: the new drone's id, or what is wrong with the settings. */
+/**
+ * Make a drone from an approved template, its settings checked first: the new drone's id, or what is wrong with the
+ * settings. `onCanvas` builds it at once: a setting that is not given is left empty, for the person to fill in on the canvas.
+ */
 export async function makeDroneFrom(
     info: JobTemplateInfo,
-    name: string,
-    values: Record<string, ParamValue>
+    values: Record<string, ParamValue>,
+    opts: { onCanvas?: boolean } = {}
 ): Promise<{ droneId: string } | { problems: Record<string, string> }> {
     const manifest = info.manifest;
     if (!manifest) return { problems: {} };
     const { params, errors } = paramsFromForm(manifest, values);
-    if (Object.keys(errors).length > 0) return { problems: errors };
+    if (!opts.onCanvas && Object.keys(errors).length > 0) return { problems: errors };
     const made = await RpcApi.JobsTemplatesMakeDroneCommand(TabRpcClient, {
         id: info.id,
         version: manifest.version,
         params,
-        name: name.trim() || undefined,
+        fill_on_canvas: opts.onCanvas ? true : undefined,
     });
     return { droneId: made.drone.id };
 }
@@ -150,6 +148,24 @@ export async function guarded(
     }
 }
 
+/**
+ * Make the drone and open it on the canvas; what is wrong with the settings is returned instead. `onCanvas` leaves a
+ * setting that is not given empty, to fill in there.
+ */
+async function makeAndOpen(
+    p: { model: DroneViewModel; onClose: () => void },
+    info: JobTemplateInfo,
+    values: Record<string, ParamValue>,
+    onCanvas: boolean
+): Promise<Record<string, string> | null> {
+    const made = await makeDroneFrom(info, values, { onCanvas });
+    if ("problems" in made) return made.problems;
+    await p.model.openDrone(made.droneId);
+    void p.model.refreshList();
+    p.onClose();
+    return null;
+}
+
 /** The panel's state and what its buttons do: list, approve, choose, make. */
 export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
     const [templates, setTemplates] = createSignal<JobTemplateInfo[]>([]);
@@ -159,7 +175,6 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
     const [chosen, setChosen] = createSignal<JobTemplateInfo | null>(null);
     const [values, setValues] = createSignal<Record<string, ParamValue>>({});
     const [errors, setErrors] = createSignal<Record<string, string>>({});
-    const [name, setName] = createSignal("");
     const [busy, setBusy] = createSignal(false);
 
     onMount(() => {
@@ -176,7 +191,6 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
 
     const choose = (info: JobTemplateInfo) => {
         setChosen(info);
-        setName(info.manifest?.name ?? info.id);
         setValues(info.manifest ? paramForm(info.manifest) : {});
         setErrors({});
         setFailure(null);
@@ -191,24 +205,35 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
                 hash: info.hash,
                 signer: info.signature.fingerprint ?? "",
             });
-            setTemplates(droneTemplatesIn(res.templates));
+            const list = droneTemplatesIn(res.templates);
+            setTemplates(list);
             setApproving(null);
+            // What was approved is built now and opened on the canvas, not offered again behind another button.
+            const now = list.find((i) => i.id === info.id);
+            if (now?.state === "approved") await makeAtOnce(now, true);
         });
     };
 
+    const build = async (info: JobTemplateInfo, onCanvas: boolean) => {
+        const problems = await makeAndOpen(p, info, values(), onCanvas);
+        if (problems) setErrors(problems);
+    };
+
+    /** From the settings form: every setting checked first. */
     const make = async () => {
         const info = chosen();
         if (!info) return;
-        await guarded(setBusy, setFailure, async () => {
-            const made = await makeDroneFrom(info, name(), values());
-            if ("problems" in made) {
-                setErrors(made.problems);
-                return;
-            }
-            await p.model.openDrone(made.droneId);
-            void p.model.refreshList();
-            p.onClose();
-        });
+        await guarded(setBusy, setFailure, () => build(info, false));
+    };
+
+    /**
+     * An approved template straight to the canvas. When it can't be built that way (a setting that can't be left empty),
+     * its settings form is open under the reason.
+     */
+    const makeAtOnce = async (info: JobTemplateInfo, inGuard = false) => {
+        choose(info);
+        if (inGuard) return build(info, true);
+        await guarded(setBusy, setFailure, () => build(info, true));
     };
 
     const cancelApproval = () => {
@@ -230,10 +255,9 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
         values,
         setValues,
         errors,
-        name,
-        setName,
         busy,
         choose,
+        makeAtOnce,
         approve,
         make,
         cancelApproval,
@@ -252,10 +276,9 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
         values,
         setValues,
         errors,
-        name,
-        setName,
         busy,
         choose,
+        makeAtOnce,
         approve,
         make,
         cancelApproval,
@@ -298,11 +321,9 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
                 {(info) => (
                     <TemplateForm
                         info={info()}
-                        name={name()}
                         values={values()}
                         errors={errors()}
                         busy={busy()}
-                        onName={setName}
                         onChange={(key, value) => setValues({ ...values(), [key]: value })}
                         onMake={() => void make()}
                         onBack={back}
@@ -310,7 +331,7 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
                 )}
             </Show>
             <Show when={!approving() && !chosen()}>
-                <TemplateList templates={templates()} loading={loading()} onUse={choose} onReview={setApproving} />
+                <TemplateList templates={templates()} loading={loading()} onUse={(info) => void makeAtOnce(info)} onReview={setApproving} />
             </Show>
         </section>
     );

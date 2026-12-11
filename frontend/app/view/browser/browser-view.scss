@@ -77,7 +77,7 @@ $browser-nav-stack-below: 388px;
         grid-area: nav;
     }
 
-    // Just left of Profile, at the right end, at every width.
+    // Just left of Profile in the single row; at the right of the address bar when the bar has its own row.
     &--bookmarks {
         grid-area: bookmarks;
     }
@@ -95,16 +95,22 @@ $browser-nav-stack-below: 388px;
     grid-area: break;
 }
 
-// Thin pane: the buttons on top (navigation on the left, Bookmarks and
-// Profile on the right), a line, then the address bar at full width. There is
-// no Go button: Enter submits.
+// Thin pane: the buttons on top (navigation on the left, Profile and its
+// neighbours on the right), a line, then the address bar with Bookmarks at its
+// right: Bookmarks belongs to the address bar, so it goes with it when the bar
+// drops to its own row. There is no Go button: Enter submits.
 @container browser-nav (max-width: #{$browser-nav-stack-below - 0.02px}) {
     .browser-nav-bar-grid {
         grid-template-columns: auto minmax(0, 1fr) auto auto;
         grid-template-areas:
-            "nav     .       bookmarks profile"
-            "break   break   break     break"
-            "address address address   address";
+            "nav     .       .       profile"
+            "break   break   break   break"
+            "address address address bookmarks";
+    }
+
+    // The last column is as wide as the Profile group above it; Bookmarks sits at its right edge, under Profile.
+    .browser-nav-group--bookmarks {
+        justify-self: end;
     }
 
     // Full width, the bar's own border colour and weight: the rows read as two
@@ -479,10 +485,10 @@ $browser-nav-stack-below: 388px;
     }
 }
 
-// The message reads as one line of text and the buttons stay together at the
-// right. When the pane is too narrow for both, the buttons move to a row of
-// their own, still at the right, rather than squeezing the message into a
-// column a word wide.
+// The icon and the message are one unit ("who"), on line 1 at the left, and never split: the icon is not left alone
+// above its text. The buttons stay together at the right; when the pane is too narrow for both, they move to a row of
+// their own, still at the right, rather than squeezing the message into a column a word wide. Only when the buttons
+// themselves run out of width do they wrap on.
 .browser-driven-by {
     display: flex;
     flex-wrap: wrap;
@@ -497,14 +503,25 @@ $browser-nav-stack-below: 388px;
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
 
-    > i {
-        flex: none;
+    // The icon and the message, side by side; the unit is what wraps, never one of its two.
+    .browser-driven-by-who {
+        flex: 1 1 18em;
+        min-width: 0;
+        display: flex;
+        align-items: flex-start;
+        column-gap: var(--space-2);
+
+        > i {
+            flex: none;
+            // The icon sits on the message's first line, not centred on a message that wraps to several.
+            line-height: inherit;
+        }
     }
 
     // Text, wrapping like a sentence; it gives up its width to the buttons
     // only down to about 18 characters, then the buttons wrap instead.
     .browser-driven-by-message {
-        flex: 1 1 18em;
+        flex: 1 1 auto;
         min-width: 0;
         display: flex;
         flex-wrap: wrap;
@@ -563,7 +580,7 @@ $browser-nav-stack-below: 388px;
         border-left: 3px solid var(--error-color);
         border-bottom-color: var(--error-line);
 
-        > i {
+        .browser-driven-by-who > i {
             color: var(--error-text-color);
         }
     }
@@ -574,7 +591,7 @@ $browser-nav-stack-below: 388px;
         background: var(--attention-bg-color);
         border-left-color: var(--attention-color);
 
-        > i {
+        .browser-driven-by-who > i {
             color: var(--attention-color);
         }
     }
@@ -590,7 +607,7 @@ $browser-nav-stack-below: 388px;
         background: var(--attention-bg-color);
         border-left: 3px solid var(--attention-color);
 
-        > i {
+        .browser-driven-by-who > i {
             color: var(--attention-color);
         }
     }
@@ -939,6 +956,16 @@ $browser-nav-stack-below: 388px;
         height: 18px;
         opacity: 1;
     }
+
+    // The blocks turn only while `is-turning` (browser-nav-parts.tsx's LoadMark). Paused, no frame is drawn for them: the
+    // always-running turn cost a style recalculation and a layout every frame, whatever the tab and the opacity.
+    .brain-spinner svg rect {
+        animation-play-state: paused;
+    }
+
+    &.is-turning .brain-spinner svg rect {
+        animation-play-state: running;
+    }
 }
 
 // A bar too narrow for its buttons plus the mark would wrap its first row (the Home button on a line of its own, 40px
@@ -1008,12 +1035,6 @@ $browser-nav-stack-below: 388px;
     display: flex;
     align-items: center;
     gap: 8px;
-}
-
-.browser-sleep-card-spinner {
-    width: 18px;
-    height: 18px;
-    flex: none;
 }
 
 .browser-sleep-card-why,

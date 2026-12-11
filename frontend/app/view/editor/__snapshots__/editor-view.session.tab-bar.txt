@@ -91,7 +91,7 @@ run editor:saveAs -> true
 <div class="pane-tab pane-tab--active doc-tab--no-icon editor-tab--saveas" data-tab-id="dt-<id>" draggable="true" data-drop-target-for-element="true">
 <span class="pane-tab-icon">
 </span>
-<input class="editor-tab-saveas-input" data-raw-text-field="the Save As path box in the editor tab: it replaces the tab's name in place and ends on Enter, Escape or blur, not a form field" aria-label="Save as path" type="text" placeholder="~/path/to/file.md" title="Type a path and press Enter to save (Esc to cancel)">
+<input class="editor-tab-saveas-input" data-raw-text-field="the Save As path box in the editor tab: it replaces the tab's name in place and ends on Enter, Escape or blur, not a form field" type="text" aria-label="Save as path" placeholder="~/path/to/file.md" title="Type a path and press Enter to save (Esc to cancel)">
 <button data-hover-tip="Close" aria-description="Close" type="button" class="ui-close ui-close--tab pane-tab-close" aria-label="Close tab">
 <i aria-hidden="true" class="fa-solid fa-xmark">
 </i>

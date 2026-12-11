@@ -45,6 +45,7 @@ export function messageFromWire(wire: WireMessage, known: Map<string, ChatPrinci
         created: wire.created,
         edited: wire.edited ?? undefined,
         deleted: wire.deleted,
+        collapsed: wire.collapsed || undefined,
         state: wire.state,
         reactions: wire.reactions.map((r) => ({ emoji: r.emoji, by: reactionPeople(r.by, known) })),
         via: wire.via ?? undefined,
@@ -52,11 +53,22 @@ export function messageFromWire(wire: WireMessage, known: Map<string, ChatPrinci
     };
 }
 
-export function conversationFromWire(wire: WireConversation): ChatConversation {
+/**
+ * The name a conversation shows. A direct message is stored with no name (it is between two) and a group's name is optional,
+ * so the pane titles either with the others in it: their names (else ids), in the order they joined, joined by commas. A
+ * channel, and any conversation with a name, shows the name it was given.
+ */
+export function titleOfWire(wire: WireConversation, me: ChatPrincipal | null): string {
+    if (wire.name || (wire.kind !== "dm" && wire.kind !== "group")) return wire.name;
+    const others = wire.members.map((m) => m.principal).filter((p) => !me || principalKey(p) !== principalKey(me));
+    return others.length > 0 ? others.map((p) => p.name || p.id).join(", ") : wire.name;
+}
+
+export function conversationFromWire(wire: WireConversation, me: ChatPrincipal | null = null): ChatConversation {
     return {
         id: wire.id,
         kind: wire.kind,
-        name: wire.name,
+        name: titleOfWire(wire, me),
         topic: wire.topic || undefined,
         unread: wire.unread,
         mentions: wire.mentions,
@@ -93,28 +105,48 @@ async function readMessage(id: string, known: Map<string, ChatPrincipal>): Promi
 }
 
 /** The calls that change a conversation: start one, its members, its mute, and who can be asked in. */
-function conversationCalls(): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people"> {
+function conversationCalls(whoIsMe: () => ChatPrincipal | null): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people" | "blocked" | "block" | "unblock"> {
     return {
         async create(request) {
             return conversationFromWire(
                 await refusing(() =>
                     RpcApi.ChatCreateCommand(TabRpcClient, { kind: request.kind, name: request.name ?? null, topic: request.topic ?? null, members: request.members }),
                 ),
+                whoIsMe(),
             );
         },
         async addMember(conversation, member) {
-            return conversationFromWire(await refusing(() => RpcApi.ChatAddMemberCommand(TabRpcClient, { conversation, member })));
+            return conversationFromWire(await refusing(() => RpcApi.ChatAddMemberCommand(TabRpcClient, { conversation, member })), whoIsMe());
         },
         async removeMember(conversation, principalKey) {
             const left = await refusing(() => RpcApi.ChatRemoveMemberCommand(TabRpcClient, { conversation, principal: principalKey }));
-            return left ? conversationFromWire(left) : null;
+            return left ? conversationFromWire(left, whoIsMe()) : null;
         },
         async setMuted(conversation, muted) {
-            return conversationFromWire(await refusing(() => RpcApi.ChatMuteCommand(TabRpcClient, { conversation, muted })));
+            return conversationFromWire(await refusing(() => RpcApi.ChatMuteCommand(TabRpcClient, { conversation, muted })), whoIsMe());
         },
         async people() {
             return (await RpcApi.ChatPeopleCommand(TabRpcClient, {})).people;
         },
+        async blocked() {
+            return (await RpcApi.ChatBlocksCommand(TabRpcClient, {})).blocked;
+        },
+        async block(principal) {
+            await refusing(() => RpcApi.ChatBlockCommand(TabRpcClient, { principal }));
+        },
+        async unblock(principal) {
+            await refusing(() => RpcApi.ChatUnblockCommand(TabRpcClient, { principal }));
+        },
+    };
+}
+
+/** The calls that change a message; `known` names the people of the reactions in what they answer. */
+function messageCalls(known: () => Map<string, ChatPrincipal>): Pick<ChatClient, "edit" | "remove" | "react"> {
+    const stored = async (run: () => Promise<WireMessage>) => messageFromWire(await refusing(run), known());
+    return {
+        edit: (message_id, body) => stored(() => RpcApi.ChatEditCommand(TabRpcClient, { message_id, body })),
+        remove: (message_id) => stored(() => RpcApi.ChatDeleteCommand(TabRpcClient, { message_id })),
+        react: (message_id, emoji, on) => stored(() => RpcApi.ChatReactCommand(TabRpcClient, { message_id, emoji, on })),
     };
 }
 
@@ -131,7 +163,7 @@ export function createRpcChatClient(): ChatClient {
                 me = result.me;
                 known = new Map(result.conversations.flatMap((c) => c.members.map((m) => [principalKey(m.principal), m.principal] as const)));
                 known.set(principalKey(result.me), result.me);
-                return { me: result.me, conversations: result.conversations.map(conversationFromWire) };
+                return { me: result.me, conversations: result.conversations.map((c) => conversationFromWire(c, result.me)) };
             })
             .finally(() => {
                 listing = null;
@@ -162,7 +194,7 @@ export function createRpcChatClient(): ChatClient {
                     body: request.body,
                     reply_to: request.reply_to ?? null,
                     client_id: request.client_id,
-                    mentions: [],
+                    mentions: request.mentions ?? [],
                     attachments: request.attachments ?? [],
                 });
                 return { ...messageFromWire(stored, known), client_id: request.client_id };
@@ -182,7 +214,8 @@ export function createRpcChatClient(): ChatClient {
         async markRead(conversation, upTo) {
             await RpcApi.ChatMarkReadCommand(TabRpcClient, { conversation, up_to: upTo });
         },
-        ...conversationCalls(),
+        ...conversationCalls(() => me),
+        ...messageCalls(() => known),
         subscribe(handler) {
             // The event names a message and carries no text (a broker event reaches every subscriber): the message is read
             // with chat.message. The events are handed on one after another, so a slow read never reorders them.

@@ -246,6 +246,18 @@
             "method": "ChatRemoveMemberCommand"
         },
         {
+            "command": "chat.block",
+            "method": "ChatBlockCommand"
+        },
+        {
+            "command": "chat.unblock",
+            "method": "ChatUnblockCommand"
+        },
+        {
+            "command": "chat.blocks",
+            "method": "ChatBlocksCommand"
+        },
+        {
             "command": "chat.typing",
             "method": "ChatTypingCommand"
         },
@@ -1500,6 +1512,14 @@
             "method": "PinsAsksCommand"
         },
         {
+            "command": "services.ask.answer",
+            "method": "ServicesAskAnswerCommand"
+        },
+        {
+            "command": "services.asks",
+            "method": "ServicesAsksCommand"
+        },
+        {
             "command": "pins.forget",
             "method": "PinsForgetCommand"
         },
@@ -2077,6 +2097,10 @@
         {
             "command": "jekt.held.summary",
             "method": "JektHeldSummaryCommand"
+        },
+        {
+            "command": "jekt.install_card",
+            "method": "JektInstallCardCommand"
         },
         {
             "command": "agent.account.switch",

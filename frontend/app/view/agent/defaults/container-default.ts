@@ -40,6 +40,8 @@ export interface PreselectInput {
     lastChoice?: "host" | "container" | null;
     /** `agents:defaultruntime` leaves a new agent in a container ([`defaultsToContainer`]); absent counts as no. */
     defaultContainer?: boolean;
+    /** False when the harness is not put in a container by the setting alone (the catalog's `containerByDefault`); absent counts as true. */
+    containerByDefault?: boolean;
 }
 
 /**
@@ -60,7 +62,7 @@ export function shouldPreselectContainer(input: PreselectInput): boolean {
     if (input.lastChoice === "host") return false;
     // What the person chose, or the template suggests, or, with neither, what the setting says.
     const asked = isContainerAgentMode(input.lastChoice) || isContainerAgentType(input.templateType);
-    if (!asked && !(input.lastChoice == null && input.defaultContainer === true)) return false;
+    if (!asked && !(input.lastChoice == null && input.defaultContainer === true && input.containerByDefault !== false)) return false;
     if (!input.containerSupported || !input.dockerAvailable) return false;
     if (input.image === undefined) return false;
     return !imageBlocksContainer(input.image);

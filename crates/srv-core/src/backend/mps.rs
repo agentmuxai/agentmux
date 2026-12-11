@@ -38,6 +38,8 @@ pub const EVENT_WIDGET_REQUESTS: &str = "widgetrequests";
 pub const EVENT_FOLDER_OVERLAP_ASKS: &str = "folderoverlapasks";
 /// The asks agents made to move or forget a pin, waiting for the person: `{ asks }` (`backend/pin_asks.rs`).
 pub const EVENT_PIN_ASKS: &str = "pinasks";
+/// The agents' proposals to add a service to the Jekt registry, waiting for the person.
+pub const EVENT_SERVICE_ASKS: &str = "serviceasks";
 /// The Vault changed, or its agents' requests did: `{ requests, changed_ms }`,
 /// never an entry or a value.
 pub const EVENT_VAULT: &str = "vault";

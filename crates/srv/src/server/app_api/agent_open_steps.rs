@@ -96,32 +96,55 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
             )
         });
     }
+    // The one lookup the picker and the Toolchain pane use too: AgentMux's install, else the user's own copy for a
+    // provider AgentMux doesn't install (agy). A harness AgentMux installs nothing of is answered here, before any
+    // install folder is looked at.
+    let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
+    if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
+        return Err(person_installed_missing(provider));
+    }
     let paths = agentmux_common::DataPaths::from_env()
         .ok_or_else(|| "DataPaths::from_env() failed".to_string())?;
-    let npm_bin = crate::backend::cli_install::npm_bin(
+    let npm_bin = crate::backend::cli_install::expected_bin(
         &crate::backend::cli_install::install_dir(&paths, &provider.id, provider.pinned_version),
+        provider.id,
         provider.cli_command,
     )
     .to_string_lossy()
     .to_string();
-    // The one lookup the picker and the Toolchain pane use too:
-    // AgentMux's install, else the user's own copy for a provider
-    // AgentMux doesn't install (Kimi, Goose, …).
-    let mut resolved_cli_path = crate::server::cli_handlers::locate_provider_cli(provider.id)
-        .await
-        .map(|l| l.path)
-        .unwrap_or_else(|| npm_bin.clone());
+    let mut resolved_cli_path = located.unwrap_or_else(|| npm_bin.clone());
     if !std::path::Path::new(&resolved_cli_path).exists() {
-        // An npm-backed provider whose pinned CLI isn't there yet
-        // (a fresh install, or the minute or two after an upgrade
-        // moved the pin): install it, as the UI's launch flow does,
-        // instead of making the caller go and do that first.
-        if provider.npm_package.is_empty() || provider.pinned_version.is_empty() {
-            return Err(format!(
-                "CLI_NOT_AVAILABLE: {} not found at {}. Install it, then try again.",
-                provider.cli_command, npm_bin
-            ));
-        }
+        resolved_cli_path = install_missing_cli(&paths, provider, &npm_bin).await?;
+    }
+    Ok(resolved_cli_path)
+}
+
+/// A harness AgentMux installs nothing of, and the person has no copy of: where it looked, and Google's own way to get one.
+fn person_installed_missing(provider: &providers::ProviderConfig) -> String {
+    let folders: Vec<String> = providers::known_install_paths(provider.id).iter().map(|p| p.display().to_string()).collect();
+    let looked = if folders.is_empty() { "this computer's PATH".to_string() } else { format!("this computer's PATH or in {}", folders.join(", ")) };
+    format!(
+        "CLI_NOT_AVAILABLE: {} not found on {looked}. AgentMux does not install it: get it from Google (https://antigravity.google/cli), then try again.",
+        provider.cli_command
+    )
+}
+
+/// Install the provider's pinned CLI because it is not on disk: the path of the new install, or why it could not be had.
+async fn install_missing_cli(paths: &agentmux_common::DataPaths, provider: &providers::ProviderConfig, npm_bin: &str) -> Result<String, String> {
+    // A provider whose pinned CLI isn't there yet (a fresh install, or the minute or two after an upgrade moved
+    // the pin): install it, as the UI's launch flow does, instead of making the caller go and do that first. An
+    // npm package, a release download (Grok, Muse) and a uv venv (Hermes) are all AgentMux's own installs.
+    let wait = std::time::Duration::from_secs(AGENT_OPEN_INSTALL_WAIT_SECS);
+    let managed = crate::backend::cli_download::is_managed_install(provider.id);
+    if !managed && (provider.npm_package.is_empty() || provider.pinned_version.is_empty()) {
+        return Err(format!(
+            "CLI_NOT_AVAILABLE: {} not found at {}. Install it, then try again.",
+            provider.cli_command, npm_bin
+        ));
+    }
+    let ensured = if managed {
+        crate::backend::cli_download::ensure_managed_installed(paths.clone(), provider.id, wait).await
+    } else {
         let req = crate::backend::cli_install::NpmInstallRequest {
             provider_id: provider.id.to_string(),
             npm_package: provider.npm_package.to_string(),
@@ -129,30 +152,24 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
             cli_command: provider.cli_command.to_string(),
             background: false,
         };
-        match crate::backend::cli_install::ensure_installed(
-            paths.clone(),
-            req,
-            std::time::Duration::from_secs(AGENT_OPEN_INSTALL_WAIT_SECS),
-        )
-        .await
-        {
-            Ok(bin) => resolved_cli_path = bin.to_string_lossy().to_string(),
-            Err(crate::backend::cli_install::EnsureError::StillInstalling) => {
-                return Err(format!(
-                    "CLI_INSTALLING: {} {} is still being installed. Try again in a minute; \
-                     the install carries on in the background.",
-                    provider.cli_command, provider.pinned_version
-                ));
-            }
-            Err(crate::backend::cli_install::EnsureError::Failed(why)) => {
-                return Err(format!(
-                    "CLI_NOT_AVAILABLE: {} {} could not be installed: {why}",
-                    provider.cli_command, provider.pinned_version
-                ));
-            }
+        crate::backend::cli_install::ensure_installed(paths.clone(), req, wait).await
+    };
+    match ensured {
+        Ok(bin) => Ok(bin.to_string_lossy().to_string()),
+        Err(crate::backend::cli_install::EnsureError::StillInstalling) => {
+            Err(format!(
+                "CLI_INSTALLING: {} {} is still being installed. Try again in a minute; \
+                 the install carries on in the background.",
+                provider.cli_command, provider.pinned_version
+            ))
+        }
+        Err(crate::backend::cli_install::EnsureError::Failed(why)) => {
+            Err(format!(
+                "CLI_NOT_AVAILABLE: {} {} could not be installed: {why}",
+                provider.cli_command, provider.pinned_version
+            ))
         }
     }
-    Ok(resolved_cli_path)
 }
 
 /// The CLI args for the pane: catalog args, the runtime the menu shows, then the definition's own flags.
@@ -594,6 +611,10 @@ pub(super) fn open_controller_type(agent: &AgentDefinition, provider: &providers
     let runtime = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&agent.agent_type).adapter();
     if !runtime.can_host(provider.controller_type) { return Err(format!("{} runs on the host, not in a container", provider.id)); }
     let controller_type = provider.controller_type_str();
+    // An ACP harness that runs in a container is driven by the ACP controller, which starts it there.
+    if runtime.kind().is_container() && controller_type == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
+        return Ok("acp");
+    }
     // Container agents use per-turn docker exec; the subprocess controller
     // is required regardless of what the provider defaults to (claude returns
     // "persistent", which causes AgentInput to skip the container exec path).

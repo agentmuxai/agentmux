@@ -78,7 +78,19 @@ macro_rules! builtin_drone {
 
 /// The Drone templates AgentMux ships: graphs that run on the blocks this build has, each easy to build off.
 pub static DRONE_BUILTINS: &[Builtin] = &[
-    // The general ones first, in the order the Drone pane shows them; then the ones about developing AgentMux.
+    // The ones that teach how a drone works first, one idea each, in the order to read them; then the general ones, in the order the
+    // Drone pane shows them; then the ones about developing AgentMux.
+    builtin_drone!("learn-run-button"),
+    builtin_drone!("learn-schedule"),
+    builtin_drone!("learn-ask-an-agent"),
+    builtin_drone!("learn-web-request"),
+    builtin_drone!("learn-branch-on-check"),
+    builtin_drone!("learn-file-a-task"),
+    builtin_drone!("learn-retry-a-request"),
+    builtin_drone!("learn-use-a-credential"),
+    builtin_drone!("learn-file-change"),
+    builtin_drone!("learn-local-request"),
+    builtin_drone!("learn-app-event"),
     builtin_drone!("daily-briefing"),
     builtin_drone!("scheduled-report"),
     builtin_drone!("check-and-file-task"),

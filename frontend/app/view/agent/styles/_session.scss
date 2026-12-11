@@ -44,16 +44,19 @@
 }
 
 // === Stats popover ===
+// Two sizes, as in the CPU and memory tooltip (blockstats.scss): the figures and their labels at the base size, the
+// explanation a step smaller in the secondary colour; bold for the heading and for the figure that matters.
 .menu.agent-session-stats-panel {
     min-width: 200px;
     padding: var(--space-1) 0;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
 }
 
 .agent-session-stats-section {
     padding: 2px var(--space-2);
-    color: var(--secondary-text-color);
-    font-size: var(--text-3xs);
+    color: var(--main-text-color);
+    font-size: var(--text-2xs);
+    font-weight: 600;
     @include mixins.label-caps;
 }
 
@@ -73,6 +76,11 @@
 .agent-session-stats-val {
     color: var(--main-text-color);
     font-variant-numeric: tabular-nums;
+
+    // The one figure that matters: how full the context window is.
+    &--lead {
+        font-weight: 600;
+    }
 }
 
 // Where the Context row's numbers come from (contextReadingNote): one or two
@@ -81,6 +89,8 @@
     max-width: 260px;
     padding: 0 var(--space-2) 2px;
     color: var(--secondary-text-color);
+    font-size: var(--text-2xs);
+    line-height: 1.4;
     white-space: pre-line;
 }
 

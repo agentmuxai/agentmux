@@ -14,6 +14,8 @@ import { describePaneTab } from "@/app/element/pane-tab-model";
 import { isLightThemeActive } from "@/app/block/pane-identity";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { MOS, workspace } from "@/app/store/global";
+import { parseInkToken } from "@/app/tab/tab-ink";
+import { nearestTone } from "@/app/theme/paint";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { BROWSER_WHAT, browserWaitsShown } from "./browser-waits";
 import { waitingPanes, type WaitingPane } from "./waiting-for-you";
@@ -41,6 +43,29 @@ export interface AttentionItem {
 
 /** An agent colour as readable text on the toast and the list in the current theme (the palette identity colour). */
 export const attentionTint = (hex?: string) => paneRoleColor(undefined, hex, isLightThemeActive(), "identity");
+
+/**
+ * `identity` moved in lightness only (its hue and chroma kept) until it reads on `surface`, the same colour when it
+ * already does. The toast's surface is the opposite of the theme's (#49797, theme.scss `--inverse-bg-color`), and
+ * the identity tone is tuned for the theme's own, so on a dark theme it is a light colour on what is now a light
+ * toast. Undefined only when no lightness of the hue does.
+ */
+export function readableOnInvertedToast(identity: string, surface: string): string | undefined {
+    return nearestTone(identity, [{ against: surface, floor: 4.5 }]);
+}
+
+/**
+ * An agent's colour as readable text on the toast, which is the opposite of the theme (#49797): its surface is the
+ * theme's text colour, `--main-text-color` (`--inverse-bg-color` is that token), read from the page and moved in
+ * lightness. The identity colour as it is when the token cannot be read (a theme that sets no literal), or no colour
+ * when there is none.
+ */
+export const attentionToastTint = (hex?: string) => {
+    const identity = attentionTint(hex);
+    if (!identity) return undefined;
+    const surface = parseInkToken(getComputedStyle(document.documentElement).getPropertyValue("--main-text-color"));
+    return (surface && readableOnInvertedToast(identity, surface)) || identity;
+};
 
 /** What a pane's asker is called when neither its agent's row nor its own name is known. */
 export const UNKNOWN_NAME = "An agent";

@@ -143,6 +143,7 @@ pub fn run_object_schema(conn: &Connection) -> Result<(), StoreError> {
     object_schema::create_channel_migrations(conn)?;
     // Chat's tables (additive, `IF NOT EXISTS`: no schema version bump).
     super::chat::apply_schema(conn)?;
+    super::chat_block::apply_schema(conn)?;
 
     Ok(())
 }
@@ -273,6 +274,7 @@ pub const IDENTITY_STORE_SCHEMA_VERSION: i64 = 11;
 pub fn run_identity_store_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(store_schema::IDENTITY_STORE_TABLES_SQL)?;
     conn.execute_batch(super::vault::VAULT_SCHEMA)?; // The Vault's tables, no version bump: storage/vault.rs.
+    conn.execute_batch(super::vault_archive::ARCHIVE_SCHEMA)?; // Which entries are archived: storage/vault_archive.rs.
     conn.execute_batch(super::vault_sync::SCHEMA)?; // What a shared Vault keeps besides: storage/vault_sync.rs.
     conn.execute_batch(super::vault_changes::SCHEMA)?; // What agents changed that the person has not seen: storage/vault_changes.rs.
     apply_additive_columns(conn, super::vault_changes::COLUMNS)?;

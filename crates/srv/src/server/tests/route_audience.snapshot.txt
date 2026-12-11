@@ -66,6 +66,7 @@
 /agentmux/reactive/unregister	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/remote/op	everyone	open
 /agentmux/service	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
+/agentmux/service/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/stream-file	everyone	open
 /agentmux/stream-file/x	everyone	open
 /agentmux/stream-local-file	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
@@ -146,6 +147,7 @@
 /api/v1/agent/history/reclaim	everyone	open
 /api/v1/agent/identity/accounts	everyone	open
 /api/v1/agent/identity/check-limits	everyone	open
+/api/v1/agent/identity/install-card	everyone	open
 /api/v1/agent/identity/signin/notice	everyone	open
 /api/v1/agent/identity/switch	everyone	open
 /api/v1/agent/identity/validate	everyone	open
@@ -159,6 +161,7 @@
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open
+/api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open
 /api/v1/agent/move_status	everyone	open
@@ -168,6 +171,7 @@
 /api/v1/agent/open_view	everyone	open
 /api/v1/agent/pane/close	everyone	open
 /api/v1/agent/pin-ask	everyone	open
+/api/v1/agent/pins	everyone	open
 /api/v1/agent/preset/get	everyone	open
 /api/v1/agent/preset/list	everyone	open
 /api/v1/agent/remote/op	everyone	open
@@ -184,6 +188,7 @@
 /api/v1/agent/self/quit	everyone	open
 /api/v1/agent/self/ready	everyone	open
 /api/v1/agent/self/upgrade	native only (host_write)	refused: upgrading AgentMux replaces the app on the host, so container agents can't. Ask a native agent or your leader.
+/api/v1/agent/service-ask	everyone	open
 /api/v1/agent/shutdown/x	everyone	open
 /api/v1/agent/skill	everyone	open
 /api/v1/agent/spawn	everyone	open
@@ -222,6 +227,7 @@
 /api/v1/github/pr-merge	everyone	open
 /api/v1/github/push-scan	everyone	open
 /api/v1/github/token	everyone	open
+/api/v1/github/workflow-grant	everyone	open
 /api/v1/google/calendar	everyone	open
 /api/v1/google/connect	everyone	open
 /api/v1/google/connect/cancel	everyone	open
@@ -363,6 +369,7 @@
 /api/v1/ui/zoom/x	everyone	open
 /api/v1/vault	everyone	open
 /api/v1/vault/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/vault/archive	everyone	open
 /api/v1/vault/check	everyone	open
 /api/v1/vault/generate	everyone	open
 /api/v1/vault/health	everyone	open
@@ -370,6 +377,7 @@
 /api/v1/vault/import	everyone	open
 /api/v1/vault/import_batch	everyone	open
 /api/v1/vault/list	everyone	open
+/api/v1/vault/merge	everyone	open
 /api/v1/vault/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /api/v1/vault/on_screen	everyone	open
 /api/v1/vault/request	everyone	open

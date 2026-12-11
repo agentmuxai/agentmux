@@ -21,6 +21,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "network:lan_discovery",
     "network:remote_ops",
     "jekt:tokenless_sends",
+    "jekt:require_sealed",
     "term:localshellpath",
     "term:localshellopts",
     "cmd:env",

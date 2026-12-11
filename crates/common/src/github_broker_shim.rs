@@ -36,7 +36,7 @@ pub const GH_FUNCTION_BODY: &str = r#"() {  if [ -n "${AGENTMUX_GITHUB_BROKER:-}
       -R|--repo) _amx_c0=${3:-}; _amx_c1=${4:-};;
       -R?*|--repo=*) _amx_c0=${2:-}; _amx_c1=${3:-};;
     esac;
-    if [ "${AGENTMUX_IN_CONTAINER:-}" = 1 ] && { [ "$_amx_c0" = api ] || [ "$_amx_c0" = release ] || { [ "$_amx_c0" = pr ] && [ "$_amx_c1" = merge ]; }; }; then
+    if [ "${AGENTMUX_IN_CONTAINER:-}" = 1 ] && { [ "$_amx_c0" = api ] || [ "$_amx_c0" = release ] || [ "$_amx_c0" = push-workflows ] || { [ "$_amx_c0" = pr ] && [ "$_amx_c1" = merge ]; }; }; then
       if agentmux-bashwrap github-container -- "$@"; then return 0; else _amx_r=$?; fi;
       [ "$_amx_r" -eq 3 ] || return "$_amx_r";
     fi;

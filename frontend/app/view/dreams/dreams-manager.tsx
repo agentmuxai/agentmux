@@ -20,6 +20,7 @@ import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { diffLineClass, diffLines, lineDiff } from "@/app/view/memory-editor/line-diff";
 import {
     appendPage,
+    CHECKS,
     costOf,
     decisionsFor,
     dreamableAgents,
@@ -33,8 +34,12 @@ import {
     listOf,
     mergeFresh,
     nextCursor,
+    type OpDecision,
+    opDecisionsFor,
     OPS,
+    problemsOf,
     REFRESH_MS,
+    REFUSERS,
     sizeChange,
     skippedWhy,
     STATES,
@@ -65,7 +70,87 @@ function CostText(props: { dream: DreamView }): JSX.Element {
     );
 }
 
-function OpView(props: { op: DreamOpView }): JSX.Element {
+/** What the checks said of an operation: the verdict, who refused it and why, and the problems the checker named. */
+function CheckView(props: { op: DreamOpView }): JSX.Element {
+    const check = () => find(CHECKS, props.op.check);
+    const by = () => find(REFUSERS, props.op.check_by);
+    const problems = () => problemsOf(props.op.check_problems);
+    return (
+        <Show when={check()}>
+            {(c) => (
+                <div class="dreams-op-check">
+                    <Pill tone={c().tone}>{t(c().labelKey)}</Pill>
+                    <Show when={by()}>{(b) => <span class="dreams-op-by">{t(b().labelKey)}</span>}</Show>
+                    <Show when={props.op.checker_model}>
+                        <span class="dreams-op-model">{t("memory.dreams.check.model", { model: props.op.checker_model })}</span>
+                    </Show>
+                    <Show when={props.op.check_why}>
+                        <p class="dreams-op-why">{props.op.check_why}</p>
+                    </Show>
+                    <For each={problems()}>
+                        {(p) => (
+                            <p class="dreams-op-problem">
+                                <span class="dreams-op-problem-kind">{p.kind}</span> {p.note}
+                                <Show when={p.quote}>
+                                    <q class="dreams-op-problem-quote">{p.quote}</q>
+                                    <Show when={!p.checked}>
+                                        <span class="dreams-op-problem-unchecked">{t("memory.dreams.check.quoteUnchecked")}</span>
+                                    </Show>
+                                </Show>
+                            </p>
+                        )}
+                    </For>
+                </div>
+            )}
+        </Show>
+    );
+}
+
+type OpAction = OpDecision | "restore";
+
+const OP_LABELS: Record<OpAction, string> = {
+    undo: "memory.dreams.op.undo",
+    applyAnyway: "memory.dreams.op.applyAnyway",
+    restore: "memory.dreams.op.restore",
+};
+
+/** What a restore would write when an undo stopped at edited files: the operation's earlier text over their newest version. */
+function RestorePanel(props: {
+    op: DreamOpView;
+    files: string[];
+    busy: boolean;
+    disabled: boolean;
+    onRestore: () => void;
+    onCancel: () => void;
+}): JSX.Element {
+    return (
+        <div class="dreams-restore">
+            <Notice tone="warning">{t("memory.dreams.restore.explain", { files: props.files.join(", ") })}</Notice>
+            <pre class="dreams-op-diff">
+                <For each={diffLines(lineDiff(props.op.new_text, props.op.base_text))}>
+                    {(line) => <div class={diffLineClass(line)}>{line || " "}</div>}
+                </For>
+            </pre>
+            <div class="dreams-decisions">
+                <Button density="compact" tone="accent" busy={props.busy} disabled={props.disabled} onClick={props.onRestore}>
+                    {t(OP_LABELS.restore)}
+                </Button>
+                <Button density="compact" disabled={props.disabled} onClick={props.onCancel}>
+                    {t("memory.dreams.restore.cancel")}
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+function OpView(props: {
+    op: DreamOpView;
+    dreamId: string;
+    dreamState: string;
+    /** Whether the whole dream's Apply has an operation to apply: one no check refused. */
+    wholeApplies: boolean;
+    onChanged: (r: DreamDecisionResult) => Promise<void>;
+}): JSX.Element {
     const flags = () => listOf(props.op.flags);
     const merged = () => listOf(props.op.merged_from);
     const change = () => sizeChange(props.op);
@@ -73,13 +158,42 @@ function OpView(props: { op: DreamOpView }): JSX.Element {
         const known = find(OPS, props.op.op);
         return known ? t(known.labelKey) : props.op.op;
     };
+    const [busy, setBusy] = createSignal<OpAction | null>(null);
+    const [failed, setFailed] = createSignal<string | null>(null);
+    // The files an undo stopped at: the person is shown what a restore would write, and chooses it or not.
+    const [stale, setStale] = createSignal<string[]>([]);
+    // The files an apply stopped at: nothing was applied, so there is nothing to restore.
+    const [moved, setMoved] = createSignal<string[]>([]);
+    const run = (what: OpAction) => {
+        setBusy(what);
+        setFailed(null);
+        setMoved([]);
+        const cmd = { id: props.dreamId, op_id: props.op.id };
+        const call =
+            what === "applyAnyway"
+                ? RpcApi.DreamApplyCommand(TabRpcClient, cmd)
+                : RpcApi.DreamRevertCommand(TabRpcClient, what === "restore" ? { ...cmd, restore: true } : cmd);
+        call.then(
+            (r) => {
+                // Only an undo that a file stopped offers a restore; an apply that a file stopped only says so.
+                if (what === "applyAnyway") setMoved(r.stale);
+                else setStale(r.stale);
+                // Nothing changed when a file stopped it: the panel stays, and the operations are not read again under it.
+                return r.stale.length > 0 ? Promise.resolve() : props.onChanged(r);
+            },
+            (e) => setFailed(t("memory.dreams.decision.failed", { what: t(OP_LABELS[what]).toLowerCase(), error: errorText(e) }))
+        ).finally(() => setBusy(null));
+    };
     return (
-        <li class="dreams-op">
+        <li class="dreams-op" classList={{ "is-undone": props.op.undone }}>
             <div class="dreams-op-head">
                 <span class="dreams-op-kind">{opName()}</span>
                 <span class="dreams-op-file">{props.op.filename}</span>
                 <span class="dreams-op-size">{t("memory.dreams.sizeChange", { chars: change() > 0 ? `+${change()}` : String(change()) })}</span>
                 <For each={flags()}>{(flag) => <Pill tone="warn">{flag}</Pill>}</For>
+                <Show when={props.op.undone}>
+                    <Pill tone="neutral">{t("memory.dreams.op.undone")}</Pill>
+                </Show>
             </div>
             <Show when={merged().length > 0}>
                 <div class="dreams-op-merged">{t("memory.dreams.mergedFrom", { files: merged().join(", ") })}</div>
@@ -87,11 +201,39 @@ function OpView(props: { op: DreamOpView }): JSX.Element {
             <Show when={props.op.reason}>
                 <p class="dreams-op-reason">{props.op.reason}</p>
             </Show>
+            <CheckView op={props.op} />
             <pre class="dreams-op-diff">
                 <For each={diffLines(lineDiff(props.op.base_text, props.op.new_text))}>
                     {(line) => <div class={diffLineClass(line)}>{line || " "}</div>}
                 </For>
             </pre>
+            <Show when={failed()}>
+                <Notice tone="danger">{failed()}</Notice>
+            </Show>
+            <Show when={moved().length > 0}>
+                <Notice tone="warning">{t("memory.dreams.decision.stale", { files: moved().join(", ") })}</Notice>
+            </Show>
+            <Show when={stale().length > 0}>
+                <RestorePanel
+                    op={props.op}
+                    files={stale()}
+                    busy={busy() === "restore"}
+                    disabled={busy() !== null}
+                    onRestore={() => run("restore")}
+                    onCancel={() => setStale([])}
+                />
+            </Show>
+            <Show when={stale().length === 0 && opDecisionsFor(props.dreamState, props.op, props.wholeApplies).length > 0}>
+                <div class="dreams-decisions">
+                    <For each={opDecisionsFor(props.dreamState, props.op, props.wholeApplies)}>
+                        {(kind) => (
+                            <Button density="compact" busy={busy() === kind} disabled={busy() !== null} onClick={() => run(kind)}>
+                                {t(OP_LABELS[kind])}
+                            </Button>
+                        )}
+                    </For>
+                </div>
+            </Show>
         </li>
     );
 }
@@ -119,6 +261,19 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
     onMount(() => {
         RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(setGot, (e) => setError(errorText(e)));
     });
+    // What a decision about the dream or one of its operations left: the row's new state, and the operations as they are now.
+    const changed = (r: DreamDecisionResult): Promise<void> => {
+        props.onState(r.state);
+        // A re-read that fails is shown too: the row says the new state, and the operations are the old ones.
+        return RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(
+            (g) => {
+                setGot(g);
+            },
+            (e) => {
+                setError(errorText(e));
+            }
+        );
+    };
     const choose = (kind: Decision) => {
         setDeciding(kind);
         setFailed(null);
@@ -127,10 +282,8 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             .then(
                 (r) => {
                     setStale(r.stale);
-                    props.onState(r.state);
                     // The operations carry what each one wrote once it is applied: read the dream again.
-                    // A re-read that fails is shown too: the row says the new state, and the operations are the old ones.
-                    return RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(setGot, (e) => setError(errorText(e)));
+                    return changed(r);
                 },
                 (e) => setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }))
             )
@@ -178,7 +331,9 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                                 {t("memory.dreams.files", { count: filesTouched(g().ops).length })}
                             </p>
                             <ul class="dreams-ops">
-                                <For each={g().ops}>{(op) => <OpView op={op} />}</For>
+                                <For each={g().ops}>
+                                    {(op) => <OpView op={op} dreamId={props.dream.id} dreamState={props.state} wholeApplies={g().ops.some((o) => o.check !== "refused")} onChanged={changed} />}
+                                </For>
                             </ul>
                         </Show>
                     </>
@@ -243,6 +398,8 @@ export function DreamsManager(): JSX.Element {
     const [open, setOpen] = createSignal<string | null>(null);
     // The state a decision made here left a dream in. The row keeps its object, so an open dream stays open.
     const [decided, setDecided] = createSignal<Record<string, string>>({});
+    // Whether a second model can check a pass: what a mode the person has not chosen means. `null` until srv has said.
+    const [secondModel, setSecondModel] = createSignal<boolean | null>(null);
     const [agents] = useAgentDefinitions();
 
     const load = (cursor?: { before_ms: number; before_id: string }) => {
@@ -251,6 +408,7 @@ export function DreamsManager(): JSX.Element {
         RpcApi.DreamsListCommand(TabRpcClient, { limit: DREAMS_PAGE, ...cursor })
             .then(
                 (r) => {
+                    setSecondModel(r.second_model);
                     setDreams((list) => (cursor ? appendPage(list, r.dreams) : r.dreams));
                     setMore(nextCursor(r.dreams));
                 },
@@ -283,7 +441,7 @@ export function DreamsManager(): JSX.Element {
         <PaneBody class="dreams-manager">
             <SectionHeader title={t("memory.dreams.title")} count={dreams().length} />
             <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
-            <DreamControls agents={dreamableAgents(agents())} onQueued={() => load()} />
+            <DreamControls agents={dreamableAgents(agents())} secondModel={secondModel()} onQueued={() => load()} />
             <Show when={error()}>
                 <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
             </Show>

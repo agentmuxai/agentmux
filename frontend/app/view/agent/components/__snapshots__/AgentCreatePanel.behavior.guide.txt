@@ -21,33 +21,33 @@
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New OpenCode agent"
-    <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
-      <h4 class="agent-free-guide-title">
-        "Use OpenCode for free"
-      <p class="agent-free-guide-lead">
-        "Free models through OpenCode"
-        "."
-        "No number is published, and users report hitting a limit."
-      <div class="agent-free-guide-open">
-        <button data-testid="agent-free-guide-open" type="button" class="ui-button ui-tone-accent">
-          "Open the sign-up page"
-          <span aria-hidden="true">
-            "↗"
-      <ol class="agent-free-guide-steps">
-        <li>
-          "Run OpenCode and open /models."
-        <li>
-          "Pick a model marked free. The list changes."
-        <li>
-          "If you later want paid models, /connect takes a Console key."
-      <ul class="agent-free-guide-catches">
-        <li>
-          "The lineup rotates; every free model is listed as free for a limited time."
-        <li>
-          "Some free models may use your data to improve the model. They work only inside OpenCode."
-      <p class="agent-free-guide-checked" data-testid="agent-free-guide-checked">
-        "checked 2026-10-29"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
+      <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
+        <h4 class="agent-free-guide-title">
+          "Use OpenCode for free"
+        <p class="agent-free-guide-lead">
+          "Free models through OpenCode"
+          "."
+          "No number is published, and users report hitting a limit."
+        <div class="agent-free-guide-open">
+          <button data-testid="agent-free-guide-open" type="button" class="ui-button ui-tone-accent">
+            "Open the sign-up page"
+            <span aria-hidden="true">
+              "↗"
+        <ol class="agent-free-guide-steps">
+          <li>
+            "Run OpenCode and open /models."
+          <li>
+            "Pick a model marked free. The list changes."
+          <li>
+            "If you later want paid models, /connect takes a Console key."
+        <ul class="agent-free-guide-catches">
+          <li>
+            "The lineup rotates; every free model is listed as free for a limited time."
+          <li>
+            "Some free models may use your data to improve the model. They work only inside OpenCode."
+        <p class="agent-free-guide-checked" data-testid="agent-free-guide-checked">
+          "checked 2026-10-29"
       <button>
         "form-cancel"
       <button>
@@ -121,33 +121,33 @@
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New OpenCode agent"
-    <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
-      <h4 class="agent-free-guide-title">
-        "Use OpenCode for free"
-      <p class="agent-free-guide-lead">
-        "Free models through OpenCode"
-        "."
-        "No number is published, and users report hitting a limit."
-      <div class="agent-free-guide-open">
-        <button data-testid="agent-free-guide-open" type="button" class="ui-button ui-tone-accent">
-          "Open the sign-up page"
-          <span aria-hidden="true">
-            "↗"
-      <ol class="agent-free-guide-steps">
-        <li>
-          "Run OpenCode and open /models."
-        <li>
-          "Pick a model marked free. The list changes."
-        <li>
-          "If you later want paid models, /connect takes a Console key."
-      <ul class="agent-free-guide-catches">
-        <li>
-          "The lineup rotates; every free model is listed as free for a limited time."
-        <li>
-          "Some free models may use your data to improve the model. They work only inside OpenCode."
-      <p class="agent-free-guide-checked" data-testid="agent-free-guide-checked">
-        "checked 2026-10-29"
     <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
+      <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
+        <h4 class="agent-free-guide-title">
+          "Use OpenCode for free"
+        <p class="agent-free-guide-lead">
+          "Free models through OpenCode"
+          "."
+          "No number is published, and users report hitting a limit."
+        <div class="agent-free-guide-open">
+          <button data-testid="agent-free-guide-open" type="button" class="ui-button ui-tone-accent">
+            "Open the sign-up page"
+            <span aria-hidden="true">
+              "↗"
+        <ol class="agent-free-guide-steps">
+          <li>
+            "Run OpenCode and open /models."
+          <li>
+            "Pick a model marked free. The list changes."
+          <li>
+            "If you later want paid models, /connect takes a Console key."
+        <ul class="agent-free-guide-catches">
+          <li>
+            "The lineup rotates; every free model is listed as free for a limited time."
+          <li>
+            "Some free models may use your data to improve the model. They work only inside OpenCode."
+        <p class="agent-free-guide-checked" data-testid="agent-free-guide-checked">
+          "checked 2026-10-29"
       <button>
         "form-cancel"
       <button>

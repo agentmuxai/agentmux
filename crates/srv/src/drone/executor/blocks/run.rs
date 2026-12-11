@@ -8,6 +8,17 @@
 //!   * `command`  required, a list of strings: the program and its arguments. It is an argv, run
 //!                directly, never through a shell: no pipes, no expansion.
 //!   * `env`      optional, an object of environment variables.
+//!   * `secrets`  optional, an object of environment variable names and Vault entries (`{ "DEPLOY_TOKEN": "api-key-deploy" }`).
+//!                The value is put in that variable of the container when the command starts, and nowhere else. The person is asked
+//!                the first time ("Always" is a grant for this drone, this entry and this program).
+//!   * `mounts`   optional, up to 4 host folders: `[{ "path": "/srv/repo", "to": "/work", "write": false }]`. The folder is in the
+//!                container at `to`, read-only unless `write` is `true`; nothing else of the host is. Not the home folder, AgentMux's
+//!                own data, a system folder or a credential folder (`run_mounts`). A step that writes is listed with the graph's
+//!                writes outside AgentMux, which is what the person sees when they turn the drone on.
+//!   * `pin`      optional, up to 8 files inside the `mounts` that must be exactly what the step was written against:
+//!                `[{ "path": "/work/build.sh", "sha256": "<64 lowercase hex>" }]`. The file is read once, hashed, and a private
+//!                read-only copy of those same bytes is what the container is given in its place (`run_pin`); a different file
+//!                stops the step before it starts.
 //!   * `cwd`      optional, a directory inside the container.
 //!   * `image`    optional, the container image; this AgentMux's base image when absent.
 //!   * `where`    `"container"` (the default). `"host"` is refused: it needs a named allowance that
@@ -20,9 +31,14 @@
 //! reads text from outside the drone (an event, a web response, an agent's answer, or a number
 //! worked out from one) is refused when the block runs.
 //!
-//! The container has no network, no mounts, a read-only root, no capabilities and limits on
-//! memory, processes and CPU (`backend::container::oneshot`). Mounts, network hosts and secrets are
-//! not supported yet: a block that asks for them is refused, so none is given by mistake.
+//! **A secret is only ever in `env`, never in argv** (argv is visible to other processes). Its value is never in the graph,
+//! the run's state, a checkpoint, the Jobs row or the Vault's Activity (which name the entry). The output has the value
+//! taken out before anything keeps it, but **that hides accidental prints and nothing more**: a command can encode a value
+//! past any filter. What protects the value is the grant: the entries the step names, for that one run.
+//!
+//! The container has no network, no host folders but the `mounts`, a read-only root, no capabilities and limits on
+//! memory, processes and CPU (`backend::container::oneshot`). Network hosts are not supported yet: a block that
+//! asks for them is refused, so none is given by mistake.
 //!
 //! Output: `{ "exit_code", "stdout", "stderr", "duration_ms", "truncated" }`, with stdout and
 //! stderr cut at 64 KB. All of it is outside text (the block's output is tainted). An exit code
@@ -35,12 +51,17 @@ use crate::backend::container::oneshot::{OneShot, OneShotOutcome};
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
 
+use super::run_mounts::{self, MountSpec};
+use super::run_pin::{self, PinSpec};
+
 /// The longest a Run block may be given, in seconds.
 pub const MAX_TIMEOUT_SECONDS: u64 = 3_600;
 /// How much of stderr is put in the error of a block that failed.
 const ERROR_TAIL_CHARS: usize = 300;
 /// What a block asking for these gets, until they are supported.
-const NOT_YET: [&str; 6] = ["mounts", "hosts", "network", "vault", "secrets", "stdin"];
+const NOT_YET: [&str; 3] = ["hosts", "network", "stdin"];
+/// The most Vault entries one step may be given.
+const MAX_SECRETS: usize = 8;
 
 /// A command, with its references still to fill in.
 #[derive(Debug, PartialEq)]
@@ -48,8 +69,19 @@ pub(crate) struct RunSpec {
     pub image: Option<String>,
     pub command: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Environment variable names and the Vault entries they are filled from.
+    pub secrets: Vec<(String, String)>,
+    /// The host folders it is given, as written (looked at on the disk when it runs).
+    pub mounts: Vec<MountSpec>,
+    /// The files that must be the bytes they were pinned to.
+    pub pins: Vec<PinSpec>,
     pub cwd: Option<String>,
     pub ok_exit_codes: Vec<i64>,
+}
+
+/// An environment variable name.
+fn env_name_ok(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// The block's settings, as written. Pure: nothing is filled in or run.
@@ -57,7 +89,7 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
     let data = &node.data;
     for key in NOT_YET {
         if data.get(key).is_some_and(|v| !v.is_null()) {
-            return Err(format!("run block: `{key}` is not supported yet: the command runs with no network, no mounts and no secrets"));
+            return Err(format!("run block: `{key}` is not supported yet: the command runs with no network and no input"));
         }
     }
     match data.get("where").and_then(Value::as_str).map(str::trim) {
@@ -80,8 +112,7 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
         Some(Value::Object(map)) => map
             .iter()
             .map(|(k, v)| {
-                let valid = !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit());
-                match (valid, v.as_str()) {
+                match (env_name_ok(k), v.as_str()) {
                     (true, Some(text)) => Ok((k.clone(), text.to_string())),
                     (false, _) => Err(format!("run block: `{k}` is not a name an environment variable can have")),
                     (_, None) => Err(format!("run block: `env.{k}` must be text")),
@@ -90,6 +121,26 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
             .collect::<Result<_, _>>()?,
         Some(_) => return Err("run block: `env` must be an object of names and text".to_string()),
     };
+    let secrets = match data.get("secrets") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(map)) if map.len() > MAX_SECRETS => return Err(format!("run block: `secrets` names at most {MAX_SECRETS} entries")),
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(name, entry)| {
+                if !env_name_ok(name) {
+                    return Err(format!("run block: `{name}` is not a name an environment variable can have"));
+                }
+                if env.iter().any(|(k, _)| k == name) {
+                    return Err(format!("run block: `{name}` is in both `env` and `secrets`"));
+                }
+                let entry = entry.as_str().ok_or_else(|| format!("run block: `secrets.{name}` must be the id of a Vault entry"))?;
+                crate::server::drone_vault::entry_text_ok(entry).map(|e| (name.clone(), e.to_string())).map_err(|e| format!("run block: `secrets.{name}`: {e}"))
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err("run block: `secrets` must be an object of variable names and Vault entries".to_string()),
+    };
+    let mounts = run_mounts::parse(data.get("mounts"))?;
+    let pins = run_pin::parse(data.get("pin"), &mounts)?;
     let cwd = match data.get("cwd") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.trim().is_empty() => None,
@@ -115,7 +166,7 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
             return Err(format!("run block: `timeout_seconds` is at most {MAX_TIMEOUT_SECONDS} (60 minutes)"));
         }
     }
-    Ok(RunSpec { image, command, env, cwd, ok_exit_codes })
+    Ok(RunSpec { image, command, env, secrets, mounts, pins, cwd, ok_exit_codes })
 }
 
 /// The block is set rightly. Called when a graph is checked.
@@ -147,15 +198,51 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<(OneSho
     }
     let cwd = spec.cwd.as_deref().map(|c| clean("`cwd`".to_string(), c)).transpose()?;
     let image = spec.image.unwrap_or_else(|| resolve_container_image(DEFAULT_AGENT_IMAGE));
-    Ok((OneShot { image, argv, env, cwd }, spec.ok_exit_codes))
+    // The folders are looked at on the disk when the step runs (`run`), not when it is composed.
+    Ok((OneShot { image, argv, env, cwd, mounts: Vec::new() }, spec.ok_exit_codes))
 }
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
-    let (one, ok_codes) = compose(node, scope)?;
+    let (mut one, ok_codes) = compose(node, scope)?;
     let state = crate::drone::host::state()?;
+    let spec = parse(node)?;
+    run_mounts::check_run_author(state, &scope.drone_id, node, &spec.mounts).map_err(|e| format!("run block: {e}"))?;
+    one.mounts = run_mounts::resolve(&spec.mounts)?;
+    // Each pinned file is read once and checked; the container is given the checked bytes, not the live file. Kept until the step ends.
+    let pinned = run_pin::apply(&spec.pins, &spec.mounts, &one.mounts)?;
+    one.mounts.extend(pinned.mounts.iter().cloned());
+    // The values are read now, for this one run, after the person has said yes (or an "Always" covers it).
+    let (secrets, scrubber) = secrets_for(&state, node, scope, &one.argv[0]).await?;
+    one.env.extend(secrets);
     let manager = state.container_manager.get_or_explain().await.map_err(|e| format!("run block: {e}"))?;
-    let outcome = manager.run_oneshot(&one).await.map_err(|e| format!("run block: {e}"))?;
+    let mut outcome = manager.run_oneshot(&one).await.map_err(|e| format!("run block: {e}"))?;
+    if let Some(scrubber) = scrubber {
+        // Hides what a command prints by accident; it does not make a leak impossible (see the module comment).
+        outcome.stdout = scrubber.scrub(&outcome.stdout).into_owned();
+        outcome.stderr = scrubber.scrub(&outcome.stderr).into_owned();
+    }
     outcome_of(&outcome, &ok_codes)
+}
+
+/// The step's Vault values as environment variables, and what takes them out of its output.
+async fn secrets_for(
+    state: &crate::server::AppState,
+    node: &FlowNode,
+    scope: &ExecutionScope,
+    program: &str,
+) -> Result<(Vec<(String, String)>, Option<crate::backend::vault::scrub::Scrubber>), String> {
+    let wanted = parse(node)?.secrets;
+    if wanted.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let asking = if scope.never_ask { crate::server::drone_vault::Asking::Never } else { crate::server::drone_vault::Asking::Person };
+    let (mut env, mut keep) = (Vec::with_capacity(wanted.len()), Vec::with_capacity(wanted.len()));
+    for (name, entry) in &wanted {
+        let got = crate::server::drone_vault::resolve_for_command(state, &scope.drone_id, entry, program, asking).await.map_err(|e| format!("run block: {e}"))?;
+        keep.push((entry.clone(), got.value.to_string()));
+        env.push((name.clone(), got.value.to_string()));
+    }
+    Ok((env, Some(crate::backend::vault::scrub::Scrubber::new(&keep))))
 }
 
 /// What the command came to, as the block's output; a code that is not an ok one fails the block.

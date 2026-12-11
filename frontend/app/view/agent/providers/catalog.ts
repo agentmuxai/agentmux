@@ -329,8 +329,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // URL capture would only burn its timeout before the terminal opens.
         headlessLoginUrlUnsupported: true,
         npmPackage: "pi-acp",
-        pinnedVersion: "0.0.35",
-        companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: "1.0.4" }],
+        pinnedVersion: "0.0.36",
+        companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: "1.8.0" }],
         docsUrl: "https://github.com/badlogic/pi-mono",
         windowsInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
         unixInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
@@ -444,6 +444,81 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         sessionIdField: "sessionId",
         controllerType: "acp",
     },
+    hermes: {
+        id: "hermes",
+        tier: "first_class",
+        displayName: "Hermes Agent",
+        // `hermes acp`: ACP over stdio. Not on npm: AgentMux installs the pinned PyPI wheel and its
+        // hash-locked dependencies into a private Python environment (managedInstall); the install commands
+        // below are the vendor's own, for a copy the person installs on their own. Only `hermes acp` runs:
+        // never the gateway, messaging platforms, cron or Kanban of Hermes. Mirrors
+        // crates/srv-core/src/backend/providers/hermes.rs.
+        cliCommand: "hermes",
+        defaultArgs: [],
+        styledArgs: [],
+        outputFormat: "acp",
+        styledOutputFormat: "acp",
+        // The person's own Nous Portal sign-in or a provider key, kept by Hermes under HERMES_HOME (a folder of
+        // AgentMux's per agent). No status command, so no check; `hermes setup` is its sign-in and model wizard.
+        authType: "cli-managed",
+        authCheckCommand: [],
+        authLoginCommand: ["setup"],
+        requiresLoginTty: true,
+        headlessLoginUrlUnsupported: true,
+        npmPackage: "",
+        managedInstall: true,
+        pinnedVersion: "0.19.0",
+        versionSource: { kind: "pypi", package: "hermes-agent" },
+        docsUrl: "https://github.com/NousResearch/hermes-agent",
+        windowsInstallCommand: "iex (irm https://hermes-agent.nousresearch.com/install.ps1)",
+        unixInstallCommand: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+        icon: "terminal",
+        authConfigDirEnvVar: "HERMES_HOME",
+        authDirName: "hermes",
+        authExtraEnv: { HERMES_DISABLE_LAZY_INSTALLS: "1" },
+        supportedVendors: ["hermes"],
+        startupInstructionsFilename: "AGENTS.md",
+        launchArgs: ["acp"],
+        resumeFlag: null,
+        sessionIdField: "sessionId",
+        controllerType: "acp",
+    },
+    agy: {
+        id: "agy",
+        tier: "first_class",
+        displayName: "Antigravity CLI",
+        // `agy acp`: ACP over stdio. A closed binary from Google that AgentMux neither bundles nor pins: the person's own copy,
+        // or one Google's own installer puts in place at their click. Mirrors crates/srv-core/src/backend/providers/agy.rs.
+        cliCommand: "agy",
+        defaultArgs: [],
+        styledArgs: [],
+        outputFormat: "acp",
+        styledOutputFormat: "acp",
+        // The person's own Google account, or a Google Cloud project's credentials AgentMux finds on this computer. srv answers
+        // the check itself (`agy_signin`: agy's own sign-in, else Google Cloud, else the panel); `agy usage` is agy's own
+        // question. The panel runs `agy acp --login`, which signs in in the terminal by pasting a code.
+        authType: "cli-managed",
+        authCheckCommand: ["usage"],
+        authLoginCommand: ["acp", "--login"],
+        requiresLoginTty: true,
+        headlessLoginUrlUnsupported: true,
+        npmPackage: "",
+        pinnedVersion: "",
+        docsUrl: "https://antigravity.google/docs",
+        windowsInstallCommand: "irm https://antigravity.google/cli/install.ps1 | iex",
+        unixInstallCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        // Google's own installer, run at the person's click in a terminal pane they can read.
+        vendorInstallerRunnable: true,
+        icon: "terminal",
+        authConfigDirEnvVar: "AGENTMUX_AGY_HOME",
+        authDirName: "agy",
+        supportedVendors: ["google"],
+        startupInstructionsFilename: "AGENTS.md",
+        launchArgs: ["acp", "--disable-telemetry"],
+        resumeFlag: null,
+        sessionIdField: "sessionId",
+        controllerType: "acp",
+    },
     dsh: {
         id: "dsh",
         tier: "first_class",
@@ -538,6 +613,10 @@ const PROVIDER_ALIASES: Record<string, string> = {
     "grok-cli": "grok",
     "deepseek-harness": "dsh",
     "muse-code": "muse",
+    "hermes-agent": "hermes",
+    "hermes-cli": "hermes",
+    "agy-cli": "agy",
+    "antigravity-cli": "agy",
 };
 
 export function resolveProviderAlias(id: string): string {

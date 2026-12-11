@@ -1,0 +1,37 @@
+{
+  "nodes": [
+    {
+      "id": "ask",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "agent",
+        "label": "Ask the agent",
+        "task": "{{param.question}}\n\nAnswer in a few lines.",
+        "max_turns": 10
+      }
+    },
+    {
+      "id": "tell",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Send the answer",
+        "to": "{{param.owner}}",
+        "body": "The agent answered:\n{{ask.response}}"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "ask-tell",
+      "source": "ask",
+      "target": "tell"
+    }
+  ]
+}

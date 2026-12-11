@@ -297,6 +297,27 @@
     --modal-shadow-color: rgba(0, 0, 0, 0.8);
     --modal-box-shadow: 0px 8px 24px 0px var(--modal-shadow-color);
 
+    // The inverted surface a toast paints on (#49797): the theme's text colour as the surface, and the colour
+    // of its raised floating surface (a menu, a modal) as the text — the pair swapped, so a toast is dark on a
+    // light theme and light on a dark one, never the theme's own surface colour where it would be missed
+    // against the page behind it. Both are the theme's tokens, so every theme, a custom one included, gets a
+    // pair that stands off its own background; a toast about a pane with a backdrop gets that pane's inversion
+    // through the backdrop aliases (backdrop/_aliases.scss, generated). The content tokens re-point the colours
+    // a component inside the toast reads (a link, a status title or icon, a line-style button's label and line):
+    // each is the theme's colour pulled a fifth toward the inverted surface's text, the way
+    // --menu-danger-text-color is, so it reads on the inverted surface at AA whichever way round the theme is
+    // (themes/inverse-toast.test.ts measures every theme).
+    --inverse-bg-color: var(--main-text-color);
+    --inverse-text-color: var(--modal-bg-color);
+    --inverse-secondary-text-color: color-mix(in srgb, var(--secondary-text-color) 20%, var(--inverse-text-color));
+    --inverse-link-color: color-mix(in srgb, var(--link-color) 20%, var(--inverse-text-color));
+    --inverse-accent-color: color-mix(in srgb, var(--accent-color) 20%, var(--inverse-text-color));
+    --inverse-accent-fg-color: color-mix(in srgb, var(--accent-fg-color) 20%, var(--inverse-text-color));
+    --inverse-success-text-color: color-mix(in srgb, var(--success-text-color) 20%, var(--inverse-text-color));
+    --inverse-warning-text-color: color-mix(in srgb, var(--warning-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-text-color: color-mix(in srgb, var(--error-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-color: color-mix(in srgb, var(--error-color) 20%, var(--inverse-text-color));
+
     --toggle-thumb-color: var(--main-text-color);
     --toggle-checked-bg-color: var(--accent-color);
 
@@ -728,6 +749,10 @@
     --z-layout-ephemeral-backdrop: 8;
     --z-layout-ephemeral:          9;
     --z-layout-magnify:            20;
+
+    // Over the window's whole tab content, so it is ordered against the tab containers (z-index 1) and the pin
+    // layer (z-index 2) beside it: the tab-switch cover (workspace/tab-switch-cover.scss).
+    --z-tab-switch-cover: 3;
 
     // Inside a pane or a tab. xterm.css's own layers, inside the terminal,
     // run from -5 to 10.

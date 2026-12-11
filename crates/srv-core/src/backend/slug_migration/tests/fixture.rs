@@ -59,21 +59,21 @@ impl Fx {
         if mirror {
             store.set_def_registry(self.defs.clone());
         }
-        let mut def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "host", 1_000, "");
-        def.slug = slug.to_string();
-        def.parent_id = parent.to_string();
-        def.branch_label = label.to_string();
-        store.agent_def_insert(&mut def).unwrap();
-        assert_eq!(store.agent_def_get(uid).unwrap().unwrap().slug, slug, "the fixture's slug is kept");
+        insert_agent(&store, uid, name, slug, parent, label);
     }
 
-    /// The three real chains of the spec's §1, and their roots, in `data`.
+    /// The three real chains of the spec's §1, and their roots, in `data`. One open of the database for all five
+    /// agents, not one each: opening one runs the whole schema, and these fixtures open dozens of them.
     pub fn chains(&self, data: &Path, mirror: bool) {
-        self.agent(data, LOAP, "Loap", "loap", "", "", mirror);
-        self.agent(data, LOAP2, "Loap #2", "loap-loap-2", LOAP, "Loap #2", mirror);
-        self.agent(data, LOAP3, "Loap #3", "loap-loap-2-loap-3", LOAP2, "Loap #3", mirror);
-        self.agent(data, NAKI, "Naki", "naki", "", "", mirror);
-        self.agent(data, NAKI2, "Naki #2", "naki-naki-2", NAKI, "Naki #2", mirror);
+        let store = self.store(data);
+        if mirror {
+            store.set_def_registry(self.defs.clone());
+        }
+        insert_agent(&store, LOAP, "Loap", "loap", "", "");
+        insert_agent(&store, LOAP2, "Loap #2", "loap-loap-2", LOAP, "Loap #2");
+        insert_agent(&store, LOAP3, "Loap #3", "loap-loap-2-loap-3", LOAP2, "Loap #3");
+        insert_agent(&store, NAKI, "Naki", "naki", "", "");
+        insert_agent(&store, NAKI2, "Naki #2", "naki-naki-2", NAKI, "Naki #2");
     }
 
     pub fn exec(&self, db: &Path, sql: &str) {
@@ -226,6 +226,16 @@ impl Fx {
         walk(self.root(), self.root(), &mut out);
         out
     }
+}
+
+/// One agent row in `store`, with its slug as given (the insert may derive another, so it is read back).
+fn insert_agent(store: &Store, uid: &str, name: &str, slug: &str, parent: &str, label: &str) {
+    let mut def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "host", 1_000, "");
+    def.slug = slug.to_string();
+    def.parent_id = parent.to_string();
+    def.branch_label = label.to_string();
+    store.agent_def_insert(&mut def).unwrap();
+    assert_eq!(store.agent_def_get(uid).unwrap().unwrap().slug, slug, "the fixture's slug is kept");
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {

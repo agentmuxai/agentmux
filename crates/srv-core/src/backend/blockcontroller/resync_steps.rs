@@ -27,7 +27,8 @@ pub(super) struct ResyncCtx<'a> {
     pub config: Option<Arc<crate::backend::wconfig::ConfigState>>,
 }
 
-/// The controllers that start the agent's CLI themselves, on the machine srv runs on.
+/// The controllers that start the agent's CLI themselves, on the machine srv runs on. The ACP controller does, except for a
+/// harness that runs in a container (`acp_start::runs_in_container`): it starts that one in the agent's container.
 const HOST_SIDE_CONTROLLERS: [&str; 3] = [BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_APP_SERVER];
 
 /// Container agents (agentMode == "container") require a subprocess controller for
@@ -37,7 +38,9 @@ const HOST_SIDE_CONTROLLERS: [&str; 3] = [BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER
 /// agent's pane, whatever its meta says: the agent runs in its container.
 pub(super) fn effective_controller_type(block: &Block, controller_type: String) -> Result<String, String> {
     let runtime = super::super::runtime_adapter::RuntimeKind::of_block_meta(&block.meta).adapter();
-    if runtime.kind().is_container() && HOST_SIDE_CONTROLLERS.contains(&controller_type.as_str()) {
+    let harness = super::super::obj::meta_get_string(&block.meta, "agentProvider", "");
+    let runs_there = controller_type == BLOCK_CONTROLLER_ACP && super::super::container::acp_start::runs_in_container(&harness);
+    if runtime.kind().is_container() && !runs_there && HOST_SIDE_CONTROLLERS.contains(&controller_type.as_str()) {
         tracing::warn!(block_id = %block.oid, controller_type = %controller_type, "container agent's pane has a host-side controller in meta — refusing to start it");
         return Err(format!(
             "this agent runs in its container; its pane's {controller_type} controller would start it on this computer, so it is not started"

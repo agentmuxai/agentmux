@@ -597,14 +597,13 @@ pub(crate) async fn host_to_ask_user(state: &AppState) -> Result<crate::server::
         .ok_or_else(|| "no AgentMux window is connected to ask the user in".to_string())
 }
 
-/// Ask the user a question about the agent in `agent_block_id`, in an approval
-/// subwindow the host opens over the window showing it (crates/cef
-/// `ssh_approval`), and wait for the answer.
+/// Ask the user a question about the agent in `agent_block_id`, as a panel the
+/// host has that pane draw (a card above the status bar when no pane is named;
+/// crates/cef `ssh_approval`), and wait for the answer.
 ///
 /// Through the host's own IPC server and its token, which no agent holds, and
-/// answered in a window the browser API never resolves a pane into: an agent
-/// can neither click this answer nor forge it, unlike a modal in the main
-/// window answered through srv's own services (both reachable with the auth
+/// drawn operator-only: an agent can neither click this answer nor forge it,
+/// unlike a modal answered through srv's own services (reachable with the auth
 /// key every agent has). With no host connected (headless) there is no one to
 /// ask: `Err`, so whatever needed the answer does not happen.
 pub(crate) async fn ask_user(
@@ -653,8 +652,8 @@ pub(crate) async fn ask_user(
 
 /// Ask the person `question`, the confirmation of their own click in pane
 /// `block_id`, as a modal over that pane (`sagas::pane_confirm`). With no pane
-/// named there is nowhere of its own to ask it, so it goes to the approval
-/// window ([`ask_user`]) as before. Either way an agent calling the command
+/// named there is nowhere of its own to ask it, so it goes to the card above
+/// the status bar ([`ask_user`]). Either way an agent calling the command
 /// can't give the answer.
 pub(crate) async fn ask_in_pane(
     state: &AppState,

@@ -55,6 +55,7 @@ import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { checkCliAuth, linkedAccountFor, resolveProviderCli } from "./login-and-confirm";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import { isKeyAccount } from "../failure/key-accounts";
+import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
 import type { ProviderDefinition } from "../providers";
@@ -144,6 +145,46 @@ async function boundAccountDir(agentDefinitionId: string, providerId: string): P
     return { accountId };
 }
 
+/** How many times a container agent's launch asks whether the container runtime is up, and the wait between asks. */
+export const RUNTIME_CHECK_ATTEMPTS = 2;
+export const RUNTIME_CHECK_RETRY_MS = 2000;
+
+/**
+ * Whether the container runtime is up, for a container agent's launch (`containerRuntimeMissing` acts on it). A probe that got no answer is not a "no": a
+ * restart that re-creates the containers keeps the daemon busy for longer than the probe's timeout, and a "no" there
+ * ended the launch as fatal, which leaves the pane on a "Working…" row that never clears. So an unanswered probe is
+ * asked again, and after the last attempt it is `unknown`, which the launch goes on from (the backend starts the
+ * container with the first message and says so if it cannot). Only the daemon's own "not available" is `missing`.
+ */
+async function probeContainerRuntime(log: LogFn): Promise<"available" | "missing" | "unknown"> {
+    for (let attempt = 1; attempt <= RUNTIME_CHECK_ATTEMPTS; attempt++) {
+        await ensureCapability("docker", { force: true });
+        const docker = getCapability("docker");
+        if (docker.status === "available") return "available";
+        if (!docker.probeFailed) return "missing";
+        log("docker", `container runtime check ${attempt} of ${RUNTIME_CHECK_ATTEMPTS} got no answer`, "warn");
+        if (attempt < RUNTIME_CHECK_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, RUNTIME_CHECK_RETRY_MS));
+    }
+    return "unknown";
+}
+
+/** Phase 0 for a container agent: true when the launch must stop (the runtime is missing), after saying so. */
+async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void): Promise<boolean> {
+    const docker = await probeContainerRuntime(log);
+    if (docker === "available") {
+        log("docker", "container runtime available");
+        return false;
+    }
+    if (docker === "unknown") {
+        log("docker", "could not confirm the container runtime in time; continuing, the first message will start the container", "warn");
+        return false;
+    }
+    log("docker", "Container runtime not found", "error");
+    log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
+    setPhase({ kind: "failed", reason: "container runtime not found" });
+    return true;
+}
+
 /** Phase 1's request: say what is about to happen, listen for install progress, and send ResolveCli. */
 function beginCliResolve(
     blockId: string,
@@ -168,6 +209,38 @@ function beginCliResolve(
     // to `cli` is the request's own time. A failure that lands first is handled here so it can't read as unhandled.
     done.then((result) => markAgentOpen(blockId, "cli", { cli_source: result.source }), () => {});
     return { done, unsubscribe };
+}
+
+/** Whether the agent is set to a model route: srv writes the choice under the agent (`model_gateway/launch.rs`). */
+async function onModelRoute(agentDefinitionId: string | undefined): Promise<boolean> {
+    if (!agentDefinitionId) return false;
+    try {
+        const saved = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentDefinitionId, content_type: "agent:model_route" });
+        return !!saved?.content;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Stands in for the CLI's own sign-in check when the launch uses no sign-in: a bound key, a model route (the route's
+ * key answers, and srv's own launch gate lets the agent through), or Claude Code pointed at its own model server
+ * (srv takes the Claude sign-in out of such a spawn).
+ */
+function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: boolean, onRoute: boolean): CheckCliAuthResult | undefined {
+    const own = usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId));
+    const method = own ? "own model server" : onKey ? "api key" : onRoute ? "model route" : undefined;
+    return method ? { authenticated: true, email: null, auth_method: method } as CheckCliAuthResult : undefined;
+}
+
+// The routes a person can set by hand in an Antigravity CLI agent's environment. srv's sign-in check (`agy_signin`) searches
+// for a sign-in only when none of them is set, so the check is sent the ones this agent has (and no other variable of it).
+const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"];
+
+function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Record<string, string> | undefined) {
+    if (provider.id !== "agy") return authEnv;
+    const env = blockEnv(blockId);
+    return { ...Object.fromEntries(AGY_ROUTE_VARS.filter((name) => env[name]?.trim()).map((name) => [name, env[name]])), ...authEnv };
 }
 
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
@@ -233,7 +306,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     // each of them wait three round trips before its CLI request even left the pane.
     const boundAccount =
         agentDefinitionId && provider.authType === "oauth" ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
-    const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log);
+    const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
     let linkedAccountId: string | undefined;
     let linkLookupDone = false, onKey = false;
@@ -247,15 +320,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
 
     if (isContainerAgentMode(agentMode)) {
         log("docker", "container agent — checking for container runtime...");
-        await ensureCapability("docker", { force: true });
-        const docker = getCapability("docker");
-        if (docker.status !== "available") {
-            log("docker", "Container runtime not found", "error");
-            log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
-            setPhase({ kind: "failed", reason: "container runtime not found" });
-            return "fatal";
-        }
-        log("docker", "container runtime available");
+        if (await containerRuntimeMissing(log, setPhase)) return "fatal";
     }
 
     // A container agent's CLI is installed inside its container on the first
@@ -272,7 +337,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
                 meta: { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } },
             });
         }
-        if (provider.authType === "oauth" && !linkedAccountId) {
+        if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false, await routeLookup)) {
             setPhase({ kind: "first-login" });
             notify(`${provider.displayName} needs you to sign in before this agent can start. Click "Log in" to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
@@ -337,8 +402,8 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     log("auth", `checking ${provider.cliCommand} authentication...`);
     let needsLogin = false;
     try {
-        const authResult = onKey ? { authenticated: true, email: null, auth_method: "api key" } as CheckCliAuthResult : await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, effectiveAuthEnv, 30000);
-        if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, effectiveAuthEnv, log))) {
+        const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, authCheckEnv(provider, blockId, effectiveAuthEnv), 30000);
+        if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, authCheckEnv(provider, blockId, effectiveAuthEnv), log))) {
             const emailPart = authResult.email ? ` as ${authResult.email}` : "";
             const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
             log("auth", `authenticated${emailPart}${methodPart}`);

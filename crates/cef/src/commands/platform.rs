@@ -398,23 +398,59 @@ pub fn open_external(args: &serde_json::Value) -> Result<serde_json::Value, Stri
         .get("url")
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Missing url".to_string())?;
-    open_url_in_default_browser(url)?;
+    open_url_checked(url)?;
     Ok(serde_json::Value::Null)
+}
+
+/// [`open_external`] on a blocking task: on Linux a launcher is given a few seconds to fail, and the answer says how it ended.
+pub async fn open_external_blocking(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let args = args.clone();
+    tokio::task::spawn_blocking(move || open_external(&args)).await.map_err(|e| format!("open_external join error: {}", e))?
+}
+
+/// [`open_url_in_default_browser`] that says how the launcher ended, so the page can show the person the link and the reason
+/// when no browser opened. Linux: the IPC handler runs this on a blocking task (a launcher is given a few seconds to fail).
+#[cfg(target_os = "linux")]
+fn open_url_checked(url: &str) -> Result<(), String> {
+    if !external_url_allowed(url) {
+        return Err(format!("Refusing to open URL with unsupported scheme: {}", url));
+    }
+    let shown = link_for_log(url);
+    tracing::info!(link = %shown, "open link: asking the system to open it");
+    match agentmux_common::open_url::open_url(url, agentmux_common::open_url::DEFAULT_WAIT, agentmux_common::open_url::default_prepare) {
+        Ok(program) => {
+            tracing::info!(link = %shown, %program, "open link: opened");
+            Ok(())
+        }
+        Err(failure) => {
+            tracing::warn!(link = %shown, error = %failure, "open link: could not open the link");
+            Err(format!("Could not open the link in a browser: {failure}"))
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_url_checked(url: &str) -> Result<(), String> {
+    open_url_in_default_browser(url)
 }
 
 /// AgentMux's page in the Microsoft Store app. The version panel opens it
 /// for a Store install, which only the Store can update.
 const MS_STORE_PAGE_URL: &str = "ms-windows-store://pdp/?productid=9P9QCXNNCRK3";
 
-/// Whether `open_url_in_default_browser` may open `url`. The Store link is
-/// matched whole, on Windows only, rather than opening the `ms-windows-store`
-/// scheme to any link.
+/// System Settings > Privacy & Security > Local Network, for the status bar's notice when macOS refuses the LAN.
+const MACOS_LOCAL_NETWORK_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+
+/// Whether `open_url_in_default_browser` may open `url`. The Store link (Windows)
+/// and the Local Network settings link (macOS) are matched whole, rather than
+/// opening their schemes to any link.
 fn external_url_allowed(url: &str) -> bool {
     url.starts_with("http://")
         || url.starts_with("https://")
         || url.starts_with("devtools://")
         || url.starts_with("vscode://")
         || (cfg!(target_os = "windows") && url == MS_STORE_PAGE_URL)
+        || (cfg!(target_os = "macos") && url == MACOS_LOCAL_NETWORK_URL)
 }
 
 /// Open a URL in the system's default browser.
@@ -455,19 +491,9 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let mut child = std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {}", e))?;
-        // `xdg-open` handing the link on is all its exit says: a browser that then fails to start (a stale profile
-        // lock, a launcher that discards its output) still ends it with 0. Logged so the host log shows an attempt
-        // was made and how the program ended; the caller's pane keeps the link on screen either way.
-        let shown = link_for_log(url);
-        std::thread::spawn(move || match child.wait() {
-            Ok(status) if status.success() => tracing::info!(link = %shown, "open link: xdg-open exited 0"),
-            Ok(status) => tracing::warn!(link = %shown, %status, "open link: xdg-open failed"),
-            Err(e) => tracing::warn!(link = %shown, error = %e, "open link: could not wait for xdg-open"),
-        });
+        // Omarchy's own launcher, `xdg-open`, then `gio open`, with AgentMux's AppImage environment taken out and the way each
+        // ended in the host log (agentmux_common::open_url). Off this thread: a launcher is given a few seconds to fail.
+        agentmux_common::open_url::open_url_in_background(url, agentmux_common::open_url::default_prepare);
     }
 
     Ok(())
@@ -475,7 +501,7 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
 
 /// A link for the log: scheme, host and path, never the query or fragment (a sign-in link's query carries its state).
 fn link_for_log(url: &str) -> String {
-    url.split(['?', '#']).next().unwrap_or_default().to_string()
+    agentmux_common::open_url::link_for_log(url)
 }
 
 /// True if `url` is an http(s) URL whose host is NOT this app's own loopback
@@ -801,6 +827,9 @@ mod external_url_tests {
         assert!(!external_url_allowed("ms-windows-store://downloadsandupdates"));
         assert!(!external_url_allowed("file:///C:/Windows/System32/calc.exe"));
         assert!(external_url_allowed("https://apps.microsoft.com/detail/9P9QCXNNCRK3"));
+        let local_network = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+        assert_eq!(external_url_allowed(local_network), cfg!(target_os = "macos"));
+        assert!(!external_url_allowed("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"));
     }
 
     #[test]

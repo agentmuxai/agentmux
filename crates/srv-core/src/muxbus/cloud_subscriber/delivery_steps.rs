@@ -413,9 +413,117 @@ fn log_wan_outcome(inj: &PendingInj, wan_verdict: &crate::muxbus::wan_verify::Wa
     }
 }
 
+/// A claimed message that is a Jekt v2 receipt is taken here: checked against what this machine sent, kept, and never
+/// delivered. `true` when it was one (whether or not it counted).
+pub(super) fn take_receipt(inj: &PendingInj, checked: &Checked) -> bool {
+    use crate::backend::jekt_receipts::{self, Proof, Taken};
+    if !inj.message.starts_with(jekt_receipts::PREFIX) {
+        return false;
+    }
+    let verdict = &checked.wan_verdict;
+    let proven = verdict.verified == Some(true);
+    let proof = Proof {
+        agent: inj.source_agent.as_deref().unwrap_or(""),
+        install: None,
+        key: verdict.instance_key.as_deref().copied().filter(|_| proven),
+    };
+    match jekt_receipts::take(&inj.message, &proof) {
+        Taken::Kept(kept) => {
+            tracing::info!(injection_id = %inj.id, state = ?kept.state, "cloud_subscriber: a receipt for a message sent from here");
+            tell_sender_of(&inj.message, &kept);
+        }
+        Taken::Dropped(why) => tracing::debug!(injection_id = %inj.id, why, "cloud_subscriber: a receipt was dropped"),
+        Taken::NotAReceipt => {}
+    }
+    true
+}
+
+/// The agent whose message `receipt` is about hears of it when it ended badly (`jekt_receipts::tell_sender`).
+fn tell_sender_of(receipt: &str, kept: &crate::backend::jekt_receipts::Kept) {
+    let Some(msg) = crate::backend::jekt_receipts::msg_of(receipt) else { return };
+    crate::backend::jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, kept);
+}
+
+/// The receipt a relayed message is owed (`Owed::of`), taken before it is delivered or held.
+pub(super) use crate::backend::jekt_receipts::Owed;
+
+/// The receipt `req` is owed, if its signed envelope asked for one.
+pub(super) fn owed_receipt(req: &InjectionRequest) -> Option<Owed> {
+    Owed::of(req)
+}
+
+/// The message was delivered to its agent: send its sender the `delivered` receipt. Quiet when it can't be made; it never fails
+/// the delivery.
+pub(super) fn send_delivered(owed: Option<Owed>) {
+    if let Some(o) = owed {
+        o.send(crate::backend::jekt_receipts::State::Delivered);
+    }
+}
+
+/// The message was kept here for its agent to receive later: send its sender the `accepted` receipt (a message delivered at
+/// once gets `delivered` and no `accepted`). The held row carries the receipt on, so how it ends is told too.
+pub(super) fn send_accepted(owed: Option<Owed>) {
+    if let Some(o) = owed {
+        o.send(crate::backend::jekt_receipts::State::Accepted);
+    }
+}
+
+/// A claimed message's words and what its Jekt v2 envelope proved (`backend::jekt_v2`).
+pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
+
+/// Open the Jekt v2 envelope a claimed message's text may be: checked against the key its WAN signature was proved with, so
+/// the agent reads the envelope's words and the marker shows what the envelope's signature proves. `Ok(None)` for a message
+/// that is not an envelope; a message with no key to check it against gives its words and no envelope's values. `Err` for an
+/// envelope that fails a check: it is not delivered.
+pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
+    use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
+    if !inj.message.starts_with(jekt_v2::PREFIX) {
+        return Ok(None);
+    }
+    let verdict = &checked.wan_verdict;
+    let key = verdict.agent_key.filter(|_| verdict.verified == Some(true));
+    // A sender on this account is the same person: its instance, as the account's key directory has it, is the key a quote is checked against.
+    let quote_tie = verdict.instance_key.as_deref().filter(|_| verdict.verified == Some(true) && inj.sender_same_account == Some(true)).map(|key| QuoteTie { key: *key, person: None });
+    let seal_secret = jekt_v2::install_seal_secret();
+    let expect = Expect {
+        msgid: inj.wan_msg_id.as_deref().unwrap_or(""),
+        source: inj.source_agent.as_deref().unwrap_or(""),
+        target,
+        key: key.as_ref().map(|k| &k[..]),
+        now: now_unix_secs(),
+        window_secs: agentmux_common::jekt_sign::WAN_SIG_MAX_AGE_SECS,
+        quote_tie,
+        seal_secret: seal_secret.as_ref(),
+    };
+    match jekt_v2::open(&inj.message, &expect) {
+        Inbound::Plain => Ok(None),
+        Inbound::Unsigned(text) => Ok(Some((text, None))),
+        Inbound::V2 { text, delivery } => Ok(Some((text, Some(delivery)))),
+        Inbound::Refused(why) => Err(why),
+    }
+}
+
+/// Put an opened envelope's words and values on the request: what the message says, its priority, and the marker's `V=2` fields.
+fn apply_opened(req: &mut InjectionRequest, opened: Option<&Opened>) {
+    let Some((text, delivery)) = opened else { return };
+    req.message = text.clone();
+    if let Some(d) = delivery {
+        req.priority = Some(d.priority.to_string());
+        if d.reply == "none" {
+            req.reply = Some("none".to_string());
+        }
+        // The envelope's signed expiry is a deadline here as the relay's is: a message held for later is dropped, and its sender told
+        // `expired`, rather than delivered after it.
+        if let Some(at) = d.expires.map(|secs| secs.saturating_mul(1000)) {
+            req.expires_at_ms = Some(req.expires_at_ms.map_or(at, |relay| relay.min(at)));
+        }
+        req.v2 = Some(d.clone());
+    }
+}
+
 /// The request a claimed message is delivered as, with the verdicts, its transcript-request fields and a
-/// note when it was late.
-pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore: &Arc<Store>) -> InjectionRequest {
+/// note when it was late. `opened`: what its envelope held, when it was one.
+pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore: &Arc<Store>, opened: Option<&Opened>) -> InjectionRequest {
     let mut req = InjectionRequest {
         reagent_verified: checked.reagent_verified,
         reagent_expired: checked.reagent_expired,
@@ -425,6 +533,7 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
         wan_detail: checked.wan_verdict.detail.clone(),
         ..wan_request(inj, target)
     };
+    apply_opened(&mut req, opened);
     // Phase C (muxspect Phase B/C conversation visibility,
     // SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md): this WAN
     // delivery path calls `Handler::inject_message` directly and never
@@ -690,6 +799,78 @@ mod tests {
         }
     }
 
+    const SENDER_SEED: [u8; 32] = [5; 32];
+    const INSTANCE: &str = "abcdefghijklmnopqrstuvwxyz";
+
+    fn sender_key() -> [u8; 32] {
+        ed25519_dalek::SigningKey::from_bytes(&SENDER_SEED).verifying_key().to_bytes()
+    }
+
+    /// A claimed message whose text is a Jekt v2 envelope from `beeb` to `lazo`, made now.
+    fn enveloped(text: &str) -> PendingInj {
+        let out = crate::backend::jekt_v2::Outgoing {
+            msgid: "msg-0001-abcd",
+            source: "beeb",
+            target: "lazo",
+            instance_id: INSTANCE,
+            created: now_unix_secs(),
+            text,
+            priority: Some("urgent"),
+            terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+            in_reply_to: None,
+        };
+        let wire = crate::backend::jekt_v2::wrap(&out, &SENDER_SEED).unwrap();
+        serde_json::from_value(serde_json::json!({ "id": "inj-1", "source_agent": "beeb", "message": wire, "wan_msg_id": "msg-0001-abcd" })).unwrap()
+    }
+
+    fn proved(verified: Option<bool>, key: Option<[u8; 32]>) -> Checked {
+        let mut c = checked(false);
+        c.wan_verdict = crate::muxbus::wan_verify::WanVerdict { verified, agent_key: key, ..Default::default() };
+        c
+    }
+
+    #[test]
+    fn an_envelope_from_a_sender_whose_wan_signature_verified_is_opened_and_its_values_are_proved() {
+        let inj = enveloped("the plan, as written");
+        let (text, delivery) = open_envelope(&inj, "lazo", &proved(Some(true), Some(sender_key()))).unwrap().unwrap();
+        assert_eq!(text, "the plan, as written");
+        let delivery = delivery.expect("a checked envelope proves its values");
+        assert_eq!((delivery.priority, delivery.reply), ("urgent", "none"));
+        let mut req = InjectionRequest { message: inj.message.clone(), ..Default::default() };
+        apply_opened(&mut req, Some(&(text, Some(delivery))));
+        assert_eq!((req.message.as_str(), req.priority.as_deref(), req.reply.as_deref()), ("the plan, as written", Some("urgent"), Some("none")));
+        assert!(req.v2.is_some());
+    }
+
+    #[test]
+    fn an_envelope_with_no_verified_key_is_unwrapped_to_its_words_and_proves_nothing() {
+        let inj = enveloped("hello");
+        for checked in [proved(None, None), proved(Some(false), None), proved(Some(false), Some(sender_key()))] {
+            let (text, delivery) = open_envelope(&inj, "lazo", &checked).unwrap().unwrap();
+            assert_eq!((text.as_str(), delivery), ("hello", None));
+        }
+    }
+
+    #[test]
+    fn an_envelope_that_fails_a_check_is_refused() {
+        use jekt_core::Refusal;
+        let inj = enveloped("hello");
+        // Signed by another key than the one the WAN signature proved.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6; 32]).verifying_key().to_bytes();
+        assert_eq!(open_envelope(&inj, "lazo", &proved(Some(true), Some(other))).unwrap_err(), Refusal::SignatureInvalid);
+        // Not the message id the transport carries, or not for this agent.
+        let mut other_id = enveloped("hello");
+        other_id.wan_msg_id = Some("msg-9999-wxyz".into());
+        assert_eq!(open_envelope(&other_id, "lazo", &proved(Some(true), Some(sender_key()))).unwrap_err(), Refusal::Malformed);
+        assert_eq!(open_envelope(&inj, "someone", &proved(Some(true), Some(sender_key()))).unwrap_err(), Refusal::Malformed);
+    }
+
+    #[test]
+    fn a_message_that_is_not_an_envelope_is_left_as_it_is() {
+        let plain: PendingInj = serde_json::from_value(serde_json::json!({ "id": "inj-2", "message": "hello" })).unwrap();
+        assert!(open_envelope(&plain, "lazo", &proved(Some(true), Some(sender_key()))).unwrap().is_none());
+    }
+
     fn pr_notice(id: &str, text: &str, flow: serde_json::Value, created_at: &str) -> PendingInj {
         serde_json::from_value(serde_json::json!({
             "id": id, "source_agent": "github-consumer", "message": text, "flow": flow, "created_at": created_at,
@@ -735,5 +916,60 @@ mod tests {
         let undated: PendingInj = serde_json::from_value(serde_json::json!({ "id": "x", "message": text, "flow": flow })).unwrap();
         assert!(!set_aside_if_overtaken(&undated, &checked(true), "lazo", &mut set_aside));
         assert!(set_aside.is_empty());
+    }
+
+    fn arrived(asked: bool, text: &str, from: Option<&str>) -> InjectionRequest {
+        use crate::backend::jekt_v2::{Delivery, Due};
+        InjectionRequest {
+            target_agent: "lazo".into(),
+            source_agent: from.map(str::to_string),
+            message: text.into(),
+            delivery_tier: Some("wan".into()),
+            v2: Some(Delivery {
+                kind: "work",
+                reply: "optional",
+                priority: "normal",
+                expires: None,
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
+                quote: None,
+                service: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_receipt_is_owed_for_a_relayed_message_only_when_its_envelope_asked_and_names_a_sender() {
+        let owed = owed_receipt(&arrived(true, "hello", Some("beeb"))).unwrap();
+        assert_eq!((owed.msg.as_str(), owed.env.as_str(), owed.from.as_str(), owed.to.as_str()), ("msg-owed-0001", "hash", "lazo", "beeb"));
+        assert!(owed_receipt(&arrived(false, "hello", Some("beeb"))).is_none(), "the sender did not ask");
+        assert!(owed_receipt(&arrived(true, "hello", None)).is_none(), "no sender to answer");
+        let text = format!("{}x", crate::backend::jekt_receipts::PREFIX);
+        assert!(owed_receipt(&arrived(true, &text, Some("beeb"))).is_none(), "no receipt for a receipt");
+        assert!(owed_receipt(&InjectionRequest { source_agent: Some("beeb".into()), ..Default::default() }).is_none(), "a version 1 message");
+    }
+
+    #[test]
+    fn an_envelopes_expiry_is_the_requests_deadline_and_the_earlier_of_it_and_the_relays_wins() {
+        let opened = |expires| Some((String::from("hello"), Some(crate::backend::jekt_v2::Delivery { expires, ..arrived(true, "hello", Some("beeb")).v2.unwrap() })));
+        let mut req = InjectionRequest::default();
+        apply_opened(&mut req, opened(Some(1_796_000_900)).as_ref());
+        assert_eq!(req.expires_at_ms, Some(1_796_000_900_000), "the envelope's seconds, in milliseconds");
+        let mut req = InjectionRequest { expires_at_ms: Some(1_796_000_500_000), ..Default::default() };
+        apply_opened(&mut req, opened(Some(1_796_000_900)).as_ref());
+        assert_eq!(req.expires_at_ms, Some(1_796_000_500_000), "the relay's own deadline is earlier");
+        let mut req = InjectionRequest { expires_at_ms: Some(1_796_001_500_000), ..Default::default() };
+        apply_opened(&mut req, opened(Some(1_796_000_900)).as_ref());
+        assert_eq!(req.expires_at_ms, Some(1_796_000_900_000), "the envelope's is earlier");
+        let mut req = InjectionRequest { expires_at_ms: Some(7), ..Default::default() };
+        apply_opened(&mut req, opened(None).as_ref());
+        assert_eq!(req.expires_at_ms, Some(7), "an envelope with no expiry changes nothing");
+    }
+
+    #[test]
+    fn the_receipt_made_for_a_relayed_message_goes_from_its_agent_to_its_sender_and_wants_no_answer() {
+        let out = crate::backend::jekt_receipts::request("lazo", "beeb", "line".into());
+        assert_eq!((out.source_agent.as_deref(), out.target_agent.as_str(), out.message.as_str()), (Some("lazo"), "beeb", "line"));
+        assert_eq!((out.reply.as_deref(), out.delivery_tier.as_deref()), (Some("none"), Some("host")));
     }
 }

@@ -66,13 +66,13 @@ pub(crate) fn part_allowed(kind: &str, part: &str) -> Result<(), String> {
 pub(crate) fn entry_text_ok(entry: &str) -> Result<&str, String> {
     let entry = entry.trim();
     if entry.is_empty() {
-        return Err("the API block's auth names no Vault entry".into());
+        return Err("a Vault entry is named, and none is".into());
     }
     if entry.contains("{{") || entry.contains("}}") {
-        return Err("the API block's Vault entry is written in the drone, not taken from a {{...}} value".into());
+        return Err("a Vault entry is written in the drone, not taken from a {{...}} value".into());
     }
     if entry.contains('@') {
-        return Err("the API block takes the entry's current value: no @version".into());
+        return Err("a drone takes an entry's current value: no @version".into());
     }
     Ok(entry)
 }
@@ -184,6 +184,24 @@ fn poll_cannot_ask(mismatch: Option<&str>, drone_id: &str, label: &str, origin: 
     }
 }
 
+/// What a use of an entry is for: the words on the card and in the Activity, and whether the entry's recorded site is compared.
+struct Purpose<'a> {
+    /// Where the value goes: a site's origin, or the command a Run step runs. A grant is for one of these.
+    origin: &'a str,
+    /// What the value is used as, on the card.
+    field: &'a str,
+    /// The Activity line's action.
+    action: &'a str,
+    /// What was not done when it is refused, for the refusals.
+    not_done: &'a str,
+    /// The card's headline, with the drone's id and `origin` in it.
+    headline: String,
+    /// Why the card asks, when it does.
+    first_use: String,
+    /// Whether a key saved for another site is refused its grant (a call to a site, not a command).
+    compare_site: bool,
+}
+
 /// Resolves, asks for and reads the entry `entry` for a call to `origin` by drone `drone_id`.
 /// Nothing is read and nothing is sent unless this returns `Ok`.
 pub(crate) async fn resolve(state: &AppState, drone_id: &str, entry: &str, origin: &str) -> Result<Resolved, String> {
@@ -192,6 +210,58 @@ pub(crate) async fn resolve(state: &AppState, drone_id: &str, entry: &str, origi
 
 /// [`resolve`], saying whether a use with no grant may ask the person.
 pub(crate) async fn resolve_with(state: &AppState, drone_id: &str, entry: &str, origin: &str, asking: Asking) -> Result<Resolved, String> {
+    let purpose = Purpose {
+        origin,
+        field: "an authorization header",
+        action: CALLED,
+        not_done: NOT_SENT,
+        headline: format!("The drone {drone_id} wants to call {origin} with your "),
+        first_use: format!("it is the first time the drone {drone_id} calls {origin} with this entry"),
+        compare_site: true,
+    };
+    resolve_for(state, drone_id, entry, &purpose, asking).await
+}
+
+/// The value of the entry `entry` for the environment of the command `program` a Run step runs, for drone `drone_id`.
+/// The person is asked the first time, and "Always" is a grant for this drone, this entry and this program: another
+/// program, or another entry, asks again. **The scrubber that comes with it hides accidental prints, and is not
+/// protection**: a command can encode the value past any filter. What limits the value is the grant: only the entries a
+/// step names, for that one run, in its container's environment and nowhere else (never in the graph, state, a checkpoint,
+/// the Jobs row or the Activity, which name the entry and never the value).
+pub(crate) async fn resolve_for_command(state: &AppState, drone_id: &str, entry: &str, program: &str, asking: Asking) -> Result<Resolved, String> {
+    let origin = format!("run:{program}");
+    let purpose = Purpose {
+        origin: &origin,
+        field: "an environment variable of a command",
+        action: "ran a command with it",
+        not_done: "the command was not run",
+        headline: format!("The drone {drone_id} wants to run {program} with your "),
+        first_use: format!("it is the first time the drone {drone_id} runs {program} with this entry"),
+        compare_site: false,
+    };
+    resolve_for(state, drone_id, entry, &purpose, asking).await
+}
+
+/// The card that asks the person for a first use. Only Allow once is offered for a key saved for another site.
+fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: Option<&str>) -> UseRequest {
+    UseRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        agent: who.to_string(),
+        entry_id: target.id.clone(),
+        entry_label: target.label.clone(),
+        what: target.what.clone(),
+        origin: purpose.origin.to_string(),
+        field: purpose.field.into(),
+        offer_always: mismatch.is_none(),
+        reason: mismatch.map(str::to_string).unwrap_or_else(|| purpose.first_use.clone()),
+        kind: target.kind.to_string(),
+        requested_ms: agentmux_common::time::now_ms_u64(),
+        ..Default::default()
+    }
+}
+
+async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Purpose<'_>, asking: Asking) -> Result<Resolved, String> {
+    let origin = purpose.origin;
     let entry = entry_text_ok(entry)?.to_string();
     let who = actor(drone_id);
     let (store, e, a) = (state.identity_store.clone(), entry, who.clone());
@@ -201,13 +271,13 @@ pub(crate) async fn resolve_with(state: &AppState, drone_id: &str, entry: &str, 
     part_allowed(target.kind, target.part)?;
 
     // The site or service the entry says it was saved for, against the one this call goes to.
-    let mismatch = site_mismatch(state, &target, drone_id, origin).await;
+    let mismatch = if purpose.compare_site { site_mismatch(state, &target, drone_id, origin).await } else { None };
 
     let note = mismatch.clone().unwrap_or_default();
     let record = |outcome: &str| {
         vault::record_line(
             &state.identity_store,
-            vault::Line { entry_id: &target.id, label: &target.label, actor: &who, action: CALLED, target: origin, outcome, reason: &note },
+            vault::Line { entry_id: &target.id, label: &target.label, actor: &who, action: purpose.action, target: origin, outcome, reason: &note },
         );
         // Every window's Vault pane shows the new line of the record.
         super::vault_handlers::publish(state);
@@ -226,32 +296,18 @@ pub(crate) async fn resolve_with(state: &AppState, drone_id: &str, entry: &str, 
         return Err(poll_cannot_ask(mismatch.as_deref(), drone_id, &target.label, origin));
     }
     if !granted {
-        let request = UseRequest {
-            id: uuid::Uuid::new_v4().to_string(),
-            agent: who.clone(),
-            entry_id: target.id.clone(),
-            entry_label: target.label.clone(),
-            what: target.what.clone(),
-            origin: origin.to_string(),
-            field: "an authorization header".into(),
-            // Only Allow once for a key saved for another site.
-            offer_always: mismatch.is_none(),
-            reason: mismatch.clone().unwrap_or_else(|| format!("it is the first time the drone {drone_id} calls {origin} with this entry")),
-            kind: target.kind.to_string(),
-            requested_ms: agentmux_common::time::now_ms_u64(),
-            ..Default::default()
-        };
-        let headline = format!("The drone {drone_id} wants to call {origin} with your {}", target.what);
+        let request = use_request(&who, &target, purpose, mismatch.as_deref());
+        let headline = format!("{}{}", purpose.headline, target.what);
         // No pane of its own to answer in: asked in every window.
         let (ended, _) = super::vault_ask::ask(state, "", request, ANSWER_WAIT, &headline).await;
         if !ended.allowed() {
             // Silence is a no for a drone ([`uses::goes_ahead`]): said so, not as the person's refusal.
             if matches!(ended, Ended::Expired | Ended::NoAnswer) {
                 record(NOT_ANSWERED);
-                return Err(format!("nobody answered the Vault request to send {} to {origin}, and a drone's first use of a site needs a yes: {NOT_SENT}; the next run asks again", target.label));
+                return Err(format!("nobody answered the Vault request to use {} for {origin}, and a drone's first use needs a yes: {}; the next run asks again", target.label, purpose.not_done));
             }
             record(ended.outcome());
-            return Err(ended.refusal(NOT_SENT));
+            return Err(ended.refusal(purpose.not_done));
         }
         if ended == Ended::Always && mismatch.is_none() {
             let (store, id, k, created) = (state.identity_store.clone(), target.id.clone(), key, target.created_at);
@@ -271,7 +327,7 @@ pub(crate) async fn resolve_with(state: &AppState, drone_id: &str, entry: &str, 
     };
     if value.chars().count() < scrub::MIN_LEN {
         record("failed");
-        return Err(format!("{} is too short to send: the response couldn't be cleaned of it", target.label));
+        return Err(format!("{} is too short to use here: the output couldn't be cleaned of it", target.label));
     }
     if asking == Asking::Never {
         // One line an hour for a poll, with the number of polls it stands for; never the value.
@@ -279,7 +335,7 @@ pub(crate) async fn resolve_with(state: &AppState, drone_id: &str, entry: &str, 
             let reason = format!("a poll, {polls} time(s) since the last line");
             vault::record_line(
                 &state.identity_store,
-                vault::Line { entry_id: &target.id, label: &target.label, actor: &who, action: CALLED, target: origin, outcome: "done", reason: &reason },
+                vault::Line { entry_id: &target.id, label: &target.label, actor: &who, action: purpose.action, target: origin, outcome: "done", reason: &reason },
             );
             super::vault_handlers::publish(state);
         }

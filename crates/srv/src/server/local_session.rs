@@ -162,6 +162,26 @@ struct Session {
     born_carry: Duration,
 }
 
+/// One live session as `sessions` lists it and `agentmux sessions --end` names it: a label that reaches nothing, and when it
+/// ends. It holds no cookie or token, and nothing either could be made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveSession {
+    /// Eight hex characters of the SHA-256 of the session's cookie: the same every time it is listed, and no use on its own.
+    pub label: String,
+    /// When the person confirmed it, and when it was last used (unix seconds).
+    pub confirmed_unix_s: u64,
+    pub last_used_unix_s: u64,
+    /// When it ends: the idle limit or the maximum age, whichever comes first (unix seconds).
+    pub ends_unix_s: u64,
+}
+
+/// A session's label: the first four bytes of its cookie's digest, as hex. The digest is already the key the store looks a
+/// session up by; these eight characters name it to a person and to `--end`, and cannot be turned back into the cookie or
+/// the token.
+fn label_of(cookie: &Digest32) -> String {
+    hex::encode(&cookie[..4])
+}
+
 impl Session {
     fn new(token: Digest32, now: Instant) -> Session {
         Session { token, last_seen: now, born: now, idle_carry: Duration::ZERO, born_carry: Duration::ZERO }
@@ -490,6 +510,57 @@ impl SessionStore {
         let mut inner = self.lock();
         prune(&mut inner, now);
         inner.sessions.len()
+    }
+
+    /// The live sessions, the one used most recently first.
+    pub(crate) fn live_sessions(&self, now: Instant) -> Vec<LiveSession> {
+        let mut inner = self.lock();
+        prune(&mut inner, now);
+        let wall = agentmux_common::time::now_secs_u64();
+        let mut live: Vec<LiveSession> = inner
+            .sessions
+            .iter()
+            .map(|(cookie, session)| {
+                let confirmed = wall.saturating_sub(session.age(now).as_secs());
+                let last_used = wall.saturating_sub(session.idle(now).as_secs());
+                LiveSession {
+                    label: label_of(cookie),
+                    confirmed_unix_s: confirmed,
+                    last_used_unix_s: last_used,
+                    ends_unix_s: last_used
+                        .saturating_add(SESSION_IDLE_LIFE.as_secs())
+                        .min(confirmed.saturating_add(SESSION_MAX_LIFE.as_secs())),
+                }
+            })
+            .collect();
+        live.sort_by(|a, b| b.last_used_unix_s.cmp(&a.last_used_unix_s).then_with(|| a.label.cmp(&b.label)));
+        live
+    }
+
+    /// End the live session `label` names (as [`SessionStore::live_sessions`] gives it, in either case). False when no live
+    /// session has that label. A socket that was upgraded with it hears that it ended.
+    pub(crate) fn revoke_labelled(&self, label: &str, now: Instant) -> bool {
+        let wanted = label.trim().to_ascii_lowercase();
+        if wanted.is_empty() {
+            return false;
+        }
+        // The lock is taken and let go before `revoke`, which takes it itself: it is not re-entrant.
+        let cookie = {
+            let mut inner = self.lock();
+            prune(&mut inner, now);
+            let mut found = None;
+            for (cookie, _) in inner.sessions.iter() {
+                if label_of(cookie) == wanted {
+                    found = Some(*cookie);
+                    break;
+                }
+            }
+            match found {
+                Some(cookie) => cookie,
+                None => return false,
+            }
+        };
+        self.revoke(SessionId(cookie), now)
     }
 
     /// Count a refused sign-in; how many in the last minute (at most [`MAX_FAILURES`]), this one

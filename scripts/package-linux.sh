@@ -65,6 +65,21 @@ for f in "${FORMATS[@]}"; do
     esac
 done
 
+# The tools each format needs, checked now and not after the build (an hour of compiling) when its script reaches for them: the
+# format scripts need these and say so themselves, late. tar and xz come with the runner image; fpm, rpmbuild and appimagetool are
+# installed by the workflow (build-linux.yml), so they are checked only where a format asks for them. `--format=tarball` with
+# PACKAGING_PREFLIGHT=1 is the check of the image's own tools (.github/workflows/packaging-preflight.yml).
+. "$REPO_ROOT/scripts/need-tools.sh"
+for f in "${FORMATS[@]}"; do
+    case "$f" in
+        tarball) need_tools tar xz ;;
+        deb) need_tools fpm ;;
+        rpm) need_tools fpm rpmbuild ;;
+        appimage) [ -x "$HOME/.local/bin/appimagetool" ] || need_tools appimagetool ;;
+    esac
+done
+preflight_done
+
 VERSION=$(node -p "require('./package.json').version")
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "nogit")
 SHA=$(git rev-parse --short HEAD 2>/dev/null || echo "nosha")

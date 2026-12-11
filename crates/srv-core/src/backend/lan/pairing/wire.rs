@@ -57,6 +57,9 @@ pub struct HelloData {
     pub commit: String,
     pub seal_pub: String,
     pub seal_sig: String,
+    /// A signed-in machine's proof that it holds an account (`person::account_proof`); empty when it is not signed in.
+    #[serde(default)]
+    pub account_proof: String,
 }
 
 /// The answer to a hello, once the person on the other machine pressed Pair.
@@ -69,6 +72,9 @@ pub struct AcceptData {
     pub nonce: String,
     pub seal_pub: String,
     pub seal_sig: String,
+    /// As in the hello.
+    #[serde(default)]
+    pub account_proof: String,
 }
 
 /// The initiator's nonce, which opens its commitment.

@@ -7,6 +7,11 @@
 use super::HistoryService;
 
 impl HistoryService {
+    /// A read-only handle to the agents' condensed record, for a pass that reads what was said (`memory::dream_record`).
+    pub fn record_handle(&self) -> crate::backend::memory::dream_record::RecordHandle<'_> {
+        crate::backend::memory::dream_record::RecordHandle::new(&self.records)
+    }
+
     /// Agent `uid`'s sessions as its record holds them (the History
     /// pane, `history.agent_sessions`), most recent first. The first read
     /// of a zone scans it; later reads only what was appended.

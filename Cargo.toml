@@ -7,7 +7,7 @@ members = ["crates/srv", "crates/srv-core", "crates/cef", "crates/launcher", "cr
 # RFC #857 Phase 1.
 [workspace.package]
 
-version = "0.60.65"
+version = "0.60.71"
 
 # Dev and test builds keep file and line tables, not full debug info: panic backtraces name the
 # same frames and the same file:line, and a build is about 14% faster with a ~7% lower peak (a
@@ -17,6 +17,69 @@ version = "0.60.65"
 # since changing it rebuilds everything).
 [profile.dev]
 debug = "line-tables-only"
+
+# The crypto crates run optimised in dev and test builds. Unoptimised, one ed25519 signature check costs milliseconds, so the tests that
+# sign and verify chains (user_sync members: 85 to 93 s for one test on CI, 2026-12-09) are the slowest of the Rust suite, and the vault
+# tests that derive a key take about 0.24 s each; optimised, the same work is far less. Only these small leaf crates, so the build costs little;
+# our own code stays unoptimised and debuggable.
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.x25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.rust-argon2]
+opt-level = 3
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+
+# The same for the other leaf crates that sit under the slowest tests of the suite (recorded CI runs, 2026-12-09): the C code of
+# SQLite (libsqlite3-sys compiles sqlite3.c with the optimisation level of its own profile, so it was built with -O0 in every test
+# build, under the migration, store, vault and transcript tests), zstd, the regex engine and its automata (the Terminal capture
+# rules and the withheld-value registry build a matcher over large values), flate2's inflate, and the hot loops under the ciphers
+# above (scrypt's Salsa20, ChaCha20, Poly1305, GHASH, BLAKE2b under Argon2).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.zstd-sys]
+opt-level = 3
+[profile.dev.package.regex]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.regex-syntax]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.ghash]
+opt-level = 3
+[profile.dev.package.polyval]
+opt-level = 3
+[profile.dev.package.blake2b_simd]
+opt-level = 3
 
 [profile.release]
 strip = true

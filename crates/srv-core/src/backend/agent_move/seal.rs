@@ -157,7 +157,7 @@ impl ContentKey {
 /// Where to seal a move's key: the destination's X25519 box key (from its signed preflight answer, which the caller has
 /// checked against the pinned install key) and the fingerprint of the install key it came from.
 pub fn recipient(install_public: &[u8; 32], box_key: [u8; 32]) -> Recipient {
-    Recipient { key: box_key, key_fp: agentmux_common::jekt_sign::wan_key_fingerprint(install_public) }
+    Recipient { key: box_key, key_fp: agentmux_common::jekt_sign::wan_key_fingerprint(install_public), install: None }
 }
 
 fn nonce(index: u64) -> Nonce {

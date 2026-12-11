@@ -122,15 +122,22 @@ pub(crate) fn default_is_container(extra: &std::collections::HashMap<String, ser
     }
 }
 
-/// Whether the harness has a container image. The same list as `containerSupported` in the frontend's
-/// `defaults/cli-catalog.ts`: only Claude Code has an image built, so every other harness stays native.
+/// Whether the harness runs in a container. The same list as `containerSupported` in the frontend's
+/// `defaults/cli-catalog.ts`: Claude Code, which the image carries, and the ACP harnesses AgentMux runs from a shared copy of
+/// their CLI (`acp_start::runs_in_container`); every other harness stays native.
 pub(crate) fn has_container_image(provider: &str) -> bool {
-    provider == "claude"
+    provider == "claude" || crate::backend::container::acp_start::runs_in_container(provider)
+}
+
+/// Whether a new agent of the harness is put in a container when nobody said where: Claude Code, and the ACP harnesses that
+/// start signed in there (`acp_start::container_by_default`).
+fn container_by_default(provider: &str) -> bool {
+    provider == "claude" || crate::backend::container::acp_start::container_by_default(provider)
 }
 
 /// [`decide`] for a caller `caller` and a source defined by `source`, asking this machine whether Docker is there.
 /// `provider` is the harness the new agent runs. A call that says nothing about where gets the setting's default:
-/// a container, when the harness has an image and Docker answers, and otherwise as its source runs (never refused,
+/// a container, when the harness runs there by default and Docker answers, and otherwise as its source runs (never refused,
 /// since nobody asked for a container). A caller or a source that already runs in a container keeps what it did.
 pub(crate) async fn decide_here(
     state: &AppState,
@@ -142,7 +149,7 @@ pub(crate) async fn decide_here(
     if ask.is_empty()
         && !caller.runtime().is_container()
         && !source.runtime().is_container()
-        && has_container_image(provider)
+        && container_by_default(provider)
         && default_is_container(&state.config_watcher.get_full_config().settings.extra)
         // A live ping, not the cached connection: Docker that stopped since it was first reached is not there.
         && state.container_manager.is_available().await

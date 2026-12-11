@@ -19,7 +19,9 @@
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Fall back to canvas-based terminal rendering (restart required)"
+          "Fall back to canvas-based terminal rendering."
+          <span class="settings-warning">
+            "Restart required."
     <div class="settings-subheader">
       "Agent panes"
     <div class="setting-row" id="setting-advanced.auto_answer_timeout">
@@ -55,7 +57,7 @@
                 <span data-cb="onChange">
                   "change"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Thousands of tokens at which Claude agents compact their context. Lower saves tokens; higher keeps more detail. 0 keeps Claude Code's own (about 967). Takes effect when each agent next starts"
+          "Thousands of tokens at which Claude Code agents compact their context. Lower saves tokens; higher keeps more detail. 0 keeps Claude Code's own (about 967). Takes effect when each agent next starts"
     <div class="setting-row" id="setting-advanced.route_spend_cap_openrouter">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -175,7 +177,13 @@
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="auto" value="auto">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Megabytes of memory each container agent may use, unless the agent has its own limit. auto is half of what Docker has (at least 2 GB). 0 is no limit. Reaches running containers without restarting them"
+          "Megabytes of memory each container agent may use, unless the agent has its own limit."
+          <em class="settings-value">
+            "auto"
+          "is half of what Docker has (at least 2 GB)."
+          <em class="settings-value">
+            "0"
+          "is no limit. Reaches running containers without restarting them"
     <div class="setting-row" id="setting-advanced.container_cpus">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -190,7 +198,13 @@
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="auto" value="auto">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "CPUs each container agent may use, unless the agent has its own limit. auto is all but a quarter of what Docker has (at least one). 0 is no limit. Reaches running containers without restarting them"
+          "CPUs each container agent may use, unless the agent has its own limit."
+          <em class="settings-value">
+            "auto"
+          "is all but a quarter of what Docker has (at least one)."
+          <em class="settings-value">
+            "0"
+          "is no limit. Reaches running containers without restarting them"
     <div class="setting-row" id="setting-advanced.subagent_model">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -205,7 +219,7 @@
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="sonnet" value="sonnet">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "The model Claude agents' general-purpose sub-agents run on: sonnet, haiku, opus, a model ID, or inherit to use the agent's own. A sub-agent that names its own model, or one the agent passes per call, still wins. Takes effect when each agent next starts"
+          "The model Claude Code agents' general-purpose sub-agents run on: sonnet, haiku, opus, a model ID, or inherit to use the agent's own. A sub-agent that names its own model, or one the agent passes per call, still wins. Takes effect when each agent next starts"
     <div class="setting-row" id="setting-advanced.explore_model">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -220,7 +234,7 @@
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="haiku" value="haiku">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "The model Claude agents' Explore sub-agents run on: haiku, sonnet, opus, a model ID, or inherit to leave Claude Code's built-in. Takes effect when each agent next starts"
+          "The model Claude Code agents' Explore sub-agents run on: haiku, sonnet, opus, a model ID, or inherit to leave Claude Code's built-in. Takes effect when each agent next starts"
     <div class="setting-row" id="setting-advanced.compact_hints">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

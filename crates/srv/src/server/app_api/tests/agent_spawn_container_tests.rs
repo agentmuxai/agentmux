@@ -148,9 +148,12 @@ fn a_new_agent_defaults_to_a_container_unless_the_setting_says_native() {
 }
 
 #[test]
-fn only_claude_code_has_a_container_image_so_every_other_harness_stays_native() {
+fn only_claude_code_and_the_acp_harnesses_with_a_shared_cli_run_in_a_container() {
     assert!(has_container_image("claude"));
-    for other in ["codex", "gemini", "pi", "copilot", ""] {
+    for harness in ["hermes", "opencode", "pi", "grok"] {
+        assert!(has_container_image(harness), "{harness}");
+    }
+    for other in ["codex", "gemini", "copilot", ""] {
         assert!(!has_container_image(other), "{other}");
     }
 }

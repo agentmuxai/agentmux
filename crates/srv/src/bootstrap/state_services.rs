@@ -16,6 +16,10 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
+    // What runs each approved sensitive operation (an upgrade, a rollback, ...) is known from the start, not from the first
+    // window that connects: a Headless host with no browser open has no connection, and approving an upgrade there was refused
+    // with "can't be run from here yet". (Each connection registers them again; the first registration stays.)
+    crate::sagas::sensitive_runners::register_all();
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
     crate::server::lan_gate::start(state);
     // What waits for a peer of a shared conversation is tried again while the peer does not answer.
@@ -158,6 +162,8 @@ pub async fn start_job_ledger_and_cron(state: &AppState) {
     // An `app_event` job's runs start when the broker reports the event it names; a `file_watch` job's, when its folder changes; a `poll` job's, when its query finds something new.
     if let Some(jobs_store) = crate::server::cron::jobs_store(state) {
         backend::jobs::app_events::spawn(&state.broker, state.mstore.clone(), jobs_store.clone(), state.cron_scheduler.clone());
+        let discovery = state.lan_discovery.clone();
+        backend::jobs::peer_presence::spawn(move || discovery.get_instances(), jobs_store.clone(), state.cron_scheduler.clone());
         backend::jobs::file_watch::spawn(&state.broker, state.fs_watch_pool.clone(), jobs_store.clone(), state.cron_scheduler.clone());
         backend::jobs::poll::spawn(jobs_store, state.cron_scheduler.clone(), crate::drone::executor::blocks::app_query::poll_check());
     }

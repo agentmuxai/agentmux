@@ -276,6 +276,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("IdentitySwitch", "Identity with action \"switch\""),
     ("IdentityCheckLimits", "Identity with action \"check_limits\""),
     ("IdentitySignin", "Identity with action \"signin\""),
+    ("IdentityInstallCard", "Identity with action \"install_card\""),
     ("DiscoverAgents", "Agents with action \"list\""),
     ("FleetList", "Agents with action \"list\""),
     ("ListConversations", "Agents with action \"conversations\""),

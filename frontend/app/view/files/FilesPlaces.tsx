@@ -32,8 +32,8 @@ export function FilesPlaces(props: { model: FilesModel }): JSX.Element {
     const fit = useFitToPane();
     return (
         <Show when={model.showSidebar()}>
-            <nav class="files-places" aria-label="Places">
-                <div class="files-places-heading">Places</div>
+            <nav class="files-places" aria-label={t("filesPlaces.aria")}>
+                <div class="files-places-heading">{t("filesPlaces.heading")}</div>
                 <For each={model.places().filter((p) => p.kind !== "drive" && p.kind !== "wsl")}>
                     {(p) => (
                         <Button variant="row" density="compact" class="files-place" title={p.path} onClick={() => void model.openOn("", p.path)}>
@@ -51,7 +51,7 @@ export function FilesPlaces(props: { model: FilesModel }): JSX.Element {
                     <For each={recentPlaces()}>{(p) => <PlaceRow model={model} place={p} />}</For>
                 </Show>
                 <Show when={model.places().some((p) => p.kind === "drive")}>
-                    <div class="files-places-heading">Drives</div>
+                    <div class="files-places-heading">{t("filesPlaces.drives")}</div>
                     <For each={model.places().filter((p) => p.kind === "drive")}>
                         {(p) => (
                             <Button variant="row" density="compact" class="files-place" title={p.path} onClick={() => void model.openOn("", p.path)}>
@@ -74,10 +74,10 @@ export function FilesPlaces(props: { model: FilesModel }): JSX.Element {
                 </Show>
                 <Show when={model.remotes().length > 0}>
                     <div class="files-places-heading files-places-heading-with-action">
-                        <span>Remote</span>
+                        <span>{t("filesPlaces.remote")}</span>
                         <IconButton
                             icon="gear"
-                            label="Manage remotes…"
+                            label={t("filesPlaces.manageRemotes")}
                             density="compact"
                             class="files-places-heading-action"
                             onClick={() =>
@@ -93,7 +93,7 @@ export function FilesPlaces(props: { model: FilesModel }): JSX.Element {
                                 variant="row"
                                 density="compact"
                                 class={model.connection() === host.name ? "files-place files-place-active" : "files-place"}
-                                title={`Your home folder on ${host.name}, over SSH`}
+                                title={t("filesPlaces.homeOnHost", { host: host.name })}
                                 onClick={() => void model.openOn(host.name, "~")}
                             >
                                 <i class="fa fa-server" style={host.color ? { color: host.color } : undefined} />
@@ -103,7 +103,7 @@ export function FilesPlaces(props: { model: FilesModel }): JSX.Element {
                     </For>
                 </Show>
                 <Show when={model.agents().length > 0}>
-                    <div class="files-places-heading">Agents</div>
+                    <div class="files-places-heading">{t("filesPlaces.agents")}</div>
                     <For each={model.agents()}>
                         {(a) => (
                             <Button variant="row" density="compact" class="files-place" title={a.path} onClick={() => void model.openOn("", a.path)}>

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
+import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
 import { LoadMark } from "./browser-nav-parts";
 
 const dir = join(process.cwd(), "frontend/app/view/browser");
@@ -50,6 +51,41 @@ describe("LoadMark", () => {
         expect(mark.classList.contains("is-loading")).toBe(true);
         setAnswering(false);
         expect(mark.classList.contains("is-loading")).toBe(false);
+    });
+});
+
+describe("LoadMark: the blocks turn only while the mark shows", () => {
+    it("turns while loading in a visible tab, and not otherwise", () => {
+        const [loading, setLoading] = createSignal(false);
+        const { container } = render(() => <LoadMark model={{ blockId: "b1", loadingAtom: loading, answeringAtom: () => false } as never} />);
+        const mark = container.querySelector(".browser-load-mark")!;
+        expect(mark.classList.contains("is-turning")).toBe(false);
+        setLoading(true);
+        expect(mark.classList.contains("is-turning")).toBe(true);
+        setLoading(false);
+        expect(mark.classList.contains("is-turning")).toBe(false);
+    });
+
+    it("does not turn in a tab the person cannot see, though the model is still loading", () => {
+        const [displayed, setDisplayed] = createSignal(true);
+        const { container } = render(() => (
+            <WindowTabDisplayedProvider value={displayed}>
+                <LoadMark model={{ blockId: "b2", loadingAtom: () => true, answeringAtom: () => false } as never} />
+            </WindowTabDisplayedProvider>
+        ));
+        const mark = container.querySelector(".browser-load-mark")!;
+        expect(mark.classList.contains("is-turning")).toBe(true);
+        setDisplayed(false);
+        expect(mark.classList.contains("is-turning")).toBe(false);
+        expect(mark.classList.contains("is-loading")).toBe(true);
+        setDisplayed(true);
+        expect(mark.classList.contains("is-turning")).toBe(true);
+    });
+
+    it("pauses the four blocks' animation unless the mark is turning", () => {
+        const base = rule(".browser-load-mark");
+        expect(base).toMatch(/\.brain-spinner svg rect\s*\{\s*animation-play-state:\s*paused;/);
+        expect(base).toMatch(/&\.is-turning \.brain-spinner svg rect\s*\{\s*animation-play-state:\s*running;/);
     });
 });
 

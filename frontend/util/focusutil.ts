@@ -5,7 +5,8 @@
 import * as util from "./util";
 import { focusClaimedAway } from "./link-focus";
 
-function findBlockId(element: HTMLElement): string | null {
+/** The nearest ancestor (or the element itself) carrying `data-blockid`, or null. */
+export function findBlockId(element: HTMLElement): string | null {
     let current: HTMLElement = element;
     while (current) {
         if (current.hasAttribute("data-blockid")) {

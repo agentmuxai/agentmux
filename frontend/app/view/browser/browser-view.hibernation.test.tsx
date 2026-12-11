@@ -28,7 +28,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/element/modal-layer", () => ({ useModalLayer: () => ({}) }));
-vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => (globalThis as any).__visibility }));
+vi.mock("@/app/block/pane-tab-visibility", () => ({
+    usePaneTabVisibility: () => (globalThis as any).__visibility,
+    useInFrontOfWindowTab: () => () => (globalThis as any).__inFront !== false,
+}));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabId: () => "t1" }));
 vi.mock("@/store/global", () => ({ getSettingsKeyAtom: (k: string) => () => state.settings[k] }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: (v: string) => state.log.push(`open pane ${v}`) }));
@@ -40,6 +43,8 @@ vi.mock("@/app/platform/pane-overlay", () => ({
         state.log.push(`hole cut at ${JSON.stringify(rect())}`);
         onCleanup(() => state.log.push("hole released"));
     },
+    // The blank page's mark registers its box; jsdom has no layout, so the hole itself is not a test subject here.
+    usePaneOverlay: () => {},
 }));
 vi.mock("@/app/motion/motion", () => ({ scaledMs: (ms: number) => ms, shouldReduceMotion: () => state.reduceMotion }));
 vi.mock("./use-pane-rect-sync", () => ({
@@ -328,6 +333,19 @@ describe("waking and sleeping", () => {
         await v.settle(10_000);
         v.probe("abandoned");
         await expect(out()).toMatchFileSnapshot(snap("intent-abandoned"));
+    });
+
+    it("a hover on the window tab does not wake a tab that sits behind its pane's front tab", async () => {
+        (globalThis as any).__inFront = false;
+        try {
+            const v = mount({ visible: false, sleep: {}, paneCreated: true });
+            pressTabPill("t1");
+            await v.settle();
+            v.probe("behind the front tab: no wake");
+            expect(state.log.join("\n")).not.toContain("wake-start");
+        } finally {
+            delete (globalThis as any).__inFront;
+        }
     });
 
     it("a hover wake that has loaded is finished when the pane is shown, with no card", async () => {
@@ -912,6 +930,21 @@ describe("the loading overlay", () => {
         v.setLoading(true);
         await v.settle();
         await expect(overlay(v) + "\n").toMatchFileSnapshot(snap("overlay-under-card"));
+    });
+
+    it("draws no mark with the sleep card: a sleeping or restoring pane is only the panel", async () => {
+        const v = mount({ visible: true, url: "about:blank", paneCreated: true, sleep: {} });
+        await v.settle(600);
+        expect(v.container.querySelector(".browser-sleep-card")).not.toBeNull();
+        // Neither the card's own mark nor the blank page's faded one: the panel is the whole of it (task #49770).
+        expect(v.container.querySelector(".browser-sleep-card .stub-brain")).toBeNull();
+        expect(v.container.querySelector(".browser-blank-logo")).toBeNull();
+    });
+
+    it("still draws the blank page's faded mark on an awake pane, so the card is what suppresses it", async () => {
+        const v = mount({ visible: true, url: "about:blank", paneCreated: true });
+        await v.settle();
+        expect(v.container.querySelector(".browser-blank-logo")).not.toBeNull();
     });
 });
 

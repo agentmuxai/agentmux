@@ -38,7 +38,7 @@ describe("the shipped configuration", () => {
         for (const p of products) expect(productProblems(p), p.id).toEqual([]);
     });
     it("cannot run Factory or Conductor (terms restrict), and cannot run Grok Build until its terms are read", () => {
-        for (const id of ["factory-droid-cli", "factory-desktop", "conductor", "grok-build-cli", "grok-build-desktop"]) {
+        for (const id of ["factory-desktop", "conductor", "grok-build-desktop"]) {
             expect(refusal(byId[id], "run"), id).toMatch(/terms/);
             expect(() => gate(byId[id], "run")).toThrow();
         }
@@ -47,10 +47,12 @@ describe("the shipped configuration", () => {
         for (const p of products) expect(p.publish, p.id).toBe(false);
         for (const p of products) expect(refusal(p, "publish"), p.id).not.toBeNull();
     });
-    it("lets AgentMux run, and keeps Gas Town a control and the desktop apps that take no mock endpoint load-and-idle only", () => {
+    it("lets AgentMux run, and keeps the desktop apps that take no mock endpoint load-and-idle only", () => {
         expect(refusal(byId.agentmux, "run")).toBeNull();
-        expect(byId["gas-town"].include).toBe("control");
         for (const id of ["codex-desktop", "claude-desktop", "grok-build-desktop"]) expect(byId[id].include).toBe("load-and-idle-only");
+    });
+    it("lists desktop apps only (the benchmark's scope)", () => {
+        for (const p of products) expect(p.kind, p.id).toBe("desktop");
     });
     it("holds no quotation of a clause", () => {
         for (const p of products) for (const c of p.terms.conditions ?? []) expect(c).not.toMatch(/["“”]/);

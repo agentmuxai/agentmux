@@ -4,4 +4,24 @@
  * One proposed operation of a dream: what it does to which file, with the text it started from and the text it
  * proposes (the pane draws the diff). `evidence` and `flags` are JSON.
  */
-export type DreamOpView = { id: string, seq: number, op: string, filename: string, merged_from: string, base_hash: string, base_text: string, new_text: string, reason: string, evidence: string, flags: string, applied_version_id: string, };
+export type DreamOpView = { id: string, seq: number, op: string, filename: string, merged_from: string, base_hash: string, base_text: string, new_text: string, reason: string, evidence: string, flags: string, applied_version_id: string, 
+/**
+ * What the checks decided: `approved`, `refused`, `unchecked`, or empty for a dream no check read (v1's).
+ */
+check: string, 
+/**
+ * What refused it, when refused: `flag`, `checker` or `rule`.
+ */
+check_by: string, check_why: string, 
+/**
+ * The checker's own list of problems with this operation, JSON `[{"kind","quote","checked","note"}]`.
+ */
+check_problems: string, 
+/**
+ * The model that read the operation, empty when none did.
+ */
+checker_model: string, 
+/**
+ * The operation was applied and has been undone since.
+ */
+undone: boolean, };

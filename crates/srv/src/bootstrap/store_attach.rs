@@ -308,6 +308,7 @@ pub(super) fn open_shared_store() -> Option<Arc<Store>> {
                     Store::open_shared(&path).inspect_err(super::shared_guard::note_open_failure)
                 }) {
                     Ok(s) => {
+                        super::store_boot::owner_only_database(&path);
                         let reason = agentmux_common::isolated_auth_reason();
                         if reason.is_isolated() {
                             tracing::info!(path = %path.display(), reason = reason.as_str(), "shared store: attached (ISOLATED — channel-scoped)");
@@ -401,6 +402,7 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
                                 tracing::warn!(error = %e, "LAN keys: the host key table did not open, this channel keeps its own keys")
                             }
                         }
+                        super::store_boot::owner_only_database(&path);
                         Arc::new(s)
                     }
                     Err(e) => {

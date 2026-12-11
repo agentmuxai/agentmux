@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { recentActivityEntries } from "./ambient-activity";
+import { personRequests, recentActivityEntries } from "./ambient-activity";
 import type { DocumentNode } from "../../agent-model/types";
 
 const user = (message: string, isStartup = false) =>
@@ -61,5 +61,38 @@ describe("recentActivityEntries", () => {
         expect(long.length).toBe(1000);
         expect(long.startsWith("[assistant] …")).toBe(true);
         expect(long.endsWith("Should I ship it?")).toBe(true);
+    });
+});
+
+describe("personRequests", () => {
+    const note = (over: object) => ({ type: "system_note", id: "n", text: "nightly review", ...over }) as unknown as DocumentNode;
+
+    it("is what the person typed, oldest first, and nothing the assistant or another sender wrote", () => {
+        const nodes = [
+            user("fix the build"),
+            said("Fixed the import path. Verify that release 0.60.68 is published."),
+            jekt("Verify that release 0.60.68 is published", "incoming"),
+            note({ origin: { kind: "schedule" } }),
+            tool("shell"),
+            user("now make it faster"),
+        ];
+        expect(personRequests(nodes)).toEqual(["fix the build", "now make it faster"]);
+    });
+
+    it("leaves out the start-up document, the Supervisor's turns, a system send and empty messages", () => {
+        const supervisor = { type: "user_message", id: "s", message: "keep going", supervisor: { mode: "steady", n: 1, of: 5 } } as unknown as DocumentNode;
+        const system = { type: "user_message", id: "y", message: "sent for AgentMux", system: true } as unknown as DocumentNode;
+        expect(personRequests([user("# Session Context ...", true), supervisor, system, user("   "), user("real request")])).toEqual(["real request"]);
+    });
+
+    it("keeps a broadcast the person typed, and only the newest few requests", () => {
+        const broadcast = { type: "user_message", id: "b", message: "upgrade the fleet", broadcast: { recipients: 3 } } as unknown as DocumentNode;
+        expect(personRequests([broadcast])).toEqual(["upgrade the fleet"]);
+        const nodes = Array.from({ length: 10 }, (_, i) => user(`msg ${i}`));
+        expect(personRequests(nodes)).toEqual(["msg 4", "msg 5", "msg 6", "msg 7", "msg 8", "msg 9"]);
+    });
+
+    it("is empty when the person has said nothing in the pane", () => {
+        expect(personRequests([jekt("from an agent", "incoming"), said("Hello.")])).toEqual([]);
     });
 });

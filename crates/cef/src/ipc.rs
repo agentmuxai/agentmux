@@ -343,7 +343,7 @@ async fn route_command(
         "get_instance_number" => Ok(commands::window::get_instance_number(state, args)),
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
-        "open_external" => commands::platform::open_external(args),
+        "open_external" => commands::platform::open_external_blocking(args).await,
         "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,
@@ -1016,14 +1016,14 @@ async fn route_command(
         "browser_pane_auth_save" => crate::credential_broker::save_from_ipc(state, args).await,
         "credential_remembered" => crate::credential_broker::remembered_from_ipc(state, args).await,
         "ssh_approval_decide" => {
-            // Only the SSH approval subwindow knows the approval_id; its
-            // answer goes to srv's waiting request (`ssh_approval`).
+            // A panel answers (`ssh_approval`).
             let approval_id = args.get("approval_id").and_then(|v| v.as_str()).unwrap_or("");
             let approve = args.get("approve").and_then(|v| v.as_bool()).unwrap_or(false);
             let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let checkbox = args.get("checkbox").and_then(|v| v.as_bool()).unwrap_or(false);
             Ok(serde_json::json!(crate::ssh_approval::decide(approval_id, approve, text, checkbox)))
         }
+        "ssh_approval_pending" => Ok(crate::ssh_approval::pending_panels()),
         "credential_approval_decide" => crate::credential_broker::decide(state, args).await,
         "credential_approval_pending" => Ok(crate::credential_broker::pending(args)),
         "browser_panes_set_overlay_clip" => Ok(set_overlay_clip(state, args)),
@@ -1154,27 +1154,9 @@ fn set_overlay_clip(state: &Arc<AppState>, args: &serde_json::Value) -> serde_js
     // window's panes, so a modal in window B does not clip window A's (#544); it defaults to "main"
     // for older frontends. Each rect: { x, y, w, h } in main-window client pixels, and `passive: true`
     // for an overlay shown over the page without taking it over (a toast; only macOS acts on it).
-    let window_label = args
-        .get("window_label")
-        .and_then(|v| v.as_str())
-        .unwrap_or("main")
-        .to_string();
-    let (rects, passive): (Vec<(i32, i32, i32, i32)>, Vec<bool>) = args
-        .get("rects")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let x = item.get("x")?.as_i64()? as i32;
-                    let y = item.get("y")?.as_i64()? as i32;
-                    let w = item.get("w")?.as_i64()? as i32;
-                    let h = item.get("h")?.as_i64()? as i32;
-                    let passive = item.get("passive").and_then(|v| v.as_bool()).unwrap_or(false);
-                    Some(((x, y, w, h), passive))
-                })
-                .unzip()
-        })
-        .unwrap_or_default();
+    // The same args reach the process-message lane (`ipc_query.rs`), which applies a Views window's clip
+    // inline on the UI thread; this path stays for child-window panes and for a page without the lane.
+    let (window_label, rects, passive) = crate::browser_panes::parse_overlay_clip_args(args);
     state
         .browser_panes
         .set_pane_overlay_clip(state, &window_label, &rects, &passive);
@@ -1224,7 +1206,7 @@ mod access_tests {
     #[tokio::test]
     async fn the_forwarding_token_does_not_open_an_operator_command() {
         let forward = crate::ipc_forward::forward_token();
-        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "credential_remembered"] {
+        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "ssh_approval_pending", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
     }

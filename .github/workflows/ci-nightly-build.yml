@@ -55,14 +55,28 @@ permissions:
 
 jobs:
   build-and-test:
-    name: cargo ${{ matrix.mode }} (${{ matrix.os }})
+    name: cargo ${{ matrix.mode }} (${{ matrix.os }}${{ matrix.group && format(', {0}', matrix.group) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
         # release: `cargo build --release --workspace`. test: the test suites
         # and the bindings gate, in the test profile.
         mode: [release, test]
+        # The macOS test leg is two legs, split by crate group so that each one's compile fits its step's cap (see
+        # the compile steps below): `srv` builds and runs agentmux-srv-core and agentmux-srv, whose test binaries are
+        # the wall (12-10: the workspace phase was still compiling srv when the single step was cut at 240 minutes);
+        # `rest` builds and runs everything else, agentmux-cef among it. They run in parallel, on their own runner,
+        # with their own cache.
+        include:
+          - os: macos-latest
+            mode: release
+          - os: macos-latest
+            mode: test
+            group: srv
+          - os: macos-latest
+            mode: test
+            group: rest
     runs-on: ${{ matrix.os }}
     # Windows AND ubuntu block; macOS stays advisory.
     #
@@ -116,6 +130,12 @@ jobs:
     # ONE RUN: macOS 330 (was 240) so the cold compile below, cut at 240 (was 150), finishes and saves a whole cache. The 12-08 run
     # compiled for the full 150 minutes and saved a partial 1 GB cache; the leg has not completed a test run since the cache was evicted.
     # Put both back (240 and 150) after the first nightly whose macOS test leg is green: a warm leg takes about 31 minutes.
+    #
+    # 12-10: the cache did come back (rust-cache restored 1.9 GB) and the single compile step was still cut at its 240
+    # minutes: srv-core's tests took 49 min, the srv binary 28, and the workspace phase (cef 13 min, then agentmux-srv)
+    # ran for over two hours without finishing. So the macOS test leg is two legs, `srv` and `rest` (see the matrix):
+    # each compiles its half in its own 240-minute step on its own runner, in parallel, instead of the whole workspace
+    # queuing behind the two srv crates. The caps stay 330/240.
     # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): Windows now builds the workspace one rustc at a
     # time (its step is 150), and the agentmux-cef step (60) needs its room after it, with about 30 minutes for the
     # setup steps and slack. Linux keeps its three-job cap and fits well inside. A timeout is a hang bound only
@@ -266,8 +286,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # The two modes build different profiles; one cache each.
-          key: ${{ matrix.mode }}
+          # The two modes build different profiles; one cache each, and one per macOS test group (srv, rest).
+          key: ${{ matrix.mode }}${{ matrix.group && format('-{0}', matrix.group) || '' }}
           # A leg that is red still paid for its compile: the macOS test leg compiled for 3 hours and then failed on
           # 11-25 and 11-28, saved nothing, and the next night built from nothing again (a warm leg takes 31 minutes,
           # a cold one 135 to 205). Save on a failed run too.
@@ -345,32 +365,49 @@ jobs:
         if: matrix.mode == 'test' && matrix.os == 'macos-latest'
         uses: taiki-e/install-action@nextest
 
-      # The server core's tests are built one binary after the other, as on the other legs (two rustc of it at once is what
-      # runs a runner out of memory), then the rest of the workspace. Nothing runs here.
+      # The `srv` leg builds the two crates whose test binaries are the wall; the `rest` leg builds everything else, so
+      # neither has to fit the whole workspace in one step's cap. Nothing runs here, and the command is the run step's
+      # own selection exactly: cargo unifies features per invocation, so the two commands this step had on 12-10
+      # (`-p agentmux-srv-core --lib`, then `-p agentmux-srv`) built a different feature set from the run step's
+      # `-p agentmux-srv-core -p agentmux-srv`. The run step then rebuilt both crates from scratch and the split's first
+      # night (48536853545) spent its whole 35-minute cap compiling with no test started. One selection here means the
+      # run step has nothing left to build.
       #
-      # A line before each command says when it started, so the log shows which of the three the time goes to. When this step
-      # is cut at its limit the runner ends the step's shell and leaves its cargo and rustc running (12-05: three rustc and
-      # cargo were still alive at the end of the job), and they hold the build directory's lock: the agentmux-cef step below
-      # then printed "Blocking waiting for file lock on build directory" and ran out its 25 minutes without starting a build.
-      - name: cargo nextest compile (macOS; a timeout here is a cold cache)
+      # CARGO_BUILD_JOBS=1: one rustc at a time, as on the other legs (two of the server core at once is what runs a
+      # runner out of memory; the Windows nightly of 12-08 died that way).
+      #
+      # A line before the command says when it started, so the log shows where the time goes. When a step is cut at its
+      # limit the runner ends the step's shell and leaves its cargo and rustc running (12-05: three rustc and cargo were
+      # still alive at the end of the job), and they hold the build directory's lock: the agentmux-cef step below then
+      # printed "Blocking waiting for file lock on build directory" and ran out its 25 minutes without starting a build.
+      - name: cargo nextest compile (macOS srv; a timeout here is a cold cache)
         id: compile
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest'
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
+        # ONE RUN at 240; 150 normally (see the job's limit above).
+        timeout-minutes: 240
+        shell: bash
+        env:
+          CARGO_BUILD_JOBS: 1
+        run: |
+          echo "[compile $(date -u +%H:%M:%S)] the server core's and the server's tests"
+          cargo nextest run --no-run -p agentmux-srv-core -p agentmux-srv
+          echo "[compile done $(date -u +%H:%M:%S)]"
+
+      - name: cargo nextest compile (macOS rest; a timeout here is a cold cache)
+        id: compile-rest
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'rest'
         # ONE RUN at 240; 150 normally (see the job's limit above).
         timeout-minutes: 240
         shell: bash
         run: |
-          echo "[compile 1/3 $(date -u +%H:%M:%S)] the server core's tests"
-          cargo nextest run --no-run -p agentmux-srv-core --lib
-          echo "[compile 2/3 $(date -u +%H:%M:%S)] the server binary's tests"
-          cargo nextest run --no-run -p agentmux-srv --bin agentmux-srv
-          echo "[compile 3/3 $(date -u +%H:%M:%S)] the rest of the workspace"
-          cargo nextest run --no-run --workspace
+          echo "[compile $(date -u +%H:%M:%S)] the rest of the workspace"
+          cargo nextest run --no-run --workspace --exclude agentmux-srv-core --exclude agentmux-srv
           echo "[compile done $(date -u +%H:%M:%S)]"
 
       # What a cut compile leaves running is ended here, on this hosted runner that is thrown away after the job: it would
       # hold the lock, and it would write into the build directory while the cache step below packs it.
       - name: End what the cut compile left running (macOS)
-        if: ${{ always() && matrix.mode == 'test' && matrix.os == 'macos-latest' && steps.compile.outcome == 'failure' }}
+        if: ${{ always() && matrix.mode == 'test' && matrix.os == 'macos-latest' && (steps.compile.outcome == 'failure' || steps.compile-rest.outcome == 'failure') }}
         shell: bash
         run: |
           pkill -x cargo-nextest || true
@@ -378,14 +415,28 @@ jobs:
           pkill -x rustc || true
           sleep 5
 
-      - name: cargo nextest run (macOS)
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest'
+      # 50 since 12-10: the first night of the split spent the whole 35-minute cap rebuilding (the compile step's
+      # selection did not match this one), so no test ever ran and the old cap was never a measure of the suite. With
+      # the compile step building exactly this selection there is nothing to build here, so 50 is a hang bound for the
+      # tests plus srv-core's doctest; 240 + 50 still leaves the workflow test's 30 minutes under the job's limit.
+      - name: cargo nextest run (macOS srv)
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          status=0
+          cargo nextest run -p agentmux-srv-core -p agentmux-srv --no-fail-fast --profile ci || status=$?
+          cargo test --doc -p agentmux-srv-core || status=$?
+          exit $status
+
+      - name: cargo nextest run (macOS rest)
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'rest'
         timeout-minutes: 35
         shell: bash
         run: |
           status=0
-          cargo nextest run --workspace --no-fail-fast --profile ci || status=$?
-          cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core || status=$?
+          cargo nextest run --workspace --exclude agentmux-srv-core --exclude agentmux-srv --no-fail-fast --profile ci || status=$?
+          cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats || status=$?
           exit $status
 
       # agentmux-cef's `test-authfile` feature gates the authfile tests that
@@ -402,10 +453,11 @@ jobs:
       # agentmux-cef coverage.
       #
       # A separate suite, so it runs even when the workspace step above failed.
-      # On macOS it does not run after a compile that failed or was cut: the cold build of the CEF crates would take its whole
-      # limit, and the time is what the cache upload needs.
+      # On macOS it runs on the `rest` leg only (agentmux-cef is one of that leg's crates), and not after a compile that
+      # failed or was cut: the cold build of the CEF crates would take its whole limit, and the time is what the cache
+      # upload needs.
       - name: cargo test -p agentmux-cef --features test-authfile
-        if: ${{ !cancelled() && matrix.mode == 'test' && !(matrix.os == 'macos-latest' && steps.compile.outcome == 'failure') }}
+        if: ${{ !cancelled() && matrix.mode == 'test' && !(matrix.os == 'macos-latest' && (matrix.group != 'rest' || steps.compile-rest.outcome == 'failure')) }}
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 60 }}
         shell: bash
         run: |

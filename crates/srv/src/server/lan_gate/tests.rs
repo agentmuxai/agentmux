@@ -515,6 +515,36 @@ async fn the_lan_routes_answer_an_unpaired_install_nothing_and_my_own_fleet_as_b
     assert!(super::refusals::count_of(&id) >= 4);
 }
 
+/// An upgrade starts a new srv on the channel's one identity store (`<channel>/wan-identity/wan.db`, outside the version folders): the same
+/// pairings and the same install id, and a new LAN key, which every launch makes. A peer paired before it passes the request checks after
+/// it once it holds the new key; with the old one it is refused at the key check, a 401 (task #49569: a server that could not announce its
+/// new key by mDNS was refused by every peer for that reason, not for any pairing).
+#[tokio::test]
+async fn a_peer_paired_before_an_upgrade_passes_the_request_checks_after_it_with_the_new_key_only() {
+    let (before, dir, wan, me) = machine();
+    let (own_seed, own) = peer(52);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let old_key = before.lan_key.clone();
+    drop((wan, before));
+
+    let mut after = test_state();
+    after.lan_key = "the-lan-key-of-the-new-launch".to_string();
+    let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    assert_eq!(wan.instance_ensure("narko").unwrap().instance_id, me, "the same install id after the upgrade");
+    after.mstore.set_wan_identity(wan);
+    let app = crate::server::build_router(after.clone());
+
+    for (method, path, body) in [("GET", "/agentmux/reactive/agent", ""), ("GET", "/agentmux/reactive/agent-names", ""), ("POST", "/agentmux/remote/op", "{}")] {
+        let signed = || envelope::sign(&own_seed, method, path, body.as_bytes(), &me, now());
+        let (status, answer) = call(&app, &after, method, path, body, signed()).await;
+        assert!(status != StatusCode::FORBIDDEN && status != StatusCode::UNAUTHORIZED && !is_refusal(path, status, &answer), "{path}: the paired peer with the new key: {status} {answer}");
+        let mut stale = after.clone();
+        stale.lan_key = old_key.clone();
+        let (status, _) = call(&app, &stale, method, path, body, signed()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: the old key is no key");
+    }
+}
+
 #[tokio::test]
 async fn another_persons_install_is_listed_and_given_no_operation_and_no_names_yet() {
     let (state, _d, wan, me) = machine();
@@ -883,4 +913,157 @@ async fn a_handle_is_never_a_reserved_name_or_an_agent_of_this_machine() {
     assert!(handle_ok(&state, "").is_err());
     assert!(handle_ok(&state, "not valid").is_err());
     assert!(handle_ok(&state, &"x".repeat(25)).is_err());
+}
+
+// ── The fleet feed, gated for good after the grace ───────────────────────────────────────────────
+
+fn observe_one_agent(state: &AppState) {
+    use crate::backend::fleet_feed::FleetObservation;
+    state.fleet_feed.observe_fleet(FleetObservation {
+        agents: vec![("lazo".to_string(), None)],
+        channels_running: 1,
+        agent_status: Default::default(),
+        agent_lines: [("lazo".to_string(), "Fixing the login race".to_string())].into_iter().collect(),
+    });
+}
+
+fn end_the_grace(wan: &WanIdentityStore) {
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+}
+
+/// A device paired through the viewer pairing: its token, as the phone sends it.
+fn paired_phone(state: &AppState) -> String {
+    use crate::backend::viewer::pairing;
+    let token = pairing::new_token();
+    state.mstore.viewer_device_insert(&format!("dev-{}", &token[token.len() - 8..]), &pairing::token_hash(&token), "a phone", "a2V5", agentmux_common::time::now_ms()).unwrap();
+    token
+}
+
+#[tokio::test]
+async fn after_the_grace_the_fleet_feed_reads_for_my_own_fleet_and_a_paired_device_and_is_refused_to_anyone_else() {
+    let (state, _d, wan, me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let (own_seed, own) = peer(110);
+    let (account_seed, account) = peer(111);
+    let (stranger_seed, stranger) = peer(112);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    seed_directory_for_test(&account, Dir::Live);
+    let phone = paired_phone(&state);
+    let signed = |seed: [u8; 32]| envelope::sign(&seed, "GET", "/agentmux/fleet", b"", &me, now());
+    // Inside the grace nobody is refused: the unsigned and the unpaired read the minimal feed, so a host that still awaits its pairing keeps working.
+    let (status, minimal) = call(&app, &state, "GET", "/agentmux/fleet", "", signed(stranger_seed)).await;
+    assert_eq!(status, StatusCode::OK, "inside the grace: {minimal}");
+    assert!(minimal.get("agent_lines").is_none(), "{minimal}");
+    end_the_grace(&wan);
+    // After it: my own fleet (a paired own install and one the account lists) reads the whole feed.
+    for seed in [own_seed, account_seed] {
+        let (status, full) = call(&app, &state, "GET", "/agentmux/fleet", "", signed(seed)).await;
+        assert_eq!(status, StatusCode::OK, "{full}");
+        assert_eq!(full["agent_lines"]["lazo"], "Fixing the login race");
+    }
+    // A device paired through the viewer pairing, which has no install key, reads the minimal feed with its token.
+    let (status, feed) = call(&app, &state, "GET", "/agentmux/fleet", "", vec![("authorization", format!("Bearer {phone}"))]).await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    assert_eq!(feed["agents"], serde_json::json!(["lazo"]));
+    assert!(feed.get("agent_lines").is_none() && feed.get("viewer_port").is_none(), "{feed}");
+    // An unsigned request, an unpaired install, a token nobody paired, and a token with the wrong prefix are refused, each with the reason.
+    let unknown = format!("Bearer {}", crate::backend::viewer::pairing::new_token());
+    for (who, headers) in [
+        ("unsigned", vec![]),
+        ("unpaired", signed(stranger_seed)),
+        ("a token nobody paired", vec![("authorization", unknown)]),
+        ("a token of no pairing", vec![("authorization", format!("Bearer {}", state.lan_key))]),
+    ] {
+        let (status, answer) = call(&app, &state, "GET", "/agentmux/fleet", "", headers).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {answer}");
+        assert_eq!(answer["reason"], "not_paired", "{who}");
+    }
+    assert!(super::refusals::count_of(&stranger) >= 1, "the unpaired install's try is counted for the person");
+    // The same for the events stream.
+    let (status, _) = call(&app, &state, "GET", "/agentmux/fleet/events", "", vec![]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the stream is gated like the snapshot");
+}
+
+#[tokio::test]
+async fn a_device_that_was_unpaired_no_longer_reads_the_fleet_feed() {
+    let (state, _d, wan, _me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let phone = paired_phone(&state);
+    let bearer = vec![("authorization", format!("Bearer {phone}"))];
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK);
+    end_the_grace(&wan);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK, "paired");
+    let id = state.mstore.viewer_device_token_hashes().unwrap().remove(0).0;
+    state.mstore.viewer_device_delete(&id).unwrap();
+    let (status, _) = call(&app, &state, "GET", "/agentmux/fleet", "", bearer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "unpaired");
+}
+
+#[tokio::test]
+async fn another_persons_install_is_never_given_the_fleet_feed_until_sharing_filters_it() {
+    let (state, _d, wan, me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let (seed, id) = peer(113);
+    wan.lan_pairing_put(&pairing(&id, Relation::Other, "loc:b")).unwrap();
+    for grace_over in [false, true] {
+        if grace_over {
+            end_the_grace(&wan);
+        }
+        let headers = envelope::sign(&seed, "GET", "/agentmux/fleet", b"", &me, now());
+        let (status, answer) = call(&app, &state, "GET", "/agentmux/fleet", "", headers).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("nothing is shared"), "{answer}");
+    }
+}
+
+// ── An open fleet stream asks again ──────────────────────────────────────────────────────────────
+
+/// The `Recheck` of a request with this origin and `Authorization` value.
+fn recheck_of(origin: LanOrigin, authorization: Option<&str>) -> super::fleet::Recheck {
+    let mut headers = axum::http::HeaderMap::new();
+    if let Some(v) = authorization {
+        headers.insert(axum::http::header::AUTHORIZATION, v.parse().unwrap());
+    }
+    super::fleet::Recheck::of(&origin, None, &headers)
+}
+
+/// Whether a stream that never ends by itself is ended by the guard within a second.
+async fn guard_ends(state: &AppState, recheck: &super::fleet::Recheck) -> bool {
+    use futures_util::StreamExt;
+    let mut guarded = Box::pin(super::fleet::while_admitted(futures_util::stream::pending::<u8>(), state.clone(), recheck.clone(), std::time::Duration::from_millis(30)));
+    tokio::time::timeout(std::time::Duration::from_secs(1), guarded.next()).await.is_ok_and(|end| end.is_none())
+}
+
+#[tokio::test]
+async fn an_open_fleet_stream_ends_when_the_grace_ends_for_a_caller_it_excused() {
+    let (state, _d, wan, _me) = machine();
+    let unsigned = recheck_of(LanOrigin::NoEnvelope, None);
+    assert!(super::fleet::admitted(&state, &unsigned).await, "inside the grace an unsigned caller is let through");
+    assert!(!guard_ends(&state, &unsigned).await, "and its stream stays open");
+    end_the_grace(&wan);
+    assert!(!super::fleet::admitted(&state, &unsigned).await);
+    assert!(guard_ends(&state, &unsigned).await, "after the grace the stream it opened ends");
+}
+
+#[tokio::test]
+async fn an_open_fleet_stream_ends_when_its_device_is_unpaired_and_when_its_install_is_unpaired() {
+    let (state, _d, wan, _me) = machine();
+    let (_, own) = peer(114);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let phone = paired_phone(&state);
+    let device = recheck_of(LanOrigin::NoEnvelope, Some(&format!("Bearer {phone}")));
+    let install = recheck_of(LanOrigin::Install(own.clone()), None);
+    // Make sure the gate has started, then end the grace so only a pairing or a device keeps a caller in.
+    assert!(super::fleet::admitted(&state, &device).await && super::fleet::admitted(&state, &install).await);
+    end_the_grace(&wan);
+    assert!(super::fleet::admitted(&state, &device).await && super::fleet::admitted(&state, &install).await);
+    assert!(!guard_ends(&state, &device).await && !guard_ends(&state, &install).await, "both streams stay open while their callers are paired");
+    let id = state.mstore.viewer_device_token_hashes().unwrap().remove(0).0;
+    state.mstore.viewer_device_delete(&id).unwrap();
+    assert!(guard_ends(&state, &device).await, "the device was unpaired");
+    wan.lan_pairing_end(&own, now(), "this machine").unwrap();
+    assert!(guard_ends(&state, &install).await, "the install was unpaired");
 }

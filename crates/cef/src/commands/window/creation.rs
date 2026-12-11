@@ -364,9 +364,7 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     )
 }
 
-/// `initial_view` of the credential-approval page (`credential_broker`).
-pub const CREDENTIAL_APPROVAL_VIEW: &str = "credential-approval";
-/// `initial_view` of the SSH approval page (`ssh_approval`).
+/// `initial_view` of an approval page. No page opens one now (`ssh_approval` asks in panels).
 pub const SSH_APPROVAL_VIEW: &str = "ssh-approval";
 
 /// True for the views that are approval pages — the windows the browser API
@@ -375,7 +373,7 @@ pub const SSH_APPROVAL_VIEW: &str = "ssh-approval";
 /// IPC accepts any view string, and a future pane-hosting view opened that
 /// way must not silently become unreachable to the browser API (Opaz, #3843).
 pub fn is_approval_view(view: Option<&str>) -> bool {
-    matches!(view, Some(CREDENTIAL_APPROVAL_VIEW | SSH_APPROVAL_VIEW))
+    view == Some(SSH_APPROVAL_VIEW)
 }
 
 /// Open a sub-window tied to `parent_instance_id`. **Not exposed to users** —
@@ -1298,11 +1296,10 @@ mod new_window_origin_tests {
 
 #[cfg(test)]
 mod approval_view_tests {
-    use super::{is_approval_view, CREDENTIAL_APPROVAL_VIEW, SSH_APPROVAL_VIEW};
+    use super::{is_approval_view, SSH_APPROVAL_VIEW};
 
     #[test]
-    fn the_approval_pages_are_approval_views() {
-        assert!(is_approval_view(Some(CREDENTIAL_APPROVAL_VIEW)));
+    fn the_approval_page_is_an_approval_view() {
         assert!(is_approval_view(Some(SSH_APPROVAL_VIEW)));
     }
 

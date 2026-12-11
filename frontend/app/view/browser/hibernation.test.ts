@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const settings: Record<string, unknown> = {};
 vi.mock("@/store/global", () => ({ getSettingsKeyAtom: (k: string) => () => settings[k] }));
 vi.mock("@/util/app-api", () => ({ getApi: () => undefined }));
@@ -21,6 +21,8 @@ import {
     resetEngineSupportsFreeze,
     etaLabel,
     FREEZE_PER_TICK,
+    freezesHiddenPages,
+    setFreezesHiddenPages,
     freezeAwakeReason,
     hibernateAfterMs,
     hibernateHiddenBrowserPanes,
@@ -611,6 +613,8 @@ describe("normalizeKeepAwakeSite", () => {
 });
 
 describe("freezing hidden panes", () => {
+    beforeEach(() => setFreezesHiddenPages(true));
+    afterEach(() => setFreezesHiddenPages(false));
     it("freezes panes hidden 5 minutes that aren't asleep or frozen, those that declined to sleep too", async () => {
         settings["browser:hibernate"] = true;
         const now = 10 * 60 * 60_000;
@@ -663,6 +667,30 @@ describe("freezing hidden panes", () => {
         expect(freezeAwakeReason({ live: true, edited: true, beforeunload: true })).toBeNull();
         expect(freezeAwakeReason({ live: true, media: true })).toBe("playing media");
         expect(freezeAwakeReason({ live: true, devtools: true })).toBe("DevTools open");
+    });
+
+    it("freezes nothing by default: a page frozen while its window tab was hidden came back blank when shown", async () => {
+        setFreezesHiddenPages(false);
+        expect(freezesHiddenPages()).toBe(false);
+        settings["browser:hibernate"] = true;
+        const now = 10 * 60 * 60_000;
+        let n = 0;
+        const off = registerHibernatablePane({
+            blockId: "off",
+            isVisible: () => false,
+            isAsleep: () => false,
+            hiddenSince: () => now - 30 * 60_000,
+            tryHibernate: async () => "kept",
+            wake: () => {},
+            isFrozen: () => false,
+            tryFreeze: async () => {
+                n++;
+                return null;
+            },
+        });
+        await policyTick(now, async () => "normal");
+        expect(n).toBe(0);
+        off();
     });
 });
 

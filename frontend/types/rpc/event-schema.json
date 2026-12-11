@@ -1046,6 +1046,15 @@
     }
   },
   {
+    "event": "serviceasks",
+    "payloadTs": {
+      "imports": [
+        "ServiceAsksEvent"
+      ],
+      "name": "ServiceAsksEvent"
+    }
+  },
+  {
     "event": "shell_chunk",
     "payloadTs": {
       "imports": [

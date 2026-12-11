@@ -14,10 +14,39 @@ fn urgent_priority(arguments: &Value) -> Option<String> {
     arguments.get("urgent").and_then(|v| v.as_bool()).unwrap_or(false).then(|| "urgent".to_string())
 }
 
-/// `reply: "none"` on a send: the message asks for no reply (the marker says `REPLY=none`, and
-/// srv refuses an answer to it). Any other value is an ordinary message.
+/// `reply` on a send: `none` (no reply wanted: the marker says `REPLY=none`, and srv refuses an answer to it), `optional` or
+/// `required`. `ok`, or anything else, is an ordinary message with nothing said.
 fn reply_arg(arguments: &Value) -> Option<String> {
-    (arguments.get("reply").and_then(|v| v.as_str()) == Some("none")).then(|| "none".to_string())
+    arguments.get("reply").and_then(|v| v.as_str()).filter(|r| matches!(*r, "none" | "optional" | "required")).map(str::to_string)
+}
+
+/// `kind` on a send: what the message is. srv fills it when absent and refuses a value it does not know.
+fn kind_arg(arguments: &Value) -> Option<String> {
+    text_arg(arguments, "kind", 32)
+}
+
+/// A short text argument (`task`, `thread`, `kind`), trimmed; an overlong one is cut just past its bound, for srv to refuse.
+fn text_arg(arguments: &Value, name: &str, max: usize) -> Option<String> {
+    let text = arguments.get(name)?.as_str()?.trim();
+    (!text.is_empty()).then(|| text.chars().take(max + 1).collect())
+}
+
+/// The `kind`, `reply_within`, `expires_in`, `task`, `thread` and `quote_of` of a send, when it names any.
+fn terms_arg(arguments: &Value) -> Option<Box<agentmux_common::message_terms::MessageTerms>> {
+    let terms = agentmux_common::message_terms::MessageTerms {
+        kind: kind_arg(arguments),
+        reply_within: seconds_arg(arguments, "reply_within"),
+        expires_in: seconds_arg(arguments, "expires_in"),
+        task: text_arg(arguments, "task", 64),
+        thread: text_arg(arguments, "thread", 64),
+        quote_of: text_arg(arguments, "quote_of", 64),
+    };
+    (terms != Default::default()).then(|| Box::new(terms))
+}
+
+/// A whole number of seconds (`reply_within`, `expires_in`); any other value is left out.
+fn seconds_arg(arguments: &Value, name: &str) -> Option<u64> {
+    arguments.get(name)?.as_u64()
 }
 
 /// `in_reply_to` on a send: the MSGID of the message this one answers.
@@ -82,6 +111,7 @@ async fn run_send_message(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     req.priority = urgent_priority(arguments);
     req.reply = reply_arg(arguments);
     req.in_reply_to = in_reply_to_arg(arguments);
+    req.terms = terms_arg(arguments);
 
     let resp = client
         .post(&url)
@@ -111,7 +141,12 @@ async fn run_send_message(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         // receiver withholds them; its message says which.
         let arrived = result.get("files_delivered").and_then(Value::as_u64);
         match arrived.filter(|n| (*n as usize) < sent_names.len()) {
-            Some(n) => format!("{outcome}\nFiles: {} ({n} of {} arrived)", sent_names.join(", "), sent_names.len()),
+            Some(n) => format!(
+                "{outcome}\nFiles: {} ({n} of {} arrived). Why: {}",
+                sent_names.join(", "),
+                sent_names.len(),
+                why_files_short(files_note(&result))
+            ),
             None => format!("{outcome}\nFiles: {}", sent_names.join(", ")),
         }
     })
@@ -239,11 +274,11 @@ async fn run_fleet_broadcast(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
             req.reply = reply_arg(arguments);
             let outcome = post_jekt(client, &url, auth_key, &req).await;
             match outcome {
-                Ok(Sent::Delivered(arrived)) => {
+                Ok(Sent::Delivered(arrived, note)) => {
                     // Fewer arrive when a file fails its hash on the
                     // way or the receiver withholds them, as in `send`.
                     if let Some(n) = arrived.filter(|n| (*n as usize) < sent_names.len()) {
-                        files_short.push(json!({ "id": target, "arrived": n }));
+                        files_short.push(json!({ "id": target, "arrived": n, "why": why_files_short(note.as_deref()) }));
                     }
                     succeeded.push(target);
                 }
@@ -358,7 +393,7 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
             let id = result.get("request_id").and_then(|v| v.as_str()).unwrap_or_default();
             return Ok(Sent::Queued(id.to_string()));
         }
-        Ok(Sent::Delivered(result.get("files_delivered").and_then(Value::as_u64)))
+        Ok(Sent::Delivered(result.get("files_delivered").and_then(Value::as_u64), files_note(&result).map(str::to_string)))
     } else if let Some(reason) = crate::tool_helpers::held_until_active(&result) {
         // Kept until the agent is next active, not lost: say so apart from the failures.
         Ok(Sent::Held(reason))
@@ -442,10 +477,24 @@ async fn run_fleet_bulk_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
+/// The receiver's reason that files did not arrive, as srv passed it on.
+fn files_note(result: &Value) -> Option<&str> {
+    result.get("files_note").and_then(Value::as_str).filter(|n| !n.is_empty())
+}
+
+/// What to tell the sender when fewer files arrived than were sent: the receiver's reason, or that it gave none (a
+/// receiver on an older AgentMux counts the files but does not say why).
+fn why_files_short(note: Option<&str>) -> String {
+    match note {
+        Some(why) => why.trim().to_string(),
+        None => "the receiving AgentMux gave no reason; if it is older than this one, update it, or send the content in the message".to_string(),
+    }
+}
+
 /// How one broadcast target took its jekt.
 enum Sent {
-    /// Delivered; carries how many of its files arrived, when srv said.
-    Delivered(Option<u64>),
+    /// Delivered; carries how many of its files arrived, when srv said, and the receiver's reason when fewer did.
+    Delivered(Option<u64>, Option<String>),
     /// Kept until the agent is next active (`idle` or `quota`), not lost.
     Held(&'static str),
     /// Only queued at the cloud relay: no receiver has seen it, and it is dropped after 30 minutes.
@@ -517,12 +566,18 @@ mod broadcast_files_tests {
                     } else {
                         let req: Value = serde_json::from_slice(&body).unwrap();
                         let relay_only = req["target_agent"].as_str().is_some_and(|t| t.starts_with("relay-"));
+                        let old = req["target_agent"].as_str().is_some_and(|t| t.starts_with("old-"));
                         seen.lock().unwrap().push(req);
                         if relay_only {
                             // No receiving block: the relay took it, no pane has.
                             json!({ "success": true, "request_id": "inj-7" })
                         } else {
-                            json!({ "success": true, "block_id": "b1", "files_delivered": delivered })
+                            let mut answer = json!({ "success": true, "block_id": "b1", "files_delivered": delivered });
+                            // A receiver that counts the files and says why, unless it is the older kind.
+                            if delivered == 0 && !old {
+                                answer["files_note"] = json!("1 file sent with this message was withheld: the sender's signature failed verification.");
+                            }
+                            answer
                         }
                     }
                     .to_string();
@@ -583,7 +638,29 @@ mod broadcast_files_tests {
         let (srv, dir) = (stub_srv(0), tempfile::tempdir().unwrap());
         let out = broadcast(&srv, json!({ "targets": ["lan-a"], "message": "look", "files": [file_in(&dir)] })).await.unwrap();
         assert_eq!(out["succeeded"], json!(["lan-a"]));
-        assert_eq!(out["files_short"], json!([{ "id": "lan-a", "arrived": 0 }]));
+        assert_eq!(
+            out["files_short"],
+            json!([{ "id": "lan-a", "arrived": 0, "why": "1 file sent with this message was withheld: the sender's signature failed verification." }])
+        );
+    }
+
+    /// A receiver that counts the files but sends no reason is named as such, so the sender knows to update it or
+    /// send the content inline, instead of reading a bare count.
+    #[tokio::test]
+    async fn a_receiver_that_gives_no_reason_is_said_to_have_given_none() {
+        let (srv, dir) = (stub_srv(0), tempfile::tempdir().unwrap());
+        let out = broadcast(&srv, json!({ "targets": ["old-a"], "message": "look", "files": [file_in(&dir)] })).await.unwrap();
+        let why = out["files_short"][0]["why"].as_str().unwrap();
+        assert!(why.contains("gave no reason") && why.contains("older"), "{why}");
+    }
+
+    /// `send` says why next to the count.
+    #[test]
+    fn why_files_short_gives_the_reason_or_says_there_was_none() {
+        assert_eq!(why_files_short(Some(" withheld: x. ")), "withheld: x.");
+        assert!(why_files_short(None).contains("gave no reason"));
+        assert_eq!(files_note(&json!({ "files_note": "" })), None);
+        assert_eq!(files_note(&json!({ "files_note": "why" })), Some("why"));
     }
 
     /// A file that can't be sent stops the broadcast before any target is
@@ -627,6 +704,18 @@ mod urgent_tests {
         use serde_json::json;
         assert_eq!(reply_arg(&json!({ "reply": "none" })), Some("none".to_string()));
         assert_eq!(reply_arg(&json!({ "reply": "ok" })), None);
+        assert_eq!(reply_arg(&json!({ "reply": "required" })), Some("required".to_string()));
+        assert_eq!(reply_arg(&json!({ "reply": "optional" })), Some("optional".to_string()));
+        assert_eq!(reply_arg(&json!({ "reply": "sure" })), None);
+        let terms = json!({ "kind": " question ", "reply_within": 300, "expires_in": 3600.5, "task": "#49653", "thread": "" });
+        assert_eq!(super::kind_arg(&terms), Some("question".to_string()));
+        assert_eq!(super::seconds_arg(&terms, "reply_within"), Some(300));
+        assert_eq!(super::seconds_arg(&terms, "expires_in"), None, "a fraction is not a number of seconds");
+        assert_eq!(super::text_arg(&terms, "task", 64), Some("#49653".to_string()));
+        assert_eq!(super::text_arg(&terms, "thread", 64), None);
+        assert_eq!(super::terms_arg(&json!({ "message": "hi" })), None, "no terms named, none carried");
+        assert_eq!(super::terms_arg(&terms).unwrap().reply_within, Some(300));
+        assert_eq!(super::text_arg(&json!({ "task": "t".repeat(500) }), "task", 64).unwrap().chars().count(), 65);
         assert_eq!(reply_arg(&json!({})), None);
         assert_eq!(in_reply_to_arg(&json!({ "in_reply_to": " m-1 " })), Some("m-1".to_string()));
         assert_eq!(in_reply_to_arg(&json!({ "in_reply_to": "" })), None);

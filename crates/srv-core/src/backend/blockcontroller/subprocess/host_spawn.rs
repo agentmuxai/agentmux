@@ -29,7 +29,7 @@ use crate::backend::blockcontroller::{
 };
 
 use super::{
-    codex_mcp,
+    codex_mcp, codex_route,
     argv::{append_prompt_arg, args_for_log, build_turn_argv},
     SubprocessController, SubprocessSpawnConfig, SUBPROCESS_OUTPUT_SUBJECT,
 };
@@ -51,8 +51,9 @@ impl SubprocessController {
             })
         };
         let mcp = self.codex_mcp(config);
-        let args = build(&codex_mcp::with_overrides(&config.cli_args, &mcp.overrides))?;
-        let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&config.cli_args)? };
+        let route = codex_route::overrides(&config.env_vars);
+        let args = build(&codex_mcp::with_overrides(&config.cli_args, &[route.as_slice(), &mcp.overrides].concat()))?;
+        let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&codex_mcp::with_overrides(&config.cli_args, &route))? };
         let mut env = mcp.env;
         env.extend(self.gemini_mcp(config));
         Ok(TurnArgv { args, logged, env })

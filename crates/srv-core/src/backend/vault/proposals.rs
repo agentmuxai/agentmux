@@ -6,8 +6,8 @@
 //!
 //! The call returns at once and changes nothing: the login keeps its site, realm and proxy in every way, so the person's own
 //! sign-ins at the old place keep working. The request waits 7 days as a record, one per entry and field, a newer one
-//! replacing the older. The person accepts it (it applies only if the entry is as it was when proposed) or dismisses it.
-//! Nothing here asks anyone and nothing here holds a value.
+//! replacing the older. The person accepts it (it applies only if the field it sets is as it was when proposed) or dismisses
+//! it. Nothing here asks anyone and nothing here holds a value.
 
 use std::collections::BTreeMap;
 
@@ -30,12 +30,15 @@ pub const DISMISSED: &str = "dismissed a proposed change";
 
 /// The fields of a login that say where it is offered and that an agent may propose a change of. `profile` is not among
 /// them: a login usable in an agent's browser is a share, and a share asks.
-pub const FIELDS: [&str; 3] = [signins::SITE, signins::REALM, signins::PROXY];
+pub const FIELDS: [&str; 4] = [signins::SITE, signins::REALM, signins::PROXY, signins::ALSO];
 
 /// Records that `agent`, in `pane` (where its card is drawn), asks for `field` of the login `id` to become `value` (empty: removed), with its reason, and writes
 /// the line that says so. The login is unchanged.
 pub fn propose(store: &Store, id: &str, field: &str, value: &str, agent: &str, pane: &str, reason: &str) -> Result<(), String> {
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
+    // What the field holds now: an accept applies only while it is still this, so a person's edit of that field is not
+    // overwritten by a proposal made before it.
+    let was = signins::fields_of(&row).get(field).cloned().unwrap_or_default();
     let proposal = Proposal {
         entry_id: row.id.clone(),
         field: field.to_string(),
@@ -46,6 +49,7 @@ pub fn propose(store: &Store, id: &str, field: &str, value: &str, agent: &str, p
         reason: reason.to_string(),
         at: now_ms(),
         pane: pane.to_string(),
+        was: Some(was),
     };
     store.vault_proposal_put(&proposal).map_err(|e| e.to_string())?;
     let target = format!("field {field}");
@@ -66,8 +70,8 @@ fn waiting(store: &Store, id: &str, field: &str) -> Result<Proposal, String> {
     all.into_iter().find(|p| p.field == field).ok_or_else(|| format!("no proposal for {field} of {id}: it was accepted, dismissed or is older than 7 days"))
 }
 
-/// The person accepts the proposal for `field` of `id`: it is applied if the entry is as it was when proposed, with the
-/// details it replaces kept 7 days, and a line records it. An entry changed since is refused, saying so.
+/// The person accepts the proposal for `field` of `id`: it is applied if that field is as it was when proposed, with the
+/// details it replaces kept 7 days, and a line records it. A field changed since is refused, saying so.
 pub fn accept(store: &Store, id: &str, field: &str) -> Result<(), String> {
     accept_shown(store, id, field, None)
 }
@@ -80,15 +84,26 @@ pub fn accept_shown(store: &Store, id: &str, field: &str, shown_at: Option<i64>)
         return Err(REPLACED.into());
     }
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
-    if row.created_at != p.entry_created_at || row.updated_at != p.entry_updated_at {
+    if row.created_at != p.entry_created_at {
         return Err("the login changed after this was proposed: dismiss it, and the agent can propose again".into());
     }
     let mut fields: BTreeMap<String, String> = signins::fields_of(&row);
+    // A change to another field (or to the label or tags) leaves a proposal good: what the person looked at is still what
+    // it would set. Only its own field having changed since is out of date. A proposal an older build made recorded no
+    // value for its field, so it keeps the whole entry's check.
+    let still_the_same = match &p.was {
+        Some(was) => fields.get(field).map_or("", |s| s.as_str()) == was.as_str(),
+        None => row.updated_at == p.entry_updated_at,
+    };
+    if !still_the_same {
+        return Err("the login changed after this was proposed: dismiss it, and the agent can propose again".into());
+    }
     match p.value.as_str() {
         "" => fields.remove(field),
         v => fields.insert(field.to_string(), v.to_string()),
     };
     signins::normalize_site(&row.kind, &mut fields);
+    signins::normalize_also(&row.kind, &mut fields);
     // The same checks an edit passes: a value that was never valid for the field is not written.
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     validate(kind, &row.label, &fields, &signins::tags_of(&row), &Parts::default())?;

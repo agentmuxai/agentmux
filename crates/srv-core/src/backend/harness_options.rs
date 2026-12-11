@@ -8,6 +8,10 @@
 //! is `model` is its model select and the one whose category is `thought_level` its effort select; each choice is a
 //! `{value, name}` pair, listed flat or under groups. Nothing here names a model: the list is whatever the harness said last.
 //!
+//! A harness that lists no model option may still list its models in the older `models` block of the same answer
+//! (`availableModels[]` with `modelId` and `name`, and `currentModelId`; Hermes Agent does so): that is read as the model
+//! select, and a switch to one of its models is `session/set_model` (`switch_request`), not `session/set_config_option`.
+//!
 //! The lists are kept per harness (`record`, in memory and in a file under the data directory) so the create-agent form, which
 //! has no session to ask, offers the models the harness reported the last time it ran. Each pane's own model and effort,
 //! with the levels it can take, are written to its block meta (`agent:harness-options`) for the agent pane to show.
@@ -45,6 +49,19 @@ impl Select {
     pub fn offers(&self, value: &str) -> bool {
         self.choices.iter().any(|c| c.value == value)
     }
+
+    /// What is sent to switch to the listed `value`. Hermes Agent lists a model of its plain `custom` provider as
+    /// `custom:<model>` and takes the same text back, but reads `custom:<a>:<b>` as the named provider `custom:<a>` with the
+    /// model `<b>`: an Ollama tag (`custom:gpt-oss:20b`) went to the endpoint as `20b` (404). Given the model alone it keeps
+    /// its current provider, so a tag is sent as its name. A named provider's `custom:<name>:<model>` is not that shape (the
+    /// choice's name is the model alone) and is sent as listed.
+    pub fn wire_value(&self, value: &str) -> String {
+        let bare = self.choices.iter().find(|c| c.value == value).map(|c| c.name.as_str());
+        match bare {
+            Some(name) if self.config_id == MODELS_BLOCK_ID && name.contains(':') && value.strip_prefix("custom:") == Some(name) => name.to_string(),
+            _ => value.to_string(),
+        }
+    }
 }
 
 /// The model and effort selects of one answer; either is absent when the harness lists none.
@@ -54,6 +71,21 @@ pub struct Options {
     pub effort: Option<Select>,
 }
 
+impl Options {
+    /// What is sent to move the select addressed by `config_id` to the listed `value` (see [`Select::wire_value`]).
+    pub fn wire_value(&self, config_id: &str, value: &str) -> String {
+        [&self.model, &self.effort]
+            .into_iter()
+            .flatten()
+            .find(|s| s.config_id == config_id)
+            .map_or_else(|| value.to_string(), |s| s.wire_value(value))
+    }
+}
+
+/// The `config_id` of a model select read from the older `models` block: not an option id, the marker that its switch is
+/// `session/set_model`.
+pub const MODELS_BLOCK_ID: &str = "session/set_model";
+
 /// The `configOptions` of a JSON-RPC message: a result's, or a `config_option_update`'s.
 pub fn config_options_of(json: &Value) -> Option<&Value> {
     json.pointer("/result/configOptions").or_else(|| {
@@ -61,6 +93,45 @@ pub fn config_options_of(json: &Value) -> Option<&Value> {
             .filter(|u| u.get("sessionUpdate").and_then(|k| k.as_str()) == Some("config_option_update"))
             .and_then(|u| u.get("configOptions"))
     })
+}
+
+/// The model and effort selects a JSON-RPC message carries: its `configOptions`, and for a model the older `models` block of
+/// a result when the options list no model select. `None` when it carries neither.
+pub fn options_in(json: &Value) -> Option<Options> {
+    let listed = config_options_of(json).map(options_of);
+    let from_block = json.get("result").and_then(models_block_select);
+    match (listed, from_block) {
+        (None, None) => None,
+        (Some(options), None) => Some(options),
+        (None, Some(model)) => Some(Options { model: Some(model), effort: None }),
+        (Some(options), Some(model)) => Some(Options { model: options.model.or(Some(model)), effort: options.effort }),
+    }
+}
+
+/// The model select of a result's `models` block (`currentModelId`, `availableModels[]` of `{modelId, name}`).
+fn models_block_select(result: &Value) -> Option<Select> {
+    let block = result.get("models")?;
+    let current = block.get("currentModelId").and_then(|v| v.as_str())?;
+    let choices: Vec<Choice> = block
+        .get("availableModels")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| {
+            let value = m.get("modelId").and_then(|v| v.as_str())?.to_string();
+            let name = m.get("name").and_then(|n| n.as_str()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&value).to_string();
+            Some(Choice { value, name })
+        })
+        .collect();
+    (!choices.is_empty()).then(|| Select { config_id: MODELS_BLOCK_ID.to_string(), current: current.to_string(), choices })
+}
+
+/// The request that moves `session` to `value` for the setting addressed by `config_id`: `session/set_model` for a model
+/// read from the `models` block, `session/set_config_option` for an option.
+pub fn switch_request(id: u64, session: &str, config_id: &str, value: &str) -> Value {
+    if config_id == MODELS_BLOCK_ID {
+        return json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_model", "params": { "sessionId": session, "modelId": value } });
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_config_option", "params": { "sessionId": session, "configId": config_id, "value": value } })
 }
 
 /// The model and effort selects in a `configOptions` array.
@@ -285,6 +356,87 @@ mod tests {
             let options = options_of(config_options_of(&answers[0]).unwrap());
             assert!(options.model.is_some_and(|m| m.offers(&m.current)), "{name}: its current model is one of its choices");
         }
+    }
+
+    fn hermes() -> Vec<Value> {
+        lines(include_str!("blockcontroller/acp_fixtures/hermes-0.19.0-custom-endpoint.jsonl"))
+    }
+
+    fn hermes_session_answer() -> Value {
+        hermes().into_iter().find(|l| l.pointer("/result/sessionId").is_some()).expect("the session answer")
+    }
+
+    #[test]
+    fn a_harness_that_lists_its_models_only_in_the_models_block_gets_a_model_select_from_it() {
+        let answer = hermes_session_answer();
+        assert!(config_options_of(&answer).is_none(), "Hermes sends no configOptions");
+        let options = options_in(&answer).expect("the models block is read");
+        let model = options.model.as_ref().unwrap();
+        assert_eq!((model.config_id.as_str(), model.current.as_str()), (MODELS_BLOCK_ID, "custom:mock-model"));
+        assert_eq!(model.choices, [Choice { value: "custom:mock-model".into(), name: "mock-model".into() }]);
+        assert!(options.effort.is_none(), "no effort is invented");
+        let listed = catalog_models(answer.get("result").unwrap(), &options);
+        assert_eq!(listed.iter().map(|m| (m.id.as_str(), m.display_name.as_str())).collect::<Vec<_>>(), [("custom:mock-model", "mock-model")]);
+    }
+
+    #[test]
+    fn a_listed_model_option_wins_over_the_models_block() {
+        let answer = &grok()[0];
+        assert!(answer.pointer("/result/models/availableModels").is_some(), "the recorded answer has both");
+        let model = options_in(answer).unwrap().model.unwrap();
+        assert_eq!(model.config_id, "model", "its option, switched with set_config_option");
+        let blank = json!({ "result": { "configOptions": [{ "id": "mode", "category": "mode", "currentValue": "x", "options": [{ "value": "x" }] }], "models": { "currentModelId": "m", "availableModels": [{ "modelId": "m" }] } } });
+        let from_block = options_in(&blank).unwrap().model.unwrap();
+        assert_eq!((from_block.config_id.as_str(), from_block.current.as_str()), (MODELS_BLOCK_ID, "m"), "options with no model select fall back to the block");
+        assert_eq!(from_block.choices[0].name, "m", "a missing name falls back to the id");
+    }
+
+    #[test]
+    fn an_answer_that_lists_no_model_anywhere_has_no_options() {
+        assert!(options_in(&json!({ "result": { "sessionId": "s" } })).is_none());
+        assert!(options_in(&json!({ "result": { "models": { "currentModelId": "m", "availableModels": [] } } })).is_none(), "no choices, no select");
+        assert!(options_in(&json!({ "result": { "models": { "availableModels": [{ "modelId": "m" }] } } })).is_none(), "no current model, no select");
+        assert!(options_in(&json!({ "method": "session/update", "params": { "update": { "sessionUpdate": "usage_update" } } })).is_none());
+    }
+
+    #[test]
+    fn a_model_from_the_models_block_is_switched_with_set_model_and_an_option_with_set_config_option() {
+        assert_eq!(
+            switch_request(7, "s1", MODELS_BLOCK_ID, "openrouter:a/b"),
+            json!({ "jsonrpc": "2.0", "id": 7, "method": "session/set_model", "params": { "sessionId": "s1", "modelId": "openrouter:a/b" } })
+        );
+        assert_eq!(
+            switch_request(8, "s1", "model", "grok-4.6"),
+            json!({ "jsonrpc": "2.0", "id": 8, "method": "session/set_config_option", "params": { "sessionId": "s1", "configId": "model", "value": "grok-4.6" } })
+        );
+        let options = options_in(&hermes_session_answer()).unwrap();
+        let running = json!({ "model": "custom:mock-model", "effort": "high" });
+        assert!(switches_to_apply(&options, Some(&running)).is_empty(), "already running it, and no effort to move");
+        let unlisted = json!({ "model": "custom:other" });
+        assert!(switches_to_apply(&options, Some(&unlisted)).is_empty(), "a model the harness does not list is left alone");
+    }
+
+    #[test]
+    fn an_ollama_tag_is_sent_to_hermes_as_its_name_so_the_colon_is_not_read_as_a_named_provider() {
+        let select = Select {
+            config_id: MODELS_BLOCK_ID.to_string(),
+            current: "custom:gemma4:12b".into(),
+            choices: vec![
+                Choice { value: "custom:gemma4:12b".into(), name: "gemma4:12b".into() },
+                Choice { value: "custom:plain".into(), name: "plain".into() },
+                Choice { value: "custom:local:qwen".into(), name: "qwen".into() },
+            ],
+        };
+        assert_eq!(select.wire_value("custom:gemma4:12b"), "gemma4:12b");
+        assert_eq!(select.wire_value("custom:plain"), "custom:plain", "no colon in the model: as listed");
+        assert_eq!(select.wire_value("custom:local:qwen"), "custom:local:qwen", "a named provider: as listed");
+        assert_eq!(select.wire_value("custom:unlisted:x"), "custom:unlisted:x");
+        let options = Options { model: Some(select.clone()), effort: None };
+        assert_eq!(options.wire_value(MODELS_BLOCK_ID, "custom:gemma4:12b"), "gemma4:12b");
+        assert_eq!(options.wire_value("model", "custom:gemma4:12b"), "custom:gemma4:12b", "another select is not touched");
+        // An option of a harness's own list is never rewritten.
+        let option = Select { config_id: "model".into(), ..select };
+        assert_eq!(option.wire_value("custom:gemma4:12b"), "custom:gemma4:12b");
     }
 
     #[test]

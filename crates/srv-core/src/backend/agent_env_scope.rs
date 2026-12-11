@@ -62,6 +62,9 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("ANTHROPIC_DEFAULT_OPUS_MODEL", Everywhere, "the route's model for the harness's largest tier"),
     spec("ANTHROPIC_DEFAULT_SONNET_MODEL", Everywhere, "the route's model for the harness's middle tier"),
     spec("ANTHROPIC_DEFAULT_HAIKU_MODEL", Everywhere, "the route's model for the harness's small tier"),
+    // An agent on a model route whose harness speaks the OpenAI Chat Completions protocol (Hermes Agent): the same, by its own names.
+    spec("OPENAI_BASE_URL", Rewrite, "the gateway on srv, or an endpoint the agent names; a container is given the address it can reach for the gateway, as for ANTHROPIC_BASE_URL"),
+    spec("OPENAI_API_KEY", Everywhere, "the agent's gateway token, the harness's only credential on a model route"),
     // GitHub through the broker: the same hand-off in a container, where the image finds the hooks.
     spec("AGENTMUX_GITHUB_BROKER", Everywhere, "tells the shell wrappers to ask srv for a GitHub token"),
     spec("AGENTMUX_GIT_HOST", Everywhere, "the git host the broker serves"),

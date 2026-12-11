@@ -8,6 +8,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { BrainSpinner } from "@/app/element/BrainSpinner";
+import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import clsx from "clsx";
 import { getApi } from "@/util/app-api";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
@@ -273,8 +274,13 @@ export function AddressInput(props: {
  * shift while a page loads) and the mark fades in and out with the model's loading flag.
  */
 export function LoadMark(props: { model: BrowserViewModel }): JSX.Element {
+    const visibility = usePaneTabVisibility(props.model.blockId);
+    const loading = (): boolean => props.model.loadingAtom() || props.model.answeringAtom();
+    // The blocks turn only while the mark shows (a load, in a tab the person sees). A turning mark that is not lit (opacity 0)
+    // or in a hidden tab still ran its four animated rects every frame: a style recalculation and a layout per frame for the
+    // whole window, 60 times a second, from a pane that was doing nothing.
     return (
-        <div class="browser-load-mark" classList={{ "is-loading": props.model.loadingAtom() || props.model.answeringAtom() }} aria-hidden="true">
+        <div class="browser-load-mark" classList={{ "is-loading": loading(), "is-turning": loading() && visibility() === "active" }} aria-hidden="true">
             <BrainSpinner />
         </div>
     );

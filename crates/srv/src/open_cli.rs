@@ -57,17 +57,21 @@ pub(crate) async fn exit_if_requested() {
         let remote = crate::update_cli::Remote { wavedata: cli.wavedata.clone(), port, key_file };
         std::process::exit(crate::account_cli::command(remote, action).await);
     }
+    let end_session = match &cli.command {
+        Some(SrvCommand::Sessions { end, .. }) => end.clone(),
+        _ => None,
+    };
     let (name, port, key_file, print, origin) = match cli.command {
         Some(SrvCommand::Open { port, key_file, print, origin }) => ("open", port, key_file, print, origin),
         Some(SrvCommand::Logout { port, key_file }) => ("logout", port, key_file, false, None),
-        Some(SrvCommand::Sessions { port, key_file }) => ("sessions", port, key_file, false, None),
+        Some(SrvCommand::Sessions { port, key_file, .. }) => ("sessions", port, key_file, false, None),
         Some(SrvCommand::Shutdown { port, key_file }) => ("shutdown", port, key_file, false, None),
         _ => return,
     };
     let code = match prepare(cli.wavedata.as_deref(), port, key_file, origin) {
         Ok(target) => match HttpServer::connect(&target).await {
             Ok(server) if name == "logout" => logout(&server).await,
-            Ok(server) if name == "sessions" => sessions(&server).await,
+            Ok(server) if name == "sessions" => sessions(&server, end_session.as_deref()).await,
             Ok(server) if name == "shutdown" => shutdown(&server).await,
             Ok(server) => run(&server, &target.origin, print, &mut Stdio).await,
             Err(e) => {
@@ -98,13 +102,39 @@ async fn logout(server: &HttpServer) -> i32 {
     }
 }
 
-/// How many browsers are open (`sessions`): prints the number, then a line for each recent confirm (`confirm <unix ms>
-/// <session> <how>`). 0 done, 3 could not.
-async fn sessions(server: &HttpServer) -> i32 {
+/// What `sessions` does: with `end`, end the one live session that label names; without, print how many browsers are open,
+/// then one `live <label> <confirmed unix> <last used unix> <ends unix>` line for each, then a line for each recent confirm
+/// (`confirm <unix ms> <session> <how>`). 0 done, 1 no session of that label, 3 could not.
+async fn sessions(server: &HttpServer, end: Option<&str>) -> i32 {
+    if let Some(label) = end {
+        return match server.post("/auth/sessions/end", serde_json::json!({ "session": label })).await {
+            Ok(v) if v["ended"].as_bool() == Some(true) => {
+                println!("Ended the browser session {label}. It signs in again with `agentmux open`.");
+                0
+            }
+            Ok(_) => {
+                println!("No browser session has the label {label}. `agentmux sessions` lists the live ones.");
+                1
+            }
+            Err(e) => {
+                eprintln!("agentmux-srv sessions: {e}");
+                3
+            }
+        };
+    }
     match server.post("/auth/sessions", serde_json::json!({})).await {
         Ok(v) => match v["sessions"].as_u64() {
             Some(n) => {
                 println!("{n}");
+                for s in v["live"].as_array().into_iter().flatten() {
+                    println!(
+                        "live {} {} {} {}",
+                        s["id"].as_str().unwrap_or("-"),
+                        s["confirmed_unix"].as_u64().unwrap_or(0),
+                        s["last_used_unix"].as_u64().unwrap_or(0),
+                        s["ends_unix"].as_u64().unwrap_or(0)
+                    );
+                }
                 for c in v["confirms"].as_array().into_iter().flatten() {
                     println!("confirm {} {} {}", c["at_unix_ms"].as_u64().unwrap_or(0), c["session"].as_str().unwrap_or("?"), c["how"].as_str().unwrap_or("?"));
                 }
@@ -445,21 +475,25 @@ impl Terminal for Stdio {
     async fn open_browser(&mut self, url: &str) -> bool {
         use agentmux_common::win32::NoWindow;
         use std::process::{Command, Stdio};
+        if !cfg!(any(target_os = "macos", windows)) {
+            // A server reached over ssh has no screen: a launcher would try a text browser inside this terminal, or fail late.
+            if !linux_has_screen(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
+                return false;
+            }
+            // Omarchy's own launcher, `xdg-open`, then `gio open`, each given a moment to fail (agentmux_common::open_url).
+            let url = url.to_string();
+            let opened = tokio::task::spawn_blocking(move || {
+                agentmux_common::open_url::open_url(&url, Duration::from_secs(2), crate::backend::pane_env::sanitize_external_std_command).is_ok()
+            });
+            return opened.await.unwrap_or(false);
+        }
         let mut cmd = if cfg!(target_os = "macos") {
             let mut c = Command::new("open");
             c.arg(url);
             c
-        } else if cfg!(windows) {
+        } else {
             let mut c = Command::new("rundll32");
             c.args(["url.dll,FileProtocolHandler", url]);
-            c
-        } else {
-            // A server reached over ssh has no screen: xdg-open would try a text browser inside this terminal, or fail late.
-            if !linux_has_screen(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
-                return false;
-            }
-            let mut c = Command::new("xdg-open");
-            c.arg(url);
             c
         };
         // The browser needs nothing of this instance's identity or key.

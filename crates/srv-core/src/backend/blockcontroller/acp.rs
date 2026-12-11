@@ -238,6 +238,10 @@ struct AcpInner {
     /// ACP v1 handshake: the `initialize` request, whose result decides
     /// between `session/new` and `session/load`.
     init_request_id: Option<u64>,
+    /// The `authenticate` request in flight (an agent that signs in with Application Default Credentials), and the session
+    /// request it holds back until the agent has answered it.
+    authenticate_request_id: Option<u64>,
+    after_authenticate: Option<((&'static str, serde_json::Value), Option<String>)>,
     /// The `session/new` or `session/load` request in flight.
     session_request_id: Option<u64>,
     /// The session being loaded: its result carries no id of its own.
@@ -261,10 +265,13 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+    /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
+    /// of this machine's environment expands into them.
+    in_container: bool,
     /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
-    option_switches: HashMap<u64, tokio::sync::oneshot::Sender<Result<(), String>>>,
+    option_switches: HashMap<u64, (tokio::sync::oneshot::Sender<Result<(), String>>, Option<String>)>,
 }
 
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
@@ -389,6 +396,8 @@ impl AcpController {
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
+                authenticate_request_id: None,
+                after_authenticate: None,
                 session_request_id: None,
                 loading_session: None,
                 session_failed: false,
@@ -398,6 +407,7 @@ impl AcpController {
                 mcp_json: None,
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
+                in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
             })),
@@ -465,17 +475,6 @@ impl AcpController {
         Ok(old)
     }
 
-    /// Build a JSON-RPC 2.0 request.
-    fn make_request(&self, method: &str, params: serde_json::Value) -> String {
-        let id = self.next_id();
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }).to_string()
-    }
-
     /// Build a JSON-RPC 2.0 notification (no id field).
     fn make_notification(&self, method: &str, params: serde_json::Value) -> String {
         serde_json::json!({
@@ -502,7 +501,7 @@ impl AcpController {
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
         self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(child, kill_rx);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())
@@ -616,7 +615,7 @@ impl AcpController {
                                 return Ok(SendOutcome::Deferred);
                             }
                         }
-                        // Not built via make_request: the id must be captured so it can be tracked as outstanding
+                        // The request is built here: the id must be captured so it can be tracked as outstanding
                         // (see outstanding_prompt_ids's doc comment). Inserted before the turn is marked active
                         // and before the enqueue below, so the prompt's answer always finds both.
                         let prompt_id = self.next_id();
@@ -748,7 +747,8 @@ impl AcpController {
     }
 
     /// Moves the running session to the model (`kind` "model") or reasoning effort ("effort") `value`, as the harness itself
-    /// lists it: `session/set_config_option` with the value as plain text. Answers when the harness has, with its own
+    /// lists it: `session/set_config_option` with the value as plain text (`session/set_model` for a model the harness lists in
+    /// its older `models` block). Answers when the harness has, with its own
     /// reason when it refuses. Refused here, before anything is sent, when no session is open or the harness does not list
     /// the value, so a pick the harness never offered is told as such.
     pub async fn switch_harness_option(&self, kind: &str, value: &str) -> Result<(), String> {
@@ -768,13 +768,11 @@ impl AcpController {
             }
             let config_id = select.config_id.clone();
             let id = self.next_id();
-            let request = serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
-                "params": { "sessionId": session_id, "configId": config_id, "value": value },
-            })
-            .to_string();
+            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(value)).to_string();
+            // A model read from the `models` block is answered with no options: the answer's handler shows the new one.
+            let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.to_string());
             let (answer_tx, rx) = tokio::sync::oneshot::channel();
-            inner.option_switches.insert(id, answer_tx);
+            inner.option_switches.insert(id, (answer_tx, moved_model));
             if tx.try_send(request).is_err() {
                 inner.option_switches.remove(&id);
                 return Err("the agent's input is full or closed".to_string());
@@ -822,6 +820,8 @@ pub(super) fn session_agent_env(
     crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
+        // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
+        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);
@@ -856,7 +856,9 @@ impl Controller for AcpController {
         // Extract spawn config from block metadata
         let cmd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD, "");
         let cwd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
-        if cmd.is_empty() {
+        // A container agent's harness is the image's own: its pane names no command of this computer's.
+        let in_container = crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block_meta).is_container();
+        if cmd.is_empty() && !in_container {
             return Err("ACP controller: no cmd specified in block meta".to_string());
         }
 
@@ -873,6 +875,8 @@ impl Controller for AcpController {
             inner.session_id = None;
             inner.option_switches.clear();
             inner.init_request_id = None;
+            inner.authenticate_request_id = None;
+            inner.after_authenticate = None;
             inner.session_request_id = None;
             inner.loading_session = None;
             inner.session_failed = false;
@@ -882,13 +886,24 @@ impl Controller for AcpController {
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
-        let mcp_json = crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd));
+        // A container agent's harness starts them in its container: it reads what its launch wrote, not the host agents' config.
+        let mcp_json = if in_container {
+            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd))
+        } else {
+            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd))
+        };
+        let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
+        if in_container {
+            return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
+        }
         let mut env_vars = self.spawn_env(&block_meta);
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
-        let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
-        super::acp_prelaunch::prepare_env(&provider, &mut env_vars);
+        super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
+        // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
+        crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
+        let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         {
@@ -901,16 +916,14 @@ impl Controller for AcpController {
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
-        // Send shutdown request before killing
+        // Tell the process it is ending, before killing it. ACP has no `shutdown` request (that is LSP's): a harness answers
+        // it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
+        // `exit` notification has no answer.
         {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
-                let shutdown = self.make_request("shutdown", serde_json::json!({}));
-                let exit = self.make_notification("exit", serde_json::json!({}));
-                for (label, msg) in [("shutdown", shutdown), ("exit", exit)] {
-                    if tx.try_send(msg).is_err() {
-                        tracing::debug!(block_id = %self.block_id, method = label, "[acp] shutdown message dropped — process likely already gone");
-                    }
+                if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
+                    tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
                 }
             }
         }
@@ -975,6 +988,9 @@ impl Controller for AcpController {
 
 #[path = "acp_spawn.rs"]
 pub mod spawn_steps;
+
+#[path = "acp_container.rs"]
+mod container_start;
 
 #[cfg(test)]
 #[path = "acp_tests.rs"]

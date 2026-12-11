@@ -124,6 +124,8 @@ mod identity;
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
+pub(crate) mod dream_target;
+pub(crate) mod dream_undo;
 pub(crate) mod dream_run;
 mod global_memory;
 // MuxAPI bodies live with the submodule that registers them; these
@@ -146,7 +148,9 @@ mod mcp_actor;
 mod bookmarks;
 mod browser_profiles;
 mod browser_grants;
-mod pins;
+// pub(crate): `routes.rs`'s `GET /api/v1/agent/pins` handler (the `Agents pins` action) calls its `handle_pins_list`,
+// which reuses the `pins.list` RPC's own list.
+pub(crate) mod pins;
 pub(crate) mod workspace_import;
 pub(crate) use browser_profiles::ensure_agent_profile as browser_ensure_agent_profile;
 pub(crate) use browser_profiles::list as browser_profiles_list;
@@ -167,6 +171,7 @@ pub(crate) mod aws_credentials;
 pub(crate) mod aws_grants;
 pub(crate) mod github_token;
 pub(crate) mod pr_merge;
+pub(crate) mod workflow_grant;
 pub(crate) mod push_scan;
 pub(crate) mod app_update;
 mod host_facts;
@@ -179,6 +184,9 @@ pub(crate) mod client_terms;
 pub(crate) mod folder_overlap;
 pub(crate) mod folder_overlap_ask;
 pub(crate) mod pin_ask;
+pub(crate) mod service_ask;
+pub(crate) mod service_notice;
+pub(crate) mod message_receipt;
 pub(crate) mod agent_quit;
 pub(crate) mod remote_pane_view;
 pub(crate) mod remote_panes;
@@ -254,6 +262,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     jobs_edit::register(engine, state);
     crate::server::account_episodes::register(engine, state);
     crate::server::jekt_held_summary::register(engine, state);
+    crate::server::jekt_install_card::register(engine, state);
     crate::server::prep::register(engine, state);
     agent_model::register(engine, state);
     agent_model_choice::register(engine, state);

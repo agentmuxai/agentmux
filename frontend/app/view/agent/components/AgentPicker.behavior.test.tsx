@@ -58,7 +58,7 @@ vi.mock("./agent-picker-templates", () => ({
 }));
 // Not Omarchy here: the group never shows and no card is labelled (the Omarchy group has its own tests).
 vi.mock("./agent-picker-omarchy", () => ({
-    createOmarchy: () => ({ entries: () => [], providers: () => new Set<string>() }),
+    createOmarchy: () => ({ entries: () => [], providers: () => new Set<string>(), defaultEntry: () => undefined, defaultNote: () => undefined, version: () => undefined }),
     omarchyTags: () => [],
 }));
 vi.mock("./agent-picker-launch", () => ({

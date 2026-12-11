@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A process-message lane for the one host command the page sends every frame.
+//! A process-message lane for the host commands the page sends from a gesture.
 //!
 //! Host commands go over HTTP (`ipc.rs`): the page `fetch`es `/ipc` and axum
 //! answers. That costs 7 to 9 ms a round trip and one of the page's six
@@ -20,11 +20,14 @@
 //! an older host, or a query the host refuses all still move the panes, as
 //! before.
 //!
-//! The lane carries `browser_panes_set_rects` only. A query must carry the IPC
-//! token `/ipc` requires (the page has it in `window.__AGENTMUX_IPC_TOKEN__`; a
-//! pane's page doesn't), and must not come from a browser pane. The function
-//! is only put on the main frame of a browser created with [`app_extra_info`],
-//! which the app's windows pass at creation, so a pane's page never sees it.
+//! The lane carries `browser_panes_set_rects` and `browser_panes_set_overlay_clip`. The clip (a menu, a popover, a
+//! dialog over a pane, and the window-tab switch cover) is applied INLINE here, on the UI thread the handler already
+//! runs on: over HTTP it waits for the round trip and a `post_task` hop, and the tab-switch cover's native page
+//! stayed over the cover for a frame or two (task #49761). For a window whose panes are child windows (Windows), the
+//! handler refuses and the page's HTTP call applies the clip as before. A query must carry the IPC token `/ipc`
+//! requires (the page has it in `window.__AGENTMUX_IPC_TOKEN__`; a pane's page doesn't), and must not come from a
+//! browser pane. The function is only put on the main frame of a browser created with [`app_extra_info`], which the
+//! app's windows pass at creation, so a pane's page never sees it.
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex as StdMutex, OnceLock};
@@ -45,14 +48,19 @@ pub const QUERY_FUNCTION: &str = "agentmuxQuery";
 const CANCEL_FUNCTION: &str = "agentmuxQueryCancel";
 /// The `extra_info` key an app window's browser is created with.
 const APP_KEY: &str = "agentmux_app";
-/// The one command this lane carries.
+/// The commands this lane carries.
 const SET_RECTS: &str = "browser_panes_set_rects";
+const SET_OVERLAY_CLIP: &str = "browser_panes_set_overlay_clip";
+const COMMANDS: &[&str] = &[SET_RECTS, SET_OVERLAY_CLIP];
 
 /// Why a query the handler took was refused (`onFailure`'s code). The router's
 /// own -1 means no handler took the query at all.
 const BAD_REQUEST: i32 = 400;
 const UNAUTHORIZED: i32 = 401;
 const NOT_AN_APP_WINDOW: i32 = 403;
+/// A clip for a window whose panes are not Views panes (Windows child windows): the page's HTTP call applies it.
+/// Deliberately not the router's -1, which would make the page stop using the lane for every command.
+const NOT_A_VIEWS_WINDOW: i32 = 503;
 
 /// The same values on both sides, or the renderer's messages go unanswered.
 fn config() -> MessageRouterConfig {
@@ -86,14 +94,22 @@ struct Query {
 }
 
 /// Screen a query's text. `None`: not ours (the router cancels it with -1 and
-/// the page uses HTTP). Otherwise the batch's args, or the code to refuse with.
-fn screen(request: &str, ipc_token: &str, forward_token: &str) -> Option<Result<serde_json::Value, i32>> {
+/// the page uses HTTP). Otherwise the command and its args, or the code to refuse with.
+fn screen(
+    request: &str,
+    ipc_token: &str,
+    forward_token: &str,
+) -> Option<Result<(String, serde_json::Value), i32>> {
     let q: Query = serde_json::from_str(request).ok()?;
-    if q.cmd != SET_RECTS {
+    if !COMMANDS.contains(&q.cmd.as_str()) {
         return None;
     }
     let access = crate::ipc_forward::access_for(Some(&q.token), ipc_token, forward_token);
-    Some(if crate::ipc_forward::allows(access, &q.cmd) { Ok(q.args) } else { Err(UNAUTHORIZED) })
+    Some(if crate::ipc_forward::allows(access, &q.cmd) {
+        Ok((q.cmd, q.args))
+    } else {
+        Err(UNAUTHORIZED)
+    })
 }
 
 fn fail(callback: &Arc<StdMutex<dyn BrowserSideCallback>>, code: i32, message: &str) {
@@ -117,13 +133,13 @@ impl BrowserSideHandler for PaneRectsHandler {
         _persistent: bool,
         callback: Arc<StdMutex<dyn BrowserSideCallback>>,
     ) -> bool {
-        let args = match screen(request, &self.state.ipc_token, crate::ipc_forward::forward_token()) {
+        let (cmd, args) = match screen(request, &self.state.ipc_token, crate::ipc_forward::forward_token()) {
             None => return false,
             Some(Err(code)) => {
                 fail(&callback, code, "the query's token is not this host's");
                 return true;
             }
-            Some(Ok(args)) => args,
+            Some(Ok((cmd, args))) => (cmd, args),
         };
         // A pane's page never gets the function, but the token is what admits a
         // query; a pane is refused whatever it presents.
@@ -133,7 +149,21 @@ impl BrowserSideHandler for PaneRectsHandler {
             .and_then(|b| crate::browser_pane::callbacks::resolve_pane_block_id(&self.state, b))
             .is_some();
         if from_pane {
-            fail(&callback, NOT_AN_APP_WINDOW, "a browser pane can't move panes");
+            fail(&callback, NOT_AN_APP_WINDOW, "a browser pane can't move or clip panes");
+            return true;
+        }
+        if cmd == SET_OVERLAY_CLIP {
+            // Applied here, on the UI thread: a Views window's clip is the work `SetPaneOverlayClipViewsTask`
+            // posts, and a tab switch that leaves a native page cannot afford that hop (task #49761).
+            let (window_label, rects, passive) = crate::browser_panes::parse_overlay_clip_args(&args);
+            if crate::browser_panes::apply_overlay_clip_on_ui_thread(&self.state, &window_label, &rects, &passive) {
+                if let Ok(cb) = callback.lock() {
+                    cb.success_str("true");
+                }
+            } else {
+                // A child-window pane's clip is Win32 region work the HTTP handler does; the page falls back.
+                fail(&callback, NOT_A_VIEWS_WINDOW, "not a Views window");
+            }
             return true;
         }
         match bounds::parse_set_rects_args(&args) {
@@ -261,8 +291,17 @@ mod tests {
 
     #[test]
     fn a_set_rects_query_with_the_hosts_token_passes_with_its_args() {
-        let args = screen(&query(SET_RECTS, TOKEN), TOKEN, FORWARD).unwrap().unwrap();
+        let (cmd, args) = screen(&query(SET_RECTS, TOKEN), TOKEN, FORWARD).unwrap().unwrap();
+        assert_eq!(cmd, SET_RECTS);
         assert_eq!(args["window_label"], "main");
+    }
+
+    #[test]
+    fn an_overlay_clip_query_passes_and_is_refused_with_another_host_token() {
+        let (cmd, args) = screen(&query(SET_OVERLAY_CLIP, TOKEN), TOKEN, FORWARD).unwrap().unwrap();
+        assert_eq!(cmd, SET_OVERLAY_CLIP);
+        assert_eq!(args["window_label"], "main");
+        assert_eq!(screen(&query(SET_OVERLAY_CLIP, "guess"), TOKEN, FORWARD), Some(Err(UNAUTHORIZED)));
     }
 
     #[test]

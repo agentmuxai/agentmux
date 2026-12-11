@@ -277,7 +277,7 @@ impl ProviderConfig {
     /// `@mariozechner/...` name stops at 0.73.1).
     pub fn companion_npm_packages(&self) -> &'static [(&'static str, &'static str)] {
         match self.id {
-            "pi" => &[("@earendil-works/pi-coding-agent", "1.0.4")],
+            "pi" => &[("@earendil-works/pi-coding-agent", "1.8.0")],
             _ => &[],
         }
     }
@@ -317,6 +317,8 @@ pub mod copilot;
 pub mod dsh;
 pub mod grok;
 pub mod muse;
+pub mod hermes;
+pub mod agy;
 pub mod opencode;
 
 use claude::CLAUDE;
@@ -327,6 +329,8 @@ use copilot::COPILOT;
 use dsh::DSH;
 use grok::GROK;
 use muse::MUSE;
+use hermes::HERMES;
+use agy::AGY;
 use opencode::OPENCODE;
 
 // ─── Static registry ─────────────────────────────────────────────────────────
@@ -342,6 +346,8 @@ static REGISTRY: LazyLock<HashMap<&'static str, &'static ProviderConfig>> = Lazy
     m.insert(GROK.id, &GROK);
     m.insert(DSH.id, &DSH);
     m.insert(MUSE.id, &MUSE);
+    m.insert(HERMES.id, &HERMES);
+    m.insert(AGY.id, &AGY);
     m
 });
 
@@ -361,6 +367,10 @@ static ALIASES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     m.insert("grok-cli", "grok");
     m.insert("deepseek-harness", "dsh");
     m.insert("muse-code", "muse");
+    m.insert("hermes-agent", "hermes");
+    m.insert("hermes-cli", "hermes");
+    m.insert("agy-cli", "agy");
+    m.insert("antigravity-cli", "agy");
     m
 });
 
@@ -395,6 +405,8 @@ pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
                 .map(std::path::PathBuf::from),
             dirs::home_dir(),
         ),
+        "agy" => agy_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
+        "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
         _ => Vec::new(),
     }
 }
@@ -406,6 +418,32 @@ pub fn apply_terminal_pane_meta(provider: &ProviderConfig, meta: &mut crate::bac
         meta.insert("view".to_string(), serde_json::json!("term"));
         meta.insert("cmd:interactive".to_string(), serde_json::json!(true));
         meta.insert("cmd:runonstart".to_string(), serde_json::json!(true));
+    }
+}
+
+/// Where Google's installer puts the Antigravity CLI (its `install.ps1` and `install.sh`, when no `--dir` is given):
+/// `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows, `~/.local/bin/agy` elsewhere. Used only for a copy the person installed, or
+/// had Google's installer put in place at their request: AgentMux never bundles it. A copy installed with `--dir` is on PATH.
+fn agy_install_paths(local_app_data: Option<std::path::PathBuf>, home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    if cfg!(windows) {
+        local_app_data.map(|d| d.join("agy").join("bin").join("agy.exe")).into_iter().collect()
+    } else {
+        home.map(|h| h.join(".local").join("bin").join("agy")).into_iter().collect()
+    }
+}
+
+/// Where Hermes Agent's own installer puts its program: the venv of its checkout, `%LOCALAPPDATA%\hermes\hermes-agent`
+/// on Windows and `~/.hermes/hermes-agent` elsewhere, and on Linux and macOS the link it leaves in `~/.local/bin`.
+/// Used only for a copy the person installed themselves and chose to use.
+fn hermes_install_paths(local_app_data: Option<std::path::PathBuf>, home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    if cfg!(windows) {
+        local_app_data
+            .map(|d| d.join("hermes").join("hermes-agent").join("venv").join("Scripts").join("hermes.exe"))
+            .into_iter()
+            .collect()
+    } else {
+        home.map(|h| vec![h.join(".local").join("bin").join("hermes"), h.join(".hermes").join("hermes-agent").join("venv").join("bin").join("hermes")])
+            .unwrap_or_default()
     }
 }
 
@@ -460,12 +498,12 @@ pub fn is_pi_acp(cmd: &str) -> bool {
 
 /// A harness AgentMux no longer offers, with the one sentence an agent that used it is told. Such an agent is kept (its
 /// definition and history stay) and does not start; a pane that is still running it is refused at its next turn.
-/// `None` for every provider that is offered. Antigravity: Google's terms do not allow third-party tools on its login,
-/// and an account that does it can be suspended. The nine removed for the beta (Aider, Cline, Crush, Goose, Kilo, Kimi,
+/// `None` for every provider that is offered. The earlier Antigravity integration (`antigravity`): it used Google's login
+/// outside Google's own program, which its terms do not allow; Antigravity CLI (`agy`) runs Google's own program and is offered. The nine removed for the beta (Aider, Cline, Crush, Goose, Kilo, Kimi,
 /// MuxCode, OpenClaw, Qwen Code) are narrowed to the harnesses AgentMux keeps working.
 pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
     match provider_id.trim().to_ascii_lowercase().as_str() {
-        "antigravity" | "agy" | "antigravity-cli" | "antigravity_cli" => Some(RETIRED_ANTIGRAVITY),
+        "antigravity" | "antigravity_cli" => Some(RETIRED_ANTIGRAVITY),
         "aider" | "aider-chat" => Some(RETIRED_AIDER),
         "cline" | "cline-cli" => Some(RETIRED_CLINE),
         "crush" | "crush-cli" => Some(RETIRED_CRUSH),
@@ -475,6 +513,16 @@ pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
         "muxcode" | "mux-code" | "mux_code" => Some(RETIRED_MUXCODE),
         "openclaw" | "openclaw-cli" | "open-claw" => Some(RETIRED_OPENCLAW),
         "qwen" | "qwen-code" | "qwen3-coder" => Some(RETIRED_QWEN),
+        _ => None,
+    }
+}
+
+/// A harness that still runs but is no longer offered for a new agent, and the one that replaces it. Gemini CLI stopped serving
+/// personal Google accounts, so only a Gemini API key or an enterprise licence reaches it; Antigravity CLI (`agy`) replaces it.
+/// Agents already on it are kept as they are and keep working: they are not retired, so nothing here refuses them.
+pub fn superseded_by(provider_id: &str) -> Option<&'static str> {
+    match provider_id.trim().to_ascii_lowercase().as_str() {
+        "gemini" | "gemini-cli" => Some("agy"),
         _ => None,
     }
 }
@@ -510,7 +558,7 @@ pub fn retired_reason_for_output_format(format: &str) -> Option<&'static str> {
     }
 }
 
-const RETIRED_ANTIGRAVITY: &str = "Antigravity is no longer available in AgentMux: Google's terms do not allow third-party tools to use its login, so use Gemini with a Google AI Studio or Gemini Enterprise API key, or another harness.";
+const RETIRED_ANTIGRAVITY: &str = "The earlier Antigravity integration is no longer available in AgentMux: it ran Google's login outside Google's own program, which its terms do not allow. Change this agent to Antigravity CLI (it runs Google's own agy), or to another harness.";
 const RETIRED_AIDER: &str = "Aider is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
 const RETIRED_CLINE: &str = "Cline is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
 const RETIRED_CRUSH: &str = "Crush is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";

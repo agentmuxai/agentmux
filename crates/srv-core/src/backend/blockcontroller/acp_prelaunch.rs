@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Files two ACP agents need in their own config dirs before they start.
-//! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness).
+//! Files some ACP agents need in their own config dirs before they start (their own home for Hermes, and for Grok and Pi
+//! on a model route, in `prepare_env`).
+//! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness); SPEC_HERMES_AGENT_HARNESS_2026_12_09.md §5 (Hermes Agent).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -33,12 +34,25 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 /// readable and `HOME` is unset. The compaction seed writes under `DSH_HOME` and does not set `HOME`.
 /// This mode does not apply the token. The shipped profile ties the same value to skipping its
 /// approval prompt. A mode the agent already set is left as it is. Grok, Pi and OpenCode do not use it.
-pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) {
+///
+/// An error stops the launch.
+pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) -> Result<(), String> {
+    if provider == "grok" {
+        return super::grok_route::prepare_home(env);
+    }
+    if provider == "pi" {
+        return super::pi_route::prepare_home(env);
+    }
+    if provider == "hermes" {
+        // Every Hermes agent has a home of its own: its memory, skills and sessions are its own (`hermes_home`).
+        return super::hermes_home::prepare_home(env).map_err(|e| format!("This agent's own Hermes home could not be prepared: {e}."));
+    }
     if provider != "dsh" {
-        return;
+        return Ok(());
     }
     crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
     fill_unset_windows_shell_mode(env, cfg!(windows));
+    Ok(())
 }
 
 /// `danger-full-access` is the only shipped mode that does not apply the restricted token.
@@ -109,20 +123,26 @@ pub(super) fn check_runtime(provider: &str, env: &HashMap<String, String>) -> Re
 /// as the user decided.
 fn trust_grok_folder(grok_home: &Path, cwd: &str) -> std::io::Result<()> {
     let folder = if cfg!(windows) { cwd.replace('/', "\\") } else { cwd.to_string() };
-    // A TOML literal key can't hold a quote or a line break.
-    if folder.is_empty() || folder.contains('\'') || folder.contains('\n') {
-        return Ok(());
-    }
     let file = grok_home.join("trusted_folders.toml");
     let existing = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some(text) = trusted_folders_text(&existing, &folder) else { return Ok(()) };
+    std::fs::create_dir_all(grok_home)?;
+    std::fs::write(&file, text)
+}
+
+/// `trusted_folders.toml` (`existing`) with `folder` trusted, or nothing when it has to be left as it is: an entry for the
+/// folder is already there, trusted or not, or the folder is one a TOML literal key can't hold.
+pub(super) fn trusted_folders_text(existing: &str, folder: &str) -> Option<String> {
+    if folder.is_empty() || folder.contains('\'') || folder.contains('\n') {
+        return None;
+    }
     let header = format!("[folders.'{folder}']");
     if existing.lines().any(|l| l.trim() == header) {
-        return Ok(());
+        return None;
     }
-    std::fs::create_dir_all(grok_home)?;
     let sep = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
     let now = agentmux_common::time::now_secs();
-    std::fs::write(&file, format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
+    Some(format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
 }
 
 /// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
@@ -709,7 +729,7 @@ mod tests {
         assert_eq!(mode(&other_host_set), Some("workspace-write"));
 
         let mut host = HashMap::new();
-        prepare_env("dsh", &mut host);
+        prepare_env("dsh", &mut host).unwrap();
         if cfg!(windows) {
             assert_eq!(mode(&host), Some("danger-full-access"));
         } else {
@@ -717,7 +737,7 @@ mod tests {
         }
         for provider in ["grok", "pi", "opencode"] {
             let mut env = HashMap::new();
-            prepare_env(provider, &mut env);
+            prepare_env(provider, &mut env).unwrap();
             assert!(!env.contains_key("DSH_PERMISSION_MODE"), "{provider}");
         }
     }

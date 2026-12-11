@@ -32,9 +32,11 @@ use crate::server::AppState;
 pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
 
 pub(crate) mod legacy;
+pub(crate) mod lists;
 pub(crate) mod ops;
 pub(crate) mod peer;
 pub(crate) mod person;
+pub(crate) mod presence;
 
 #[cfg(test)]
 mod tests;
@@ -68,9 +70,22 @@ pub(crate) struct Me {
     pub host: String,
     pub person_id: String,
     pub name: String,
+    /// The signed-in account's id: the secret behind `person_id`, used only to prove a same-account claim (never sent, never shown).
+    pub account: Option<String>,
 }
 
 impl Me {
+    /// The proof that goes in a hello or accept to `to` (empty when this machine is not signed in).
+    pub(crate) fn account_proof(&self, sid: &str, to: &str) -> String {
+        self.account.as_deref().map(|a| crate::backend::lan::pairing::person::account_proof(a, sid, &self.id, to)).unwrap_or_default()
+    }
+
+    /// Whether the machine `from`, which announced `person_id`, proved in `sid` that it holds this machine's account: the same person id and the
+    /// proof (the person id alone is public and proves nothing).
+    pub(crate) fn same_account_as(&self, person_id: &str, sid: &str, from: &str, claimed: &str) -> bool {
+        person_id == self.person_id && self.account.as_deref().is_some_and(|a| crate::backend::lan::pairing::person::account_proof_holds(a, sid, from, &self.id, claimed))
+    }
+
     pub(crate) fn head(&self, sid: &str, to: &str) -> Head {
         Head { sid: sid.to_string(), from: self.id.clone(), to: to.to_string(), ts: now() }
     }
@@ -82,28 +97,33 @@ fn os_user() -> String {
 }
 
 /// This machine's person (section 3.1): the signed-in account's, else the one made the first time it paired.
-async fn local_person(state: &AppState, wan: &WanIdentityStore) -> (String, String) {
+async fn local_person(state: &AppState, wan: &WanIdentityStore) -> (String, String, Option<String>) {
     let stored = wan.lan_person_get().ok().flatten();
     let name = stored.as_ref().map(|s| s.1.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(os_user);
+    // The route tests sign this machine in to an account without a keychain.
+    #[cfg(test)]
+    if let Some(sub) = tests::TEST_ACCOUNT.lock().unwrap().clone() {
+        return (crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub));
+    }
     let store = state.mstore.clone();
     let sub = tokio::task::spawn_blocking(move || store.muxbus_load().ok().flatten().map(|c| c.user_sub).filter(|s| !s.is_empty())).await.ok().flatten();
     if let Some(sub) = sub {
-        return (crate::backend::lan::pairing::person::account_person_id(&sub), name);
+        return (crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub));
     }
     if let Some((id, _)) = stored {
-        return (id, name);
+        return (id, name, None);
     }
     let id = crate::backend::lan::pairing::person::new_local_person_id();
     let _ = wan.lan_person_set(&id, &name);
-    (id, name)
+    (id, name, None)
 }
 
 /// This install and its person. The install key is made when it is first needed, signed in or not.
 pub(crate) async fn me(state: &AppState) -> Result<Me, String> {
     let wan = wan(state).ok_or("this machine has no identity store to pair with")?;
     let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| format!("this machine's install key could not be made: {e}"))?;
-    let (person_id, name) = local_person(state, &wan).await;
-    Ok(Me { id: instance.instance_id, seed: instance.private_key, key: instance.public_key, host: state.hostname.clone(), person_id, name })
+    let (person_id, name, account) = local_person(state, &wan).await;
+    Ok(Me { id: instance.instance_id, seed: instance.private_key, key: instance.public_key, host: state.hostname.clone(), person_id, name, account })
 }
 
 /// The LAN peer that announces `install_id`, if one is on the network now.

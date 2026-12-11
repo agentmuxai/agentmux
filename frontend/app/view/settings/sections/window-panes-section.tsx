@@ -7,7 +7,9 @@ import { Show, type JSX } from "solid-js";
 import { devModeOn } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
-import { set, SettingRow, ToggleControl } from "../settings-controls";
+import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import { t } from "@/app/i18n/i18n";
+import { WORKSPACE_TRANSFER_SETTINGS, WorkspaceTransferRows } from "./workspace-transfer";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
@@ -55,6 +57,13 @@ export const WINDOW_SETTINGS = {
         section: "window",
         keywords: ["close tab prompt", "confirm close", "tab:confirmclose"],
     }),
+    lightTabShow: settingEntry({
+        id: "window.light_tab_show",
+        labelKey: "settings.window.lightTabShow.label",
+        descriptionKey: "settings.window.lightTabShow.description",
+        section: "window",
+        keywords: ["tab switch", "switch tabs", "slow tab", "faster tabs", "lag", "transcript", "window:lighttabshow"],
+    }),
     confirmCloseWorking: settingEntry({
         id: "window.confirm_close_working",
         labelKey: "settings.window.confirmCloseWorking.label",
@@ -62,7 +71,46 @@ export const WINDOW_SETTINGS = {
         section: "window",
         keywords: ["close window prompt", "running agents", "quit warning", "window:confirmcloseworking"],
     }),
+    ...WORKSPACE_TRANSFER_SETTINGS,
 } satisfies Record<string, SettingsIndexEntry>;
+
+/** The toggle for `window:lighttabshow`: on unless set to false. */
+function LightTabShowRow(): JSX.Element {
+    const s = () => settingsAtom() ?? ({} as any);
+    return (
+        <SettingRow
+            settingKey="window:lighttabshow"
+            id={WINDOW_SETTINGS.lightTabShow.id}
+            label={WINDOW_SETTINGS.lightTabShow.label}
+            description={WINDOW_SETTINGS.lightTabShow.description}
+            control={
+                <ToggleControl
+                    checked={s()["window:lighttabshow"] !== false}
+                    onChange={(v) => set("window:lighttabshow", v)}
+                />
+            }
+        />
+    );
+}
+
+/** The toggle for `window:confirmcloseworking`: on unless set to false. */
+function ConfirmCloseWorkingRow(): JSX.Element {
+    const s = () => settingsAtom() ?? ({} as any);
+    return (
+        <SettingRow
+            settingKey="window:confirmcloseworking"
+            id={WINDOW_SETTINGS.confirmCloseWorking.id}
+            label={WINDOW_SETTINGS.confirmCloseWorking.label}
+            description={WINDOW_SETTINGS.confirmCloseWorking.description}
+            control={
+                <ToggleControl
+                    checked={s()["window:confirmcloseworking"] !== false}
+                    onChange={(v) => set("window:confirmcloseworking", v)}
+                />
+            }
+        />
+    );
+}
 
 // ── Section: Window & Panes ───────────────────────────────────────────────────
 
@@ -148,18 +196,10 @@ export function WindowPanesSection(): JSX.Element {
                     />
                 }
             />
-            <SettingRow
-                settingKey="window:confirmcloseworking"
-                id={WINDOW_SETTINGS.confirmCloseWorking.id}
-                label={WINDOW_SETTINGS.confirmCloseWorking.label}
-                description={WINDOW_SETTINGS.confirmCloseWorking.description}
-                control={
-                    <ToggleControl
-                        checked={s()["window:confirmcloseworking"] !== false}
-                        onChange={(v) => set("window:confirmcloseworking", v)}
-                    />
-                }
-            />
+            <LightTabShowRow />
+            <ConfirmCloseWorkingRow />
+            <SectionHeader label={t("settings.window.group.workspaces")} />
+            <WorkspaceTransferRows />
         </div>
     );
 }

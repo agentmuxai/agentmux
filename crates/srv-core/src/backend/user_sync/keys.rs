@@ -98,7 +98,7 @@ fn place(epoch: u32) -> String {
 
 /// `key` sealed to a member's box key, for this collection and epoch only: it opens nowhere else.
 pub fn seal_to(key: &Key, collection: &str, epoch: u32, to: &Subject) -> Option<String> {
-    let recipient = Recipient { key: unhex32(&to.box_key)?, key_fp: wan_key_fingerprint(&to.public()?) };
+    let recipient = Recipient { key: unhex32(&to.box_key)?, key_fp: wan_key_fingerprint(&to.public()?), install: None };
     jekt_seal::wrap(key, &recipient, collection, &place(epoch))
 }
 

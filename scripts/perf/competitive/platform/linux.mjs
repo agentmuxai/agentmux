@@ -21,7 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(here, "linux", "probe.py");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts. */
-export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
+export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "agy", "opencode", "copilot", "hermes"];
 
 /** Clock ticks a second in /proc (USER_HZ), 100 on every mainstream Linux build. */
 const CLK_TCK = 100;

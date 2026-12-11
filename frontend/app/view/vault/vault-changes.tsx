@@ -56,6 +56,8 @@ export function changeSentence(c: AgentChange): string {
             return c.replaces_yours ? t("vault.changes.replacedYours", base) : t("vault.changes.newValue", base);
         case "changed details":
             return t("vault.changes.changed", { ...base, what: c.target });
+        case "archived":
+            return t("vault.changes.archived", base);
         case "proposal":
             return t("vault.changes.proposal", { ...base, field: c.proposal?.field ?? "", value: c.proposal?.value || t("vault.changes.nothing"), current: c.proposal?.current || t("vault.changes.nothing") });
         default:
@@ -122,7 +124,7 @@ function ChangeRow(props: { change: AgentChange; busy: boolean; run: (what: () =
                         {t("vault.changes.dismiss")}
                     </Button>
                 </Show>
-                <Show when={props.onShowEntry && !confirming()}>
+                <Show when={props.onShowEntry && !confirming() && c().kind !== "archived"}>
                     <Button density="compact" tone="quiet" icon="arrow-right" aria-label={t("vault.changes.showEntryLabel", { label: c().entry_label })} onClick={() => props.onShowEntry?.(c().entry_id)}>
                         {t("vault.changes.showEntry")}
                     </Button>

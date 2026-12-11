@@ -61,6 +61,7 @@ const MoreDropdown = ({
             anchor={anchor()}
             placement="bottom-end"
             gutter={4}
+            fitHeight
             hideUntilPlaced
             onDismiss={(reason) => reason === "escape" && onClose()}
             shellClass="anchored-popover--menu"

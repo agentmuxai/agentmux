@@ -105,7 +105,10 @@ pub(super) fn restore(mstore: &Store, def_id: &str, to: &Previous) -> Result<(),
     if to.route.is_empty() {
         mstore.agent_content_delete(def_id, launch::CONTENT_TYPE).map_err(|e| e.to_string())?;
     } else {
-        let harness = catalog::route(&to.route).map(|r| r.harness).ok_or_else(|| format!("unknown model route {:?}", to.route))?;
+        // The agent's own harness; a definition that can't be read is checked as one the route serves.
+        let own = mstore.agent_def_get(def_id).ok().flatten().map(|d| d.provider);
+        let route = catalog::route(&to.route).ok_or_else(|| format!("unknown model route {:?}", to.route))?;
+        let harness = own.as_deref().filter(|h| route.serves(h)).or_else(|| route.harnesses().first().copied()).unwrap_or_default();
         launch::set_choice(mstore, def_id, harness, &to.route, &to.model)?;
     }
     remember_previous(mstore, def_id, failed.as_ref())?;
@@ -243,7 +246,7 @@ mod tests {
         let s = store();
         let e = move_to(&s, "a1", "claude", Target::Route { route: "openrouter", model: "" }, |_| false).unwrap_err();
         assert!(e.starts_with("KEY_MISSING") && e.contains("OpenRouter API key"), "{e}");
-        assert!(move_to(&s, "a1", "codex", Target::Route { route: "openrouter", model: "" }, |_| true).is_err());
+        assert!(move_to(&s, "a1", "gemini", Target::Route { route: "openrouter", model: "" }, |_| true).is_err());
         assert!(launch::choice_of(&s, "a1").is_none() && previous_of(&s, "a1").is_none(), "a refused move leaves no trace");
     }
 

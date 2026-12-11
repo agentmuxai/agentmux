@@ -586,11 +586,16 @@ pub fn wan_verdict(req: &super::types::InjectionRequest, delivery_tier: &str) ->
     }
 }
 
+/// Whether this message's envelope was admitted as a service by this machine's registry (Jekt v2 part 4).
+fn is_service(req: &super::types::InjectionRequest) -> bool {
+    req.v2.as_ref().is_some_and(|d| d.service.is_some())
+}
+
 /// How a delivery travelled and how far its sender was proven, for its audit line: the delivery tier (`host`, `channel`,
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other());
+    let trust = if is_service(req) { crate::backend::message_origin::OriginTrust::ServiceVerified } else { jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other()) };
     (tier.to_string(), trust.label().to_string())
 }
 
@@ -612,7 +617,7 @@ pub fn jekt_origin(
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()));
+    origin.trust = Some(if is_service(req) { crate::backend::message_origin::OriginTrust::ServiceVerified } else { jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()) });
     if let Some(person) = req.lan_person.as_ref().filter(|_| delivery_tier == "lan") {
         origin.person = Some(crate::backend::message_origin::OriginPerson { id: person.id.clone(), name: person.name.clone(), relation: person.relation });
         origin.paired = person.paired.then_some(true);
@@ -695,12 +700,77 @@ pub fn wrap_jekt_message_with_files(
     )
 }
 
+/// The marker's `SIG=` field for a review notification signed by muxreview's key.
+fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &'static str {
+    match reagent_verified {
+        Some(true) => " SIG=verified",
+        Some(false) if reagent_expired => " SIG=expired",
+        Some(false) => " SIG=invalid",
+        None => "",
+    }
+}
+
+/// A service this machine's registry admitted has its own `TRUST=` label and a `SERVICE=` field, from the checked envelope and
+/// nowhere else (Jekt v2 part 4, section 4); any other message keeps the label it was given and has no such field.
+fn service_marker<'a>(v2: Option<&crate::backend::jekt_v2::Delivery>, trust: &'a str) -> (&'a str, String) {
+    match v2.and_then(|d| d.service.as_deref()) {
+        Some(admitted) => (crate::backend::message_origin::OriginTrust::ServiceVerified.label(), format!(" SERVICE={}", marker_field(&admitted.name))),
+        None => (trust, String::new()),
+    }
+}
+
+/// The marker's version and the fields a checked Jekt v2 envelope sets (draft 4.1): its kind before the reply expectation and,
+/// after it, when the message stops being deliverable. Without an envelope: version 1, no kind or expiry, and the reply as
+/// `reply_none` says.
+fn v2_marker_fields(v2: Option<&crate::backend::jekt_v2::Delivery>, reply_none: bool) -> (u8, String, String, String) {
+    match v2 {
+        Some(d) => (
+            2,
+            format!(" KIND={}", d.kind),
+            format!(" REPLY={}", d.reply),
+            d.expires.map(|at| format!(" EXPIRES={at}")).unwrap_or_default(),
+        ),
+        None => (MARKER_VERSION, String::new(), if reply_none { " REPLY=none" } else { " REPLY=optional" }.to_string(), String::new()),
+    }
+}
+
+/// The marker's `QUOTE=` field for a quote the envelope carried (draft 8.5): its status, who typed it and the start of its hash; an
+/// invalid quote has only its status.
+fn quote_marker_field(quote: &crate::backend::jekt_v2::Quoted) -> String {
+    match &quote.typed {
+        Some(t) => format!(" QUOTE={}:{}:{}", quote.status, capped_field(&t.person, 40), marker_field(&t.hash8)),
+        None => format!(" QUOTE={}", quote.status),
+    }
+}
+
+/// The block after the body that shows a quote that is not invalid (draft 8.5). The words go through the same sanitising and
+/// quoting of marker-like text as a body does; who typed them and to whom come from the checked quote, not from the sender's body.
+fn quoted_block(quote: &crate::backend::jekt_v2::Quoted) -> String {
+    let Some(t) = &quote.typed else { return String::new() };
+    let time = chrono::DateTime::from_timestamp(t.at, 0).map(|d| d.format("%Y-%m-%d %H:%M:%SZ").to_string()).unwrap_or_else(|| t.at.to_string());
+    let words = neutralize_markers(&sanitize_message(&t.text));
+    format!("\n[QUOTED, typed by {} at {time} to {}, {}]\n{words}\n[/QUOTED]", capped_field(&t.person, 40), capped_field(&t.agent, 40), quote.status)
+}
+
 /// The sender an unproven message's marker names (tmux support spec §7.2). The `?` means "not an agent id", so no
 /// reply hint follows, and no agent can be addressed by it.
 pub const UNPROVEN_FROM: &str = "?local-program";
 
 /// The same sender in words, for the header line a person reads: `From: a local program (unproven) | To: ...`.
 pub const UNPROVEN_FROM_TEXT: &str = "a local program (unproven)";
+
+/// The version of the message a marker describes (Jekt v2 draft 4.4): `1` for every message that reaches this wrapper,
+/// which is a v1 message. A v2 envelope's marker says `2`.
+pub const MARKER_VERSION: u8 = 1;
+
+/// A priority as the marker shows it (Jekt v2 draft 4.2): `urgent` only for exactly `urgent`, anything else `normal`.
+fn marker_priority(priority: &str) -> &'static str {
+    if priority == "urgent" {
+        "urgent"
+    } else {
+        "normal"
+    }
+}
 
 /// The marker's sender field and whether it may be shown, and replied to, as an agent: an unproven message has no
 /// sender at all, so it names what sent it (`?local-program`) instead of the placeholder "unknown", which reads as an
@@ -748,6 +818,61 @@ pub fn wrap_jekt_message_full(
     person: Option<&super::types::LanPerson>,
     chat: Option<&super::types::ChatVia>,
 ) -> String {
+    wrap_jekt_message_v2_full(
+        msg,
+        source_agent,
+        target_agent,
+        effective_tier,
+        delivery_tier,
+        sig_verified,
+        reagent_verified,
+        reagent_expired,
+        lan_verified,
+        channel_verified,
+        wan_instance,
+        wan_failed,
+        requires_stop,
+        msg_id,
+        priority,
+        held_sent_at_ms,
+        files,
+        reply_none,
+        scheduler,
+        unproven,
+        person,
+        chat,
+        None,
+    )
+}
+
+/// [`wrap_jekt_message_full`] for a message that may have been a Jekt v2 envelope: `v2` is what its checked signature proved. With it the marker
+/// says `V=2` and shows `KIND=` and `EXPIRES=`, and takes `REPLY` and `PRIORITY` from it; with `None` it is the version 1 marker.
+#[allow(clippy::too_many_arguments)]
+pub fn wrap_jekt_message_v2_full(
+    msg: &str,
+    source_agent: Option<&str>,
+    target_agent: &str,
+    effective_tier: &str,
+    delivery_tier: &str,
+    sig_verified: Option<bool>,
+    reagent_verified: Option<bool>,
+    reagent_expired: bool,
+    lan_verified: Option<bool>,
+    channel_verified: Option<bool>,
+    wan_instance: Option<&super::types::WanInstanceInfo>,
+    wan_failed: bool,
+    requires_stop: bool,
+    msg_id: &str,
+    priority: &str,
+    held_sent_at_ms: Option<i64>,
+    files: Option<&super::types::FilesDelivery>,
+    reply_none: bool,
+    scheduler: Option<&super::types::SchedulerFire>,
+    unproven: bool,
+    person: Option<&super::types::LanPerson>,
+    chat: Option<&super::types::ChatVia>,
+    v2: Option<&crate::backend::jekt_v2::Delivery>,
+) -> String {
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
     // the replay time as if it were current (durable jekt spec §2.4).
@@ -765,7 +890,7 @@ pub fn wrap_jekt_message_full(
     let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven);
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
-    let priority = marker_field(priority);
+    let priority = marker_priority(v2.map_or(priority, |d| d.priority));
     let delivery_tier = marker_field(delivery_tier);
     let delivery_tier = delivery_tier.as_str();
     let msg = neutralize_file_lists(&neutralize_markers(msg));
@@ -774,15 +899,10 @@ pub fn wrap_jekt_message_full(
     let wan = if wan_instance.is_some() { Some(true) } else { (wan_failed && delivery_tier == "wan").then_some(false) };
     // Only another person's agent changes the label, and only on the LAN tier it arrived by.
     let person = person.filter(|p| p.is_other() && delivery_tier == "lan");
-    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label();
+    let (trust, service_field) = service_marker(v2, jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label());
     let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
-    let sig_field = match reagent_verified {
-        Some(true) => " SIG=verified",
-        Some(false) if reagent_expired => " SIG=expired",
-        Some(false) => " SIG=invalid",
-        None => "",
-    };
+    let sig_field = reagent_sig_field(reagent_verified, reagent_expired);
 
     let instance_field = match wan_instance {
         Some(instance) => format!(
@@ -805,12 +925,17 @@ pub fn wrap_jekt_message_full(
     let chat = chat.filter(|_| sig_verified == Some(true) && delivery_tier == "host"); // only a proven chat delivery names its conversation
     let chat_field = chat.map(|via| format!(" VIA=chat CHAT={}", marker_field(&via.conversation))).unwrap_or_default();
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
-    // The sender asked for no reply: a reply would only start a turn, and srv refuses one.
-    let reply_field = if reply_none { " REPLY=none" } else { "" };
+    // The reply expectation is always stated (Jekt v2 draft 4.3): `none` when the sender asked for no reply (a reply would
+    // only start a turn, and srv refuses one), `optional` when it stated nothing.
+    let (version, kind_field, reply_field, expires_field) = v2_marker_fields(v2, reply_none);
+    let quote = v2.and_then(|d| d.quote.as_deref());
+    let expires_field = format!("{expires_field}{}", quote.map(quote_marker_field).unwrap_or_default());
+    // The quote the sending machine attached goes after the body, written here and never inside it (draft 8.5).
+    let quoted_text = quote.map(quoted_block).unwrap_or_default();
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:V={version} FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{service_field}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{kind_field}{reply_field}{expires_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());
@@ -820,7 +945,7 @@ pub fn wrap_jekt_message_full(
     let reply_hint = reply_hint(chat, from_is_agent.then_some(from.as_str()));
 
     format!(
-        "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
+        "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{quoted_text}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
     )
 }
 
@@ -1028,6 +1153,7 @@ const MARKER_WORDS: &[(&str, &str)] = &[
     ("supervisor", "SUPERVISOR"),
     ("agentmux", "AGENTMUX"),
     ("bulletin", "BULLETIN"),
+    ("quoted", "QUOTED"),
 ];
 
 /// If `chars[i..]` starts a marker delimiter — `[`, optional `/`, `word`,
@@ -1054,7 +1180,8 @@ fn match_delimiter(chars: &[char], i: usize, word: &str) -> Option<(usize, bool,
     }
     while chars.get(j).is_some_and(|&c| skippable(c)) { j += 1; }
     let end = fold(*chars.get(j)?);
-    if end != ':' && end != ']' {
+    // The quoted block's own opening is `[QUOTED, typed by ...]` (draft 8.5), so a comma ends that word too.
+    if end != ':' && end != ']' && !(end == ',' && word == "quoted") {
         return None;
     }
     Some((j + 1 - i, closing, end))
@@ -1075,6 +1202,7 @@ pub fn neutralize_markers(msg: &str) -> String {
                 match (closing, end) {
                     (true, _) => out.push_str(&format!("[/{label}-QUOTED]")),
                     (false, ':') => out.push_str(&format!("[{label}-QUOTED:")),
+                    (false, ',') => out.push_str(&format!("[{label}-QUOTED,")),
                     _ => out.push_str(&format!("[{label}-QUOTED]")),
                 }
                 i += len;

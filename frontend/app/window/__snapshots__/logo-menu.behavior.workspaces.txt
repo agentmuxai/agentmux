@@ -41,11 +41,9 @@ refreshWorkspaceList
       <div data-item="6.0" data-label="New Workspace…" data-icon="plus" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="6.1" data-label="Open Workspace" data-icon="folder-open" data-checked="undefined" data-keepopen="undefined" data-divider="false">
         <div data-item="6.1.0" data-label="Main" data-checked="true" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.2" data-label="Import…" data-icon="file-import" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.3" data-label="Export…" data-icon="file-export" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.4" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
-      <div data-item="6.5" data-label="Rename workspace…" data-icon="pen" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.6" data-label="Delete workspace…" data-icon="trash-can" data-checked="undefined" data-keepopen="undefined" data-divider="false">
+      <div data-item="6.2" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
+      <div data-item="6.3" data-label="Rename workspace…" data-icon="pen" data-checked="undefined" data-keepopen="undefined" data-divider="false">
+      <div data-item="6.4" data-label="Delete workspace…" data-icon="trash-can" data-checked="undefined" data-keepopen="undefined" data-divider="false">
     <div data-item="7" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
     <div data-item="8" data-label="Command Palette" data-icon="magnifying-glass" data-shortcut="<view:command-palette>" data-checked="undefined" data-keepopen="undefined" data-divider="false">
     <div data-item="9" data-label="Online Docs" data-icon="book" data-checked="undefined" data-keepopen="undefined" data-divider="false">
@@ -93,11 +91,9 @@ devModeOn
       <div data-item="6.1" data-label="Open Workspace" data-icon="folder-open" data-checked="undefined" data-keepopen="undefined" data-divider="false">
         <div data-item="6.1.0" data-label="Main" data-checked="true" data-keepopen="undefined" data-divider="false">
         <div data-item="6.1.1" data-label="Side" data-checked="false" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.2" data-label="Import…" data-icon="file-import" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.3" data-label="Export…" data-icon="file-export" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.4" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
-      <div data-item="6.5" data-label="Rename workspace…" data-icon="pen" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="6.6" data-label="Delete workspace…" data-icon="trash-can" data-checked="undefined" data-keepopen="undefined" data-divider="false">
+      <div data-item="6.2" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
+      <div data-item="6.3" data-label="Rename workspace…" data-icon="pen" data-checked="undefined" data-keepopen="undefined" data-divider="false">
+      <div data-item="6.4" data-label="Delete workspace…" data-icon="trash-can" data-checked="undefined" data-keepopen="undefined" data-divider="false">
     <div data-item="7" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
     <div data-item="8" data-label="Command Palette" data-icon="magnifying-glass" data-shortcut="<view:command-palette>" data-checked="undefined" data-keepopen="undefined" data-divider="false">
     <div data-item="9" data-label="Online Docs" data-icon="book" data-checked="undefined" data-keepopen="undefined" data-divider="false">
@@ -114,15 +110,9 @@ switchWorkspace ws-1
 press 6.0 New Workspace…
 fireAndForget
 newWorkspace
-press 6.2 Import…
-fireAndForget
-importWorkspace
-press 6.3 Export…
-fireAndForget
-exportWorkspace
-press 6.5 Rename workspace…
+press 6.3 Rename workspace…
 fireAndForget
 renameWorkspacePrompt
-press 6.6 Delete workspace…
+press 6.4 Delete workspace…
 fireAndForget
 deleteWorkspacePrompt

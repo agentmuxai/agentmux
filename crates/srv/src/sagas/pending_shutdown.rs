@@ -284,6 +284,118 @@ pub fn request(state: &AppState, block_id: &str, by: &str, via: &str, reason: &s
     request_within(state, block_id, by, via, reason, action, window)
 }
 
+/// What a request asks, as `request_within` was called.
+struct Ask<'a> {
+    block_id: &'a str,
+    by: &'a str,
+    via: &'a str,
+    reason: &'a str,
+    action: Action,
+    window: std::time::Duration,
+}
+
+/// A request joined to one already pending or under way, and what the join changed.
+struct Joined {
+    view: PendingView,
+    covers: Vec<String>,
+    /// The countdown still runs (it is not under way).
+    pending: bool,
+    /// The joiner's action does more than the pending one's.
+    stronger: bool,
+    /// The joiner covers a block the request did not.
+    grew: bool,
+}
+
+/// Join `ask` to the active request that covers a block it covers, if there is one. What the user sees is the
+/// cleaned `shown_by` and `shown_reason`; `by` and `via` keep their raw form for the audit (`requesters`).
+fn join_active(map: &mut HashMap<String, Entry>, ask: &Ask, new_covers: &[String], shown_by: &str, shown_reason: &str) -> Option<Joined> {
+    let existing = map
+        .values_mut()
+        .find(|e| is_active(e.view.status) && e.covers.iter().any(|b| new_covers.contains(b)))?;
+    let mut grew = false;
+    for b in new_covers {
+        if !existing.covers.contains(b) {
+            existing.covers.push(b.clone());
+            grew = true;
+        }
+    }
+    if !existing.requesters.iter().any(|(b, v, _)| b == ask.by && v == ask.via) {
+        existing.requesters.push((ask.by.to_string(), ask.via.to_string(), ask.reason.trim().to_string()));
+    }
+    let pending = existing.view.status == "pending";
+    let stronger = pending && existing.action.as_ref().is_some_and(|cur| ask.action.rank() > cur.rank());
+    if pending && !stronger {
+        if let Some(cur) = existing.action.as_mut().filter(|cur| cur.rank() == ask.action.rank()) {
+            cur.merge(ask.action.clone());
+        }
+    }
+    if stronger {
+        existing.view.effect = ask.action.effect();
+        existing.action = Some(ask.action.clone());
+        existing.view.by = shown_by.to_string();
+        existing.view.via = ask.via.to_string();
+        if !shown_reason.is_empty() {
+            existing.view.reason = shown_reason.to_string();
+        }
+    }
+    let view = PendingView { joined: true, ..existing.view.clone() };
+    Some(Joined { view, covers: existing.covers.clone(), pending, stronger, grew })
+}
+
+/// Tell the banners about a join, only while the countdown runs: once under way there is no banner.
+fn announce_join(state: &AppState, joined: &Joined) {
+    if joined.pending && (joined.stronger || joined.grew) {
+        // Same request and deadline; the banner names the new asker,
+        // and shows on every tab it now covers.
+        let view = PendingView { joined: false, ..joined.view.clone() };
+        for b in &joined.covers {
+            publish_pending(state, b, &view);
+        }
+        // A request that now does more (a stop upgraded to a close) must
+        // not leave the notification saying the old thing: the same
+        // request and deadline, the new wording, replacing the toast.
+        if joined.stronger {
+            raise_toast(state, &view);
+        }
+    }
+}
+
+/// A new pending request for `ask`, entered in the map.
+fn insert_request(state: &AppState, map: &mut HashMap<String, Entry>, ask: Ask, new_covers: &[String], shown_by: String, shown_reason: String) -> PendingView {
+    let view = PendingView {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        block_id: ask.block_id.to_string(),
+        by: shown_by,
+        target: state
+            .reactive_handler
+            .get_agent_by_block(ask.block_id)
+            .map(|a| a.agent_id)
+            .unwrap_or_else(|| ask.block_id.to_string()),
+        via: ask.via.to_string(),
+        reason: shown_reason,
+        effect: ask.action.effect(),
+        deadline_ms: now_ms() + ask.window.as_millis() as i64,
+        status: "pending",
+        error: None,
+        blocks: None,
+        outcomes: None,
+        joined: false,
+    };
+    map.insert(
+        view.request_id.clone(),
+        Entry {
+            view: view.clone(),
+            kept: Arc::new(tokio::sync::Notify::new()),
+            finished_at_ms: None,
+            action: Some(ask.action),
+            requesters: vec![(ask.by.to_string(), ask.via.to_string(), ask.reason.trim().to_string())],
+            covers: new_covers.to_vec(),
+            closing: false, told: Vec::new(),
+        },
+    );
+    view
+}
+
 pub(crate) fn request_within(
     state: &AppState,
     block_id: &str,
@@ -298,91 +410,16 @@ pub(crate) fn request_within(
     // form for the audit (`requesters`).
     let shown_by = clean_by(&asker_name(state, by));
     let shown_reason = clean_reason(reason);
+    let ask = Ask { block_id, by, via, reason, action, window };
     let view = {
         let mut map = entries();
         prune(&mut map, now_ms());
-        if let Some(existing) = map
-            .values_mut()
-            .find(|e| is_active(e.view.status) && e.covers.iter().any(|b| new_covers.contains(b)))
-        {
-            let mut grew = false;
-            for b in &new_covers {
-                if !existing.covers.contains(b) {
-                    existing.covers.push(b.clone());
-                    grew = true;
-                }
-            }
-            if !existing.requesters.iter().any(|(b, v, _)| b == by && v == via) {
-                existing.requesters.push((by.to_string(), via.to_string(), reason.trim().to_string()));
-            }
-            let pending = existing.view.status == "pending";
-            let stronger = pending && existing.action.as_ref().is_some_and(|cur| action.rank() > cur.rank());
-            if pending && !stronger {
-                if let Some(cur) = existing.action.as_mut().filter(|cur| cur.rank() == action.rank()) {
-                    cur.merge(action.clone());
-                }
-            }
-            if stronger {
-                existing.view.effect = action.effect();
-                existing.action = Some(action);
-                existing.view.by = shown_by.clone();
-                existing.view.via = via.to_string();
-                if !shown_reason.is_empty() {
-                    existing.view.reason = shown_reason.clone();
-                }
-            }
-            let joined = PendingView { joined: true, ..existing.view.clone() };
-            let covers = existing.covers.clone();
+        if let Some(joined) = join_active(&mut map, &ask, &new_covers, &shown_by, &shown_reason) {
             drop(map);
-            // Only while the countdown runs: once under way there is no banner.
-            if pending && (stronger || grew) {
-                // Same request and deadline; the banner names the new asker,
-                // and shows on every tab it now covers.
-                let view = PendingView { joined: false, ..joined.clone() };
-                for b in &covers {
-                    publish_pending(state, b, &view);
-                }
-                // A request that now does more (a stop upgraded to a close) must
-                // not leave the notification saying the old thing: the same
-                // request and deadline, the new wording, replacing the toast.
-                if stronger {
-                    raise_toast(state, &view);
-                }
-            }
-            return joined;
+            announce_join(state, &joined);
+            return joined.view;
         }
-        let view = PendingView {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            block_id: block_id.to_string(),
-            by: shown_by.clone(),
-            target: state
-                .reactive_handler
-                .get_agent_by_block(block_id)
-                .map(|a| a.agent_id)
-                .unwrap_or_else(|| block_id.to_string()),
-            via: via.to_string(),
-            reason: shown_reason,
-            effect: action.effect(),
-            deadline_ms: now_ms() + window.as_millis() as i64,
-            status: "pending",
-            error: None,
-            blocks: None,
-            outcomes: None,
-            joined: false,
-        };
-        map.insert(
-            view.request_id.clone(),
-            Entry {
-                view: view.clone(),
-                kept: Arc::new(tokio::sync::Notify::new()),
-                finished_at_ms: None,
-                action: Some(action),
-                requesters: vec![(by.to_string(), via.to_string(), reason.trim().to_string())],
-                covers: new_covers.clone(),
-                closing: false, told: Vec::new(),
-            },
-        );
-        view
+        insert_request(state, &mut map, ask, &new_covers, shown_by, shown_reason)
     };
     // The banner on every tab it covers (persisted, so a window opened during
     // the countdown shows it too) and the OS notification.

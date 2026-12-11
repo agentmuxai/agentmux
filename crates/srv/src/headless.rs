@@ -179,6 +179,8 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     // dir rather than any one version's data dir.
     if cli.secret_store.unwrap_or(SecretStoreKind::File) == SecretStoreKind::File {
         crate::identity::secret_store::use_file_store(paths.shared_dir.join("secrets"))?;
+        // Where `systemd-creds` works, each entry is sealed with it. Logging is not up yet: the start-up log says which.
+        crate::identity::secret_sealing::enable();
     }
 
     let mut generated = None;

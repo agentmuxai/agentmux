@@ -23,6 +23,8 @@ export interface PairSession {
     person_id: string;
     name: string;
     host: string;
+    /** The other computer proved it holds this computer's account (a proof only that account has, not the public person id). */
+    same_account: boolean;
     mode: "type" | "compare";
     /** Set only where the person is meant to read it off this screen. */
     code: string | null;

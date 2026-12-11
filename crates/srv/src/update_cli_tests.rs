@@ -474,6 +474,6 @@ fn what_the_client_was_given_stands_without_a_usable_record() {
 
 #[test]
 fn the_agentmux_command_sets_the_variable_the_client_reads() {
-    let main = include_str!("agentmux_cli/main.rs");
-    assert!(main.contains(&format!("\"{STATE_FILE_ENV}\"")), "run_client must set {STATE_FILE_ENV} for the client it runs");
+    let client = include_str!("agentmux_cli/client.rs");
+    assert!(client.contains(&format!("\"{STATE_FILE_ENV}\"")), "run_client must set {STATE_FILE_ENV} for the client it runs");
 }

@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(here, "windows", "probe.ps1");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts. */
-export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
+export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claude", "codex", "gemini", "agy", "opencode", "copilot", "hermes"];
 
 /** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. */
 function startProbe({ pidsFile, echo = true, evidenceDir = null }) {
@@ -41,16 +41,19 @@ const SNAPSHOT = `Get-CimInstance Win32_Process | ForEach-Object {
   [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made }
 } | ConvertTo-Json -Compress`;
 
-/** Every process with the private working set of each, from one process start: a sample is one read instead of two. */
-const SNAPSHOT_WITH_MEMORY = `$perf = @{}
-Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
+/**
+ * Every process with its private bytes (committed private memory, the headline number: the system's trimming of an idle process does
+ * not change it) and its private working set (recorded beside it), from one process start: a sample is one read instead of two.
+ */
+const SNAPSHOT_WITH_MEMORY = `$private = @{}; $resident = @{}
+Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $private[[int]$_.IDProcess] = [double]$_.PrivateBytes; $resident[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
 Get-CimInstance Win32_Process | ForEach-Object {
   $made = 0; if ($_.CreationDate) { $made = [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() }
-  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made; privateBytes = $perf[[int]$_.ProcessId] }
+  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made; privateBytes = $private[[int]$_.ProcessId]; workingSetBytes = $resident[[int]$_.ProcessId] }
 } | ConvertTo-Json -Compress`;
 
 const memoryQuery = (pids) =>
-    `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "${pids.map((p) => `IDProcess=${Number(p)}`).join(" OR ")}" | ForEach-Object { [pscustomobject]@{ pid = [int]$_.IDProcess; bytes = [double]$_.WorkingSetPrivate } } | ConvertTo-Json -Compress`;
+    `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "${pids.map((p) => `IDProcess=${Number(p)}`).join(" OR ")}" | ForEach-Object { [pscustomobject]@{ pid = [int]$_.IDProcess; bytes = [double]$_.PrivateBytes } } | ConvertTo-Json -Compress`;
 
 /**
  * The processor load once a second for `seconds`, from one resident PowerShell process, as a JSON array. A new process per sample
@@ -75,12 +78,13 @@ $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizo
 export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, startHelper = startProbe, writePids = (file, list) => writeFileSync(file, list.join("\n")) } = {}) {
     const run = (script, options) => exec("powershell.exe", [...POWERSHELL, ...encoded(script)], options);
     const snapshot = async ({ memory = false } = {}) =>
-        asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null } : {}) }));
+        asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null, workingSetBytes: p.workingSetBytes ?? null } : {}) }));
     const watcher = createWatcher({ now, sleep, startHelper, writePids });
 
     return {
         os: "windows",
-        metric: "private_working_set",
+        metric: "private_bytes",
+        t3Rule: "start-screen-complete", // the third marker types nothing here: see windows/probe.ps1
         now,
         sleep,
 
@@ -139,6 +143,7 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
         firstWindow: (options) => watcher.firstWindow(options),
         firstContent: (options) => watcher.firstContent(options),
         firstEcho: (options) => watcher.firstEcho(options),
+        echoNote: () => watcher.echoNote(),
 
         /** Asks the windows of the given processes to close, and waits up to `waitMs` for the processes to leave; true when they did. */
         async quit(pids, waitMs = 15000) {

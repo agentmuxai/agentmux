@@ -308,6 +308,27 @@ mod windows {
         apply_sddl(path, &super::private_sddl_with_readers(&user, path.is_dir(), readers))
     }
 
+    /// [`restrict_to_user`] for a database that has a folder of its own: the folder (so whatever is made in it later is
+    /// private too) and the database's files. Every one is tried; the first failure is returned.
+    pub fn restrict_database_to_user(folder: &Path, file: &Path) -> Result<(), String> {
+        restrict_to_user(folder).and(restrict_database_files_to_user(file))
+    }
+
+    /// [`restrict_to_user`] for a database in a folder it shares: the file and the write-ahead files beside it, as far as
+    /// they exist, and never the folder. Every one is tried; the first failure is returned.
+    pub fn restrict_database_files_to_user(file: &Path) -> Result<(), String> {
+        let mut result = Ok(());
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = file.as_os_str().to_os_string();
+            name.push(suffix);
+            let path = Path::new(&name);
+            if path.exists() {
+                result = result.and(restrict_to_user(path));
+            }
+        }
+        result
+    }
+
     /// Give a program folder the list of [`super::program_folder_sddl`]: only the user, the system and the administrators, nothing
     /// inherited; what is inside it that inherits follows.
     pub fn make_program_folder_private(path: &Path) -> Result<(), String> {
@@ -513,7 +534,7 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::{account_name, account_sid, apply_sddl, make_program_folder_private, create_dir_with_sddl, is_elevated, sid_is_user, take_over, others_who_can_open, owner_and_sddl_of, restrict_to_user, restrict_to_user_and_readers, sddl_of, user_sid};
+pub use windows::{account_name, account_sid, apply_sddl, make_program_folder_private, create_dir_with_sddl, is_elevated, sid_is_user, take_over, others_who_can_open, owner_and_sddl_of, restrict_database_files_to_user, restrict_database_to_user, restrict_to_user, restrict_to_user_and_readers, sddl_of, user_sid};
 
 #[cfg(test)]
 mod tests {
@@ -651,6 +672,61 @@ mod tests {
         let said = refusal(Path::new(r"C:\Users\sam\.agentmux\channels\headless"), &others, r"HOME\sam");
         assert!(said.contains(r"C:\Users\sam\.agentmux\channels\headless") && said.contains("Everyone, Authenticated Users"), "{said}");
         assert!(said.contains(r#"icacls "C:\Users\sam\.agentmux\channels\headless" /inheritance:r /remove:g "*S-1-1-0" /remove:g "*S-1-5-11" /grant:r "HOME\sam:(OI)(CI)F" /grant:r "SYSTEM:(OI)(CI)F""#), "{said}");
+    }
+
+    /// Windows: a database folder and its files that others were given, each with a list of its own, end up the user's and
+    /// the system's alone, and a file made in the folder afterwards is private too.
+    #[cfg(windows)]
+    #[test]
+    fn a_database_and_the_files_beside_it_are_given_to_the_user_alone() {
+        let outer = tempfile::tempdir().unwrap();
+        let dir = outer.path().join("store");
+        std::fs::create_dir(&dir).unwrap();
+        let user = user_sid().expect("a user");
+        let file = dir.join("a.db");
+        let files = [file.clone(), dir.join("a.db-wal"), dir.join("a.db-shm")];
+        apply_sddl(&dir, &format!("D:P(A;OICI;FA;;;{user})(A;OICI;FR;;;WD)")).unwrap();
+        for path in &files {
+            std::fs::write(path, b"x").unwrap();
+            apply_sddl(path, &format!("D:P(A;;FA;;;{user})(A;;FR;;;WD)")).unwrap();
+        }
+
+        restrict_database_to_user(&dir, &file).unwrap();
+
+        let later = dir.join("later");
+        std::fs::write(&later, b"x").unwrap();
+        for path in files.iter().chain([&dir, &later]) {
+            assert!(others_who_can_open(path).unwrap().is_empty(), "{}", sddl_of(path).unwrap());
+            assert!(!sddl_of(path).unwrap().contains(";;;BA)"), "{}", sddl_of(path).unwrap());
+        }
+        // A database that has no write-ahead files yet is not an error.
+        let empty = outer.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        restrict_database_to_user(&empty, &empty.join("none.db")).unwrap();
+    }
+
+    /// Windows: the files of a database in a shared folder are made private and the folder is left as it was; a folder made
+    /// private takes the files that were already in it with it.
+    #[cfg(windows)]
+    #[test]
+    fn database_files_alone_and_a_folder_with_what_it_already_holds() {
+        let outer = tempfile::tempdir().unwrap();
+        let dir = outer.path().join("shared");
+        std::fs::create_dir(&dir).unwrap();
+        let user = user_sid().expect("a user");
+        apply_sddl(&dir, &format!("D:P(A;OICI;FA;;;{user})(A;OICI;FR;;;WD)")).unwrap();
+        let (file, wal, other) = (dir.join("a.db"), dir.join("a.db-wal"), dir.join("other"));
+        for path in [&file, &wal, &other] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let open_to_others = |path: &Path| !others_who_can_open(path).unwrap().is_empty();
+
+        restrict_database_files_to_user(&file).unwrap();
+        assert!(!open_to_others(&file) && !open_to_others(&wal));
+        assert!(open_to_others(&dir) && open_to_others(&other), "the folder and what else is in it are not touched");
+
+        restrict_to_user(&dir).unwrap();
+        assert!(!open_to_others(&other), "{}", sddl_of(&other).unwrap());
     }
 
     /// Windows: a folder is read as private, then given to Everyone and read as not, then limited to the user and read as

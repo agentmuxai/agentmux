@@ -259,6 +259,11 @@
     min-width: 0;
     resize: none;
     max-height: 12em;
+    // Native auto-grow, up to the 12em (8-line) cap above: the browser sizes the box to its text, so no
+    // keystroke reads or writes a height and forces a layout of the timeline and people rail below it
+    // (task #49730; the agent composer grows the same way, view/agent/styles/_pending-footer.scss).
+    // Chromium 123+; CEF ships ~133.
+    field-sizing: content;
 }
 
 .chat-state {
@@ -375,10 +380,12 @@
     overflow-y: auto;
 }
 
-// Under the head, over the timeline: it scrolls inside itself when the members do not fit.
+// Under the head, over the timeline: it scrolls as one piece when the members and the buttons under them do not fit, and leaves the
+// timeline most of the room (at a large zoom a taller panel squeezed the timeline to a line). One scroll area, so a question that opens
+// in a row is never hidden inside a second, smaller one.
 .chat-members {
     flex: 0 0 auto;
-    max-height: 55%;
+    max-height: 40%;
     overflow-y: auto;
     border-bottom: 1px solid var(--border-color);
 }
@@ -481,4 +488,122 @@
     flex-direction: column;
     gap: var(--space-2);
     align-items: flex-start;
+}
+
+// ── Message actions and mentions ──────────────────────────────────────────────
+
+.chat-message {
+    position: relative;
+}
+
+// The buttons float just above the right end of the message they act on, so they never hide its text. They take no
+// height, so nothing moves when they show.
+.chat-actions {
+    position: absolute;
+    bottom: 100%;
+    right: 0;
+    display: flex;
+    gap: 2px;
+    padding: 1px;
+    background: var(--main-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.chat-message:hover > .chat-actions,
+.chat-message:focus-within > .chat-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+// Nothing to hover with: the buttons are a row under the message.
+@media (hover: none) {
+    .chat-actions {
+        position: static;
+        width: max-content;
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.chat-blocked {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.chat-quote {
+    max-width: 100%;
+    gap: 6px;
+    opacity: 0.75;
+}
+
+.chat-quote-author {
+    flex: none;
+    font-weight: 600;
+}
+
+.chat-quote-text,
+.chat-compose-snippet {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-reactions,
+.chat-emoji-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.chat-emoji-other {
+    width: 9em;
+}
+
+.chat-compose-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.chat-compose-what {
+    flex: none;
+    font-weight: 600;
+}
+
+.chat-compose-snippet {
+    flex: 1 1 auto;
+    opacity: 0.75;
+}
+
+.chat-mentions {
+    margin: 0;
+    padding: 2px;
+    list-style: none;
+    max-height: 12em;
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+
+    li[aria-selected="true"] .chat-mention {
+        background: var(--hover-bg-color);
+    }
+}
+
+.chat-mention {
+    width: 100%;
+    gap: 8px;
+}
+
+.chat-mention-note {
+    opacity: 0.7;
 }

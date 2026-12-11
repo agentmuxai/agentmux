@@ -664,3 +664,43 @@ async fn an_agent_with_no_uid_is_asked_every_time_and_offered_no_always() {
     let asked = ask.await.unwrap();
     assert!(asked.signin && !asked.offer_always && !asked.agent_grant);
 }
+
+#[tokio::test]
+async fn a_login_saved_for_one_origin_is_refused_on_another_unless_the_person_accepted_it_there() {
+    use crate::backend::vault::inspect::{update_details, UpdateRequest};
+    use crate::backend::vault::proposals;
+    let s = setup(None).await;
+    // The login is saved for another origin than the page's: the form of this page is not one it is offered on.
+    let home = "https://home.example.com";
+    let space = Space { profile: PERSONAL.into(), origin: home.into(), realm: String::new(), proxy: false };
+    let entry = signins::save(&s.state.identity_store, &space, "alex@example.com", "correct horse").unwrap();
+    let (status, body) = signin(&s, Some(&entry)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(typed(&s).is_none(), "nothing was typed on a site the login is not saved for");
+
+    // An agent can only propose the page's origin: the login stays as it is, and nothing is typed.
+    let propose = UpdateRequest {
+        id: entry.clone(),
+        label: None,
+        fields: [("also_sites".to_string(), s.site.clone())].into(),
+        tags: None,
+        reason: Some("the sign-in page shows on this origin for the test".into()),
+        pane: String::new(),
+    };
+    let done = update_details(&s.state.identity_store, &propose, &s.auth.agent_id).unwrap();
+    assert_eq!(done.proposed, ["field also_sites"], "{done:?}");
+    let (status, body) = signin(&s, Some(&entry)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a proposal is not an acceptance: {body}");
+    assert!(typed(&s).is_none());
+
+    // The person accepts it: the sign-in is offered there, asked about as ever, and typed for exactly that origin.
+    proposals::accept(&s.state.identity_store, &entry, "also_sites").unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = signin(&s, Some(&entry)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asked = ask.await.unwrap();
+    assert_eq!(asked.origin, s.site, "the person is asked about the exact origin the page is on");
+    let sent = typed(&s).expect("the host was asked to type it");
+    assert_eq!(sent["origin"].as_str(), Some(s.site.as_str()));
+    assert!(!body.to_string().contains("correct horse"), "{body}");
+}

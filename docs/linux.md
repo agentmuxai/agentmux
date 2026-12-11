@@ -162,7 +162,21 @@ own `build-linux.yml` / `task package:linux:deb` / `task package:linux:tarball`
 | AppImage | `task package:linux` | Extract-and-run, no install step | Primary format; self-registers a desktop entry on first launch via `install-linux-desktop.sh` |
 | `.deb` | `task package:linux:deb` | `sudo apt install ./AgentMux_<version>_amd64.deb` (or `sudo dpkg -i`) | Installs to `/opt/agentmux`, wrapper at `/usr/bin/agentmux`. Built via [`fpm`](https://github.com/jordansissel/fpm); requires `gem install fpm` for local builds |
 | `.rpm` | `task package:linux:rpm` | `sudo rpm -i AgentMux-<version>-1.x86_64.rpm` (or `sudo dnf install ./AgentMux-<version>-1.x86_64.rpm`) | Same `/opt/agentmux` install layout as the `.deb`. Built via `fpm`; also requires `rpmbuild` (`apt-get install rpm` on Debian/Ubuntu, or `dnf install rpm-build` on Fedora) |
+| Arch package (`.pkg.tar.zst`) | built by the release (`build-arch-package.yml`, from `packaging/arch/PKGBUILD`) | `sudo pacman -U agentmux-<version>-1-x86_64.pkg.tar.zst`, or from AgentMux's repository (below) | Same `/opt/agentmux` layout as the `.deb`; for Arch, Omarchy, Manjaro and EndeavourOS. The release asset is unsigned; the repository serves it with a signature |
 | `.tar.xz` | `task package:linux:tarball` | Extract, run `./AgentMux/agentmux.sh` | No install step, no packaging tool dependency — closest Linux equivalent to the Windows portable .7z. `install.sh` and the first start of each version write the app-launcher entry and icons (`~/.local/share/applications/agentmux-<channel>-<version>.desktop`, `Exec` = `~/.local/bin/agentmux` when that links to this `agentmux.sh`), and remove the older versions' entries of the same file |
+
+### Arch, Omarchy, Manjaro and EndeavourOS: the pacman repository
+
+AgentMux's repository on `packages.agentmux.ai` is signed with the same key as the apt and dnf ones. Add the key and the section once, as pacman asks of any third-party repository (the package never edits `pacman.conf` itself):
+
+```
+curl -fsSL https://packages.agentmux.ai/agentmux.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key <fingerprint>
+curl -fsSL https://packages.agentmux.ai/agentmux.pacman.conf | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu agentmux
+```
+
+The fingerprint is the one the downloads page shows for apt and dnf. From then on `pacman -Syu` updates AgentMux with the rest of the system, and the app's own updater stands aside. The app's **Upgrade & restart** still works: it installs the repository's signed package with `pacman -U` (the signature is required, whatever `LocalFileSigLevel` says on the system), and tells you to add the key as above when pacman does not trust it. A partial upgrade (`pacman -Sy agentmux` alone) is not supported on Arch, so the app never runs one. The repository keeps the newest five versions' package files; the database lists the newest, and an older one is installed with `pacman -U` on its file.
 
 ### Uninstalling the portable install
 
@@ -177,8 +191,9 @@ It **keeps** `~/.agentmux` (your agents, workspaces and settings) and the entrie
 
 `--purge` is refused, and nothing is removed, while any AgentMux of yours is running (this install, another install, an installed package or a dev build): they all share `~/.agentmux`, and the uninstaller lists what it found. Quit them all and run it again. `--dry-run` is never refused.
 
-All four formats are built from the identical staged runtime
+All the formats are built from the identical staged runtime
 ([`scripts/stage-linux-runtime.sh`](../scripts/stage-linux-runtime.sh)) — same binaries, same CEF runtime, same
 BeginWindowDrag release gate — only the final packaging step differs. See
 [`docs/specs/SPEC_LINUX_DISTRO_TARGETS_AND_DOWNLOADS_PAGE_2026_09_15.md`](specs/SPEC_LINUX_DISTRO_TARGETS_AND_DOWNLOADS_PAGE_2026_09_15.md) for
-the full design and the formats still planned (`.pacman`, arm64).
+the full design and the format still planned (arm64); the Arch package and repository are in
+[`docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md`](specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md).

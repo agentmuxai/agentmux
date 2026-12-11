@@ -35,7 +35,10 @@ import "./lazy-pane-tab.scss";
 import { t } from "@/app/i18n/i18n";
 
 /** An instance member besides `component` and `dispose`, which every stand-in has. */
-export type PaneTabMember = Exclude<keyof PaneTabInstance, "component" | "dispose">;
+export type PaneTabMember = Exclude<keyof PaneTabInstance, "component" | "dispose" | LayoutMember>;
+/** The menu layout is the pane's own from its first frame, so a lazy pane (whose stand-in has no answer yet) does not
+ *  forward it: a view that has it is not lazy. */
+type LayoutMember = "menuLayout";
 
 export interface LazyPaneTab extends Omit<PaneTabManifest, "create"> {
     /** Exactly the members the real instance has. */
@@ -90,7 +93,7 @@ function buildReal(
 export function memberMismatch(members: readonly PaneTabMember[], real: PaneTabInstance): string[] {
     const declared = new Set<string>(members);
     const actual = Object.keys(real).filter(
-        (k) => k !== "component" && k !== "dispose" && (real as unknown as Record<string, unknown>)[k] !== undefined
+        (k) => k !== "component" && k !== "dispose" && k !== "menuLayout" && (real as unknown as Record<string, unknown>)[k] !== undefined
     );
     return [
         ...actual.filter((k) => !declared.has(k)).map((k) => `+${k}`),
@@ -144,7 +147,7 @@ function createStandIn(
     };
     start();
 
-    const forward: Required<Omit<PaneTabInstance, "component" | "dispose">> = {
+    const forward: Required<Omit<PaneTabInstance, "component" | "dispose" | LayoutMember>> = {
         liveTitle: () => real()?.liveTitle?.() ?? { text: manifest.title?.(ctx.meta()) ?? manifest.label, placeholder: true },
         rename: async (name) => real()?.rename?.(name),
         liveFavicon: () => real()?.liveFavicon?.() ?? "",

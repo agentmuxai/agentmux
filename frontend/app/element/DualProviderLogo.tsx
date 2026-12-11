@@ -47,6 +47,8 @@ const HARNESS_NAMES: Record<string, string> = {
     grok: "Grok Build",
     dsh: "DeepSeek Harness",
     muse: "Muse Code",
+    hermes: "Hermes Agent",
+    agy: "Antigravity CLI",
 };
 
 const VENDOR_NAMES: Record<string, string> = {
@@ -97,7 +99,10 @@ export const DualProviderLogo = (props: DualProviderLogoProps): JSX.Element => {
             {...(props.bare ? {} : tip(tooltip()))}
             aria-label={props.bare ? undefined : tooltip()}
         >
-            <ProviderLogo provider={props.harness} size={size()} />
+            {/* Keyed on the harness: ProviderLogo picks its artwork once, so a move to another harness at runtime needs a new one. */}
+            <Show when={props.harness} keyed fallback={<ProviderLogo provider={props.harness} size={size()} />}>
+                {(harness) => <ProviderLogo provider={harness} size={size()} />}
+            </Show>
             {/* Keyed on the vendor: ProviderLogo picks its artwork once, so a model switched in place needs a new one. */}
             <Show when={showBadge() ? props.vendor : undefined} keyed>
                 {(vendor) => (

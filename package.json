@@ -6,7 +6,7 @@
     "productName": "AgentMux",
     "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
-    "version": "0.60.65",
+    "version": "0.60.71",
     "homepage": "https://github.com/agentmuxai/agentmux",
     "build": {
         "appId": "ai.agentmux.app"
@@ -123,6 +123,7 @@
         "solid-transition-group": "^0.3.0",
         "source-map-js": "^1.2.2",
         "throttle-debounce": "^5.0.2",
+        "unbash": "^2.2.0",
         "unified": "^11.0.5",
         "unist-util-visit": "^5.0.0",
         "unist-util-visit-parents": "^6.0.2",

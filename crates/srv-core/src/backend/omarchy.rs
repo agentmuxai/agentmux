@@ -24,8 +24,37 @@ use super::storage::AgentSkill;
 /// Where Omarchy installs itself. Its `version` file there is stale, so the folder is what says it is present.
 pub const OMARCHY_ROOT: &str = "/usr/share/omarchy";
 
+/// Where pacman keeps what is installed: one folder per package, named `<package>-<version>-<release>`. The `omarchy`
+/// package's folder is where the real Omarchy version is, since the `version` file under [`OMARCHY_ROOT`] is stale.
+pub const PACMAN_LOCAL: &str = "/var/lib/pacman/local";
+
+/// Omarchy's version, read from the name of its folder in pacman's database (`omarchy-4.6.0-1` is "4.6.0"); the edge
+/// channel installs `omarchy-dev` instead, which is tried first. A file read, no command is run. `None` when neither
+/// folder is there or a name is not in that shape: the version is for display and never decides what AgentMux does.
+pub fn version_in(pacman_local: &Path) -> Option<String> {
+    let names: Vec<String> = std::fs::read_dir(pacman_local)
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    ["omarchy-dev-", "omarchy-"].into_iter().find_map(|prefix| {
+        names.iter().find_map(|name| {
+            let rest = name.strip_prefix(prefix)?;
+            // `omarchy-local-ai-0.3-1` and the like are other packages: a version starts with a digit.
+            if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+                return None;
+            }
+            // Drop the release after the last dash: `4.6.0-1` is "4.6.0".
+            let version = rest.rsplit_once('-').map_or(rest, |(v, _release)| v);
+            let valid = !version.is_empty()
+                && version.len() <= MAX_LABEL_CHARS
+                && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '~' | '-'));
+            valid.then(|| version.to_string())
+        })
+    })
+}
+
 /// An agent Omarchy can install that AgentMux can run: Omarchy's name for it (also the name of its command) and
-/// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, Hermes, OpenClaw, Cursor, Kilo, Devin, Amp,
+/// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, OpenClaw, Cursor, Kilo, Devin, Amp,
 /// a local model, ...) are not here, so they are never listed. Antigravity (`agy`) is not the Gemini CLI.
 pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("claude", "claude"),
@@ -36,7 +65,19 @@ pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("opencode", "opencode"),
     ("dsh", "dsh"),
     ("muse", "muse"),
+    ("hermes", "hermes"),
 ];
+
+/// The agents of [`OMARCHY_AGENTS`] that `omarchy install ai cli <name>` installs. Pi comes with Omarchy, and Hermes has an
+/// installer of its own.
+const INSTALLABLE: &[&str] = &["claude", "codex", "grok", "copilot", "opencode", "dsh", "muse"];
+
+/// The command a person runs to install `provider`'s CLI from Omarchy, when this is Omarchy and there is one. AgentMux
+/// shows it and never runs it.
+pub fn install_command(roots: &Roots, provider: &str) -> Option<String> {
+    let (name, _) = OMARCHY_AGENTS.iter().find(|(name, p)| *p == provider && INSTALLABLE.contains(name))?;
+    roots.is_omarchy().then(|| format!("omarchy install ai cli {name}"))
+}
 
 const MAX_USAGE_BYTES: u64 = 256 * 1024;
 const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
@@ -129,6 +170,15 @@ pub struct OmarchyDetectResult {
     pub present: bool,
     /// The agents Omarchy installed that AgentMux can run, in [`OMARCHY_AGENTS`] order. Empty when not present.
     pub agents: Vec<OmarchyAgent>,
+    /// Omarchy's default agent as Omarchy names it ("claude", "amp"), whether or not AgentMux can run it; `None` when the
+    /// person has not chosen one (Omarchy ships with none). The picker preselects it, or says how to choose one.
+    pub default_agent: Option<String>,
+    /// Omarchy's version ("4.6.0"), when pacman's record of it could be read. Shown beside the group's name; nothing is
+    /// decided by it.
+    pub version: Option<String>,
+    /// The models Ollama and LM Studio serve on this computer now (`local_models`), for the picker's "On this computer" model
+    /// choices. Empty when neither answers.
+    pub local_models: Vec<super::local_models::LocalModel>,
 }
 
 /// The agents to list. `installed` says whether Omarchy's command of that name is on PATH; `runs_from_path` says whether
@@ -153,7 +203,7 @@ pub fn detect(roots: &Roots, installed: impl Fn(&str) -> bool, runs_from_path: i
             }
         })
         .collect();
-    OmarchyDetectResult { present: true, agents }
+    OmarchyDetectResult { present: true, agents, default_agent: default, version: None, local_models: Vec::new() }
 }
 
 /// `~/.agents/AGENTS.md` as a startup-file section, for a host agent on Omarchy. `None` when this is not Omarchy, the file

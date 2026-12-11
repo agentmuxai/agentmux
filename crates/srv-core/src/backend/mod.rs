@@ -21,6 +21,7 @@ pub mod account_availability;
 pub mod account_usage;
 pub mod jekt_held_summary;
 pub mod agent_env;
+pub mod agy_signin;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
 pub mod install_events;
@@ -89,6 +90,7 @@ pub mod mcp_config_file;
 pub mod folder_overlap;
 pub mod folder_overlap_asks;
 pub mod pin_asks;
+pub mod service_asks;
 pub mod mcp_folder_rule;
 pub mod mcp_health;
 pub mod mcp_health_meta;
@@ -104,6 +106,7 @@ pub mod mcp_seed;
 pub mod layout;
 pub mod project_instructions;
 /// Omarchy on this computer: its agents, shared instructions and skills (read-only, Linux only).
+pub mod local_models;
 pub mod omarchy;
 pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
@@ -119,6 +122,7 @@ pub mod providers;
 pub mod providers_custom;
 pub mod harness_manifest;
 pub mod cli_download;
+pub mod cli_uv;
 pub mod cli_install;
 pub mod claude_native_bin;
 pub mod cli_prune;
@@ -320,6 +324,12 @@ pub mod drone_wait;
 /// Replies that say nothing are not sent (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md).
 pub mod ack_policy;
 pub mod jekt_seal;
+pub mod jekt_card;
+pub mod jekt_receipts;
+pub mod jekt_quotes;
+pub mod jekt_service_send;
+pub mod jekt_services;
+pub mod jekt_v2;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;

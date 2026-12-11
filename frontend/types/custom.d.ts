@@ -147,6 +147,8 @@ declare global {
         decideCredential(approvalId: string, approve: boolean): Promise<void>;
         /** Questions still open for a pane, drawn if the view mounts after the event. */
         pendingCredential?(blockId: string): Promise<unknown>;
+        /** SSH questions still open in panes, drawn by a window that loads while one waits. */
+        pendingSsh?(): Promise<unknown>;
         /** Answer an SSH approval: consent, or ssh's own prompt (`text` for a secret one). */
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval
@@ -1174,6 +1176,9 @@ declare global {
         /** A view whose content takes right-clicks itself (a terminal while a program asked for mouse reports): true keeps
          *  the pane menu closed for this click. Omitted: the pane menu opens, as for every other view. */
         keepsRightClick?: (e: MouseEvent) => boolean;
+        /** How this view's body right-click menu differs from the shared pane menu: `omit` names pane sections it leaves
+         *  out (a `PaneMenuSection`), `tail` is its last rows, below the pane's Pin entry. */
+        bodyMenuLayout?: () => { omit?: string[]; tail?: ContextMenuItem[] };
         /** `browserCtx` is populated only for a browser pane's synthetic
          *  context menu (its native overlay content has no real DOM
          *  `contextmenu` event to carry this info — see

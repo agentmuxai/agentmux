@@ -142,6 +142,12 @@
         display: block;
     }
 
+    // A row whose control is wide (the widget colours: chip, 15 swatches, Reset) keeps its label at the label's own width: the
+    // control wraps under it when the two do not fit, instead of the label being squeezed to a few pixels and drawn under the chip.
+    &:has(.setting-widget-color) .ui-field-compact-row > .ui-field-heading {
+        flex: 0 0 auto;
+    }
+
     .ui-field-heading > .ui-field-label {
         display: inline;
     }
@@ -883,6 +889,26 @@
 .setting-pins-actions {
     display: flex;
     gap: var(--space-2);
+}
+
+// This install's Jekt card (sections/jekt-install-card.tsx): the fingerprint, the card and its two copy buttons.
+.setting-jekt-card-fingerprint {
+    overflow-wrap: anywhere;
+    margin-bottom: var(--space-1);
+}
+
+.setting-jekt-card-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+
+// Under the buttons, with its line kept, so a longer note moves nothing and the divider below does not crowd it.
+.setting-jekt-card-status {
+    min-height: 1.5em;
+    margin: var(--space-1) 0 var(--space-2);
+    color: var(--secondary-text-color);
 }
 
 // Outdated agent ids (sections/fork-slug-migration.tsx): the status line and

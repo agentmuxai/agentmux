@@ -7,6 +7,7 @@ import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
 import { PaneMediaPermissionPrompt } from "@/app/window/pane-media-permission-prompt";
 import { PaneMediaCaptureIndicator } from "@/app/window/pane-media-capture-indicator";
+import { AppSshApprovals } from "@/app/block/ssh-approvals";
 import { StatusBar } from "@/app/statusbar/StatusBar";
 import { statusBarVisible } from "@/app/statusbar/status-bar-visibility";
 import { startViewingNotices } from "@/app/statusbar/viewing-notices";
@@ -34,24 +35,143 @@ import {
 import { creatingTabId, switchIntentTabId } from "@/store/tab-actions";
 import { focusManager } from "@/store/focusManager";
 import { markLoadedTabsShownWhenSettled } from "@/app/tab/tab-content-settled";
+import { paneContentSettled, paneContentTracked } from "@/store/pane-content-holds";
 import { drainWhenIdle, installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
+import { refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
 import { startAgentPrewarm } from "./agent-prewarm-driver";
 import { holdsPinnedPane, PinLayer } from "./pin-layer";
+import { TabSwitchCover } from "./tab-switch-cover";
+import { revealTabSwitchCover, TAB_SWITCH_COVER_CAP_MS, tabSwitchCover, tabSwitchCoverHoldsPanes } from "@/store/tab-switch-cover";
 import { createDisplayWatchdog } from "./display-watchdog";
 import { createPaneWatchdog } from "./pane-watchdog";
 import { mountedPaneIds } from "./mounted-panes";
 import { chosenReloadOffer, WindowReloadOffer } from "./window-reload-offer";
 import { peekLayoutModelForTab } from "@/layout/index";
 import { onWindowErrorBurst } from "@/app/util/window-error-burst";
+import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab } from "./tab-focus-guard";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
-import type { JSX } from "solid-js";
+import type { Accessor, JSX } from "solid-js";
+
+/**
+ * Fonts that arrive after a tab's panes settle would re-wrap its text one frame after the cover's last look.
+ * Waits for them, but not forever: a font that never loads must not hold the reveal.
+ */
+function whenFontsReady(capMs: number): Promise<void> {
+    const fonts = document.fonts;
+    if (!fonts || fonts.status !== "loading") return Promise.resolve();
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, capMs);
+        void fonts.ready.finally(() => {
+            clearTimeout(timer);
+            resolve();
+        });
+    });
+}
+
+/** A tab's content must be unchanged for this many frames in a row before the cover over it is lifted. */
+const COVER_SETTLE_FRAMES = 3;
+
+/**
+ * Resolves true once the tab has settled: its layout loaded, every pane mounted (mount-turns hands bodies
+ * their turns, so a cold tab gets there over several frames), and no pane that reports its own loading still
+ * holding its content. Views that do not report loading (a terminal, an editor) cannot be waited on past their
+ * mount, so they settle on the mounted check plus the frames. Also waits for fonts, then resolves.
+ * `stillCurrent` is re-checked each frame: a newer switch, or the store's cap, ends the wait.
+ */
+async function whenTabSwitchSettled(
+    tabId: string,
+    tabEls: Map<string, HTMLDivElement>,
+    stillCurrent: () => boolean
+): Promise<boolean> {
+    const start = performance.now();
+    let stable = 0;
+    do {
+        if (!stillCurrent()) return false;
+        const model = peekLayoutModelForTab(tabId);
+        const expected = model ? model.leafOrder().map((leaf) => leaf.blockid) : null;
+        const mounted = mountedPaneIds(tabEls.get(tabId));
+        const ready =
+            expected != null &&
+            expected.every((id) => mounted.has(id)) &&
+            expected.every((id) => !paneContentTracked(id) || paneContentSettled(id));
+        stable = ready ? stable + 1 : 0;
+        if (stable >= COVER_SETTLE_FRAMES) {
+            await whenFontsReady(300);
+            return stillCurrent();
+        }
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    } while (performance.now() - start < TAB_SWITCH_COVER_CAP_MS);
+    // The cap ran out (a stuck pane): reveal anyway, as the task asks.
+    return stillCurrent();
+}
+
+/**
+ * Lifts the tab-switch cover (task #49750) once the tab it switched to is ON SCREEN and SETTLED (see
+ * whenTabSwitchSettled). That is the operator's whole point — restoring a snapshot "looks jerky… like the text
+ * jumped"; nothing may move after the reveal. A warm switch is displayed in the click's frame and a cold one
+ * when the backend commits and the display follows it, so the wait starts only when the destination is the tab
+ * on screen. Two frames pass between settled and the fade: the first paints the cover, the second changes a
+ * style on an element that has painted, so the transition runs instead of the cover just flashing. An older
+ * switch's wait is dropped by its generation; the store's cap reveals the tab anyway if it never settles.
+ */
+function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Map<string, HTMLDivElement>): void {
+    let seq = 0;
+    createEffect(
+        on(
+            () => [tabSwitchCover().gen, displayedTabId()] as const,
+            () => {
+                const cover = tabSwitchCover();
+                if (cover.phase !== "covered" || cover.target == null) return;
+                if (displayedTabId() !== cover.target) return;
+                const gen = cover.gen;
+                const mine = ++seq;
+                const stillCurrent = () => mine === seq && tabSwitchCover().gen === gen && tabSwitchCover().phase === "covered";
+                void whenTabSwitchSettled(cover.target, tabEls, stillCurrent).then(async (settled) => {
+                    if (!settled) return;
+                    // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
+                    // uncovers the settled page instead of an empty placeholder that pops when the cover goes. Asked
+                    // here rather than when the tab was first displayed: started during the switch's own work, the
+                    // capture took longer than the settle wait it overlapped and every switch waited for it (bookee,
+                    // task #49764), and the tab is settled now, so it is the fastest place to ask.
+                    const painted = await refreshPaneFreezeFrames();
+                    if (!stillCurrent()) return;
+                    // It answered `false` (panes answered, no frame before the short cap) or `null` (no pane could
+                    // answer, e.g. one still mounting on a cold tab): ask once more and hold the cover for that frame
+                    // rather than fade over an empty page. A tab with no browser pane answers at once again, adding
+                    // no wait, and the store's own cap still lifts the cover on its own.
+                    if (painted !== true) {
+                        await refreshPaneFreezeFrames(TAB_SWITCH_COVER_CAP_MS);
+                        if (!stillCurrent()) return;
+                    }
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => {
+                            if (stillCurrent()) revealTabSwitchCover(gen);
+                        })
+                    );
+                });
+            }
+        )
+    );
+}
+
+/**
+ * Whether the reveal gate is hiding `tid` right now, destination-aware (SPEC_TAB_CLOSE_BUTTON_SELECT_FLASH §9):
+ * the holder announces WHICH tab is being revealed (gateTargetTabId), and only that tab hides while gated, so
+ * the SOURCE tab keeps painting right up to the activetabid flip instead of blanking the whole content region
+ * for the RPC round trip. No untargeted form anymore (SPEC_TAB_CREATION_REVEAL_ARCHITECTURE_2026_09_16.md) —
+ * createTab used to hold this gate untargeted because its destination tab didn't exist yet; it now doesn't hold
+ * this gate at all until the destination's content already exists.
+ */
+function gateHidesTab(tid: string, committedTabId: string, switching: boolean, gateTarget: string | null): boolean {
+    return tid === committedTabId && switching && gateTarget === tid;
+}
 
 function WorkspaceElem(): JSX.Element {
     const tabId = atoms.activeTabId;
     const ws = atoms.workspace;
     // Keep inactive tabs laid out, the way pane tabs keep hidden members
     // (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.1):
-    // `visibility: hidden` instead of `content-visibility: hidden`, so a
+    // `opacity: 0` instead of `content-visibility: hidden`, so a
     // returning tab has no layout to catch up on. The default; set
     // `window:keepinactivetabslaidout` to `false` for the old behavior.
     const keepLaidOut = keepInactiveTabsLaidOut;
@@ -141,7 +261,8 @@ function WorkspaceElem(): JSX.Element {
             if (instant) focusWhenShown = next;
             if (tabSwitching()) scheduleRevealLift();
         };
-        if (!instant && !shouldReduceMotion("transition")) {
+        // No cross-fade under the cover: invisible behind it, and its callback is a cold switch's costliest step.
+        if (!instant && !shouldReduceMotion("transition") && !tabSwitchCoverHoldsPanes()) {
             runInViewTransition(apply);
         } else {
             apply();
@@ -183,6 +304,7 @@ function WorkspaceElem(): JSX.Element {
         const el = tabEls.get(id);
         // Only while a gate waits on this layout: a forced layout here is time before the first frame.
         if (el && untrack(tabSwitching)) void el.getBoundingClientRect();
+        blurFocusInHiddenTab();
         if (focusWhenShown === id) {
             focusWhenShown = null;
             // After the frame that shows the tab is drawn: focus() on a tab just shown reads layout.
@@ -190,19 +312,8 @@ function WorkspaceElem(): JSX.Element {
         }
     });
 
-    // Reveal gate, destination-aware (SPEC_TAB_CLOSE_BUTTON_SELECT_FLASH §9):
-    // the holder always announces WHICH tab is being revealed
-    // (gateTargetTabId) — only that tab hides while gated, so the SOURCE
-    // tab keeps painting right up to the activetabid flip instead of
-    // blanking the whole content region for the RPC round trip. No
-    // untargeted form anymore (SPEC_TAB_CREATION_REVEAL_ARCHITECTURE_
-    // 2026_09_16.md) — createTab used to hold this gate untargeted
-    // because its destination tab didn't exist yet; it now doesn't hold
-    // this gate at all until the destination's content already exists.
-    const gateHides = (tid: string) => {
-        if (tid !== tabId() || !tabSwitching()) return false;
-        return gateTargetTabId() === tid;
-    };
+    // Reveal gate, destination-aware (see gateHidesTab).
+    const gateHides = (tid: string) => gateHidesTab(tid, tabId(), tabSwitching(), gateTargetTabId());
 
     // A tab counts as shown once it's displayed and no gate is hiding it,
     // and only while inactive tabs are kept laid out. Changing the setting
@@ -213,6 +324,9 @@ function WorkspaceElem(): JSX.Element {
         const id = displayTabId();
         if (id && keepInactiveTabsLaidOut() && !gateHides(id)) markTabShown(id);
     });
+
+    // The tab-switch cover (task #49750): up in the click's own task, lifted here once the destination settles.
+    createTabSwitchCoverReveal(displayTabId, tabEls);
 
     // A window whose tab content stopped following the active tab (Solid abandons
     // the bindings queued in a flush that throws) is shown the right tab again;
@@ -439,23 +553,14 @@ function WorkspaceElem(): JSX.Element {
                                         // stays `visible` here and inactive ones hide with
                                         // `visibility` below instead.
                                         "content-visibility": shown()["content-visibility"],
-                                        // content-visibility:hidden skips rendering, but does
-                                        // NOT imply pointer-events:none — an inactive tab's div
-                                        // is still a real, absolutely-positioned box stacked on
-                                        // top of the active one, and un-painted boxes still
-                                        // hit-test. Without this, whichever tab is LAST in DOM
-                                        // order (i.e. the most-recently-opened one) sat on top
-                                        // in stacking order and silently swallowed every click
-                                        // meant for whatever tab was actually showing beneath
-                                        // it — the exact "tabs 1-3 stopped being clickable, tab
-                                        // 4 still worked" report from adding position:absolute
-                                        // above. Only the active tab may receive pointer events;
-                                        // every inactive one lets clicks pass through to it.
+                                        // content-visibility:hidden skips rendering but not hit-testing: a hidden tab's box
+                                        // would swallow the clicks meant for the one showing beneath it (tabs 1-3 stopped
+                                        // being clickable, tab 4 still worked). Only the active tab takes pointer events.
                                         "pointer-events": shown()["pointer-events"],
-                                        // A tab kept laid out but not shown: opacity 0 too,
-                                        // so nothing inside can paint through visibility:hidden
-                                        // (window-tab-visibility.ts).
+                                        // A tab kept laid out but not shown: opacity 0; the shown tab above takes
+                                        // the clicks, tab-focus-guard.ts the focus.
                                         opacity: shown().opacity ?? undefined,
+                                        "clip-path": shown()["clip-path"] ?? undefined,
                                         // The displayed tab sits above one still leaving
                                         // (content-visibility: hidden, not yet pointer-events: none).
                                         "z-index": shown()["z-index"] ?? undefined,
@@ -488,6 +593,7 @@ function WorkspaceElem(): JSX.Element {
                                     // Overlays in a hidden tab cut no hole through the
                                     // shown tab's browser panes (pane-overlay.ts HIDDEN_TAB_ATTR).
                                     data-window-tab-hidden={tid === displayTabId() ? undefined : ""}
+                                    aria-hidden={shown().ariaHidden ? "true" : undefined} onFocusIn={keepFocusOutOfHiddenTab}
                                 >
                                     <WindowTabDisplayedProvider value={() => tid === displayTabId()}>
                                         <WindowTabIdProvider value={tid}>
@@ -502,16 +608,16 @@ function WorkspaceElem(): JSX.Element {
                         </For>
                     </Show>
                     <PinLayer tabShown={(tid) => tid === displayTabId() && !gateHides(tid)} />
+                    <TabSwitchCover />
                     </div>
                     <ModalsRenderer />
-                    {/* Camera/mic prompts for browser panes. Mounted in the
-                        main window's DOM so the requesting page cannot draw or
-                        click it — see the component's own doc comment and
-                        SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.5. */}
+                    {/* Camera/mic prompts for browser panes, in the main window's DOM so the requesting page
+                        cannot draw or click them (SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.5). */}
                     <PaneMediaPermissionPrompt />
                     <PaneMediaCaptureIndicator />
                 </ErrorBoundary>
             </div>
+            <AppSshApprovals />
             <Show when={statusBarVisible()}>
                 <StatusBar />
             </Show>

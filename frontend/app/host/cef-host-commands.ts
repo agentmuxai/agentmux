@@ -155,7 +155,10 @@ export const cefBrowserPanes: BrowserPaneHostApi = {
         });
     },
     setOverlayClip: async (rects, windowLabel) => {
-        await invokeCommand("browser_panes_set_overlay_clip", { rects, window_label: windowLabel });
+        // The process-message lane where the window has it: a Views window's clip is applied inline on the host's
+        // UI thread, so the tab-switch cover does not leave the old native page over itself for a frame or two
+        // (task #49761). A child-window pane's clip falls back to HTTP as before.
+        await invokeFastCommand("browser_panes_set_overlay_clip", { rects, window_label: windowLabel });
     },
     setBadge: async (blockId, badge) => {
         await invokeCommand("browser_pane_set_badge", { block_id: blockId, badge });
@@ -276,6 +279,7 @@ export const cefApprovals: ApprovalHostApi = {
         await invokeCommand("credential_approval_decide", { approval_id: approvalId, approve });
     },
     pendingCredential: (blockId) => invokeCommand("credential_approval_pending", { block_id: blockId }),
+    pendingSsh: () => invokeCommand("ssh_approval_pending", {}),
     decideSsh: async (approvalId, approve, text, checkbox) => {
         await invokeCommand("ssh_approval_decide", { approval_id: approvalId, approve, text, checkbox });
     },

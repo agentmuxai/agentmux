@@ -22,6 +22,7 @@ mod logs;
 mod uninstall;
 mod upgrade_apply;
 mod keyring_probe;
+mod launchd_app;
 mod process;
 mod reach;
 mod service;
@@ -75,6 +76,8 @@ mod update_cmd;
 mod jekt;
 mod cli_output;
 mod refusal;
+mod client;
+mod status;
 pub(crate) use cli_output::{fail, invoked_name, say_as};
 const DEFAULT_CHANNEL: &str = "headless";
 /// The environment variable that moves the whole data root (`channels/` and `shared/`) off `~/.agentmux`.
@@ -162,6 +165,12 @@ enum Cmd {
     },
     /// Disconnect every browser from this server; `open` connects one again.
     Logout,
+    /// The browsers signed in to this server: each session's label and when it ends. `--end <label>` ends one.
+    Sessions {
+        /// End the one session this label names, instead of listing them.
+        #[arg(long, value_name = "LABEL")]
+        end: Option<String>,
+    },
     /// The log of AgentMux Headless.
     Logs {
         /// How many of the last lines to show (50 when `--since` is not given).
@@ -211,12 +220,25 @@ enum Cmd {
         /// The plan the server wrote: `<install folder>/upgrade/plan.json`.
         plan: PathBuf,
     },
+    /// Name the AgentMux Headless app in this install's launchd service, once (what the server starts after an upgrade from a version that had no app). macOS.
+    #[command(hide = true)]
+    ResponsibleApp {
+        /// The install folder.
+        #[arg(long)]
+        base: PathBuf,
+        /// The one-shot launchd job this runs in, which it takes away when it is done.
+        #[arg(long)]
+        job: String,
+    },
     /// The version.
     Version {
         #[arg(long)]
         json: bool,
     },
     /// AgentMux Headless as a Windows service: install, uninstall, start, stop and status.
+    // A Windows-only installer. On macOS and Linux the command still parses (a script may call it, and it refuses in
+    // words there), but help does not offer it: a person on another OS has no Windows service to install (wish#72).
+    #[cfg_attr(not(windows), command(hide = true))]
     Service {
         #[command(subcommand)]
         command: ServiceCmd,
@@ -268,17 +290,19 @@ fn dispatch(cli: Cli) -> i32 {
         }
         Cmd::Setup(args) => setup_run::cmd_setup(&paths, &args),
         Cmd::Doctor { json, port } => doctor::command(&paths, json, port),
-        Cmd::Status { json } => cmd_status(&paths, json),
-        Cmd::Open { print, origin } => cmd_client(&paths, "open", &client_args(print, origin)),
-        Cmd::Logout => cmd_client(&paths, "logout", &[]),
+        Cmd::Status { json } => status::cmd_status(&paths, json),
+        Cmd::Open { print, origin } => client::cmd_client(&paths, "open", &client::client_args(print, origin)),
+        Cmd::Logout => client::cmd_client(&paths, "logout", &[]),
+        Cmd::Sessions { end } => browsers::sessions(&paths, end.as_deref()),
         Cmd::Logs { lines, since, follow } => match since.as_deref().map(logs::parse_age).transpose() {
-            Ok(age) => cmd_logs(&paths, lines, age, follow),
+            Ok(age) => logs::cmd_logs(&paths, lines, age, follow),
             Err(e) => {
                 warn!("logs --since: {e}");
                 2
             }
         },
         Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
+        Cmd::ResponsibleApp { base, job } => launchd_app::command(&paths, &base, &job),
         Cmd::Update { check, yes, version, now, rollback } => update_cmd::cmd_update(&paths, &update_args(check, yes, version, now, rollback), check, in_an_agents_terminal),
         Cmd::Account(args) => account::cmd_account(&paths, &args),
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
@@ -354,17 +378,6 @@ fn update_args(check: bool, yes: bool, version: Option<String>, now: bool, rollb
     let mut args: Vec<String> = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()).collect();
     if let Some(version) = version {
         args.extend(["--version".to_string(), version]);
-    }
-    args
-}
-
-fn client_args(print: bool, origin: Option<String>) -> Vec<String> {
-    let mut args = Vec::new();
-    if print {
-        args.push("--print".to_string());
-    }
-    if let Some(origin) = origin {
-        args.extend(["--origin".to_string(), origin]);
     }
     args
 }
@@ -509,6 +522,9 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     if let Err(code) = prepare_data(paths, &srv) {
         return code;
     }
+    if let Ok(exe) = stable_exe() {
+        launchd_app::schedule_if_needed(paths, &exe, data_home_override().as_deref());
+    }
     state::clear_blocked(&paths.instance_dir);
     let record = ServerState {
         pid: std::process::id(),
@@ -559,26 +575,13 @@ fn prepare_data(paths: &DataPaths, srv: &Path) -> Result<(), i32> {
         .status();
     match status {
         Ok(s) if s.success() => Ok(()),
-        Ok(s) if s.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => Err(refused_beside_another(paths)),
+        Ok(s) if s.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => Err(refusal::refused_beside_another(paths)),
         Ok(_) => Err(fail("preparing this version's data failed; nothing was started (see `agentmux logs`)")),
         Err(e) => Err(fail(&format!("cannot run {}: {e}", srv.display()))),
     }
 }
 
-/// Another AgentMux of a different version holds the shared folder, so this version's data cannot be prepared and the
-/// server does not start. Say so, and remember it (`blocked.json`) for `start`, `setup`, `status` and `doctor`. The exit
-/// code is 0: a service restarts a server that exits non-zero, and this refusal does not clear until that AgentMux is
-/// closed, so restarting would only fill the log every few seconds. The next `agentmux start`, or the next login, tries again.
-fn refused_beside_another(paths: &DataPaths) -> i32 {
-    let held = std::fs::read_to_string(state::log_path(&paths.instance_dir))
-        .ok()
-        .and_then(|log| state::last_lines(&log, 40).iter().rev().find_map(|l| agentmux_common::srv_stderr::parse_shared_folder_held_line(l)));
-    let (owner, reason) = held.unwrap_or_else(|| ("another AgentMux".to_string(), String::new()));
-    let blocked = state::Blocked { owner, reason, version: VERSION.to_string(), since_unix: agentmux_common::time::now_secs_u64(), desktop: false };
-    note_refusal(paths, &blocked)
-}
-
-use refusal::{note_refusal, refused_beside_desktop};
+use refusal::refused_beside_desktop;
 
 /// Replace this process with the server, so the server keeps this process id and whoever supervises
 /// this command (a service, `start`) supervises the server itself.
@@ -644,7 +647,7 @@ fn cmd_start(paths: &DataPaths, args: &ServerArgs) -> i32 {
     state::clear_blocked(&paths.instance_dir);
     if let Some(home) = service_here(paths) {
         return match service::control(&home, &paths.channel, "start") {
-            Ok(()) => wait_for_server(paths, None),
+            Ok(()) => status::wait_for_server(paths, None),
             Err(e) => fail(&e),
         };
     }
@@ -688,56 +691,7 @@ fn cmd_start(paths: &DataPaths, args: &ServerArgs) -> i32 {
         Ok(c) => c,
         Err(e) => return fail(&format!("cannot start AgentMux Headless: {e}")),
     };
-    wait_for_server(paths, Some(child))
-}
-
-/// Wait until the server this start made answers. With a child of ours, only the record of that
-/// child counts (a record left by an earlier server names another process); a service's start has
-/// no child, and any record of a live server that answers is its.
-fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>) -> i32 {
-    let begun = Instant::now();
-    loop {
-        let mine = state::read(&paths.instance_dir).filter(|s| match &child {
-            Some(c) => s.pid == c.id() || s.supervisor == Some(c.id()),
-            None => process::is_server(s.pid),
-        });
-        if let Some(s) = mine {
-            if process::health_ok(s.web_port) {
-                println!("AgentMux is running: {}", s.url());
-                tell!("Open it in your browser with: `agentmux open`");
-                return 0;
-            }
-        }
-        if let Some(blocked) = state::read_blocked(&paths.instance_dir) {
-            warn!("{}", blocked.sentence());
-            return 3;
-        }
-        if let Some(Ok(Some(status))) = child.as_mut().map(std::process::Child::try_wait) {
-            warn!("AgentMux Headless stopped while starting ({status}). The end of its log:");
-            show_log_tail(paths, 15);
-            if log_mentions(paths, "Address already in use") {
-                warn!("that port is in use by another program: choose another with `agentmux setup --port <port>`.");
-            }
-            return 3;
-        }
-        if begun.elapsed() > START_WAIT {
-            warn!("AgentMux Headless has not answered after {} seconds; it is still starting. See `agentmux logs`.", START_WAIT.as_secs());
-            return 3;
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-}
-
-fn log_mentions(paths: &DataPaths, text: &str) -> bool {
-    std::fs::read_to_string(state::log_path(&paths.instance_dir)).is_ok_and(|log| state::last_lines(&log, 15).iter().any(|l| l.contains(text)))
-}
-
-fn show_log_tail(paths: &DataPaths, lines: usize) {
-    if let Ok(text) = std::fs::read_to_string(state::log_path(&paths.instance_dir)) {
-        for line in state::last_lines(&text, lines) {
-            eprintln!("  {line}");
-        }
-    }
+    status::wait_for_server(paths, Some(child))
 }
 
 fn cmd_stop(paths: &DataPaths, force: bool) -> i32 {
@@ -783,7 +737,7 @@ fn cmd_stop(paths: &DataPaths, force: bool) -> i32 {
 
 /// Ask the running server to shut down, over the channel `open` and `logout` use (the key is proved, never sent).
 fn ask_to_shut_down(paths: &DataPaths) -> Result<(), String> {
-    match run_client(paths, "shutdown", &[], true) {
+    match client::run_client(paths, "shutdown", &[], true) {
         (0, _) => Ok(()),
         _ => Err("AgentMux Headless did not accept the request to shut down (it does not serve its own UI, or does not answer); `agentmux stop --force` ends it".to_string()),
     }
@@ -798,77 +752,6 @@ fn wait_gone(pid: u32, limit: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(200));
     }
     true
-}
-
-fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
-    let record = running(paths);
-    let healthy = record.as_ref().is_some_and(|s| process::health_ok(s.web_port));
-    let uptime = record.as_ref().map(|s| agentmux_common::time::now_secs_u64().saturating_sub(s.started_unix));
-    let blocked = state::read_blocked(&paths.instance_dir).filter(|_| record.is_none());
-    let service = service_here(paths).is_some();
-    let browsers = if healthy { browsers::asked(paths) } else { None };
-    let account = if healthy { account::asked(paths) } else { None };
-    let reach = reach::read(&paths.channel, &paths.settings_file(), |k| std::env::var(k).ok());
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "running": record.is_some(),
-                "answering": healthy,
-                "channel": paths.channel,
-                "pid": record.as_ref().map(|s| s.pid),
-                "version": record.as_ref().map(|s| s.version.clone()),
-                "installed_version": VERSION,
-                "url": record.as_ref().map(ServerState::url),
-                "uptime_secs": uptime,
-                "data_dir": record.as_ref().map(|s| s.data_dir.clone()),
-                "service": service,
-                "reach": reach::json(&reach),
-                "account": account,
-                "browser_sessions": browsers.as_ref().map(|b| b.count),
-                "browser_confirms": browsers.as_ref().map(|b| b.confirms.clone()),
-                "blocked": blocked.as_ref().map(|b| serde_json::json!({ "owner": b.owner, "reason": b.reason, "since_unix": b.since_unix, "what_to_do": b.sentence() })),
-            })
-        );
-    } else if let Some(s) = &record {
-        println!("AgentMux {} is {} (pid {}, channel {}, up {})", s.version, if healthy { "running" } else { "running but not answering yet" }, s.pid, s.channel, human_duration(uptime.unwrap_or(0)));
-        println!("  open:  {}", s.url());
-        println!("  data:  {}", s.data_dir.display());
-        println!("  service: {}", service_line(service));
-        for line in reach::lines(&reach, &paths.settings_file()) {
-            println!("  {line}");
-        }
-        if let Some(b) = &browsers {
-            browsers::print(b);
-        }
-        if let Some(a) = &account {
-            println!("  account: {}", account::line(a));
-        }
-        if s.version != VERSION {
-            tell!("  installed version is {VERSION}: `agentmux restart` runs it");
-        }
-    } else if let Some(b) = &blocked {
-        tell!("AgentMux is not running (channel {}). {}", paths.channel, b.sentence());
-    } else if let Some(line) = winsvc_cli::installed_note(&paths.channel) {
-        tell!("{line}");
-    } else {
-        tell!("AgentMux is not running (channel {}). Start it with `agentmux start`.", paths.channel);
-    }
-    if healthy { 0 } else { 1 }
-}
-
-/// What `status` says of the service: whether the server starts by itself at every login.
-fn service_line(installed: bool) -> &'static str {
-    if installed { "installed (starts at every login)" } else { "none (runs only when started)" }
-}
-
-fn human_duration(secs: u64) -> String {
-    match secs {
-        s if s < 90 => format!("{s}s"),
-        s if s < 90 * 60 => format!("{}m", s / 60),
-        s if s < 48 * 3600 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86400),
-    }
 }
 
 fn user_home() -> Result<PathBuf, String> {
@@ -947,46 +830,6 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
 /// The checks with each command they name written the way this program was run.
 fn said(checks: Vec<doctor::Check>) -> Vec<doctor::Check> {
     checks.into_iter().map(|c| doctor::Check { fix: c.fix.map(|f| say_as(&f)), ..c }).collect()
-}
-
-/// `agentmux-srv open` or `logout`, run for the server of this channel with the same terminal.
-fn cmd_client(paths: &DataPaths, name: &str, extra: &[String]) -> i32 {
-    run_client(paths, name, extra, false).0
-}
-
-/// Runs a client command of `agentmux-srv`. With `capture` its output comes back to the caller and nothing is shown;
-/// without, it keeps the person's terminal. The code is the command's exit code.
-fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) -> (i32, String) {
-    let live = running(paths);
-    let target = match &live {
-        Some(record) => {
-            let srv = if record.srv.is_file() { record.srv.clone() } else { exe_dir().and_then(|d| find_srv_in(&d, None)).unwrap_or(record.srv.clone()) };
-            Some((srv, record.web_port, record.key_file.clone()))
-        }
-        // A Windows service keeps its record where this account cannot read it, and the key where it can: its own client target.
-        None => winsvc_cli::service_target(&paths.channel),
-    };
-    let Some((srv, port, key_file)) = target else {
-        if !capture {
-            warn!("AgentMux Headless is not running. Start it with `agentmux start`.");
-        }
-        return (1, String::new());
-    };
-    let mut command = Command::new(&srv);
-    command.arg(name).args(["--port", &port.to_string(), "--key-file"]).arg(&key_file).args(extra);
-    if let Some(state_file) = state::client_state_file(live.is_some(), &paths.instance_dir) {
-        command.env("AGENTMUX_SERVER_STATE_FILE", state_file);
-    }
-    if capture {
-        return match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
-            Ok(out) => (out.status.code().unwrap_or(3), String::from_utf8_lossy(&out.stdout).into_owned()),
-            Err(_) => (3, String::new()),
-        };
-    }
-    match command.status() {
-        Ok(s) => (s.code().unwrap_or(3), String::new()),
-        Err(e) => (fail(&format!("cannot run {}: {e}", srv.display())), String::new()),
-    }
 }
 
 /// `agentmux-srv update --offline` (no server runs): the person's own console is its terminal. `port` is the port the server will
@@ -1102,53 +945,6 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
     0
 }
 
-fn cmd_logs(paths: &DataPaths, lines: Option<usize>, since: Option<Duration>, follow: bool) -> i32 {
-    use std::io::{Read, Seek, SeekFrom, Write};
-    let path = state::log_path(&paths.instance_dir);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        warn!("no log yet at {}", path.display());
-        return 1;
-    };
-    let mut out = std::io::stdout();
-    // With `--since` the whole window is shown unless `--lines` also caps it; without it, the last 50 lines.
-    let shown: Vec<&str> = match since {
-        Some(age) => {
-            let window = logs::since(&text, logs::cutoff(age));
-            window[window.len().saturating_sub(lines.unwrap_or(usize::MAX))..].to_vec()
-        }
-        None => state::last_lines(&text, lines.unwrap_or(50)),
-    };
-    for line in shown {
-        if writeln!(out, "{line}").is_err() {
-            return 0;
-        }
-    }
-    if !follow {
-        return 0;
-    }
-    let mut offset = text.len() as u64;
-    loop {
-        std::thread::sleep(Duration::from_millis(500));
-        let Ok(mut file) = std::fs::File::open(&path) else { continue };
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        // A log moved aside and started over is read from its start.
-        if len < offset {
-            offset = 0;
-        }
-        if len == offset || file.seek(SeekFrom::Start(offset)).is_err() {
-            continue;
-        }
-        let mut more = String::new();
-        if file.take(len - offset).read_to_string(&mut more).is_err() {
-            continue;
-        }
-        offset = len;
-        if write!(out, "{more}").and_then(|()| out.flush()).is_err() {
-            return 0;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1207,6 +1003,8 @@ mod tests {
             vec!["open", "--print"],
             vec!["open", "--origin", "http://127.0.0.1:8080"],
             vec!["logout"],
+            vec!["sessions"],
+            vec!["sessions", "--end", "3f9a1c2b"],
             vec!["logs", "--lines", "5", "-f"],
             vec!["logs", "--since", "1h"],
             vec!["logs", "--since", "30m", "--lines", "20"],
@@ -1222,6 +1020,19 @@ mod tests {
         }
         assert!(parse(&[]).is_err(), "a command is required");
         assert!(parse(&["nonsense"]).is_err());
+    }
+
+    /// The Windows service installer is a Windows program: `--help` offers it there and nowhere else (wish#72). Checked
+    /// on the subcommand itself, not on the rendered help: other texts legitimately say "service" (setup's login service).
+    #[test]
+    fn the_service_installer_is_offered_only_on_windows() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let service = cmd.get_subcommands().find(|c| c.get_name() == "service").expect("the service subcommand exists");
+        assert_eq!(service.is_hide_set(), !cfg!(windows), "hidden on every OS but Windows, where it installs the service");
+        // Hidden, not removed: a script that calls it still gets the command's own answer (on another OS, the sentence
+        // saying a Windows service is for Windows) instead of "unrecognized subcommand".
+        assert!(parse(&["service", "status", "--json"]).is_ok());
     }
 
     /// The server's channel is its own, whatever the shell this runs in carries: a terminal inside a
@@ -1391,9 +1202,9 @@ mod tests {
     #[test]
     fn status_says_not_running_without_a_server_and_exits_one() {
         with_channel(|paths| {
-            assert_eq!(cmd_status(paths, false), 1);
+            assert_eq!(status::cmd_status(paths, false), 1);
             state::write(&paths.instance_dir, &record(std::process::id())).unwrap();
-            assert_eq!(cmd_status(paths, true), 1, "a record of a process that is not the server is not a running server");
+            assert_eq!(status::cmd_status(paths, true), 1, "a record of a process that is not the server is not a running server");
         });
     }
 
@@ -1406,9 +1217,9 @@ mod tests {
             assert_eq!(blocked.owner, "AgentMux 0.60.65 (stable)");
             assert!(blocked.sentence().contains("desktop app (AgentMux 0.60.65 (stable))"));
             let begun = Instant::now();
-            assert_eq!(wait_for_server(paths, None), 3);
+            assert_eq!(status::wait_for_server(paths, None), 3);
             assert!(begun.elapsed() < Duration::from_secs(5), "a start does not wait out its timeout on a refusal that is already known");
-            assert_eq!(cmd_status(paths, true), 1);
+            assert_eq!(status::cmd_status(paths, true), 1);
             state::clear_blocked(&paths.instance_dir);
         });
     }
@@ -1418,13 +1229,13 @@ mod tests {
         with_channel(|paths| {
             let line = agentmux_common::srv_stderr::shared_folder_held_line("AgentMux 0.60.27 (stable)", "29 migration(s) pending");
             std::fs::write(state::log_path(&paths.instance_dir), format!("noise\n{line}\nmore noise\n")).unwrap();
-            assert_eq!(refused_beside_another(paths), 0, "a clean exit: a service must not start it again by itself");
+            assert_eq!(refusal::refused_beside_another(paths), 0, "a clean exit: a service must not start it again by itself");
             let blocked = state::read_blocked(&paths.instance_dir).unwrap();
             assert_eq!((blocked.owner.as_str(), blocked.reason.as_str()), ("AgentMux 0.60.27 (stable)", "29 migration(s) pending"));
             let begun = Instant::now();
-            assert_eq!(wait_for_server(paths, None), 3);
+            assert_eq!(status::wait_for_server(paths, None), 3);
             assert!(begun.elapsed() < Duration::from_secs(5), "a start does not wait out its timeout on a refusal that is already known");
-            assert_eq!(cmd_status(paths, true), 1);
+            assert_eq!(status::cmd_status(paths, true), 1);
             state::clear_blocked(&paths.instance_dir);
             assert!(state::read_blocked(&paths.instance_dir).is_none());
         });
@@ -1461,16 +1272,12 @@ mod tests {
     }
 
     #[test]
-    fn status_says_whether_the_server_starts_at_every_login() {
-        assert!(service_line(true).starts_with("installed") && service_line(true).contains("every login"));
-        assert!(service_line(false).starts_with("none") && service_line(false).contains("only when started"));
-    }
-
-    #[test]
     fn open_and_logout_need_a_running_server() {
         with_channel(|paths| {
-            assert_eq!(cmd_client(paths, "open", &[]), 1);
-            assert_eq!(cmd_client(paths, "logout", &[]), 1);
+            assert_eq!(client::cmd_client(paths, "open", &[]), 1);
+            assert_eq!(client::cmd_client(paths, "logout", &[]), 1);
+            assert_eq!(browsers::sessions(paths, None), 1);
+            assert_eq!(browsers::sessions(paths, Some("3f9a1c2b")), 1, "ending one needs the server too");
         });
     }
 
@@ -1482,19 +1289,5 @@ mod tests {
         assert_eq!(got.to_string_lossy(), ["/i/bin", "/usr/bin", "/bin"].join(sep));
         assert_eq!(path_with_dir(Some(Path::new("/i/bin")), None).to_string_lossy(), "/i/bin");
         assert_eq!(path_with_dir(None, existing(&["/usr/bin"])).to_string_lossy(), "/usr/bin");
-    }
-
-    #[test]
-    fn durations_are_short() {
-        assert_eq!(human_duration(5), "5s");
-        assert_eq!(human_duration(600), "10m");
-        assert_eq!(human_duration(3 * 3600), "3h");
-        assert_eq!(human_duration(5 * 86400), "5d");
-    }
-
-    #[test]
-    fn the_sign_in_client_gets_only_what_it_was_asked_to_carry() {
-        assert!(client_args(false, None).is_empty());
-        assert_eq!(client_args(true, Some("http://127.0.0.1:8080".into())), vec!["--print", "--origin", "http://127.0.0.1:8080"]);
     }
 }
