@@ -9,6 +9,7 @@
  */
 
 import { clearNotificationAction, setNotificationAction } from "@/app/notification/usenotification";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { pushNotification } from "@/store/global";
@@ -34,12 +35,12 @@ export function hideFromWidgetBar(key: string, settings: Record<string, any>, wm
         });
         pushNotification({
             icon: "fa-eye-slash",
-            title: `${wmap[key]?.label ?? "Widget"} hidden`,
+            title: t("widgetMenu.hidden", { label: wmap[key]?.label ?? t("deeplinks.views.ext") }),
             ...placeMessage("widgets.barHidden.showAgain"),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,
-            actions: [{ label: "Undo", actionKey: undoKey, color: "grey" }],
+            actions: [{ label: t("endpointNotice.undo"), actionKey: undoKey, color: "grey" }],
         });
     });
 }

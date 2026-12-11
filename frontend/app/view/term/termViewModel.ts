@@ -4,6 +4,7 @@
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { PaneVoiceHandle } from "@/app/hook/useVoiceInput";
+import { t } from "@/app/i18n/i18n";
 import { noteResolved, registerPaneCommandRunner, type RunResult } from "@/app/keybindings/app-api";
 import { appHandleKeyDown } from "@/app/store/keymodel";
 import { isChordActive, resolveKeyEvent } from "@/app/store/keymodel-dispatch";
@@ -49,6 +50,14 @@ import { programKeepsRightClick } from "./term-mouse-mode";
 /** The header's Start or Restart: a row of the pane's menu. */
 function startRestartButton(icon: string, title: string, click: () => void): IconButtonDecl {
     return { elemtype: "iconbutton", icon, click, title };
+}
+
+/** What the Start or Restart row says, for a command or a shell in this state; null for a state with no row. */
+function startRestartTitle(isCmd: boolean, status: string): string | null {
+    if (status == "init") return t(isCmd ? "termView.startCommand" : "termView.startShell");
+    if (status == "running") return t(isCmd ? "termView.commandRunning" : "termView.shellRunning");
+    if (status == "done") return t(isCmd ? "termView.commandExited" : "termView.shellExited");
+    return null;
 }
 
 /** The terminal's state behind its native pane tab (`terminalPaneTab`,
@@ -156,7 +165,7 @@ class TermViewModel {
                         icon: "refresh",
                         iconColor: "var(--success-color)",
                         iconSpin: true,
-                        title: "Restarting Command",
+                        title: t("termView.restartingCommand"),
                         noAction: true,
                     });
                 } else {
@@ -167,7 +176,7 @@ class TermViewModel {
                                 elemtype: "iconbutton",
                                 icon: "check",
                                 iconColor: "var(--success-color)",
-                                title: "Command Exited Successfully",
+                                title: t("termView.commandSucceeded"),
                                 noAction: true,
                             });
                         } else {
@@ -175,7 +184,7 @@ class TermViewModel {
                                 elemtype: "iconbutton",
                                 icon: "xmark",
                                 iconColor: "var(--error-color)",
-                                title: "Exit Code: " + fullShellProcStatus?.shellprocexitcode,
+                                title: t("termView.exitCode", { code: String(fullShellProcStatus?.shellprocexitcode) }),
                                 noAction: true,
                             });
                         }
@@ -259,20 +268,9 @@ class TermViewModel {
             const isCmd = this.isCmdController();
             if (meta?.["controller"] != "cmd" && shellProcStatus != "done") return [];
             if (connStatus?.status != "connected") return [];
-            let iconName: string = null;
-            let title: string = null;
-            const noun = isCmd ? "Command" : "Shell";
-            if (shellProcStatus == "init") {
-                iconName = "play";
-                title = "Click to Start " + noun;
-            } else if (shellProcStatus == "running") {
-                iconName = "refresh";
-                title = noun + " Running. Click to Restart";
-            } else if (shellProcStatus == "done") {
-                iconName = "refresh";
-                title = noun + " Exited. Click to Restart";
-            }
-            if (iconName == null) return [];
+            const title = startRestartTitle(isCmd, shellProcStatus);
+            if (title == null) return [];
+            const iconName = shellProcStatus == "init" ? "play" : "refresh";
             return [startRestartButton(iconName, title, this.forceRestartController.bind(this))];
         });
 

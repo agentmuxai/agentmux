@@ -11,6 +11,7 @@ import type {
     TowerSnapshot,
     TowerTask,
 } from "@/app/store/rpc-api";
+import { t as tr } from "@/app/i18n/i18n";
 import { formatBytes } from "@/util/format-bytes";
 
 /** `agents`: the rail of agents and what each runs. `processes`: every
@@ -317,7 +318,7 @@ export function railEntries(snap: TowerSnapshot): RailEntry[] {
         entries.push({
             id: TERMINALS_ID,
             kind: "terminals",
-            label: "Terminals",
+            label: tr("towerRail.terminals"),
             cpu: sumKnown(terminals.map((t) => t.cpu)),
             mem: terminals.reduce((n, t) => n + t.mem, 0),
             processes: terminals.reduce((n, t) => n + t.processes.length, 0),
@@ -343,7 +344,7 @@ export function railEntries(snap: TowerSnapshot): RailEntry[] {
         entries.push({
             id: OTHER_ID,
             kind: "other",
-            label: "Everything else",
+            label: tr("towerRail.everythingElse"),
             // A task's CPU can include members that exited since the last
             // sample, which the machine's own total doesn't: never below 0.
             cpu: machine.cpu == null ? undefined : Math.max(0, machine.cpu - tasksCpu),

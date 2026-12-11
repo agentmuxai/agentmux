@@ -8,6 +8,7 @@
  */
 
 import type { StatusTone } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { DriftResult } from "@/app/view/agent/providers/version-drift";
 
 export interface ToolFacts {
@@ -31,17 +32,19 @@ export interface ToolStatus {
 
 /** The card's dot and subtitle for a tool, given how its version compares with the pin. */
 export function toolStatus(row: ToolFacts, drift: DriftResult): ToolStatus {
-    if (row.loading) return { tone: "busy", label: "Checking", subtitle: "Checking…", attention: false };
+    if (row.loading) {
+        return { tone: "busy", label: t("memory.dreams.state.checking"), subtitle: t("toolchain.prune.checking"), attention: false };
+    }
     if (!row.found) {
         return row.optional
-            ? { tone: "idle", label: "Not installed (optional)", subtitle: "Optional", attention: false }
-            : { tone: "warn", label: "Not found", subtitle: "Not found", attention: true };
+            ? { tone: "idle", label: t("toolchainStatus.notInstalledOptional"), subtitle: t("toolchainStatus.optional"), attention: false }
+            : { tone: "warn", label: t("toolchainStatus.notFound"), subtitle: t("toolchainStatus.notFound"), attention: true };
     }
-    const subtitle = row.version ?? "Installed";
+    const subtitle = row.version ?? t("toolchain.systemInstall.installed");
     if (drift.drift === "behind-pin") {
-        return { tone: "warn", label: `Update available: ${drift.pinned}`, subtitle, attention: false };
+        return { tone: "warn", label: t("toolchainStatus.updateAvailable", { version: String(drift.pinned) }), subtitle, attention: false };
     }
-    return { tone: "ok", label: "Installed", subtitle, attention: false };
+    return { tone: "ok", label: t("toolchain.systemInstall.installed"), subtitle, attention: false };
 }
 
 /** A footer note and, where it needs one, the longer explanation for its tooltip. */
@@ -58,34 +61,35 @@ export interface ToolNote {
 export function toolNotes(row: ToolFacts, drift: DriftResult): ToolNote[] {
     if (row.loading || !row.found) return [];
     const notes: ToolNote[] = [];
-    if (row.source === "local_install") notes.push({ text: "managed" });
+    if (row.source === "local_install") notes.push({ text: t("toolchainStatus.managed") });
     if (row.kind === "provider" && row.source === "system_path") {
         notes.push({
-            text: "your install",
-            title: "You chose Use the CLI on my PATH: AgentMux runs the copy you installed, not its own",
+            text: t("toolchainStatus.yourInstall"),
+            title: t("toolchainStatus.yourInstallTip"),
         });
     }
     if (drift.drift === "behind-pin") {
         notes.push({
-            text: `${drift.pinned} available`,
-            title: `AgentMux is validated against ${drift.pinned}; you have ${drift.installed}`,
+            text: t("toolchainStatus.versionAvailable", { version: String(drift.pinned) }),
+            title: t("toolchainStatus.validatedAgainst", { pinned: String(drift.pinned), installed: String(drift.installed) }),
         });
     } else if (drift.drift === "current") {
-        notes.push({ text: "up to date" });
+        notes.push({ text: t("toolchainStatus.upToDate") });
     } else if (drift.drift === "ahead-of-pin") {
         notes.push({
-            text: "ahead of pin",
-            title: `Newer than the ${drift.pinned} AgentMux validates against — not a problem, just untested here`,
+            text: t("toolchainStatus.aheadOfPin"),
+            title: t("toolchainStatus.aheadOfPinTip", { pinned: String(drift.pinned) }),
         });
     }
     if (drift.currency === "pin-behind-upstream") {
+        const versions = { pinned: String(drift.pinned), latest: String(drift.latest) };
         notes.push({
-            text: `pin ${drift.pinned} · upstream ${drift.latest}`,
+            text: t("toolchainStatus.pinUpstream", versions),
             // Behind the pin there IS something to do (update to the pin), so the note
             // must not say otherwise right above the Update button.
             title:
-                `AgentMux pins ${drift.pinned}; upstream has ${drift.latest}.` +
-                (drift.drift === "behind-pin" ? "" : " Nothing for you to do — this is ours to bump."),
+                t("toolchainStatus.pinUpstreamTip", versions) +
+                (drift.drift === "behind-pin" ? "" : ` ${t("toolchainStatus.oursToBump")}`),
         });
     }
     return notes;
@@ -101,10 +105,17 @@ export interface WidgetFacts {
 
 /** The card's dot and subtitle for an external widget. */
 export function widgetStatus(w: WidgetFacts, port: number): { tone: StatusTone; label: string; subtitle: string } {
-    if (w.running) return { tone: "ok", label: "Running", subtitle: `Running on port ${port}` };
-    if (w.cliLoading || w.healthLoading) return { tone: "busy", label: "Checking", subtitle: "Checking…" };
-    if (w.cliFound) return { tone: "idle", label: "Installed, not running", subtitle: "Installed, not running" };
-    const text = w.installKind === "manual" ? "Not detected" : "Not installed";
+    if (w.running) {
+        return { tone: "ok", label: t("swarm.bucket.running"), subtitle: t("toolchainStatus.runningOnPort", { port: String(port) }) };
+    }
+    if (w.cliLoading || w.healthLoading) {
+        return { tone: "busy", label: t("memory.dreams.state.checking"), subtitle: t("toolchain.prune.checking") };
+    }
+    if (w.cliFound) {
+        const stopped = t("toolchainStatus.installedNotRunning");
+        return { tone: "idle", label: stopped, subtitle: stopped };
+    }
+    const text = t(w.installKind === "manual" ? "toolchainStatus.notDetected" : "toolchainStatus.notInstalled");
     return { tone: "idle", label: text, subtitle: text };
 }
 

@@ -5,6 +5,7 @@
 // §6.3, §6.5; the stages: SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md §4). Pure: the section
 // and its tests share it.
 
+import { t as tr } from "@/app/i18n/i18n";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 import { resetLabel } from "@/util/reset-label";
 
@@ -12,16 +13,14 @@ import type { KanbanAfter, KanbanAgent, KanbanTask } from "./kanban-types";
 
 export type ColumnId = "backlog" | "research" | "specd" | "progress" | "needs" | "review" | "merged" | "released";
 
-export const COLUMNS: { id: ColumnId; label: string }[] = [
-    { id: "backlog", label: "Backlog" },
-    { id: "research", label: "In Research" },
-    { id: "specd", label: "Spec'd" },
-    { id: "progress", label: "In progress" },
-    { id: "needs", label: "Needs you" },
-    { id: "review", label: "Review" },
-    { id: "merged", label: "Merged" },
-    { id: "released", label: "Released" },
-];
+const COLUMN_IDS: readonly ColumnId[] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
+
+export const COLUMNS: { id: ColumnId; label: string }[] = COLUMN_IDS.map((id) => ({
+    id,
+    get label() {
+        return tr(`settings.kanban.source.${id}`);
+    },
+}));
 
 /** The ids in `value` that are columns, once each, in column order: what a pane's `kanban:collapsed` meta
  *  holds, whatever was written there. */
@@ -90,29 +89,30 @@ export function isSpecd(t: KanbanTask): boolean {
 
 /** A word for what a task is: "spec", "research" or "build" (any other kind, or none). */
 export function stageWord(t: KanbanTask): string {
-    return isResearchKind(t.kind) ? t.kind.trim().toLowerCase() : "build";
+    if (!isResearchKind(t.kind)) return tr("kanban.word.build");
+    return tr(t.kind.trim().toLowerCase() === "spec" ? "kanban.word.spec" : "kanban.word.research");
 }
 
 /** "out of quota until Sun 7:00 PM", or "out of quota" when the provider named no time. */
 export function quotaReason(resetsAtMs: number | null | undefined): string {
-    return resetsAtMs ? `out of quota until ${resetLabel(resetsAtMs)}` : "out of quota";
+    return resetsAtMs ? tr("kanban.reason.quotaUntil", { time: resetLabel(resetsAtMs) }) : tr("kanbanBoard.agentState.limited");
 }
 
 /** Why a task needs the operator, or null when it doesn't. The first line of its card in Needs you. */
 export function needsReason(t: KanbanTask): string | null {
     switch (t.state) {
         case "blocked":
-            return t.card.question ? `asks: ${t.card.question}` : "asks you something";
+            return t.card.question ? tr("kanban.reason.asks", { question: t.card.question }) : tr("kanban.reason.asksSomething");
         case "failed":
-            return `failed after ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}`;
+            return tr("kanban.reason.failed", { count: t.attempts });
         case "claimed": {
             const h = t.holder;
-            if (!h || h.state === "gone") return "agent closed";
-            if (h.state === "waiting") return "waiting on you";
+            if (!h || h.state === "gone") return tr("kanban.reason.closed");
+            if (h.state === "waiting") return tr("kanban.reason.waiting");
             if (h.state === "limited") return quotaReason(t.holder_unavailable?.resets_at_ms);
-            if (h.state === "signed_out") return "needs sign-in";
-            if (h.state === "error") return "agent errored";
-            if (h.state === "stopped") return "agent stopped";
+            if (h.state === "signed_out") return tr("kanban.reason.signIn");
+            if (h.state === "error") return tr("kanban.reason.errored");
+            if (h.state === "stopped") return tr("kanban.reason.stopped");
             return null;
         }
         default:
@@ -213,7 +213,7 @@ export function backlogGroups(
     }
     const out: BacklogGroup[] = [...groups.entries()].map(([key, list]) => ({
         key,
-        label: key || "Anyone",
+        label: key || tr("kanban.drawer.anyone"),
         agent: key ? agents.find((a) => a.name === key || (!!a.uid && a.uid === list[0]?.target_agent_uid)) : undefined,
         tasks: [...list].sort(backlogOrder),
     }));
@@ -265,9 +265,9 @@ export function ownerLabel(t: KanbanTask): string {
 /** Who asked for a task, in words. */
 export function requestedBy(t: KanbanTask): string {
     const c = t.card;
-    if (c.requested_by_kind === "operator") return c.filed_by ? `you, via ${c.filed_by}` : "you";
+    if (c.requested_by_kind === "operator") return c.filed_by ? tr("kanban.who.youVia", { who: c.filed_by }) : tr("kanban.who.you");
     if (c.requested_by_kind === "agent" && c.requested_by) return c.requested_by;
-    return c.filed_by || t.created_by || "unknown";
+    return c.filed_by || t.created_by || tr("kanban.who.unknown");
 }
 
 /** The checklist's progress, "3/7", or null without one. */
@@ -286,7 +286,7 @@ export interface RepoLane {
 
 /** A repository's name as a lane or card shows it: `owner/repo`, or a local folder's last part. */
 export function repoLabel(repo: string): string {
-    if (!repo) return "No repository";
+    if (!repo) return tr("kanban.noRepository");
     return repo.startsWith("local:") ? repo.replace(/^local:.*[\\/]/, "") : repo;
 }
 

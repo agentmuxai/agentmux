@@ -6,6 +6,7 @@
 // an agent is working, then closes the windows srv closed and opens the ones
 // waiting beside this one. Loaded when used, like window-close.ts.
 
+import { t } from "@/app/i18n/i18n";
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
 import { openModal } from "@/app/store/modalmodel";
 import {
@@ -27,11 +28,9 @@ import { atoms, getApi, pushNotification } from "@/store/global";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
-import { DONT_ASK_AGAIN, namesLine, warnsBeforeClosing } from "./window-close";
+import { DONT_ASK_AGAIN, warnsBeforeClosing, workingLine } from "./window-close";
 import { WindowCloseConfirm } from "./window-close-confirm";
 import { DeleteWorkspaceConfirm, WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
-
-const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function notify(type: "info" | "warning" | "error", title: string, message: string): void {
     pushNotification({
@@ -54,12 +53,9 @@ export const currentWorkspaceName = currentName;
 /** The warning before a switch closes `workspace` while agents in it work:
  *  "Korp and Loap are working. Close Default Workspace?" */
 export function switchWarningText(agents: WindowAgent[], workspace: string): { title: string; description: string } {
-    const working = agents.filter((a) => a.working).map((a) => a.name);
     return {
-        title: `${namesLine(working)} ${working.length === 1 ? "is" : "are"} working. Close ${workspace}?`,
-        description:
-            `This stops ${count(agents.length, "agent")}. ${workspace} keeps its windows, ` +
-            `and they open again, agents resuming, when you go back to it.`,
+        title: t("workspaces.switchTitle", { working: workingLine(agents), workspace }),
+        description: t("workspaces.switchStops", { count: agents.length, workspace }),
     };
 }
 
@@ -78,7 +74,7 @@ export async function confirmLeaving(): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
         openModal(WindowCloseConfirm, {
             ...switchWarningText(agents, currentName()),
-            confirmLabel: "Close and switch",
+            confirmLabel: t("workspaces.closeAndSwitch"),
             onConfirm: (dontAskAgain: boolean) => {
                 if (dontAskAgain) {
                     RpcApi.SetConfigCommand(TabRpcClient, DONT_ASK_AGAIN as any).catch(console.error);
@@ -120,7 +116,7 @@ async function switchWith(run: () => Promise<WorkspaceSwitched>, failure: string
 /** Open workspace `w`, closing the open one. */
 export async function switchWorkspace(w: Pick<UserWorkspaceInfo, "id" | "name" | "current">): Promise<void> {
     if (w.current) return;
-    await switchWith(() => WorkspaceService.SwitchUserWorkspace(w.id, windowId()), `Couldn't open ${w.name}`);
+    await switchWith(() => WorkspaceService.SwitchUserWorkspace(w.id, windowId()), t("workspaces.openFailed", { name: w.name }));
 }
 
 /** New Workspace…: ask for a name, then switch to a new workspace with the
@@ -128,12 +124,12 @@ export async function switchWorkspace(w: Pick<UserWorkspaceInfo, "id" | "name" |
 export async function newWorkspace(): Promise<void> {
     const list = await refreshWorkspaceList();
     openModal(WorkspaceNameModal, {
-        title: "New workspace",
-        description: `${currentName()} closes; it keeps its windows.`,
+        title: t("workspaces.newTitle"),
+        description: t("workspaces.closes", { name: currentName() }),
         initial: nextWorkspaceName(list.map((w) => w.name)),
-        confirmLabel: "Create",
+        confirmLabel: t("workspaces.create"),
         onSubmit: async (name: string) => {
-            await switchWith(() => WorkspaceService.CreateUserWorkspace(name, windowId()), "Couldn't create the workspace");
+            await switchWith(() => WorkspaceService.CreateUserWorkspace(name, windowId()), t("workspaces.createFailed"));
         },
     });
 }
@@ -142,8 +138,8 @@ export async function newWorkspace(): Promise<void> {
 export async function openWorkspacePicker(): Promise<void> {
     const list = await refreshWorkspaceList();
     openModal(WorkspacePickerModal, {
-        title: "Open workspace",
-        description: `${currentName()} closes; it keeps its windows.`,
+        title: t("workspaces.openTitle"),
+        description: t("workspaces.closes", { name: currentName() }),
         workspaces: list,
         onPick: (w: UserWorkspaceInfo) => void switchWorkspace(w),
     });
@@ -152,11 +148,11 @@ export async function openWorkspacePicker(): Promise<void> {
 /** Rename workspace…: the open one. */
 export function renameWorkspacePrompt(): void {
     openModal(WorkspaceNameModal, {
-        title: "Rename workspace",
+        title: t("workspaces.renameTitle"),
         initial: currentName(),
-        confirmLabel: "Rename",
+        confirmLabel: t("tabMenu.rename"),
         onSubmit: (name: string) =>
-            renameWorkspace(name).catch((err: unknown) => notify("error", "Couldn't rename the workspace", errorText(err))),
+            renameWorkspace(name).catch((err: unknown) => notify("error", t("workspaces.renameFailed"), errorText(err))),
     });
 }
 
@@ -165,23 +161,23 @@ export async function deleteWorkspace(w: UserWorkspaceInfo): Promise<void> {
     try {
         await WorkspaceService.DeleteUserWorkspace(w.id);
     } catch (err) {
-        notify("error", `Couldn't delete ${w.name}`, errorText(err));
+        notify("error", t("workspaces.deleteFailed", { name: w.name }), errorText(err));
         return;
     }
     await refreshWorkspaceList();
-    notify("info", `Deleted ${w.name}`, "Its agents are still in My Agents.");
+    notify("info", t("workspaces.deleted", { name: w.name }), t("workspaces.agentsKept"));
 }
 
 /** Delete workspace…: choose one of the others, then confirm. */
 export async function deleteWorkspacePrompt(): Promise<void> {
     const others = (await refreshWorkspaceList()).filter((w) => !w.current);
     if (others.length === 0) {
-        notify("info", "No other workspace to delete", `${currentName()} is open, and the open workspace can't be deleted.`);
+        notify("info", t("workspaces.noOther"), t("workspaces.openCantDelete", { name: currentName() }));
         return;
     }
     openModal(WorkspacePickerModal, {
-        title: "Delete workspace",
-        description: "The open workspace can't be deleted; open another one first.",
+        title: t("workspaceModals.delete.confirm"),
+        description: t("workspaces.openAnotherFirst"),
         workspaces: others,
         onPick: (w: UserWorkspaceInfo) =>
             openModal(DeleteWorkspaceConfirm, { workspace: w, onConfirm: () => deleteWorkspace(w) }),
@@ -196,12 +192,12 @@ export async function exportWorkspace(): Promise<void> {
     try {
         const result = await WorkspaceService.ExportUserWorkspace(path);
         if (result.warnings.length > 0) {
-            notify("warning", `Exported ${name} — check before sharing`, [result.path, ...result.warnings].join("\n"));
+            notify("warning", t("workspaces.exportedCheck", { name }), [result.path, ...result.warnings].join("\n"));
         } else {
-            notify("info", `Exported ${name}`, result.path);
+            notify("info", t("workspaces.exported", { name }), result.path);
         }
     } catch (err) {
-        notify("error", "Couldn't export the workspace", errorText(err));
+        notify("error", t("workspaces.exportFailed"), errorText(err));
     }
 }
 
@@ -220,7 +216,7 @@ export async function chooseWorkspaceImport(): Promise<ChosenImport | null> {
     try {
         return { path, preview: await WorkspaceService.PreviewImport(path) };
     } catch (err) {
-        notify("error", "Couldn't read the file", errorText(err));
+        notify("error", t("workspaces.readFailed"), errorText(err));
         return null;
     }
 }
@@ -239,11 +235,15 @@ export async function importChosenWorkspace({ path, preview }: ChosenImport, run
         });
         notes = r.notes ?? [];
         return r;
-    }, "Couldn't import the workspace");
+    }, t("workspaces.importFailed"));
     if (!switched) return;
     if (notes.length > 0) {
-        notify("warning", `Imported ${switched.name}`, notes.join("\n"));
+        notify("warning", t("workspaces.imported", { name: switched.name }), notes.join("\n"));
     } else {
-        notify("info", `Imported ${switched.name}`, `${count(preview.windows, "window")}, ${count(preview.tabs.length, "tab")}.`);
+        const counts = t("workspaces.importedCounts", {
+            windows: t("workspaceModals.import.windows", { count: preview.windows }),
+            tabs: t("workspaceModals.import.tabs", { count: preview.tabs.length }),
+        });
+        notify("info", t("workspaces.imported", { name: switched.name }), counts);
     }
 }
