@@ -12,6 +12,7 @@
  * (Phase 4); cloud installs arrive later as more hosts with their own `tier`.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { formatAgoPrecise } from "@/util/format-time";
 import type { UnavailableReason } from "@/app/store/agent-status";
 import type { AgentDisplayStatus } from "./swarm-view";
@@ -108,7 +109,15 @@ export function platformLabel(os: string | null | undefined): string | null {
     return os && Object.hasOwn(PLATFORM_LABELS, os) ? PLATFORM_LABELS[os] : null;
 }
 
-const BADGES: Record<RemoteHost["tier"], string> = { host: "this machine", lan: "LAN", cloud: "cloud" };
+const BADGES: Record<RemoteHost["tier"], string> = {
+    get host() {
+        return t("swarm.badge.thisMachine");
+    },
+    lan: "LAN",
+    get cloud() {
+        return t("swarm.badge.cloud");
+    },
+};
 const TIER_ORDER: Record<RemoteHost["tier"], number> = { host: 0, lan: 1, cloud: 2 };
 
 /**
@@ -209,13 +218,57 @@ export interface RemoteChip {
 }
 
 const REMOTE_CHIPS: Record<RemoteAgentState, RemoteChip> = {
-    working: { status: "working", awaitingUser: false, label: "Working" },
-    waiting: { status: "working", awaitingUser: true, label: "Waiting for an answer" },
-    idle: { status: "idle", awaitingUser: false, label: "Idle" },
-    stopped: { status: "idle", awaitingUser: false, label: "Stopped" },
-    error: { status: "error", awaitingUser: false, label: "Exited with an error" },
-    limited: { status: "idle", awaitingUser: false, label: "Out of quota", unavailable: "limited" },
-    signed_out: { status: "idle", awaitingUser: false, label: "Signed out", unavailable: "signed_out" },
+    working: {
+        status: "working",
+        awaitingUser: false,
+        get label() {
+            return t("atlas.state.working");
+        },
+    },
+    waiting: {
+        status: "working",
+        awaitingUser: true,
+        get label() {
+            return t("atlas.state.waiting");
+        },
+    },
+    idle: {
+        status: "idle",
+        awaitingUser: false,
+        get label() {
+            return t("atlas.state.idle");
+        },
+    },
+    stopped: {
+        status: "idle",
+        awaitingUser: false,
+        get label() {
+            return t("atlas.state.stopped");
+        },
+    },
+    error: {
+        status: "error",
+        awaitingUser: false,
+        get label() {
+            return t("atlas.state.error");
+        },
+    },
+    limited: {
+        status: "idle",
+        awaitingUser: false,
+        unavailable: "limited",
+        get label() {
+            return t("atlas.state.limited");
+        },
+    },
+    signed_out: {
+        status: "idle",
+        awaitingUser: false,
+        unavailable: "signed_out",
+        get label() {
+            return t("atlas.state.signedOut");
+        },
+    },
 };
 
 /**
@@ -241,5 +294,5 @@ export function remoteLine(line: string | null | undefined, stale: boolean): str
 
 /** "seen 2m ago" for a stale section, from Unix ms. */
 export function seenAgo(seenAtMs: number, nowMs: number): string {
-    return `seen ${formatAgoPrecise(seenAtMs, nowMs)}`;
+    return t("swarm.remote.seen", { ago: formatAgoPrecise(seenAtMs, nowMs) });
 }

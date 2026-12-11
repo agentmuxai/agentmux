@@ -51,14 +51,14 @@ export function HistoryCharts(props: {
 }): JSX.Element {
     const series = (): Series[] => [
         {
-            label: "Memory",
+            label: t("tower.view.memory"),
             value: (p) => p.mem,
             format: (v) => formatMem(v),
             floor: 64 * 1024 * 1024,
             color: "var(--sysinfo-mem-color)",
         },
         {
-            label: "CPU",
+            label: t("tower.view.cpu"),
             value: (p) => (p.cpu == null ? undefined : props.cpuPercent(p.cpu)),
             // Back from percent to the pane's own CPU format.
             format: (v) => (v == null ? "—" : props.formatCpu(v / props.cpuPercent(1))),

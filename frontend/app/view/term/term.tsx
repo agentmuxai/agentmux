@@ -37,6 +37,7 @@ import { useZoomAnchor } from "@/app/store/zoom-anchor";
 import { termZoomAnchor, type ZoomTerminal } from "./term-zoom-anchor";
 import type { ConnStatus } from "@/types/rpc/ConnStatus";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 import { deferWhileSizesHeld } from "@/app/platform/pane-size-hold";
 
 // TermResyncHandler: watches connection status changes and resyncs the terminal controller.
@@ -342,16 +343,16 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
     onMount(() => {
         const dispose = registerFileDropTarget(blockId, {
             accept(drag) {
-                if (!dndEnabled()) return { ok: false, reason: "File drop is turned off (dnd:enabled)" };
+                if (!dndEnabled()) return { ok: false, reason: t("termView.drop.off") };
                 const cwd = paneWorkdir(blockId);
-                const what = drag.count > 0 ? fileCount(drag.count) : "files";
+                const what = drag.count > 0 ? fileCount(drag.count) : t("termView.drop.files");
                 return cwd
-                    ? { ok: true, message: `Copy ${what} to ${cwd}`, icon: "fa-copy" }
-                    : { ok: false, reason: "No working directory for this terminal" };
+                    ? { ok: true, message: t("termView.drop.copy", { what, cwd }), icon: "fa-copy" }
+                    : { ok: false, reason: t("termView.drop.noWorkdir") };
             },
             async drop({ paths, files }) {
                 await copyIntoWorkdir(blockId, paths.length > 0 ? { paths } : { files }, {
-                    paneKind: "terminal pane",
+                    paneKind: t("termView.drop.paneKind"),
                     concurrency: dndConcurrency(),
                 });
             },
@@ -479,7 +480,7 @@ function buildTermPaneChromeModel(anchorBlockId: string, nodeModel: NodeModel): 
                 <div class="absolute inset-0 z-0 pointer-events-none" style={termBg()} />
             </Show>
             <Show when={runtimeLabel()}>
-                <div class="agent-runtime-badge" {...tip("Agent running time")}>
+                <div class="agent-runtime-badge" {...tip(t("termView.agentRunningTime"))}>
                     {runtimeLabel()}
                 </div>
             </Show>
@@ -495,7 +496,9 @@ function buildTermPaneChromeModel(anchorBlockId: string, nodeModel: NodeModel): 
 export const terminalPaneTab: PaneTabManifest = {
     apiVersion: 1,
     view: "term",
-    label: "Terminal",
+    get label() {
+        return t("deeplinks.views.term");
+    },
     icon: "terminal",
     defaultColor: "blue",
     capabilities: {

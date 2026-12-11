@@ -366,8 +366,8 @@ type RowState = ReturnType<typeof createRowState>;
 function onAgentRowContextMenu(s: RowState, e: MouseEvent) {
     showCopyContextMenu(
         [
-            { label: "Copy agent name", value: s.node().agentName },
-            { label: "Copy block ID", value: s.node().blockId },
+            { label: t("swarm.copy.agentName"), value: s.node().agentName },
+            { label: t("swarm.copy.blockId"), value: s.node().blockId },
         ],
         e,
         stopReceivingItems(s.registrationFlag())
@@ -557,7 +557,7 @@ function TodoRow({ todo }: { todo: TodoItem }): JSX.Element {
     return (
         <div
             classList={{ "swarm-todo-row": true, [`swarm-todo-row--${status()}`]: true }}
-            onContextMenu={(e) => showCopyContextMenu([{ label: "Copy todo text", value: todo.text }], e)}
+            onContextMenu={(e) => showCopyContextMenu([{ label: t("swarm.copy.todoText"), value: todo.text }], e)}
         >
             <span class="swarm-todo-sigil">{TODO_SIGIL[status()]}</span>
             <span class="swarm-todo-text" {...tip(todo.text)}>
@@ -658,10 +658,10 @@ function ShellRow({ shell }: { shell: ActiveShell }): JSX.Element {
             onContextMenu={(e) =>
                 showCopyContextMenu(
                     [
-                        { label: "Copy command", value: shell.cmd },
+                        { label: t("toolchain.detail.copyCommand"), value: shell.cmd },
                         // `title` defaults to `cmd` server-side — only offer it when it's a distinct caller-supplied label.
-                        { label: "Copy title", value: shell.title !== shell.cmd ? shell.title : null },
-                        { label: "Copy shell ID", value: shell.shell_id },
+                        { label: t("drone.copy.title"), value: shell.title !== shell.cmd ? shell.title : null },
+                        { label: t("swarm.copy.shellId"), value: shell.shell_id },
                     ],
                     e
                 )
@@ -766,7 +766,7 @@ function LongRunningRow({ row }: { row: LongRunningToolRow }): JSX.Element {
         <div
             class="swarm-longrunning-row"
             {...tip(row.title)}
-            onContextMenu={(e) => showCopyContextMenu([{ label: "Copy command", value: row.title }], e)}
+            onContextMenu={(e) => showCopyContextMenu([{ label: t("toolchain.detail.copyCommand"), value: row.title }], e)}
         >
             <span class="swarm-longrunning-title">{row.title}</span>
             <span class="swarm-longrunning-elapsed">{elapsed()}</span>
@@ -799,17 +799,17 @@ function CronBucket({ rows }: { rows: ActiveCron[] }): JSX.Element {
 }
 
 function formatLastFired(unixSec: number | null): string {
-    if (unixSec == null) return "never fired";
+    if (unixSec == null) return t("swarm.cron.neverFired");
     const deltaMin = Math.floor((Date.now() - unixSec * 1000) / 60_000);
-    if (deltaMin < 1) return "just now";
-    if (deltaMin < 60) return `${deltaMin}m ago`;
+    if (deltaMin < 1) return t("swarm.registration.agoNow");
+    if (deltaMin < 60) return t("ageShort.minutes", { n: String(deltaMin) });
     const deltaHr = Math.floor(deltaMin / 60);
-    if (deltaHr < 24) return `${deltaHr}h ago`;
-    return `${Math.floor(deltaHr / 24)}d ago`;
+    if (deltaHr < 24) return t("ageShort.hours", { n: String(deltaHr) });
+    return t("ageShort.days", { n: String(Math.floor(deltaHr / 24)) });
 }
 
 /** `last_miss_reason` (backend/cron/mod.rs `FireOutcome::miss_reason`) in a few words. */
-const MISS_REASON_TEXT: Record<string, string> = { target_stopped: "agent not running", target_missing: "no target" };
+const MISS_REASON_KEYS: Record<string, string> = { target_stopped: "swarm.cron.notRunning", target_missing: "swarm.cron.noTarget" };
 
 function CronRow({ cron }: { cron: ActiveCron }): JSX.Element {
     // 60s tick — "last fired" doesn't need per-second granularity like a
@@ -825,7 +825,10 @@ function CronRow({ cron }: { cron: ActiveCron }): JSX.Element {
     // Fires that reached no one don't count above; say so instead of looking healthy.
     const missedLabel = createMemo(() =>
         cron.missed_count
-            ? `missed ${cron.missed_count} · ${MISS_REASON_TEXT[cron.last_miss_reason ?? ""] ?? "not delivered"}`
+            ? t("swarm.cron.missed", {
+                  n: String(cron.missed_count),
+                  reason: t(MISS_REASON_KEYS[cron.last_miss_reason ?? ""] ?? "swarm.cron.notDelivered"),
+              })
             : ""
     );
 
@@ -836,10 +839,10 @@ function CronRow({ cron }: { cron: ActiveCron }): JSX.Element {
             onContextMenu={(e) =>
                 showCopyContextMenu(
                     [
-                        { label: "Copy name", value: cron.name },
-                        { label: "Copy schedule", value: cron.expression },
-                        { label: "Copy target agent", value: cron.target },
-                        { label: "Copy cron ID", value: cron.id },
+                        { label: t("swarm.copy.name"), value: cron.name },
+                        { label: t("swarm.copy.schedule"), value: cron.expression },
+                        { label: t("swarm.copy.targetAgent"), value: cron.target },
+                        { label: t("swarm.copy.cronId"), value: cron.id },
                     ],
                     e
                 )
@@ -911,8 +914,8 @@ function WorkflowDispatchRow({ group, model }: { group: WorkflowDispatch; model:
                 onContextMenu={(e) =>
                     showCopyContextMenu(
                         [
-                            { label: "Copy name", value: group.name },
-                            { label: "Copy workflow ID", value: group.dispatchId },
+                            { label: t("swarm.copy.name"), value: group.name },
+                            { label: t("swarm.copy.workflowId"), value: group.dispatchId },
                         ],
                         e
                     )
@@ -1197,10 +1200,10 @@ function SubagentRow({
                 onContextMenu={(e) =>
                     showCopyContextMenu(
                         [
-                            { label: "Copy name", value: displayLabel() },
+                            { label: t("swarm.copy.name"), value: displayLabel() },
                             // Already inside the label when there's no display_name — only offer it as its own entry when distinct.
-                            { label: "Copy slug", value: sub.slug && sub.slug !== displayLabel() ? sub.slug : null },
-                            { label: "Copy agent ID", value: sub.agent_id },
+                            { label: t("swarm.copy.slug"), value: sub.slug && sub.slug !== displayLabel() ? sub.slug : null },
+                            { label: t("swarm.copy.agentId"), value: sub.agent_id },
                         ],
                         e
                     )

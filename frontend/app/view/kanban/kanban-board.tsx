@@ -491,7 +491,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
             </For>
             <Show when={stage.takes.includes("backlog") && !groups(stage).some((g) => g.key === "")}>
                 <BacklogGroupView
-                    group={{ key: "", label: "Anyone", agent: undefined, tasks: [] }}
+                    group={{ key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
                     model={props.model}
                     now={props.now}
                     agents={props.agents}

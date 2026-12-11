@@ -7,6 +7,7 @@ import { slotRoleColor } from "@/app/block/pane-color-scheme";
 import { isLightThemeActive } from "@/app/block/pane-identity";
 import { slotOf } from "@/app/theme/palette";
 import { profileById } from "./browser-profiles";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * The colour a profile's mark takes where it is drawn straight on the app's chrome (a tab's dot, the toolbar's
@@ -25,10 +26,10 @@ export function profileMarkColor(color: string | undefined): string | undefined 
  * the neutral's line tone (`profileMarkColor`).
  */
 export function identityBadge(id: BrowserIdentity): PaneTabBadge | undefined {
-    if (id.kind === "incognito") return { color: "var(--secondary-text-color)", label: "Incognito" };
+    if (id.kind === "incognito") return { color: "var(--secondary-text-color)", label: t("browserBadge.incognito") };
     if (id.kind === "profile") {
         const profile = profileById(id.id);
-        return { color: profileMarkColor(profile?.color) ?? "var(--accent-color)", label: profile?.name ?? "Browser profile" };
+        return { color: profileMarkColor(profile?.color) ?? "var(--accent-color)", label: profile?.name ?? t("browserBadge.profile") };
     }
     return undefined;
 }

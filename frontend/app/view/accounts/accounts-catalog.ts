@@ -16,6 +16,7 @@ import type { AccountKind, AccountProvider } from "@/app/view/identity/identity-
 
 import { CLI_SIGN_INS } from "./cli-sign-ins";
 import { GITHUB_APP_CHOICE, GITHUB_TOKEN_CHOICE } from "./github-account-copy";
+import { t } from "@/app/i18n/i18n";
 
 export type AuthMode = "oauth" | "key";
 
@@ -87,6 +88,6 @@ export const SERVICE_CATALOG: ServiceTile[] = [
 export function modeLabel(mode: AuthMode, provider?: AccountProvider): { title: string; sub: string } {
     if (provider === "github") return mode === "oauth" ? GITHUB_APP_CHOICE : GITHUB_TOKEN_CHOICE;
     return mode === "oauth"
-        ? { title: "Connect with OAuth", sub: "Browser login — no key to manage" }
-        : { title: "Add API key / token", sub: "Validated & stored in your Vault" };
+        ? { title: t("accountsCatalog.oauthTitle"), sub: t("accountsCatalog.oauthSub") }
+        : { title: t("accountsCatalog.keyTitle"), sub: t("accountsCatalog.keySub") };
 }

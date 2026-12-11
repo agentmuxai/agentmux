@@ -82,18 +82,26 @@ function peaks(inLabel: string, inStats: WindowStats | null, outLabel: string, o
         inStats ? `${inLabel} ${formatRate(inStats.max)}` : "",
         outStats ? `${outLabel} ${formatRate(outStats.max)}` : "",
     ].filter(Boolean);
-    return parts.length ? `peak ${parts.join("  ")}` : "";
+    return parts.length ? t("sysinfoTile.peak", { parts: parts.join("  ") }) : "";
 }
 
 function lowHigh(s: WindowStats | null, f: (v: number) => string): string {
     return s ? `${f(s.min)} – ${f(s.max)}` : "";
 }
 
+/** The memory tile's figure: what is used now, "of" the total when the machine reports one. */
+function memoryNow(used: WindowStats, total: WindowStats | null): string {
+    const now = formatGB(used.now);
+    return total ? t("tower.kind.memOf", { used: now, total: formatGB(total.now) }) : now;
+}
+
 // Built once: a list made again on every sample would make <For> build every
 // tile and its sparkline again each second.
 const TILES: Tile[] = [
     {
-        name: "CPU",
+        get name() {
+            return t("sysinfo.cpu");
+        },
         value: (s) => (s.cpu ? pct(s.cpu.now) : "–"),
         range: (s) => lowHigh(s.cpu, pct),
         sparkKey: "cpu",
@@ -102,8 +110,10 @@ const TILES: Tile[] = [
         range0: () => [0, 100],
     },
     {
-        name: "Memory",
-        value: (s) => (s.mem ? `${formatGB(s.mem.now)}${s.total ? ` of ${formatGB(s.total.now)}` : ""}` : "–"),
+        get name() {
+            return t("tower.view.memory");
+        },
+        value: (s) => (s.mem ? memoryNow(s.mem, s.total) : "–"),
         range: (s) => lowHigh(s.mem, formatGB),
         sparkKey: "mem:used",
         color: MEM,
@@ -111,7 +121,9 @@ const TILES: Tile[] = [
         range0: (r) => yRange(r, "mem:used", DefaultPlotMeta["mem:used"]),
     },
     {
-        name: "Network",
+        get name() {
+            return t("sysinfoView.network");
+        },
         value: (s) => (s.recv || s.sent ? `↓ ${formatRate(s.recv?.now)}  ↑ ${formatRate(s.sent?.now)}` : "–"),
         range: (s) => peaks("↓", s.recv, "↑", s.sent),
         sparkKey: "net:bytesrecv",
@@ -120,9 +132,14 @@ const TILES: Tile[] = [
         range0: (r) => yRange(r, "net:bytesrecv", DefaultPlotMeta["net:bytesrecv"]),
     },
     {
-        name: "Disk",
-        value: (s) => (s.read || s.write ? `R ${formatRate(s.read?.now)}  W ${formatRate(s.write?.now)}` : "–"),
-        range: (s) => peaks("R", s.read, "W", s.write),
+        get name() {
+            return t("sysinfoView.disk");
+        },
+        value: (s) =>
+            s.read || s.write
+                ? `${t("systemStats.read")} ${formatRate(s.read?.now)}  ${t("systemStats.write")} ${formatRate(s.write?.now)}`
+                : "–",
+        range: (s) => peaks(t("systemStats.read"), s.read, t("systemStats.write"), s.write),
         sparkKey: "disk:read",
         color: IN,
         format: formatRate,
@@ -131,12 +148,12 @@ const TILES: Tile[] = [
 ];
 
 const NET_SERIES: SeriesSpec[] = [
-    { key: "net:bytesrecv", label: "In", color: IN },
-    { key: "net:bytessent", label: "Out", color: OUT, below: true },
+    { key: "net:bytesrecv", get label() { return t("sysinfo.focus.in"); }, color: IN },
+    { key: "net:bytessent", get label() { return t("sysinfo.focus.out"); }, color: OUT, below: true },
 ];
 const DISK_SERIES: SeriesSpec[] = [
-    { key: "disk:read", label: "Read", color: IN },
-    { key: "disk:write", label: "Write", color: OUT, below: true },
+    { key: "disk:read", get label() { return t("sysinfo.focus.read"); }, color: IN },
+    { key: "disk:write", get label() { return t("sysinfo.focus.write"); }, color: OUT, below: true },
 ];
 
 /** Everything's tiles: each area's figure now, its low and high, and a sparkline. */
@@ -194,25 +211,32 @@ export function MeasureTable(props: { plotData: DataItem[]; focus?: AreaChoice; 
                 avg: st ? f(st.avg) : "–",
             };
         };
-        const cores = coreKeys(data[data.length - 1]).map((k) => line(`Core ${k.slice(4)}`, k, pct));
+        const coreName = (n: string) => t("cpuCores.coreRow", { n });
+        const cores = coreKeys(data[data.length - 1]).map((k) => line(coreName(k.slice(4)), k, pct));
         const mem = [
-            line("Memory used", "mem:used", formatGB),
-            line("Memory available", "mem:available", formatGB),
-            line("Memory committed", "mem:commit:used", formatGB),
+            line(t("sysinfo.memoryUsed"), "mem:used", formatGB),
+            line(t("sysinfoMeasure.memoryAvailable"), "mem:available", formatGB),
+            line(t("sysinfoMeasure.memoryCommitted"), "mem:commit:used", formatGB),
         ];
-        const net = [line("Network in", "net:bytesrecv", formatRate), line("Network out", "net:bytessent", formatRate)];
-        const disk = [line("Disk read", "disk:read", formatRate), line("Disk write", "disk:write", formatRate)];
+        const net = [
+            line(t("sysinfoMeasure.networkIn"), "net:bytesrecv", formatRate),
+            line(t("sysinfoMeasure.networkOut"), "net:bytessent", formatRate),
+        ];
+        const disk = [
+            line(t("sysinfoMeasure.diskRead"), "disk:read", formatRate),
+            line(t("sysinfoMeasure.diskWrite"), "disk:write", formatRate),
+        ];
         if (props.keys) {
             return props.keys.map((k) => {
                 const meta = DefaultPlotMeta[k];
                 const core = /^cpu:(\d+)$/.exec(k);
-                const name = meta?.name ?? (core ? `Core ${core[1]}` : k);
+                const name = meta?.name ?? (core ? coreName(core[1]) : k);
                 return line(name, k, core ? pct : unitFormat(meta));
             });
         }
         switch (props.focus) {
             case "cpu":
-                return [line("CPU", "cpu", pct), ...cores];
+                return [line(t("sysinfo.cpu"), "cpu", pct), ...cores];
             case "mem":
                 return mem.filter((r) => r.now !== "–");
             case "net":
@@ -220,7 +244,7 @@ export function MeasureTable(props: { plotData: DataItem[]; focus?: AreaChoice; 
             case "disk":
                 return disk;
             default:
-                return [line("CPU", "cpu", pct), mem[0], ...net, ...disk, ...cores];
+                return [line(t("sysinfo.cpu"), "cpu", pct), mem[0], ...net, ...disk, ...cores];
         }
     });
     return (
@@ -259,7 +283,7 @@ function EverythingCharts(props: ChartProps): JSX.Element {
         <div class="sysinfo-overview-charts">
             <TimeChart
                 plotData={rows()}
-                series={[{ key: "cpu", label: "CPU", color: CPU }]}
+                series={[{ key: "cpu", label: t("sysinfo.cpu"), color: CPU }]}
                 yRange={() => [0, 100]}
                 format={pct}
                 targetLen={props.targetLen}
@@ -282,7 +306,7 @@ function EverythingCharts(props: ChartProps): JSX.Element {
             </Show>
             <TimeChart
                 plotData={rows()}
-                series={[{ key: "mem:used", label: "Memory", color: MEM }]}
+                series={[{ key: "mem:used", label: t("tower.view.memory"), color: MEM }]}
                 yRange={(r) => yRange(r, "mem:used", DefaultPlotMeta["mem:used"])}
                 format={formatGB}
                 targetLen={props.targetLen}
