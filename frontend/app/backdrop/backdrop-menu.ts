@@ -58,7 +58,7 @@ export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMe
     return [
         ...offNotice(),
         {
-            label: "None",
+            label: t("settingsWidgetColors.none"),
             checked: !record(blockData),
             live: () => ({ checked: !record(now()) }),
             keepOpen: true,
@@ -73,7 +73,7 @@ export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMe
 
 /** The "Backdrop" row of the header menu: the rows above, as a submenu. */
 export function backdropSubmenuItem(blockData: Block, live?: LiveBlock): ContextMenuItem {
-    return { label: "Backdrop", icon: MENU_ICON.paneColor, type: "submenu", submenu: backdropMenuItems(blockData, live) };
+    return { label: t("backdropMenu.title"), icon: MENU_ICON.paneColor, type: "submenu", submenu: backdropMenuItems(blockData, live) };
 }
 
 /** The palette's "Backdrop": the same rows as a menu on the pane's own frame, as the header menu opens them. */

@@ -8,26 +8,27 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { keyLabelWords } from "@/app/keybindings/help";
 import { gestureLabels, tipLabel, tipsFor, type TipArea } from "@/app/keybindings/tips";
 import { getPlatform } from "@/util/platformutil";
+import { t } from "@/app/i18n/i18n";
 
 /** The pane-header icons, each with the command its shortcut comes from. */
 const HEADER_ICONS: { icon: string; label: string; command?: string }[] = [
-    { icon: "fa-regular fa-window-maximize", label: "Maximize a pane", command: "pane:magnify" },
-    { icon: "fa-laptop", label: "Change connection", command: "pane:changeConnection" },
-    { icon: "fa-cog", label: "Pane Settings" },
-    { icon: "fa-xmark", label: "Close pane", command: "pane:close" },
+    { icon: "fa-regular fa-window-maximize", get label() { return t("quicktips.icon.maximizePane"); }, command: "pane:magnify" },
+    { icon: "fa-laptop", get label() { return t("quicktips.icon.changeConnection"); }, command: "pane:changeConnection" },
+    { icon: "fa-cog", get label() { return t("quicktips.icon.paneSettings"); } },
+    { icon: "fa-xmark", get label() { return t("blockCrash.close"); }, command: "pane:close" },
 ];
 
 const MORE_TIPS: { icon: string; lead: string; text: string }[] = [
-    { icon: "fa-cog", lead: "Web View", text: "Click the gear in the web view to set your homepage" },
-    { icon: "fa-cog", lead: "Terminal", text: "Click the gear in the terminal to set your terminal theme and font size" },
+    { icon: "fa-cog", get lead() { return t("quicktips.tip.webView"); }, get text() { return t("quicktips.tip.webViewText"); } },
+    { icon: "fa-cog", get lead() { return t("deeplinks.views.term"); }, get text() { return t("quicktips.tip.terminalText"); } },
 ];
 
 const HELP_LINKS: { icon: string; label: string; href: string }[] = [
-    { icon: "fa-brands fa-discord", label: "Join Our Discord", href: "https://agentmux.ai/discord" },
-    { icon: "fa-solid fa-sliders", label: "Configuration Options", href: "https://docs.agentmux.ai/config" },
-    { icon: "fa-solid fa-keyboard", label: "All Keybindings", href: "https://docs.agentmux.ai/keybindings" },
-    { icon: "fa-solid fa-book", label: "Full Documentation", href: "https://docs.agentmux.ai" },
-    { icon: "fa-solid fa-bug", label: "Report Bugs & Issues", href: "https://github.com/agentmuxai/agentmux/issues/new" },
+    { icon: "fa-brands fa-discord", get label() { return t("quicktips.link.discord"); }, href: "https://agentmux.ai/discord" },
+    { icon: "fa-solid fa-sliders", get label() { return t("quicktips.link.config"); }, href: "https://docs.agentmux.ai/config" },
+    { icon: "fa-solid fa-keyboard", get label() { return t("quicktips.link.keybindings"); }, href: "https://docs.agentmux.ai/keybindings" },
+    { icon: "fa-solid fa-book", get label() { return t("quicktips.link.docs"); }, href: "https://docs.agentmux.ai" },
+    { icon: "fa-solid fa-bug", get label() { return t("quicktips.link.bugs"); }, href: "https://github.com/agentmuxai/agentmux/issues/new" },
 ];
 
 /** What the Help pane shows for the words typed in its filter: each card's items, and whether nothing is left. */
@@ -37,7 +38,7 @@ export function createQuickTips(props: { filter?: string }) {
     const matches = (...texts: string[]) => matchesEveryWord(query(), ...texts);
 
     const headerIcons = createMemo(() =>
-        HEADER_ICONS.filter((it) => matches("Header Icons", it.label, keyLabelWords(it.command ? shortcutFor(it.command) : "")))
+        HEADER_ICONS.filter((it) => matches(t("quicktips.headerIcons"), it.label, keyLabelWords(it.command ? shortcutFor(it.command) : "")))
     );
     const shortcutSections = createMemo(() =>
         shortcutHelp()
@@ -47,7 +48,7 @@ export function createQuickTips(props: { filter?: string }) {
             }))
             .filter((section) => section.entries.length > 0)
     );
-    const tips = createMemo(() => MORE_TIPS.filter((t) => matches("More Tips", t.lead, t.text)));
+    const tips = createMemo(() => MORE_TIPS.filter((tip) => matches(t("quicktips.moreTips"), tip.lead, tip.text)));
     // The hidden tips (keybindings/tips.ts), grouped by area in table order.
     const gestureSections = createMemo(() => {
         const platform = keyPlatform();
@@ -55,12 +56,12 @@ export function createQuickTips(props: { filter?: string }) {
         for (const tip of tipsFor(getPlatform())) {
             const keys = gestureLabels(tip, platform);
             const label = tipLabel(tip, platform);
-            if (!matches("Mouse and gestures", tip.area, label, tip.where ?? "", ...keys.flat().map(keyLabelWords))) continue;
+            if (!matches(t("quicktips.gestures"), tip.area, label, tip.where ?? "", ...keys.flat().map(keyLabelWords))) continue;
             byArea.set(tip.area, [...(byArea.get(tip.area) ?? []), { label, where: tip.where, keys }]);
         }
         return [...byArea.entries()].map(([area, entries]) => ({ area, entries }));
     });
-    const links = createMemo(() => HELP_LINKS.filter((l) => matches("Need More Help", l.label)));
+    const links = createMemo(() => HELP_LINKS.filter((l) => matches(t("quicktips.needHelp"), l.label)));
     const nothing = () =>
         headerIcons().length === 0 &&
         shortcutSections().length === 0 &&

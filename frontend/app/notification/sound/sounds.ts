@@ -20,6 +20,8 @@
  * takes to upgrade.
  */
 
+import { t } from "@/app/i18n/i18n";
+
 export type SoundId =
     | "agent.turn.complete"
     | "agent.turn.error"
@@ -64,7 +66,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
     "agent.turn.complete": {
         id: "agent.turn.complete",
         source: "event",
-        label: "Agent turn completed",
+        get label() { return t("sounds.label.turnCompleted"); },
         category: "success",
         settingKey: "notify:sound:agent.turn.complete",
         coalesceMs: 300,
@@ -72,7 +74,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
     "agent.turn.error": {
         id: "agent.turn.error",
         source: "event",
-        label: "Agent turn errored",
+        get label() { return t("sounds.label.turnErrored"); },
         category: "error",
         settingKey: "notify:sound:agent.turn.error",
         coalesceMs: 300,
@@ -80,7 +82,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
     "agent.turn.interrupted": {
         id: "agent.turn.interrupted",
         source: "event",
-        label: "Agent turn interrupted",
+        get label() { return t("sounds.label.turnInterrupted"); },
         category: "warning",
         settingKey: "notify:sound:agent.turn.interrupted",
         coalesceMs: 300,
@@ -88,7 +90,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
     "agent.message.accepted": {
         id: "agent.message.accepted",
         source: "event",
-        label: "Pending message accepted",
+        get label() { return t("sounds.label.messageAccepted"); },
         category: "info",
         settingKey: "notify:sound:agent.message.accepted",
         coalesceMs: 150,
@@ -96,7 +98,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
     "agent.message.rejected": {
         id: "agent.message.rejected",
         source: "event",
-        label: "Pending message rejected",
+        get label() { return t("sounds.label.messageRejected"); },
         category: "warning",
         settingKey: "notify:sound:agent.message.rejected",
         coalesceMs: 150,
@@ -104,7 +106,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
     "agent.waiting.for.input": {
         id: "agent.waiting.for.input",
         source: "ask",
-        label: "An agent is waiting for you",
+        get label() { return t("sounds.label.waiting"); },
         category: "info",
         settingKey: "notify:sound:agent.waiting.for.input",
         // No coalesceMs — the waiting player is looping, not one-shot;

@@ -16,6 +16,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { getApi, pushNotification, removeNotificationById } from "@/store/global";
 import { createSignal } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 export type Incident = {
     id: string;
@@ -40,7 +41,7 @@ export function incidentMessage(i: Incident): string {
     if (i.cause) parts.push(i.cause);
     // Each `did` line is a whole sentence saying what AgentMux did or kept.
     if (i.did?.length) parts.push(i.did.join(" "));
-    if (i.lost?.length) parts.push(`May be lost: ${i.lost.join(" ")}`);
+    if (i.lost?.length) parts.push(t("incidents.mayBeLost", { items: i.lost.join(" ") }));
     return parts.join(" ");
 }
 
@@ -53,7 +54,7 @@ export function incidentNotification(i: Incident, earlier: readonly string[] = [
         persistent: true,
         type: "warning",
         icon: "triangle-exclamation",
-        title: times > 1 ? `${i.what} (${times} times)` : i.what,
+        title: times > 1 ? t("incidents.repeated", { what: i.what, count: times }) : i.what,
         message: incidentMessage(i),
         timestamp: new Date(i.at_ms).toLocaleString(),
         onClose: () => {

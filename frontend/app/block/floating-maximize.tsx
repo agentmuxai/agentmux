@@ -20,6 +20,7 @@ import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import type { JSX } from "solid-js";
 import { createMemo, onCleanup, onMount } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 /** How long a burst of resizes must go quiet before the page asks the host whether the window is
  *  maximized: a maximize or restore arrives as several resizes while the window animates. */
@@ -96,7 +97,7 @@ export function FloatingMaximizeButton(props: { label: string; blockId: string }
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: maximized() ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
-        title: maximized() ? "Restore" : "Maximize",
+        title: maximized() ? t("paneControls.restore") : t("windowControls.maximize"),
         click: () => {
             getApi().windows.toggleFloatingMaximize(props.label, props.blockId).catch(console.error);
         },

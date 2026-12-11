@@ -66,7 +66,7 @@ const paneCloseProbe: PaneCloseProbe = {
         (await RpcApi.AgentProcessListCommand(TabRpcClient, { block_id: blockId })).processes.length,
     name: (blockId) => {
         const meta = MOS.getObjectValue<MuxObj>(MOS.makeORef("block", blockId))?.meta;
-        return (meta?.["agentName"] as string) || (meta?.["agentId"] as string) || "An agent";
+        return (meta?.["agentName"] as string) || (meta?.["agentId"] as string) || t("browser.attention.anAgent");
     },
 };
 
@@ -74,7 +74,7 @@ const paneCloseProbe: PaneCloseProbe = {
 function notKept(why: string): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Not closed",
+        title: t("tabContent.notClosed"),
         message: why,
         timestamp: new Date().toISOString(),
         type: "info",
@@ -123,7 +123,7 @@ async function onNodeDelete(data: TabLayoutData) {
         pushFlashError({
             id: "",
             icon: "triangle-exclamation",
-            title: "Couldn't fully close the pane",
+            title: t("tabContent.closeFailed"),
             message: String(err),
             expiration: Date.now() + 10_000,
         });

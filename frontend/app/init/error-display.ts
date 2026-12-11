@@ -46,6 +46,7 @@
 // surface 4 — transport="dom" since the IPC bridge is exactly what's down.
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
 import { formatErrorReport } from "@/app/errors/error-report";
+import { t } from "@/app/i18n/i18n";
 
 const RELOAD_KEY = "amux-startup-recover-reloads";
 const MAX_RELOADS = 3;
@@ -290,11 +291,11 @@ function showReconnecting(attempt: number, max: number): void {
     spinner.style.cssText = "font-size:34px;animation:am-spin 1s linear infinite;";
 
     const label = document.createElement("div");
-    label.textContent = "Reconnecting to AgentMux…";
+    label.textContent = t("startupError.reconnecting");
     label.style.cssText = "font-size:15px;";
 
     const sub = document.createElement("div");
-    sub.textContent = `attempt ${attempt} of ${max}`;
+    sub.textContent = t("startupError.attempt", { attempt: String(attempt), max: String(max) });
     sub.style.cssText = "font-size:12px;color:rgba(255,255,255,0.5);";
 
     wrap.append(spinner, label, sub);
@@ -321,27 +322,19 @@ export function showStartupError(message: string): void {
     const title = document.createElement("h2");
     // Neutral on purpose: this card also shows for failures that aren't a lost
     // host — one refused request during startup, a missing object (#3868).
-    title.textContent = exhausted
-        ? "AgentMux couldn't start this window"
-        : "This window didn't finish starting";
+    title.textContent = exhausted ? t("startupError.titleExhausted") : t("startupError.title");
     title.style.cssText = "margin:0 0 10px;font-size:18px;color:#ffd479;";
     card.appendChild(title);
 
     const body = document.createElement("p");
-    body.textContent = exhausted
-        ? "Retrying on its own didn't work. Press Restore — it rebuilds this " +
-          "window's connection to the host and reopens your workspace. If Restore " +
-          "can't reach the host either, the host has stopped; restart AgentMux."
-        : "Something this window needed from the AgentMux host didn't come through " +
-          "while it was starting. This is almost always temporary — Restore retries it.";
+    body.textContent = exhausted ? t("startupError.bodyExhausted") : t("startupError.body");
     body.style.cssText = "margin:0 0 18px;font-size:14px;line-height:1.5;color:rgba(255,255,255,0.8);";
     card.appendChild(body);
 
     try {
         if (import.meta.env?.DEV) {
             const dev = document.createElement("p");
-            dev.textContent =
-                "Dev: if you just switched git branches in this clone, Vite reloaded mid-change — Reload should recover.";
+            dev.textContent = t("startupError.devHint");
             dev.style.cssText = "margin:0 0 18px;font-size:12px;color:rgba(255,255,255,0.45);";
             card.appendChild(dev);
         }
@@ -357,31 +350,31 @@ export function showStartupError(message: string): void {
     // preserved windowLabel); if that was already tried it escalates to a
     // host-spawned fresh window and closes this dead one. See doRestore().
     const restore = document.createElement("button");
-    restore.textContent = "⟳ Restore";
+    restore.textContent = `⟳ ${t("startupError.restore")}`;
     restore.style.cssText =
         "padding:9px 18px;border-radius:7px;border:none;font-size:13px;font-weight:600;" +
         "background:#4c8dff;color:#fff;";
     restore.onclick = () => {
         restore.disabled = true;
-        restore.textContent = "Restoring…";
+        restore.textContent = t("session.notice.restoring");
         void doRestore();
     };
 
     // "Copy details" next to Restore (§5 row 4) — stays reachable regardless
     // of whether "Technical details" below is expanded (§4.4 rule 2).
     const copyBtn = document.createElement("button");
-    copyBtn.textContent = "Copy details";
+    copyBtn.textContent = t("instancePanel.copyDetails");
     copyBtn.style.cssText =
         "padding:9px 18px;border-radius:7px;border:1px solid rgba(255,255,255,0.15);font-size:13px;font-weight:600;" +
         "background:transparent;color:rgba(255,255,255,0.8);";
     copyBtn.onclick = () => {
         copyBtn.disabled = true;
-        const report = formatErrorReport({ title: title.textContent || "AgentMux window startup failed", details: message });
+        const report = formatErrorReport({ title: title.textContent || t("startupError.reportTitle"), details: message });
         void copyErrorReport(report, "dom").then((ok) => {
-            copyBtn.textContent = ok ? "Copied ✓" : "Copy failed";
+            copyBtn.textContent = ok ? t("startupError.copied") : t("startupError.copyFailed");
             copyBtn.disabled = false;
             setTimeout(() => {
-                copyBtn.textContent = "Copy details";
+                copyBtn.textContent = t("instancePanel.copyDetails");
             }, 2000);
         });
     };
@@ -391,7 +384,7 @@ export function showStartupError(message: string): void {
 
     const details = document.createElement("details");
     const summary = document.createElement("summary");
-    summary.textContent = "Technical details";
+    summary.textContent = t("startupError.technicalDetails");
     summary.style.cssText = "font-size:12px;color:rgba(255,255,255,0.55);";
     details.appendChild(summary);
 
@@ -403,7 +396,7 @@ export function showStartupError(message: string): void {
     details.appendChild(pre);
 
     const hint = document.createElement("p");
-    hint.textContent = "Press F12 for the full console.";
+    hint.textContent = t("startupError.f12");
     hint.style.cssText = "margin:8px 0 0;font-size:11px;color:rgba(255,255,255,0.4);";
     details.appendChild(hint);
 

@@ -60,19 +60,19 @@ function tabMenuBinder<P>(
         const path = pathOf?.(tab);
         return [
             ...own(tab),
-            { label: tab.pinned ? "Unpin Tab" : "Pin Tab", icon: tab.pinned ? MENU_ICON.unpin : MENU_ICON.pin, click: () => ctl.pin(id, !tab.pinned) },
-            ...(path ? [{ label: "Copy Path", icon: MENU_ICON.copy, click: () => void writeText(path).catch(() => {}) }] : []),
-            { label: "Move to New Pane", icon: MENU_ICON.open, click: () => void moveDocTabToNewPane(blockId, id, blockId, "right") },
+            { label: tab.pinned ? translate("docTabs.unpinTab") : translate("docTabs.pinTab"), icon: tab.pinned ? MENU_ICON.unpin : MENU_ICON.pin, click: () => ctl.pin(id, !tab.pinned) },
+            ...(path ? [{ label: translate("docTabs.copyPath"), icon: MENU_ICON.copy, click: () => void writeText(path).catch(() => {}) }] : []),
+            { label: translate("docTabs.moveToNewPane"), icon: MENU_ICON.open, click: () => void moveDocTabToNewPane(blockId, id, blockId, "right") },
             { type: "separator" as const },
-            { label: "Close Tab", icon: MENU_ICON.close, click: () => void ctl.close(id) },
+            { label: translate("tabItem.closeTip"), icon: MENU_ICON.close, click: () => void ctl.close(id) },
             // Pinned tabs stay, so a pane with only pinned others has nothing for these to close.
             {
-                label: "Close Others",
+                label: translate("docTabs.closeOthers"),
                 enabled: tabs.some((t) => t.id !== id && !t.pinned),
                 click: () => ctl.closeOthers(id),
             },
             {
-                label: "Close to the Right",
+                label: translate("docTabs.closeToRight"),
                 enabled: tabs.slice(at + 1).some((t) => !t.pinned),
                 click: () => ctl.closeToRight(id),
             },
@@ -146,7 +146,7 @@ export function DocTabStrip<P>(props: {
                         )}
                         getTooltip={(t) => {
                             const base = props.tooltipOf?.(t) ?? t.title;
-                            return t.preview ? `${base} (preview, double-click to keep)` : base;
+                            return t.preview ? translate("docTabs.previewTip", { name: base }) : base;
                         }}
                         getTooltipOff={props.tooltipOff}
                         getAttention={(t) => !!t.dirty}
@@ -168,7 +168,7 @@ export function DocTabStrip<P>(props: {
                                 : undefined
                         }
                         onAdd={ctl.canAddNew() ? () => void ctl.newDocument() : undefined}
-                        addTitle={props.addTitle ?? `New tab (${keyLabel("ctrl+t")})`}
+                        addTitle={props.addTitle ?? translate("docTabs.newTab", { keys: keyLabel("ctrl+t") })}
                         docDrag={{
                             docType: props.docType,
                             blockId: props.blockId,

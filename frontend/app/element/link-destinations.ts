@@ -14,6 +14,7 @@ import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
 import type { MediaOwner } from "./local-media";
 import { openMessageFile } from "./open-message-file";
 import { openKanbanTask } from "@/app/util/open-kanban-task";
+import { t } from "@/app/i18n/i18n";
 
 /** Whether `path` is a folder: it says so (a trailing slash), or listing one entry of it works. A listing
  *  that fails says why in its `error` (it does not throw): a file ("not a directory") and something that is
@@ -66,7 +67,7 @@ export async function openPathLink(path: string, opts: { floating?: boolean; own
         if (agents) {
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: "Couldn't open the link",
+                title: t("openFailed.link"),
                 message: err instanceof Error ? err.message : String(err),
                 timestamp: new Date().toISOString(),
                 type: "info",

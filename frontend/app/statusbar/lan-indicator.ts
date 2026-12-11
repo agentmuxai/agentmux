@@ -19,6 +19,8 @@
  *
  * Pure so the state table can be tested without mounting the status bar.
  */
+import { t } from "@/app/i18n/i18n";
+
 export type LanIndicatorState =
     | "peers"
     | "idle"
@@ -79,21 +81,21 @@ const FIREWALL_TEXT: Record<FirewallProblem, { prefix: string; fact: string; act
     // the profile's "Block all incoming connections" setting (no rule involved, so
     // "delete the rule" would be the wrong fix). The sentence names both.
     blocked: {
-        prefix: "LAN:",
-        fact: "Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the \"Block all incoming connections\" setting. Other devices can't reach this one",
+        get prefix() { return t("lanIndicator.prefix.lan"); },
+        get fact() { return t("lanIndicator.blocked"); },
     },
     "needs-setup": {
-        prefix: "Not on the LAN:",
-        fact: "Windows Firewall setup is needed so other devices can reach this AgentMux.",
-        action: "Open this menu and choose Set up",
+        get prefix() { return t("lanIndicator.prefix.notOnLan"); },
+        get fact() { return t("lanIndicator.needsSetup"); },
+        get action() { return t("lanIndicator.needsSetupAction"); },
     },
     "public-network": {
-        prefix: "LAN:",
-        fact: "Windows treats this network as Public, which blocks incoming connections. Mark it Private to use LAN",
+        get prefix() { return t("lanIndicator.prefix.lan"); },
+        get fact() { return t("lanIndicator.publicNetwork"); },
     },
     managed: {
-        prefix: "LAN:",
-        fact: "your administrator manages the firewall for this device, so AgentMux cannot open it",
+        get prefix() { return t("lanIndicator.prefix.lan"); },
+        get fact() { return t("lanIndicator.managed"); },
     },
 };
 
@@ -105,10 +107,10 @@ function messageFor(problem: FirewallProblem, surface: FirewallSurface): string 
 /** The whole sentence per problem, as the popover's row and a lone status-bar
  *  indicator show it (where there is no peer count to lead with). */
 export const FIREWALL_MESSAGES: Record<FirewallProblem, string> = {
-    blocked: messageFor("blocked", "menu"),
-    "needs-setup": messageFor("needs-setup", "menu"),
-    "public-network": messageFor("public-network", "menu"),
-    managed: messageFor("managed", "menu"),
+    get blocked() { return messageFor("blocked", "menu"); },
+    get "needs-setup"() { return messageFor("needs-setup", "menu"); },
+    get "public-network"() { return messageFor("public-network", "menu"); },
+    get managed() { return messageFor("managed", "menu"); },
 };
 
 /** The firewall verdicts that are problems, as a type the rest of this file can narrow to. */
@@ -145,7 +147,7 @@ function describeLanIndicator(input: LanIndicatorInput): Omit<LanIndicator, "sea
     // Off wins outright: the user turned it off, so a stale error from a
     // previous attempt is not something to nag about.
     if (!input.enabled) {
-        return { state: "off", glyph: "◇", label: "LAN discovery off — click to enable" };
+        return { state: "off", glyph: "◇", label: t("lanIndicator.off") };
     }
     // Invisible to everyone else beats "peers": reaching a peer proves we can
     // HEAR, not that anyone can hear us, and one-way is the failure this exists
@@ -154,7 +156,7 @@ function describeLanIndicator(input: LanIndicatorInput): Omit<LanIndicator, "sea
         return {
             state: "undiscoverable",
             glyph: "◇",
-            label: "LAN: other machines can't see this one. Another program may be using the mDNS port (5353). Turn LAN off and on to retry",
+            label: t("lanIndicator.undiscoverable"),
         };
     }
     // The firewall verdicts rank above peers. See `LanIndicatorInput.firewall`:
@@ -175,11 +177,11 @@ function describeLanIndicator(input: LanIndicatorInput): Omit<LanIndicator, "sea
         // count — that is the contradiction Vmer's look check found ("6 on LAN.
         // Not on the LAN: ..."), so the count leads and the verdict follows.
         const { fact, action } = FIREWALL_TEXT[firewallProblem];
-        const heard = `${peers} ${peers === 1 ? "peer" : "peers"} heard`;
+        const heard = t("lanIndicator.peersHeard", { count: peers });
         return {
             state: firewallProblem,
             glyph: "◆",
-            label: `${heard}, but ${fact}${action ? ` ${action}` : ""}`,
+            label: t("lanIndicator.heardBut", { heard, verdict: action ? `${fact} ${action}` : fact }),
         };
     }
     // Peers outrank an error, mirroring the popover, whose peers rows are NOT
@@ -191,13 +193,13 @@ function describeLanIndicator(input: LanIndicatorInput): Omit<LanIndicator, "sea
     // found" would be the worse failure — it would claim peers exist while
     // the popover lists none.
     if (input.peerCount > 0) {
-        return { state: "peers", glyph: "◆", label: `${input.peerCount} on LAN` };
+        return { state: "peers", glyph: "◆", label: t("lanIndicator.onLan", { n: String(input.peerCount) }) };
     }
     // Enabled, nothing found, and the daemon reported a failure: the reason
     // there are no peers is that discovery never started. Must not render as
     // the healthy idle state [codex P2].
     if (input.error) {
-        return { state: "error", glyph: "◇", label: `LAN discovery failed: ${input.error}` };
+        return { state: "error", glyph: "◇", label: t("lanIndicator.failed", { error: input.error }) };
     }
-    return { state: "idle", glyph: "◇", label: "LAN discovery on — searching for other computers" };
+    return { state: "idle", glyph: "◇", label: t("lanIndicator.searching") };
 }

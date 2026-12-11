@@ -21,6 +21,7 @@ import { createEffect, createRoot } from "solid-js";
 import { goToAttention } from "./attention-go";
 import { attentionItems, attentionToastTint, type AttentionItem } from "./attention-list";
 import { setNotificationAction } from "./usenotification";
+import { t } from "@/app/i18n/i18n";
 
 export const ATTENTION_TOAST_ID = "attention:waiting";
 /** The most agents the toast links to; the rest are counted. */
@@ -66,7 +67,7 @@ export function buildToast(
 ): NotificationType {
     const shown = items.slice(0, TOAST_MAX_LINKS);
     for (const i of shown) setAction(goKey(i.blockId), () => reveal(i.blockId));
-    const where = (i: AttentionItem) => (i.local ? "" : " (in another window)");
+    const where = (i: AttentionItem) => (i.local ? "" : t("attentionToast.anotherWindow"));
     if (items.length === 1) {
         const [i] = items;
         return {
@@ -79,22 +80,22 @@ export function buildToast(
             message: `${i.what}${where(i)}`,
             timestamp: "",
             live: "status",
-            actions: [{ label: i.pane ? "Go to pane" : "Go to agent", actionKey: goKey(i.blockId) }],
+            actions: [{ label: i.pane ? t("attentionToast.goToPane") : t("attentionToast.goToAgent"), actionKey: goKey(i.blockId) }],
         };
     }
     const more = items.length - shown.length;
     const lines = shown.map((i) => `${i.name} ${i.what}${where(i)}`);
-    if (more > 0) lines.push(`and ${more} more`);
+    if (more > 0) lines.push(t("attentionToast.more", { n: String(more) }));
     return {
         id: ATTENTION_TOAST_ID,
         icon: "bell",
         type: "warning",
         expiresWithActions: true,
-        title: `${items.length} ${items.some((i) => i.pane) ? "panes" : "agents"} need you`,
+        title: items.some((i) => i.pane) ? t("attentionToast.panesNeedYou", { count: items.length }) : t("attentionToast.agentsNeedYou", { count: items.length }),
         message: lines.join("\n"),
         timestamp: "",
         live: "status",
-        actions: shown.map((i) => ({ label: `Go to ${i.name}`, actionKey: goKey(i.blockId) })),
+        actions: shown.map((i) => ({ label: t("attentionToast.goTo", { name: i.name }), actionKey: goKey(i.blockId) })),
     };
 }
 
@@ -117,8 +118,8 @@ export function createAttentionToast(deps: AttentionToastDeps): { update: () => 
     let said = "";
     let cancelExpiry: (() => void) | undefined;
     const later = deps.later ?? ((fn, ms) => {
-        const t = setTimeout(fn, ms);
-        return () => clearTimeout(t);
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
     });
     const hide = () => {
         cancelExpiry?.();
@@ -198,7 +199,7 @@ export function installAttentionToast(): void {
             setAction: setNotificationAction,
             reveal: (blockId) => {
                 const item = attentionItems().find((i) => i.blockId === blockId);
-                void goToAttention(item ?? { blockId, name: "the agent" });
+                void goToAttention(item ?? { blockId, name: t("attentionToast.theAgent") });
             },
             tint: attentionToastTint,
             now: Date.now,

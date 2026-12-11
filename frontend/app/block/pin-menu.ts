@@ -12,6 +12,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { shortcutFor } from "@/app/keybindings";
 import { floatingOnTopMenuItems } from "./floating-ontop";
 import type { PaneMenuSection } from "./pane-actions";
+import { t } from "@/app/i18n/i18n";
 
 /** A floating pane is its own window: it has "Always on top" instead, and is not pinnable. */
 function isFloatingWindow(): boolean {
@@ -32,7 +33,7 @@ export function pinMenuItems(blockId: string): ContextMenuItem[] {
     const pinned = paneIsPinned(blockId);
     return [
         {
-            label: pinned ? "Unpin from window tab" : "Pin to window tab",
+            label: pinned ? t("pinMenu.unpin") : t("pinMenu.pin"),
             icon: pinned ? MENU_ICON.unpin : MENU_ICON.pin,
             sublabel: shortcutFor("pane:togglePin") || undefined,
             click: () => void togglePin(blockId),

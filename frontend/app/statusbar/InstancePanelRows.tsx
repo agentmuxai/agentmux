@@ -30,7 +30,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
     <Show
         when={!isHeldWindow(props.w)}
         fallback={
-            <div class="instance-panel-window-row instance-panel-window-row-closed" {...tip("Closed")}>
+            <div class="instance-panel-window-row instance-panel-window-row-closed" {...tip(t("instancePanelRows.closed"))}>
                 <span class="instance-panel-window-dot">◌</span>
                 <span class="instance-panel-window-name">{closedWindowLabel(props.w.name, props.w.running)}</span>
             </div>
@@ -38,7 +38,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
     >
         <div
             class="instance-panel-window-row instance-panel-window-row-closed"
-            {...tip(`${closedAtLabel(props.w.closed_at_ms)}. Click to reopen, right-click to remove`)}
+            {...tip(t("instancePanelRows.closedTip", { when: closedAtLabel(props.w.closed_at_ms) }))}
             role="button"
             tabIndex={0}
             onClick={() => props.reopen(props.w)}
@@ -52,7 +52,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
                 e.preventDefault();
                 e.stopPropagation();
                 openMenuAt(
-                    [{ label: "Remove from workspace", icon: MENU_ICON.close, click: () => props.remove(props.w) }],
+                    [{ label: t("openWindowRow.remove"), icon: MENU_ICON.close, click: () => props.remove(props.w) }],
                     e
                 );
             }}

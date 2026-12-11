@@ -12,17 +12,18 @@ import type { SeatHue } from "@/app/element/ui/tag-tokens";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import type { SeatLead } from "@/types/rpc/SeatLead";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
+import { t } from "@/app/i18n/i18n";
 
 export type SeatRole = AgentSeat["role"];
 
 /** The roles, in the order the Seat tab offers them, with their labels. */
 export const SEAT_ROLES: { value: SeatRole; label: string }[] = [
-    { value: "leader", label: "Leader" },
-    { value: "worker", label: "Worker" },
-    { value: "specialist", label: "Specialist" },
-    { value: "platform_tester", label: "Platform tester" },
-    { value: "analyst", label: "Analyst" },
-    { value: "super", label: "Super agent" },
+    { value: "leader", get label() { return t("seatFormat.role.leader"); } },
+    { value: "worker", get label() { return t("seatFormat.role.worker"); } },
+    { value: "specialist", get label() { return t("seatFormat.role.specialist"); } },
+    { value: "platform_tester", get label() { return t("seatFormat.role.platformTester"); } },
+    { value: "analyst", get label() { return t("seatFormat.role.analyst"); } },
+    { value: "super", get label() { return t("seatFormat.role.super"); } },
 ];
 
 /** srv's limits (`backend::agent_seat`), so the tab stops at the same place. */
@@ -66,21 +67,21 @@ export function seatBadgeText(seat: Pick<SeatSummary, "role" | "qualifier">): st
 
 /** Who the agent reports to: "the operator", the lead's name, or a lead this machine can't name. */
 export function leadName(lead: SeatLead | null | undefined): string {
-    if (!lead) return "the operator";
-    return lead.name?.trim() || "an agent on another machine";
+    if (!lead) return t("seatFormat.theOperator");
+    return lead.name?.trim() || t("seatFormat.otherMachine");
 }
 
 /** The tile's second line: "reports to Camper · panes, layout, tabs". */
 export function seatReportsLine(seat: Pick<SeatSummary, "lead" | "area">): string {
     const area = seat.area?.trim();
-    const reports = `reports to ${leadName(seat.lead)}`;
+    const reports = t("seatFormat.reportsTo", { name: leadName(seat.lead) });
     return area ? `${reports} · ${area}` : reports;
 }
 
 /** The header tooltip's line: "Leader · product — reports to the operator — agent pane, identity, …". */
 export function seatTooltipLine(seat: SeatSummary): string {
     const area = seat.area?.trim();
-    const parts = [seatBadgeText(seat), `reports to ${leadName(seat.lead)}`];
+    const parts = [seatBadgeText(seat), t("seatFormat.reportsTo", { name: leadName(seat.lead) })];
     if (area) parts.push(area);
     return parts.join(" — ");
 }

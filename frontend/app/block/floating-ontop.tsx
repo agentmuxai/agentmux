@@ -24,6 +24,7 @@ import { createEffect } from "solid-js";
 import { isFloatingOnTop } from "./floating-ontop-meta";
 
 export { isFloatingOnTop } from "./floating-ontop-meta";
+import { t } from "@/app/i18n/i18n";
 
 /** The floating window this page is, from its `?windowLabel=floating-…` URL param; null everywhere else. */
 function floatingWindowLabel(): string | null {
@@ -73,7 +74,7 @@ export function floatingOnTopMenuItems(blockId: string): ContextMenuItem[] {
     const on = isFloatingOnTop(MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", target))()?.meta);
     return [
         {
-            label: "Always on Top",
+            label: t("floatingOnTop.alwaysOnTop"),
             icon: MENU_ICON.pin,
             type: "checkbox",
             checked: on,

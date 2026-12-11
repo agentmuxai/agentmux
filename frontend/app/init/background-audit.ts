@@ -15,6 +15,7 @@
 
 import { getApi } from "@/util/app-api";
 import { pushNotification } from "@/store/flash-notifications";
+import { t } from "@/app/i18n/i18n";
 
 type AuditEntry = { at_ms: number; kind: string };
 type AuditPayload = { entries?: AuditEntry[]; unattended?: boolean };
@@ -32,12 +33,12 @@ export function summarize(entries: AuditEntry[]): string | null {
 
     if (periods === 1) {
         return since
-            ? `AgentMux kept running in the background since ${since}.`
-            : "AgentMux kept running in the background while no window was open.";
+            ? t("backgroundAudit.keptSince", { since })
+            : t("backgroundAudit.keptNoWindow");
     }
     return since
-        ? `AgentMux ran in the background ${periods} times since ${since}.`
-        : `AgentMux ran in the background ${periods} times while no window was open.`;
+        ? t("backgroundAudit.ranSince", { count: periods, since })
+        : t("backgroundAudit.ranNoWindow", { count: periods });
 }
 
 /**
@@ -59,7 +60,7 @@ export async function surfaceBackgroundAudit(): Promise<void> {
             id: "background-audit",
             persistent: true,
             icon: "moon",
-            title: "Ran while you were away",
+            title: t("backgroundAudit.title"),
             message,
             timestamp: new Date().toLocaleString(),
             type: "info",

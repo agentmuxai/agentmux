@@ -12,6 +12,7 @@
 
 import { commandBucketId } from "./command-bucket";
 import { TICKER_MS } from "./shared-ticker";
+import { t } from "@/app/i18n/i18n";
 
 export type BucketId =
     | "build"
@@ -40,18 +41,18 @@ export interface Bucket {
 }
 
 export const BUCKETS: Record<BucketId, Bucket> = {
-    build: { id: "build", label: "Building", frames: ["+x+", "x+x"], periodMs: 240, still: "+x+" },
-    test: { id: "test", label: "Testing", frames: ["v  ", "vv ", "vvv", "   "], periodMs: 240, still: "vvv" },
-    send: { id: "send", label: "Sending", frames: [">  ", " > ", "  >"], periodMs: 120, still: " > " },
-    receive: { id: "receive", label: "Receiving", frames: ["  <", " < ", "<  "], periodMs: 120, still: " < " },
-    install: { id: "install", label: "Installing", frames: ["[ ]", "[.]", "[o]", "[#]"], periodMs: 240, still: "[#]" },
-    search: { id: "search", label: "Searching", frames: ["o  ", " o ", "  o", " o "], periodMs: 120, still: " o " },
-    deploy: { id: "deploy", label: "Deploying", frames: [" . ", " : ", " i ", " ! ", " ^ ", "   "], periodMs: 240, still: " ^ " },
-    delegate: { id: "delegate", label: "Delegated", frames: ["-o-", ">o<", "-o-", "<o>"], periodMs: 240, still: "-o-" },
-    compact: { id: "compact", label: "Compacting", frames: ["< >", "<.>", "<:>", "<#>"], periodMs: 240, still: "<#>" },
-    wait: { id: "wait", label: "Waiting", frames: ["( )", "(.)", "(o)", "(O)", "(o)", "(.)"], periodMs: 360, still: "(o)" },
-    hold: { id: "hold", label: "Held", frames: ["z  ", "zZ ", "zZz", "   "], periodMs: 480, still: "zZz" },
-    other: { id: "other", label: "Running", frames: [".  ", ".. ", "...", "   "], periodMs: 360, still: "..." },
+    build: { id: "build", get label() { return t("activityBucket.build"); }, frames: ["+x+", "x+x"], periodMs: 240, still: "+x+" },
+    test: { id: "test", get label() { return t("activityBucket.test"); }, frames: ["v  ", "vv ", "vvv", "   "], periodMs: 240, still: "vvv" },
+    send: { id: "send", get label() { return t("activityBucket.send"); }, frames: [">  ", " > ", "  >"], periodMs: 120, still: " > " },
+    receive: { id: "receive", get label() { return t("activityBucket.receive"); }, frames: ["  <", " < ", "<  "], periodMs: 120, still: " < " },
+    install: { id: "install", get label() { return t("activityBucket.install"); }, frames: ["[ ]", "[.]", "[o]", "[#]"], periodMs: 240, still: "[#]" },
+    search: { id: "search", get label() { return t("activityBucket.search"); }, frames: ["o  ", " o ", "  o", " o "], periodMs: 120, still: " o " },
+    deploy: { id: "deploy", get label() { return t("activityBucket.deploy"); }, frames: [" . ", " : ", " i ", " ! ", " ^ ", "   "], periodMs: 240, still: " ^ " },
+    delegate: { id: "delegate", get label() { return t("activityBucket.delegate"); }, frames: ["-o-", ">o<", "-o-", "<o>"], periodMs: 240, still: "-o-" },
+    compact: { id: "compact", get label() { return t("activityBucket.compact"); }, frames: ["< >", "<.>", "<:>", "<#>"], periodMs: 240, still: "<#>" },
+    wait: { id: "wait", get label() { return t("activityBucket.wait"); }, frames: ["( )", "(.)", "(o)", "(O)", "(o)", "(.)"], periodMs: 360, still: "(o)" },
+    hold: { id: "hold", get label() { return t("activityBucket.hold"); }, frames: ["z  ", "zZ ", "zZz", "   "], periodMs: 480, still: "zZz" },
+    other: { id: "other", get label() { return t("activityBucket.running"); }, frames: [".  ", ".. ", "...", "   "], periodMs: 360, still: "..." },
 };
 
 /** The frame of `bucket` at shared tick `tick`. */
