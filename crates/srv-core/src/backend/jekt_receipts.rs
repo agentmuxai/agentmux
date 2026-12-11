@@ -246,7 +246,12 @@ pub fn sender_note(msg: &str, kept: &Kept, held: impl Fn(&str, &str) -> bool) ->
 }
 
 /// Tell the agent that sent `msg` how it ended, if it ended badly: [`sender_note`], held on `handler` for the agent's next turn.
+///
+/// Reading whether a note is held, counting, and holding the new one happen together: two receipts for one sender arriving at once
+/// would otherwise both see no held note and both start the count at one.
 pub fn tell_sender(handler: &crate::backend::reactive::ReactiveHandler, msg: &str, kept: &Kept) {
+    static TELLING: Mutex<()> = Mutex::new(());
+    let _together = TELLING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(note) = sender_note(msg, kept, |agent, key| handler.holds_system_note(agent, key)) else { return };
     if let Err(why) = handler.hold_system_note(&note.agent, &note.key, &note.text) {
         tracing::debug!(agent = %note.agent, %why, "a receipt note was not held: the sender is not here");
@@ -442,5 +447,35 @@ mod tests {
         assert!(message.contains("2 of your messages to parlo"), "{message}");
         tell_sender(&handler, "note-held-1-abcd", &Kept { state: State::Delivered, reason: None, at: NOW });
         assert!(!held_notes::holds(block, "jekt-receipt:parlo"), "a delivered message says nothing");
+    }
+
+    #[test]
+    fn refusals_that_arrive_at_once_are_all_counted_in_the_one_note() {
+        use crate::backend::reactive::{held_notes, ReactiveHandler};
+        const AT_ONCE: usize = 16;
+        let handler = std::sync::Arc::new(ReactiveHandler::new());
+        let block = "receipt-note-race-block";
+        handler.register_agent("race-sender", block, None).unwrap();
+        let kept = Kept { state: State::Refused, reason: Some("not_permitted".into()), at: NOW };
+        for i in 0..AT_ONCE {
+            record(&format!("note-race-{i:02}-abcd"), &hash(), "race-sender", "race-target", None, NOW);
+        }
+        let start = std::sync::Arc::new(std::sync::Barrier::new(AT_ONCE));
+        let threads: Vec<_> = (0..AT_ONCE)
+            .map(|i| {
+                let (handler, kept, start) = (handler.clone(), kept.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    tell_sender(&handler, &format!("note-race-{i:02}-abcd"), &kept);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let (message, notes) = held_notes::attach(block, "next");
+        notes.delivered();
+        assert_eq!(message.matches("[AgentMux] ").count(), 1, "{message}");
+        assert!(message.contains(&format!("{AT_ONCE} of your messages to race-target")), "{message}");
     }
 }
