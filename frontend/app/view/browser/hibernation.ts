@@ -191,6 +191,17 @@ export const POLICY_TICK_MS = 30_000;
 export const FREEZE_AFTER_MIN = 5;
 /** How many panes are frozen per policy tick: cheap, but each takes a page check. */
 export const FREEZE_PER_TICK = 4;
+/**
+ * Whether the policy freezes a pane hidden for `FREEZE_AFTER_MIN` at all. OFF: a page frozen while its window tab was
+ * hidden and thawed on the switch came back blank (its native view alive, sized and taking clicks, drawing nothing),
+ * while a page that had been put to sleep and woken came back fine. Freezing only saves a hidden page's CPU, and a
+ * blank browser costs far more, so no page is frozen until a thawed page is shown to repaint.
+ */
+let hiddenPagesFreeze = false;
+export const freezesHiddenPages = (): boolean => hiddenPagesFreeze;
+export function setFreezesHiddenPages(on: boolean): void {
+    hiddenPagesFreeze = on;
+}
 /** An agent's Browser call this recent keeps its pane awake (spec §5.3). */
 export const AGENT_RECENT_MS = 10 * 60_000;
 /** A pane that mounts hidden this soon after the window's first load starts asleep (spec §5.4). */
@@ -614,6 +625,7 @@ export async function policyTick(
     }
     // Hidden long enough to freeze, not yet due to sleep (or kept awake): freeze.
     const freezable = candidates
+        .filter(() => hiddenPagesFreeze)
         .filter((p) => !slept.includes(p.blockId) && p.tryFreeze && !p.isFrozen?.() && !p.isAsleep())
         .filter((p) => now - (p.hiddenSince() ?? now) >= FREEZE_AFTER_MIN * 60_000)
         .sort((a, b) => (a.hiddenSince() ?? 0) - (b.hiddenSince() ?? 0));
