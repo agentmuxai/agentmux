@@ -4,8 +4,10 @@
 // The help pane's shortcut list, generated from the default table so it can't
 // drift from what the keys do.
 
+import { t } from "@/app/i18n/i18n";
 import type { KeyCategory } from "./defaults";
 import { formatKey, type KeyPlatform } from "./keys";
+import { groupName, rowLabel } from "./labels";
 import { bindingsView, effectiveRows } from "./registry";
 
 export interface HelpEntry {
@@ -57,14 +59,17 @@ export function helpSections(platform: KeyPlatform): HelpSection[] {
         const id = row.helpGroup ?? row.command;
         let e = entries.get(id);
         if (!e) {
-            e = { category: row.category, entry: { label: row.helpGroup ?? row.label, keys: [], command: row.command }, groupKeys: [] };
+            e = { category: row.category, entry: { label: row.helpGroup ? groupName(row.helpGroup) : rowLabel(row), keys: [], command: row.command }, groupKeys: [] };
             entries.set(id, e);
         }
         if (row.helpGroup) {
             e.groupKeys.push(formatKey(keys[0], platform));
         } else {
-            const suffix = row.when === "terminalFocus" && row.category !== "Terminal" ? " (in a terminal)" : "";
-            for (const k of keys.slice(0, 2)) e.entry.keys.push(formatKey(k, platform) + suffix);
+            const inTerminal = row.when === "terminalFocus" && row.category !== "Terminal";
+            for (const k of keys.slice(0, 2)) {
+                const key = formatKey(k, platform);
+                e.entry.keys.push(inTerminal ? t("keys.help.inTerminal", { key }) : key);
+            }
         }
     }
     // What the person changed: the default beside a key they replaced, and a command they left with no key.
@@ -75,7 +80,7 @@ export function helpSections(platform: KeyPlatform): HelpSection[] {
         if (known) {
             if (!v.helpGroup && v.changed && v.defaults.length > 0) known.entry.defaults = defaultsOf(v.defaults);
         } else if (v.unbound && v.changed) {
-            const entry: HelpEntry = { label: v.helpGroup ?? v.label, keys: [], command: v.command, unbound: true };
+            const entry: HelpEntry = { label: v.helpGroup ? groupName(v.helpGroup) : v.label, keys: [], command: v.command, unbound: true };
             if (v.defaults.length > 0 && !v.helpGroup) entry.defaults = defaultsOf(v.defaults);
             entries.set(v.helpGroup ?? v.command, { category: v.category, entry, groupKeys: [] });
         }

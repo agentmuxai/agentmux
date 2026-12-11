@@ -4,6 +4,7 @@
 // Global command registry — the single source of truth for all palette commands.
 // Both the Ctrl+P UI and the `run_command` IPC endpoint use this registry.
 
+import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
@@ -148,14 +149,14 @@ export const commandRegistry = new CommandRegistry();
 function registerOpenCommands(): void {
     commandRegistry.register({
         id: "open:terminal",
-        label: "Open Terminal",
+        get label() { return t("keys.open.terminal"); },
         category: "Open",
         icon: "terminal",
         execute: () => createBlock({ meta: { view: "term", controller: "shell" } }),
     });
     commandRegistry.register({
         id: "open:agent",
-        label: "Open Agent",
+        get label() { return t("cmd.open.agent"); },
         category: "Open",
         icon: "wand-magic-sparkles",
         iconColor: "#cc785c",
@@ -166,7 +167,7 @@ function registerOpenCommands(): void {
     for (const entry of destinationCommands()) commandRegistry.register(entry);
     commandRegistry.register({
         id: "open:tower",
-        label: "Open Tower (Task Manager)",
+        get label() { return t("cmd.open.tower"); },
         category: "Open",
         icon: "tower-observation",
         execute: (opts) => openPane({ meta: { view: "tower" } }, opts?.forceNew),
@@ -174,21 +175,21 @@ function registerOpenCommands(): void {
     // People is not a singleton: each pane shows one conversation or person, so Open and New both make a pane.
     commandRegistry.register({
         id: "open:people",
-        label: "Open People",
+        get label() { return t("cmd.open.people"); },
         category: "Open",
         icon: "users",
         execute: (opts) => openPane({ meta: { view: "people" } }, opts?.forceNew),
     });
     commandRegistry.register({
         id: "new:tower",
-        label: "New Tower (Task Manager)",
+        get label() { return t("cmd.new.tower"); },
         category: "Open",
         icon: "tower-observation",
         execute: () => openPane({ meta: { view: "tower" } }, true),
     });
     commandRegistry.register({
         id: "new:kanban",
-        label: "New Kanban",
+        get label() { return t("cmd.new.kanban"); },
         category: "Open",
         icon: "table-columns",
         execute: () => openPane({ meta: { view: "kanban" } }, true),
@@ -201,7 +202,7 @@ function registerOpenViewCommands(): void {
     // against it (Ctrl+Shift+O then H), and is not listed in the palette: "Open Audit" is.
     commandRegistry.register({
         id: "open:history",
-        label: "Open Conversations",
+        get label() { return t("cmd.open.conversations"); },
         category: "Open",
         icon: "users",
         hidden: true,
@@ -211,42 +212,42 @@ function registerOpenViewCommands(): void {
     });
     commandRegistry.register({
         id: "open:audit",
-        label: "Open Audit",
+        get label() { return t("cmd.open.audit"); },
         category: "Open",
         icon: "list-check",
         execute: (opts) => openPane({ meta: { view: "audit" } }, opts?.forceNew),
     });
     commandRegistry.register({
         id: "open:jobs",
-        label: "Open Jobs",
+        get label() { return t("cmd.open.jobs"); },
         category: "Open",
         icon: "calendar-check",
         execute: (opts) => openPane({ meta: { view: "warden", "warden:section": "jobs" } }, opts?.forceNew),
     });
     commandRegistry.register({
         id: "open:help",
-        label: "Open Help",
+        get label() { return t("cmd.open.help"); },
         category: "Open",
         icon: "circle-question",
         execute: (opts) => openPane({ meta: { view: "help" } }, opts?.forceNew),
     });
     commandRegistry.register({
         id: "new:help",
-        label: "New Help",
+        get label() { return t("cmd.new.help"); },
         category: "Open",
         icon: "circle-question",
         execute: () => openPane({ meta: { view: "help" } }, true),
     });
     commandRegistry.register({
         id: "open:atlas",
-        label: "Open Atlas",
+        get label() { return t("cmd.open.atlas"); },
         category: "Open",
         icon: "map",
         execute: (opts) => openPane({ meta: { view: "atlas" } }, opts?.forceNew),
     });
     commandRegistry.register({
         id: "new:swarm",
-        label: "New Swarm",
+        get label() { return t("cmd.new.swarm"); },
         category: "Open",
         icon: "people-group",
         iconColor: "#f59e0b",
@@ -254,7 +255,7 @@ function registerOpenViewCommands(): void {
     });
     commandRegistry.register({
         id: "open:remotes",
-        label: "Open Remotes",
+        get label() { return t("cmd.open.remotes"); },
         category: "Open",
         icon: "server",
         // A new Connectors pane on its Remotes section, so several can be open.
@@ -266,7 +267,7 @@ function registerOpenViewCommands(): void {
 function registerSplitCommands(): void {
     commandRegistry.register({
         id: "split:right",
-        label: "Split Right",
+        get label() { return t("cmd.split.right"); },
         category: "Split",
         icon: "table-columns",
         // What its key does (a Shortcuts pane that starts where the focused pane was).
@@ -274,7 +275,7 @@ function registerSplitCommands(): void {
     });
     commandRegistry.register({
         id: "split:down",
-        label: "Split Down",
+        get label() { return t("cmd.split.down"); },
         category: "Split",
         icon: "table-list",
         execute: () => handleSplitVertical("after"),
@@ -286,7 +287,7 @@ function registerWindowCommands(): void {
     // Only a browser signed in to a headless srv has a session of its own to end.
     commandRegistry.register({
         id: "window:sign-out-this-browser",
-        label: "Sign Out of This Browser",
+        get label() { return t("cmd.window.signOutThisBrowser"); },
         category: "Window",
         icon: "right-from-bracket",
         keywords: "log out logout session headless sign out",
@@ -295,7 +296,7 @@ function registerWindowCommands(): void {
     });
     commandRegistry.register({
         id: "window:sign-out-everywhere",
-        label: "Sign Out of Every Browser",
+        get label() { return t("cmd.window.signOutEverywhere"); },
         category: "Window",
         icon: "right-from-bracket",
         keywords: "log out logout session headless sign out all every browsers",
@@ -304,7 +305,7 @@ function registerWindowCommands(): void {
     });
     commandRegistry.register({
         id: "window:new",
-        label: "New Window",
+        get label() { return t("cmd.window.new"); },
         category: "Window",
         icon: "clone",
         requires: "multiWindow",
@@ -312,7 +313,7 @@ function registerWindowCommands(): void {
     });
     commandRegistry.register({
         id: "pane:redock",
-        label: "Redock floating pane",
+        get label() { return t("cmd.pane.redock"); },
         category: "Pane",
         icon: "window-restore",
         // Only a floating pane's window acts on it; anywhere else it does nothing.
@@ -320,7 +321,7 @@ function registerWindowCommands(): void {
     });
     commandRegistry.register({
         id: "window:close",
-        label: "Close Window",
+        get label() { return t("cmd.window.close"); },
         category: "Window",
         icon: "xmark",
         // Keeps it in the workspace as a closed window; warns first when an
@@ -339,27 +340,27 @@ function registerWorkspaceCommands(): void {
     // Loaded when run, like window-close.ts: the actions read the window's stores.
     const workspaceCommand = (
         id: string,
-        label: string,
+        label: () => string,
         icon: string,
         run: (m: typeof import("@/app/window/workspaces")) => Promise<void> | void
     ) =>
         commandRegistry.register({
             id,
-            label,
+            get label() { return label(); },
             category: "Workspace",
             icon,
             keywords: "workspace windows",
             execute: () => fireAndForget(async () => run(await import("@/app/window/workspaces"))),
         });
-    workspaceCommand("workspace:new", "New Workspace…", "plus", (m) => m.newWorkspace());
-    workspaceCommand("workspace:open", "Open Workspace…", "folder-open", (m) => m.openWorkspacePicker());
-    workspaceCommand("workspace:rename", "Rename Workspace…", "pen", (m) => m.renameWorkspacePrompt());
-    workspaceCommand("workspace:delete", "Delete Workspace…", "trash-can", (m) => m.deleteWorkspacePrompt());
+    workspaceCommand("workspace:new", () => t("cmd.workspace.new"), "plus", (m) => m.newWorkspace());
+    workspaceCommand("workspace:open", () => t("cmd.workspace.open"), "folder-open", (m) => m.openWorkspacePicker());
+    workspaceCommand("workspace:rename", () => t("cmd.workspace.rename"), "pen", (m) => m.renameWorkspacePrompt());
+    workspaceCommand("workspace:delete", () => t("cmd.workspace.delete"), "trash-can", (m) => m.deleteWorkspacePrompt());
     // The way out of a window that shows nothing or has stopped following its tabs:
     // it reloads at once, where "Free Memory" waits for what a reload would lose.
     commandRegistry.register({
         id: "window:reload",
-        label: "Reload Window",
+        get label() { return t("cmd.window.reload"); },
         category: "Window",
         icon: "rotate-right",
         keywords: "reload refresh blank stuck frozen empty broken",
@@ -367,7 +368,7 @@ function registerWorkspaceCommands(): void {
     });
     commandRegistry.register({
         id: "window:recycle",
-        label: "Reload Window (Free Memory)",
+        get label() { return t("cmd.window.recycle"); },
         category: "Window",
         icon: "rotate-right",
         keywords: "memory reload refresh recycle free",
@@ -379,7 +380,7 @@ function registerWorkspaceCommands(): void {
     // (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §9).
     commandRegistry.register({
         id: "browser:hibernate-hidden",
-        label: "Hibernate Hidden Browser Panes",
+        get label() { return t("cmd.browser.hibernateHidden"); },
         category: "Window",
         icon: "moon",
         keywords: "memory sleep hibernate browser free",
@@ -387,7 +388,7 @@ function registerWorkspaceCommands(): void {
     });
     commandRegistry.register({
         id: "browser:wake-all",
-        label: "Wake Sleeping Browser Panes",
+        get label() { return t("cmd.browser.wakeAll"); },
         category: "Window",
         icon: "sun",
         keywords: "wake hibernate browser",
@@ -395,14 +396,14 @@ function registerWorkspaceCommands(): void {
     });
     commandRegistry.register({
         id: "window:minimize",
-        label: "Minimize Window",
+        get label() { return t("cmd.window.minimize"); },
         category: "Window",
         icon: "window-minimize",
         execute: () => getApi().minimizeWindow(),
     });
     commandRegistry.register({
         id: "window:maximize",
-        label: "Toggle Maximize",
+        get label() { return t("cmd.window.toggleMaximize"); },
         category: "Window",
         icon: "window-maximize",
         execute: () => getApi().maximizeWindow(),
@@ -413,14 +414,14 @@ function registerWorkspaceCommands(): void {
 function registerTabCommands(): void {
     commandRegistry.register({
         id: "tab:new",
-        label: "New Tab",
+        get label() { return t("cmd.tab.new"); },
         category: "Tab",
         icon: "plus",
         execute: () => createTab(),
     });
     commandRegistry.register({
         id: "tab:close",
-        label: "Close Tab",
+        get label() { return t("tabItem.closeTip"); },
         category: "Tab",
         icon: "xmark",
         // What its key does: the close-confirmation (the setting, an agent at work) and the last-tab guard.
@@ -428,13 +429,13 @@ function registerTabCommands(): void {
     });
     commandRegistry.register({
         id: "tab:next",
-        label: "Next Tab",
+        get label() { return t("cmd.tab.next"); },
         category: "Tab",
         execute: () => switchTab(1),
     });
     commandRegistry.register({
         id: "tab:prev",
-        label: "Previous Tab",
+        get label() { return t("cmd.tab.prev"); },
         category: "Tab",
         execute: () => switchTab(-1),
     });
@@ -444,7 +445,7 @@ function registerTabCommands(): void {
 function registerPaneCommands(): void {
     commandRegistry.register({
         id: "pane:close",
-        label: "Close Pane",
+        get label() { return t("cmd.pane.close"); },
         category: "Pane",
         icon: "xmark",
         // What its key does: closes the focused pane, or the tab when it has none left.
@@ -452,7 +453,7 @@ function registerPaneCommands(): void {
     });
     commandRegistry.register({
         id: "pane:magnify",
-        label: "Toggle Magnify",
+        get label() { return t("cmd.pane.toggleMagnify"); },
         category: "Pane",
         icon: "up-right-and-down-left-from-center",
         execute: () => {
@@ -466,7 +467,7 @@ function registerPaneCommands(): void {
     });
     commandRegistry.register({
         id: "pane:togglePin",
-        label: "Pin or Unpin Pane",
+        get label() { return t("cmd.pane.togglePin"); },
         category: "Pane",
         icon: "thumbtack",
         // Keeps the focused pane on screen, where it is, in every tab of the window; or drops the pin and leaves the pane
@@ -478,21 +479,21 @@ function registerPaneCommands(): void {
     });
     commandRegistry.register({
         id: "pane:history:back",
-        label: "Back to Previous Pane",
+        get label() { return t("keys.pane.historyBack"); },
         category: "Pane",
         icon: "arrow-left",
         execute: () => paneHistoryBack(),
     });
     commandRegistry.register({
         id: "pane:history:forward",
-        label: "Forward to Next Pane",
+        get label() { return t("keys.pane.historyForward"); },
         category: "Pane",
         icon: "arrow-right",
         execute: () => paneHistoryForward(),
     });
     commandRegistry.register({
         id: "pane:focus:right",
-        label: "Focus Pane Right",
+        get label() { return t("cmd.pane.focusRight"); },
         category: "Pane",
         execute: () => {
             const layoutModel = getLayoutModelForStaticTab();
@@ -501,7 +502,7 @@ function registerPaneCommands(): void {
     });
     commandRegistry.register({
         id: "pane:focus:left",
-        label: "Focus Pane Left",
+        get label() { return t("cmd.pane.focusLeft"); },
         category: "Pane",
         execute: () => {
             const layoutModel = getLayoutModelForStaticTab();
@@ -510,7 +511,7 @@ function registerPaneCommands(): void {
     });
     commandRegistry.register({
         id: "pane:focus:up",
-        label: "Focus Pane Up",
+        get label() { return t("cmd.pane.focusUp"); },
         category: "Pane",
         execute: () => {
             const layoutModel = getLayoutModelForStaticTab();
@@ -519,7 +520,7 @@ function registerPaneCommands(): void {
     });
     commandRegistry.register({
         id: "pane:focus:down",
-        label: "Focus Pane Down",
+        get label() { return t("cmd.pane.focusDown"); },
         category: "Pane",
         execute: () => {
             const layoutModel = getLayoutModelForStaticTab();
@@ -532,7 +533,7 @@ function registerPaneCommands(): void {
 function registerDevCommands(): void {
     commandRegistry.register({
         id: "dev:devtools",
-        label: "Toggle DevTools",
+        get label() { return t("cmd.dev.devtools"); },
         category: "Dev",
         icon: "code",
         when: devModeOn,
@@ -540,14 +541,14 @@ function registerDevCommands(): void {
     });
     commandRegistry.register({
         id: "dev:restart_backend",
-        label: "Restart Backend",
+        get label() { return t("backendStatus.restart"); },
         category: "Window",
         icon: "rotate",
         execute: () => getApi().restartBackend().catch(console.error),
     });
     commandRegistry.register({
         id: "dev:open_settings",
-        label: "Open Settings File",
+        get label() { return t("cmd.dev.openSettingsFile"); },
         category: "Window",
         icon: "cog",
         execute: async () => {
@@ -556,7 +557,7 @@ function registerDevCommands(): void {
     });
     commandRegistry.register({
         id: "dev:open_widgets_file",
-        label: "Open Widgets File",
+        get label() { return t("cmd.dev.openWidgetsFile"); },
         category: "Window",
         icon: "puzzle-piece",
         keywords: "widgets.json edit custom widgets config",
@@ -566,7 +567,7 @@ function registerDevCommands(): void {
     });
     commandRegistry.register({
         id: "dev:open_settings_system",
-        label: "Open Settings File in System Editor",
+        get label() { return t("cmd.dev.openSettingsSystem"); },
         category: "Window",
         icon: "arrow-up-right-from-square",
         keywords: "settings.json notepad default editor operating system",
@@ -580,22 +581,29 @@ function registerDevCommands(): void {
     });
 }
 
+/** The animation presets the palette sets, each with the key of its name (as Settings shows it). */
+const ANIMATION_PRESETS = [
+    ["off", "settings.animations.preset.off"],
+    ["quick", "settings.animations.preset.quick"],
+    ["smooth", "settings.animations.preset.smooth"],
+    ["slow", "settings.animations.preset.slow"],
+] as const;
+
 /** The "View" commands, added for the native macOS menu bar (Phase 1). */
 function registerViewCommands(): void {
     commandRegistry.register({
         id: "view:command-palette",
-        label: "Command Palette",
+        get label() { return t("cmd.view.commandPalette"); },
         category: "View",
         icon: "magnifying-glass",
         execute: () => {
             void openCommandPalette();
         },
     });
-    for (const preset of ["off", "quick", "smooth", "slow"] as const) {
-        const name = preset[0].toUpperCase() + preset.slice(1);
+    for (const [preset, nameKey] of ANIMATION_PRESETS) {
         commandRegistry.register({
             id: `view:animations:${preset}`,
-            label: `Animations: ${name}`,
+            get label() { return t("cmd.view.animations", { name: t(nameKey) }); },
             category: "View",
             icon: "wand-magic-sparkles",
             keywords: "animation motion speed reduce disable transitions animation:preset",
@@ -604,7 +612,7 @@ function registerViewCommands(): void {
     }
     commandRegistry.register({
         id: "view:statusbar:toggle",
-        label: "Toggle Status Bar",
+        get label() { return t("cmd.view.toggleStatusBar"); },
         category: "View",
         icon: "window-minimize",
         keywords: "hide show status bar footer window:showstatusbar",
@@ -612,7 +620,7 @@ function registerViewCommands(): void {
     });
     commandRegistry.register({
         id: "view:devmode:toggle",
-        label: "Toggle Dev Mode",
+        get label() { return t("cmd.view.toggleDevMode"); },
         category: "View",
         icon: "code",
         keywords: "developer devtools inspect element app:devmode task dev debug build",
@@ -620,21 +628,21 @@ function registerViewCommands(): void {
     });
     commandRegistry.register({
         id: "view:zoom:in",
-        label: "Zoom In",
+        get label() { return t("cmd.view.zoomIn"); },
         category: "View",
         icon: "magnifying-glass-plus",
         execute: () => zoomIn(),
     });
     commandRegistry.register({
         id: "view:zoom:out",
-        label: "Zoom Out",
+        get label() { return t("cmd.view.zoomOut"); },
         category: "View",
         icon: "magnifying-glass-minus",
         execute: () => zoomOut(),
     });
     commandRegistry.register({
         id: "view:zoom:reset",
-        label: "Actual Size",
+        get label() { return t("cmd.view.actualSize"); },
         category: "View",
         icon: "magnifying-glass",
         execute: () => zoomReset(),
@@ -650,7 +658,7 @@ function registerAppCommands(): void {
     // The status bar item reads the switch from srv and keeps `browserPauseAll` current.
     commandRegistry.register({
         id: "browser:pauseAll",
-        label: "Pause all agent browsing",
+        get label() { return t("cmd.browser.pauseAll"); },
         category: "App",
         icon: "pause",
         keywords: "stop agents browser emergency freeze auto-approve",
@@ -659,7 +667,7 @@ function registerAppCommands(): void {
     });
     commandRegistry.register({
         id: "browser:resumeAll",
-        label: "Resume agent browsing",
+        get label() { return t("cmd.browser.resumeAll"); },
         category: "App",
         icon: "play",
         keywords: "pause agents browser emergency unfreeze auto-approve",
@@ -669,7 +677,7 @@ function registerAppCommands(): void {
     // Toolchain left the ☰ menu (SPEC_WORKSPACES_2026_10_23.md §3); the palette is one of its ways in.
     commandRegistry.register({
         id: "settings:keyboard",
-        label: "Customize keyboard shortcuts",
+        get label() { return t("cmd.app.customizeKeys"); },
         category: "App",
         icon: "keyboard",
         keywords: "keybindings hotkeys rebind shortcuts keys settings",
@@ -677,7 +685,7 @@ function registerAppCommands(): void {
     });
     commandRegistry.register({
         id: "open:toolchain",
-        label: "Open Toolchain",
+        get label() { return t("cmd.open.toolchain"); },
         category: "Open",
         icon: "wrench",
         keywords: "cli install node npm git docker providers",
@@ -685,7 +693,7 @@ function registerAppCommands(): void {
     });
     commandRegistry.register({
         id: "help:docs",
-        label: "Online Docs",
+        get label() { return t("cmd.help.docs"); },
         category: "Help",
         icon: "book",
         execute: () => {

@@ -8,9 +8,10 @@
 
 import type { KeyBindingRow, KeyCategory } from "./defaults";
 import { formatKey, parseKey, sameKey, type KeyPlatform, type KeySpec } from "./keys";
+import { englishCommandLabel } from "./labels";
 import { bindingsView, effectiveRows } from "./registry";
 
-/** A shortcut as the Help pane shows it on this platform. */
+/** A shortcut as the Help pane shows it on this platform, with its name in English: it is told to an agent. */
 export interface ShortcutInfo {
     command: string;
     label: string;
@@ -124,7 +125,7 @@ export function listShortcuts(platform: KeyPlatform): ShortcutInfo[] {
         if (row.devOnly) continue;
         let info = byRow.get(row);
         if (!info) {
-            info = { command: row.command, label: row.label, category: row.category, keys: [], raw: [], defaults: [], changed: false, unbound: false };
+            info = { command: row.command, label: englishCommandLabel(row.command), category: row.category, keys: [], raw: [], defaults: [], changed: false, unbound: false };
             if (row.when) info.when = row.when;
             if (row.pane) info.pane = row.pane;
             byRow.set(row, info);
@@ -141,7 +142,7 @@ export function listShortcuts(platform: KeyPlatform): ShortcutInfo[] {
     // A command the person left with no key is still a command: it runs by name and the list says so.
     for (const v of view.values()) {
         if (!(v.unbound && v.changed) || v.devOnly) continue;
-        const info: ShortcutInfo = { command: v.command, label: v.label, category: v.category, keys: [], raw: [], defaults: v.defaults, changed: v.changed, unbound: true };
+        const info: ShortcutInfo = { command: v.command, label: englishCommandLabel(v.command), category: v.category, keys: [], raw: [], defaults: v.defaults, changed: v.changed, unbound: true };
         if (v.pane) info.pane = v.pane;
         out.push(info);
     }

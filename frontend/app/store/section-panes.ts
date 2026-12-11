@@ -8,6 +8,7 @@
  */
 
 import { sectionKeyOf, type PaneSections } from "@/app/store/pane-sections";
+import { t } from "@/app/i18n/i18n";
 import { openDestination } from "@/app/deeplinks/open";
 
 export const CONNECTORS_VIEW = "connectors";
@@ -24,9 +25,9 @@ export type MemorySection = "global" | "personal" | "dreams" | "skills" | "bundl
 export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
     default: "accounts",
     items: [
-        { id: "accounts", label: "Accounts", icon: "key", tooltip: "Sign-ins to providers and services, bound to agents" },
-        { id: "mcp", label: "MCP servers", icon: "plug" },
-        { id: "remotes", label: "Remotes", icon: "server", tooltip: "Remote machines (SSH, WSL)" },
+        { id: "accounts", get label() { return t("deeplinks.places.connectors.accounts"); }, icon: "key", get tooltip() { return t("sections.connectors.accountsTip"); } },
+        { id: "mcp", get label() { return t("deeplinks.places.connectors.mcp"); }, icon: "plug" },
+        { id: "remotes", get label() { return t("deeplinks.places.connectors.remotes"); }, icon: "server", get tooltip() { return t("sections.connectors.remotesTip"); } },
     ],
 };
 
@@ -34,15 +35,15 @@ export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
 export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
     default: "global",
     items: [
-        { id: "global", label: "Global", icon: "globe", tooltip: "Instructions composed into every agent's startup file" },
-        { id: "personal", label: "Personal", icon: "brain", tooltip: "What each agent writes in its own memory, with history" },
-        { id: "dreams", label: "Dreams", icon: "moon", tooltip: "The record of the passes that tidy what agents remember" },
-        { id: "skills", label: "Skills", icon: "wand-magic-sparkles" },
+        { id: "global", get label() { return t("deeplinks.places.memory.global"); }, icon: "globe", get tooltip() { return t("sections.memory.globalTip"); } },
+        { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "brain", get tooltip() { return t("sections.memory.personalTip"); } },
+        { id: "dreams", get label() { return t("deeplinks.places.memory.dreams"); }, icon: "moon", get tooltip() { return t("sections.memory.dreamsTip"); } },
+        { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "wand-magic-sparkles" },
         {
             id: "bundles",
-            label: "Bundles",
+            get label() { return t("deeplinks.places.memory.bundles"); },
             icon: "layer-group",
-            tooltip: "Bundles: instructions and skills to give any agent; imports Agent Bundle Format (ABF) files",
+            get tooltip() { return t("sections.memory.bundlesTip"); },
         },
     ],
 };

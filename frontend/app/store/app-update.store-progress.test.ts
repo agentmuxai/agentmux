@@ -13,8 +13,8 @@ import {
     acceptStoreProgress,
     downloadPageUrl,
     setStoreProgress,
-    STORE_ASKING_WINDOW_LINE,
-    STORE_INSTALLING_LINE,
+    storeAskingWindowLine,
+    storeInstallingLine,
     storeClosesLine,
     storeDownloadedLine,
     storeProgress,
@@ -41,13 +41,13 @@ describe("the Store's progress line", () => {
     });
 
     it("says installing once the Store is deploying", () => {
-        expect(storeProgressLine({ phase: "installing", percent: null, doneBytes: 0, totalBytes: 0 }, "0.60.25")).toBe(STORE_INSTALLING_LINE);
+        expect(storeProgressLine({ phase: "installing", percent: null, doneBytes: 0, totalBytes: 0 }, "0.60.25")).toBe(storeInstallingLine());
     });
 
     it("says the Store is asking, and where to look, for as long as it is", () => {
         const asking = { phase: "asking" as const, percent: null, doneBytes: 0, totalBytes: 0 };
         expect(storeProgressLine(asking, "")).toBe("The Microsoft Store is asking you to confirm: look for its window.");
-        expect(storeProgressLine(asking, "")).toBe(STORE_ASKING_WINDOW_LINE);
+        expect(storeProgressLine(asking, "")).toBe(storeAskingWindowLine());
     });
 
     it("gives no line, so the caller keeps its plain one, when there is no report or no numbers", () => {

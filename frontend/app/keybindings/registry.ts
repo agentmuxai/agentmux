@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js";
 import { DEFAULT_KEYBINDINGS, rowKeys, type KeyBindingRow, type KeyCategory, type KeyPane } from "./defaults";
 import { formatKey, keyId, matchKey, parseKey, sameKey, type KeyEventLike, type KeyPlatform, type KeySpec } from "./keys";
+import { rowLabel } from "./labels";
 
 /** Where focus is when a key is pressed. */
 export interface KeyContext {
@@ -194,7 +195,8 @@ export function compileRows(platform: KeyPlatform, entries: UserKeybinding[]): C
         const base = byCommand.get(u.command);
         const row: KeyBindingRow = {
             command: u.command,
-            label: base?.label ?? u.command,
+            labelKey: base?.labelKey,
+            labelArgs: base?.labelArgs,
             category: base?.category ?? "General",
             when: u.when,
             // In a terminal: as its command's own rows do; always for a
@@ -456,6 +458,7 @@ export function bindingsView(platform: KeyPlatform): CommandBindings[] {
     return order.map((command) => {
         const main = base.get(command);
         const own = rows.filter((c) => c.row.command === command);
+        const named = main ?? own[0]?.row;
         const defaults = defaultKeysOf(command, platform);
         const keyRows = own.map((c) => ({ key: c.source, when: c.row.when, user: c.user }));
         const ids = (keys: string[]) => new Set(keys.map((k) => keyId(k, platform)));
@@ -464,7 +467,7 @@ export function bindingsView(platform: KeyPlatform): CommandBindings[] {
         const changed = have.size !== was.size || [...have].some((k) => !was.has(k)) || keyRows.some((k) => k.user && k.when);
         return {
             command,
-            label: main?.label ?? own[0]?.row.label ?? command,
+            label: named ? rowLabel(named) : command,
             category: main?.category ?? own[0]?.row.category ?? "General",
             helpGroup: main?.helpGroup,
             pane: main?.pane,
