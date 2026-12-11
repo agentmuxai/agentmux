@@ -7,7 +7,8 @@
 // clean, or list its text, which a reviewer sees in the diff.
 //
 // What counts, from the parsed file and not a pattern over text: JSX text with a letter in it; a string literal
-// given to title, aria-label, ariaLabel, placeholder, alt, label, description, tooltip, text or message; and, as
+// given to title, aria-label, ariaLabel, placeholder, alt, label, description, tooltip, text, message,
+// confirmLabel, cancelLabel, backLabel or what; and, as
 // the content of a JSX child or one of those attributes written in braces, a string, a template literal, or the
 // string branches of a conditional, of ||, ?? and + (for example {open() ? "Hide" : "Show"}, label={`Save ${n}`}).
 //
@@ -40,7 +41,7 @@ const appDir = join(here, "..");
 const baselinePath = join(here, "literals.baseline.json");
 const codeBaselinePath = join(here, "literals.code.baseline.json");
 
-const ATTRIBUTES = new Set(["title", "aria-label", "ariaLabel", "placeholder", "alt", "label", "description", "tooltip", "text", "message"]);
+const ATTRIBUTES = new Set(["title", "aria-label", "ariaLabel", "placeholder", "alt", "label", "description", "tooltip", "text", "message", "confirmLabel", "cancelLabel", "backLabel", "what"]);
 
 function sourceFiles(dir: string, extensions = /\.tsx$/): string[] {
     const out: string[] = [];

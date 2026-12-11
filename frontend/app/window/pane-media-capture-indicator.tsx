@@ -70,7 +70,7 @@ function StopCaptureConfirm(props: { onStop: () => void; onCancel: () => void } 
             // (§3.7), so stopping it genuinely costs the page's
             // state, and the user should know before clicking.
             description={t("paneMedia.stopCapture.description")}
-            confirmLabel="Stop and reload"
+            confirmLabel={t("mediaCapture.stopAndReload")}
             destructive={true}
             onConfirm={props.onStop}
             onCancel={props.onCancel}

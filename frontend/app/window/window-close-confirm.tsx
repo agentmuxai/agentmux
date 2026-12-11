@@ -30,7 +30,7 @@ export function WindowCloseConfirm(
             open={true}
             title={props.title}
             description={props.description}
-            confirmLabel={props.confirmLabel ?? "Close window"}
+            confirmLabel={props.confirmLabel ?? t("windowClose.closeWindow")}
             onConfirm={() => {
                 props.close();
                 props.onConfirm(dontAskAgain());
@@ -61,7 +61,7 @@ export function RemoveWindowConfirm(
             open={true}
             title={props.title}
             description={props.description}
-            confirmLabel="Remove window"
+            confirmLabel={t("windowClose.removeWindow")}
             destructive
             onConfirm={async () => {
                 props.close();
