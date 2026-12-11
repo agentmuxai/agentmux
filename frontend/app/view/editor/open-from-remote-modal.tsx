@@ -47,7 +47,7 @@ export function OpenFromRemoteModal(props: OpenFromRemoteModalProps): JSX.Elemen
         props.onOpen(h, path()).then(props.onClose, (e) =>
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: `Couldn't open the file on ${h}`,
+                title: t("openFromRemote.failed", { host: h }),
                 message: e instanceof Error ? e.message : String(e),
                 timestamp: new Date().toISOString(),
                 type: "error",

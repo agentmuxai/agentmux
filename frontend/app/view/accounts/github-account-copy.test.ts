@@ -7,7 +7,7 @@ import type { Account } from "@/app/view/identity/identity-model";
 
 import { modeLabel } from "./accounts-catalog";
 import {
-    GITHUB_GH_AGENT_STATUS,
+    githubGhAgentStatus,
     githubActsAs,
     githubKindLabel,
     githubKindShort,
@@ -83,8 +83,8 @@ describe("the GitHub section's status line", () => {
     });
 
     it("is gh-agent's identity on a computer that has it, whichever account is connected", () => {
-        expect(githubStatusLine([], true)).toBe(GITHUB_GH_AGENT_STATUS);
-        expect(githubStatusLine([acc("pat"), acc("oauth", { broker: true })], true)).toBe(GITHUB_GH_AGENT_STATUS);
+        expect(githubStatusLine([], true)).toBe(githubGhAgentStatus());
+        expect(githubStatusLine([acc("pat"), acc("oauth", { broker: true })], true)).toBe(githubGhAgentStatus());
         expect(githubStatusLine([acc("pat")], false)).toContain("Using your personal access token");
         expect(githubStatusLine([])).not.toContain("gh-agent");
     });

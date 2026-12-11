@@ -53,6 +53,7 @@ import {
     type SleepReason,
 } from "./hibernation";
 import { recordLoad } from "./load-history";
+import { t } from "@/app/i18n/i18n";
 
 /** Close `blockId` the way its × would: just its tab when the pane holds
  *  others, else the pane. Looks in the window tab on screen, then in the
@@ -902,15 +903,15 @@ export class BrowserViewModel {
         canGoForward?: boolean;
     }): ContextMenuItem[] {
         const items: ContextMenuItem[] = [
-            { label: "Back", icon: MENU_ICON.back, enabled: browserCtx?.canGoBack ?? this.canGoBackAtom(), click: () => this.goBack() },
+            { label: t("browserNav.back"), icon: MENU_ICON.back, enabled: browserCtx?.canGoBack ?? this.canGoBackAtom(), click: () => this.goBack() },
             {
-                label: "Forward",
+                label: t("browserNav.forward"),
                 icon: MENU_ICON.forward,
                 enabled: browserCtx?.canGoForward ?? this.canGoForwardAtom(),
                 click: () => this.goForward(),
             },
             {
-                label: "Reload",
+                label: t("browser.streamed.reload"),
                 icon: MENU_ICON.reload,
                 // NOT this.reload() -- that method only does local reducer
                 // state tricks (UrlCleared + re-Navigate) and never touches
@@ -933,21 +934,21 @@ export class BrowserViewModel {
             const editItems: ContextMenuItem[] = [];
             if (browserCtx.isEditable && browserCtx.selectionText) {
                 editItems.push({
-                    label: "Cut",
+                    label: t("browserMenu.cut"),
                     icon: MENU_ICON.cut,
                     click: () => { getApi().browserPanes.cut(this.blockId).catch(() => {}); },
                 });
             }
             if (browserCtx.selectionText) {
                 editItems.push({
-                    label: "Copy",
+                    label: t("blockFrame.copy"),
                     icon: MENU_ICON.copy,
                     click: () => { getApi().browserPanes.copy(this.blockId).catch(() => {}); },
                 });
             }
             if (browserCtx.isEditable) {
                 editItems.push({
-                    label: "Paste",
+                    label: t("browserMenu.paste"),
                     icon: MENU_ICON.paste,
                     click: () => { getApi().browserPanes.paste(this.blockId).catch(() => {}); },
                 });
@@ -958,7 +959,7 @@ export class BrowserViewModel {
         items.push(
             { type: "separator" },
             {
-                label: "Print",
+                label: t("browserMenu.print"),
                 icon: MENU_ICON.print,
                 click: () => { getApi().browserPanes.print(this.blockId).catch(() => {}); },
             },
@@ -967,14 +968,14 @@ export class BrowserViewModel {
         if (devModeOn()) {
             items.push(
                 {
-                    label: "View Page Source",
+                    label: t("browserMenu.viewSource"),
                     icon: MENU_ICON.viewSource,
                     click: () => {
                         getApi().browserPanes.viewSource(this.blockId).catch(() => {});
                     },
                 },
                 {
-                    label: "Inspect Element",
+                    label: t("browserMenu.inspect"),
                     icon: MENU_ICON.inspect,
                     click: () => {
                         getApi()
@@ -1085,7 +1086,7 @@ export class BrowserViewModel {
     setPaused(paused: boolean): Promise<void> {
         const approvals = getApi().approvals;
         if (typeof approvals?.setBrowserPaused !== "function") {
-            return Promise.reject(new Error("This build of AgentMux can't pause an agent."));
+            return Promise.reject(new Error(t("browserMenu.cantPause")));
         }
         return approvals.setBrowserPaused(this.blockId, paused);
     }
@@ -1097,7 +1098,7 @@ export class BrowserViewModel {
     setBypass(on: boolean, minutes?: number): Promise<void> {
         const approvals = getApi().approvals;
         if (typeof approvals?.setBrowserBypass !== "function") {
-            return Promise.reject(new Error("This build of AgentMux can't turn auto-approve on."));
+            return Promise.reject(new Error(t("browserMenu.cantAutoApprove")));
         }
         return approvals.setBrowserBypass(
             this.blockId,
@@ -1175,12 +1176,12 @@ export class BrowserViewModel {
         const imageUrl = browserCtx?.imageUrl;
         if (linkUrl) {
             items.push(
-                { label: "Copy Link Address", icon: MENU_ICON.copyLink, click: () => { this.copyLink(linkUrl); } },
-                { label: "Save link as…", icon: MENU_ICON.saveAs, click: () => { this.saveAs(linkUrl); } },
+                { label: t("browserMenu.copyLink"), icon: MENU_ICON.copyLink, click: () => { this.copyLink(linkUrl); } },
+                { label: t("browserMenu.saveLink"), icon: MENU_ICON.saveAs, click: () => { this.saveAs(linkUrl); } },
             );
         }
         if (imageUrl) {
-            items.push({ label: "Save image as…", icon: MENU_ICON.saveAs, click: () => { this.saveAs(imageUrl); } });
+            items.push({ label: t("browserMenu.saveImage"), icon: MENU_ICON.saveAs, click: () => { this.saveAs(imageUrl); } });
         }
         return items.length ? [{ type: "separator" }, ...items] : [];
     }
@@ -1193,7 +1194,7 @@ export class BrowserViewModel {
                 id: `local-${Date.now()}`,
                 kind: "notice",
                 local: true,
-                message: "Couldn't copy the link: this computer has no clipboard tool. Install wl-clipboard (Wayland) or xclip or xsel (X11).",
+                message: t("browserMenu.noClipboard"),
             });
         });
     }

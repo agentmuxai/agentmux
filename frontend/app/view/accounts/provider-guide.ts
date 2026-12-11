@@ -12,6 +12,7 @@
  */
 
 import type { AccountProvider } from "@/app/view/identity/identity-model";
+import { t } from "@/app/i18n/i18n";
 
 /** One checked fact: where it was read and the day it was read there (YYYY-MM-DD). */
 export interface Fact<T> {
@@ -60,6 +61,14 @@ const CHECKED_3 = "2026-12-06";
 const fact = <T>(value: T, source: string, checked = CHECKED): Fact<T> => ({ value, source, checked });
 const read2 = <T>(value: T, source: string): Fact<T> => fact(value, source, CHECKED_2);
 const read3 = <T>(value: T, source: string): Fact<T> => fact(value, source, CHECKED_3);
+/** A fact said in AgentMux's own words: read through the dictionary each time, so it follows the language. */
+const said = (text: () => string, source: string, checked = CHECKED): Fact<string> => ({
+    get value() {
+        return text();
+    },
+    source,
+    checked,
+});
 
 const CLAUDE_PLAN_HELP = "https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan";
 const CLAUDE_PRICING = "https://claude.com/pricing";
@@ -85,23 +94,25 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
             {
                 kind: "signin",
                 cli: "claude",
-                title: "Sign in with your Claude plan",
-                what: fact("Use your Claude account. Claude Code runs on your plan's usage limits, with no per-token bill.", CLAUDE_PLAN_HELP),
+                get title() { return t("providerGuide.claude.signinTitle"); },
+                what: said(() => t("providerGuide.claude.signinWhat"), CLAUDE_PLAN_HELP),
                 plans: fact(["Claude Pro", "Claude Max", "Claude Ultra"], CLAUDE_PLAN_HELP),
-                plansNote: fact("Team and Enterprise seats include Claude Code too.", CLAUDE_PRICING),
-                billedAgainst: fact(
-                    "Your plan's usage limits, which Claude and Claude Code share. If you run out, you can add usage credits.",
+                plansNote: said(() => t("providerGuide.claude.plansNote"), CLAUDE_PRICING),
+                billedAgainst: said(
+                    () => t("providerGuide.claude.signinCosts"),
                     CLAUDE_PLAN_HELP
                 ),
                 drives: ["Claude Code"],
-                pickWhen: "Have a Claude plan? Sign in.",
+                get pickWhen() {
+                    return t("providerGuide.claude.signinPick");
+                },
             },
             {
                 kind: "key",
-                title: "API key",
-                what: fact("A key from the Claude Console, billed per token on your Console account.", CLAUDE_KEYS_DOC),
-                billedAgainst: fact(
-                    "Per token, on your Claude Console account. This is separate from any Claude plan, and while a key is set Claude Code uses it instead of your plan.",
+                get title() { return t("accountCard.kind.apiKey"); },
+                what: said(() => t("providerGuide.claude.keyWhat"), CLAUDE_KEYS_DOC),
+                billedAgainst: said(
+                    () => t("providerGuide.claude.keyCosts"),
                     CLAUDE_PLAN_HELP
                 ),
                 drives: ["Claude Code"],
@@ -110,13 +121,15 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
                     prefix: fact("sk-ant-api", CLAUDE_KEYS_DOC),
                     createAt: fact("https://platform.claude.com/settings/keys", CLAUDE_KEYS_DOC),
                 },
-                pickWhen: "Building an app, running automation, or want per-token control? Use a key.",
+                get pickWhen() {
+                    return t("providerGuide.claude.keyPick");
+                },
             },
         ],
         pointers: [
-            { label: "Pricing", url: fact(CLAUDE_PRICING, CLAUDE_PRICING) },
-            { label: "API rate limits", url: fact("https://platform.claude.com/usage/limits", CLAUDE_API_DOC) },
-            { label: "API spend limits", url: fact("https://platform.claude.com/settings/spend-limits", CLAUDE_API_DOC) },
+            { get label() { return t("providerGuide.link.pricing"); }, url: fact(CLAUDE_PRICING, CLAUDE_PRICING) },
+            { get label() { return t("providerGuide.link.rateLimits"); }, url: fact("https://platform.claude.com/usage/limits", CLAUDE_API_DOC) },
+            { get label() { return t("providerGuide.link.spendLimits"); }, url: fact("https://platform.claude.com/settings/spend-limits", CLAUDE_API_DOC) },
         ],
     },
     {
@@ -125,23 +138,25 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
             {
                 kind: "signin",
                 cli: "codex",
-                title: "Sign in with ChatGPT",
-                what: fact("Use your ChatGPT account. Codex runs on your plan's included usage.", CODEX_AUTH),
+                get title() { return t("providerGuide.codex.signinTitle"); },
+                what: said(() => t("providerGuide.codex.signinWhat"), CODEX_AUTH),
                 plans: fact(
                     ["ChatGPT Free", "ChatGPT Go", "ChatGPT Plus", "ChatGPT Pro", "ChatGPT Business", "ChatGPT Edu", "ChatGPT Enterprise"],
                     CODEX_PRICING
                 ),
-                plansNote: fact("Free and Go include a limited amount of Codex.", CHATGPT_PRICING),
-                billedAgainst: fact("Your ChatGPT plan's included Codex usage. Codex cloud needs this sign-in.", CODEX_AUTH),
+                plansNote: said(() => t("providerGuide.codex.plansNote"), CHATGPT_PRICING),
+                billedAgainst: said(() => t("providerGuide.codex.signinCosts"), CODEX_AUTH),
                 drives: ["Codex CLI"],
-                pickWhen: "Have ChatGPT? Sign in.",
+                get pickWhen() {
+                    return t("providerGuide.codex.signinPick");
+                },
             },
             {
                 kind: "key",
-                title: "API key",
-                what: fact("A key from the OpenAI Platform. Codex then bills per token at API prices.", CODEX_AUTH),
-                billedAgainst: fact(
-                    "Per token, at standard API pricing, on your OpenAI API account, not your ChatGPT plan. It has no Codex cloud features: no cloud chats, PR reviews, or Slack and Linear.",
+                get title() { return t("accountCard.kind.apiKey"); },
+                what: said(() => t("providerGuide.codex.keyWhat"), CODEX_AUTH),
+                billedAgainst: said(
+                    () => t("providerGuide.codex.keyCosts"),
                     CODEX_PRICING
                 ),
                 drives: ["Codex CLI"],
@@ -149,13 +164,15 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
                     calledOnVendorSite: "API key",
                     createAt: fact("https://platform.openai.com/api-keys", OPENAI_QUICKSTART),
                 },
-                pickWhen: "Building an app, or have no ChatGPT plan? Use a key.",
+                get pickWhen() {
+                    return t("providerGuide.codex.keyPick");
+                },
             },
         ],
         pointers: [
-            { label: "ChatGPT plans", url: fact(CHATGPT_PRICING, CHATGPT_PRICING) },
-            { label: "Codex plans", url: fact(CODEX_PRICING, CODEX_PRICING) },
-            { label: "API billing", url: fact("https://platform.openai.com/account/billing/overview", OPENAI_QUICKSTART) },
+            { get label() { return t("providerGuide.link.chatgptPlans"); }, url: fact(CHATGPT_PRICING, CHATGPT_PRICING) },
+            { get label() { return t("providerGuide.link.codexPlans"); }, url: fact(CODEX_PRICING, CODEX_PRICING) },
+            { get label() { return t("providerGuide.link.apiBilling"); }, url: fact("https://platform.openai.com/account/billing/overview", OPENAI_QUICKSTART) },
         ],
     },
     {
@@ -164,9 +181,9 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         options: [
             {
                 kind: "inside",
-                title: "Gemini CLI signs in inside the agent",
-                what: fact(
-                    "Gemini CLI runs on a Gemini API key from Google AI Studio or a Gemini Enterprise key; an organisation can use a Gemini Code Assist licence instead. Open an agent of that kind and it asks you.",
+                get title() { return t("providerGuide.gemini.title"); },
+                what: said(
+                    () => t("providerGuide.gemini.what"),
                     GEMINI_README
                 ),
                 plans: fact(["Gemini API key", "Gemini Enterprise", "Gemini Code Assist"], GEMINI_AUTH),
@@ -174,7 +191,9 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
                     calledOnVendorSite: "Gemini API key",
                     createAt: fact("https://aistudio.google.com/apikey", GEMINI_AUTH),
                 },
-                pickWhen: "A Gemini API key from Google AI Studio is the simplest start.",
+                get pickWhen() {
+                    return t("providerGuide.gemini.pick");
+                },
             },
         ],
         pointers: [],
@@ -185,21 +204,21 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         options: [
             {
                 kind: "inside",
-                title: "GitHub Copilot signs in inside the agent",
-                what: read2(
-                    "Uses your GitHub account. Copilot CLI signs in through your browser, or with a code on a remote machine; /login inside it lets you pick.",
-                    COPILOT_SIGN_IN
+                get title() { return t("providerGuide.copilot.title"); },
+                what: said(
+                    () => t("providerGuide.copilot.what"),
+                    COPILOT_SIGN_IN, CHECKED_2
                 ),
                 plans: read2(
                     ["Copilot Free", "Copilot Student", "Copilot Pro", "Copilot Pro+", "Copilot Max", "Copilot Business", "Copilot Enterprise"],
                     COPILOT_PLANS
                 ),
-                plansNote: read2("Every plan includes Copilot CLI.", COPILOT_PLANS),
-                billedAgainst: read2("Usage is counted in GitHub AI Credits.", COPILOT_PLANS),
+                plansNote: said(() => t("providerGuide.copilot.plansNote"), COPILOT_PLANS, CHECKED_2),
+                billedAgainst: said(() => t("providerGuide.copilot.costs"), COPILOT_PLANS, CHECKED_2),
                 drives: ["GitHub Copilot CLI"],
             },
         ],
-        pointers: [{ label: "Copilot plans", url: read2(COPILOT_PLANS, COPILOT_PLANS) }],
+        pointers: [{ get label() { return t("providerGuide.link.copilotPlans"); }, url: read2(COPILOT_PLANS, COPILOT_PLANS) }],
     },
     {
         // xAI has no account to connect here: Grok Build asks for its own sign-in.
@@ -207,20 +226,20 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         options: [
             {
                 kind: "inside",
-                title: "Sign in with your Grok or X account",
-                what: read3(
-                    "A SuperGrok or X Premium subscription on it is used; without one, Grok Build is free to try with limits.",
-                    GROK_PRICING
+                get title() { return t("providerGuide.grok.title"); },
+                what: said(
+                    () => t("providerGuide.grok.what"),
+                    GROK_PRICING, CHECKED_3
                 ),
                 plans: read3(["Free", "Plus", "Premium", "Super", "Ultra"], GROK_PRICING),
-                plansNote: read3("Paid plans include Grok Build. The Free plan includes it with limits.", GROK_PRICING),
-                billedAgainst: read3("Your Grok or X subscription.", GROK_PRICING),
+                plansNote: said(() => t("providerGuide.grok.plansNote"), GROK_PRICING, CHECKED_3),
+                billedAgainst: said(() => t("providerGuide.grok.costs"), GROK_PRICING, CHECKED_3),
                 drives: ["Grok Build"],
             },
         ],
         pointers: [
-            { label: "Grok Build docs", url: read2(GROK_DOCS, GROK_DOCS) },
-            { label: "Plans", url: read3(GROK_PRICING, GROK_PRICING) },
+            { get label() { return t("providerGuide.link.grokDocs"); }, url: read2(GROK_DOCS, GROK_DOCS) },
+            { get label() { return t("providerGuide.link.plans"); }, url: read3(GROK_PRICING, GROK_PRICING) },
         ],
     },
 ];
@@ -245,9 +264,9 @@ export interface OtherAgent {
 }
 
 const DEEPSEEK_KEY: AgentKeyPointer = {
-    label: "DeepSeek key",
+    get label() { return t("providerGuide.deepseek.keyLabel"); },
     createAt: read2("https://platform.deepseek.com/api_keys", DEEPSEEK_DOCS),
-    notes: [read2("Billed per token, from your topped-up or granted balance.", DEEPSEEK_PRICING)],
+    notes: [said(() => t("providerGuide.deepseek.keyNote"), DEEPSEEK_PRICING, CHECKED_2)],
 };
 
 /** The agents under "Other agents", in the order the list shows them. Each line says only what that agent's own page says:
@@ -255,20 +274,20 @@ const DEEPSEEK_KEY: AgentKeyPointer = {
 export const OTHER_AGENTS: OtherAgent[] = [
     {
         id: "muse",
-        line: read2("Asks you to sign in with your browser or an API key the first time it runs.", "https://dev.meta.ai/docs/muse-code"),
+        line: said(() => t("providerGuide.other.muse"), "https://dev.meta.ai/docs/muse-code", CHECKED_2),
     },
     {
         id: "dsh",
-        line: read2("Run dsh web to open its web interface.", "https://github.com/deepseek-ai/deepseek-harness"),
+        line: said(() => t("providerGuide.other.dsh"), "https://github.com/deepseek-ai/deepseek-harness", CHECKED_2),
         key: DEEPSEEK_KEY,
     },
     {
         id: "pi",
-        line: read2("Run /login inside Pi to connect a subscription or an API key.", "https://github.com/badlogic/pi-mono"),
+        line: said(() => t("providerGuide.other.pi"), "https://github.com/badlogic/pi-mono", CHECKED_2),
     },
     {
         id: "opencode",
-        line: read2("Use /connect inside OpenCode to add a provider.", "https://opencode.ai/docs/"),
+        line: said(() => t("providerGuide.other.opencode"), "https://opencode.ai/docs/", CHECKED_2),
     },
 ];
 
@@ -288,4 +307,4 @@ export function shown<T>(f: Fact<T> | undefined): Fact<T> | undefined {
 }
 
 /** The sentence a source tip says. */
-export const sourceTip = (f: Fact<unknown>): string => `Source: ${f.source}, read ${f.checked}`;
+export const sourceTip = (f: Fact<unknown>): string => t("providerGuide.source", { source: f.source, checked: f.checked });
