@@ -223,6 +223,12 @@ pub(super) fn seed_harness_choice(meta: &mut MetaMapType, mstore: &Store, agent:
     }
 }
 
+/// Whether this agent runs Omarchy's own copy of a harness whose sign-in Omarchy keeps (Claude Code, Codex, Grok), and so
+/// gets no config folder of AgentMux's: the login the person has is the one it uses.
+pub(super) fn signs_in_at_home(mstore: &Store, agent: &AgentDefinition, provider: &providers::ProviderConfig) -> bool {
+    crate::backend::omarchy::agent_signs_in_at_home(mstore, &agent.id, provider.id)
+}
+
 /// The provider's default auth directory, created with the isolation it needs before a CLI is pointed at it.
 pub(super) fn prepare_auth_dir(provider: &providers::ProviderConfig) -> Result<String, String> {
     // Auth dir — the DEFAULT provider auth lives in the shared,
@@ -268,7 +274,8 @@ pub(super) fn launch_env(
     for key in provider.unset_env {
         env_vars.insert(key.to_string(), json!(""));
     }
-    if !provider.auth_config_dir_env_var.is_empty() { env_vars.insert(provider.auth_config_dir_env_var.to_string(), json!(auth_dir)); }
+    // An empty `auth_dir` is an agent that signs in at home (`signs_in_at_home`): it sets no config folder.
+    if !provider.auth_config_dir_env_var.is_empty() && !auth_dir.is_empty() { env_vars.insert(provider.auth_config_dir_env_var.to_string(), json!(auth_dir)); }
     for (k, v) in provider.auth_extra_env {
         env_vars.insert(k.to_string(), json!(v));
     }

@@ -54,8 +54,13 @@ pub fn register_cli_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // and apply its isolation guarantees, exactly as agent open does; returns
     // the path for the launch env (e.g. CLAUDE_CONFIG_DIR). Replaces the CEF
     // host's `ensure_auth_dir`, which only created the dir.
-    engine.register_typed(COMMAND_ENSURE_PROVIDER_AUTH_DIR, |req: EnsureProviderAuthDirReq, _ctx| {
-        ensure_provider_auth_dir(req)
+    let mstore_auth_dir = state.mstore.clone();
+    engine.register_typed(COMMAND_ENSURE_PROVIDER_AUTH_DIR, move |req: EnsureProviderAuthDirReq, _ctx| {
+        let at_home = req
+            .agent_id
+            .as_deref()
+            .is_some_and(|a| crate::backend::omarchy::agent_signs_in_at_home(&mstore_auth_dir, a, &req.provider_id));
+        ensure_provider_auth_dir(req, at_home)
     });
 
     // runclilogin → spawn CLI login flow, extract OAuth URL from output, return immediately
@@ -629,7 +634,11 @@ fn claude_tokens_exist(creds_path: &str) -> bool {
     }
 }
 
-async fn ensure_provider_auth_dir(req: EnsureProviderAuthDirReq) -> Result<EnsureProviderAuthDirResult, String> {
+/// `at_home`: the agent signs in where Omarchy does, so it gets no folder (an empty path).
+async fn ensure_provider_auth_dir(req: EnsureProviderAuthDirReq, at_home: bool) -> Result<EnsureProviderAuthDirResult, String> {
+    if at_home {
+        return Ok(EnsureProviderAuthDirResult { path: String::new() });
+    }
     let provider = crate::backend::providers::get_provider(&req.provider_id)
         .ok_or_else(|| format!("provider.ensureauthdir: unknown provider {:?}", req.provider_id))?;
     let path = crate::backend::providers::default_auth_dir(provider)?;
@@ -1023,6 +1032,10 @@ pub(crate) fn locate_for_ambient(provider_id: &str) -> std::pin::Pin<Box<dyn std
 /// (`AgentCliSource::System`). Never AgentMux's own, whatever `cli:usepath` says. `None` for an unknown provider.
 pub(crate) async fn locate_system_cli(provider_id: &str) -> Option<LocatedCli> {
     let provider = crate::backend::providers::get_provider(provider_id)?;
+    // On Omarchy, Claude Code, Codex and Grok start through the command its agents panel keeps for the chosen account.
+    if let Some(dispatcher) = crate::backend::omarchy::account_dispatcher(&crate::backend::omarchy::Roots::here(), provider.cli_command) {
+        return Some(LocatedCli { path: dispatcher.to_string_lossy().into_owned(), source: CliSource::SystemPath });
+    }
     let path = resolve_provider_cli_on_path(provider.id, provider.cli_command).await?;
     Some(LocatedCli { path, source: CliSource::SystemPath })
 }

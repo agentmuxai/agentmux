@@ -40,6 +40,28 @@ fn launch_env_has_the_agents_identity_and_auth_and_the_definitions_variables_nev
 }
 
 #[test]
+fn an_agent_with_no_auth_dir_gets_no_config_dir_variable_of_ours() {
+    let mut def = test_agent_def("agent-env-3", "Env Three", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    let env = launch_env(&store, &def, claude(), "", "env-three", "persistent").unwrap();
+    assert!(!env.contains_key(claude().auth_config_dir_env_var), "the CLI uses the login the person already has");
+    assert_eq!(env["AGENTMUX_AGENT_ID"], "env-three", "everything else is the same");
+}
+
+#[test]
+fn only_omarchys_own_copy_of_claude_codex_and_grok_signs_in_at_home() {
+    use crate::backend::storage::agent_cli_source::AgentCliSource;
+    let pi = providers::get_provider("pi").expect("the pi provider");
+    let mut def = test_agent_def("agent-home-1", "Home One", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    assert!(!signs_in_at_home(&store, &def, claude()), "AgentMux's own copy keeps its own config dir");
+    store.agent_cli_source_set(&def.id, AgentCliSource::System).unwrap();
+    // True on an Omarchy computer and nowhere else (`omarchy_tests` covers both on a made-up one).
+    assert_eq!(signs_in_at_home(&store, &def, claude()), crate::backend::omarchy::Roots::here().is_omarchy());
+    assert!(!signs_in_at_home(&store, &def, pi), "Pi has no account switching in Omarchy");
+}
+
+#[test]
 fn a_subprocess_controller_gets_the_exit_delay() {
     let mut def = test_agent_def("agent-env-2", "Env Two", "claude", "host", 1, "");
     let store = store_with(&mut def);

@@ -638,6 +638,11 @@ pub(super) fn recheck_agent_not_deleted(mstore: &Store, instance: &AgentInstance
     Ok(())
 }
 
+/// Omarchy's own copy signs in where Omarchy keeps the login, so no AgentMux account is required of it.
+pub(super) fn signs_in_at_home(mstore: &Store, instance: &AgentInstance, def_provider: Option<&str>) -> bool {
+    def_provider.is_some_and(|p| crate::backend::omarchy::agent_signs_in_at_home(mstore, &instance.definition_id, p))
+}
+
 /// Whether the agent runs on a model route (`model_gateway`): it is billed to the route's key and signs in nowhere, so the
 /// account gate does not apply to it.
 pub(super) fn on_model_route(mstore: &Store, instance: &AgentInstance) -> bool {
@@ -661,6 +666,23 @@ mod tests {
         let instance = crate::backend::storage::agents::test_agent_instance("inst-route", "def-route", block_id, 0);
         store.instance_create(&instance).unwrap();
         instance
+    }
+
+    #[test]
+    fn omarchys_own_copy_needs_no_account_of_agentmux() {
+        use crate::backend::storage::agent_cli_source::AgentCliSource;
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        unbound_claude_agent(&store, "block-at-home");
+        store.agent_cli_source_set("def-route", AgentCliSource::System).unwrap();
+        let mut env = HashMap::new();
+        let gated = super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-at-home", &mut env);
+        // Only an Omarchy computer lets it through; anywhere else the account gate holds as for any agent.
+        if crate::backend::omarchy::Roots::here().is_omarchy() {
+            assert_eq!(gated, Ok(()));
+        } else {
+            assert!(matches!(gated, Err(SpawnGateError::MissingCredentials { .. })), "{gated:?}");
+        }
+        assert!(env.is_empty(), "no config folder and no credential is put in: {env:?}");
     }
 
     #[test]
