@@ -208,8 +208,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                     "cmd:env": env,
                     "cmd:interactive": true,
                     "cmd:runonstart": true,
-                    // This backend is a browser page's: the person is not at the server's screen, so the CLI opens no browser
-                    // there (srv does it only when it runs headless); the link in the terminal is the way in.
+                    // A browser page's sign-in: the CLI opens no browser on the server's screen (srv, when headless).
                     "cmd:nolocalbrowser": true,
                     // Gone a few seconds after the CLI exits (time to read the
                     // result), so a finished sign-in is never restored with the
