@@ -1593,8 +1593,17 @@
     cursor: pointer;
 }
 
-.swarm-stopped__name {
+// The name and the role badge after it, flowing together as on a live agent's row.
+.swarm-stopped__who {
     flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.swarm-stopped__name {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
