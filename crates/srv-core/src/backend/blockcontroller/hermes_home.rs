@@ -83,7 +83,7 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     let archive = shared.join("skills");
     let mut skills: Vec<String> = archive.is_dir().then(|| archive.to_string_lossy().into_owned()).into_iter().collect();
     skills.extend(named(env, SKILLS_DIR_VAR).filter(|d| Path::new(d).is_dir()));
-    write_config(&home, url.as_deref(), model.as_deref(), &skills)
+    write_config(&home, url.as_deref(), model.as_deref(), named(env, "OPENAI_API_KEY").is_some(), &skills)
 }
 
 /// A home an earlier build made holds copies of the account's `auth.json` and `.env`, which its marker says in words. They are
@@ -210,7 +210,7 @@ fn unquote(value: &str) -> Option<String> {
 
 /// `<home>/config.yaml` made as the agent names: its endpoint's `model:` block and the archive's skills folder. Written once,
 /// and only when the text changed.
-pub(super) fn write_config(home: &Path, base_url: Option<&str>, model: Option<&str>, skills: &[String]) -> std::io::Result<()> {
+pub(super) fn write_config(home: &Path, base_url: Option<&str>, model: Option<&str>, key_from_env: bool, skills: &[String]) -> std::io::Result<()> {
     let path = home.join("config.yaml");
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
@@ -218,7 +218,7 @@ pub(super) fn write_config(home: &Path, base_url: Option<&str>, model: Option<&s
         Err(e) => return Err(e),
     };
     let mut text = existing.clone();
-    if let Edit::Write(t) = hermes_model_block::edit(text.as_deref(), base_url, model) {
+    if let Edit::Write(t) = hermes_model_block::edit(text.as_deref(), base_url, model, key_from_env) {
         text = Some(t);
     }
     if let Some(t) = skills_edit(text.as_deref(), skills) {

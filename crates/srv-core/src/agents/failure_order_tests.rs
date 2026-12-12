@@ -217,3 +217,17 @@ fn a_route_refusal_does_not_put_the_agent_in_a_state_that_holds_its_messages() {
     let signed_out = StateInputs { failure: Some((FailureClass::Auth, None)), ..inputs };
     assert_eq!(decide(&signed_out), Some(crate::backend::agent_state::AgentState::SignedOut));
 }
+
+/// Hermes put the gateway's 401 into an ordinary reply: no sign-in is in question, the token the harness sent was not the agent's.
+#[test]
+fn the_gateways_refusal_of_a_token_is_the_routes_not_a_sign_in() {
+    for said in [
+        "HTTP 401: the model gateway needs the agent's gateway token, not another credential",
+        "API call failed after 3 retries: HTTP 401: the model gateway needs the agent's gateway token: the request carried no credential",
+        "HTTP 401: this gateway token is not current: AgentMux started again, or the agent was moved to another account or relaunched, since it was made; relaunch the agent to give it a new one",
+    ] {
+        let f = classify(None, None, said, None);
+        assert_eq!((f.code, f.title.as_str()), (FailureClass::RouteRefused, ROUTE_REFUSED_TITLE), "{said}");
+        assert!(f.detail.contains("no sign-in to fix"), "{}", f.detail);
+    }
+}

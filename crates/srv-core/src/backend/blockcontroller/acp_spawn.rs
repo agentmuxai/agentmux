@@ -38,6 +38,9 @@ struct Brakes {
     ended_by_guard: bool,
     /// How many of [`CONTEXT_NOTICES`] the leader has been told.
     context_told: usize,
+    /// What the agent has said so far this turn, kept only while it is short (`acp_quota`): a harness that shows the gateway's
+    /// refusal as its reply ends the turn as an answered one, and the reply is all there is to tell it by.
+    reply: String,
 }
 
 /// What one line of output turned out to be, for how it is written to the pane.

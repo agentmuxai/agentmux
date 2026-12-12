@@ -112,8 +112,15 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 4] =
-    ["bedrock refused", "this agent is not set to use that route", "this token is not for that model route", "this token is not for this container"];
+const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+    "bedrock refused",
+    "this agent is not set to use that route",
+    "this token is not for that model route",
+    "this token is not for this container",
+    // A harness that sent the gateway something other than its token (Hermes sent a placeholder), or an old one.
+    "the model gateway needs the agent's gateway token",
+    "this gateway token is not current",
+];
 
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
