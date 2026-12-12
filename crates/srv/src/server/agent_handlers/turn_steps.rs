@@ -560,7 +560,12 @@ pub(super) async fn dispatch_subprocess(
         record: Some(record),
     };
     let hint = ArmedJoinHint::arm(joins_turn, tracker);
-    adapter.launch(subprocess_ctrl, config)?;
+    // A turn the runtime refuses before any process runs (a harness with no container build, a Codex agent on a route in a
+    // container) is shown in the pane and kept in its history, as every other early refusal here is, not only handed back to the sender.
+    if let Err(why) = adapter.launch(subprocess_ctrl, config) {
+        surface_refusal(&deps, &block_id, &why);
+        return Err(why);
+    }
     hint.keep();
     Ok(())
 }
