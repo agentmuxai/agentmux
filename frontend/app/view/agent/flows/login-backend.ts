@@ -8,6 +8,7 @@
 // flows (run-provider-login.ts and its callers) only talk to this.
 // docs/specs/SPEC_PROVIDER_LOGIN_THROUGH_SRV_2026_10_09.md, phase L4.
 
+import { withUserCode } from "./device-code";
 import { getApi } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -156,7 +157,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                 const s = await rpc.AuthPollCommand(client(), { sessionId: id });
                 if (await overtaken(mine, id)) return SUPERSEDED;
                 if (s.status === "url-available") return { url: s.authUrl };
-                if (s.status === "code-emitted") return { url: s.verificationUrl, deviceCode: s.deviceCode };
+                if (s.status === "code-emitted") return { url: withUserCode(s.verificationUrl, s.deviceCode), deviceCode: s.deviceCode };
                 if (s.status === "success" || s.status === "failed") return null;
             }
             return null;

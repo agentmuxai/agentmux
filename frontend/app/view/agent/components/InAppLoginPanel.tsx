@@ -17,6 +17,7 @@
 import { Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import "./InAppLoginPanel.scss";
+import { userCodeOf } from "../flows/device-code";
 import { AuthorizeStep, LoginActions, PasteStep } from "./InAppLoginPanelParts";
 import {
     createLoginPaste,
@@ -56,8 +57,8 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
             >
                 {(url) => (
                     <>
-                        <AuthorizeStep url={url} solo={p.pasteCode === false} />
-                        <Show when={p.pasteCode !== false}>
+                        <AuthorizeStep url={url} solo={p.pasteCode === false || !!userCodeOf(url())} />
+                        <Show when={p.pasteCode !== false && !userCodeOf(url())}>
                             <PasteStep s={s} />
                         </Show>
                     </>

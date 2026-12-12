@@ -10,7 +10,27 @@ import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { userCodeOf } from "../flows/device-code";
 import type { InAppLoginPanelProps, LoginPasteState } from "./InAppLoginPanelState";
+
+/** A device-code sign-in's code, to enter on the page, with Copy: the link alone leaves the person nothing to enter. */
+function DeviceCodeRow(props: { code: string | undefined }): JSX.Element {
+    return (
+        <Show when={props.code}>
+            {(code) => (
+                <div class="in-app-login-device-code-row">
+                    <div class="in-app-login-hint">{t("login.deviceCodeHint")}</div>
+                    <div class="in-app-login-url-row">
+                        <code class="in-app-login-device-code">{code()}</code>
+                        <Button className="grey solid" onClick={() => clipboardWriteText(code()).catch((err) => console.log("clipboard write failed", err))}>
+                            {t("login.copyCode")}
+                        </Button>
+                    </div>
+                </div>
+            )}
+        </Show>
+    );
+}
 
 /** The sign-in link, to open in the browser or copy. `solo` drops the step number when there is no paste step after it. */
 export function AuthorizeStep(props: { url: Accessor<string>; solo?: boolean }): JSX.Element {
@@ -28,6 +48,7 @@ export function AuthorizeStep(props: { url: Accessor<string>; solo?: boolean }):
                     {url()}
                 </code>
             </div>
+            <DeviceCodeRow code={userCodeOf(url())} />
             <div class="in-app-login-url-actions">
                 <Button
                     className="grey solid"
