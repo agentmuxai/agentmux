@@ -492,6 +492,11 @@ describe("the pane's own login", () => {
             hub.logInAndConfirm.mockImplementation(async (p: { onTierChange: (e: unknown) => void }) => {
                 p.onTierChange({ tier: "inapp-waiting", deadlineMs: 1 });
                 phases.push(h.status.launchPhase());
+                // The panel's own sign-in, polled for completion (a harness with no account to await): no terminal.
+                p.onTierChange({ tier: "polling", deadlineMs: 3 });
+                phases.push(h.status.launchPhase());
+                // Link capture failed, a terminal opened.
+                p.onTierChange({ tier: "fallback" });
                 p.onTierChange({ tier: "polling", deadlineMs: 2 });
                 phases.push(h.status.launchPhase());
                 return { kind: "signed-in", email: null };
@@ -499,7 +504,8 @@ describe("the pane's own login", () => {
             await h.status.relogin();
         });
         expect(phases[0]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 1 });
-        expect(phases[1]).toMatchObject({ kind: "waiting-for-login-completion", deadlineMs: 2, hint: "press Enter in the terminal" });
+        expect(phases[1]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 3 });
+        expect(phases[2]).toMatchObject({ kind: "waiting-for-login-completion", deadlineMs: 2, hint: "press Enter in the terminal" });
     });
 
     it("tells the footer a terminal login is opening a terminal, and a no-link relogin too", async () => {

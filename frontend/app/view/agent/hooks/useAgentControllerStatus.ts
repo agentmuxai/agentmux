@@ -517,6 +517,8 @@ async function runLoginAndConfirm(
     // whose CLI never prints a link.
     const skipTier1 = via === "terminal" || prov.headlessLoginUrlUnsupported === true;
     step({ step: "provider-login", linkCapture: !skipTier1 });
+    // The terminal's hint is for a login that runs in a terminal, not one the panel shows the link of while it polls.
+    let terminalOpen = skipTier1;
     return logInAndConfirm({
         provider: prov,
         cliPath,
@@ -535,7 +537,8 @@ async function runLoginAndConfirm(
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).
         ...(via === "relogin" ? { awaitTier1Completion: true } : {}),
         onTierChange: (event) => {
-            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: event.tier === "polling" ? prov.terminalLoginHint : undefined });
+            if (event.tier === "fallback") terminalOpen = true;
+            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: terminalOpen ? prov.terminalLoginHint : undefined });
         },
     });
 }
