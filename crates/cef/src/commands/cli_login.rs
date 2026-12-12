@@ -246,30 +246,10 @@ pub async fn run_cli_login(
         .take()
         .map(|s| tokio::io::BufReader::new(s).lines());
 
+    // Both streams are read at once: Codex prints its URL on stderr.
     let auth_url: Option<String> = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        async {
-            let mut count = 0usize;
-            if let Some(lines) = stdout_lines.as_mut() {
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(url) = extract_auth_url(&line) {
-                        return Some(url);
-                    }
-                    count += 1;
-                    if count > 20 { break; }
-                }
-            }
-            if let Some(lines) = stderr_lines.as_mut() {
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(url) = extract_auth_url(&line) {
-                        return Some(url);
-                    }
-                    count += 1;
-                    if count > 40 { break; }
-                }
-            }
-            None
-        },
+        super::cli_login_pipe_url::capture(&mut stdout_lines, &mut stderr_lines),
     )
     .await
     .ok()
