@@ -19,17 +19,19 @@ fn hermes_opencode_pi_and_grok_run_in_a_container_and_the_others_do_not_yet() {
     assert!(runs_in_container("opencode"));
     assert!(runs_in_container("pi"));
     assert!(runs_in_container("grok"));
-    for other in ["claude", "codex", "gemini", "dsh", "muse", "copilot", ""] {
+    assert!(runs_in_container("dsh"));
+    assert!(!container_by_default("dsh") && !container_by_default("grok"), "a key or a sign-in of the person's is not there by itself");
+    for other in ["claude", "codex", "gemini", "muse", "copilot", ""] {
         assert!(!runs_in_container(other), "{other}");
     }
 }
 
 #[test]
 fn only_claude_code_and_the_acp_harnesses_have_a_container_build_and_the_refusal_says_so() {
-    for harness in ["claude", "hermes", "opencode", "pi", "grok"] {
+    for harness in ["claude", "hermes", "opencode", "pi", "grok", "dsh"] {
         assert!(has_container_build(harness), "{harness}");
     }
-    for other in ["codex", "gemini", "dsh", "muse", "copilot", ""] {
+    for other in ["codex", "gemini", "muse", "copilot", ""] {
         assert!(!has_container_build(other), "{other}");
     }
     assert_eq!(native_only_message("Codex CLI"), "Codex CLI can only run as a Native agent. Make it a Native agent (runtime: native).");
@@ -96,4 +98,15 @@ fn a_harness_with_two_config_files_gets_both_in_its_home() {
     assert_eq!(got.len(), 3);
     assert_eq!(got[1], ("pi/models.json".to_string(), AGENT_UID, 0o600, "{}".to_string()));
     assert_eq!(got[2].0, "pi/settings.json");
+}
+
+#[test]
+fn a_file_that_could_not_be_read_is_not_a_file_that_is_not_there() {
+    assert_eq!(existing_text(Ok((Some(0), b"A: 1\n".as_slice(), b"".as_slice()))), Existing::Text("A: 1\n".to_string()));
+    assert_eq!(existing_text(Ok((Some(1), b"".as_slice(), b"cat: x: No such file or directory\n".as_slice()))), Existing::Absent);
+    // A timeout, a container that is not running, a runtime that could not say, another error: the file is left as it is.
+    assert_eq!(existing_text(Ok((Some(124), b"".as_slice(), b"".as_slice()))), Existing::Unreadable);
+    assert_eq!(existing_text(Ok((None, b"".as_slice(), b"".as_slice()))), Existing::Unreadable);
+    assert_eq!(existing_text(Ok((Some(1), b"".as_slice(), b"cat: x: Permission denied".as_slice()))), Existing::Unreadable);
+    assert_eq!(existing_text(Err("The agent's container isn't running.")), Existing::Unreadable);
 }

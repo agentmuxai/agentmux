@@ -33,6 +33,11 @@ fn sync_deepseek_keys(state: &AppState) {
         }
         for block_id in crate::backend::worker_notes::live_panes_of(&state.mstore, &def.id) {
             let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(&block_id) else { continue };
+            // A container agent's credential file is in its container's own volume, not a folder srv can write.
+            if let Some(container) = crate::backend::container::container_of_meta(&block.meta) {
+                put_key_in_container(state, container, def.name.clone());
+                continue;
+            }
             let home = block
                 .meta
                 .get("cmd:env")
@@ -53,6 +58,28 @@ fn sync_deepseek_keys(state: &AppState) {
             }
         }
     }
+}
+
+/// The Vault's DeepSeek key into the credential file of the running container agent `container`, in the background (the
+/// harness reads that file again while it runs). A Vault with no key, or a container that is not up, writes nothing.
+fn put_key_in_container(state: &AppState, container: String, agent: String) {
+    let identity_store = state.identity_store.clone();
+    // Called from the Vault's change, which may not be on the runtime: then there is no one to wait for the write.
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    runtime.spawn(async move {
+        let Some(key) = crate::backend::dsh_key::vault_key(Some(identity_store.as_ref()), &agent) else { return };
+        let manager = match crate::backend::container::mounts::read_exec::installed_manager().await {
+            Ok(manager) => manager,
+            Err(e) => {
+                tracing::warn!(agent = %agent, error = %e, "the Vault's DeepSeek key could not be put in the agent's container: no container runtime");
+                return;
+            }
+        };
+        match manager.put_dsh_key(&container, key).await {
+            Ok(()) => tracing::info!(agent = %agent, "the Vault's DeepSeek key is in the container agent's credential store"),
+            Err(e) => tracing::warn!(agent = %agent, error = %e, "the Vault's DeepSeek key could not be put in the agent's container"),
+        }
+    });
 }
 
 /// Settles each agent that waits: whether anything changed (the windows are told), and the agents that took their route, the only ones

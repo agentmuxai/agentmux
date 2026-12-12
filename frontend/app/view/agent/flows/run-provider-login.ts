@@ -86,6 +86,7 @@ import { codeDeliveredAt, loginBackend } from "./login-backend";
 import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
 import { companionCliEnv } from "../providers/companion-env";
+import { accountLoginArgs, mintsAccountDir, withAccountEnv } from "./agy-account";
 
 export interface RunProviderLoginParams extends ForceLoginParams {
     provider: ForceLoginParams["provider"] & {
@@ -117,6 +118,9 @@ export interface RunProviderLoginParams extends ForceLoginParams {
      *  and orphans a brand-new account instead of refreshing the one
      *  already in use. */
     existingAccountId?: string;
+    /** A login that adds an account (the Accounts view's Connect). agy makes a folder of its own only for this or a reconnect:
+     *  an agy agent's own sign-in panel stays the machine's agy login (`agy-account.ts`). */
+    addAccount?: boolean;
     /** Fired as soon as tier 3 registers a real IdentityAccount row —
      *  before `linkTarget`'s own linking (if any). Callers that need to know
      *  the resulting account id/dir for their own purposes (e.g. rebuilding
@@ -539,9 +543,9 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // a caller that does its own completion polling for the "opened" case
     // (login-and-confirm.ts) is responsible for calling the exported
     // `persistAndLinkAccount` once ITS OWN poll confirms success.
-    const minted = await ensureAccountDir(p.provider.id, p.log, p.existingAccountId);
+    const minted = mintsAccountDir(p.provider.id, p) ? await ensureAccountDir(p.provider.id, p.log, p.existingAccountId) : null;
     const authEnvForTiers = minted
-        ? { ...p.authEnv, [p.provider.authConfigDirEnvVar]: minted.dir }
+        ? withAccountEnv(p.provider.id, { ...p.authEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar)
         : p.authEnv;
 
     if (!p.skipTier1) {
@@ -659,12 +663,12 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // "only Claude has a seed-from-global capability to fall back on" — a
         // convenience, not a constraint: the `claude` CLI honours
         // `CLAUDE_CONFIG_DIR` exactly like every other provider honours its own.
-        terminalEnv[p.provider.authConfigDirEnvVar] = minted.dir;
+        Object.assign(terminalEnv, withAccountEnv(p.provider.id, { ...terminalEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar));
     }
 
     let terminal: number | undefined;
     try {
-        terminal = await loginBackend().openTerminal(p.cliPath, p.provider.authLoginCommand, terminalEnv);
+        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv);
     } catch (err: any) {
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";
