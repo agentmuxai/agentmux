@@ -67,7 +67,7 @@ export interface UseAgentControllerStatusOptions {
     blockId: string;
     provider: Accessor<ProviderDefinition | undefined>;
     log: LogFn;
-    onLoginSuccess?: (email: string | null) => void;
+    onLoginSuccess?: (email: string | null, unconfirmed?: boolean) => void;
     /** Forwarded to the launch flow — see `LaunchFlowOptions.onNotify`. */
     onNotify?: (text: string, style: "info" | "warning", kind?: "sign-in") => void;
     /** An account was bound to this agent (`bindExistingAccount`) and the move is in effect or will
@@ -529,13 +529,13 @@ async function runLoginAndConfirm(
 }
 
 /** A login that signed in: restart a stale process, tell the pane, then retry or start up. */
-async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean, email: string | null) {
+async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean, email: string | null, unconfirmed?: boolean) {
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
-    opts.onLoginSuccess?.(email);
+    opts.onLoginSuccess?.(email, unconfirmed);
     // loginWaiting() must read false before the resend below:
     // useAgentCommands' fast-fail guard checks it on every send.
     c.dispatch({ type: "LoginRecoveryReleased", id });
@@ -577,7 +577,7 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         if (cliPath === null) return;
         step({ step: "cli-ready" });
         const result = await runLoginAndConfirm(c, prov, via, cliPath, step);
-        if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email);
+        if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email, result.unconfirmed);
         else onLoginNotSignedIn(c, via, id, result);
     } catch (err: any) {
         const msg = `${via === "relogin" ? "Re-login failed" : "Terminal login failed"}: ${err?.message ?? String(err)}`;

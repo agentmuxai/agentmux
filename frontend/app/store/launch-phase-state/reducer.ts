@@ -69,7 +69,7 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                 if (failure.stage === "terminal-closed") return view(TERMINAL_CLOSED_NOTICE, true);
                 return failure.stage === "terminal"
                     ? view(
-                          "No login detected after 5 minutes. Complete the login in the terminal, then click “Login Again”.",
+                          "No login detected after 5 minutes. Complete the login in the terminal, then click the login button again.",
                           true,
                       )
                     : view(null, true);
@@ -91,8 +91,8 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                     );
                 case "terminal":
                     return view(
-                        "Opened a terminal window for login, but no login was detected within 5 minutes. " +
-                            "Complete the login in that terminal, then click “Login Again”.",
+                        "Opened a terminal for login, but no login was detected within 5 minutes. " +
+                            "Complete the login in that terminal, then click the login button again.",
                         true,
                     );
                 case "terminal-closed":

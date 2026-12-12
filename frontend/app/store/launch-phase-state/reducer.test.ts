@@ -334,7 +334,7 @@ describe("launch-phase-state: failures and timeouts", () => {
     it.each([
         ["relogin", { kind: "not-detected", stage: "link" }, /Opened a login page, but no login was detected within 5 minutes/],
         ["relogin", { kind: "not-detected", stage: "inapp" }, /login link timed out/],
-        ["relogin", { kind: "not-detected", stage: "terminal" }, /Opened a terminal window for login, but no login was detected/],
+        ["relogin", { kind: "not-detected", stage: "terminal" }, /Opened a terminal for login, but no login was detected/],
         ["relogin", { kind: "unavailable" }, /Couldn't start a browser login or open a terminal window/],
         ["relogin", { kind: "save-failed" }, /couldn't save the account record/],
         ["relogin", { kind: "not-stored", why: "no-keychain" }, /no login keychain/],

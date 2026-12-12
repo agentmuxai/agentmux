@@ -78,6 +78,8 @@ describe("logInAndConfirm — outcomes that settle inside runProviderLogin", () 
         ["terminal-success", undefined, { kind: "save-failed" }],
         // A CLI that keeps its own login has no account to save.
         ["terminal-cli-signed-in", undefined, { kind: "signed-in", email: null }],
+        // A setup wizard with no status command: its terminal closed, which does not show it configured anything.
+        ["terminal-wizard-ended", undefined, { kind: "signed-in", email: null, unconfirmed: true }],
         ["inapp-timeout", undefined, { kind: "not-detected", stage: "inapp" }],
         ["terminal-timeout", undefined, { kind: "not-detected", stage: "terminal" }],
         ["terminal-closed", undefined, { kind: "not-detected", stage: "terminal-closed" }],

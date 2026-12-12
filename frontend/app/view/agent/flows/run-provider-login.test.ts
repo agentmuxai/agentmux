@@ -511,7 +511,8 @@ describe("runProviderLogin", () => {
         const done = runProviderLogin({ provider: hermes, cliPath: "hermes", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
         await vi.advanceTimersByTimeAsync(5_000);
 
-        expect(await done).toBe("terminal-cli-signed-in");
+        // Its terminal closing is all that is known: not a sign-in the CLI confirmed.
+        expect(await done).toBe("terminal-wizard-ended");
         expect(hub.openLoginTerminal).toHaveBeenCalledWith("hermes", ["setup"], {});
         expect(hub.checkCliAuthCommand).not.toHaveBeenCalled();
     });

@@ -102,7 +102,7 @@ export async function pollUntilAuthenticated(p: {
 export type LoginConfirmation =
     /** The credential landed and its account is saved and linked (or the
      *  CLI keeps its own login and has no account). */
-    | { kind: "signed-in"; email: string | null }
+    | { kind: "signed-in"; email: string | null; unconfirmed?: true }
     /** The credential landed, but its account row couldn't be saved: the
      *  next spawn would still be blocked. */
     | { kind: "save-failed" }
@@ -171,6 +171,9 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             return account ? { kind: "signed-in", email: null } : { kind: "save-failed" };
         case "terminal-cli-signed-in":
             return { kind: "signed-in", email: null };
+        case "terminal-wizard-ended":
+            // The wizard closed; no check says it configured anything, so this is not a confirmed sign-in.
+            return { kind: "signed-in", email: null, unconfirmed: true };
         case "inapp-timeout":
         case "inapp-ended":
             return { kind: "not-detected", stage: "inapp" };
