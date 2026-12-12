@@ -32,7 +32,25 @@ pub(in crate::server) async fn hold_for_absent_target(
     reason: HoldReason,
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
+    if reason == HoldReason::NotRunning {
+        if let Some(refused) = refuse_if_cannot_run(state, req, resp).await {
+            return Some(refused);
+        }
+    }
     hold_with_reason(state, auth_via, req, resp, reason, None, replay).await
+}
+
+/// The answer to a message for a stopped agent that can never run as it is set up (`agent_lifecycle::cannot_run`): it is
+/// not started and the message is not kept for 24 h, so the sender is told now, as a message to it while it runs is.
+async fn refuse_if_cannot_run(state: &AppState, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> Option<serde_json::Value> {
+    let (mstore, target) = (state.mstore.clone(), req.target_agent.clone());
+    let (uid, _) = tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok().flatten()?;
+    let why = super::agent_lifecycle::cannot_run(state, &uid)?;
+    Some(json!({
+        "success": false,
+        "request_id": resp.request_id,
+        "error": format!("agent {} can't take this message: {why}", req.target_agent),
+    }))
 }
 
 /// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
@@ -323,17 +341,6 @@ async fn hold_with_reason(
         let raced_away = resp.error.as_deref().is_some_and(|e| e.starts_with("agent not found"));
         if !raced_away {
             return Some(serde_json::to_value(&resp).unwrap_or_default());
-        }
-    }
-    // An agent that can never run as it is set up is not started and its message is not kept for 24 h: the sender is told now,
-    // as a message to it while it runs is.
-    if reason == HoldReason::NotRunning {
-        if let Some(why) = super::agent_lifecycle::cannot_run(state, &outcome.target_uid) {
-            return Some(json!({
-                "success": false,
-                "request_id": resp.request_id,
-                "error": format!("agent {} can't take this message: {why}", req.target_agent),
-            }));
         }
     }
     let target_uid = outcome.target_uid.clone();
