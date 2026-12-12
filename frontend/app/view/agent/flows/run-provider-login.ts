@@ -303,7 +303,8 @@ type CliAuthWait = "ready" | "closed" | "timeout";
 
 /** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
 function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
-    if (p.provider.authCheckCommand.length === 0) return waitForWizardEnd(isCancelled, terminal);
+    // Only a CLI that keeps its own login: an OAuth provider with no check command (Grok, Muse) is asked through its credential file.
+    if (p.provider.authCheckCommand.length === 0 && p.provider.authType === "cli-managed") return waitForWizardEnd(isCancelled, terminal);
     return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal) });
 }
 

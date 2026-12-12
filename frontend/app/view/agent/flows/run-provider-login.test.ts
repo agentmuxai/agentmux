@@ -469,6 +469,20 @@ describe("runProviderLogin", () => {
         expect(hub.openPane).not.toHaveBeenCalled();
     });
 
+    it("an OAuth provider with no check command (Grok) is still asked through its credential file, not taken as signed in when its terminal closes", async () => {
+        hub.ensureAccountDir.mockResolvedValue(MINTED);
+        hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 3 });
+        hub.getCliLoginStatus.mockResolvedValue({ active: false, credential_changed: false, terminal_open: false });
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        const grok = { id: "grok", authType: "oauth", authLoginCommand: ["login"], authConfigDirEnvVar: "GROK_HOME", authCheckCommand: [], requiresLoginTty: true } as any;
+
+        const outcome = await runProviderLogin({ provider: grok, cliPath: "grok", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
+
+        expect(outcome).toBe("terminal-closed");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalled();
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
     it("a wizard sign-in with no status command (Hermes setup) is over when its terminal closes, not at once (task #49936)", async () => {
         hub.ensureAccountDir.mockResolvedValue({ accountId: "", dir: "" });
         hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 7 });
