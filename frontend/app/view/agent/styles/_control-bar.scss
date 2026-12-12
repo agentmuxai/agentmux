@@ -317,16 +317,9 @@
                 }
             }
 
-            // The kit's link Button, in the row's own text colour.
+            // The kit's compact line Button: a real hit area, not a text link, for the way out of a long wait.
             .agent-working-row-cancel-login {
                 margin-left: var(--space-2);
-                --ui-fg: currentColor;
-                --ui-fg-hover: currentColor;
-                opacity: 0.85;
-
-                &:hover {
-                    opacity: 1;
-                }
             }
         }
 
