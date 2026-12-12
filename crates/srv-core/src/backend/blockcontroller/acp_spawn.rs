@@ -403,7 +403,7 @@ impl AcpStdoutReader {
         // Parse as JSON to check for session/update notifications
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
             self.reply_to_agent_request(&json);
-            if super::super::first_answer_watch::is_answer(&json) {
+            if super::super::first_answer_watch::is_answer(&json) && !self.answers_a_prompt_srv_cancelled(&json) {
                 self.health_clone.note_answer();
             }
             let loaded = self.advance_handshake(&json, &mut state);
@@ -444,6 +444,11 @@ impl AcpStdoutReader {
                 crate::backend::blockcontroller::loop_stop::after_ending(&self.block_id_stdout, self.mstore_clone.as_ref(), &stuck);
             }
         }
+    }
+
+    /// Whether the line is the answer (`cancelled`) to a prompt srv itself asked to cancel: that is not the harness answering.
+    fn answers_a_prompt_srv_cancelled(&self, json: &serde_json::Value) -> bool {
+        json.get("id").and_then(|v| v.as_u64()).is_some_and(|id| self.srv_cancelled_prompts_clone.lock().unwrap().contains(&id))
     }
 
     /// `session/cancel` for the open session. `false` when there is none or the agent's stdin is gone or full.
