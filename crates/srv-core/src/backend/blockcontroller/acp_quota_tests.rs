@@ -138,3 +138,45 @@ async fn only_an_answered_turn_clears_the_limit() {
     p.turn(("error", json!({ "code": -32603, "message": "model error" })));
     assert_held(p.failure());
 }
+
+impl Pane {
+    /// The agent says `text` while its turn runs, then the turn is answered as ended.
+    fn say_then_end(&mut self, text: &str) {
+        self.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+        let prompt: Value = serde_json::from_str(&self.sent.try_recv().expect("a session/prompt")).unwrap();
+        let chunk = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "sess-1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } });
+        self.reader.handle_line(chunk.to_string());
+        self.reader.handle_line(json!({ "jsonrpc": "2.0", "id": prompt["id"], "result": { "stopReason": "end_turn" } }).to_string());
+    }
+}
+
+/// Hermes shows the gateway's 401 as its reply and ends the turn as answered: the pane must not read as idle and well.
+#[tokio::test]
+async fn a_reply_that_is_the_gateways_refusal_of_the_token_is_a_failure_until_a_turn_works() {
+    let mut p = pane("hermes");
+    p.say_then_end("HTTP 401: the model gateway needs the agent's gateway token, not another credential");
+    let failure = p.failure().expect("a stored failure");
+    assert_eq!((failure.code, failure.title.as_str()), (FailureClass::RouteRefused, crate::agents::failure::ROUTE_REFUSED_TITLE));
+
+    p.say_then_end("done");
+    assert_eq!(p.failure(), None, "a turn that works clears it");
+}
+
+/// A long reply, or one that only mentions the words, is the agent talking.
+#[tokio::test]
+async fn an_agent_talking_about_the_gateway_is_not_a_failure() {
+    let mut p = pane("hermes");
+    p.say_then_end(&format!("{} {}", "Here is how it works: ".repeat(10), "the model gateway needs the agent's gateway token. ".repeat(10)));
+    assert_eq!(p.failure(), None);
+    p.say_then_end("done");
+    assert_eq!(p.failure(), None);
+}
+
+/// The words of one turn do not carry into the next.
+#[tokio::test]
+async fn the_reply_of_one_turn_is_not_the_next_ones() {
+    let mut p = pane("hermes");
+    p.say_then_end("HTTP 401: the model gateway needs the agent's gateway token, not another credential");
+    p.say_then_end("fine");
+    assert_eq!(p.failure(), None);
+}

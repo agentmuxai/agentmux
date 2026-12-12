@@ -261,7 +261,7 @@ pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeCon
         // From the environment the harness is given in the end: a gateway address may be the forwarder's by then.
         edit: Box::new(|existing, env| {
             let named = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
-            match super::super::hermes_model_block::edit(existing, named("OPENAI_BASE_URL").as_deref(), named("HERMES_MODEL").as_deref()) {
+            match super::super::hermes_model_block::edit(existing, named("OPENAI_BASE_URL").as_deref(), named("HERMES_MODEL").as_deref(), named("OPENAI_API_KEY").is_some()) {
                 super::super::hermes_model_block::Edit::Write(text) => Some(text),
                 super::super::hermes_model_block::Edit::Keep => None,
             }

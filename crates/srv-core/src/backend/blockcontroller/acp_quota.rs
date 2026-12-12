@@ -27,10 +27,41 @@ fn quota_failure(error: &Value) -> Option<AgentFailure> {
     matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth).then_some(failure)
 }
 
+/// The most of a turn's reply kept, and the longest one that can be the gateway's refusal and nothing else.
+const REPLY_KEPT: usize = 600;
+
+/// The failure a whole turn's reply amounts to when it is the gateway turning the agent's request away (a token that is not the
+/// agent's: Hermes sent a placeholder). A harness may show it as an ordinary reply, the turn ending as an answered one, and
+/// the pane would read as idle and well. Only a short reply is taken for it: a long one is the agent talking.
+fn reply_failure(reply: &str) -> Option<AgentFailure> {
+    let reply = reply.trim();
+    if reply.is_empty() || reply.len() > REPLY_KEPT {
+        return None;
+    }
+    let failure = classify(None, None, reply, None);
+    (failure.code == FailureClass::RouteRefused).then_some(failure)
+}
+
 impl AcpStdoutReader {
+    /// Add what the agent says to the turn's reply, while it is short.
+    fn keep_reply(&self, json: &Value) {
+        if json.pointer("/params/update/sessionUpdate").and_then(Value::as_str) != Some("agent_message_chunk") {
+            return;
+        }
+        let Some(text) = json.pointer("/params/update/content/text").and_then(Value::as_str) else { return };
+        let mut brakes = self.watch.lock().unwrap();
+        if brakes.reply.len() <= REPLY_KEPT {
+            brakes.reply.push_str(text);
+        }
+    }
+
     /// Keep the pane's stored failure in step with a turn's end.
     pub(super) fn note_provider_limit(&self, json: &Value, state: &LineState) {
         let block_id = &self.block_id_stdout;
+        if !state.replaying {
+            self.keep_reply(json);
+        }
+        let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
         if state.turn_ended_by_error {
             if let Some(failure) = json.get("error").and_then(quota_failure) {
                 crate::backend::blockcontroller::persistent::surface_failure(
@@ -46,6 +77,17 @@ impl AcpStdoutReader {
         // A cancelled or failed turn says nothing about the balance.
         let stop = json.pointer("/result/stopReason").and_then(Value::as_str);
         if state.turn_over && stop.is_some_and(|s| s != "cancelled" && s != "error") {
+            // An answered turn whose whole answer is the gateway's refusal did not work: it shows as that, not as an agent at ease.
+            if let Some(failure) = reply_failure(&reply) {
+                crate::backend::blockcontroller::persistent::surface_failure(
+                    block_id,
+                    &failure,
+                    self.broker_clone.as_deref(),
+                    &self.mstore_clone,
+                    &self.event_bus_clone,
+                );
+                return;
+            }
             crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &self.mstore_clone, &self.event_bus_clone);
             if let Some(mstore) = &self.mstore_clone {
                 crate::backend::route_credits::turn_succeeded(mstore, self.broker_clone.as_ref(), block_id);
