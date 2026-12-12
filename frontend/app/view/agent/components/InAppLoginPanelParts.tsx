@@ -22,7 +22,7 @@ function DeviceCodeRow(props: { code: string | undefined }): JSX.Element {
                     <div class="in-app-login-hint">{t("login.deviceCodeHint")}</div>
                     <div class="in-app-login-url-row">
                         <code class="in-app-login-device-code">{code()}</code>
-                        <Button className="grey solid" onClick={() => void clipboardWriteText(code()).catch((err) => console.log("clipboard write failed", err))}>
+                        <Button className="grey solid" onClick={() => clipboardWriteText(code()).catch((err) => console.log("clipboard write failed", err))}>
                             {t("login.copyCode")}
                         </Button>
                     </div>
