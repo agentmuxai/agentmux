@@ -58,7 +58,8 @@ impl AcpController {
         };
 
         let host_env = self.spawn_env(meta);
-        let (env, home_config) = self.container_env(&host_env, &provider);
+        let agent_name = crate::backend::obj::meta_get_string(meta, "agentName", "");
+        let (env, home_config) = self.container_env(&host_env, &provider, &agent_name);
         let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd);
         // A harness other than Claude Code has no Claude login or memory to bring in.
         mount_spec.staged_login_config_dir = None;
@@ -105,7 +106,7 @@ impl AcpController {
     /// The environment the harness is given in the container: this pane's own, as a container agent gets it (the token in the
     /// place of the instance key, host-only names left out), with what is the container's own for the harness, and the config
     /// file the harness's endpoint is written into.
-    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str) -> (HashMap<String, String>, Vec<HomeConfig>) {
+    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str, agent_name: &str) -> (HashMap<String, String>, Vec<HomeConfig>) {
         let mut host = host_env.clone();
         let adapter = RuntimeKind::Container.adapter();
         if let Ok(local) = std::env::var("AGENTMUX_LOCAL_URL") {
@@ -120,6 +121,7 @@ impl AcpController {
             }
             "pi" => pi_container_env(&mut env),
             "grok" => grok_container_env(&mut env),
+            "dsh" => dsh_container_env(&mut env, crate::backend::dsh_key::vault_key(self.identity_store.as_deref(), agent_name)),
             _ => Vec::new(),
         };
         (env, home_config)
@@ -327,6 +329,16 @@ pub(super) fn grok_container_env(env: &mut HashMap<String, String>) -> Vec<HomeC
             edit: Box::new(|existing, _| super::super::acp_prelaunch::trusted_folders_text(existing.unwrap_or_default(), CONTAINER_WORKSPACE_DIR)),
         },
     ]
+}
+
+/// DeepSeek Harness in a container: its home is a folder of the agent's own volume, so no other agent's credentials and none of
+/// the host's are in it (`DSH_HOME` is the harness's, `providers/dsh.rs`). It signs in with a key, which is the Vault's, put in the
+/// credential file of that home as the harness starts (`dsh_key::merge`) and read again by the harness while it runs. The file
+/// lives in the agent's volume only: never a host mount, and the key is in no environment variable, definition or transcript.
+/// `key` is `None` when the Vault holds none, and nothing is written.
+pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>) -> Vec<HomeConfig> {
+    env.insert("DSH_HOME".to_string(), acp_start::provider_home("dsh"));
+    vec![acp_start::dsh_credentials(key)]
 }
 
 #[cfg(test)]

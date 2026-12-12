@@ -207,3 +207,20 @@ fn a_harness_that_ends_says_why_and_a_clean_exit_says_nothing() {
     assert_eq!(end(137, Some("the agent ran out of memory"), true).text().as_deref(), Some("The harness stopped: the agent ran out of memory."));
     assert_eq!(end(0, Some("the container stopped"), false).text().as_deref(), Some("The harness stopped: the container stopped."));
 }
+
+#[test]
+fn deepseek_in_a_container_has_a_home_of_its_own_and_the_vaults_key_in_its_credential_file() {
+    use zeroize::Zeroizing;
+    let mut e = env(&[("DSH_HOME", "C:/Users/u/.dsh")]);
+    let files = dsh_container_env(&mut e, Some(Zeroizing::new("sk-deepseek-test-0123456789".to_string())));
+    assert_eq!(e["DSH_HOME"], "/home/agent/.claude/dsh", "the host's folder means nothing in the container");
+    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml"]);
+    // The key is the file's own line, the other lines kept, and it is in no environment variable.
+    let text = (files[0].edit)(Some("OTHER_KEY: keep\n"), &[]).expect("written");
+    assert_eq!(text, "OTHER_KEY: keep\nDEEPSEEK_API_KEY: sk-deepseek-test-0123456789\n");
+    assert!(!e.values().any(|v| v.contains("sk-deepseek")), "{e:?}");
+    // No key in the Vault: the file is left as it is.
+    let mut e = env(&[]);
+    let none = dsh_container_env(&mut e, None);
+    assert_eq!((none[0].edit)(Some("DEEPSEEK_API_KEY: from-dsh-web\n"), &[]), None);
+}

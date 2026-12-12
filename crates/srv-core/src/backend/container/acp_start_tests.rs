@@ -19,17 +19,19 @@ fn hermes_opencode_pi_and_grok_run_in_a_container_and_the_others_do_not_yet() {
     assert!(runs_in_container("opencode"));
     assert!(runs_in_container("pi"));
     assert!(runs_in_container("grok"));
-    for other in ["claude", "codex", "gemini", "dsh", "muse", "copilot", ""] {
+    assert!(runs_in_container("dsh"));
+    assert!(!container_by_default("dsh") && !container_by_default("grok"), "a key or a sign-in of the person's is not there by itself");
+    for other in ["claude", "codex", "gemini", "muse", "copilot", ""] {
         assert!(!runs_in_container(other), "{other}");
     }
 }
 
 #[test]
 fn only_claude_code_and_the_acp_harnesses_have_a_container_build_and_the_refusal_says_so() {
-    for harness in ["claude", "hermes", "opencode", "pi", "grok"] {
+    for harness in ["claude", "hermes", "opencode", "pi", "grok", "dsh"] {
         assert!(has_container_build(harness), "{harness}");
     }
-    for other in ["codex", "gemini", "dsh", "muse", "copilot", ""] {
+    for other in ["codex", "gemini", "muse", "copilot", ""] {
         assert!(!has_container_build(other), "{other}");
     }
     assert_eq!(native_only_message("Codex CLI"), "Codex CLI can only run as a Native agent. Make it a Native agent (runtime: native).");
