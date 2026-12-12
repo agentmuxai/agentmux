@@ -938,6 +938,7 @@ fn a_replaced_prompts_reply_is_kept_from_the_pane_and_the_last_prompts_is_not() 
     let cancelled = HashSet::from([7]);
     assert!(replaced_prompt_reply(&reply, &cancelled, &HashSet::from([9])), "the replacement is still outstanding");
     assert!(!replaced_prompt_reply(&reply, &cancelled, &HashSet::new()), "nothing else runs: the turn is over");
+    assert!(!replaced_prompt_reply(&reply, &cancelled, &HashSet::from([7])), "the loop guard's cancel leaves the prompt itself outstanding: its reply is the turn's end");
     assert!(!replaced_prompt_reply(&reply, &HashSet::new(), &HashSet::from([9])), "srv cancelled nothing");
     let update = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "plan" } } });
     assert!(!replaced_prompt_reply(&update, &cancelled, &HashSet::from([9])));

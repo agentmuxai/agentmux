@@ -59,11 +59,13 @@ struct LineState {
     replaced_reply: bool,
 }
 
-/// Whether a line answers a prompt srv cancelled while other prompts are still outstanding: the replaced prompt's reply.
-/// One that answers the last prompt running (the loop guard's cancel) is the turn's end and is shown.
+/// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
+/// One that answers the last prompt running is the turn's end and is shown: the loop guard's cancel leaves its prompt in
+/// `outstanding` until this reply resolves it, so the replying id itself does not count as another prompt.
 fn replaced_prompt_reply(json: &serde_json::Value, srv_cancelled: &HashSet<u64>, outstanding: &HashSet<u64>) -> bool {
     let is_reply = json.get("result").is_some() || json.get("error").is_some();
-    is_reply && json.get("id").and_then(|v| v.as_u64()).is_some_and(|id| srv_cancelled.contains(&id)) && !outstanding.is_empty()
+    let Some(id) = json.get("id").and_then(|v| v.as_u64()) else { return false };
+    is_reply && srv_cancelled.contains(&id) && outstanding.iter().any(|other| *other != id)
 }
 
 /// The agent's process, on whichever side of Docker it runs: the three pipes of either are read and written by the same
