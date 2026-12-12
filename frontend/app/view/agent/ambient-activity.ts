@@ -66,6 +66,13 @@ export function recentActivityEntries(nodes: readonly DocumentNode[]): string[] 
 const MAX_REQUESTS = 6;
 const MAX_REQUEST_CHARS = 4_000;
 
+/** A message past the cap keeps both ends: a long paste usually comes first and the instruction last. */
+function clipRequest(message: string): string {
+    if (message.length <= MAX_REQUEST_CHARS) return message;
+    const half = MAX_REQUEST_CHARS / 2;
+    return `${message.slice(0, half)}…${message.slice(-half)}`;
+}
+
 /**
  * What the person typed in this pane, oldest first: the only thing the composer's next-prompt suggestion is
  * built from. `recentActivityEntries` labels a jekt, a schedule, a task and a CLI note "[user]" as well,
@@ -80,7 +87,7 @@ export function personRequests(nodes: readonly DocumentNode[]): string[] {
         const node = nodes[i];
         if (node.type !== "user_message" || node.isStartup || node.system || node.supervisor) continue;
         const message = node.message.trim();
-        if (message) newestFirst.push(message.slice(0, MAX_REQUEST_CHARS));
+        if (message) newestFirst.push(clipRequest(message));
     }
     return newestFirst.reverse();
 }
