@@ -102,6 +102,20 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("CLAUDE_CODE_SHELL_PREFIX", HostOnly, "a host path; the image's own wrapper may predate prefix mode"),
     spec("CLAUDE_CODE_DISABLE_CRON", HostOnly, "set for a host agent in a folder a container agent can write, whose CLI's scheduler is off there"),
     spec("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", HostOnly, "set for a host agent in a folder a container agent can write, with the host path of its startup instructions"),
+    // A harness's own home (each provider's `auth_config_dir_env_var`): the host's folder, which the image replaces with its own.
+    // The container start writes the paths it wants instead (`acp_container`), after this rule has dropped the host's; a
+    // harness with no such start (DeepSeek Harness, Codex, Copilot) keeps the image's own home, where its sign-in and
+    // sessions are writable. A host path here is a first turn that cannot even create it in the image (task #49921).
+    spec("CODEX_HOME", HostOnly, "a host path: the image has its own Codex home"),
+    spec("COPILOT_HOME", HostOnly, "a host path: the image has its own Copilot home"),
+    spec("DSH_HOME", HostOnly, "a host path: the image has its own DeepSeek Harness home"),
+    spec("GEMINI_CLI_HOME", HostOnly, "a host path: the image has its own Gemini CLI home"),
+    spec("GROK_HOME", HostOnly, "a host path: the image has its own Grok home"),
+    spec("HERMES_HOME", HostOnly, "a host path: the image has its own Hermes home"),
+    spec("PI_CODING_AGENT_DIR", HostOnly, "a host path: the image has its own Pi home"),
+    spec("XDG_CONFIG_HOME", HostOnly, "a host path: the image has its own config home"),
+    spec("XDG_DATA_HOME", HostOnly, "a host path: the image has its own data home"),
+    spec("AGENTMUX_AGY_HOME", HostOnly, "the host's account folder for agy: a container has its own"),
 ];
 
 /// Names that come in numbered or generated families.
@@ -187,5 +201,16 @@ mod tests {
             .collect();
         let leaked: Vec<_> = env.keys().filter(|k| out.contains_key(*k)).collect();
         assert!(leaked.is_empty(), "host-only names reached a container: {leaked:?}");
+    }
+
+    /// Every harness's own home is placed: a provider whose folder is a host path and is missing here would hand a
+    /// container the host's folder, which the image cannot create (a new container DeepSeek agent failed there).
+    #[test]
+    fn every_providers_own_home_has_a_scope() {
+        let unplaced: Vec<&str> = crate::backend::providers::all_providers()
+            .filter(|p| scope_of(p.auth_config_dir_env_var).is_none())
+            .map(|p| p.auth_config_dir_env_var)
+            .collect();
+        assert!(unplaced.is_empty(), "add these to AGENT_ENV above, with a scope and a reason: {unplaced:?}");
     }
 }
