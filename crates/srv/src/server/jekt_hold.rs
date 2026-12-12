@@ -46,12 +46,23 @@ async fn refuse_if_cannot_run(state: &AppState, req: &InjectionRequest, resp: &c
     let (mstore, target) = (state.mstore.clone(), req.target_agent.clone());
     let (uid, _) = tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok().flatten()?;
     let why = super::agent_lifecycle::cannot_run(state, &uid)?;
-    Some(json!({
-        "success": false,
-        "request_id": resp.request_id,
-        "error": format!("agent {} can't take this message: {why}", req.target_agent),
-    }))
+    Some(cannot_run_answer(&resp.request_id, &req.target_agent, why))
 }
+
+/// The answer to a message for the agent `target` that can't run as it is set up, for `why`. Named so a peer that forwarded
+/// the message returns it as it is (`peer_refused`), not as a stale route.
+fn cannot_run_answer(request_id: &str, target: &str, why: &str) -> serde_json::Value {
+    json!({
+        "success": false,
+        "request_id": request_id,
+        "error": format!("agent {target} can't take this message: {why}"),
+        "refused_reason": CANNOT_RUN,
+        "retry_when": "never",
+    })
+}
+
+/// `refused_reason` of an answer to a message for an agent that can never run as it is set up.
+const CANNOT_RUN: &str = "cannot_run";
 
 /// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
 /// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
@@ -620,6 +631,14 @@ pub(super) fn peer_files_wait(req: &InjectionRequest, files_withheld: bool) -> b
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cant_run_answer_is_a_refusal_a_forwarding_peer_returns_as_it_is() {
+        let answer = cannot_run_answer("req-1", "Codey", crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE);
+        assert!(peer_refused(&answer), "{answer}");
+        assert_eq!((answer["success"].as_bool(), answer["refused_reason"].as_str(), answer["retry_when"].as_str()), (Some(false), Some("cannot_run"), Some("never")));
+        assert!(answer["error"].as_str().unwrap().contains("can't use a model route yet"));
+    }
+
     use super::*;
     use crate::backend::agent_availability::WaitReason;
     use crate::backend::reactive::types::{WanInstanceInfo, WanInstanceStatus};
