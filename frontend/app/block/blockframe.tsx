@@ -770,8 +770,7 @@ function BlockFrame_Header(
                 classList={{ "has-more-left": headerScroll.moreLeft(), "has-more-right": headerScroll.moreRight() }}
             >
             <div class="block-frame-header-content">
-            <PinnedMark blockId={props.blockId()} preview={props.preview} />
-            {preIconButtonElem()}
+            <PinnedMark blockId={props.blockId()} preview={props.preview} />{preIconButtonElem()}
             {viewIconControlElem()}
             <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <Show
