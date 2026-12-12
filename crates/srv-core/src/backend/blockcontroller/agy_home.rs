@@ -30,13 +30,24 @@ pub(super) fn launch_args(provider: &str, env: &HashMap<String, String>, args: V
     }
     let named = |key: &str| env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
     let (Some(_key), Some(account), Some(uid)) = (named("GEMINI_API_KEY"), named(ACCOUNT_VAR), named("AGENTMUX_AGENT_UID")) else {
-        return Ok(args);
+        // An agent bound to an account of its own (no key): that account's folder is agy's whole home.
+        return Ok(match named(ACCOUNT_VAR).filter(|_| crate::backend::agy_signin::has_own_account(env)) {
+            Some(folder) => account_args(args, folder),
+            None => args,
+        });
     };
     let folder = agent_folder(account, uid).ok_or("This agent has no id to name its Antigravity folder by.")?;
     prepare(&folder).map_err(|e| format!("This agent's own Antigravity folder could not be prepared: {e}."))?;
     let mut args = args;
     args.push(format!("--gemini-dir={}", folder.display()));
     Ok(args)
+}
+
+/// `args` with the account's folder as agy's home. The folder is made first: agy fails on a home that is not there.
+fn account_args(mut args: Vec<String>, folder: &str) -> Vec<String> {
+    let _ = std::fs::create_dir_all(folder);
+    args.push(format!("--gemini-dir={folder}"));
+    args
 }
 
 /// `<account folder>/agents/<the agent's uid, as file name characters>`.
@@ -106,6 +117,22 @@ mod tests {
         std::fs::write(&file, "[1,2]").unwrap();
         assert!(launch_args("agy", &env, base()).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "[1,2]");
+    }
+
+    #[test]
+    fn an_agent_on_an_account_of_its_own_runs_in_that_accounts_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = dir.path().join("acct").join("agy");
+        let env = env_of(&[("AGENTMUX_AGY_HOME", account.to_str().unwrap()), ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"), ("AGENTMUX_AGENT_UID", "u")]);
+        let args = launch_args("agy", &env, base()).unwrap();
+        assert_eq!(args, vec!["acp".to_string(), "--disable-telemetry".to_string(), format!("--gemini-dir={}", account.display())]);
+        assert!(account.is_dir(), "the folder is made");
+        assert!(!account.join("agents").exists(), "no per-agent folder: the account is the home");
+        // With a hand-set key the agent keeps the folder of its own for the key.
+        let keyed = env_of(&[("GEMINI_API_KEY", "k"), ("AGENTMUX_AGY_HOME", account.to_str().unwrap()), ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"), ("AGENTMUX_AGENT_UID", "u")]);
+        let args = launch_args("agy", &keyed, base()).unwrap();
+        assert_eq!(args.iter().filter(|a| a.starts_with("--gemini-dir=")).count(), 1);
+        assert!(account.join("agents").join("u").is_dir());
     }
 
     #[test]

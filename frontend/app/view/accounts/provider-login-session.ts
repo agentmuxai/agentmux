@@ -121,6 +121,7 @@ export function createLoginSession(s: LoginState) {
             // props.existingAccountId when nothing has been registered yet
             // (the ordinary first-attempt / non-persist-failure retries) (#2414).
             existingAccountId: s.registeredAccountId ?? props.existingAccountId,
+            addAccount: true,
             linkTarget: props.linkTarget,
             // The in-app tier 1 runs first; "Use terminal instead" re-runs
             // with it skipped.

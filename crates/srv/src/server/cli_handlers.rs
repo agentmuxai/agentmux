@@ -500,6 +500,14 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
 /// Antigravity CLI's check: signed in when its own Google sign-in works, or Google Cloud's credentials and a project are on
 /// this computer, or the person chose a route by hand in the agent's environment. `auth_method` says which.
 async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
+    // An agent on an account of its own (or a sign-in being made for one) is asked about that account's folder, not the machine.
+    let own = crate::backend::agy_signin::has_own_account(&cmd.auth_env);
+    if let Some(dir) = cmd.auth_env.get(crate::backend::agy_signin::ACCOUNT_DIR_VAR).map(|d| d.trim()).filter(|d| own && !d.is_empty()) {
+        let signed_in = crate::identity::resolver::probe_oauth_status("agy", dir, agentmux_common::time::now_ms())
+            .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid);
+        let email = signed_in.then(|| crate::backend::agy_signin::account_email(std::path::Path::new(dir))).flatten();
+        return CheckCliAuthResult { authenticated: signed_in, email, auth_method: signed_in.then(|| "Google account".to_string()), ..CheckCliAuthResult::signed_out("") };
+    }
     let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
     let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
     CheckCliAuthResult { authenticated: label.is_some(), auth_method: label, ..CheckCliAuthResult::signed_out("") }
