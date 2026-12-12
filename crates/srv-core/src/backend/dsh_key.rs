@@ -24,6 +24,9 @@ pub const KEY_NAME: &str = "DEEPSEEK_API_KEY";
 /// The credential file's name, inside the harness's home.
 const CREDENTIALS: &str = ".credentials.yaml";
 
+/// The activity line the Vault's log shows for a use of the key: what was done with it.
+const USED: &str = "put in the DeepSeek harness's credential store";
+
 /// What a sync came to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Synced {
@@ -44,15 +47,9 @@ pub fn sync(store: &Store, home: &Path, agent: &str) -> Result<Synced, String> {
     if !route_key::present(store, crate::backend::dsh_balance::KEY_LABEL) {
         return Ok(Synced::NoKeyInVault);
     }
-    let key = route_key::for_route(store, crate::backend::dsh_balance::KEY_LABEL, agent, "deepseek harness")?;
+    let key = route_key::for_use(store, crate::backend::dsh_balance::KEY_LABEL, agent, "deepseek harness", USED)?;
     write(home, &key.value)?;
     Ok(Synced::Written)
-}
-
-/// Whether the file already holds a non-empty key, whoever wrote it.
-pub fn has_key(home: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(path(home)) else { return false };
-    value_in(&text).is_some_and(|value| !value.is_empty())
 }
 
 /// The file with `KEY_NAME` set to `key`: the line it has, or a new last line. Every other line is kept as it was,
@@ -160,6 +157,9 @@ fn write(home: &Path, key: &str) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
     };
+    if value_in(&old).as_deref() == Some(key) {
+        return Ok(());
+    }
     let text = merge(&old, key);
     if text == old {
         return Ok(());
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(sync(&store, dir.path(), "dee").unwrap(), Synced::Written);
         let text = std::fs::read_to_string(path(dir.path())).unwrap();
         assert_eq!(text, "DEEPSEEK_API_KEY: sk-deepseek-test-0123456789\n");
-        assert!(has_key(dir.path()));
+        assert_eq!(value_in(&text).as_deref(), Some("sk-deepseek-test-0123456789"));
     }
 
     #[test]

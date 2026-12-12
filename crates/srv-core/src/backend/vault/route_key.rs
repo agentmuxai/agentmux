@@ -54,17 +54,24 @@ pub fn present(store: &Store, label_prefix: &str) -> bool {
 
 /// The entry's value, and its label.
 pub fn for_route(store: &Store, label_prefix: &str, agent: &str, route: &str) -> Result<RouteKey, String> {
+    for_use(store, label_prefix, agent, route, USED)
+}
+
+/// The entry's value, with a use recorded under `agent` as `used` (the activity line), for `target`: what the caller did
+/// with it, for a value srv puts somewhere other than a model route's request (`dsh_key` writes it into the harness's own
+/// credential store).
+pub fn for_use(store: &Store, label_prefix: &str, agent: &str, target: &str, used: &str) -> Result<RouteKey, String> {
     let row = entry_for(store, label_prefix)?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     let key = seal::key(false)?;
     let parts = seal::open(&key, &row.id, &row.sealed)?;
     let value = parts.get(kind.parts[0]).ok_or_else(|| format!("{} has no value saved", row.label))?;
     let value = zeroize::Zeroizing::new(value.to_string());
-    if due(agent, route, now_ms()) {
+    if due(agent, target, now_ms()) {
         if let Err(e) = store.vault_touch(&row.id, now_ms()) {
             tracing::warn!(error = %e, "vault: couldn't note a route key's use");
         }
-        record(store, &row.id, &row.label, agent, USED, route, "done");
+        record(store, &row.id, &row.label, agent, used, target, "done");
     }
     Ok(RouteKey { value, label: row.label })
 }
