@@ -321,6 +321,20 @@
             .agent-working-row-cancel-login {
                 margin-left: var(--space-2);
             }
+
+            // Waiting on a sign-in: the line wraps in a narrow pane and keeps the time left ("up to 4m"), which a
+            // cut-off end would hide, and the Cancel button keeps its room.
+            &.is-signing-in .agent-working-row-left {
+                white-space: normal;
+                overflow: visible;
+                text-overflow: clip;
+
+                .agent-working-row-primary {
+                    overflow: visible;
+                    text-overflow: clip;
+                    overflow-wrap: anywhere;
+                }
+            }
         }
 
         &--worked {

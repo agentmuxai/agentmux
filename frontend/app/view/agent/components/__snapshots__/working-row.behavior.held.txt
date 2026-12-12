@@ -76,7 +76,7 @@
   <div class="agent-working-row-right">
     "16s"
 == +19000ms waiting for the login link: cancel offered (timers: 3)
-<span class="agent-working-row agent-working-row--loading">
+<span class="agent-working-row agent-working-row--loading is-signing-in">
   <span aria-hidden="true" class="agent-spinner-ascii">
     "-"
   <span class="agent-working-row-left">
@@ -97,7 +97,7 @@ cancel clicks: 1
   <div class="agent-working-row-right">
     "22s"
 == +25000ms opening the login terminal (timers: 3)
-<span class="agent-working-row agent-working-row--loading">
+<span class="agent-working-row agent-working-row--loading is-signing-in">
   <span aria-hidden="true" class="agent-spinner-ascii">
     "|"
   <span class="agent-working-row-left">
@@ -108,7 +108,7 @@ cancel clicks: 1
     <button type="button" class="ui-button ui-tone-neutral ui-density-compact agent-working-row-cancel-login">
       "Cancel"
 == +28000ms waiting for login completion (timers: 3)
-<span class="agent-working-row agent-working-row--loading">
+<span class="agent-working-row agent-working-row--loading is-signing-in">
   <span aria-hidden="true" class="agent-spinner-ascii">
     "/"
   <span class="agent-working-row-left">
@@ -119,7 +119,7 @@ cancel clicks: 1
     <button type="button" class="ui-button ui-tone-neutral ui-density-compact agent-working-row-cancel-login">
       "Cancel"
 == +31000ms first login (timers: 3)
-<span class="agent-working-row agent-working-row--loading">
+<span class="agent-working-row agent-working-row--loading is-signing-in">
   <span aria-hidden="true" class="agent-spinner-ascii">
     "-"
   <span class="agent-working-row-left">
@@ -130,7 +130,7 @@ cancel clicks: 1
     <button type="button" class="ui-button ui-tone-neutral ui-density-compact agent-working-row-cancel-login">
       "Cancel"
 == +34000ms auth expired (timers: 3)
-<span class="agent-working-row agent-working-row--loading">
+<span class="agent-working-row agent-working-row--loading is-signing-in">
   <span aria-hidden="true" class="agent-spinner-ascii">
     "\"
   <span class="agent-working-row-left">

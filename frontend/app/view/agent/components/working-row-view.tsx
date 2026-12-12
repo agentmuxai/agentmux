@@ -72,7 +72,7 @@ export function LiveLine(props: {
     return (
         <span
             class="agent-working-row agent-working-row--loading"
-            classList={{ "is-settling": !row.loading && props.settling() }}
+            classList={{ "is-settling": !row.loading && props.settling(), "is-signing-in": summary.showCancelLogin() }}
         >
             <AsciiSpinner />
             <span class="agent-working-row-left">
