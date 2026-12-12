@@ -106,3 +106,17 @@ describe("clearing", () => {
         expect(update(s, { type: "FailureCleared", reason: "dismissed" }).state).toBe(s);
     });
 });
+
+describe("a failure that does not end the turn", () => {
+    it("is shown while the turn keeps running", () => {
+        const working = streaming();
+        const next = update(working, { type: "FailureObserved", failure: { ...failure("no_output"), title: "No answer yet" }, at: 9, endsTurn: false }).state;
+        expect(next.failure?.data.title).toBe("No answer yet");
+        expect(next.turnPhase).toBe(working.turnPhase);
+    });
+
+    it("ends a working turn when it does not say so", () => {
+        const next = update(streaming(), { type: "FailureObserved", failure: failure("no_output"), at: 9 }).state;
+        expect(next.turnPhase.kind).toBe("Done");
+    });
+});

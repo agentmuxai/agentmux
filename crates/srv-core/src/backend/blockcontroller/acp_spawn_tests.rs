@@ -917,3 +917,30 @@ async fn a_picked_model_is_not_applied_to_a_pane_on_a_route() {
     assert!(rx.try_recv().is_err(), "no switch is asked of the harness");
     assert_eq!(shown_model(&c).as_deref(), Some("agentmux-route"));
 }
+
+/// The `cancelled` reply to a prompt srv asked to cancel (a replaced one) is not the harness answering: it must not end the
+/// silence the "No answer yet" watch times for the prompt that took its place.
+#[test]
+fn the_cancelled_reply_to_a_prompt_srv_cancelled_is_not_an_answer() {
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    c.srv_cancelled_prompts.lock().unwrap().insert(7);
+    let r = reader_of(&c);
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 7, "result": { "stopReason": "cancelled" } }).to_string());
+    assert_eq!(c.health_monitor.last_answer_ms(), None);
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 8, "result": { "stopReason": "end_turn" } }).to_string());
+    assert!(c.health_monitor.last_answer_ms().is_some(), "an answer to any other prompt still counts");
+}
+
+/// The `cancelled` reply to a prompt a message replaced must not reach the pane (it would end the replacement's turn); the reply
+/// to the last prompt running, which the loop guard cancelled, is the turn's end and still does.
+#[test]
+fn a_replaced_prompts_reply_is_kept_from_the_pane_and_the_last_prompts_is_not() {
+    let reply = json!({ "jsonrpc": "2.0", "id": 7, "result": { "stopReason": "cancelled" } });
+    let cancelled = HashSet::from([7]);
+    assert!(replaced_prompt_reply(&reply, &cancelled, &HashSet::from([9])), "the replacement is still outstanding");
+    assert!(!replaced_prompt_reply(&reply, &cancelled, &HashSet::new()), "nothing else runs: the turn is over");
+    assert!(!replaced_prompt_reply(&reply, &cancelled, &HashSet::from([7])), "the loop guard's cancel leaves the prompt itself outstanding: its reply is the turn's end");
+    assert!(!replaced_prompt_reply(&reply, &HashSet::new(), &HashSet::from([9])), "srv cancelled nothing");
+    let update = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "plan" } } });
+    assert!(!replaced_prompt_reply(&update, &cancelled, &HashSet::from([9])));
+}

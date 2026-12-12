@@ -25,6 +25,17 @@ describe("raiseFailure", () => {
     });
 });
 
+describe("a row that warns about a turn still running", () => {
+    it("says the turn goes on, and says nothing when it ends the turn as usual", () => {
+        const dispatchPane = vi.fn();
+        raiseFailure({ dispatchPane }, { source: "live", failure: f, at: 5, endsTurn: false });
+        expect(dispatchPane).toHaveBeenCalledWith({ type: "FailureObserved", failure: f, at: 5, source: "live", endsTurn: false });
+        dispatchPane.mockClear();
+        raiseFailure({ dispatchPane }, { source: "live", failure: f, at: 5, endsTurn: true });
+        expect(dispatchPane).toHaveBeenCalledWith({ type: "FailureObserved", failure: f, at: 5, source: "live" });
+    });
+});
+
 describe("clearFailure", () => {
     it("says why, and names the class to clear when it is only that one", () => {
         const dispatchPane = vi.fn();

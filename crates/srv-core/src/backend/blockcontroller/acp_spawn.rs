@@ -59,6 +59,18 @@ struct LineState {
     /// The line answered the last prompt still running: the turn is over. A rejected steering prompt sent while an
     /// earlier one runs is an answer too, but the turn goes on.
     turn_over: bool,
+    /// The reply to a prompt a newer message replaced (`AcpController::replace_unanswered`): not shown, or the pane reads
+    /// its `cancelled` as the end of the turn the replacement is still running.
+    replaced_reply: bool,
+}
+
+/// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
+/// One that answers the last prompt running is the turn's end and is shown: the loop guard's cancel leaves its prompt in
+/// `outstanding` until this reply resolves it, so the replying id itself does not count as another prompt.
+fn replaced_prompt_reply(json: &serde_json::Value, srv_cancelled: &HashSet<u64>, outstanding: &HashSet<u64>) -> bool {
+    let is_reply = json.get("result").is_some() || json.get("error").is_some();
+    let Some(id) = json.get("id").and_then(|v| v.as_u64()) else { return false };
+    is_reply && srv_cancelled.contains(&id) && outstanding.iter().any(|other| *other != id)
 }
 
 /// The agent's process, on whichever side of Docker it runs: the three pipes of either are read and written by the same
@@ -409,8 +421,18 @@ impl AcpStdoutReader {
         // Parse as JSON to check for session/update notifications
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
             self.reply_to_agent_request(&json);
+            if super::super::first_answer_watch::is_answer(&json) && !self.answers_a_prompt_srv_cancelled(&json) {
+                self.health_clone.note_answer();
+            }
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
+            // Before the prompt is resolved: that takes its id out of the set.
+            // The locks are taken in the order every other place takes them: outstanding, then the cancelled set.
+            state.replaced_reply = {
+                let outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
+                let cancelled = self.srv_cancelled_prompts_clone.lock().unwrap();
+                replaced_prompt_reply(&json, &cancelled, &outstanding)
+            };
             self.on_prompt_resolved(&json, &mut state);
             self.note_provider_limit(&json, &state);
             self.note_missing_dsh_key(&json, &state);
@@ -448,6 +470,11 @@ impl AcpStdoutReader {
                 crate::backend::blockcontroller::loop_stop::after_ending(&self.block_id_stdout, self.mstore_clone.as_ref(), &stuck);
             }
         }
+    }
+
+    /// Whether the line is the answer (`cancelled`) to a prompt srv itself asked to cancel: that is not the harness answering.
+    fn answers_a_prompt_srv_cancelled(&self, json: &serde_json::Value) -> bool {
+        json.get("id").and_then(|v| v.as_u64()).is_some_and(|id| self.srv_cancelled_prompts_clone.lock().unwrap().contains(&id))
     }
 
     /// `session/cancel` for the open session. `false` when there is none or the agent's stdin is gone or full.
@@ -996,6 +1023,8 @@ impl AcpStdoutReader {
         } else if state.replaying {
             // Earlier turns the agent replays while loading: the pane
             // already has them, and their tool-call ids would collide.
+        } else if state.replaced_reply {
+            // The cancelled prompt's reply: its turn is the one the replacement now runs.
         } else if let Some(ref broker) = self.broker_clone {
             let line_with_newline = format!("{}\n", line);
             super::super::shell::handle_append_block_file(

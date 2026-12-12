@@ -715,6 +715,11 @@ export type AgentPaneCommand =
            */
           turnAttempted?: boolean;
           /**
+           * False for a row that warns about a turn still running (the no-answer row): it is shown, the turn goes on.
+           * Omitted means true: a classified failure ends a working turn.
+           */
+          endsTurn?: boolean;
+          /**
            * Who raises it. Omitted means the backend's event (`live`). Dropped, with no other
            * effect, when the failure showing outranks it (failure-precedence.ts).
            */
