@@ -221,6 +221,9 @@ fn ends_a_question(line: &str) -> bool {
 /// was "the last 30 raw lines", which on a streaming session is mostly deltas.
 const DIGEST_MAX_ENTRIES: usize = 14;
 const DIGEST_ENTRY_MAX_CHARS: usize = 700;
+/// How much of the start of another sender's `[user]` entry survives a cut: its whole first line (a real jekt marker
+/// is a few hundred characters with its ids, trust and signature), up to this many.
+const DIGEST_MARKER_KEEP_CHARS: usize = 400;
 const DIGEST_MAX_CHARS: usize = 6000;
 
 /// Turns extracted entries into the text sent to the model, or `None` when there
@@ -257,15 +260,24 @@ fn finalize_digest(parts: Vec<String>) -> Option<String> {
 }
 
 /// Keeps the END of an over-long entry: the tail of a message (its question, its
-/// conclusion) is what predicts the next one.
+/// conclusion) is what predicts the next one. A `[user]` entry that is another sender's (a jekt, a
+/// Supervisor turn, a note) also keeps the start of its marker, so it is still not read as the person's
+/// own request once it is cut (`suggestion::person_text`).
 fn clip_entry(part: &str) -> String {
     let n = part.chars().count();
     if n <= DIGEST_ENTRY_MAX_CHARS {
         return part.to_string();
     }
     let tag_end = part.find("] ").map(|i| i + 2).unwrap_or(0);
-    let tail: String = part.chars().skip(n - (DIGEST_ENTRY_MAX_CHARS - 1)).collect();
-    format!("{}…{}", &part[..tag_end], tail)
+    let body = &part[tag_end..];
+    let is_not_theirs = part.starts_with("[user] ") && super::suggestion::person_text(body).is_none();
+    let head: String = if is_not_theirs {
+        body.chars().take_while(|c| *c != '\n').take(DIGEST_MARKER_KEEP_CHARS).collect()
+    } else {
+        String::new()
+    };
+    let tail: String = part.chars().skip(n - (DIGEST_ENTRY_MAX_CHARS - 1 - head.chars().count())).collect();
+    format!("{}{}…{}", &part[..tag_end], head, tail)
 }
 
 /// True for a `<system-reminder>...Your memory was reinjected because your
@@ -785,6 +797,26 @@ mod finalize_digest_tests {
         assert_eq!(digest.lines().count(), DIGEST_MAX_ENTRIES);
         assert!(digest.starts_with("[user] msg 26"));
         assert!(digest.ends_with("[user] msg 39"));
+    }
+
+    #[test]
+    fn a_long_jekt_is_still_not_the_persons_request_once_it_is_cut() {
+        let marker = "[JEKT:V=2 FROM=agenty TO=agent1 TIER=coord DELIVERY=host TRUST=host-verified REPLY=optional MSGID=1797108877925-78344-109 PRIORITY=urgent TS=1797108877 SIG=verified KIND=work]";
+        assert!(marker.chars().count() > 150);
+        let jekt = format!("[user] {marker}\n{} Verify release 0.60.99", "x".repeat(2000));
+        let digest = finalize_digest(vec![jekt, "[assistant] done".to_string()]).unwrap();
+        assert!(digest.starts_with("[user] [JEKT:"));
+        assert!(digest.contains("Verify release 0.60.99"));
+        assert!(digest.lines().next().unwrap().chars().count() <= DIGEST_ENTRY_MAX_CHARS + 20);
+        assert_eq!(crate::ambient::suggestion::Requests::from_digest(&digest), None);
+    }
+
+    #[test]
+    fn a_long_message_of_the_persons_own_is_still_their_request_with_its_tail() {
+        let mine = format!("[user] {} now ship release 0.60.99", "x".repeat(2000));
+        let digest = finalize_digest(vec![mine, "[assistant] done".to_string()]).unwrap();
+        let requests = crate::ambient::suggestion::Requests::from_digest(&digest).expect("their request");
+        assert!(requests.last.ends_with("now ship release 0.60.99"));
     }
 
     #[test]
