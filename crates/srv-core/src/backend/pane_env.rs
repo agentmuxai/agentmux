@@ -277,6 +277,14 @@ pub fn apply_no_local_browser_pty(c: &mut portable_pty::CommandBuilder) {
     }
 }
 
+/// [`apply_no_local_browser_pty`] for a block whose meta asks for it (`META_KEY_NO_LOCAL_BROWSER`, a sign-in terminal made by a
+/// browser page); any other block is left as it is.
+pub fn apply_no_local_browser_for_block(c: &mut portable_pty::CommandBuilder, block_meta: &crate::backend::obj::MetaMapType) {
+    if crate::backend::obj::meta_get_bool(block_meta, META_KEY_NO_LOCAL_BROWSER, false) {
+        apply_no_local_browser_pty(c);
+    }
+}
+
 /// `sanitize_external_command` for a PTY command.
 pub fn sanitize_external_pty_command(c: &mut portable_pty::CommandBuilder) {
     for key in all_agentmux_keys() {
