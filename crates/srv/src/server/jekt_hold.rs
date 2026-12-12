@@ -325,6 +325,17 @@ async fn hold_with_reason(
             return Some(serde_json::to_value(&resp).unwrap_or_default());
         }
     }
+    // An agent that can never run as it is set up is not started and its message is not kept for 24 h: the sender is told now,
+    // as a message to it while it runs is.
+    if reason == HoldReason::NotRunning {
+        if let Some(why) = super::agent_lifecycle::cannot_run(state, &outcome.target_uid) {
+            return Some(json!({
+                "success": false,
+                "request_id": resp.request_id,
+                "error": format!("agent {} can't take this message: {why}", req.target_agent),
+            }));
+        }
+    }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
     let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;

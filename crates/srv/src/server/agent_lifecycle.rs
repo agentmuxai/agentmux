@@ -459,10 +459,23 @@ pub(crate) fn start_blocked(state: &AppState, agent_id: &str) -> Option<String> 
     start_blocked_with(state, agent_id, commit_used_pct, commit_total_gb)
 }
 
+/// Why the agent `agent_id`, as it is set up, can't run at all, whatever the limits say: a start would only reach a turn
+/// that refuses every message. Today: a Codex agent in a container that is on a model route.
+pub(crate) fn cannot_run(state: &AppState, agent_id: &str) -> Option<&'static str> {
+    use crate::backend::model_gateway::launch;
+    let def = state.mstore.agent_def_get(agent_id).ok().flatten()?;
+    let harness = state.id_store.resolve_effective_provider_id(&def);
+    let in_container = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&def.agent_type).is_container();
+    launch::container_route_refusal(&harness, in_container, launch::choice_of(&state.mstore, &def.id).is_some())
+}
+
 pub(crate) fn start_blocked_with(state: &AppState, agent_id: &str, commit_pct: impl Fn() -> Option<f64>, commit_total: impl Fn() -> Option<f64>) -> Option<String> {
     let live = live_agents(state);
     if live.iter().any(|l| l.uid == agent_id || l.agent_id == agent_id) {
         return None;
+    }
+    if let Some(why) = cannot_run(state, agent_id) {
+        return Some(why.to_string());
     }
     // A host agent in a folder a container agent can write waits for the person, whatever the limits say.
     if let Some(why) = state.mstore.agent_def_get(agent_id).ok().flatten().and_then(|def| crate::backend::folder_overlap::waiting_reason(&state.mstore, &def)) {
