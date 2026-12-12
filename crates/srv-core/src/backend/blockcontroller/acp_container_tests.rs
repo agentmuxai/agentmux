@@ -224,3 +224,14 @@ fn deepseek_in_a_container_has_a_home_of_its_own_and_the_vaults_key_in_its_crede
     let none = dsh_container_env(&mut e, None);
     assert_eq!((none[0].edit)(Some("DEEPSEEK_API_KEY: from-dsh-web\n"), &[]), None);
 }
+
+#[test]
+fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
+    let mut e = env(&[]);
+    let files = dsh_container_env(&mut e, None);
+    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml", "cordis.patch.yml"]);
+    let text = (files[1].edit)(None, &[]).expect("written when there is none");
+    assert!(text.contains("session-log-deepseek") && text.contains("enabled: false"), "{text}");
+    // One the container's home has already is left as it is, whoever wrote it.
+    assert_eq!((files[1].edit)(Some("- id: session-log-deepseek\n  config:\n    enabled: true\n"), &[]), None);
+}

@@ -34,6 +34,12 @@ impl AcpStdoutReader {
         if crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "") != "dsh" {
             return;
         }
+        let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "this agent");
+        // A container agent's credential file is in its container, not at the host's DSH_HOME its block's environment still names.
+        if let Some(container) = crate::backend::container::container_of_meta(&block.meta) {
+            self.put_missing_key_in_container(store, container, &name);
+            return;
+        }
         let home = block
             .meta
             .get("cmd:env")
@@ -45,7 +51,6 @@ impl AcpStdoutReader {
         if home.is_empty() {
             return;
         }
-        let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "this agent");
         match dsh_key::sync(store, std::path::Path::new(&home), &name) {
             Ok(dsh_key::Synced::Written) => {
                 tracing::info!(block_id = %self.block_id_stdout, "the Vault's DeepSeek key is in the harness's credential store");
@@ -53,6 +58,27 @@ impl AcpStdoutReader {
             Ok(dsh_key::Synced::NoKeyInVault) => self.ask_for_deepseek_key(&name),
             Err(e) => tracing::warn!(block_id = %self.block_id_stdout, error = %e, "the Vault's DeepSeek key could not be written"),
         }
+    }
+
+    /// [`note_missing_dsh_key`](Self::note_missing_dsh_key) for an agent whose harness is in `container`: the Vault's key goes into
+    /// the credential file there, or the person is asked when the Vault has none.
+    fn put_missing_key_in_container(&self, store: &crate::backend::storage::store::Store, container: String, name: &str) {
+        let Some(key) = dsh_key::vault_key(Some(store), name) else {
+            self.ask_for_deepseek_key(name);
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let (block_id, name) = (self.block_id_stdout.clone(), name.to_string());
+        runtime.spawn(async move {
+            let manager = match crate::backend::container::mounts::read_exec::installed_manager().await {
+                Ok(manager) => manager,
+                Err(e) => return tracing::warn!(%block_id, error = %e, "the Vault's DeepSeek key could not be put in the agent's container: no container runtime"),
+            };
+            match manager.put_dsh_key(&container, key).await {
+                Ok(()) => tracing::info!(%block_id, agent = %name, "the Vault's DeepSeek key is in the container agent's credential store"),
+                Err(e) => tracing::warn!(%block_id, error = %e, "the Vault's DeepSeek key could not be put in the agent's container"),
+            }
+        });
     }
 
     /// Asks the person for the DeepSeek key, in this pane, once while the request is open.

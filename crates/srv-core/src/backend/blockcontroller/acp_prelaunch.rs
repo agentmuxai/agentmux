@@ -156,6 +156,16 @@ fn seed_dsh_patch(dsh_home: &Path) -> std::io::Result<()> {
     seed_dsh_patch_at(dsh_home, crate::backend::providers::compact_at_setting())
 }
 
+/// `cordis.patch.yml` for a DeepSeek Harness whose home is in a container: the file's text when there is none (the upload off, and
+/// the compaction ratio `compact_at` asks for), `None` when the container's home already has one, which is left as it is (the
+/// seed's record of what it wrote is the host's, `read_dsh_seed`).
+pub(super) fn dsh_container_patch(existing: Option<&str>, compact_at: u64) -> Option<String> {
+    if existing.is_some_and(|text| !text.trim().is_empty()) {
+        return None;
+    }
+    Some(fresh_dsh_patch(dsh_compact_seed(compact_at).as_ref()).text)
+}
+
 fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
     let file = dsh_home.join("cordis.patch.yml");
     let existing = match std::fs::read_to_string(&file) {

@@ -70,6 +70,25 @@ pub fn dsh_credentials(key: Option<zeroize::Zeroizing<String>>) -> HomeConfig {
     }
 }
 
+/// What reading a file of the harness's home in the container came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Existing {
+    Text(String),
+    /// The file is not there: the container said so.
+    Absent,
+    /// The read did not happen or did not finish, or the file is too big to have been read whole.
+    Unreadable,
+}
+
+/// `cat`'s answer as the file's state: `cat` of a missing file ends 1 with "No such file"; any other way it fails is not "no file".
+fn existing_text(read: Result<(Option<i64>, &[u8], &[u8]), &str>) -> Existing {
+    match read {
+        Ok((Some(0), stdout, _)) => Existing::Text(String::from_utf8_lossy(stdout).into_owned()),
+        Ok((Some(1), _, stderr)) if String::from_utf8_lossy(stderr).contains("No such file") => Existing::Absent,
+        _ => Existing::Unreadable,
+    }
+}
+
 /// The pane a start reports to.
 #[derive(Clone)]
 pub struct PaneReport {
@@ -360,9 +379,15 @@ impl ContainerManager {
         let mut files: Vec<(String, String)> = Vec::new();
         for config in configs {
             let path = format!("{home}/{}", config.file);
-            let existing = match self.exec_read(container_name, &["cat".to_string(), path], &[], Duration::from_secs(10), 1 << 20).await {
-                Ok(out) if out.exit == Some(0) => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
-                _ => None,
+            let read = self.exec_read(container_name, &["cat".to_string(), path], &[], Duration::from_secs(10), 1 << 20).await;
+            let existing = match existing_text(read.as_ref().map(|out| (out.exit, out.stdout.as_slice(), out.stderr.as_slice())).map_err(|e| e.as_str())) {
+                Existing::Text(text) => Some(text),
+                Existing::Absent => None,
+                // Not read (a timeout, a container that is not running): writing would replace a file that may hold other lines.
+                Existing::Unreadable => {
+                    tracing::warn!(container = container_name, file = %config.file, "the harness's file could not be read, so it is left as it is");
+                    continue;
+                }
             };
             if let Some(text) = (config.edit)(existing.as_deref(), env) {
                 files.push((config.file.clone(), text));

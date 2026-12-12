@@ -99,3 +99,14 @@ fn a_harness_with_two_config_files_gets_both_in_its_home() {
     assert_eq!(got[1], ("pi/models.json".to_string(), AGENT_UID, 0o600, "{}".to_string()));
     assert_eq!(got[2].0, "pi/settings.json");
 }
+
+#[test]
+fn a_file_that_could_not_be_read_is_not_a_file_that_is_not_there() {
+    assert_eq!(existing_text(Ok((Some(0), b"A: 1\n".as_slice(), b"".as_slice()))), Existing::Text("A: 1\n".to_string()));
+    assert_eq!(existing_text(Ok((Some(1), b"".as_slice(), b"cat: x: No such file or directory\n".as_slice()))), Existing::Absent);
+    // A timeout, a container that is not running, a runtime that could not say, another error: the file is left as it is.
+    assert_eq!(existing_text(Ok((Some(124), b"".as_slice(), b"".as_slice()))), Existing::Unreadable);
+    assert_eq!(existing_text(Ok((None, b"".as_slice(), b"".as_slice()))), Existing::Unreadable);
+    assert_eq!(existing_text(Ok((Some(1), b"".as_slice(), b"cat: x: Permission denied".as_slice()))), Existing::Unreadable);
+    assert_eq!(existing_text(Err("The agent's container isn't running.")), Existing::Unreadable);
+}

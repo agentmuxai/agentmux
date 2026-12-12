@@ -21,6 +21,10 @@ use crate::server::AppState;
 fn home_and_folder(state: &AppState, def_id: &str) -> Option<(String, String)> {
     worker_notes::live_panes_of(&state.mstore, def_id).into_iter().find_map(|block_id| {
         let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
+        // A container agent's sessions are in its container's volume, not under the host's DSH_HOME its block's environment names.
+        if crate::backend::container::container_of_meta(&block.meta).is_some() {
+            return None;
+        }
         let home = block.meta.get("cmd:env")?.get("DSH_HOME")?.as_str()?.to_string();
         let folder = folder_of(&obj::meta_get_string(&block.meta, "cmd:cwd", ""))?;
         (!home.is_empty()).then_some((home, folder))

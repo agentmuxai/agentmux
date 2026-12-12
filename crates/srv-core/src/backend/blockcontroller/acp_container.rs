@@ -338,7 +338,13 @@ pub(super) fn grok_container_env(env: &mut HashMap<String, String>) -> Vec<HomeC
 /// `key` is `None` when the Vault holds none, and nothing is written.
 pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>) -> Vec<HomeConfig> {
     env.insert("DSH_HOME".to_string(), acp_start::provider_home("dsh"));
-    vec![acp_start::dsh_credentials(key)]
+    // The patch that turns the session-log upload to DeepSeek off, which the host's launch writes before the harness starts and a
+    // container's never reaches.
+    let compact_at = crate::backend::providers::compact_at_setting();
+    vec![
+        acp_start::dsh_credentials(key),
+        HomeConfig { file: "cordis.patch.yml".to_string(), edit: Box::new(move |existing, _| super::super::acp_prelaunch::dsh_container_patch(existing, compact_at)) },
+    ]
 }
 
 #[cfg(test)]
