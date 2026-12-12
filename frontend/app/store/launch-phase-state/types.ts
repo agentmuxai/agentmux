@@ -102,14 +102,14 @@ export type LoginStep =
     /** Tier 1 gave up; a terminal is opening. */
     | { step: "fallback" }
     /** A login page or terminal is open; waiting for it to finish. */
-    | { step: "awaiting-completion"; deadlineMs: number };
+    | { step: "awaiting-completion"; deadlineMs: number; hint?: string };
 
 /** Why a pane login didn't sign in. Mirrors `LoginConfirmation` from
  *  flows/login-and-confirm.ts, plus "error" for a thrown failure or a CLI
  *  that couldn't be found (the hook supplies the text). */
 export type LoginFailure =
     | { kind: "save-failed" }
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
     | { kind: "not-stored"; why: NotStoredWhy }
     | { kind: "unavailable" }
     | { kind: "error"; message: string };

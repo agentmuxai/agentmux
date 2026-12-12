@@ -108,7 +108,7 @@ export type LoginConfirmation =
     | { kind: "save-failed" }
     /** Nothing signed in before the window closed, or the user cancelled.
      *  `stage`: what was open at the time. */
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
     /** The sign-in got as far as it could, but could not be kept (see login-store-notice.ts). Not "too slow". */
     | { kind: "not-stored"; why: NotStoredWhy }
     /** No login could even be started on this platform. */
@@ -180,6 +180,8 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             return { kind: "not-stored", why: "unfinished" };
         case "terminal-timeout":
             return { kind: "not-detected", stage: "terminal" };
+        case "terminal-closed":
+            return { kind: "not-detected", stage: "terminal-closed" };
         case "terminal-unavailable":
             return { kind: "unavailable" };
     }
