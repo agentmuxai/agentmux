@@ -86,6 +86,9 @@ export function CloudPresence(): JSX.Element {
     const [publishing, setPublishing] = createSignal(false);
 
     const load = async () => {
+        // The page's RPC client exists only once initWshrpc has run: until then there
+        // is nothing to ask, so keep the "Loading" line and try again on the next poll.
+        if (TabRpcClient == null) return;
         try {
             setStatus(await RpcApi.PresenceStatusCommand(TabRpcClient));
             setError(null);
@@ -100,6 +103,7 @@ export function CloudPresence(): JSX.Element {
     onCleanup(() => clearInterval(timer));
 
     const publishNow = async () => {
+        if (TabRpcClient == null) return;
         setPublishing(true);
         try {
             await RpcApi.PresencePublishNowCommand(TabRpcClient);

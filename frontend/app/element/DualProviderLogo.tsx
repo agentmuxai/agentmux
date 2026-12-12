@@ -54,6 +54,9 @@ const HARNESS_NAMES: Record<string, string> = {
 const VENDOR_NAMES: Record<string, string> = {
     anthropic: "Anthropic",
     google: "Google",
+    // The Gemini family's own mark and name: a model badge says which family answers, so a Gemini model is
+    // Gemini, not the company's G (the Google mark stays for Google models that are not Gemini).
+    gemini: "Google Gemini",
     openai: "OpenAI",
     openrouter: "OpenRouter",
     bedrock: "Amazon Bedrock",

@@ -475,7 +475,7 @@ pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, 
         let payload = serde_json::json!({
             "pid": pid,
         });
-        crate::events::emit_event_from_state(
+        crate::events::emit_event_to_top_level_windows(
             &state_for_monitor,
             "backend-terminated",
             &payload,

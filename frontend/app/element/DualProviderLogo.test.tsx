@@ -57,6 +57,20 @@ describe("DualProviderLogo", () => {
         expect(vendorIcon.innerHTML).not.toBe(harnessIcon.innerHTML);
     });
 
+    it("draws the Antigravity CLI harness with Gemini's model mark, never a letter", () => {
+        // #49876: Ani, an agy agent on gemini-4-hydrogen, showed a letter and the Google G.
+        const { container } = render(() => <DualProviderLogo harness="agy" vendor="gemini" size={16} />);
+        const harness = container.querySelector(".dual-provider-logo > .provider-logo") as HTMLElement;
+        const badge = container.querySelector(".dual-provider-logo-badge .provider-logo") as HTMLElement;
+        expect(harness.querySelector("svg title")?.textContent).toBe("Antigravity");
+        expect(badge.querySelector("svg title")?.textContent).toBe("Gemini");
+        // The letter mark every unknown provider gets is a <text> in the svg.
+        expect(container.querySelector("text")).toBeNull();
+        expect((container.querySelector(".dual-provider-logo") as HTMLElement).dataset.hoverTip).toBe(
+            "Antigravity CLI harness running on Google Gemini"
+        );
+    });
+
     it("names a route model in the tooltip when given a vendor label", () => {
         const { container } = render(() => (
             <DualProviderLogo harness="claude" vendor="deepseek" vendorLabel="DeepSeek V4.1 Flash via OpenRouter" />

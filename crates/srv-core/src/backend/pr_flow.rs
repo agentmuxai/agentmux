@@ -336,8 +336,15 @@ fn by_name(by: PrFlowBy) -> &'static str {
 pub fn note(accepted: &Accepted) {
     if let Some(cards) = CARDS.get() {
         // Applying is idempotent (a notice older than a row's own is ignored), so a redelivery changes nothing.
-        if let Err(e) = cards.work_card_pr_flow_apply(&note_of(accepted), agentmux_common::time::now_ms()) {
-            tracing::warn!(error = %e, "pr flow: could not put a notice on the cards; the badge may lag the event");
+        match cards.work_card_pr_flow_apply(&note_of(accepted), agentmux_common::time::now_ms()) {
+            // The board reads its cards on `workqueue:changed`, so a changed row has to say so.
+            Ok(changed) if changed > 0 => {
+                if let Some(flow) = FLOW.get() {
+                    super::kanban::publish_changed(&flow.broker);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "pr flow: could not put a notice on the cards; the badge may lag the event"),
         }
     }
     if let Some(flow) = FLOW.get() {

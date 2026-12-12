@@ -33,12 +33,24 @@ function fakeRpc(polls: Array<Record<string, unknown>> = [], startUrl?: string) 
         AuthSubmitCallbackCommand: vi.fn(async () => ({ success: true })),
         AuthCancelCommand: vi.fn(async () => ({})),
     };
-    return { rpc, backend: __test.makeSrvBackend(rpc as any, {} as any) };
+    return { rpc, backend: __test.makeSrvBackend(rpc as any, () => ({}) as any) };
 }
 
 describe("srv login backend", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
+
+    it("reads the RPC client on every call, so one assigned after the backend was made is used", async () => {
+        // TabRpcClient is assigned by initWshrpc after the module loads; a
+        // client captured at construction stayed undefined and every sign-in on
+        // a browser page failed on `rpcCall`.
+        const { rpc } = fakeRpc([], "https://auth.example/x");
+        let client: unknown;
+        const backend = __test.makeSrvBackend(rpc as any, () => client as any);
+        client = { late: true };
+        await backend.start(START);
+        expect(rpc.AuthStartCommand).toHaveBeenCalledWith(client, expect.anything());
+    });
 
     it("starts through auth.start with the flow's own account dir, and returns its URL", async () => {
         const { rpc, backend } = fakeRpc([], "https://auth.example/x");

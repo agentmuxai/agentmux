@@ -454,6 +454,34 @@ fn seeded_name(existing: Option<&AgentDefinition>, def: &SeedAgent) -> String {
     }
 }
 
+/// Whether a manifest pass must rewrite the seeded agents: a new one, one whose description, icon or earlier seed's
+/// name the manifest changed, or one the manifest no longer lists.
+fn manifest_needs_reseed(
+    existing: &[AgentDefinition],
+    existing_map: &std::collections::HashMap<&str, &AgentDefinition>,
+    manifest: &SeedManifest,
+    manifest_ids: &std::collections::HashSet<&str>,
+) -> bool {
+    for agent_def in &manifest.agents {
+        match existing_map.get(agent_def.id.as_str()) {
+            None => return true,
+            Some(existing_agent) => {
+                // Only compare identity fields, NOT provider/agent_type/environment
+                // which the user may have changed via the Agent settings UI.
+                // The icon is manifest-owned (the upsert sets it on every reseed), so an icon-only change must
+                // reach an existing install too: otherwise a seeded agent keeps a stale glyph forever (#49876).
+                if existing_agent.description != agent_def.description
+                    || existing_agent.icon != agent_def.icon
+                    || has_earlier_seed_name(&agent_def.id, &existing_agent.name, &agent_def.name)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    existing.iter().any(|agent| is_removed_by_reseed(agent, manifest_ids))
+}
+
 /// Re-seed if the manifest version is newer than what's in the DB.
 /// Updates seeded agents, adds new ones, removes seeded agents not in the manifest.
 fn reseed_if_needed(
@@ -462,38 +490,13 @@ fn reseed_if_needed(
 ) -> Result<Option<ReseedReport>, StoreError> {
     let existing = mstore.agent_def_list()?;
 
-    // Check if any seeded agent needs updating by comparing names and descriptions
+    // What the manifest lists, and what this install has, by id.
     let manifest_ids: std::collections::HashSet<&str> =
         manifest.agents.iter().map(|a| a.id.as_str()).collect();
     let existing_map: std::collections::HashMap<&str, &AgentDefinition> =
         existing.iter().map(|a| (a.id.as_str(), a)).collect();
 
-    let mut needs_reseed = false;
-
-    // Check for new agents or changed providers
-    for agent_def in &manifest.agents {
-        match existing_map.get(agent_def.id.as_str()) {
-            None => { needs_reseed = true; break; }
-            Some(existing_agent) => {
-                // Only compare identity fields, NOT provider/agent_type/environment
-                // which the user may have changed via the Agent settings UI.
-                if existing_agent.description != agent_def.description || has_earlier_seed_name(&agent_def.id, &existing_agent.name, &agent_def.name) {
-                    needs_reseed = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    // Check for agents to remove (seeded agents not in manifest)
-    for agent in &existing {
-        if is_removed_by_reseed(agent, &manifest_ids) {
-            needs_reseed = true;
-            break;
-        }
-    }
-
-    if !needs_reseed {
+    if !manifest_needs_reseed(&existing, &existing_map, manifest, &manifest_ids) {
         return Ok(None);
     }
 
@@ -703,6 +706,30 @@ mod tests {
         assert_eq!(claude.user_hidden, 1, "the person's hide preference survives");
         assert_eq!(mstore.agent_def_get("codex").unwrap().unwrap().name, "My Codex", "the person's own name is kept");
         assert!(reseed_if_needed(&mstore, &manifest).unwrap().is_none(), "a second pass, and a person's own name, change nothing");
+    }
+
+    #[test]
+    fn an_icon_only_change_to_the_manifest_reaches_an_existing_install() {
+        // #49876: the agy seed's letter glyph became "", which must clear the "A" an install already has.
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        insert_tpl(&mstore, "agy", "Antigravity CLI", 0);
+        let mut existing = mstore.agent_def_get("agy").unwrap().unwrap();
+        existing.icon = "A".to_string();
+        mstore.agent_def_update(&mut existing).unwrap();
+        let mut manifest = manifest_with(&[("agy", "v1 desc")]);
+        manifest.agents[0].icon = String::new();
+
+        let report = reseed_if_needed(&mstore, &manifest)
+            .unwrap()
+            .expect("the icon-only change reseeds");
+        assert_eq!((report.created, report.updated), (0, 1));
+        let after = mstore.agent_def_get("agy").unwrap().unwrap();
+        assert_eq!(after.icon, "", "the stale letter is cleared");
+        assert_eq!(after.name, "Antigravity CLI", "the person's own name is kept");
+        assert!(
+            reseed_if_needed(&mstore, &manifest).unwrap().is_none(),
+            "a second pass changes nothing"
+        );
     }
 
     #[test]

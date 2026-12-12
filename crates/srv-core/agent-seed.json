@@ -248,7 +248,7 @@
     {
       "id": "agy",
       "name": "Antigravity CLI",
-      "icon": "A",
+      "icon": "",
       "provider": "agy",
       "agent_type": "host",
       "description": "Google's coding agent",

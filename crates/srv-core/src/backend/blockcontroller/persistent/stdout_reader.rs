@@ -261,7 +261,7 @@ impl StdoutReader {
         self.health_read.note_output();
 
         // Track session metadata (debounced 1 s)
-        self.stats.record_line(line.len(), &self.mstore_read);
+        self.stats.record_line(line.len(), &self.mstore_read, &self.event_bus_read);
 
         // Set (instead of persisted immediately) when this line turns
         // out to be a terminal `result`/`is_error:true` event arriving

@@ -161,7 +161,10 @@ pub(super) fn write_config_file(
     // ownership-aware materialization above, this is a plain
     // exists-guard (see write_startup_instructions_respecting_existing's
     // own doc comment for why a fuller mechanism isn't attempted here).
-    if crate::backend::providers::is_known_startup_instructions_filename(&file.filename) {
+    // The second file of a startup file too long for its harness is written the same way: marked as ours, kept out of git.
+    if crate::backend::providers::is_known_startup_instructions_filename(&file.filename)
+        || crate::backend::startup_fit::is_startup_overflow_filename(&file.filename)
+    {
         crate::backend::agent_config::write_startup_instructions_respecting_existing(
             base_path,
             &file.filename,

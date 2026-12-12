@@ -1508,6 +1508,33 @@ fn a_blank_working_directory_with_a_spawn_on_record_is_verified() {
     assert_eq!(verified.provenance, MemoryDirProvenance::Spawn);
 }
 
+/// An agy or Codex agent with no working directory of its own: its spawn is on record under its own harness, so the
+/// folder it ran in verifies its memory directory (its first write is not refused), and the directory is laid out as
+/// Claude's, under the agent's Claude config dir, not the harness's own.
+#[test]
+fn a_blank_working_directory_with_a_spawn_of_another_harness_is_verified() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mstore = Store::open_in_memory().unwrap();
+    let mut def = agent_def("agent-seg-agy", "");
+    mstore.agent_def_insert(&mut def).unwrap();
+    let fs = crate::backend::storage::filestore::FileStore::open_in_memory().unwrap();
+
+    let mut start = segment_start("agent-seg-agy", Some("/agy/home"), "/work/agy-agent", 1_000);
+    start.provider = "agy".into();
+    crate::backend::continuity_segments::record_start(&fs, start).unwrap();
+
+    let r = resolve_memory_dir_with(&mstore, &def, Some(&fs)).unwrap();
+    assert_eq!(r.provenance, MemoryDirProvenance::Spawn);
+    let claude_dir = crate::backend::memory::native_files::agent_claude_config_dir(&mstore, "agent-seg-agy");
+    assert_eq!(r.path, memory_dir_for_cwd(&claude_dir, "/work/agy-agent"));
+    assert!(!r.path.starts_with("/agy/home"), "the harness's own config dir is not where memory lives: {}", r.path.display());
+
+    // A Claude spawn, when there is one, still decides.
+    crate::backend::continuity_segments::record_start(&fs, segment_start("agent-seg-agy", Some("/cfg"), "/work/claude", 500)).unwrap();
+    let claude_wins = resolve_memory_dir_with(&mstore, &def, Some(&fs)).unwrap();
+    assert_eq!(claude_wins.path, memory_dir_for_cwd("/cfg", "/work/claude"));
+}
+
 #[test]
 fn an_explicit_working_directory_is_verified_without_a_spawn() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
