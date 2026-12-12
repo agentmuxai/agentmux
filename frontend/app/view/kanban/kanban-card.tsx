@@ -18,6 +18,7 @@ import { guardControlPress } from "@/app/util/press-on-control";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { tip } from "@/app/element/tip";
+import { cardAgeTip } from "./kanban-age";
 import { agentColor } from "./kanban-colors";
 import {
     checklistProgress,
@@ -273,7 +274,9 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             <PrFlowLine card={t().card} />
             <div class="kanban-card__foot">
                 <span>{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</span>
-                <span {...tip(tr("kanbanBoard.card.sinceMoved"))}>{formatAge(Math.max(0, props.now - t().updated_at))}</span>
+                <span class="kanban-card__age" {...tip(cardAgeTip(t().updated_at, props.now))}>
+                    {formatAge(Math.max(0, props.now - t().updated_at))}
+                </span>
             </div>
         </div>
     );
