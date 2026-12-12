@@ -34,7 +34,7 @@ import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
 import { isBacked, isLinked, LinkedFields, linkFields } from "./vault-linked";
 import { t } from "@/app/i18n/i18n";
-import { createEntry, saveDeepSeekKey, updateEntry, vaultAvailable, vaultEntries, vaultRequestAnswerable } from "./vault-store";
+import { createEntry, deepSeekKeyRequestId, saveDeepSeekKey, updateEntry, vaultAvailable, vaultEntries } from "./vault-store";
 import { VaultField } from "./vault-vaults";
 // Loaded with the form, which an agent's pane opens without a Vault pane: a
 // secret note is masked as it is typed (`.vault-secret-text`).
@@ -185,10 +185,10 @@ function save(s: FormState): Promise<unknown> {
                     clear: isLinked(s.fields) ? [] : k.parts.filter((p) => s.clear[p.name]).map((p) => p.name),
                 });
                 s.props.onClose(s.editing.id);
-            } else if (s.request && !vaultAvailable() && vaultRequestAnswerable()) {
+            } else if (s.request && !vaultAvailable()) {
                 // A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its own
                 // route creates that one entry, so another kind's value never leaves this form.
-                if (k.name !== "api-key") throw new Error(t("vault.form.needsDesktop"));
+                if (k.name !== "api-key" || s.request.id !== deepSeekKeyRequestId()) throw new Error(t("vault.form.needsDesktop"));
                 await saveDeepSeekKey(String(savedParts(s, k).value ?? ""), s.request.id);
                 s.props.onClose("");
             } else {

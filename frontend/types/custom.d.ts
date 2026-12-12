@@ -234,9 +234,9 @@ declare global {
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
         /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
          *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
-         *  other) and answers or declines the agent's request for it. Never a read, and the value never comes back.
-         *  Absent in the desktop app, where `vault` does everything. Task #49948. */
-        vaultKey?(args: { key?: string; request_id?: string; decline?: boolean }): Promise<{ id?: string; declined?: boolean }>;
+         *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
+         *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
+        vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; request?: unknown }>;
         /** A Google account panel's operation (`account`, `set`), relayed to srv as the host so no agent can grant itself access. */
         google?(op: string, args?: Record<string, unknown>): Promise<unknown>;
         /** One of the pairing panels' actions (list, ask, accept, code, share, unpair, ...), made by the person: the host relays it to srv, which

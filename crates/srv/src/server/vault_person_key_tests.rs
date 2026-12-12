@@ -1,11 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The route's own tests: what it writes, what it refuses, and that the key never comes back. The route's class (the
-//! confirmed browser session, and the instance key refused) is held by `tests/local_session_route_tests.rs`, which asks
-//! every person-only route the same way.
+//! The route's own tests: what it writes, what it reads back, what it refuses, and that the key never comes back. The
+//! route's class (the confirmed browser session, and the instance key refused) is held by
+//! `tests/local_session_route_tests.rs`, which asks every person-only route the same way.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 
 use super::*;
 
@@ -14,8 +15,8 @@ fn state() -> AppState {
     crate::server::tests::test_state()
 }
 
-fn body(key: &str, request_id: &str, decline: bool) -> KeyBody {
-    KeyBody { key: key.to_string(), request_id: request_id.to_string(), decline }
+fn body(key: &str, request_id: &str) -> KeyBody {
+    KeyBody { op: "save".to_string(), key: key.to_string(), request_id: request_id.to_string() }
 }
 
 async fn said(response: Response) -> (StatusCode, Value) {
@@ -54,7 +55,7 @@ const KEY: &str = "sk-deepseek-test-0123456789";
 async fn the_key_becomes_the_vaults_deepseek_entry_and_answers_the_request() {
     let state = state();
     let request = ask("test-key-agent", "api-key", crate::backend::dsh_balance::KEY_LABEL, "req-key-1");
-    let (status, answer) = said(save(&state, body(&format!("  {KEY}\n"), &request, false)).await).await;
+    let (status, answer) = said(save(&state, body(&format!("  {KEY}\n"), &request)).await).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let id = answer["data"]["id"].as_str().expect("the new entry's id").to_string();
     assert!(labels(&state).contains(&crate::backend::dsh_balance::KEY_LABEL.to_string()), "the key is a Vault entry");
@@ -69,12 +70,33 @@ async fn a_request_for_another_entry_is_left_for_the_desktop_app() {
     let state = state();
     let request = ask("test-key-agent-login", "login", "Work login", "req-key-2");
     let before = labels(&state).len();
-    let (status, answer) = said(save(&state, body(KEY, &request, false)).await).await;
+    let (status, answer) = said(save(&state, body(KEY, &request)).await).await;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     assert!(answer.to_string().contains("needs the AgentMux desktop app"), "{answer}");
     assert_eq!(labels(&state).len(), before, "nothing was written");
     assert!(requests::requests().get(&request).is_some(), "the request still waits");
     requests::requests().answer(&request, requests::Answer::Declined);
+}
+
+#[tokio::test]
+async fn the_pending_request_reads_back_and_only_the_keys() {
+    // Another entry's request is never the one the read names.
+    let login = ask("test-key-agent-read-login", "login", "Another login", "req-key-read-login");
+    let mine = ask("test-key-agent-read", "api-key", crate::backend::dsh_balance::KEY_LABEL, "req-key-read");
+    let waiting = requests::requests().list();
+    assert!(waiting.iter().any(|r| is_the_key_request(r) && r.id == mine), "the key's request is answerable");
+    assert!(!waiting.iter().any(|r| is_the_key_request(r) && r.id == login), "another entry's request is not");
+    // The answer carries the request record and nothing of any entry or value.
+    let (status, answer) = said(pending_answer()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let said_request = &answer["data"]["request"];
+    if !said_request.is_null() {
+        assert_eq!(said_request["kind"], json!("api-key"));
+        assert_eq!(said_request["label"], json!(crate::backend::dsh_balance::KEY_LABEL));
+        assert!(said_request.get("value").is_none(), "{said_request}");
+    }
+    requests::requests().answer(&mine, requests::Answer::Declined);
+    requests::requests().answer(&login, requests::Answer::Declined);
 }
 
 #[tokio::test]
@@ -90,21 +112,22 @@ async fn a_decline_answers_the_request_and_writes_nothing() {
 }
 
 #[tokio::test]
-async fn what_is_not_a_key_is_refused() {
+async fn a_refused_key_never_takes_the_writes_slot_and_two_writes_wait_for_each_other() {
     let state = state();
+    GATE_ENABLED.store(true, Ordering::Relaxed);
+    *LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
     let long = "x".repeat(MAX_KEY_CHARS + 1);
     for bad in ["", "   ", "two\nlines", long.as_str()] {
-        let (status, answer) = said(save(&state, body(bad, "", false)).await).await;
+        let (status, answer) = said(save(&state, body(bad, "")).await).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}: {answer}");
         assert!(!answer.to_string().contains("two"), "{answer}");
     }
-}
-
-#[test]
-fn one_write_at_a_time() {
-    // The gate is process-wide: the first call opens it, a second within the gap waits, and a page cannot loop the Vault.
+    // A refused attempt never took the slot: the person's corrected key goes through at once...
+    let (first, answer) = said(save(&state, body(KEY, "")).await).await;
+    assert_eq!(first, StatusCode::OK, "{answer}");
+    // ...and the write right after that one waits.
+    let (second, answer) = said(save(&state, body(KEY, "")).await).await;
+    assert_eq!(second, StatusCode::TOO_MANY_REQUESTS, "{answer}");
     *LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
-    assert!(!too_soon(), "the first write is taken");
-    assert!(too_soon(), "the one right after it waits");
-    *LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
+    GATE_ENABLED.store(false, Ordering::Relaxed);
 }

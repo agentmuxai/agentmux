@@ -35,6 +35,7 @@ vi.mock("./vault-store", () => ({
     // The desktop form's own path: the host has the Vault, so the request form saves through `createEntry`.
     vaultAvailable: () => true,
     vaultRequestAnswerable: () => true,
+    deepSeekKeyRequestId: () => "",
     saveDeepSeekKey: () => Promise.resolve(),
 }));
 vi.mock("@/app/view/browser/browser-profiles", () => ({
