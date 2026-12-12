@@ -65,6 +65,19 @@ describe("SwarmProviderIcon, the harness with the model's maker", () => {
         );
     });
 
+    it("draws an Antigravity CLI agent's Gemini model with Gemini's mark, never a letter", () => {
+        const meta = {
+            agentProvider: "agy",
+            "agent:route_model": { route: "google-vertex", route_label: "Vertex", model: "gemini-4-neon", label: "Gemini 4 Neon" },
+        };
+        const { container } = render(() => <SwarmProviderIcon provider="agy" meta={meta} unknownTitle="x" />);
+        const harness = container.querySelector(".dual-provider-logo > .provider-logo") as HTMLElement;
+        const badge = container.querySelector(".dual-provider-logo-badge .provider-logo") as HTMLElement;
+        expect(harness.querySelector("svg title")?.textContent).toBe("Antigravity");
+        expect(badge.querySelector("svg title")?.textContent).toBe("Gemini");
+        expect(container.querySelector("text")).toBeNull();
+    });
+
     it("builds no new icon for a meta write that changes neither harness nor vendor, and a new one for a switched model", () => {
         const [meta, setMeta] = createSignal<Record<string, unknown>>({ agentProvider: "claude", "agent:route_model": ROUTED });
         const { container } = render(() => <SwarmProviderIcon provider="claude" meta={meta()} unknownTitle="x" />);
