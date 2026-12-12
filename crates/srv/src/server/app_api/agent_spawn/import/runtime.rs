@@ -46,7 +46,7 @@ impl Where {
             out.push(format!("it runs in a container, and this computer cannot make one: {why}"));
         }
         if !super::super::container::has_container_image(harness) {
-            out.push(format!("it would run in a container, and there is no container image for {harness}: only Claude has one, so a {harness} agent runs on the computer itself"));
+            out.push(format!("it would run in a container, and there is no container build for {harness}, so a {harness} agent runs on the computer itself"));
         }
         out
     }
@@ -115,7 +115,8 @@ mod tests {
         assert!(Where::native().blockers("codex").is_empty());
         let here = Where { container: true, docker: Ok(()) };
         assert!(here.blockers("claude").is_empty());
-        assert_eq!(here.blockers("codex").len(), 1);
+        assert!(here.blockers("codex").is_empty(), "Codex has a container build: its CLI is installed into the agent's volume");
+        assert_eq!(here.blockers("gemini").len(), 1);
         let none = Where { container: true, docker: Err("Docker is not running".into()) };
         let said = none.blockers("claude");
         assert_eq!(said.len(), 1);
