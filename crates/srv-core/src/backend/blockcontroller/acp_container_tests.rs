@@ -214,7 +214,7 @@ fn deepseek_in_a_container_has_a_home_of_its_own_and_the_vaults_key_in_its_crede
     let mut e = env(&[("DSH_HOME", "C:/Users/u/.dsh")]);
     let files = dsh_container_env(&mut e, Some(Zeroizing::new("sk-deepseek-test-0123456789".to_string())));
     assert_eq!(e["DSH_HOME"], "/home/agent/.claude/dsh", "the host's folder means nothing in the container");
-    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml"]);
+    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml", "cordis.patch.yml"]);
     // The key is the file's own line, the other lines kept, and it is in no environment variable.
     let text = (files[0].edit)(Some("OTHER_KEY: keep\n"), &[]).expect("written");
     assert_eq!(text, "OTHER_KEY: keep\nDEEPSEEK_API_KEY: sk-deepseek-test-0123456789\n");
@@ -232,6 +232,10 @@ fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
     assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml", "cordis.patch.yml"]);
     let text = (files[1].edit)(None, &[]).expect("written when there is none");
     assert!(text.contains("session-log-deepseek") && text.contains("enabled: false"), "{text}");
-    // One the container's home has already is left as it is, whoever wrote it.
-    assert_eq!((files[1].edit)(Some("- id: session-log-deepseek\n  config:\n    enabled: true\n"), &[]), None);
+    // One the container's home has already is not replaced: with no compaction ratio asked for, it is left as it is.
+    let had = "- id: session-log-deepseek\n  config:\n    enabled: true\n";
+    assert_eq!(super::super::acp_prelaunch::dsh_container_patch(Some(had), 0), None);
+    // One that asks for a ratio gets it added, and the rest of the file is kept as it was.
+    let with_ratio = super::super::acp_prelaunch::dsh_container_patch(Some(had), 200_000).expect("the ratio is added");
+    assert!(with_ratio.starts_with(had) && with_ratio.contains("thresholdRatio"), "{with_ratio}");
 }
