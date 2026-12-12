@@ -43,4 +43,15 @@ describe("buildAgentPaneIcon", () => {
         expect(second).not.toBeNull();
         expect(first).not.toBe(second);
     });
+
+    it("draws the Antigravity CLI harness with Gemini's model badge, and names both", () => {
+        const decl = buildAgentPaneIcon({ harness: "agy", vendor: "gemini", modelText: "gemini-4-hydrogen" });
+        expect(decl.title).toBe("Antigravity CLI harness running on gemini-4-hydrogen");
+        const { container } = face(decl);
+        const harness = container.querySelector(".dual-provider-logo > .provider-logo") as HTMLElement;
+        const badge = container.querySelector(".dual-provider-logo-badge .provider-logo") as HTMLElement;
+        expect(harness.querySelector("svg title")?.textContent).toBe("Antigravity");
+        expect(badge.querySelector("svg title")?.textContent).toBe("Gemini");
+        expect(container.querySelector("text")).toBeNull();
+    });
 });

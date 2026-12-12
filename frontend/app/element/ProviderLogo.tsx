@@ -73,8 +73,13 @@ const MAKER_MARKS = new Map<string, string>([
     ["muse", museColorSvg],
     // The Hermes Agent harness (Nous Research).
     ["hermes", hermesSvg],
-    // The Antigravity CLI harness (Google): its own mark, not Gemini's.
+    // The Antigravity CLI harness (Google): Google's own Antigravity mark, not Gemini's. Source:
+    // @lobehub/icons-static-svg's antigravity-color.svg (MIT), the set every harness mark here comes from; Simple Icons
+    // has no Antigravity entry, and Google publishes the mark on https://antigravity.google/press/. The retired earlier
+    // Antigravity integration was the same product, so its kept rows wear the same mark instead of a letter.
     ["agy", antigravitySvg],
+    ["antigravity", antigravitySvg],
+    ["antigravity_cli", antigravitySvg],
 ]);
 
 // At badge size (8-10 px) a dark colour mark is a blob on the dark theme: the
