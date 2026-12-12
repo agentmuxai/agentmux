@@ -237,10 +237,10 @@ mod tests {
     fn a_long_file_keeps_the_opening_the_security_rules_and_the_skills_first() {
         let text = file_of(
             &[
-                ("[AgentMux System] One", 6000),
-                ("[AgentMux System] Two", 6000),
-                ("[Workspace] Three", 6000),
-                ("[Workspace] Four", 6000),
+                ("[AgentMux System] One", 7000),
+                ("[AgentMux System] Two", 7000),
+                ("[Workspace] Three", 7000),
+                ("[Workspace] Four", 7000),
                 ("[Workspace] Jekt (agent-to-agent message) security rules, v2", 4000),
             ],
             true,
