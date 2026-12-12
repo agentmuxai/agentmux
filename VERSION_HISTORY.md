@@ -1,5 +1,37 @@
 # AgentMux Version History
 
+## 0.60.73 — 2026-12-12
+
+- A new Hermes Agent with no model provider shows the sign-in panel (Log in and Login via terminal) instead of a raw internal error
+- fix(srv): a window opened later is sent the current LAN peer list when it connects
+- DeepSeek agents find their API key in the Vault; a DeepSeek pane with no key asks for one in a card instead of showing the harness internal error
+- An agent that gets no answer from its model for two minutes shows a No answer yet row with Retry, not Working forever (OpenCode's free usage limit)
+- A container Hermes agent no longer picks AWS Bedrock on its own, so a signed-out one shows the sign-in instead of a boto3 error
+- Shortcuts pane: one centered square the size of the background logo, with the buttons scaling with it
+- A container agent of a harness with no container copy (Antigravity and others) is refused with where it runs, instead of failing with claude: command not found
+- Codex's sign-in panel shows its link: the host reads the URL from stderr as well as stdout
+- A Codex agent in a container on a model route is refused where it is made or messaged, and a held message for it is answered at once instead of being dropped after twenty tries
+- The New Agent form says it is checking Docker until Docker has answered, and stopping a container agent that never had a container is no longer logged as a failure
+- A harness in a container starts with its own home instead of the host folder, so a container DeepSeek agent first turn no longer fails to create the host path
+- Hermes agents on a model route now send the agent's gateway token to the gateway (the config names OPENAI_API_KEY as the endpoint key), and a turn whose whole reply is the gateway refusing the token shows as a route failure instead of an idle agent
+- Grok agents on an OpenRouter model route no longer fail with 'invalid type: null, expected u32': the gateway takes the null token counts out of the stream's usage
+- Signing in through a terminal: each sign-in asks about its own terminal, and a closed terminal stays closed
+- A message from a LAN peer to a container Codex agent on a model route gets the refusal back instead of being rerouted
+- The sign-in wait's Cancel is a real button, and cancelling takes the sign-in panel down at once
+- A Codex, Gemini, Copilot or DeepSeek agent can no longer be made a container agent by Agents create, spawn or the New Agent command, which answer as the New Agent form does: it can only run as a Native agent
+- Antigravity (agy) agents can use more than one Google account: add an account from the composer's account menu, and an agent bound to one runs in a folder of its own; agents with no account are unchanged
+- DeepSeek Harness runs in a container agent, with the Vault's DeepSeek key put in its own credential file in the agent's volume, at start and when the key is added
+- The Swarm's stopped agents keep their seat badge
+- Token totals in the status bar and its breakdown say they are this window's
+- The sign-in waiting line wraps in a narrow pane and keeps the time left
+- A very long message keeps its end, where the instruction usually is, in the next-prompt suggestion's request
+- A long jekt in an agent's output is no longer taken as the person's request by the next-prompt suggestion's fallback
+- The workspace import preview names every pane readably (Swarm, Settings), not by its raw view id
+- A device-code sign-in (Copilot) shows its code in the sign-in panel, with a Copy button, next to the link
+- A new Hermes agent with no model provider says Log in, shows no raw error, and its terminal sign-in waits for the setup wizard to finish instead of reporting no login at once
+- A turn for a harness with no container build (Antigravity, Gemini, Copilot, Codex) is refused in the pane with the form's line whichever way the agent was made, and the New Agent form drops Container when the harness changes to one
+- A single failed ping no longer makes the New Agent form say Docker is not detected: the runtime is asked once more before it is forgotten, and both failures are logged
+
 ## 0.60.72 — 2026-12-12
 
 - MCP, memory, toolchain, skills and other views read their text from the language files
