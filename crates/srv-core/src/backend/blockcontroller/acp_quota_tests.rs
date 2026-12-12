@@ -38,6 +38,7 @@ fn pane(provider: &str) -> Pane {
         outstanding_prompt_ids_clone: controller.outstanding_prompt_ids.clone(),
         srv_cancelled_prompts_clone: controller.srv_cancelled_prompts.clone(),
         mstore_clone: Some(store.clone()),
+        identity_store_clone: None,
         event_bus_clone: None,
         global_output_zone: None,
         watch: Default::default(),

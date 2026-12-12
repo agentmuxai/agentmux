@@ -198,6 +198,27 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         ]);
     });
 
+    it("says what to do when DeepSeek Harness has no API key, not where its store and web page are", () => {
+        const t = new AcpTranslator();
+        expect(
+            t.translate({
+                jsonrpc: "2.0",
+                id: 9,
+                error: {
+                    code: -32603,
+                    message:
+                        'Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment',
+                },
+            }),
+        ).toEqual([
+            {
+                type: "text",
+                content:
+                    '**DeepSeek needs an API key.** Add the "DeepSeek API key" in [the Vault\'s API keys](agentmux://vault/api-keys) (or in the card this pane shows in the AgentMux app), then send your message again. It is kept in the Vault, never in the agent\'s environment.',
+            },
+        ]);
+    });
+
     it("adds the error's data when it says more than the message", () => {
         const t = new AcpTranslator();
         const err = (data: unknown, message = "Internal error") =>

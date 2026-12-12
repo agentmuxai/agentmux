@@ -906,6 +906,12 @@ impl Controller for AcpController {
         let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
+        // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
+        // store before it starts, so it runs signed in without the key in the agent's environment or definition.
+        if provider == "dsh" {
+            let name = super::super::obj::meta_get_string(&block_meta, "agentName", "");
+            crate::backend::dsh_key::at_launch(self.identity_store.as_deref(), &env_vars, &name);
+        }
         {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;

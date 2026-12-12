@@ -17,6 +17,7 @@ fn reader_of(c: &AcpController) -> AcpStdoutReader {
         outstanding_prompt_ids_clone: c.outstanding_prompt_ids.clone(),
         srv_cancelled_prompts_clone: c.srv_cancelled_prompts.clone(),
         mstore_clone: None,
+        identity_store_clone: None,
         event_bus_clone: None,
         global_output_zone: None,
         watch: Default::default(),

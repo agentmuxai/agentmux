@@ -21,6 +21,8 @@ struct AcpStdoutReader {
     /// The outstanding prompts srv asked `session/cancel` for: their `cancelled` answer is srv's doing.
     srv_cancelled_prompts_clone: Arc<Mutex<HashSet<u64>>>,
     mstore_clone: Option<Arc<Store>>,
+    /// The Vault's store: the DeepSeek key a harness signs in with is read from it (`dsh_key`).
+    identity_store_clone: Option<Arc<Store>>,
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
     /// What the brakes have seen of this process's output.
@@ -233,6 +235,7 @@ impl AcpController {
             outstanding_prompt_ids_clone,
             srv_cancelled_prompts_clone,
             mstore_clone,
+            identity_store_clone: self.identity_store.clone(),
             event_bus_clone,
             global_output_zone,
             watch: Default::default(),
@@ -407,6 +410,7 @@ impl AcpStdoutReader {
             self.on_session(&json, loaded);
             self.on_prompt_resolved(&json, &mut state);
             self.note_provider_limit(&json, &state);
+            self.note_missing_dsh_key(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
             self.watch_commands(&json);
             if !state.replaying && !state.recovered_error {
@@ -1206,6 +1210,9 @@ fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options:
 
 #[path = "acp_quota.rs"]
 mod quota;
+
+#[path = "acp_dsh_key.rs"]
+mod dsh_key_note;
 
 #[cfg(test)]
 #[path = "acp_spawn_tests.rs"]
