@@ -156,6 +156,22 @@ fn seed_dsh_patch(dsh_home: &Path) -> std::io::Result<()> {
     seed_dsh_patch_at(dsh_home, crate::backend::providers::compact_at_setting())
 }
 
+/// `cordis.patch.yml` for a DeepSeek Harness whose home is in a container: the file's text when there is none (the upload off, and
+/// the compaction ratio `compact_at` asks for). One the container's home already has is the person's or an earlier start's: the
+/// compaction ratio is added when it has none, a ratio in it stays (the seed's record of what AgentMux wrote is the host's,
+/// `read_dsh_seed`), and nothing else is changed; if it does not turn the session-log upload off, that is logged. `None`: leave it.
+pub(super) fn dsh_container_patch(existing: Option<&str>, compact_at: u64) -> Option<String> {
+    let want = dsh_compact_seed(compact_at);
+    let Some(text) = existing.filter(|text| !text.trim().is_empty()) else {
+        return Some(fresh_dsh_patch(want.as_ref()).text);
+    };
+    if !text.contains("session-log-deepseek") {
+        tracing::warn!("the container's cordis.patch.yml does not turn the DeepSeek session-log upload off; it is the person's file and is left as it is");
+    }
+    let next = edit_dsh_patch(text, want.as_ref(), &DshSeed { threshold: None, retain: None })?.text;
+    (next != text).then_some(next)
+}
+
 fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
     let file = dsh_home.join("cordis.patch.yml");
     let existing = match std::fs::read_to_string(&file) {

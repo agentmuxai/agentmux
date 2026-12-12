@@ -592,10 +592,8 @@ mod tests {
         for provider in ["claude", "codex"] {
             assert_eq!(fresh_supported(provider, true), Ok(()), "a container's {provider} agent starts fresh as a host's does");
         }
-        for provider in ["dsh", "copilot"] {
-            assert!(fresh_supported(provider, true).is_err_and(|why| why.contains("containers") && why.contains("Claude, Codex")), "{provider}");
-        }
-        for provider in ["hermes", "opencode", "pi", "grok"] {
+        assert!(fresh_supported("copilot", true).is_err_and(|why| why.contains("containers") && why.contains("Claude, Codex")), "copilot");
+        for provider in ["hermes", "opencode", "pi", "grok", "dsh"] {
             assert_eq!(fresh_supported(provider, true), Ok(()), "a container's {provider} agent starts a new ACP session");
         }
         assert!(fresh_supported("nonesuch", false).is_err_and(|why| why.contains("ACP")));

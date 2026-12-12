@@ -195,10 +195,12 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "DeepSeek's open-source agent harness. Upstream ships prereleases and promises breaking changes. Set a DeepSeek API key in its web UI (`dsh web`) or as DEEPSEEK_API_KEY. AgentMux turns off its session-log upload to DeepSeek.",
+            "DeepSeek's open-source agent harness. Upstream ships prereleases and promises breaking changes. Set a DeepSeek API key in its web UI (`dsh web`) or as DEEPSEEK_API_KEY; in a container AgentMux puts the key from your Vault in the agent's own credential store. AgentMux turns off its session-log upload to DeepSeek.",
         hostSupported: true,
-        // ACP runs on the host only (no container ACP path yet).
-        containerSupported: false,
+        // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core), with the
+        // Vault's DeepSeek key put in its own credential file there. Not the default: a person with no key yet chooses it.
+        containerSupported: true,
+        containerByDefault: false,
     },
     {
         provider: "muse",

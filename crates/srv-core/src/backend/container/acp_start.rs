@@ -26,7 +26,7 @@ use super::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, 
 use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 
 /// The harnesses that run in a container over ACP today.
-const HARNESSES: &[&str] = &["hermes", "opencode", "pi", "grok"];
+const HARNESSES: &[&str] = &["hermes", "opencode", "pi", "grok", "dsh"];
 
 /// Whether `provider_id` (an alias is resolved) runs in a container as an ACP harness.
 pub fn runs_in_container(provider_id: &str) -> bool {
@@ -48,15 +48,45 @@ pub fn native_only_message(name: &str) -> String {
 
 /// Whether a new agent of `provider_id` is put in a container when nobody said where. A harness whose usual sign-in is an
 /// account's (Grok's `grok login`) is not: the account's sign-in is never carried into a container, so there it would start
-/// signed out. It still runs in a container for a person who asks for one, with a route or a key.
+/// signed out. It still runs in a container for a person who asks for one, with a route or a key. DeepSeek Harness is the same
+/// for its key: it is the Vault's, put in the container's own credential store when the agent starts, so a person who has none
+/// yet chooses a container knowing that.
 pub fn container_by_default(provider_id: &str) -> bool {
-    runs_in_container(provider_id) && crate::backend::providers::resolve_provider_alias(provider_id) != "grok"
+    runs_in_container(provider_id) && !matches!(crate::backend::providers::resolve_provider_alias(provider_id), "grok" | "dsh")
 }
 
 /// Where a harness keeps its own files in the container: inside the agent's own volume (the one at [`CONTAINER_CLAUDE_DIR`],
 /// which the image makes the agent's), so it lasts as long as the agent and no other agent's reaches it.
 pub fn provider_home(provider_id: &str) -> String {
     format!("{CONTAINER_CLAUDE_DIR}/{provider_id}")
+}
+
+/// The credential file of DeepSeek Harness's home with the Vault's key in it (`dsh_key::merge` keeps the file's other lines); with
+/// `None`, a file left as it is.
+pub fn dsh_credentials(key: Option<zeroize::Zeroizing<String>>) -> HomeConfig {
+    HomeConfig {
+        file: crate::backend::dsh_key::CREDENTIALS.to_string(),
+        edit: Box::new(move |existing, _| key.as_deref().map(|key| crate::backend::dsh_key::merge(existing.unwrap_or_default(), key))),
+    }
+}
+
+/// What reading a file of the harness's home in the container came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Existing {
+    Text(String),
+    /// The file is not there: the container said so.
+    Absent,
+    /// The read did not happen or did not finish, or the file is too big to have been read whole.
+    Unreadable,
+}
+
+/// `cat`'s answer as the file's state: `cat` of a missing file ends 1 with "No such file"; any other way it fails is not "no file".
+fn existing_text(read: Result<(Option<i64>, &[u8], &[u8]), &str>) -> Existing {
+    match read {
+        Ok((Some(0), stdout, _)) => Existing::Text(String::from_utf8_lossy(stdout).into_owned()),
+        Ok((Some(1), _, stderr)) if String::from_utf8_lossy(stderr).contains("No such file") => Existing::Absent,
+        _ => Existing::Unreadable,
+    }
 }
 
 /// The pane a start reports to.
@@ -334,13 +364,30 @@ impl ContainerManager {
 
     /// The harness's home folder in the container, with its config file made from what is there.
     async fn put_home(&self, req: &AcpContainer, env: &[(String, String)]) -> Result<(), String> {
-        let home = provider_home(&req.provider_id);
+        self.put_home_files(&req.container_name, &req.provider_id, &req.home_config, env).await
+    }
+
+    /// Puts the Vault's DeepSeek key in the credential file of the DeepSeek Harness's home in the running container
+    /// `container_name`: the harness reads that file again while it runs, so a key added after the agent started reaches its next
+    /// turn with no restart.
+    pub async fn put_dsh_key(&self, container_name: &str, key: zeroize::Zeroizing<String>) -> Result<(), String> {
+        self.put_home_files(container_name, "dsh", &[dsh_credentials(Some(key))], &[]).await
+    }
+
+    async fn put_home_files(&self, container_name: &str, provider_id: &str, configs: &[HomeConfig], env: &[(String, String)]) -> Result<(), String> {
+        let home = provider_home(provider_id);
         let mut files: Vec<(String, String)> = Vec::new();
-        for config in &req.home_config {
+        for config in configs {
             let path = format!("{home}/{}", config.file);
-            let existing = match self.exec_read(&req.container_name, &["cat".to_string(), path], &[], Duration::from_secs(10), 1 << 20).await {
-                Ok(out) if out.exit == Some(0) => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
-                _ => None,
+            let read = self.exec_read(container_name, &["cat".to_string(), path], &[], Duration::from_secs(10), 1 << 20).await;
+            let existing = match existing_text(read.as_ref().map(|out| (out.exit, out.stdout.as_slice(), out.stderr.as_slice())).map_err(|e| e.as_str())) {
+                Existing::Text(text) => Some(text),
+                Existing::Absent => None,
+                // Not read (a timeout, a container that is not running): writing would replace a file that may hold other lines.
+                Existing::Unreadable => {
+                    tracing::warn!(container = container_name, file = %config.file, "the harness's file could not be read, so it is left as it is");
+                    continue;
+                }
             };
             if let Some(text) = (config.edit)(existing.as_deref(), env) {
                 files.push((config.file.clone(), text));
@@ -351,7 +398,7 @@ impl ContainerManager {
         self.inner
             .docker
             .upload_to_container(
-                &req.container_name,
+                container_name,
                 Some(bollard::container::UploadToContainerOptions { path: CONTAINER_CLAUDE_DIR, no_overwrite_dir_non_dir: "true" }),
                 tar.into(),
             )

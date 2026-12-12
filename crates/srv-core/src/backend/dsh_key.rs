@@ -22,7 +22,7 @@ use crate::backend::vault::route_key;
 pub const KEY_NAME: &str = "DEEPSEEK_API_KEY";
 
 /// The credential file's name, inside the harness's home.
-const CREDENTIALS: &str = ".credentials.yaml";
+pub const CREDENTIALS: &str = ".credentials.yaml";
 
 /// The activity line the Vault's log shows for a use of the key: what was done with it.
 const USED: &str = "put in the DeepSeek harness's credential store";
@@ -51,6 +51,22 @@ pub fn sync(store: &Store, home: &Path, agent: &str) -> Result<Synced, String> {
     write(home, &key.value)?;
     Ok(Synced::Written)
 }
+
+/// The Vault's DeepSeek key for a harness that runs where srv can't write its home (a container's own volume), as a use under
+/// `agent`. `None` when the Vault holds none, or can't give it: the harness then runs signed out and says it has no key.
+pub fn vault_key(store: Option<&Store>, agent: &str) -> Option<zeroize::Zeroizing<String>> {
+    let store = store.filter(|s| route_key::present(s, crate::backend::dsh_balance::KEY_LABEL))?;
+    match route_key::for_use(store, crate::backend::dsh_balance::KEY_LABEL, agent, "deepseek harness", USED_IN_CONTAINER) {
+        Ok(key) => Some(key.value),
+        Err(e) => {
+            tracing::warn!(agent, error = %e, "the Vault's DeepSeek key could not be read for a container start");
+            None
+        }
+    }
+}
+
+/// The Vault's activity line for the key put in a container agent's credential file.
+const USED_IN_CONTAINER: &str = "put in the DeepSeek harness's credential store in the agent's container";
 
 /// The file with `KEY_NAME` set to `key`: the line it has, or a new last line. Every other line is kept as it was,
 /// so the other credentials the harness keeps there survive. The key is written as a YAML scalar; one that is not
