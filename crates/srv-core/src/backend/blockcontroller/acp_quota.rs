@@ -3,7 +3,10 @@
 
 //! A harness whose provider refuses a turn for lack of balance or quota: its pane gets the same stored failure a
 //! Claude Code pane does, so the agent shows as limited, not idle, and routine messages are held for it. The next
-//! turn the harness answers clears it.
+//! turn the harness answers clears it. The same goes for a harness that has no sign-in to run on (Hermes with no model
+//! provider): its turn error is stored as an `Auth` failure, so the pane shows as signed out and offers the login. The
+//! failure comes from a turn the person sent, so the login's own retry (`retryAfterLogin`) sends it again, and the answer
+//! clears it.
 
 use serde_json::Value;
 
@@ -11,7 +14,7 @@ use super::*;
 use crate::agents::failure::{classify, AgentFailure, FailureClass};
 
 /// The failure a harness's turn error (the JSON-RPC `error` object) amounts to, when it says the balance or quota
-/// is used up. Any other error is `None`.
+/// is used up, or that the agent is not signed in. Any other error is `None`.
 fn quota_failure(error: &Value) -> Option<AgentFailure> {
     let status = ["/data/http_status", "/data/status"].iter().find_map(|p| error.pointer(p).and_then(Value::as_u64));
     let mut said = error.to_string();
@@ -20,7 +23,8 @@ fn quota_failure(error: &Value) -> Option<AgentFailure> {
         said = format!("API error (status 402 Payment Required)\n{said}");
     }
     let failure = classify(None, None, &said, None);
-    (failure.code == FailureClass::UsageLimit).then_some(failure)
+    // A harness with no sign-in to run on (Hermes: "No LLM provider configured") is stored too, so its pane shows the login.
+    matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth).then_some(failure)
 }
 
 impl AcpStdoutReader {

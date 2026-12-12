@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 17] = [
+pub(super) const RULES: [Rule; 18] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -44,6 +44,7 @@ pub(super) const RULES: [Rule; 17] = [
     ambient_home,
     unprotected_config,
     route_refused,
+    no_model_provider,
     not_authenticated,
     route_credits,
     context_exceeded,
@@ -280,6 +281,21 @@ fn route_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
         &format!("{sentence} This agent runs on a model route, so there is no sign-in to fix: change its model, or send the message again once the route allows it."),
         true,
     ))
+}
+
+/// A harness that opens with no model provider to talk to, as Hermes Agent does before its first sign-in: "No LLM
+/// provider configured. Run `hermes model` to select a provider, or run `hermes setup` for first-time configuration."
+/// It is the harness's sign-in, not a rejected credential, so the pane offers its login rather than a raw error.
+fn no_model_provider(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    if ev.hay.contains("no llm provider configured") {
+        return Some(ev.failure(
+            FailureClass::Auth,
+            "Not signed in",
+            "This agent has no model provider yet. Sign in (Nous Portal, or a provider key of your own) to start.",
+            false,
+        ));
+    }
+    None
 }
 
 /// The API rejected the credentials.
