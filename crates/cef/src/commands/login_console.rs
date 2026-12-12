@@ -14,18 +14,20 @@
 
 /// The `cmd.exe` command line that runs `cmd_str` in a console window of its
 /// own, titled for the user. `cmd_str` is wrapped in one more pair of quotes:
-/// `cmd /k` strips the outer pair, which leaves a quoted CLI path intact.
+/// `cmd /k` strips the outer pair, which leaves a quoted CLI path intact. `/wait` keeps the `cmd /c` alive until the
+/// console closes, which is how `login_terminal_watch` learns the person closed it.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn windows_console_command_line(cmd_str: &str) -> String {
-    format!("/c start \"AgentMux sign-in\" cmd.exe /k \"{cmd_str}\"")
+    format!("/c start \"AgentMux sign-in\" /wait cmd.exe /k \"{cmd_str}\"")
 }
 
-/// Opens `cmd_str` in a new console with `env` on top of this process's.
+/// Opens `cmd_str` in a new console with `env` on top of this process's. The process returned ends when the console
+/// closes.
 #[cfg(windows)]
-pub(crate) fn spawn(cmd_str: &str, env: &std::collections::HashMap<String, String>) -> Result<(), String> {
+pub(crate) fn spawn(cmd_str: &str, env: &std::collections::HashMap<String, String>) -> Result<std::process::Child, String> {
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
-    // The `cmd /c` that runs `start` exits at once, so it gets no window.
+    // The `cmd /c` that runs `start` has no window of its own.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::process::Command::new("cmd.exe")
         .raw_arg(windows_console_command_line(cmd_str))
@@ -35,7 +37,6 @@ pub(crate) fn spawn(cmd_str: &str, env: &std::collections::HashMap<String, Strin
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map(|_| ())
         .map_err(|e| format!("open_login_terminal: spawn failed: {e}"))
 }
 
@@ -47,7 +48,7 @@ mod tests {
     fn the_cli_runs_under_start_in_a_titled_window() {
         assert_eq!(
             windows_console_command_line(r"C:\Users\me\muse\muse-bin.exe login"),
-            r#"/c start "AgentMux sign-in" cmd.exe /k "C:\Users\me\muse\muse-bin.exe login""#
+            r#"/c start "AgentMux sign-in" /wait cmd.exe /k "C:\Users\me\muse\muse-bin.exe login""#
         );
     }
 

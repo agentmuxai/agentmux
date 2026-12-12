@@ -840,6 +840,8 @@ async fn toolchain_versions(
 
 pub(crate) use crate::backend::pane_env::make_cli_cmd;
 
+pub(crate) mod acp_sign_in;
+
 /// `pi --list-models` exits 0 either way; it is signed in when it lists
 /// models rather than "No models available".
 fn pi_lists_models(success: bool, stdout: &str, stderr: &str) -> bool {
@@ -862,6 +864,10 @@ async fn run_auth_check(
             Some(signed_in) => Ok((signed_in, None, Some("credential file".to_string()), String::new())),
             None => Err("this CLI has no sign-in check".to_string()),
         };
+    }
+    // A harness with no status command that answers its protocol (Copilot) is asked through it.
+    if acp_sign_in::is_acp_check(auth_check_args) {
+        return acp_sign_in::signed_in(cli_path, auth_env).await.map(|signed_in| (signed_in, None, None, String::new()));
     }
     // pi-acp has no status command of its own; the pi beside it does:
     // `pi --list-models` prints "No models available" until a provider is

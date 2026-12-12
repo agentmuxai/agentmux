@@ -283,8 +283,17 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         outputFormat: "acp",
         styledOutputFormat: "acp",
         authType: "oauth",
-        authCheckCommand: ["auth", "status"],
-        authLoginCommand: ["auth", "login"],
+        // Copilot 1.0.x has `copilot login` and no `auth` command: `auth login` and `auth status` are read as a
+        // prompt and exit 1 (its own ACP answer names `login`: acp_fixtures/copilot-1.0.122-signed-out.jsonl).
+        // `--device-code` pins the flow that prints a link and a code, so the panel can show them; the default
+        // opens a browser from inside the CLI, which a host-spawned login does not reach. There is no status
+        // command: `--acp` makes srv ask the harness for a session (cli_handlers/acp_sign_in.rs).
+        authCheckCommand: ["--acp"],
+        authLoginCommand: ["login", "--device-code"],
+        // Under a PTY the host reads the code off the line that carries the link (cli_login_device_code.rs).
+        requiresLoginTty: true,
+        // The device flow finishes when the person confirms on the page: there is no code to paste back.
+        pasteLoginCode: false,
         npmPackage: "@github/copilot",
         pinnedVersion: "1.0.122",
         docsUrl: "https://docs.github.com/copilot/concepts/agents/about-copilot-cli",
@@ -326,6 +335,9 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authType: "cli-managed",
         authCheckCommand: ["--list-models"],
         authLoginCommand: ["--terminal-login"],
+        // Pi has no login command that prints a link: its interactive screen is where `/login` picks a provider
+        // and opens that provider's page itself.
+        get terminalLoginHint() { return t("providerCatalog.piLoginHint"); },
         // A terminal-only login (pi-acp's documented terminal auth method):
         // URL capture would only burn its timeout before the terminal opens.
         headlessLoginUrlUnsupported: true,
@@ -579,6 +591,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authLoginCommand: ["login"],
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
+        // `muse login` prints its link and code, then waits for Enter before it opens the browser.
+        get terminalLoginHint() { return t("providerCatalog.museLoginHint"); },
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "1.4.14-R7309.1",

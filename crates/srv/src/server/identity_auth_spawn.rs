@@ -110,6 +110,11 @@ async fn confirm_authenticated(
     env: &std::collections::HashMap<String, String>,
 ) -> bool {
     use std::process::Stdio;
+    // A harness with no status command (Copilot) is asked through its protocol: `--acp` run bare would exit 0 or
+    // hang whatever the sign-in is.
+    if super::cli_handlers::acp_sign_in::is_acp_check(args) {
+        return super::cli_handlers::acp_sign_in::signed_in(cli_path, env).await.unwrap_or(false);
+    }
     // Through the shim parser (`make_cli_cmd`): a raw npm `.cmd` shim spawned
     // with piped stdio can drop its arguments or never run the CLI, which
     // would report a good login as failed. It also sets CREATE_NO_WINDOW, so

@@ -164,6 +164,24 @@ describe("getProviderList", () => {
     // Grok Build and Muse Code sign in with `<cli> login` and have no status command: they
     // are OAuth-class (an account each, under their config dir) and srv reads their login
     // file for the check, so the check command is empty (identity/resolver/cli_sign_in_files.rs).
+    // Copilot 1.0.x has `copilot login` and no `auth` command (`auth login` and `auth status` are read as a prompt and
+    // exit 1), so a panel that ran them printed "Invalid command format" and no link. Its sign-in is asked over ACP.
+    test("copilot logs in with `login --device-code` and is checked over ACP", () => {
+        expect(PROVIDERS.copilot.authLoginCommand).toEqual(["login", "--device-code"]);
+        expect(PROVIDERS.copilot.authCheckCommand).toEqual(["--acp"]);
+        expect(PROVIDERS.copilot.requiresLoginTty).toBe(true);
+        expect(PROVIDERS.copilot.pasteLoginCode).toBe(false);
+        expect(PROVIDERS.copilot.authLoginCommand[0]).not.toBe("auth");
+    });
+
+    test("muse tells the person to press Enter in its login window", () => {
+        expect(PROVIDERS.muse.terminalLoginHint).toMatch(/Enter/);
+    });
+
+    test("pi tells the person what to do in its login window", () => {
+        expect(PROVIDERS.pi.terminalLoginHint).toMatch(/\/login/);
+    });
+
     test("grok and muse are OAuth-class with a login file, not a status command", () => {
         const expected = { grok: "GROK_HOME", muse: "XDG_CONFIG_HOME" } as const;
         for (const id of ["grok", "muse"] as const) {
