@@ -149,9 +149,12 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
                 isCancelled: p.isCancelled,
                 deadlineMs,
             });
+            if (!authed) return { kind: "not-detected", stage: "link" };
+            // A harness that keeps its own login (Pi) has no account to save: the check passing is the sign-in.
+            if (!account && p.provider.authType === "cli-managed") return { kind: "signed-in", email: authed.email };
             // No minted account (its dir mint failed) means nothing to save:
             // reported as not detected, as both callers always did.
-            if (!authed || !account) return { kind: "not-detected", stage: "link" };
+            if (!account) return { kind: "not-detected", stage: "link" };
             const persisted = await persistAndLinkAccount(
                 {
                     provider: p.provider,

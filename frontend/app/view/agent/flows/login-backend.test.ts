@@ -79,6 +79,20 @@ describe("srv login backend", () => {
         expect(plain.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
     });
 
+    it("sends no Enter for a login that was cancelled or replaced before it was due", async () => {
+        const cancelled = fakeRpc([], "https://auth.example/x");
+        await cancelled.backend.start({ ...START, enterFirst: true });
+        await cancelled.backend.cancel();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(cancelled.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+
+        const replaced = fakeRpc([], "https://auth.example/x");
+        await replaced.backend.start({ ...START, enterFirst: true });
+        await replaced.backend.start(START);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(replaced.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+    });
+
     it("polls for a URL that appears later, a device code's included", async () => {
         const { backend } = fakeRpc([
             { status: "pending" },
