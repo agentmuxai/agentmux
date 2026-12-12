@@ -246,6 +246,8 @@ describe("the header", () => {
         const mark = q(pinnedHeader, ".block-frame-pinned-mark") as HTMLElement;
         expect(mark).not.toBeNull();
         expect(q(pinnedHeader, ".block-frame-header-content")!.contains(mark)).toBe(true);
+        // First in the content, so it is in view at the start of a narrow header (it scrolls with the range).
+        expect(q(pinnedHeader, ".block-frame-header-content")!.firstElementChild).toBe(mark);
         expect(q(pinnedHeader, ".block-frame-end-icons")!.contains(mark)).toBe(false);
         expect(mark.tagName).toBe("SPAN");
         expect(mark.querySelector("button")).toBeNull();

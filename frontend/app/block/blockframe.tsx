@@ -770,6 +770,7 @@ function BlockFrame_Header(
                 classList={{ "has-more-left": headerScroll.moreLeft(), "has-more-right": headerScroll.moreRight() }}
             >
             <div class="block-frame-header-content">
+            <PinnedMark blockId={props.blockId()} preview={props.preview} />
             {preIconButtonElem()}
             {viewIconControlElem()}
             <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
@@ -791,7 +792,7 @@ function BlockFrame_Header(
                 </div>
             </Show>
             {/* With a tab strip, each pill carries its own tab's dot (PaneChrome). */}
-            <PinnedMark blockId={props.blockId()} preview={props.preview} /><Show when={!props.leadingTabStrip}><UnseenTurnsDot blockId={props.blockId()} /></Show>
+            <Show when={!props.leadingTabStrip}><UnseenTurnsDot blockId={props.blockId()} /></Show>
             {/* With a tab strip, a remote terminal's pill names its remote
                 (term-pane-tab.ts) instead: a chip here showed only while that
                 tab was active. The picker still opens with Change connection
