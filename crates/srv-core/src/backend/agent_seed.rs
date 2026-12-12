@@ -454,26 +454,17 @@ fn seeded_name(existing: Option<&AgentDefinition>, def: &SeedAgent) -> String {
     }
 }
 
-/// Re-seed if the manifest version is newer than what's in the DB.
-/// Updates seeded agents, adds new ones, removes seeded agents not in the manifest.
-fn reseed_if_needed(
-    mstore: &Arc<Store>,
+/// Whether a manifest pass must rewrite the seeded agents: a new one, one whose description, icon or earlier seed's
+/// name the manifest changed, or one the manifest no longer lists.
+fn manifest_needs_reseed(
+    existing: &[AgentDefinition],
+    existing_map: &std::collections::HashMap<&str, &AgentDefinition>,
     manifest: &SeedManifest,
-) -> Result<Option<ReseedReport>, StoreError> {
-    let existing = mstore.agent_def_list()?;
-
-    // Check if any seeded agent needs updating by comparing names and descriptions
-    let manifest_ids: std::collections::HashSet<&str> =
-        manifest.agents.iter().map(|a| a.id.as_str()).collect();
-    let existing_map: std::collections::HashMap<&str, &AgentDefinition> =
-        existing.iter().map(|a| (a.id.as_str(), a)).collect();
-
-    let mut needs_reseed = false;
-
-    // Check for new agents or changed providers
+    manifest_ids: &std::collections::HashSet<&str>,
+) -> bool {
     for agent_def in &manifest.agents {
         match existing_map.get(agent_def.id.as_str()) {
-            None => { needs_reseed = true; break; }
+            None => return true,
             Some(existing_agent) => {
                 // Only compare identity fields, NOT provider/agent_type/environment
                 // which the user may have changed via the Agent settings UI.
@@ -483,22 +474,29 @@ fn reseed_if_needed(
                     || existing_agent.icon != agent_def.icon
                     || has_earlier_seed_name(&agent_def.id, &existing_agent.name, &agent_def.name)
                 {
-                    needs_reseed = true;
-                    break;
+                    return true;
                 }
             }
         }
     }
+    existing.iter().any(|agent| is_removed_by_reseed(agent, manifest_ids))
+}
 
-    // Check for agents to remove (seeded agents not in manifest)
-    for agent in &existing {
-        if is_removed_by_reseed(agent, &manifest_ids) {
-            needs_reseed = true;
-            break;
-        }
-    }
+/// Re-seed if the manifest version is newer than what's in the DB.
+/// Updates seeded agents, adds new ones, removes seeded agents not in the manifest.
+fn reseed_if_needed(
+    mstore: &Arc<Store>,
+    manifest: &SeedManifest,
+) -> Result<Option<ReseedReport>, StoreError> {
+    let existing = mstore.agent_def_list()?;
 
-    if !needs_reseed {
+    // What the manifest lists, and what this install has, by id.
+    let manifest_ids: std::collections::HashSet<&str> =
+        manifest.agents.iter().map(|a| a.id.as_str()).collect();
+    let existing_map: std::collections::HashMap<&str, &AgentDefinition> =
+        existing.iter().map(|a| (a.id.as_str(), a)).collect();
+
+    if !manifest_needs_reseed(&existing, &existing_map, manifest, &manifest_ids) {
         return Ok(None);
     }
 

@@ -161,10 +161,16 @@ export function makerLogoForModelId(modelId: string | null | undefined, _route?:
         // past it for a model family, so `google/gemini-4-neon` and `openrouter/google/gemini-4-neon` badge Gemini,
         // while a Google model with no family of its own (`google/gemma-3`) still badges the Google G.
         let google = false;
+        // A hosting prefix (Vertex, Azure OpenAI) still names a maker when nothing in the model part does:
+        // `google-vertex/gemma-3` is a Google model. Remembered only as a last resort.
+        let host: string | null = null;
         for (const part of parts) {
             // A hosting prefix names where the model runs, not who makes it: `google-vertex/gemini-4-neon` is a
             // Gemini model (Gemini's mark), and `google-vertex/anthropic.claude-…` an Anthropic one.
-            if (GATEWAYS.has(part)) continue;
+            if (GATEWAYS.has(part)) {
+                host ??= makerFromSegment(part);
+                continue;
+            }
             const named = makerFromSegment(part);
             if (named === "google") {
                 google = true;
@@ -177,6 +183,7 @@ export function makerLogoForModelId(modelId: string | null | undefined, _route?:
             if (prefix) return prefix;
         }
         if (google) return "google";
+        if (host) return host;
         const first = parts[0];
         return GATEWAYS.has(first) ? null : (makerFromSegment(first) ?? first);
     }

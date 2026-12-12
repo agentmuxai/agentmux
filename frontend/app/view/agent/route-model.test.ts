@@ -89,6 +89,10 @@ describe("modelMakerLogo", () => {
         expect(logo("google/gemini-4-neon")).toBe("gemini");
         expect(logo("openrouter/google/gemini-4-neon")).toBe("gemini");
         expect(logo("google/gemma-3-27b")).toBe("google");
+        // A hosting prefix is the maker when the model part names none: Vertex's gemma is Google's, Azure OpenAI's
+        // unlisted model OpenAI's.
+        expect(logo("google-vertex/gemma-3-27b")).toBe("google");
+        expect(logo("azure-openai/some-unlisted-model")).toBe("openai");
         expect(logo("azure-openai/gpt-6")).toBe("openai");
         expect(logo("anthropic/claude-sonnet-5-5")).toBe("anthropic");
         expect(logo("deepseek/deepseek-v4.1")).toBe("deepseek");
