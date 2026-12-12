@@ -556,6 +556,10 @@ export function deleteNode(layoutState: LayoutTreeState, action: LayoutTreeDelet
             if (layoutState.focusedNodeId === node.id) {
                 layoutState.focusedNodeId = undefined;
             }
+            // A maximize that names a pane no longer in the tree would hide every pane left and draw none.
+            if (layoutState.magnifiedNodeId && !findNode(layoutState.rootNode, layoutState.magnifiedNodeId)) {
+                layoutState.magnifiedNodeId = undefined;
+            }
             restoreNearestIfAllMinimized(layoutState.rootNode, before, removed);
         } else {
             console.error("unable to delete node, not found in tree");
