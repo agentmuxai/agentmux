@@ -591,6 +591,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authLoginCommand: ["login"],
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
+        // `muse login` prints its link and code, then waits for Enter before it opens the browser.
+        get terminalLoginHint() { return t("providerCatalog.museLoginHint"); },
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "1.4.14-R7309.1",

@@ -174,6 +174,10 @@ describe("getProviderList", () => {
         expect(PROVIDERS.copilot.authLoginCommand[0]).not.toBe("auth");
     });
 
+    test("muse tells the person to press Enter in its login window", () => {
+        expect(PROVIDERS.muse.terminalLoginHint).toMatch(/Enter/);
+    });
+
     test("pi tells the person what to do in its login window", () => {
         expect(PROVIDERS.pi.terminalLoginHint).toMatch(/\/login/);
     });
