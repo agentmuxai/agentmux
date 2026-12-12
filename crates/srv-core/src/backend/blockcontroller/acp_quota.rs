@@ -3,7 +3,10 @@
 
 //! A harness whose provider refuses a turn for lack of balance or quota: its pane gets the same stored failure a
 //! Claude Code pane does, so the agent shows as limited, not idle, and routine messages are held for it. The next
-//! turn the harness answers clears it.
+//! turn the harness answers clears it. The same goes for a harness that has no sign-in to run on (Hermes with no model
+//! provider): its turn error is stored as an `Auth` failure, so the pane shows as signed out and offers the login. The
+//! failure comes from a turn the person sent, so the login's own retry (`retryAfterLogin`) sends it again, and the answer
+//! clears it.
 
 use serde_json::Value;
 
