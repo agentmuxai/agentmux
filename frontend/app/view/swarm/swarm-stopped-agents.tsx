@@ -15,8 +15,12 @@ import { AgentRuntimeChip } from "@/app/view/agent/components/AgentRuntimeChip";
 import { RemovedHarnessActions } from "@/app/view/agent/components/RemovedHarnessActions";
 import { retiredProviderReason, supersededProvider, withoutErrorCode } from "@/app/view/agent/providers/retired-providers";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import { createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
+import { seatsByAgent } from "@/app/agent-model/seat-format";
+import { watchAgentList } from "@/app/view/agent/use-agent-list";
+import type { SeatSummary } from "@/types/rpc/SeatSummary";
 import { localProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
+import { SwarmSeatPill } from "./swarm-seats";
 import { HeldNote } from "./swarm-row-notes";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
@@ -33,6 +37,17 @@ export function runsWithoutPane(agent: Pick<AgentRuntime, "state">): boolean {
 }
 
 type Action = (a: AgentRuntime) => Promise<string | undefined> | void;
+
+/** The seats of this machine's agents by uid, from `listagents`: an agent with no pane has no block meta to read
+ *  its seat from. Kept current with `agents:changed`. */
+function useAgentSeats(): Accessor<ReadonlyMap<string, SeatSummary>> {
+    const [seats, setSeats] = createSignal<ReadonlyMap<string, SeatSummary>>(new Map());
+    onMount(() => {
+        const stop = watchAgentList((list) => setSeats(seatsByAgent(list.filter((d) => !d.is_seeded))));
+        onCleanup(stop);
+    });
+    return seats;
+}
 
 /** What a pressed Start or Open is doing: the agents with one out, and why srv refused one. */
 function createRowRunner() {
@@ -60,7 +75,13 @@ function createRowRunner() {
 type Runner = ReturnType<typeof createRowRunner>;
 
 /** One agent's row: a click on it is its Open button (a press on a control inside it is that control's own). */
-function NoPaneRow(props: { agent: AgentRuntime; runner: Runner; onOpen: Action; onStart: Action }): JSX.Element {
+function NoPaneRow(props: {
+    agent: AgentRuntime;
+    seat: SeatSummary | undefined;
+    runner: Runner;
+    onOpen: Action;
+    onStart: Action;
+}): JSX.Element {
     const runner = props.runner;
     const agent = () => props.agent;
     return (
@@ -81,8 +102,11 @@ function NoPaneRow(props: { agent: AgentRuntime; runner: Runner; onOpen: Action;
                 }}
             >
                 <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={localProviderUnknown()} />
-                <span class="swarm-stopped__name" {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
-                    {agent().name}
+                <span class="swarm-stopped__who">
+                    <span class="swarm-stopped__name" {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
+                        {agent().name}
+                    </span>
+                    <SwarmSeatPill seat={props.seat} />
                 </span>
                 <HeldNote meta={blockMeta(agent().block_id)} />
                 <AgentRuntimeChip state={agent().state} detail={agent().detail} blocked={agent().blocked} />
@@ -142,6 +166,7 @@ export function StoppedAgents(props: {
 }): JSX.Element {
     const [folded, setFolded] = createSignal<boolean | null>(null);
     const runner = createRowRunner();
+    const seats = useAgentSeats();
     const running = createMemo(() => props.agents().filter(runsWithoutPane));
     const stopped = createMemo(() => props.agents().filter((a) => !runsWithoutPane(a)));
     const isFolded = () => folded() ?? (props.hasLive() || running().length > 0);
@@ -154,7 +179,7 @@ export function StoppedAgents(props: {
                         <span class="swarm-stopped__count">{running().length}</span>
                     </div>
                     <For each={running()}>
-                        {(agent) => <NoPaneRow agent={agent} runner={runner} onOpen={props.onOpen} onStart={props.onStart} />}
+                        {(agent) => <NoPaneRow agent={agent} seat={seats().get(agent.agent_id)} runner={runner} onOpen={props.onOpen} onStart={props.onStart} />}
                     </For>
                 </section>
             </Show>
@@ -173,7 +198,7 @@ export function StoppedAgents(props: {
                     </Button>
                     <Show when={!isFolded()}>
                         <For each={stopped()}>
-                            {(agent) => <NoPaneRow agent={agent} runner={runner} onOpen={props.onOpen} onStart={props.onStart} />}
+                            {(agent) => <NoPaneRow agent={agent} seat={seats().get(agent.agent_id)} runner={runner} onOpen={props.onOpen} onStart={props.onStart} />}
                         </For>
                     </Show>
                 </section>

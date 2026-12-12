@@ -1593,8 +1593,30 @@
     cursor: pointer;
 }
 
+// The name and the role badge after it, flowing together as on a live agent's row. It takes only the room the
+// state chip and the buttons leave (they do not shrink: a narrow pane cut "stopped" to "stopp"), and the badge
+// is dropped once the name has less than 9rem, so the name keeps what there is.
+.swarm-stopped__who {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    container-type: inline-size;
+}
+
+.swarm-stopped__row > :not(.swarm-stopped__who) {
+    flex-shrink: 0;
+}
+
+@container (max-width: 9rem) {
+    .swarm-stopped__who .swarm-seat-slot {
+        display: none;
+    }
+}
+
 .swarm-stopped__name {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
