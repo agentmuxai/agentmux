@@ -565,6 +565,7 @@ describe("runProviderLogin", () => {
     it("ends the wait within seconds when the person closes the sign-in terminal, instead of running out the five minutes", async () => {
         vi.useFakeTimers();
         hub.runCliLogin.mockResolvedValue(null);
+        hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 7 });
         hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
         // The host reports the terminal open for two looks, then closed.
         hub.getCliLoginStatus
@@ -585,6 +586,9 @@ describe("runProviderLogin", () => {
 
         // Resolved long before the five-minute deadline, and not as a timeout.
         await expect(promise).resolves.toBe("terminal-closed");
+        // Each look asks about the terminal this sign-in opened, by the number the host gave it.
+        expect(hub.getCliLoginStatus).toHaveBeenCalledWith(7);
+        expect(hub.getCliLoginStatus).not.toHaveBeenCalledWith(undefined);
     });
 
     it("a terminal the host cannot report on (null, or no field) is not taken for closed", async () => {

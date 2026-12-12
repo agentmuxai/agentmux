@@ -312,9 +312,9 @@ function onRecoveryEnded(state: LaunchPhaseState): ReducerResult {
 }
 
 function onCancelRequested(state: LaunchPhaseState): ReducerResult {
-    // The phase clears at once; the flow notices the flag on its own
-    // next poll tick.
-    return { state: { ...state, cancelled: true, phase: null }, events: [{ type: "login-cancelled" }] };
+    // The phase and the sign-in link clear at once (a link left up with no phase shows the panel's "Starting" frame
+    // until the flow ends); the flow notices the flag on its own next poll tick.
+    return { state: { ...state, cancelled: true, phase: null, authUrl: null }, events: [{ type: "login-cancelled" }] };
 }
 
 function onCancelReset(state: LaunchPhaseState): ReducerResult {

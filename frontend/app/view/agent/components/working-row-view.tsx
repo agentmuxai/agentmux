@@ -72,7 +72,7 @@ export function LiveLine(props: {
     return (
         <span
             class="agent-working-row agent-working-row--loading"
-            classList={{ "is-settling": !row.loading && props.settling() }}
+            classList={{ "is-settling": !row.loading && props.settling(), "is-signing-in": summary.showCancelLogin() }}
         >
             <AsciiSpinner />
             <span class="agent-working-row-left">
@@ -87,7 +87,7 @@ export function LiveLine(props: {
                 {summary.rightText()}
                 <Show when={summary.showCancelLogin()}>
                     <Button
-                        variant="link"
+                        density="compact"
                         class="agent-working-row-cancel-login"
                         onClick={() => row.onCancelLogin?.()}
                     >

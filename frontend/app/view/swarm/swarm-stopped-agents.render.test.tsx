@@ -8,6 +8,18 @@ import { StoppedAgents } from "./swarm-stopped-agents";
 
 afterEach(cleanup);
 
+// What `listagents` answers; the rows read their seats from it, not from a pane's meta.
+const listed = vi.hoisted(() => ({ defs: [] as any[], push: null as null | ((defs: any[]) => void) }));
+vi.mock("@/app/view/agent/use-agent-list", () => ({
+    watchAgentList: (onList: (defs: any[]) => void) => {
+        listed.push = onList;
+        onList(listed.defs);
+        return () => {
+            listed.push = null;
+        };
+    },
+}));
+
 const agent = (id: string, state: AgentRuntime["state"] = "stopped"): AgentRuntime => ({
     agent_id: id,
     state,
@@ -19,6 +31,19 @@ const agent = (id: string, state: AgentRuntime["state"] = "stopped"): AgentRunti
 });
 
 describe("StoppedAgents", () => {
+    it("shows a stopped agent's seat badge, from the agent list, and follows a change of seat", () => {
+        listed.defs = [{ id: "a", name: "Agent a", is_seeded: false, seat: { role: "leader" } }];
+        const { container } = render(() => <StoppedAgents agents={() => [agent("a"), agent("b")]} hasLive={() => false} onOpen={() => {}} onStart={() => {}} />);
+        const rows = container.querySelectorAll(".swarm-stopped__row");
+        expect(rows[0].querySelector(".swarm-seat-badge")?.textContent).toMatch(/leader/i);
+        expect(rows[1].querySelector(".swarm-seat-badge"), "an agent with no seat shows none").toBeNull();
+        listed.push!([{ id: "b", name: "Agent b", is_seeded: false, seat: { role: "worker" } }]);
+        const after = container.querySelectorAll(".swarm-stopped__row");
+        expect(after[0].querySelector(".swarm-seat-badge")).toBeNull();
+        expect(after[1].querySelector(".swarm-seat-badge")?.textContent).toMatch(/worker/i);
+        listed.defs = [];
+    });
+
     it("shows nothing when no agent is stopped", () => {
         const { container } = render(() => <StoppedAgents agents={() => []} hasLive={() => true} onOpen={() => {}} onStart={() => {}} />);
         expect(container.querySelector(".swarm-stopped")).toBeNull();

@@ -84,7 +84,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "OpenAI's coding agent. Fast and focused — good at small, well-defined tasks and quick refactors. Can work on several files in parallel. Uses your OpenAI account.",
         hostSupported: true,
-        // No container image built yet — host-only until agentmux/codex ships.
+        // No container build: the image does not carry Codex. srv refuses a container Codex agent the same way
+        // (`acp_start::has_container_build`), so the two lists stay one.
         containerSupported: false,
     },
     {

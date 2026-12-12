@@ -54,11 +54,12 @@ export interface LoginBackend {
     start(p: LoginStart): Promise<LoginUrl | typeof SUPERSEDED | null>;
     /** Deliver a pasted code (or callback URL) to the running login. */
     submitCode(providerId: string, code: string): Promise<void>;
-    status(): Promise<LoginStatus>;
+    /** `terminal`: the number `openTerminal` answered, so `terminal_open` tells about that sign-in's terminal. */
+    status(terminal?: number): Promise<LoginStatus>;
     /** Stop the running login, if any. */
     cancel(): Promise<void>;
-    /** Run the login in a terminal the user drives. */
-    openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<void>;
+    /** Run the login in a terminal the user drives. Resolves with the terminal's number when the host can watch it. */
+    openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<number | undefined>;
 }
 
 /**
@@ -91,10 +92,10 @@ const hostBackend: LoginBackend = {
         await getApi().setProviderAuth(providerId, code);
         noteCodeDelivered();
     },
-    status: () => getApi().getCliLoginStatus(),
+    status: (terminal) => getApi().getCliLoginStatus(terminal),
     cancel: () => getApi().cancelCliLogin(),
     openTerminal: async (cliPath, loginArgs, env) => {
-        await getApi().openLoginTerminal(cliPath, loginArgs, env);
+        return (await getApi().openLoginTerminal(cliPath, loginArgs, env)).watch;
     },
 };
 
@@ -196,6 +197,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                     "frame:title": "Sign in",
                 },
             });
+            return undefined;
         },
     };
 }
