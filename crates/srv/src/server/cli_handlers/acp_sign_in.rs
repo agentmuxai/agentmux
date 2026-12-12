@@ -23,7 +23,7 @@ const CHECK_ARG: &str = "--acp";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Whether `auth_check_args` ask for this check.
-pub(super) fn is_acp_check(auth_check_args: &[String]) -> bool {
+pub(crate) fn is_acp_check(auth_check_args: &[String]) -> bool {
     matches!(auth_check_args, [only] if only == CHECK_ARG)
 }
 
@@ -57,7 +57,7 @@ async fn answer_to<R: tokio::io::AsyncBufRead + Unpin>(lines: &mut tokio::io::Li
 }
 
 /// Whether the `--acp` harness at `program` is signed in under `env`. `Err` when it could not be asked.
-pub(super) async fn signed_in(program: &str, env: &HashMap<String, String>) -> Result<bool, String> {
+pub(crate) async fn signed_in(program: &str, env: &HashMap<String, String>) -> Result<bool, String> {
     let mut cmd = super::make_cli_cmd(program);
     crate::backend::pane_env::sanitize_external_command(&mut cmd);
     cmd.arg(CHECK_ARG);
@@ -113,6 +113,12 @@ mod tests {
     fn another_error_is_not_an_answer_about_the_sign_in() {
         let other = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Internal error" } });
         assert!(verdict(&other).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_harness_that_cannot_be_started_is_an_error_not_a_sign_in() {
+        // `confirm_authenticated` reads this as "not signed in" (`unwrap_or(false)`).
+        assert!(signed_in("agentmux-no-such-harness-binary", &HashMap::new()).await.is_err());
     }
 
     #[test]

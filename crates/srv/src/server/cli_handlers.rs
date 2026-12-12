@@ -840,7 +840,7 @@ async fn toolchain_versions(
 
 pub(crate) use crate::backend::pane_env::make_cli_cmd;
 
-mod acp_sign_in;
+pub(crate) mod acp_sign_in;
 
 /// `pi --list-models` exits 0 either way; it is signed in when it lists
 /// models rather than "No models available".
