@@ -54,6 +54,16 @@ struct LineState {
     /// The line answered the last prompt still running: the turn is over. A rejected steering prompt sent while an
     /// earlier one runs is an answer too, but the turn goes on.
     turn_over: bool,
+    /// The reply to a prompt a newer message replaced (`AcpController::replace_unanswered`): not shown, or the pane reads
+    /// its `cancelled` as the end of the turn the replacement is still running.
+    replaced_reply: bool,
+}
+
+/// Whether a line answers a prompt srv cancelled while other prompts are still outstanding: the replaced prompt's reply.
+/// One that answers the last prompt running (the loop guard's cancel) is the turn's end and is shown.
+fn replaced_prompt_reply(json: &serde_json::Value, srv_cancelled: &HashSet<u64>, outstanding: &HashSet<u64>) -> bool {
+    let is_reply = json.get("result").is_some() || json.get("error").is_some();
+    is_reply && json.get("id").and_then(|v| v.as_u64()).is_some_and(|id| srv_cancelled.contains(&id)) && !outstanding.is_empty()
 }
 
 /// The agent's process, on whichever side of Docker it runs: the three pipes of either are read and written by the same
@@ -408,6 +418,13 @@ impl AcpStdoutReader {
             }
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
+            // Before the prompt is resolved: that takes its id out of the set.
+            // The locks are taken in the order every other place takes them: outstanding, then the cancelled set.
+            state.replaced_reply = {
+                let outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
+                let cancelled = self.srv_cancelled_prompts_clone.lock().unwrap();
+                replaced_prompt_reply(&json, &cancelled, &outstanding)
+            };
             self.on_prompt_resolved(&json, &mut state);
             self.note_provider_limit(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
@@ -997,6 +1014,8 @@ impl AcpStdoutReader {
         } else if state.replaying {
             // Earlier turns the agent replays while loading: the pane
             // already has them, and their tool-call ids would collide.
+        } else if state.replaced_reply {
+            // The cancelled prompt's reply: its turn is the one the replacement now runs.
         } else if let Some(ref broker) = self.broker_clone {
             let line_with_newline = format!("{}\n", line);
             super::super::shell::handle_append_block_file(
