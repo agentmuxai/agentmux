@@ -65,6 +65,7 @@ impl BrowserPaneManager {
         // Phase H.1.b + H.2.b — read live labels via reducer-aware helper,
         // then look up each browser via reducer-aware helper. Both with
         // fallback + drift logging.
+        let labels = state.live_browser_pane_labels();
         for label in &labels {
             if let Some(browser) = state.get_browser(label) {
                 if let Some(host) = browser.host() {
@@ -139,7 +140,6 @@ impl BrowserPaneManager {
         // Phase H.1.b + H.2.b — labels via reducer-aware helper; per-label
         // browser lookup via reducer-aware helper. Drops the held-across-loop
         // legacy lock; each iteration now snapshots independently.
-        let labels = state.live_browser_pane_labels();
         for label in &labels {
             let browser = match state.get_browser(label) {
                 Some(b) => b,
