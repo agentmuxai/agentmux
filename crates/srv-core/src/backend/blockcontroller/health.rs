@@ -1057,6 +1057,13 @@ impl TurnActivityTracker {
         self.answer_ms.store((self.clock)(), Ordering::Relaxed);
     }
 
+    /// A new prompt takes the place of ones the harness never answered: the pass is timed from it, so the silence
+    /// watch (`first_answer_watch`) waits for an answer to this prompt, not the old ones.
+    pub fn restart_pass_clock(&self) {
+        let now = (self.clock)();
+        self.inner.lock().unwrap().pass_started_ms = now;
+    }
+
     /// When the harness last answered a prompt with something (unix ms), if it has.
     pub fn last_answer_ms(&self) -> Option<i64> {
         stamp_ms(self.answer_ms.load(Ordering::Relaxed))

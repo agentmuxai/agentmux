@@ -9,7 +9,8 @@
 //! when a turn has run [`SILENT_AFTER_MS`] and the harness has produced no answer in it (a reply, a thought, a tool call or
 //! the prompt's own result: not the commands and options it announces), the pane stores a "No answer yet" failure with a
 //! retry. The turn is left running (it may be a model that thinks for minutes); the first answer, or the end of the turn,
-//! clears the row.
+//! clears the row. The next message, the row's Retry or one the person types, replaces the unanswered prompt
+//! (`AcpController::replace_unanswered`: `session/cancel`, then the new prompt) rather than queueing behind it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
