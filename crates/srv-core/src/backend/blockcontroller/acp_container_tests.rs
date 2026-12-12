@@ -234,9 +234,9 @@ fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
     assert!(text.contains("session-log-deepseek") && text.contains("enabled: false"), "{text}");
     // One the container's home has already is not replaced: with no compaction ratio asked for, it is left as it is.
     let had = "- id: session-log-deepseek\n  config:\n    enabled: true\n";
-    assert_eq!(super::super::acp_prelaunch::dsh_container_patch(Some(had), 0), None);
+    assert_eq!(crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(had), 0), None);
     // One that asks for a ratio gets it added, and the rest of the file is kept as it was.
-    let with_ratio = super::super::acp_prelaunch::dsh_container_patch(Some(had), 200_000).expect("the ratio is added");
+    let with_ratio = crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(had), 200_000).expect("the ratio is added");
     assert!(with_ratio.starts_with(had) && with_ratio.contains("thresholdRatio"), "{with_ratio}");
 }
 
