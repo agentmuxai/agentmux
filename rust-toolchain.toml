@@ -5,6 +5,6 @@
 # To move to a new Rust: change `channel` here, then the same version in each workflow; the check lists what is left.
 # Spec: docs/specs/SPEC_CONTAINER_AGENT_DEVELOPER_IMAGE_2026_10_29.md section 2.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
