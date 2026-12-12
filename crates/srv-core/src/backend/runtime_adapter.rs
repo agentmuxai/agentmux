@@ -228,6 +228,16 @@ pub struct ContainerLaunch {
     pub startup: StartupStep,
 }
 
+/// A turn in a container for a harness with no container build would run a command the container does not have (`exit 127`, with no
+/// way to sign in). Whichever way the pane was made (the New Agent form, the Agents API, an agent made before the create-time
+/// check), the turn is refused here with the form's own line, so it shows in the pane and to the sender of the message.
+pub(crate) fn container_build_refusal(provider_id: &str) -> Result<(), String> {
+    if super::container::acp_start::has_container_build(provider_id) {
+        return Ok(());
+    }
+    Err(super::container::acp_start::native_only_message(provider_id))
+}
+
 /// An agent in a Docker container, one `docker exec` per turn.
 #[derive(Clone, Default)]
 pub struct ContainerAdapter {
@@ -285,6 +295,7 @@ impl RuntimeAdapter for ContainerAdapter {
 
     fn launch(&self, ctrl: &SubprocessController, mut config: SubprocessSpawnConfig) -> Result<(), String> {
         let launch = self.launch.as_ref().ok_or("this container adapter was made without a container to launch in")?;
+        container_build_refusal(&launch.provider_id)?;
         // The container runs the image's own CLI with its own working directory: the host's resolved
         // command and path mean nothing there.
         let mut base_cmd = vec![launch.container_command.clone()];
@@ -329,6 +340,17 @@ mod tests {
 
     fn get(out: &[(String, String)], key: &str) -> Option<String> {
         out.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn a_container_turn_for_a_harness_with_no_container_build_is_refused_with_the_forms_line() {
+        for harness in ["claude", "hermes", "opencode", "pi", "grok", "dsh"] {
+            assert_eq!(container_build_refusal(harness), Ok(()), "{harness}");
+        }
+        for harness in ["codex", "agy", "gemini", "copilot"] {
+            let why = container_build_refusal(harness).unwrap_err();
+            assert_eq!(why, format!("{harness} can only run as a Native agent. Make it a Native agent (runtime: native)."));
+        }
     }
 
     #[test]
