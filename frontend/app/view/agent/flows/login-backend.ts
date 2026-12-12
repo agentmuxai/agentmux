@@ -100,7 +100,10 @@ const URL_CAPTURE_MS = 15_000;
 const URL_POLL_MS = 400;
 
 /** srv's `auth.*`: one login at a time, like the host's single slot. */
-function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
+// `client` is read on every call, never captured: TabRpcClient is assigned by
+// initWshrpc after this module loads, so a value taken here would stay
+// undefined and every sign-in on a browser page would fail on `rpcCall`.
+function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => TabRpcClient): LoginBackend {
     let sessionId: string | null = null;
     let generation = 0;
     // Bumped by every start and cancel: a start whose number is no longer
@@ -110,12 +113,12 @@ function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
     const stopSession = async () => {
         const id = sessionId;
         sessionId = null;
-        if (id) await rpc.AuthCancelCommand(client, { sessionId: id }).catch(() => {});
+        if (id) await rpc.AuthCancelCommand(client(), { sessionId: id }).catch(() => {});
     };
     const overtaken = async (mine: number, id: string) => {
         if (attempt === mine) return false;
         if (sessionId === id) sessionId = null;
-        await rpc.AuthCancelCommand(client, { sessionId: id }).catch(() => {});
+        await rpc.AuthCancelCommand(client(), { sessionId: id }).catch(() => {});
         return true;
     };
 
@@ -131,7 +134,7 @@ function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
             // Not `directAccount`: the flow has already made the account's
             // directory (it's in authEnv) and saves the account itself, as it
             // does after a host login.
-            const { sessionId: id, authUrl } = await rpc.AuthStartCommand(client, {
+            const { sessionId: id, authUrl } = await rpc.AuthStartCommand(client(), {
                 providerId: p.providerId,
                 cliPath: p.cliPath,
                 authLoginArgs: p.loginArgs,
@@ -146,7 +149,7 @@ function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
             while (Date.now() < deadline) {
                 await sleep(URL_POLL_MS);
                 if (await overtaken(mine, id)) return SUPERSEDED;
-                const s = await rpc.AuthPollCommand(client, { sessionId: id });
+                const s = await rpc.AuthPollCommand(client(), { sessionId: id });
                 if (await overtaken(mine, id)) return SUPERSEDED;
                 if (s.status === "url-available") return { url: s.authUrl };
                 if (s.status === "code-emitted") return { url: s.verificationUrl, deviceCode: s.deviceCode };
@@ -156,13 +159,13 @@ function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
         },
         async submitCode(_providerId, code) {
             if (!sessionId) throw new Error("no sign-in is running");
-            const r = await rpc.AuthSubmitCallbackCommand(client, { sessionId, callbackUrl: code });
+            const r = await rpc.AuthSubmitCallbackCommand(client(), { sessionId, callbackUrl: code });
             if (!r.success) throw new Error(r.error ?? "the sign-in didn't accept the code");
             noteCodeDelivered();
         },
         async status() {
             if (!sessionId) return { active: false, credential_changed: false, generation };
-            const s = await rpc.AuthPollCommand(client, { sessionId });
+            const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";
             return { active: !done, credential_changed: s.status === "success", generation };
         },
