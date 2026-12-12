@@ -9,6 +9,12 @@
 //! on 0.19.0), where an `OPENAI_API_KEY` would be sent. So the agent's `OPENAI_BASE_URL` (and `HERMES_MODEL`, the model
 //! the endpoint serves) are written as a `model:` block into the agent's own `HERMES_HOME` (`hermes_home::prepare_home`).
 //!
+//! Hermes does not send `OPENAI_API_KEY` to a custom endpoint on its own: it gates that variable on openai.com's host (so as not to
+//! leak it to another server) and sends the placeholder `no-key-required` everywhere else (measured on 0.19.0). A route agent's gateway
+//! token is that variable, so the block also names it as the key, `api_key: "${OPENAI_API_KEY}"`, which Hermes expands from its
+//! environment when it reads the file: the token stays in the environment and never reaches the file. The line is written only
+//! when the launch has the variable, since Hermes leaves a reference it cannot expand as it is.
+//!
 //! The person's file is never rewritten: the block lies between two comment lines of its own, only that part is ever
 //! replaced or removed, and nothing is written when the file already has a `model:` key of the person's (what they set
 //! with `hermes model` wins) or is not a plain one-document mapping. The edit is textual (srv has no YAML parser), the
@@ -18,6 +24,8 @@ const BEGIN: &str = "# agentmux:model begin (written from OPENAI_BASE_URL and HE
 const END: &str = "# agentmux:model end";
 const BEGIN_PREFIX: &str = "# agentmux:model begin";
 const MAX_VALUE: usize = 2048;
+/// How the block names the key: Hermes expands `${VAR}` in a config value from its environment.
+const KEY_REFERENCE: &str = "\"${OPENAI_API_KEY}\"";
 
 /// What to do with the file.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,10 +38,12 @@ pub(super) enum Edit {
 
 /// A `config.yaml` named by `existing` (`None` when there is none), and the endpoint and model the agent names: what to do.
 /// Every byte outside our own block is kept as it was.
-pub(super) fn edit(existing: Option<&str>, base_url: Option<&str>, model: Option<&str>) -> Edit {
+///
+/// `key_from_env`: the launch has an `OPENAI_API_KEY`, which the block hands to Hermes as the endpoint's key.
+pub(super) fn edit(existing: Option<&str>, base_url: Option<&str>, model: Option<&str>, key_from_env: bool) -> Edit {
     let text = existing.unwrap_or("");
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let wanted = base_url.and_then(|url| block(url, model));
+    let wanted = base_url.and_then(|url| block(url, model, key_from_env));
     let raw: Vec<&str> = text.split_inclusive('\n').collect();
     let lines: Vec<&str> = raw.iter().map(|l| l.trim_end_matches(['\r', '\n'])).collect();
     let begin = lines.iter().position(|l| l.trim_end().starts_with(BEGIN_PREFIX));
@@ -62,7 +72,7 @@ pub(super) fn lines_of(lines: &[String], newline: &str) -> String {
 }
 
 /// The lines of the block, or `None` when the address is not a plain http(s) URL.
-fn block(base_url: &str, model: Option<&str>) -> Option<Vec<String>> {
+fn block(base_url: &str, model: Option<&str>, key_from_env: bool) -> Option<Vec<String>> {
     let url = base_url.trim();
     if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains(char::is_whitespace) {
         return None;
@@ -70,6 +80,9 @@ fn block(base_url: &str, model: Option<&str>) -> Option<Vec<String>> {
     let mut lines = vec![BEGIN.to_string(), "model:".to_string(), "  provider: custom".to_string(), format!("  base_url: {}", quoted(url)?)];
     if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
         lines.push(format!("  default: {}", quoted(model)?));
+    }
+    if key_from_env {
+        lines.push(format!("  api_key: {KEY_REFERENCE}"));
     }
     lines.push(END.to_string());
     Some(lines)

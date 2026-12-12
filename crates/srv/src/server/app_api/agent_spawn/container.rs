@@ -34,6 +34,20 @@ pub(crate) struct ContainerPlan {
 }
 
 impl Placement {
+    /// A refusal when the new agent, a `harness` agent that runs as `self` says (`source` is what `AsSource` follows), is
+    /// to be on a model route (`on_route`) where its harness can't use one in a container, before anything is made or asked.
+    pub(crate) fn route_refusal(&self, source: &AgentDefinition, harness: &str, on_route: bool) -> Result<(), SpawnError> {
+        let in_container = match self {
+            Placement::Container(_) => true,
+            Placement::Native => false,
+            Placement::AsSource => crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&source.agent_type).is_container(),
+        };
+        match crate::backend::model_gateway::launch::container_route_refusal(harness, in_container, on_route) {
+            Some(why) => Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {why}"))),
+            None => Ok(()),
+        }
+    }
+
     /// How the new agent is described to the user in the approval prompt; empty for `AsSource`.
     pub(crate) fn describe(&self) -> String {
         match self {

@@ -12,7 +12,7 @@
 use super::model_gateway_bedrock as bedrock_chat;
 use super::*;
 use crate::agents::types::TokenCounts;
-use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, request as gw, spend, token, usage::UsageTap};
+use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, null_counts, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
@@ -230,7 +230,46 @@ fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static cata
         }
     }
     let streaming = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
-    relay_body(status, headers, Box::pin(response.bytes_stream()), streaming, grant, model, price_factor)
+    let body: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>> = if streaming && null_counts::applies_to(&grant.route) {
+        Box::pin(WithoutNullCounts { inner: Box::pin(response.bytes_stream()), lines: null_counts::NullCounts::default(), ended: false })
+    } else {
+        Box::pin(response.bytes_stream())
+    };
+    relay_body(status, headers, body, streaming, grant, model, price_factor)
+}
+
+/// An OpenRouter stream with the `null` token counts of its `usage` taken out, which Grok refuses (`null_counts`).
+struct WithoutNullCounts {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
+    lines: null_counts::NullCounts,
+    ended: bool,
+}
+
+impl Stream for WithoutNullCounts {
+    type Item = Result<Bytes, reqwest::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            if self.ended {
+                return Poll::Ready(None);
+            }
+            match self.inner.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Ok(chunk))) => {
+                    let out = self.lines.push(&chunk);
+                    if !out.is_empty() {
+                        return Poll::Ready(Some(Ok(Bytes::from(out))));
+                    }
+                }
+                Poll::Ready(None) => {
+                    self.ended = true;
+                    let rest = self.lines.finish();
+                    return Poll::Ready((!rest.is_empty()).then(|| Ok(Bytes::from(rest))));
+                }
+                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
 }
 
 /// A body (the upstream's, or one made here from it) sent on through the meter. `streaming`: it is `text/event-stream`.

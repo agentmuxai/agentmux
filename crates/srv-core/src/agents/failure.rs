@@ -112,8 +112,15 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 4] =
-    ["bedrock refused", "this agent is not set to use that route", "this token is not for that model route", "this token is not for this container"];
+const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+    "bedrock refused",
+    "this agent is not set to use that route",
+    "this token is not for that model route",
+    "this token is not for this container",
+    // A harness that sent the gateway something other than its token (Hermes sent a placeholder), or an old one.
+    "the model gateway needs the agent's gateway token",
+    "this gateway token is not current",
+];
 
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
@@ -271,6 +278,27 @@ fn sentence_end(rest: &str, in_string: bool) -> usize {
         escaped = false;
     }
     rest.len()
+}
+
+/// A prompt the harness has had for `silent_secs` and answered with nothing: no reply, no thought, no tool call and no end of
+/// turn. The cause is often outside AgentMux (the harness waiting on a model that never answers), so the row says what it
+/// knows and offers a retry; it is cleared by the first answer.
+pub fn no_answer_yet(provider: &str, silent_secs: u64) -> AgentFailure {
+    let minutes = silent_secs / 60;
+    let waited = if minutes >= 1 { format!("{minutes} min") } else { format!("{silent_secs} s") };
+    let why = match provider {
+        "opencode" => " OpenCode's own free models stop answering when their free usage limit is reached; run OpenCode on an OpenRouter or Bedrock route, or pick another model.",
+        _ => " Its model may be slow, rate-limited or unreachable.",
+    };
+    build(
+        FailureClass::NoOutput,
+        "No answer yet",
+        &format!("The agent has not answered for {waited} since your message, and it may still be working.{why} Retry sends the message again."),
+        true,
+        None,
+        None,
+        "",
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

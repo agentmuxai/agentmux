@@ -370,6 +370,16 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
+    // A refusal that no retry changes (the agent is set up in a way that can't run): the sender hears `refused` now, not after
+    // twenty tries and a log line.
+    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) {
+        let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
+        if let Some(owed) = row.owed() {
+            owed.send(crate::backend::jekt_receipts::State::Refused);
+        }
+        tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: refused, the agent can't run as it is set up; dropped");
+        return ReplayOutcome::Dropped;
+    }
     let attempts = tokio::task::spawn_blocking({
         let mstore = mstore.clone();
         let id = id.clone();

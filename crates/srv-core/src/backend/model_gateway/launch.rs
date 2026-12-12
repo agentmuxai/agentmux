@@ -52,6 +52,17 @@ pub fn choice_of(mstore: &Store, def_id: &str) -> Option<Choice> {
     serde_json::from_str(&content.content).ok()
 }
 
+/// What a Codex agent that runs in a container is told when it is on a model route: its `-c` options carry the route's
+/// address, which is this computer's loopback, and a container doesn't reach it.
+pub const CODEX_CONTAINER_ROUTE: &str = "A Codex agent that runs in a container can't use a model route yet. Run it on the host, or take it off the route.";
+
+/// [`CODEX_CONTAINER_ROUTE`] when an agent of `harness` that runs in a container (`in_container`) is, or is about to be,
+/// on a model route (`on_route`); `None` for every other agent. Asked before anything starts, so the combination is
+/// refused where it is made or sent to, not found by a turn that was already accepted.
+pub fn container_route_refusal(harness: &str, in_container: bool, on_route: bool) -> Option<&'static str> {
+    (harness == "codex" && in_container && on_route).then_some(CODEX_CONTAINER_ROUTE)
+}
+
 /// The route and model the agent has left but may still be running a turn on, if any.
 pub fn leaving(mstore: &Store, def_id: &str) -> Option<Choice> {
     serde_json::from_str(&mstore.agent_content_get(def_id, LEAVING_TYPE).ok()??.content).ok()
@@ -301,6 +312,15 @@ fn merge_route_env(env_vars: &mut HashMap<String, String>, route: &Route, model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_codex_agent_in_a_container_on_a_route_is_refused() {
+        assert_eq!(container_route_refusal("codex", true, true), Some(CODEX_CONTAINER_ROUTE));
+        assert_eq!(container_route_refusal("codex", false, true), None);
+        assert_eq!(container_route_refusal("codex", true, false), None);
+        assert_eq!(container_route_refusal("claude", true, true), None);
+        assert!(CODEX_CONTAINER_ROUTE.contains("Run it on the host"));
+    }
 
     #[test]
     fn opencode_is_given_one_provider_with_the_routes_model_and_no_key() {

@@ -258,7 +258,8 @@ describe("the stored failure seeded at mount", () => {
         await inRoot(async () => {
             mk({ blockId: "blk-7" });
             await flush();
-            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"]]);
+            // Read twice, both of its own block: the seed at mount, and the watch on the stored no-answer row.
+            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"], ["blk-7", "agent:last_failure"]]);
         });
     });
 

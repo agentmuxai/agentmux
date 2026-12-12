@@ -887,3 +887,13 @@ fn the_pass_start_is_known_only_while_a_pass_runs() {
     t.set_active_turn(true);
     assert_eq!(t.pass_started_ms(), Some(1_066_000), "the next pass starts its own clock");
 }
+
+#[test]
+fn a_prompt_that_replaces_unanswered_ones_restarts_the_pass_clock_and_keeps_the_pass() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("go")));
+    advance(&clock, 130_000);
+    t.restart_pass_clock();
+    assert_eq!(t.pass_started_ms(), Some(1_130_000), "timed from the new prompt");
+    assert!(t.is_active_turn(), "the pass goes on; only its clock moved");
+}

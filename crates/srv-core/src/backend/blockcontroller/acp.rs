@@ -606,8 +606,8 @@ impl AcpController {
                         // A turn in flight: an ACP agent takes one prompt at a time, so the message waits for the
                         // turn's end (`flush_queued_prompt`); the outstanding set is locked so it cannot end in between.
                         {
-                            let outstanding = self.outstanding_prompt_ids.lock().unwrap();
-                            if !outstanding.is_empty() {
+                            let mut outstanding = self.outstanding_prompt_ids.lock().unwrap();
+                            if !outstanding.is_empty() && !self.replace_unanswered(&inner, &mut outstanding) {
                                 if is_compact_command(&message) {
                                     return Err(TURN_RUNNING.to_string());
                                 }
@@ -676,6 +676,32 @@ impl AcpController {
         }
 
         Ok(SendOutcome::Sent)
+    }
+
+    /// Whether the prompts in flight are ones the harness has not answered at all for [`first_answer_watch::SILENT_AFTER_MS`]
+    /// (the pane says "No answer yet"). A new message, the row's Retry or one the person types, then takes their place instead
+    /// of waiting behind them for good: they are asked to cancel (`session/cancel`), forgotten, and a late answer to them is
+    /// srv's own cancel. The pass is timed again from the new prompt.
+    fn replace_unanswered(&self, inner: &AcpInner, outstanding: &mut HashSet<u64>) -> bool {
+        let tracker = &self.health_monitor;
+        let pane = super::first_answer_watch::Pane {
+            turn_active: true,
+            awaiting_user: self.awaiting_user_reply(),
+            pass_started_ms: tracker.pass_started_ms(),
+            last_answer_ms: tracker.last_answer_ms(),
+        };
+        let now_ms = agentmux_common::time::now_ms();
+        if super::first_answer_watch::silent_for(now_ms, &pane, super::first_answer_watch::SILENT_AFTER_MS).is_none() {
+            return false;
+        }
+        if let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) {
+            let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
+            let _ = tx.try_send(cancel.to_string());
+        }
+        self.srv_cancelled_prompts.lock().unwrap().extend(outstanding.iter().copied());
+        outstanding.clear();
+        tracker.restart_pass_clock();
+        true
     }
 
     /// The `/compact` written as prompt `prompt_id` is the one a compaction in progress waits for.
@@ -906,6 +932,12 @@ impl Controller for AcpController {
         let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
+        // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
+        // store before it starts, so it runs signed in without the key in the agent's environment or definition.
+        if provider == "dsh" {
+            let name = super::super::obj::meta_get_string(&block_meta, "agentName", "");
+            crate::backend::dsh_key::at_launch(self.identity_store.as_deref(), &env_vars, &name);
+        }
         {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;

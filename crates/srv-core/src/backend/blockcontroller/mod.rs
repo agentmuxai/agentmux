@@ -51,6 +51,7 @@ pub(crate) mod stderr_log;
 pub mod subprocess;
 pub mod term_size;
 pub mod tmux_pane;
+pub mod first_answer_watch;
 pub mod watchdog;
 
 use std::any::Any;

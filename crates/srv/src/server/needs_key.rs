@@ -12,12 +12,47 @@ use crate::backend::vault::route_key;
 /// Settles every agent that waits for a route: the ones whose key is here now take their route. Tells the windows when one did, so the
 /// `Needs a key` tag leaves its tile.
 pub(crate) fn settle_all(state: &AppState) {
+    sync_deepseek_keys(state);
     let Ok(defs) = state.mstore.agent_def_list() else { return };
     let (taken, relaunch_these) = settle_each(state, &defs, |label| route_key::present(&state.identity_store, label));
     if taken {
         state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     }
     relaunch_off_the_runtime(state, relaunch_these);
+}
+
+/// A DeepSeek agent's harness signs in with the Vault's DeepSeek key, in its own credential store (`backend::dsh_key`). A pane
+/// already open gets it written now: the harness reloads that file, so a key the person just added reaches the next turn without a
+/// restart. A Vault with no DeepSeek key writes nothing, and a key the harness already had from `dsh web` stays until the Vault has
+/// one to put over it.
+fn sync_deepseek_keys(state: &AppState) {
+    let Ok(defs) = state.mstore.agent_def_list() else { return };
+    for def in &defs {
+        if state.mstore.resolve_effective_provider_id(def) != "dsh" {
+            continue;
+        }
+        for block_id in crate::backend::worker_notes::live_panes_of(&state.mstore, &def.id) {
+            let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(&block_id) else { continue };
+            let home = block
+                .meta
+                .get("cmd:env")
+                .and_then(|env| env.get("DSH_HOME"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if home.is_empty() {
+                continue;
+            }
+            match crate::backend::dsh_key::sync(&state.identity_store, std::path::Path::new(&home), &def.name) {
+                Ok(crate::backend::dsh_key::Synced::Written) => {
+                    tracing::info!(agent = %def.id, "the Vault's DeepSeek key is in the harness's credential store");
+                }
+                Ok(crate::backend::dsh_key::Synced::NoKeyInVault) => {}
+                Err(e) => tracing::warn!(agent = %def.id, error = %e, "the Vault's DeepSeek key could not be written"),
+            }
+        }
+    }
 }
 
 /// Settles each agent that waits: whether anything changed (the windows are told), and the agents that took their route, the only ones

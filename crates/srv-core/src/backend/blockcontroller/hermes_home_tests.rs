@@ -285,6 +285,24 @@ fn a_home_that_cannot_be_made_is_an_error_and_the_agent_is_never_left_on_the_acc
 fn a_config_that_is_not_text_is_an_error_and_is_left_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("config.yaml"), [0xff, 0xfe, 0x00]).unwrap();
-    assert!(write_config(dir.path(), Some(URL), None, &[]).is_err());
+    assert!(write_config(dir.path(), Some(URL), None, false, &[]).is_err());
     assert_eq!(std::fs::read(dir.path().join("config.yaml")).unwrap(), [0xff, 0xfe, 0x00]);
+}
+
+#[test]
+fn a_route_agents_gateway_token_reaches_hermes_by_reference_and_never_lands_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    let mut env = env_of(&[
+        ("OPENAI_BASE_URL", URL),
+        ("OPENAI_API_KEY", "amxg_secret_token"),
+        ("HERMES_MODEL", "qwen3:32b"),
+        ("HERMES_HOME", shared.to_str().unwrap()),
+        ("AGENTMUX_AGENT_UID", "uid-1"),
+    ]);
+    prepare_home(&mut env).unwrap();
+    let text = read(&shared.join("profiles").join("uid-1").join("config.yaml"));
+    assert!(text.contains("  api_key: \"${OPENAI_API_KEY}\"\n"), "Hermes sends no-key-required to a custom endpoint unless the file names the key: {text}");
+    assert!(!text.contains("amxg_secret_token"), "the token stays in the environment: {text}");
+    assert_eq!(env["OPENAI_API_KEY"], "amxg_secret_token", "and the environment still carries it");
 }

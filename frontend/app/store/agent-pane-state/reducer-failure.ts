@@ -17,7 +17,7 @@ export function onFailureObserved(state: AgentPaneState, command: Extract<AgentP
     // turn left `turnPhase` stuck in `Streaming` until the ~3-minute
     // liveness-recovery watchdog eventually cleared it — the
     // "stuck Waiting after a rate-limit interruption" bug.
-    const turnWasEnded = workingFromPhase(state.turnPhase);
+    const turnWasEnded = command.endsTurn !== false && workingFromPhase(state.turnPhase);
     const nextPhase: TurnPhase = turnWasEnded
         ? { kind: "Done", outcome: "errored", finishedAt: command.at }
         : state.turnPhase; // already idle — a stray/late event; leave phase alone
