@@ -146,10 +146,8 @@ pub fn build_config_files(
     let instructions_filename = crate::backend::providers::get_provider(provider_id)
         .and_then(|p| p.startup_instructions_filename);
     if let Some(filename) = instructions_filename {
-        files.push(AgentConfigFile {
-            filename: filename.to_string(),
-            content: instructions_parts.join(""),
-        });
+        // A harness that reads only so much of its startup file (agy) gets it composed to fit, the rest in a second file.
+        files.extend(crate::backend::startup_fit::startup_files(filename, provider_id, instructions_parts.join("")));
     }
 
     // ----------------------------------------------------------------
