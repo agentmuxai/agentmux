@@ -41,6 +41,25 @@ describe("ProviderLogo for a route's model vendors", () => {
         }
     });
 
+    it("draws Google's Antigravity mark for the Antigravity CLI, at every size, never a letter", () => {
+        // #49876: an agy agent showed a letter badge instead of the Antigravity mark.
+        for (const size of [8, 14, 16, 24, 40]) {
+            const agy = render(() => <ProviderLogo provider="agy" size={size} />);
+            expect(agy.container.querySelector("svg title")?.textContent).toBe("Antigravity");
+            expect(agy.container.querySelector("text")).toBeNull();
+            cleanup();
+        }
+    });
+
+    it("keeps the Antigravity mark for the kept rows of the retired earlier integration", () => {
+        for (const id of ["antigravity", "antigravity_cli"]) {
+            const retired = render(() => <ProviderLogo provider={id} />);
+            expect(retired.container.querySelector("svg title")?.textContent, id).toBe("Antigravity");
+            expect(retired.container.querySelector("text"), id).toBeNull();
+            cleanup();
+        }
+    });
+
     it("still draws a letter for a vendor with no mark to use", () => {
         const { container } = render(() => <ProviderLogo provider="unmarked-vendor" />);
         expect(container.querySelector("text")?.textContent).toBe("U");

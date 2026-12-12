@@ -128,7 +128,9 @@ const CLI_DEFS = [
         id: "agy",
         name: "Antigravity CLI",
         provider: "agy",
-        icon: "A",
+        // No letter glyph: the agent's icon is the Antigravity mark, drawn from its provider (the two-icon pair)
+        // everywhere a launched agent is shown. An "A" here surfaced as a letter badge in the runtime row.
+        icon: "",
         description: "Google's coding agent",
         bus: "agy",
         containerSupported: false,

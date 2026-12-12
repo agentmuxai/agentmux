@@ -59,6 +59,7 @@ const MAKERS: ReadonlySet<string> = new Set([
     "anthropic",
     "openai",
     "google",
+    "gemini",
     "deepseek",
     "xai",
     "meta",
@@ -100,12 +101,15 @@ const GATEWAYS: ReadonlySet<string> = new Set([
 /**
  * A model id with no maker in it, matched on its own maker prefix (`claude-sonnet-5-5` is Anthropic, `gpt-6` OpenAI,
  * `kimi-k3` Moonshot, `sonnet`/`gemini 4 neon` the family's maker). Ordered so a longer name wins before a shorter one.
+ * Gemini ids resolve to the Gemini mark (`gemini`), not the Google G: the badge names the family that answers.
  */
 const MAKER_PREFIX: readonly [RegExp, string][] = [
     [/^claude(?:-|$)/, "anthropic"],
     [/^(?:sonnet|opus|haiku|fable)(?:-|$)/, "anthropic"],
     [/^(?:gpt|codex|chatgpt|o[1-9])(?:-|$)/, "openai"],
-    [/^gemini(?:-|$)/, "google"],
+    // Gemini's own mark for a Gemini model, not the Google G: the badge names the family that answers (Neon and
+    // Hydrogen included; Google publishes no separate mark for either).
+    [/^gemini(?:-|$)/, "gemini"],
     [/^deepseek(?:-|$)/, "deepseek"],
     [/^grok(?:-|$)/, "xai"],
     [/^llama(?:-|$)/, "meta"],
@@ -153,15 +157,26 @@ export function makerLogoForModelId(modelId: string | null | undefined, _route?:
     if (!id) return null;
     const parts = id.split("/").filter(Boolean);
     if (parts.length > 1) {
+        // Google is both a maker (`google/…`) and the company whose Gemini family has its own mark: keep looking
+        // past it for a model family, so `google/gemini-4-neon` and `openrouter/google/gemini-4-neon` badge Gemini,
+        // while a Google model with no family of its own (`google/gemma-3`) still badges the Google G.
+        let google = false;
         for (const part of parts) {
-            const named = makerFromSegment(part);
-            if (named) return named;
+            // A hosting prefix names where the model runs, not who makes it: `google-vertex/gemini-4-neon` is a
+            // Gemini model (Gemini's mark), and `google-vertex/anthropic.claude-…` an Anthropic one.
             if (GATEWAYS.has(part)) continue;
+            const named = makerFromSegment(part);
+            if (named === "google") {
+                google = true;
+                continue;
+            }
+            if (named) return named;
             const dotted = makerFromDotted(part);
             if (dotted) return dotted;
             const prefix = makerFromPrefix(part);
             if (prefix) return prefix;
         }
+        if (google) return "google";
         const first = parts[0];
         return GATEWAYS.has(first) ? null : (makerFromSegment(first) ?? first);
     }

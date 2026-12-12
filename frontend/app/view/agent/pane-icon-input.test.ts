@@ -114,20 +114,54 @@ describe("paneIconInput, from the agent's live model facts", () => {
     });
 
     it("maps an ACP harness's provider-prefixed model id to the maker", () => {
-        // Pi reports "google-vertex/gemini-4-neon" for Zeno: Google's mark, not the harness's or a blank badge.
+        // Pi reports "google-vertex/gemini-4-neon" for Zeno: Gemini's mark, not the harness's or a blank badge.
         const shown = paneIconInput(
             { agentProvider: "pi" },
             [],
             facts({ provider: "pi", id: "google-vertex/gemini-4-neon", label: "Gemini 4 Neon", source: "route" })
         );
-        expect(shown).toEqual({ harness: "pi", vendor: "google", modelText: "Gemini 4 Neon" });
+        expect(shown).toEqual({ harness: "pi", vendor: "gemini", modelText: "Gemini 4 Neon" });
         // With only the label (no id), the same maker is read from the words.
         const labelOnly = paneIconInput(
             { agentProvider: "pi" },
             [],
             facts({ provider: "pi", label: "google-vertex/gemini-4-neon", source: "route" })
         );
-        expect(labelOnly?.vendor).toBe("google");
+        expect(labelOnly?.vendor).toBe("gemini");
+    });
+
+    it("badges an Antigravity CLI agent's Gemini model with Gemini's mark, not the Google G", () => {
+        // #49876: Ani, on gemini-4-hydrogen, must show the Antigravity harness and the Gemini badge.
+        const shown = paneIconInput(
+            { agentProvider: "agy" },
+            [],
+            facts({ provider: "agy", id: "gemini-4-hydrogen", label: "gemini-4-hydrogen", source: "effective" })
+        );
+        expect(shown).toEqual({ harness: "agy", vendor: "gemini" });
+        // A high-effort pick is the same family, and so the same mark.
+        expect(
+            paneIconInput(
+                { agentProvider: "agy" },
+                [],
+                facts({ provider: "agy", id: "gemini-4-hydrogen-high", source: "effective" })
+            )?.vendor
+        ).toBe("gemini");
+    });
+
+    it("keeps the Antigravity harness when a Gemini CLI agent is moved to agy", () => {
+        // The pane's meta still says gemini; the live runtime row says agy. The harness follows the live row, and
+        // the model (a Gemini one) keeps the Gemini badge.
+        const shown = paneIconInput(
+            { agentProvider: "gemini" },
+            [],
+            facts({ provider: "agy", id: "gemini-4-neon", label: "Gemini 4 Neon", source: "effective" }),
+            "agy"
+        );
+        expect(shown).toEqual({ harness: "agy", vendor: "gemini" });
+        expect(iconInputFor({ agentProvider: "gemini" }, "agy", facts({ provider: "agy", id: "gemini-4-neon", source: "effective" }), "agy")).toEqual({
+            harness: "agy",
+            vendor: "gemini",
+        });
     });
 
     it("draws no badge when the model is unknown", () => {
