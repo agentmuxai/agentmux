@@ -531,6 +531,18 @@ describe("the runtime row", () => {
     });
 });
 
+describe("the runtime row while Docker has not answered", () => {
+    it("says it is checking, not that Docker is missing, until the answer is definite", async () => {
+        const opt = () => Array.from(runtimeSelect().options).find((o) => o.value === "container")!;
+        const { runtime } = fakeRuntime({ canPickContainer: () => false, dockerChecking: () => true });
+        renderForm({ runtime });
+        await settle();
+        expect(opt().disabled).toBe(true);
+        expect(opt().textContent).toContain("checking Docker");
+        expect(opt().textContent).not.toContain("Docker not detected");
+    });
+});
+
 describe("the container image choice", () => {
     it("describes the image chosen", async () => {
         await containerOn();

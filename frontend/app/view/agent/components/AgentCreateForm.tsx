@@ -380,7 +380,13 @@ const NameField = (props: FieldProps & { onKeyDown: (e: KeyboardEvent) => void }
 );
 
 const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: RuntimeChoice }): JSX.Element => {
-    const { containerSupported, canPickContainer, imageAccess, pickRuntime } = props.runtime;
+    const { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime } = props.runtime;
+    const containerLabel = () =>
+        canPickContainer()
+            ? t("agentCreate.runtime.container")
+            : dockerChecking?.()
+              ? t("agentCreate.runtime.containerChecking")
+              : t("agentCreate.runtime.containerNoDocker");
     return (
         <label class="agent-create-form-field">
             <span class="agent-create-form-label">{t("agentCreate.runtime.label")}</span>
@@ -393,7 +399,7 @@ const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: 
             >
                 <option value="host">{t("agentCreate.runtime.native")}</option>
                 <option value="container" disabled={!canPickContainer()}>
-                    {canPickContainer() ? t("agentCreate.runtime.container") : t("agentCreate.runtime.containerNoDocker")}
+                    {containerLabel()}
                 </option>
             </Select>
             <span class="agent-create-form-note" data-testid="create-from-template-runtime-note">
