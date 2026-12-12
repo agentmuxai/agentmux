@@ -294,6 +294,7 @@
 /api/v1/person/lan_pairing	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/vault_key	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/pr-flow	open
 /api/v1/ptyshell/	open
 /api/v1/ptyshell/create	open

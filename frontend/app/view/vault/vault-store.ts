@@ -74,6 +74,13 @@ export function vaultAvailable(): boolean {
     return typeof getApi()?.approvals?.vault === "function";
 }
 
+/** Whether an agent's request for a new entry can be answered on this page: through the host (the desktop app), or —
+ *  on a Headless page, which has no host — through the person's own key-only route (`vaultKey`, the DeepSeek key's one
+ *  entry). The Vault's other operations still need the desktop app, so this is narrower than `vaultAvailable()`. */
+export function vaultRequestAnswerable(): boolean {
+    return vaultAvailable() || typeof getApi()?.approvals?.vaultKey === "function";
+}
+
 async function call<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
     const relay = getApi()?.approvals?.vault;
     if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
@@ -528,7 +535,25 @@ export const setSigninVault = (profile: string, vaultId: string) => call<unknown
 export const loadVersions = (id: string) => call<{ versions: VaultVersionInfo[] }>("versions", { id }).then((r) => r.versions);
 /** Puts an earlier value back; the current one is kept in its place. */
 export const restoreVersion = (id: string, seq: number) => call<unknown>("restore", { id, seq });
-export const declineRequest = (requestId: string) => call<unknown>("decline_request", { request_id: requestId });
+/** The DeepSeek key, typed in a page with no host: the one entry such a page may make (`POST /api/v1/person/vault_key`,
+ *  srv's `vault_person_key`). It goes to srv and stays there; it is never returned, logged or put in a transcript. */
+export async function saveDeepSeekKey(key: string, requestId: string): Promise<void> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    noteSwitchActivity("vault_op");
+    await relay({ key, request_id: requestId });
+}
+
+/** The person's Not now on a request, from a page with no host: only the DeepSeek key's request can be declined there. */
+export async function declineDeepSeekRequest(requestId: string): Promise<void> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    noteSwitchActivity("vault_op");
+    await relay({ decline: true, request_id: requestId });
+}
+
+export const declineRequest = (requestId: string) =>
+    vaultAvailable() ? call<unknown>("decline_request", { request_id: requestId }) : declineDeepSeekRequest(requestId);
 
 /** Whether two requests come from the same agent: ids and names compare without case. */
 export const sameAgent = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

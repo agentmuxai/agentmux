@@ -22,7 +22,7 @@ import { Button } from "@/app/element/ui";
 import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
-import { declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
+import { declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequestAnswerable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
 import { CLIP, clip } from "@/app/view/vault/vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
@@ -109,9 +109,15 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                 <Button tone="quiet" onClick={() => declineRequest(r.id).catch(() => {})}>
                     {t("vaultRequestCards.notNow")}
                 </Button>
-                <Button tone="accent" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
-                    {t("vaultRequestCards.addIt")}
-                </Button>
+                {/* A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its route
+                    creates that one entry. Anything else waits for the desktop app rather than sending a value nowhere. */}
+                {vaultAvailable() || r.kind === "api-key" ? (
+                    <Button tone="accent" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
+                        {t("vaultRequestCards.addIt")}
+                    </Button>
+                ) : (
+                    <span class="warden-manager-dim">{t("vaultRequestCards.needsDesktop")}</span>
+                )}
             </div>
             <DenyAll agent={r.agent} />
         </section>
@@ -143,7 +149,7 @@ let started = false;
 
 /** Shows every Vault request that names a pane as a card there. Call once per window. */
 export function startVaultRequestCards(): void {
-    if (started || !vaultAvailable()) return;
+    if (started || !vaultRequestAnswerable()) return;
     started = true;
     followVault();
     createRoot(() => {
