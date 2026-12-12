@@ -104,6 +104,20 @@ async fn another_harness_reporting_402_or_no_credits_is_limited() {
     }
 }
 
+/// Hermes Agent before its first sign-in answers the first prompt with an internal error that says it has no provider.
+/// That is the harness's sign-in: the pane stores an Auth failure (so it offers the login), and the next answered turn
+/// clears it.
+#[tokio::test]
+async fn hermes_with_no_provider_stores_a_sign_in_failure_until_a_turn_is_answered() {
+    let mut p = pane("hermes");
+    p.turn(("error", json!({ "code": -32603, "message": "Internal error", "data": { "details": "No LLM provider configured. Run `hermes model` to select a provider, or run `hermes setup` for first-time configuration." } })));
+    let failure = p.failure().expect("a stored failure");
+    assert_eq!((failure.code, failure.title.as_str()), (FailureClass::Auth, "Not signed in"));
+
+    p.turn(ended());
+    assert_eq!(p.failure(), None);
+}
+
 #[tokio::test]
 async fn other_errors_store_nothing() {
     for said in ["model error", "429 Too Many Requests", "a prompt is already in flight"] {

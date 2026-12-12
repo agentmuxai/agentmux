@@ -11,7 +11,7 @@ use super::*;
 use crate::agents::failure::{classify, AgentFailure, FailureClass};
 
 /// The failure a harness's turn error (the JSON-RPC `error` object) amounts to, when it says the balance or quota
-/// is used up. Any other error is `None`.
+/// is used up, or that the agent is not signed in. Any other error is `None`.
 fn quota_failure(error: &Value) -> Option<AgentFailure> {
     let status = ["/data/http_status", "/data/status"].iter().find_map(|p| error.pointer(p).and_then(Value::as_u64));
     let mut said = error.to_string();
@@ -20,7 +20,8 @@ fn quota_failure(error: &Value) -> Option<AgentFailure> {
         said = format!("API error (status 402 Payment Required)\n{said}");
     }
     let failure = classify(None, None, &said, None);
-    (failure.code == FailureClass::UsageLimit).then_some(failure)
+    // A harness with no sign-in to run on (Hermes: "No LLM provider configured") is stored too, so its pane shows the login.
+    matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth).then_some(failure)
 }
 
 impl AcpStdoutReader {
