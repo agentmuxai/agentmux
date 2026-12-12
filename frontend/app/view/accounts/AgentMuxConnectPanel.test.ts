@@ -248,3 +248,64 @@ describe("useMuxBusStatus on a Linux desktop", () => {
         expect(muxbus.error()).toBe("the sign-in was cancelled");
     });
 });
+
+// A sign-in in one window reaches another only as srv's `muxbus:status` event (each window is its own runtime):
+// the second window's controller, with no panel open, asks srv again.
+describe("useMuxBusStatus follows the session across windows", () => {
+    const SIGNED_IN = { connected: true, email: "a@example.test", cognitoDomain: "", expiresAt: 1, valid: true, needsReauth: false };
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.clearAllMocks();
+    });
+
+    async function openWindow() {
+        vi.resetModules();
+        const { createRoot } = await import("solid-js");
+        const panel = await import("./AgentMuxConnectPanel");
+        const store = await import("@/store/muxbus-delivery");
+        let controller!: ReturnType<typeof panel.useMuxBusStatus>;
+        const dispose = createRoot((d) => {
+            controller = panel.useMuxBusStatus();
+            return d;
+        });
+        return { controller, store, dispose };
+    }
+
+    it("turns the session from signed out to signed in on the event, without a refresh of its own", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        const { controller, store, dispose } = await openWindow();
+        await controller.refresh();
+        expect(controller.status()?.connected).toBe(false);
+
+        vi.useFakeTimers();
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_IN);
+        store.acceptMuxbusEvent({ state: "connected", since_ms: 1, account_email: "a@example.test" });
+        store.acceptMuxbusEvent({ state: "connected", since_ms: 2, account_email: "a@example.test" });
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(controller.status()?.connected).toBe(true);
+        // The two events in a row were one refresh, plus the one before them.
+        expect(rpc.MuxBusStatusCommand).toHaveBeenCalledTimes(2);
+        dispose();
+    });
+
+    it("asks again when its window gets the focus, and stops once its owner is gone", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        const { controller, store, dispose } = await openWindow();
+        await controller.refresh();
+        vi.useFakeTimers();
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_IN);
+
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(controller.status()?.connected).toBe(true);
+
+        dispose();
+        rpc.MuxBusStatusCommand.mockClear();
+        store.acceptMuxbusEvent({ state: "signed_out", since_ms: 3 });
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(rpc.MuxBusStatusCommand).not.toHaveBeenCalled();
+    });
+});

@@ -30,7 +30,7 @@ import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
-import { acceptMuxbusDelivery, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
+import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
@@ -183,6 +183,32 @@ async function cancelMuxBusLogin(): Promise<void> {
     }
 }
 
+/** One sign-in or sign-out sends a few events in a row: they are one refresh. */
+const FOLLOW_SETTLE_MS = 150;
+
+/**
+ * Ask again whenever srv says the delivery state changed, and when this window gets the focus. Each window is its own
+ * runtime, so a sign-in in another window reaches this one as that event, and a window that was in the background
+ * may have missed it; without this the status bar's dot waited for its minute poll or for the panel to open.
+ */
+function followTheSession(refresh: () => Promise<void>): void {
+    let timer: number | undefined;
+    const soon = () => {
+        if (timer !== undefined) return;
+        timer = window.setTimeout(() => {
+            timer = undefined;
+            void refresh();
+        }, FOLLOW_SETTLE_MS);
+    };
+    const stopEvent = onMuxbusStatusEvent(soon);
+    window.addEventListener("focus", soon);
+    onCleanup(() => {
+        stopEvent();
+        window.removeEventListener("focus", soon);
+        window.clearTimeout(timer);
+    });
+}
+
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -212,7 +238,10 @@ export function useMuxBusStatus(): MuxBusController {
         }
     };
     liveRefreshers.add(refresh);
-    if (getOwner()) onCleanup(() => liveRefreshers.delete(refresh));
+    if (getOwner()) {
+        onCleanup(() => liveRefreshers.delete(refresh));
+        followTheSession(refresh);
+    }
 
     const connect = async (identityProvider?: MuxBusIdentityProvider) => {
         await cloudConfig.load();
