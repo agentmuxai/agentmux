@@ -692,9 +692,20 @@ pub fn memory_dir_from_latest_segment(
     Some(memory_dir_for_cwd(latest.start.config_dir.as_deref().unwrap_or(""), &latest.start.cwd))
 }
 
+/// The working dir of the agent's latest spawn of a harness other than Claude, from its continuity segments. Memory is
+/// kept the way Claude lays it out (`memory_dir_for_cwd`) whatever harness the agent runs, so only the folder is taken from
+/// such a segment: its config dir is the harness's own, not a Claude one.
+pub fn spawn_cwd_of_other_harness(fs: Option<&crate::backend::storage::filestore::FileStore>, agent_uid: &str) -> Option<String> {
+    crate::backend::continuity_segments::segments(fs?, agent_uid)
+        .into_iter()
+        .filter(|s| !s.start.provider.is_empty() && s.start.provider != "claude" && !s.start.cwd.is_empty())
+        .max_by_key(|s| s.start.started_at_ms)
+        .map(|s| s.start.cwd)
+}
+
 /// Resolve an agent's memory dir with how it was found: its latest spawn
-/// first, then its explicit working directory, then the blank-working-dir
-/// guess (read-only).
+/// first (a Claude one, else another harness's), then its explicit working
+/// directory, then the blank-working-dir guess (read-only).
 pub fn resolve_memory_dir_by_id(
     mstore: &crate::backend::storage::store::Store,
     agent: &crate::backend::storage::AgentDefinition,
@@ -709,6 +720,12 @@ pub fn resolve_memory_dir_with(
     segments_fs: Option<&crate::backend::storage::filestore::FileStore>,
 ) -> Option<ResolvedMemoryDir> {
     if let Some(path) = memory_dir_from_latest_segment(segments_fs, &agent.id) {
+        return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
+    }
+    // An agent of another harness (agy, Codex, ...) with no working directory of its own: the folder its spawn ran in is
+    // its verified one, so its first memory write is not refused until some later launch.
+    if let Some(cwd) = spawn_cwd_of_other_harness(segments_fs, &agent.id) {
+        let path = memory_dir_for_cwd(&agent_claude_config_dir(mstore, &agent.id), &cwd);
         return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
     }
     legacy_memory_dir_by_id(mstore, agent).map(|(path, provenance)| ResolvedMemoryDir { path, provenance })

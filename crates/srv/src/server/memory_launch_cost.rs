@@ -178,9 +178,12 @@ fn file_text(mstore: &Store, id_store: &Store, identity_store: &Store, agent: &A
     let filename = crate::backend::providers::get_provider(provider_id).and_then(|p| p.startup_instructions_filename);
     crate::backend::agent_config::build_config_files(&content_map, &skills, &agent.name, &agent.id, &agent.slug, &work_dir, provider_id)
         .into_iter()
-        .find(|f| Some(f.filename.as_str()) == filename)
+        // The startup file and, for a harness that reads only so much of it, the second file it spills into: both are loaded.
+        .filter(|f| Some(f.filename.as_str()) == filename || crate::backend::startup_fit::is_startup_overflow_filename(&f.filename))
         .map(|f| f.content)
-        .unwrap_or_default()
+        .collect::<Vec<_>>()
+        .join("
+")
 }
 
 /// The folder the agent launches in, as `agent.open` picks it.
