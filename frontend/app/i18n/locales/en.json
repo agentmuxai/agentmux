@@ -261,6 +261,8 @@
     "login.authorizeHint": "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:",
     "login.openLink": "Open link",
     "login.copyLink": "Copy link",
+    "login.deviceCodeHint": "The page asks for this code:",
+    "login.copyCode": "Copy code",
     "login.paste": "2 · Paste the authorization code",
     "login.pasteHint": "After you authorize, the page shows a code — paste it here:",
     "login.pastePlaceholder": "Paste the authorization code…",

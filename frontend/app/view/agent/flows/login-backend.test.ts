@@ -72,7 +72,8 @@ describe("srv login backend", () => {
         ]);
         const url = backend.start(START);
         await vi.advanceTimersByTimeAsync(1_000);
-        await expect(url).resolves.toEqual({ url: "https://dev/x", deviceCode: "ABCD-1234" });
+        // The code rides on the link, so the panel that keeps only the link can show it.
+        await expect(url).resolves.toEqual({ url: "https://dev/x?user_code=ABCD-1234", deviceCode: "ABCD-1234" });
     });
 
     it("gives up with null when no URL appears in the capture window", async () => {
