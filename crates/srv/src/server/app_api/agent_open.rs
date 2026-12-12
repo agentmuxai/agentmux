@@ -392,6 +392,10 @@ pub(super) async fn open_agent_inner(
         Err(done) => return Ok(done),
     };
 
+    // The runtime says what the agent can be before anything is looked up or installed: a container agent of a harness with no
+    // container copy is refused here, not after its CLI was searched for (or installed) on this computer.
+    let controller_type = steps::open_controller_type(&agent, provider)?;
+
     // 5. Resolve the CLI path (see `resolve_cli_path`).
     // An ACP harness in a container is the container's own copy: nothing is looked up or installed on this computer.
     let resolved_cli_path = if agent.runtime().is_container() && crate::backend::container::acp_start::runs_in_container(provider.id) {
@@ -401,7 +405,6 @@ pub(super) async fn open_agent_inner(
     };
 
     // 6. Build metadata
-    let controller_type = steps::open_controller_type(&agent, provider)?;
     let (seeded, pane_flags) = steps::seed_runtime_args(&mstore, &agent, provider, controller_type);
 
     let work_dir = steps::agent_work_dir(&agent);
