@@ -589,9 +589,10 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authType: "oauth",
         authCheckCommand: [],
         authLoginCommand: ["login"],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
-        // `muse login` prints its link and code, then waits for Enter before it opens the browser.
+        // Without a terminal `muse login` prints its link (the code is in it) and waits for approval at once; on a terminal it
+        // also asks for Enter to open the browser. So the in-app capture runs it piped (no `requiresLoginTty`), the panel shows
+        // the link with the code, and the app opens the page; Enter belongs to the terminal flow.
+        pasteLoginCode: false,
         get terminalLoginHint() { return t("providerCatalog.museLoginHint"); },
         npmPackage: "",
         managedInstall: true,
