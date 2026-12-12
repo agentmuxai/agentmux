@@ -791,7 +791,7 @@ function BlockFrame_Header(
                 </div>
             </Show>
             {/* With a tab strip, each pill carries its own tab's dot (PaneChrome). */}
-            <Show when={!props.leadingTabStrip}><UnseenTurnsDot blockId={props.blockId()} /></Show>
+            <PinnedMark blockId={props.blockId()} preview={props.preview} /><Show when={!props.leadingTabStrip}><UnseenTurnsDot blockId={props.blockId()} /></Show>
             {/* With a tab strip, a remote terminal's pill names its remote
                 (term-pane-tab.ts) instead: a chip here showed only while that
                 tab was active. The picker still opens with Change connection
@@ -841,6 +841,17 @@ function BlockFrame_Header(
                 />
             </div>
         </div>
+    );
+}
+
+/** The pin lives in the pane's menu only (no tack in the control area), so a pinned pane says so by a mark in its header, not a button. */
+function PinnedMark(props: { blockId: string; preview?: boolean }): JSX.Element {
+    return (
+        <Show when={!props.preview && paneIsPinned(props.blockId)}>
+            <span class="block-frame-pinned-mark" role="img" {...tip(t("pinMenu.pinned"), { label: true })}>
+                <i class="fa-solid fa-thumbtack" aria-hidden="true" />
+            </span>
+        </Show>
     );
 }
 
