@@ -41,6 +41,12 @@ function clearEnter(): void {
     enterTimer = undefined;
 }
 
+/** A new login has had no code and has no Enter pending from an earlier one. */
+function beginLogin(): void {
+    forgetCode();
+    clearEnter();
+}
+
 function answerFirstQuestion(send: () => Promise<unknown>): void {
     clearEnter();
     enterTimer = setTimeout(() => void send().catch(() => {}), ENTER_FIRST_MS);
@@ -124,8 +130,7 @@ function noteCodeDelivered(): void {
 /** The desktop host's commands. */
 const hostBackend: LoginBackend = {
     start: async (p) => {
-        forgetCode();
-        clearEnter();
+        beginLogin();
         if (p.enterFirst) answerFirstQuestion(() => hostEnter(p.providerId));
         const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar);
         return url ? { url } : null;
@@ -180,8 +185,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             // session is cancelled as soon as srv answers.
             const mine = ++attempt;
             generation += 1;
-            forgetCode();
-            clearEnter();
+            beginLogin();
             await stopSession();
             // Not `directAccount`: the flow has already made the account's
             // directory (it's in authEnv) and saves the account itself, as it
