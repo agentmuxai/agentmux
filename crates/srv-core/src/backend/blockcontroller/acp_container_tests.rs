@@ -111,6 +111,39 @@ fn hermes_has_its_home_in_the_agents_volume_and_an_endpoint_the_container_reache
     assert!(text.contains("default: \"qwen3\""), "{text}");
 }
 
+/// The AWS broker's default grant sets `AWS_PROFILE` on every container exec; Hermes then chose Bedrock for an agent that never
+/// asked for it and failed on the missing boto3 (#49905). Nothing that makes it choose Bedrock reaches `hermes acp`, and the
+/// rest of the AWS setup (the config file, for the agent's own `aws` calls) stays.
+#[test]
+fn hermes_is_given_nothing_that_makes_it_choose_aws_bedrock() {
+    let mut e = env(&[
+        ("AWS_PROFILE", "read"),
+        ("AWS_ACCESS_KEY_ID", "k"),
+        ("AWS_SECRET_ACCESS_KEY", "s"),
+        ("AWS_SESSION_TOKEN", "t"),
+        ("AWS_BEARER_TOKEN_BEDROCK", "b"),
+        ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/creds"),
+        ("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://x/creds"),
+        ("AWS_WEB_IDENTITY_TOKEN_FILE", "/tok"),
+        ("AWS_CONFIG_FILE", "/opt/agentmux/aws/config"),
+        ("AWS_REGION", "us-west-2"),
+    ]);
+    let _ = hermes_container_env(&mut e);
+    for name in BEDROCK_SIGNALS {
+        assert!(!e.contains_key(name), "{name} would make Hermes choose Bedrock");
+    }
+    assert_eq!(e["AWS_CONFIG_FILE"], "/opt/agentmux/aws/config", "the agent's own aws calls keep their config");
+    assert_eq!(e["AWS_REGION"], "us-west-2");
+}
+
+/// Only Hermes guesses a provider from the environment this way: another harness keeps the broker's variables.
+#[test]
+fn another_harness_keeps_the_aws_variables() {
+    let mut e = env(&[("AWS_PROFILE", "read")]);
+    opencode_container_env(&mut e);
+    assert_eq!(e["AWS_PROFILE"], "read");
+}
+
 #[test]
 fn an_endpoint_that_is_not_loopback_is_left_as_it_was() {
     let mut e = env(&[("OPENAI_BASE_URL", "http://lan-model.example:11434/v1")]);
