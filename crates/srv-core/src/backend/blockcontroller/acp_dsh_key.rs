@@ -36,7 +36,7 @@ impl AcpStdoutReader {
         }
         let home = block
             .meta
-            .get(super::META_KEY_CMD_ENV)
+            .get("cmd:env")
             .and_then(|env| env.get("DSH_HOME"))
             .and_then(Value::as_str)
             .unwrap_or("")
