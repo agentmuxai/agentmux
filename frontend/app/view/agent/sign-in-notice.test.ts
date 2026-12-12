@@ -32,6 +32,14 @@ describe("createSignInNotice", () => {
         expect(say).toHaveBeenLastCalledWith("Logged in as **a@b.c**", "success", SIGN_IN_NOTICE_ID, true);
     });
 
+    it("answers in the style given: a setup that closed unconfirmed is not a success line", () => {
+        const say = vi.fn();
+        const notice = createSignInNotice(say);
+        notice.needed("sign in");
+        notice.answered("Setup closed.", "info");
+        expect(say).toHaveBeenLastCalledWith("Setup closed.", "info", SIGN_IN_NOTICE_ID, true);
+    });
+
     it("lets a login that nothing asked for stand as its own line", () => {
         const say = vi.fn();
         createSignInNotice(say).answered("Logged in as **a@b.c**");

@@ -37,12 +37,12 @@ export function createSignInNotice(say: Say) {
             put(text, style);
         },
         /** A login finished: its line replaces the one that asked, or stands alone when nothing asked. */
-        answered: (text: string) => {
+        answered: (text: string, style: "info" | "success" = "success") => {
             if (asking) {
                 asking = false;
-                put(text, "success");
+                put(text, style);
             } else {
-                say(text, "success", `${SIGNED_IN_ID_PREFIX}${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, false);
+                say(text, style, `${SIGNED_IN_ID_PREFIX}${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, false);
             }
         },
         /** An account was bound. */

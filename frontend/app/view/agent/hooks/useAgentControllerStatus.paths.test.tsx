@@ -576,7 +576,7 @@ describe("the pane's own login", () => {
             await h.status.relogin({ retryAfterLogin: true });
             expect(hub.order).toEqual(["registerController", "onLoginSuccess", "onRecovered"]);
             expect(waitingAtRecovered).toBe(false);
-            expect(h.onLoginSuccess).toHaveBeenCalledWith("me@x.com");
+            expect(h.onLoginSuccess).toHaveBeenCalledWith("me@x.com", undefined);
             expect(h.onReady).not.toHaveBeenCalled();
             expect(h.log).toHaveBeenCalledWith("auth", "Login successful — retrying…");
             expect(h.status.canRetry()).toBe(false);
@@ -616,7 +616,7 @@ describe("the pane's own login", () => {
             await h.status.loginViaTerminal();
             expect(h.log).toHaveBeenCalledWith(
                 "auth",
-                "No login detected after 5 minutes. Complete the login in the terminal, then click “Login Again”.",
+                "No login detected after 5 minutes. Complete the login in the terminal, then click the login button again.",
                 "warn"
             );
         });
@@ -628,7 +628,7 @@ describe("the pane's own login", () => {
                 expect.stringContaining("No login detected"),
                 expect.anything()
             );
-            expect(h.status.authNotice()).toMatch(/terminal window for login/);
+            expect(h.status.authNotice()).toMatch(/Opened a terminal for login/);
         });
         hub.logInAndConfirm.mockResolvedValue({ kind: "unavailable" });
         await inRoot(async () => {
