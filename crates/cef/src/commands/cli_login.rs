@@ -1083,7 +1083,8 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
     let generation = state
         .cli_login_generation
         .load(std::sync::atomic::Ordering::SeqCst);
-    Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation }))
+    // `terminal_open`: false once the person closed the sign-in terminal, null when that cannot be told.
+    Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation, "terminal_open": super::login_terminal_watch::terminal_open() }))
 }
 
 /// Spawn the CLI login command in a NEW visible console window so the OS can
@@ -1141,7 +1142,7 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
     // detection, its browser-open call and its "Paste code here" prompt all
     // need them (login_console.rs).
     #[cfg(windows)]
-    super::login_console::spawn(&cmd_str, &auth_env)?;
+    super::login_terminal_watch::watch_console(super::login_console::spawn(&cmd_str, &auth_env)?);
 
     #[cfg(target_os = "macos")]
     {
@@ -1162,7 +1163,7 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
             std::process::id(),
             uuid::Uuid::new_v4(),
         ));
-        let mut script = String::from("#!/bin/sh\n");
+        let mut script = format!("#!/bin/sh\n{}\n", super::login_terminal_watch::watch_prelude());
         for (k, v) in &auth_env {
             script.push_str(&format!("export {}={}\n", k, agentmux_common::shell_quote::posix_single_quote(v)));
         }
@@ -1211,10 +1212,8 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
         for (k, v) in &auth_env {
             export_prelude.push_str(&format!("export {}='{}'; ", k, v.replace('\'', "'\\''")));
         }
-        let sh_cmd = format!(
-            "{}{}; echo; echo '[login finished — press Enter to close]'; read _",
-            export_prelude, cmd_str,
-        );
+        let watch = super::login_terminal_watch::watch_prelude();
+        let sh_cmd = format!("{watch}{export_prelude}{cmd_str}; echo; echo '[login finished — press Enter to close]'; read _");
         let mut spawned = false;
         for (bin, prefix_args) in super::cli_login_terminal::linux_terminal_candidates(std::env::var("TERMINAL").ok().as_deref()) {
             let mut command = std::process::Command::new(bin);

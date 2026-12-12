@@ -79,6 +79,9 @@ export interface ProviderDefinition {
     authType: "oauth" | "api-key" | "cli-managed";
     authCheckCommand: string[];  // e.g. ["auth", "status", "--json"]
     authLoginCommand: string[];  // e.g. ["auth", "login"]
+    // What to do in the terminal window the login opens, for a CLI whose login shows no link or code of its own (Pi's
+    // is its interactive screen). Shown beside "Waiting for you to finish logging in…".
+    terminalLoginHint?: string;
     npmPackage: string;          // npm package name for local install
     // AgentMux downloads this CLI's pinned release itself (not an npm package):
     // srv's registry (`backend/cli_download.rs`) names the file and its hash, the

@@ -1,0 +1,123 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The sign-in check of a harness that has no status command but answers its protocol: GitHub Copilot CLI.
+//!
+//! Copilot 1.0.x has `copilot login` and nothing to ask whether it worked (`copilot auth status` is read as a prompt and
+//! exits 1 whatever the state). Its `--acp` server says it: `session/new` answers "Authentication required" (-32000)
+//! until a sign-in exists (the fixture `acp_fixtures/copilot-1.0.122-signed-out.jsonl`). The catalog gives such a
+//! harness `["--acp"]` as its check command, and this runs it: start the server, initialize, ask for a session, read the
+//! answer, and stop it.
+
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+/// The check command a harness names to be asked this way.
+const CHECK_ARG: &str = "--acp";
+
+/// Shorter than the 10 s the panel's poll gives a check, so a slow start answers "unknown" instead of timing out there.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Whether `auth_check_args` ask for this check.
+pub(super) fn is_acp_check(auth_check_args: &[String]) -> bool {
+    matches!(auth_check_args, [only] if only == CHECK_ARG)
+}
+
+/// What the answer to `session/new` says: a session means signed in, "Authentication required" means not, and any other
+/// error is not an answer about the sign-in.
+pub(super) fn verdict(answer: &Value) -> Result<bool, String> {
+    let Some(error) = answer.get("error") else {
+        return Ok(answer.get("result").is_some());
+    };
+    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
+    if error.get("code").and_then(Value::as_i64) == Some(-32000) || message.to_ascii_lowercase().contains("authentication required") {
+        return Ok(false);
+    }
+    Err(format!("the harness refused a session for another reason: {message}"))
+}
+
+fn request(id: u64, method: &str, params: Value) -> String {
+    format!("{}\n", json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+}
+
+/// The next answer with `id`, skipping the notifications and requests the server sends on its own.
+async fn answer_to<R: tokio::io::AsyncBufRead + Unpin>(lines: &mut tokio::io::Lines<R>, id: u64) -> Result<Value, String> {
+    loop {
+        let line = lines.next_line().await.map_err(|e| e.to_string())?.ok_or("the harness ended before it answered")?;
+        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+            if v.get("id").and_then(Value::as_u64) == Some(id) && v.get("method").is_none() {
+                return Ok(v);
+            }
+        }
+    }
+}
+
+/// Whether the `--acp` harness at `program` is signed in under `env`. `Err` when it could not be asked.
+pub(super) async fn signed_in(program: &str, env: &HashMap<String, String>) -> Result<bool, String> {
+    let mut cmd = super::make_cli_cmd(program);
+    crate::backend::pane_env::sanitize_external_command(&mut cmd);
+    cmd.arg(CHECK_ARG);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| format!("failed to run auth check: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("auth check has no stdin")?;
+    let stdout = child.stdout.take().ok_or("auth check has no stdout")?;
+    let ask = async {
+        let mut lines = BufReader::new(stdout).lines();
+        let initialize = json!({ "protocolVersion": 1, "clientCapabilities": {} });
+        stdin.write_all(request(1, "initialize", initialize).as_bytes()).await.map_err(|e| e.to_string())?;
+        answer_to(&mut lines, 1).await?;
+        let session = json!({ "cwd": std::env::temp_dir().to_string_lossy(), "mcpServers": [] });
+        stdin.write_all(request(2, "session/new", session).as_bytes()).await.map_err(|e| e.to_string())?;
+        verdict(&answer_to(&mut lines, 2).await?)
+    };
+    // `child` is dropped on every way out, and kill_on_drop stops the server.
+    tokio::time::timeout(CHECK_TIMEOUT, ask).await.map_err(|_| "auth check timed out".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIGNED_OUT: &str = include_str!("../../../../srv-core/src/backend/blockcontroller/acp_fixtures/copilot-1.0.122-signed-out.jsonl");
+
+    fn fixture_answer(id: u64) -> Value {
+        SIGNED_OUT.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["id"] == id).expect("fixture line")
+    }
+
+    #[test]
+    fn the_check_is_asked_only_for_the_acp_argument() {
+        assert!(is_acp_check(&["--acp".to_string()]));
+        assert!(!is_acp_check(&[]));
+        assert!(!is_acp_check(&["--list-models".to_string()]));
+        assert!(!is_acp_check(&["--acp".to_string(), "x".to_string()]));
+    }
+
+    #[test]
+    fn the_recorded_signed_out_answer_is_not_signed_in() {
+        assert_eq!(verdict(&fixture_answer(2)), Ok(false));
+    }
+
+    #[test]
+    fn a_session_is_signed_in() {
+        assert_eq!(verdict(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "s1" } })), Ok(true));
+    }
+
+    #[test]
+    fn another_error_is_not_an_answer_about_the_sign_in() {
+        let other = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Internal error" } });
+        assert!(verdict(&other).is_err());
+    }
+
+    #[test]
+    fn the_recorded_initialize_answer_is_what_the_check_skips_past() {
+        // The server's first answer carries `result`, not an error: it is read for its id only.
+        assert!(fixture_answer(1).get("result").is_some());
+    }
+}
