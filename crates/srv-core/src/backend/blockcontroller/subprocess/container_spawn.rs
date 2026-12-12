@@ -226,7 +226,7 @@ impl SubprocessController {
         // The route's address is this computer's loopback, which a container doesn't reach; without the route's options
         // Codex would answer from the account's own sign-in while the pane named the route.
         if config.env_vars.contains_key(crate::backend::model_gateway::launch::ROUTE_URL_VAR) {
-            return Err("A Codex agent that runs in a container can't use a model route yet. Run it on the host, or take it off the route.".to_string());
+            return Err(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE.to_string());
         }
         // A host Codex pane compacts through a short-lived App Server
         // (codex_compact.rs); inside a container that isn't built yet, and
