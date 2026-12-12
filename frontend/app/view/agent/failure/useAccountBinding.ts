@@ -42,7 +42,7 @@ export interface AccountBindingDeps {
     quotaNote: (accountId: string) => string | undefined;
     notify: (type: "info" | "warning" | "error", title: string, message?: string) => void;
     /** Run a fresh sign-in that adds an account, in the pane `blockId`; `onSignedIn` gets the new account's id. */
-    signInAnother: (blockId: string, onSignedIn: (accountId: string) => void) => void;
+    signInAnother: (blockId: string, onSignedIn: (accountId: string) => void, providerId?: string) => void;
 }
 
 const defaultDeps: AccountBindingDeps = {
@@ -54,8 +54,8 @@ const defaultDeps: AccountBindingDeps = {
         RpcApi.AgentAccountSwitchCommand(TabRpcClient, { agent_id: agentId, account: accountId, when: "after_turn" }),
     prepNow: (agentId) => RpcApi.AgentPrepNowCommand(TabRpcClient, { agent_id: agentId }),
     quotaNote: () => undefined,
-    signInAnother: (blockId, onSignedIn) =>
-        void openPaneModal(blockId, AnotherAccountLogin, { onSignedIn }, { source: "signin", waits: false, operatorOnly: true }),
+    signInAnother: (blockId, onSignedIn, providerId) =>
+        void openPaneModal(blockId, AnotherAccountLogin, { onSignedIn, providerId }, { source: "signin", waits: false, operatorOnly: true }),
     notify: (type, title, message = "") =>
         pushNotification({
             icon: type === "info" ? "fa-check" : "fa-triangle-exclamation",
@@ -201,8 +201,8 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         const providerId = opts.providerId();
         return providerId ? menuChoices(accountCache(), providerId) : [];
     });
-    // Signing in a new account is the in-app Claude login; other providers have no such panel yet.
-    const canSignInAnother = createMemo(() => resolveProviderAlias(opts.providerId() ?? "") === "claude");
+    // Signing in a new account is the in-app Claude login, or Antigravity CLI's own Google sign-in; other providers have no such panel yet.
+    const canSignInAnother = createMemo(() => ["claude", "agy"].includes(resolveProviderAlias(opts.providerId() ?? "")));
     const canLogIn = () => !!opts.signedOut?.() && !!opts.onLogin;
     const canSwitchAccount = createMemo(
         () => switchChoices().some((a) => a.id !== linkedAccountId()) || canSignInAnother() || canLogIn(),
@@ -244,7 +244,7 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         const actions: ContextMenuItem[] = [];
         if (canLogIn()) actions.push({ label: t("failureRow.logIn"), click: () => opts.onLogin?.() });
         if (canSignInAnother()) {
-            actions.push({ label: t("accountBinding.signInAnother"), click: () => deps.signInAnother(opts.blockId, switchToNewAccount) });
+            actions.push({ label: t("accountBinding.signInAnother"), click: () => deps.signInAnother(opts.blockId, switchToNewAccount, resolveProviderAlias(opts.providerId() ?? "")) });
         }
         if (items.length > 0 && actions.length > 0) items.push({ type: "separator" });
         items.push(...actions);

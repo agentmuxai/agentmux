@@ -21,6 +21,35 @@ use std::path::{Path, PathBuf};
 /// The Vertex location `agy`'s `agent-platform` method is given.
 const LOCATION: &str = "global";
 
+/// The switch that makes agy keep its sign-in in a file of its own home instead of the operating system's credential store.
+/// Every launch and every sign-in of an agent's own account sets it (the account's folder then holds the account alone).
+pub const FILE_STORAGE_VAR: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+/// The launch environment's name for the folder of the agent's own account (set when one is bound).
+pub const ACCOUNT_DIR_VAR: &str = "AGENTMUX_AGY_HOME";
+
+/// The agent is bound to an account of its own: a folder of its own to sign in to, not the machine's.
+pub fn has_own_account(env: &HashMap<String, String>) -> bool {
+    env.get(ACCOUNT_DIR_VAR).is_some_and(|v| !v.trim().is_empty()) && env.get(FILE_STORAGE_VAR).is_some_and(|v| v.trim() == "1")
+}
+
+/// The Google email an agy account signed in with: agy's own login log in the account's folder says it
+/// (`applyAuthResult: email=<address>, ...`). The newest log that names one wins; `None` when no log does.
+pub fn account_email(dir: &Path) -> Option<String> {
+    let logs = dir.join("antigravity-cli").join("log");
+    let mut files: Vec<_> = std::fs::read_dir(logs).ok()?.filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "log")).collect();
+    files.sort_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+    files.iter().rev().find_map(|e| email_in_log(&std::fs::read_to_string(e.path()).ok()?))
+}
+
+/// The email of the last `applyAuthResult: email=<address>,` line of an agy log.
+fn email_in_log(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        let rest = line.split("applyAuthResult: email=").nth(1)?;
+        let email = rest.split([',', ' ']).next()?.trim();
+        email.contains('@').then(|| email.to_string())
+    })
+}
+
 /// How long `agy usage` may take to answer.
 const PROBE_SECS: u64 = 10;
 
@@ -177,7 +206,8 @@ pub fn resolve_blocking(cli_path: &str) -> AgySignIn {
 /// `authenticate` step (`acp_auth`) reads. Every launch of an ACP agent goes through here (the controller's start), whichever way
 /// the pane was opened. The agent's own variables and any other harness are left as they are.
 pub fn apply_to_launch(provider: &str, cli_path: &str, env: &mut HashMap<String, String>) {
-    if provider != "agy" || chosen_by_hand(env) {
+    // An agent on an account of its own signs in to that account's folder: neither the machine's sign-in nor Google Cloud's applies.
+    if provider != "agy" || chosen_by_hand(env) || has_own_account(env) {
         return;
     }
     if let AgySignIn::Cloud { project } = resolve_blocking(cli_path) {
@@ -210,6 +240,34 @@ mod tests {
         let mut vars: HashMap<String, String> = extra.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
         vars.insert("CLOUDSDK_CONFIG".to_string(), dir.to_string_lossy().into_owned());
         move |name: &str| vars.get(name).cloned()
+    }
+
+    #[test]
+    fn an_accounts_email_is_read_from_agys_login_log() {
+        let log = "I1212 09:50:22.574854 99 server_oauth.go:314] applyAuthResult: email=a@example.com, authMethod=consumer, quotaProject=\n";
+        assert_eq!(email_in_log(log).as_deref(), Some("a@example.com"));
+        let two = format!("{log}I1212 09:51:00 99 server_oauth.go:314] applyAuthResult: email=b@example.com, authMethod=consumer\n");
+        assert_eq!(email_in_log(&two).as_deref(), Some("b@example.com"), "the last line wins");
+        assert_eq!(email_in_log("applyAuthResult: email=, authMethod=consumer"), None);
+        assert_eq!(email_in_log("nothing here"), None);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(account_email(dir.path()), None);
+        let logs = dir.path().join("antigravity-cli").join("log");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("acp-login-1-2.log"), log).unwrap();
+        std::fs::write(logs.join("acp-server-1-3.log"), "no sign-in line\n").unwrap();
+        assert_eq!(account_email(dir.path()).as_deref(), Some("a@example.com"));
+    }
+
+    #[test]
+    fn an_agent_with_an_account_of_its_own_is_never_given_the_machines_sign_in_routes() {
+        let own = env(&[("AGENTMUX_AGY_HOME", "/accounts/a1/agy"), ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")]);
+        assert!(has_own_account(&own));
+        assert!(!has_own_account(&env(&[("AGENTMUX_AGY_HOME", "/accounts/a1/agy")])), "the folder alone is the API-key case");
+        assert!(!has_own_account(&env(&[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")])));
+        let mut launch = own.clone();
+        apply_to_launch("agy", "agy", &mut launch);
+        assert_eq!(launch, own, "nothing is added to a launch on an account of its own");
     }
 
     #[test]

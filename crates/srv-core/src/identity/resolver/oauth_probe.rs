@@ -184,7 +184,7 @@ pub fn probe_oauth_status(
         // Codex keeps its sign-in in `$CODEX_HOME/auth.json`, not
         // `.credentials.json`; reading the latter marked every working
         // Codex account needs_reauth at its first spawn.
-        "codex" | "grok" | "muse" => return probe_login_file(provider, Path::new(dir), now_ms),
+        "codex" | "grok" | "muse" | "agy" => return probe_login_file(provider, Path::new(dir), now_ms),
         // Claude Code writes to `<config_dir>/.credentials.json` per
         // `docs/specs/provider-auth-isolation.md` (the agentmux-managed
         // dir is what CLAUDE_CONFIG_DIR points at).
