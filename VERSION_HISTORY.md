@@ -1,5 +1,33 @@
 # AgentMux Version History
 
+## 0.60.72 — 2026-12-12
+
+- MCP, memory, toolchain, skills and other views read their text from the language files
+- A sender told its held message was accepted is told delivered when the held urgent resend that replaced it is delivered or read
+- Pane headers: no pin or always-on-top thumbtack on any pane; both are in the pane's right-click menu
+- an agent icon model badge follows the effective model live
+- feat(atlas): every agent node shows the harness and its current model's badge
+- Track the English left in menus, command and label tables, so it can only come down
+- Agent pane menus, commands and notices read their text from the language files
+- Agent pane cards, failure rows and catalogs read their text from the language files
+- Vault, Drone, Files, Editor, Accounts and Browser menus and tables read their text from the language files
+- Status bar, element, block, audit and utility text reads from the language files
+- Window, workspace, Kanban, Swarm and system view text reads from the language files
+- Command palette, keyboard shortcuts and notifications read their text from the language files
+- Confirm and back button labels read from the language files
+- Record why each remaining untranslated string stays in English
+- Moving a maximized pane to another window tab no longer leaves the tab it came from blank
+- Kanban cards show their age in days and weeks past 48 hours, and its tooltip gives the exact age and when the card last moved
+- The status bar's MuxBus dot follows a sign-in or sign-out made in another window, without opening its panel
+- agy agents draw Google's Antigravity mark and Gemini's model mark, never a letter or the Google G
+- Browser pages no longer stay blank after switching window tabs: an overlay's clip reaches the panes of its own window, and its clear is no longer refused
+- An Antigravity (agy) agent's startup instructions fit its 24 KB rule-file limit with the Jekt rules and skills kept, the rest read from a second file; and its first Personal Memory write is no longer refused
+- fix(cef): a backend crash or restart now reaches every AgentMux window, not only the first
+- fix(srv): an agent's last-active time stays current in every window, updated at most once a minute
+- fix(srv): a Kanban card's PR, review and checks chips update as soon as a notice arrives
+- Every harness's sign-in panel opens a sign-in the person can finish: Copilot runs its real login command, the wait ends when the login terminal closes, Pi says what to type
+- Log in on a browser page no longer fails with 'Cannot read properties of undefined (reading rpcCall)', and Settings > Cloud presence waits for the page's connection
+
 ## 0.60.71 — 2026-12-10
 
 - Drone steps have a label: shown on the canvas, edited in the step's panel, saved with the graph, listed in the Drone schema, and set on every bundled template's steps
