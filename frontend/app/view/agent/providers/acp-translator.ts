@@ -87,6 +87,10 @@ export class AcpTranslator implements OutputTranslator {
             // ACP's auth_required (-32000), as Grok Build and Cline send it
             // signed out: the agent's own sign-in, which `/login` runs.
             const said = `${message}${detail}`;
+            // DeepSeek Harness has no key: its own words name an internal store and a `dsh web` page the pane cannot
+            // reach. srv files a Vault request for the key in this pane, so say what the person can do here.
+            const noKey = deepseekNoKey(said);
+            if (noKey) return [{ type: "text", content: noKey }];
             const hint = error.code === -32000 ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
             return [{ type: "text", content: `**Error:** ${said}${hint}` }];
         }
@@ -235,6 +239,16 @@ function promptUsageStats(usage: any): SessionStats {
     }
     if (output > 0) stats.output_tokens = output;
     return stats;
+}
+
+/**
+ * What the pane says in place of a harness error that it has no API key, for DeepSeek Harness only (`dsh`): its own
+ * message names its credential store and a `dsh web` page, neither of which the person can reach from here, while
+ * srv has filed a Vault request for the key and its card is in this pane. `null` for any other error.
+ */
+function deepseekNoKey(said: string): string | null {
+    if (!/llm-deepseek: no API key for provider route/.test(said)) return null;
+    return "**DeepSeek needs an API key.** Add the \"DeepSeek API key\" in the card in this pane — it is kept in the Vault, never in the agent's environment — then send your message again.";
 }
 
 /** The text of a ContentBlock (`{type: "text", text}`); "" for anything else. */
