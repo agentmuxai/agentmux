@@ -221,8 +221,9 @@ fn ends_a_question(line: &str) -> bool {
 /// was "the last 30 raw lines", which on a streaming session is mostly deltas.
 const DIGEST_MAX_ENTRIES: usize = 14;
 const DIGEST_ENTRY_MAX_CHARS: usize = 700;
-/// How much of the start of another sender's `[user]` entry survives a cut: its marker line.
-const DIGEST_MARKER_KEEP_CHARS: usize = 120;
+/// How much of the start of another sender's `[user]` entry survives a cut: its whole first line (a real jekt marker
+/// is a few hundred characters with its ids, trust and signature), up to this many.
+const DIGEST_MARKER_KEEP_CHARS: usize = 400;
 const DIGEST_MAX_CHARS: usize = 6000;
 
 /// Turns extracted entries into the text sent to the model, or `None` when there
@@ -270,7 +271,11 @@ fn clip_entry(part: &str) -> String {
     let tag_end = part.find("] ").map(|i| i + 2).unwrap_or(0);
     let body = &part[tag_end..];
     let is_not_theirs = part.starts_with("[user] ") && super::suggestion::person_text(body).is_none();
-    let head: String = if is_not_theirs { body.chars().take(DIGEST_MARKER_KEEP_CHARS).collect() } else { String::new() };
+    let head: String = if is_not_theirs {
+        body.chars().take_while(|c| *c != '\n').take(DIGEST_MARKER_KEEP_CHARS).collect()
+    } else {
+        String::new()
+    };
     let tail: String = part.chars().skip(n - (DIGEST_ENTRY_MAX_CHARS - 1 - head.chars().count())).collect();
     format!("{}{}…{}", &part[..tag_end], head, tail)
 }
@@ -796,8 +801,9 @@ mod finalize_digest_tests {
 
     #[test]
     fn a_long_jekt_is_still_not_the_persons_request_once_it_is_cut() {
-        let jekt = format!("[user] [JEKT:V=1 FROM=agenty TO=agent1 TIER=coord TRUST=host-verified]
-{} Verify release 0.60.99", "x".repeat(2000));
+        let marker = "[JEKT:V=2 FROM=agenty TO=agent1 TIER=coord DELIVERY=host TRUST=host-verified REPLY=optional MSGID=1797108877925-78344-109 PRIORITY=urgent TS=1797108877 SIG=verified KIND=work]";
+        assert!(marker.chars().count() > 150);
+        let jekt = format!("[user] {marker}\n{} Verify release 0.60.99", "x".repeat(2000));
         let digest = finalize_digest(vec![jekt, "[assistant] done".to_string()]).unwrap();
         assert!(digest.starts_with("[user] [JEKT:"));
         assert!(digest.contains("Verify release 0.60.99"));
