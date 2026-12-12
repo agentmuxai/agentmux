@@ -259,6 +259,16 @@ describe("computeMenuPosition — a right-click menu taller than the room either
         expect(res.placement.startsWith("bottom")).toBe(true);
     });
 
+    it("reads a zoomed body in screen pixels: a 600 px body at 50% zoom is 300 px and stays below the point", async () => {
+        const shell = elementWithRect(makeRect(0, 0, 200, 300));
+        const body = elementWithRect(makeRect(0, 0, 200, 300));
+        Object.defineProperty(body, "offsetHeight", { value: 600, configurable: true });
+        Object.defineProperty(body, "scrollHeight", { value: 600, configurable: true });
+        shell.appendChild(body);
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, shell);
+        expect(parseInt(res.style.top as string, 10)).toBe(458);
+    });
+
     it("still scrolls a menu taller than the window, and leaves one under an element anchor to flip", async () => {
         const tall = elementWithRect(makeRect(0, 0, 200, 2000));
         const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, tall);

@@ -338,12 +338,21 @@ export async function computeMenuPosition(
     };
 }
 
-/** A menu's whole height in screen pixels, even when its own max-height has cut it to what showed (its content's, scaled by the zoom). */
-function naturalHeight(el: HTMLElement): number {
+/** An element's own scale: its size on screen over its size in its own units (the chrome zoom, on an element that carries it). */
+function screenScale(el: HTMLElement): number {
     const shown = el.getBoundingClientRect().height;
-    const scale = el.offsetHeight > 0 && shown > 0 ? shown / el.offsetHeight : 1;
-    const content = Math.max(el.scrollHeight, (el.firstElementChild as HTMLElement | null)?.scrollHeight ?? 0);
-    return Math.max(shown, content * scale);
+    return el.offsetHeight > 0 && shown > 0 ? shown / el.offsetHeight : 1;
+}
+
+/**
+ * A menu's whole height in screen pixels, even when its own max-height has cut it to what showed. The zoom is on the
+ * body inside the shell, not on the shell, so the body's content is scaled by the body's own scale.
+ */
+function naturalHeight(el: HTMLElement): number {
+    const body = el.firstElementChild as HTMLElement | null;
+    const shown = el.getBoundingClientRect().height;
+    const content = body ? body.scrollHeight * screenScale(body) : el.scrollHeight * screenScale(el);
+    return Math.max(shown, content);
 }
 
 /** The top of a menu of `height` opened at a point: just below it, or as far up as the menu needs to sit inside `boundary`. */
