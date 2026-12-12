@@ -273,7 +273,6 @@ fn sentence_end(rest: &str, in_string: bool) -> usize {
     rest.len()
 }
 
-#[allow(clippy::too_many_arguments)]
 /// A prompt the harness has had for `silent_secs` and answered with nothing: no reply, no thought, no tool call and no end of
 /// turn. The cause is often outside AgentMux (the harness waiting on a model that never answers), so the row says what it
 /// knows and offers a retry; it is cleared by the first answer.
@@ -295,6 +294,7 @@ pub fn no_answer_yet(provider: &str, silent_secs: u64) -> AgentFailure {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build(
     code: FailureClass,
     title: &str,

@@ -29,13 +29,17 @@ pub(crate) const SILENT_AFTER_MS: i64 = 120_000;
 /// How often the controllers are looked at.
 const SCAN_SECS: u64 = 15;
 
+/// The title of the row (`agents::failure::no_answer_yet`), which says whose row it is.
+const NO_ANSWER_TITLE: &str = "No answer yet";
+
 /// The `session/update` kinds that are an answer to a prompt. The commands, modes and options a harness announces are not.
 const ANSWER_UPDATES: [&str; 5] = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"];
 
-/// Whether a line from the harness is an answer to a prompt: one of [`ANSWER_UPDATES`], or the end (or the refusal) of a
-/// prompt.
+/// Whether a line from the harness is an answer to a prompt: one of [`ANSWER_UPDATES`], or the end of a prompt (a result with a
+/// `stopReason`, which no other request's answer has). An error reply is not counted: it may answer a request that is no prompt
+/// (`session/set_mode`), and one that ends a prompt ends the turn, which takes the row off anyway.
 pub(crate) fn is_answer(line: &Value) -> bool {
-    if line.get("id").is_some() && (line.pointer("/result/stopReason").is_some() || line.get("error").is_some()) {
+    if line.get("id").is_some() && line.pointer("/result/stopReason").is_some() {
         return true;
     }
     line.pointer("/params/update/sessionUpdate").and_then(Value::as_str).is_some_and(|kind| ANSWER_UPDATES.contains(&kind))
@@ -84,6 +88,12 @@ pub(crate) fn step(now_ms: i64, pane: &Pane, flagged: Option<i64>, after_ms: i64
     }
 }
 
+/// Whether the block's stored failure is the "No answer yet" row.
+fn is_our_row(block: &crate::backend::obj::Block) -> bool {
+    crate::backend::agent_state::failure_of_block(block)
+        .is_some_and(|f| f.code == crate::agents::failure::FailureClass::NoOutput && f.title == NO_ANSWER_TITLE)
+}
+
 /// Run the watch. Never returns.
 pub async fn run(store: Arc<Store>, broker: Arc<Broker>, event_bus: Arc<EventBus>) {
     let mut ticker = tokio::time::interval(Duration::from_secs(SCAN_SECS));
@@ -120,7 +130,10 @@ pub async fn run(store: Arc<Store>, broker: Arc<Broker>, event_bus: Arc<EventBus
                     flagged.insert(block_id, since);
                 }
                 Step::Clear => {
-                    super::core::persist_last_failure(&block_id, None, &mstore, &bus);
+                    // Only the row this watch put there: a quota or other failure stored since is the real one.
+                    if store.get::<crate::backend::obj::Block>(&block_id).ok().flatten().as_ref().is_some_and(is_our_row) {
+                        super::core::persist_last_failure(&block_id, None, &mstore, &bus);
+                    }
                     flagged.remove(&block_id);
                 }
                 Step::Nothing => {}
@@ -146,12 +159,12 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_a_thought_a_tool_call_or_the_end_of_the_prompt_is_an_answer() {
+    fn a_reply_a_thought_a_tool_call_or_the_end_of_a_prompt_is_an_answer() {
         for kind in ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"] {
             assert!(is_answer(&update(kind)), "{kind}");
         }
         assert!(is_answer(&json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn" } })));
-        assert!(is_answer(&json!({ "jsonrpc": "2.0", "id": 3, "error": { "code": -32603, "message": "x" } })));
+        assert!(!is_answer(&json!({ "jsonrpc": "2.0", "id": 3, "error": { "code": -32603, "message": "x" } })), "an error may answer a request that is no prompt");
     }
 
     #[test]
