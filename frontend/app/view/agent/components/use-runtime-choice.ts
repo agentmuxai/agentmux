@@ -22,6 +22,11 @@ import { isContainerAgentMode, isContainerAgentType } from "@/util/runtime-kind"
 export interface RuntimeChoice {
     containerSupported: Accessor<boolean>;
     canPickContainer: Accessor<boolean>;
+    /**
+     * Docker has not given a definite answer yet: the first probe is out, or the last one got no answer at all (a timeout
+     * right after a reload). The Container option says it is checking then, not that Docker is missing.
+     */
+    dockerChecking?: Accessor<boolean>;
     imageAccess: Accessor<ContainerImageState>;
     /** The person chooses: remembered for next time, and the default stops following the probes. */
     pickRuntime: (v: "host" | "container") => void;
@@ -47,6 +52,10 @@ export function useRuntimeChoice(
         return status === "available" || status === "unavailable" ? status : last;
     });
     const dockerUp = () => dockerAnswer() === "available";
+    const dockerChecking = () => {
+        const state = getCapability("docker");
+        return dockerAnswer() === undefined || (dockerAnswer() === "unavailable" && state.probeFailed === true);
+    };
     const canPickContainer = () => containerSupported() && dockerUp();
     // Poll while the panel is open so starting Docker Desktop unlocks it.
     onMount(() => onCleanup(watchCapability("docker")));
@@ -113,5 +122,5 @@ export function useRuntimeChoice(
         return dockerUp() && imageAccess() === undefined;
     };
 
-    return { containerSupported, canPickContainer, imageAccess, pickRuntime, deciding };
+    return { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime, deciding };
 }
