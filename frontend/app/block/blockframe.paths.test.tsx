@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
     badgeProps: [] as { target: () => Element | undefined; blockId: string }[],
     conn: {} as Record<string, unknown>,
     theme: "dark" as string,
+    pinned: [] as string[],
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -44,6 +45,10 @@ vi.mock("@/app/store/conn-status", async (orig) => ({
 vi.mock("@/app/store/window-appearance", async (orig) => ({
     ...(await orig<Record<string, unknown>>()),
     currentWindowTheme: () => h.theme,
+}));
+vi.mock("@/app/store/pin-state", async (orig) => ({
+    ...(await orig<Record<string, unknown>>()),
+    paneIsPinned: (blockId: string) => h.pinned.includes(blockId),
 }));
 vi.mock("@/app/modals/conntypeahead", () => ({
     ChangeConnectionBlockModal: (p: (typeof h.modalProps)[number]) => {
@@ -188,6 +193,7 @@ beforeEach(() => {
     h.badgeProps.length = 0;
     h.conn = {};
     h.theme = "dark";
+    h.pinned = [];
 });
 afterEach(() => {
     cleanup();
@@ -228,6 +234,24 @@ describe("the header", () => {
         menus.opened.length = 0;
         fireEvent.contextMenu(header);
         expect(menus.opened[0].map((i) => i.label ?? i.type)).toContain("Pin to window tab");
+    });
+
+    it("marks a pinned pane with a passive pin, in the content range and not in the controls, and no other pane", () => {
+        const plain = setup({ noHeader: false, meta: { view: "term" } });
+        expect(q(plain.view.container, ".block-frame-pinned-mark")).toBeNull();
+        cleanup();
+        h.pinned = ["pinned-two"];
+        const p = setup({ noHeader: false, meta: { view: "term" }, blockId: "pinned-two" });
+        const pinnedHeader = q(p.view.container, ".block-frame-default-header") as HTMLElement;
+        const mark = q(pinnedHeader, ".block-frame-pinned-mark") as HTMLElement;
+        expect(mark).not.toBeNull();
+        expect(q(pinnedHeader, ".block-frame-header-content")!.contains(mark)).toBe(true);
+        // First in the content, so it is in view at the start of a narrow header (it scrolls with the range).
+        expect(q(pinnedHeader, ".block-frame-header-content")!.firstElementChild).toBe(mark);
+        expect(q(pinnedHeader, ".block-frame-end-icons")!.contains(mark)).toBe(false);
+        expect(mark.tagName).toBe("SPAN");
+        expect(mark.querySelector("button")).toBeNull();
+        expect(q(pinnedHeader, ".block-frame-pin")).toBeNull();
     });
 
     it("draws none of the view's own buttons in the header: after the grip comes minimize", () => {

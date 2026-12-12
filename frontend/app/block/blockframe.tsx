@@ -770,7 +770,7 @@ function BlockFrame_Header(
                 classList={{ "has-more-left": headerScroll.moreLeft(), "has-more-right": headerScroll.moreRight() }}
             >
             <div class="block-frame-header-content">
-            {preIconButtonElem()}
+            <PinnedMark blockId={props.blockId()} preview={props.preview} />{preIconButtonElem()}
             {viewIconControlElem()}
             <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <Show
@@ -841,6 +841,17 @@ function BlockFrame_Header(
                 />
             </div>
         </div>
+    );
+}
+
+/** The pin lives in the pane's menu only (no tack in the control area), so a pinned pane says so by a mark in its header, not a button. */
+function PinnedMark(props: { blockId: string; preview?: boolean }): JSX.Element {
+    return (
+        <Show when={!props.preview && paneIsPinned(props.blockId)}>
+            <span class="block-frame-pinned-mark" role="img" {...tip(t("pinMenu.pinned"), { label: true })}>
+                <i class="fa-solid fa-thumbtack" aria-hidden="true" />
+            </span>
+        </Show>
     );
 }
 

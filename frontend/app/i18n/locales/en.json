@@ -4681,6 +4681,7 @@
     "paneMenu.inspectElement": "Inspect Element",
     "pinMenu.unpin": "Unpin from window tab",
     "pinMenu.pin": "Pin to window tab",
+    "pinMenu.pinned": "Pinned to the window tab",
     "sandboxedWidget.didNotStart": "{{name}} didn't start (no hello within {{seconds}} s).",
     "sandboxedWidget.leftPage": "{{name}} left its page and was stopped.",
     "openFailed.named": "Couldn't open {{name}}",
