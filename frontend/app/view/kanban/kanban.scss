@@ -611,6 +611,12 @@ $kanban-narrow: 760px;
     color: var(--secondary-text-color);
 }
 
+// The age's hover target is larger than its text, without moving the foot: the padding is taken back by the margin.
+.kanban-card__age {
+    padding: var(--space-1) 0 var(--space-1) var(--space-2);
+    margin: calc(-1 * var(--space-1)) 0;
+}
+
 .kanban-card__actions {
     display: flex;
     gap: var(--space-1);

@@ -27,7 +27,7 @@ import { flashErrors, notificationPopoverMode, notifications, pushNotification }
 import * as MOS from "./mos";
 import { getFileSubject, onMuxEvent } from "./mps";
 import { enqueueMuxUpdate } from "./mos-update-queue";
-import { acceptMuxbusDelivery, MUXBUS_STATUS_EVENT } from "./muxbus-delivery";
+import { acceptMuxbusEvent, MUXBUS_STATUS_EVENT } from "./muxbus-delivery";
 import {
     activeTabId,
     client,
@@ -304,7 +304,7 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         MOS.updateMuxObjects(updates);
     });
     // Cloud delivery's state changed (srv `muxbus::delivery_status`).
-    onMuxEvent(MUXBUS_STATUS_EVENT, (status) => acceptMuxbusDelivery(status));
+    onMuxEvent(MUXBUS_STATUS_EVENT, (status) => acceptMuxbusEvent(status));
     onMuxEvent(WpsEvent.ViewerPaired, (d) => {
         const deviceName = String(d.device_name || t("devices.paired.unnamed"));
         setViewerPairedAtom({ deviceId: d.device_id, deviceName });

@@ -30,8 +30,11 @@ export function ageMs(ts: number, now: number): number {
     return Math.max(0, now - ts);
 }
 
+/** The age as a short label: seconds, minutes and hours up to 47h, then days up to 13d, then weeks. */
 export function formatAge(ms: number): string {
     if (ms < 60_000) return `${Math.floor(ms / 1000)}s`;
     if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m`;
-    return `${Math.floor(ms / 3_600_000)}h`;
+    if (ms < 48 * 3_600_000) return `${Math.floor(ms / 3_600_000)}h`;
+    if (ms < 14 * 86_400_000) return `${Math.floor(ms / 86_400_000)}d`;
+    return `${Math.floor(ms / (7 * 86_400_000))}w`;
 }

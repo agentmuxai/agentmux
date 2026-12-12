@@ -47,6 +47,25 @@ export function acceptMuxbusDelivery(next: unknown): void {
     setMuxbusDelivery(s as MuxBusDeliveryStatus);
 }
 
+const eventListeners = new Set<() => void>();
+
+/**
+ * Runs `listener` whenever srv says the delivery state changed (the `muxbus:status` event). The cloud session the
+ * status bar's dot and Settings read (`muxbus.status`) is fetched, not sent with the event, so each window's
+ * controller asks again here: another window's sign-in or sign-out reaches it as this event and nothing else.
+ * Returns the unsubscribe.
+ */
+export function onMuxbusStatusEvent(listener: () => void): () => void {
+    eventListeners.add(listener);
+    return () => void eventListeners.delete(listener);
+}
+
+/** The `muxbus:status` event: take its status, then tell the listeners. */
+export function acceptMuxbusEvent(next: unknown): void {
+    acceptMuxbusDelivery(next);
+    for (const listener of [...eventListeners]) listener();
+}
+
 /** `ms` as local `HH:MM`. */
 export function clockTime(ms: number): string {
     return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
