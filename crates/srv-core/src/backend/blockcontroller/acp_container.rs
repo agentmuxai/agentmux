@@ -229,10 +229,29 @@ fn error_in_pane(block_id: &str, broker: Option<&Arc<mps::Broker>>, filestore: O
     super::super::shell::handle_append_block_file(broker, block_id, ACP_OUTPUT_SUBJECT, out.as_bytes(), filestore, zone.as_deref());
 }
 
+/// The variables that make Hermes choose AWS Bedrock as its provider when it has none (its provider auto-detection).
+pub(super) const BEDROCK_SIGNALS: [&str; 8] = [
+    "AWS_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+];
+
 /// Hermes in a container (`pub(super)` for its tests): its home is a folder of the agent's own volume, and an endpoint the agent names is written into that
 /// home's `config.yaml` (`hermes_model_block`), with a loopback address changed to the one a container reaches this machine by.
 pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeConfig {
     env.insert("HERMES_HOME".to_string(), acp_start::provider_home("hermes"));
+    // Hermes with no provider chosen takes the first one it finds a credential for, and any of these makes it pick AWS
+    // Bedrock, which its container install cannot run (no boto3): the first prompt then fails with a pip hint. The AWS
+    // broker's default grant sets `AWS_PROFILE` on every container exec, so an agent that never chose Bedrock got it. A
+    // Hermes with none of them says "No LLM provider configured", which the pane answers with its sign-in.
+    for name in BEDROCK_SIGNALS {
+        env.remove(name);
+    }
     let url = env.get("OPENAI_BASE_URL").map(|u| crate::backend::container::rewrite_local_url_for_container(u.trim())).filter(|u| !u.is_empty());
     if let Some(url) = url {
         env.insert("OPENAI_BASE_URL".to_string(), url);
