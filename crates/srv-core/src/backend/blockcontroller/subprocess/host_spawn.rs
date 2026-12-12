@@ -423,7 +423,7 @@ impl SubprocessController {
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs
                         // so token_estimate stays consistent across controller types.
-                        stats.record_line(line.len(), &mstore_read);
+                        stats.record_line(line.len(), &mstore_read, &event_bus_read);
                         health_read.note_output();
 
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
