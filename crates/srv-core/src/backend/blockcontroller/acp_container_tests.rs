@@ -239,3 +239,12 @@ fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
     let with_ratio = super::super::acp_prelaunch::dsh_container_patch(Some(had), 200_000).expect("the ratio is added");
     assert!(with_ratio.starts_with(had) && with_ratio.contains("thresholdRatio"), "{with_ratio}");
 }
+
+#[test]
+fn deepseek_in_a_container_gets_its_git_settings_as_parameters_not_as_key_variables() {
+    let mut e = env(&[("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.helper"), ("GIT_CONFIG_VALUE_0", "!agentmux-git-credential")]);
+    dsh_container_env(&mut e, None);
+    assert!(!e.keys().any(|k| k.starts_with("GIT_CONFIG_KEY_") || k.starts_with("GIT_CONFIG_VALUE_")), "{e:?}");
+    assert_eq!(e["GIT_CONFIG_COUNT"], "0");
+    assert!(e["GIT_CONFIG_PARAMETERS"].contains("credential.helper"), "{e:?}");
+}

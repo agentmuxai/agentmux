@@ -338,6 +338,10 @@ pub(super) fn grok_container_env(env: &mut HashMap<String, String>) -> Vec<HomeC
 /// `key` is `None` when the Vault holds none, and nothing is written.
 pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>) -> Vec<HomeConfig> {
     env.insert("DSH_HOME".to_string(), acp_start::provider_home("dsh"));
+    // DeepSeek strips every variable with `KEY` in its name from the shells it runs, which would leave the container's git settings
+    // (`GIT_CONFIG_KEY_0` ...) half there: they go in `GIT_CONFIG_PARAMETERS` instead, as for a host launch (`acp_prelaunch::prepare_env`).
+    // The host process's own variables are not the container's, so none are read.
+    crate::backend::publish_guard::git_config_as_parameters(env, |_| None);
     // The patch that turns the session-log upload to DeepSeek off, which the host's launch writes before the harness starts and a
     // container's never reaches.
     let compact_at = crate::backend::providers::compact_at_setting();
