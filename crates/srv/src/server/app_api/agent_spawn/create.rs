@@ -125,7 +125,9 @@ pub(super) async fn make(
         identity_id: None,
         memory_id: None,
         bundle_ids: None,
-        agent_type: None,
+        // A native agent made from a template that is a container one is native from the start: the clone is checked for the
+        // runtime it is made as, not the template's.
+        agent_type: matches!(placement, Placement::Native).then(|| "host".to_string()),
         model_vendor_base_url: None,
         container_image: None,
         cli_source: None,
