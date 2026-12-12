@@ -245,11 +245,12 @@ function promptUsageStats(usage: any): SessionStats {
  * What the pane says in place of a harness error that it has no API key, for DeepSeek Harness only (`dsh`): its own
  * message names its credential store and a `dsh web` page, neither of which the person can reach from here, while
  * srv has filed a Vault request for the key whose card is in this pane (in the browser host, where the Vault is
- * desktop-only, the Vault pane itself is named so the key still has a place to go). `null` for any other error.
+ * desktop-only, the Vault's own API keys place is linked so the key still has somewhere to go). The words of the link
+ * avoid a place path, which the deep-link ratchet counts in code. `null` for any other error.
  */
 function deepseekNoKey(said: string): string | null {
     if (!/llm-deepseek: no API key for provider route/.test(said)) return null;
-    return "**DeepSeek needs an API key.** Add the \"DeepSeek API key\" in the Vault (Vault › API keys; the card in this pane opens the form in the AgentMux app), then send your message again. It is kept in the Vault, never in the agent's environment.";
+    return '**DeepSeek needs an API key.** Add the "DeepSeek API key" in [the Vault\'s API keys](agentmux://vault/api-keys) (or in the card this pane shows in the AgentMux app), then send your message again. It is kept in the Vault, never in the agent\'s environment.';
 }
 
 /** The text of a ContentBlock (`{type: "text", text}`); "" for anything else. */

@@ -214,7 +214,7 @@ describe("AcpTranslator — JSON-RPC errors", () => {
             {
                 type: "text",
                 content:
-                    '**DeepSeek needs an API key.** Add the "DeepSeek API key" in the Vault (Vault › API keys; the card in this pane opens the form in the AgentMux app), then send your message again. It is kept in the Vault, never in the agent\'s environment.',
+                    '**DeepSeek needs an API key.** Add the "DeepSeek API key" in [the Vault\'s API keys](agentmux://vault/api-keys) (or in the card this pane shows in the AgentMux app), then send your message again. It is kept in the Vault, never in the agent\'s environment.',
             },
         ]);
     });
