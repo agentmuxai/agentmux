@@ -310,98 +310,101 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     // What Escape does now, for the hint line (the stages are in keyDownHandler).
     const escapeHint = () => escapeHintText(searchTerm() !== "", !!model.activeParent(), model.openedBySplit());
 
-    // A column: the filter on top, the tiles scrolling in the middle, the hints below. Each has a
-    // row of its own, so none can sit over another however small the pane is (shortcuts.scss).
+    // A centered square, the same square as the faded logo behind it: the filter on top, the tiles
+    // scrolling in the middle, the hints below. It grows and shrinks with the pane (and with the logo)
+    // and the tiles are fractions of it, so they scale with it (shortcuts.scss).
     return (
         <div class="shortcuts-view" style={{ zoom: zoom() }}>
-            {/* Faded logo behind the tiles, as in an empty Editor */}
-            <EmptyPaneLogo />
-            <div class="shortcuts-top">
-                <div class="w-full max-w-[420px] flex">
-                    <FilterInput
-                        value={searchTerm()}
-                        onInput={(q) => model.searchTerm._set(q)}
-                        onKeyDown={keydownWrapper(model.keyDownHandler.bind(model))}
-                        inputRef={(el) => (model.inputRef.current = el)}
-                        placeholder={t("shortcuts.filter")}
-                        testId="shortcuts-filter"
-                    />
-                </div>
-                {/* Breadcrumb — shown only once drilled into a parent widget
-                    (e.g. "Messengers"). Escape does the same thing; this is the
-                    mouse-driven equivalent for discoverability. */}
-                <Show when={model.activeParent()}>
-                    {(parent) => (
-                        <div
-                            class="mt-2 flex items-center gap-1 text-secondary text-xs cursor-pointer hover:text-foreground"
-                            onClick={() => model.goBack()}
-                        >
-                            <i class="fa-solid fa-chevron-left" />
-                            <span>{parent().label}</span>
-                        </div>
-                    )}
-                </Show>
-            </div>
-            <div class="shortcuts-scroll">
-                {/* Grid of widgets */}
-                <div ref={gridRef!} class="shortcuts-grid" data-testid="shortcuts-grid">
-                    <For each={filteredWidgets()}>
-                        {(widget, index) => (
+            <div class="shortcuts-square" data-testid="shortcuts-square">
+                {/* Faded logo behind the tiles, as in an empty Editor; it fills the square */}
+                <EmptyPaneLogo />
+                <div class="shortcuts-top">
+                    <div class="w-full max-w-[420px] flex">
+                        <FilterInput
+                            value={searchTerm()}
+                            onInput={(q) => model.searchTerm._set(q)}
+                            onKeyDown={keydownWrapper(model.keyDownHandler.bind(model))}
+                            inputRef={(el) => (model.inputRef.current = el)}
+                            placeholder={t("shortcuts.filter")}
+                            testId="shortcuts-filter"
+                        />
+                    </div>
+                    {/* Breadcrumb — shown only once drilled into a parent widget
+                        (e.g. "Messengers"). Escape does the same thing; this is the
+                        mouse-driven equivalent for discoverability. */}
+                    <Show when={model.activeParent()}>
+                        {(parent) => (
                             <div
-                                onClick={(e) => void model.handleWidgetSelect(widget, { forceNew: e.shiftKey })}
-                                {...tip(widget.description || widget.label)}
-                                class={clsx(
-                                    "shortcuts-tile rounded-md text-center",
-                                    "transition-colors duration-150",
-                                    index() === selectedIndex()
-                                        ? "bg-highlightbg text-foreground"
-                                        : "bg-hover hover:bg-highlightbg text-secondary hover:text-foreground"
-                                )}
+                                class="mt-2 flex items-center gap-1 text-secondary text-xs cursor-pointer hover:text-foreground"
+                                onClick={() => model.goBack()}
                             >
-                                <div class="shortcuts-tile-icon relative" style={{ color: widgetEntryColor(widget, "identity") }}>
-                                    <i class={makeIconClass(widget.icon, true, { defaultIcon: "window-maximize" })} />
-                                    <Show when={model.isParentWidget(widget)}>
-                                        <i class="fa-solid fa-chevron-right absolute -right-2.5 top-1/2 -translate-y-1/2 text-[8px] opacity-60" />
-                                    </Show>
-                                </div>
-                                <Show when={!isBlank(widget.label)}>
-                                    <div class="shortcuts-tile-label">{widget.label}</div>
-                                </Show>
+                                <i class="fa-solid fa-chevron-left" />
+                                <span>{parent().label}</span>
                             </div>
                         )}
-                    </For>
-                </div>
-            </div>
-            <div
-                class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-foreground"
-                data-testid="shortcuts-hints"
-            >
-                <Show
-                    when={filteredWidgets().length > 0}
-                    fallback={
-                        <span>
-                            {t("shortcuts.noMatch", { term: searchTerm() })} <Kbd>{t("shortcuts.key.esc")}</Kbd> {t("shortcuts.noMatchClear")}
-                        </span>
-                    }
-                >
-                    <span class="inline-flex items-center gap-1">
-                        <Kbd>↑</Kbd>
-                        <Kbd>↓</Kbd>
-                        <Kbd>←</Kbd>
-                        <Kbd>→</Kbd>
-                        <span class="ml-1">{t("shortcuts.hint.move")}</span>
-                    </span>
-                    <span class="inline-flex items-center gap-1.5">
-                        <Kbd>{t("shortcuts.key.enter")}</Kbd> {t("shortcuts.hint.open")}
-                    </span>
-                    <Show when={escapeHint()}>
-                        {(hint) => (
-                            <span class="inline-flex items-center gap-1.5">
-                                <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
-                            </span>
-                        )}
                     </Show>
-                </Show>
+                </div>
+                <div class="shortcuts-scroll">
+                    {/* Grid of widgets */}
+                    <div ref={gridRef!} class="shortcuts-grid" data-testid="shortcuts-grid">
+                        <For each={filteredWidgets()}>
+                            {(widget, index) => (
+                                <div
+                                    onClick={(e) => void model.handleWidgetSelect(widget, { forceNew: e.shiftKey })}
+                                    {...tip(widget.description || widget.label)}
+                                    class={clsx(
+                                        "shortcuts-tile rounded-md text-center",
+                                        "transition-colors duration-150",
+                                        index() === selectedIndex()
+                                            ? "bg-highlightbg text-foreground"
+                                            : "bg-hover hover:bg-highlightbg text-secondary hover:text-foreground"
+                                    )}
+                                >
+                                    <div class="shortcuts-tile-icon relative" style={{ color: widgetEntryColor(widget, "identity") }}>
+                                        <i class={makeIconClass(widget.icon, true, { defaultIcon: "window-maximize" })} />
+                                        <Show when={model.isParentWidget(widget)}>
+                                            <i class="fa-solid fa-chevron-right absolute -right-2.5 top-1/2 -translate-y-1/2 text-[8px] opacity-60" />
+                                        </Show>
+                                    </div>
+                                    <Show when={!isBlank(widget.label)}>
+                                        <div class="shortcuts-tile-label">{widget.label}</div>
+                                    </Show>
+                                </div>
+                            )}
+                        </For>
+                    </div>
+                </div>
+                <div
+                    class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-foreground"
+                    data-testid="shortcuts-hints"
+                >
+                    <Show
+                        when={filteredWidgets().length > 0}
+                        fallback={
+                            <span>
+                                {t("shortcuts.noMatch", { term: searchTerm() })} <Kbd>{t("shortcuts.key.esc")}</Kbd> {t("shortcuts.noMatchClear")}
+                            </span>
+                        }
+                    >
+                        <span class="inline-flex items-center gap-1">
+                            <Kbd>↑</Kbd>
+                            <Kbd>↓</Kbd>
+                            <Kbd>←</Kbd>
+                            <Kbd>→</Kbd>
+                            <span class="ml-1">{t("shortcuts.hint.move")}</span>
+                        </span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <Kbd>{t("shortcuts.key.enter")}</Kbd> {t("shortcuts.hint.open")}
+                        </span>
+                        <Show when={escapeHint()}>
+                            {(hint) => (
+                                <span class="inline-flex items-center gap-1.5">
+                                    <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
+                                </span>
+                            )}
+                        </Show>
+                    </Show>
+                </div>
             </div>
         </div>
     );

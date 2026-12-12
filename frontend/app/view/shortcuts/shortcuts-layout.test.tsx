@@ -71,11 +71,18 @@ afterEach(() => {
 });
 
 describe("Shortcuts pane: layout", () => {
-    it("is a column of the filter, the tiles and the hints, each in a row of its own", () => {
+    it("is one centered square, the background logo's square, holding the filter, the tiles and the hints", () => {
         const { root } = mountPane();
-        const rows = Array.from(root.children).map((c) => c.className.split(" ")[0]);
-        expect(rows.filter((c) => c.startsWith("shortcuts-"))).toEqual(["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"]);
-        const [top, scroll, hints] = ["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"].map((c) => root.querySelector(`.${c}`)!);
+        // The view holds only the square; the logo and the three rows live inside it, so the logo and
+        // the buttons are one square (and shortcuts.scss sizes both from the same value).
+        expect(Array.from(root.children).map((c) => c.className.split(" ")[0])).toEqual(["shortcuts-square"]);
+        const square = root.querySelector(".shortcuts-square") as HTMLElement;
+        expect(square.querySelector(":scope > .empty-pane-logo")).not.toBeNull();
+        const rows = Array.from(square.children)
+            .map((c) => c.className.split(" ")[0])
+            .filter((c) => c.startsWith("shortcuts-") && c !== "shortcuts-square");
+        expect(rows).toEqual(["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"]);
+        const [top, scroll, hints] = ["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"].map((c) => square.querySelector(`.${c}`)!);
         expect(top.contains(screen.getByTestId("shortcuts-filter-input"))).toBe(true);
         expect(scroll.contains(screen.getByTestId("shortcuts-grid"))).toBe(true);
         expect(hints.contains(screen.getByTestId("shortcuts-grid"))).toBe(false);
