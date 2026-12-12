@@ -50,7 +50,7 @@ export type LaunchPhase =
     | { kind: "opening-login-terminal" }
     /** Covers both tier 1's "opened" completion poll and tier 3's terminal
      *  completion poll — both are a 5-minute CheckCliAuthCommand loop. */
-    | { kind: "waiting-for-login-completion"; deadlineMs: number }
+    | { kind: "waiting-for-login-completion"; deadlineMs: number; hint?: string }
     | { kind: "verifying" }
     /** Phase 3 finished with GetControllerStatus's shellprocstatus === "init"
      *  — this agent has never run a turn before. */
@@ -82,7 +82,8 @@ export function formatPhaseLabel(phase: LaunchPhase | null | undefined, nowMs: n
         case "opening-login-terminal":
             return "Opening login terminal";
         case "waiting-for-login-completion":
-            return `Waiting for you to finish logging in… up to ${formatCountdownCompact(phase.deadlineMs - nowMs)}`;
+            // `hint`: what to do in the window the CLI opened, for one that shows no link or code (Pi).
+            return `Waiting for you to finish logging in… up to ${formatCountdownCompact(phase.deadlineMs - nowMs)}${phase.hint ? `. ${phase.hint}` : ""}`;
         case "verifying":
             return "Verifying login";
         case "fresh-ready":

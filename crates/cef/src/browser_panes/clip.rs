@@ -124,29 +124,22 @@ impl BrowserPaneManager {
             GetAncestor, GetWindowRect, GA_ROOT,
         };
 
-        // What this clip is scoped to. A caller that names no window (the legacy `window_label: ""`)
-        // clips every pane, as it always has. A clip that NAMES a window which cannot be resolved is
-        // refused: its overlay rects are in that window's client coordinates, so applying them to
-        // every live pane punches its holes into panes of other windows — a browser pane in a
-        // floating window showed a full-height hole from another window's overlay this way (#49748).
-        let scope = resolve_clip_scope(state, window_label);
-        if scope == ClipScope::Nothing {
-            tracing::info!(
-                window = window_label,
-                overlays = overlay_rects.len(),
-                "[pane-airspace] clip refused: it names a window that is not known, so it would clip every pane"
-            );
-            return;
-        }
-        let requesting_top_level: *mut std::ffi::c_void = match scope {
-            ClipScope::Window(top) => top as *mut std::ffi::c_void,
-            _ => std::ptr::null_mut(),
-        };
-
+        // What this clip is scoped to: the panes created in `window_label`, by the window each pane's entry
+        // records (`BrowserPaneEntry::window_label`). A caller that names no window (the legacy
+        // `window_label: ""`) clips every pane, as it always has. A clip that names a window with no pane
+        // clips nothing: its overlay rects are in that window's client coordinates, so applying them to
+        // another window's panes punches its holes into them — a browser pane in a floating window showed a
+        // full-height hole from another window's overlay this way (#49748).
+        //
+        // Not resolved from the window's HWND: `host.window_handle()` of a Views window's browser is only
+        // valid on the CEF UI thread, and this runs on a tokio worker. Every clip from there was refused,
+        // the clear that ends an overlay included, while `reapply_hwnd_clip` (UI thread) kept applying the
+        // overlays last stored: a window-tab switch's cover left the pages it covered cut away for good.
+        let every_label = state.live_browser_pane_labels();
+        let labels = if window_label.is_empty() { every_label.clone() } else { state.host_state.lock().live_pane_labels_in(window_label) };
         // Phase H.1.b + H.2.b — labels via reducer-aware helper; per-label
         // browser lookup via reducer-aware helper. Drops the held-across-loop
         // legacy lock; each iteration now snapshots independently.
-        let labels = state.live_browser_pane_labels();
         for label in &labels {
             let browser = match state.get_browser(label) {
                 Some(b) => b,
@@ -162,13 +155,7 @@ impl BrowserPaneManager {
             }
             let pane_hwnd = hwnd_raw.0 as *mut std::ffi::c_void;
 
-            trace_floater_pane(window_label, label, pane_hwnd, requesting_top_level, overlay_rects);
-            // Window-scope filter: skip panes whose top-level HWND differs from the requesting
-            // window's. A scope of `EveryPane` is the legacy caller, which names no window.
-            let pane_top = unsafe { GetAncestor(pane_hwnd as _, GA_ROOT) as isize };
-            if !clip_applies(scope, pane_top) {
-                continue;
-            }
+            trace_floater_pane(window_label, label, pane_hwnd, overlay_rects);
 
             // App-owned wrapper HWND (browser_pane::wrapper — see its module
             // doc and SPEC_BROWSER_PANE_WINDOWS_TEARDOWN_SPIKE_2026_07_03.md)
@@ -264,7 +251,7 @@ impl BrowserPaneManager {
                 // breaking this translation. GA_ROOT walks past any number
                 // of intermediate layers to the actual top-level window,
                 // which is what "main window client coords" means here —
-                // same pattern already used above for requesting_top_level.
+                // same pattern as `trace_floater_pane`.
                 let parent = GetAncestor(pane_hwnd as _, GA_ROOT);
                 if parent.is_null() {
                     continue;
@@ -390,7 +377,7 @@ impl BrowserPaneManager {
         // dropped entry only means the next clip for a (re)created pane applies
         // fresh — which is correct.
         if let Some(mut cache) = lock_clip_cache(state, on_ui_thread) {
-            cache.retain(|k, _| labels.iter().any(|l| l == k));
+            cache.retain(|k, _| every_label.iter().any(|l| l == k));
         }
         tracing::info!(
             pane_count = labels.len(),
@@ -538,7 +525,6 @@ fn trace_floater_pane(
     window_label: &str,
     label: &str,
     pane_hwnd: *mut std::ffi::c_void,
-    requesting_top_level: *mut std::ffi::c_void,
     overlay_rects: &[(i32, i32, i32, i32)],
 ) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
@@ -549,7 +535,6 @@ fn trace_floater_pane(
     tracing::info!(
         window_label,
         pane = %label,
-        requesting_top_level = (requesting_top_level as isize),
         pane_top = (pane_top as isize),
         overlays = overlay_rects.len(),
         "[browser-bounds] floater overlay clip: pane considered"
@@ -813,92 +798,4 @@ pub(crate) fn apply_overlay_clip_on_ui_thread(
         .insert(window_label.to_string(), overlay_rects.to_vec());
     apply_overlay_clip_views(state, window_label, overlay_rects, passive);
     true
-}
-
-/// What a clip's `window_label` scopes it to. A clip carries overlay rects in ONE window's client
-/// coordinates; which panes may receive them is decided here, never by the rects being plausible.
-#[cfg(any(target_os = "windows", test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClipScope {
-    /// A caller that names no window (`window_label: ""`): every pane, as it was before window scoping.
-    EveryPane,
-    /// One window's panes, by the window's top-level HWND (the label resolved to it).
-    Window(isize),
-    /// The label names a window that cannot be resolved (a stale label, or a window whose browser is
-    /// not registered yet — mid-reload, just promoted from a pool window): nothing at all.
-    Nothing,
-}
-
-/// `window_label`'s scope, given the top-level HWND it resolved to (`None`: it did not resolve).
-#[cfg(any(target_os = "windows", test))]
-pub(crate) fn clip_scope(window_label: &str, resolved_top_level: Option<isize>) -> ClipScope {
-    if window_label.is_empty() {
-        return ClipScope::EveryPane;
-    }
-    match resolved_top_level {
-        Some(top) => ClipScope::Window(top),
-        None => ClipScope::Nothing,
-    }
-}
-
-/// Whether a pane whose top-level HWND is `pane_top` may receive a clip with this `scope`.
-#[cfg(any(target_os = "windows", test))]
-pub(crate) fn clip_applies(scope: ClipScope, pane_top: isize) -> bool {
-    match scope {
-        ClipScope::EveryPane => true,
-        ClipScope::Window(top) => top == pane_top,
-        ClipScope::Nothing => false,
-    }
-}
-
-/// What a clip from `window_label` is scoped to, resolving the window's top-level HWND from the browser
-/// this host has registered under that label. `ClipScope::Nothing` when the label names no window it knows.
-#[cfg(target_os = "windows")]
-fn resolve_clip_scope(state: &AppState, window_label: &str) -> ClipScope {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
-
-    if window_label.is_empty() {
-        return ClipScope::EveryPane;
-    }
-    // Phase H.2.b — reducer-aware lookup with fallback.
-    let hwnd = state.get_browser(window_label).and_then(|b| b.host()).map(|host| host.window_handle());
-    match hwnd {
-        Some(h) if !h.0.is_null() => {
-            clip_scope(window_label, Some(unsafe { GetAncestor(h.0 as _, GA_ROOT) as isize }))
-        }
-        _ => clip_scope(window_label, None),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_clip_naming_a_known_window_reaches_only_that_windows_panes() {
-        let scope = clip_scope("main", Some(0x1234));
-        assert_eq!(scope, ClipScope::Window(0x1234));
-        assert!(clip_applies(scope, 0x1234));
-        assert!(!clip_applies(scope, 0x9999), "a pane of another window keeps its own region");
-    }
-
-    #[test]
-    fn a_clip_naming_no_window_still_reaches_every_pane() {
-        // The legacy caller: it does not know its window. Unchanged behaviour, kept on purpose.
-        assert_eq!(clip_scope("", None), ClipScope::EveryPane);
-        assert_eq!(clip_scope("", Some(0x1234)), ClipScope::EveryPane);
-        assert!(clip_applies(ClipScope::EveryPane, 0x1234));
-    }
-
-    #[test]
-    fn a_clip_whose_window_is_not_known_reaches_no_pane() {
-        // A label that does not resolve (a window mid-reload, or just promoted from a pool window):
-        // its rects are in another window's client coordinates. Applying them to every pane is how a
-        // browser pane in a floating window got a hole cut out of it from another window's overlay
-        // (#49748); the clip is refused instead.
-        let scope = clip_scope("floating-55ff641e80684ca2ad1df6240445e50f", None);
-        assert_eq!(scope, ClipScope::Nothing);
-        assert!(!clip_applies(scope, 0x1234));
-        assert!(!clip_applies(scope, 0));
-    }
 }

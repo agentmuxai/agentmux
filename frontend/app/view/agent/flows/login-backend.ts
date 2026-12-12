@@ -33,6 +33,9 @@ export interface LoginStatus {
     /** Bumped by every `start`: a different value means a newer login replaced
      *  the one a caller started. */
     generation: number;
+    /** The terminal window of a terminal sign-in: false once the person closed it. Absent or null when the host cannot
+     *  tell (srv's own login, an older host, a shell that has not started yet). */
+    terminal_open?: boolean | null;
 }
 
 /** Where the user signs in; a device-code login also has the code to enter there. */

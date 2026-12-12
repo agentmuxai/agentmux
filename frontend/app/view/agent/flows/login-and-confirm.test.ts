@@ -80,6 +80,7 @@ describe("logInAndConfirm — outcomes that settle inside runProviderLogin", () 
         ["terminal-cli-signed-in", undefined, { kind: "signed-in", email: null }],
         ["inapp-timeout", undefined, { kind: "not-detected", stage: "inapp" }],
         ["terminal-timeout", undefined, { kind: "not-detected", stage: "terminal" }],
+        ["terminal-closed", undefined, { kind: "not-detected", stage: "terminal-closed" }],
         ["terminal-unavailable", undefined, { kind: "unavailable" }],
     ] as const)("%s (account %j) → %j", async (outcome, account, expected) => {
         providerLogin(outcome, account as [string, string] | undefined);

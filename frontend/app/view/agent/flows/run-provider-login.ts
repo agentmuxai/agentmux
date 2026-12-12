@@ -179,6 +179,7 @@ export type ProviderLoginOutcome =
     | "terminal-success" // tier 3: terminal login completed and was detected
     | "terminal-cli-signed-in" // tier 3, cli-managed provider: the CLI's own check passed; there is no account to save
     | "terminal-timeout" // tier 3: terminal opened, but no login within 5 min (or cancelled)
+    | "terminal-closed" // tier 3: the person closed the terminal before a login was detected
     | "terminal-unavailable"; // tier 3 itself couldn't open (e.g. unsupported platform)
 
 async function finalizeAccount(
@@ -261,18 +262,24 @@ async function pollForCliAuthReady(
     authCheckArgs: string[],
     authEnv: Record<string, string>,
     isCancelled: () => boolean,
-    opts: { pollMs?: number; timeoutMs?: number } = {},
-): Promise<boolean> {
+    opts: { pollMs?: number; timeoutMs?: number; terminalClosed?: () => Promise<boolean> } = {},
+): Promise<CliAuthWait> {
     const pollMs = opts.pollMs ?? 5_000;
     const timeoutMs = opts.timeoutMs ?? 5 * 60 * 1_000;
     const deadline = performance.now() + timeoutMs;
     let first = true;
+    let closed = false;
     while (performance.now() < deadline) {
-        if (isCancelled()) return false;
-        // Check-then-sleep (not sleep-then-check) — see the doc comment.
-        if (!first) {
-            await sleep(pollMs);
-            if (isCancelled()) return false;
+        if (isCancelled()) return "timeout";
+        // Check-then-sleep (not sleep-then-check) — see the doc comment. The sleep is in one-second steps so a
+        // terminal the person closes ends the wait within a second, not at the next check.
+        if (!first && !closed) {
+            const until = performance.now() + pollMs;
+            while (!closed && performance.now() < until) {
+                await sleep(Math.min(1_000, until - performance.now()));
+                if (isCancelled()) return "timeout";
+                closed = (await opts.terminalClosed?.()) ?? false;
+            }
         }
         first = false;
         try {
@@ -281,12 +288,37 @@ async function pollForCliAuthReady(
                 { cli_path: cliPath, auth_check_args: authCheckArgs, auth_env: authEnv },
                 { timeout: 10000 },
             );
-            if (result.authenticated) return true;
+            if (result.authenticated) return "ready";
         } catch {
             // keep polling on transient RPC errors
         }
+        // One check after the window closed: a sign-in finished in its last second still counts.
+        if (closed) return "closed";
     }
-    return false;
+    return "timeout";
+}
+
+/** How a wait on a CLI's sign-in ended: it signed in, the terminal it ran in was closed first, or time ran out. */
+type CliAuthWait = "ready" | "closed" | "timeout";
+
+/** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
+function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean): Promise<CliAuthWait> {
+    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: signInTerminalClosed });
+}
+
+/** How a terminal sign-in ended: `signedIn` when the CLI said so, else closed or out of time. */
+function terminalOutcome(wait: CliAuthWait, signedIn: ProviderLoginOutcome = "terminal-success"): ProviderLoginOutcome {
+    if (wait === "ready") return signedIn;
+    return wait === "closed" ? "terminal-closed" : "terminal-timeout";
+}
+
+/** Whether the host says the sign-in terminal was closed. Unknown (an older host, srv's own login) is not closed. */
+async function signInTerminalClosed(): Promise<boolean> {
+    try {
+        return (await loginBackend().status()).terminal_open === false;
+    } catch {
+        return false;
+    }
 }
 
 /** Ceiling on the awaited in-app login session (`awaitTier1Completion`).
@@ -633,13 +665,12 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     if (minted) {
         // One completion strategy for every provider now (see terminalEnv
         // above): ask the CLI whether it's authenticated IN THE ISOLATED DIR.
-        const ready = await pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, terminalEnv, isCancelled);
-        if (!ready) return "terminal-timeout";
+        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled);
+        if (wait !== "ready") return terminalOutcome(wait);
     } else if (p.provider.authType === "cli-managed" && p.provider.authCheckCommand.length > 0) {
         // The CLI keeps its own login (Pi): ask it, in the env the terminal
         // got, and there is no account to save.
-        const ready = await pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, terminalEnv, isCancelled);
-        return ready ? "terminal-cli-signed-in" : "terminal-timeout";
+        return terminalOutcome(await waitForTerminalSignIn(p, terminalEnv, isCancelled), "terminal-cli-signed-in");
     } else {
         // Not oauth-class (or the dir mint itself failed) — nothing to poll
         // for and nothing to persist; the terminal opened, but there's no

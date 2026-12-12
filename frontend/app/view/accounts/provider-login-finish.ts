@@ -110,6 +110,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
         case "terminal-timeout":
             s.setError("Opened a terminal window, but no login was detected within 5 minutes.");
             break;
+        case "terminal-closed":
+            s.setError("The login terminal was closed before a login was detected. Try again.");
+            break;
         case "terminal-unavailable":
             s.setError(
                 "Couldn't start a browser login or open a terminal window. The provider's CLI may also not be installed correctly (see the host log).",

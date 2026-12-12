@@ -27,6 +27,9 @@ import {
 const SAVE_FAILED_NOTICE =
     "Your login succeeded, but AgentMux couldn't save the account record. Try again in a moment.";
 
+const TERMINAL_CLOSED_NOTICE =
+    "The login terminal was closed before a login was detected. Click “Login Again” to start over.";
+
 /** The notice each failed pane login leaves, and whether a cancel hides it
  *  (the user left the flow; there is nothing wrong to report). */
 interface FailureView {
@@ -63,6 +66,7 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
         case "not-detected":
             if (via === "terminal") {
                 // A terminal login has no link stages.
+                if (failure.stage === "terminal-closed") return view(TERMINAL_CLOSED_NOTICE, true);
                 return failure.stage === "terminal"
                     ? view(
                           "No login detected after 5 minutes. Complete the login in the terminal, then click “Login Again”.",
@@ -91,6 +95,8 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                             "Complete the login in that terminal, then click “Login Again”.",
                         true,
                     );
+                case "terminal-closed":
+                    return view(TERMINAL_CLOSED_NOTICE, true);
             }
     }
 }
@@ -114,7 +120,7 @@ function loginPhaseFor(
         case "fallback":
             return { kind: "opening-login-terminal" };
         case "awaiting-completion":
-            return { kind: "waiting-for-login-completion", deadlineMs: step.deadlineMs };
+            return { kind: "waiting-for-login-completion", deadlineMs: step.deadlineMs, hint: step.hint };
     }
 }
 

@@ -517,6 +517,52 @@ describe("runProviderLogin", () => {
         expect(deadlineMs).toBeLessThanOrEqual(before + 5 * 60 * 1000 + 1000);
     });
 
+    it("ends the wait within seconds when the person closes the sign-in terminal, instead of running out the five minutes", async () => {
+        vi.useFakeTimers();
+        hub.runCliLogin.mockResolvedValue(null);
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        // The host reports the terminal open for two looks, then closed.
+        hub.getCliLoginStatus
+            .mockResolvedValueOnce({ active: false, credential_changed: false, generation: 1, terminal_open: true })
+            .mockResolvedValueOnce({ active: false, credential_changed: false, generation: 1, terminal_open: true })
+            .mockResolvedValue({ active: false, credential_changed: false, generation: 1, terminal_open: false });
+        const onTierChange = vi.fn();
+
+        const promise = runProviderLogin({
+            provider: claude,
+            cliPath: "x",
+            authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            onTierChange,
+        });
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        // Resolved long before the five-minute deadline, and not as a timeout.
+        await expect(promise).resolves.toBe("terminal-closed");
+    });
+
+    it("a terminal the host cannot report on (null, or no field) is not taken for closed", async () => {
+        vi.useFakeTimers();
+        hub.runCliLogin.mockResolvedValue(null);
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        hub.getCliLoginStatus.mockResolvedValue({ active: false, credential_changed: false, generation: 1, terminal_open: null });
+
+        const promise = runProviderLogin({
+            provider: claude,
+            cliPath: "x",
+            authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+        let settled = false;
+        void promise.then(() => (settled = true));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await expect(promise).resolves.toBe("terminal-timeout");
+    });
+
     it("existingAccountId is threaded through to tier 3's account minting — reconnects the SAME account instead of minting a new one (reagent P1: retries were orphaning a new account every time)", async () => {
         hub.runCliLogin.mockResolvedValue(null);
 
