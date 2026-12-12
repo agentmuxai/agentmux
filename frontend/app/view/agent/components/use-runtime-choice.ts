@@ -104,6 +104,11 @@ export function useRuntimeChoice(
                 : "host",
         );
     });
+    // A harness with no container build runs natively, whatever was picked before the harness changed: a person who chose Container
+    // for one harness and then picked another (Antigravity, Gemini, Copilot) would otherwise submit a container agent of it.
+    createEffect(() => {
+        if (!containerSupported() && draft.runtime() === "container") draft.setRuntime("host");
+    });
     const pickRuntime = (v: "host" | "container") => {
         draft.runtimeTouched = true;
         draft.setRuntime(v);
