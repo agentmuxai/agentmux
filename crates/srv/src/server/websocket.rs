@@ -54,6 +54,10 @@ fn srv_info_event(info: crate::srv_info::SrvInfo) -> serde_json::Value {
     crate::backend::eventbus::EventBus::typed_frame::<crate::backend::mps_events::SrvInfo>(&info)
 }
 
+fn lan_instances_event(instances: Vec<crate::backend::lan::discovery::LanInstance>) -> serde_json::Value {
+    crate::backend::eventbus::EventBus::typed_frame::<crate::backend::mps_events::LanInstances>(&crate::backend::lan::discovery::LanInstanceList(instances))
+}
+
 pub(super) async fn handle_ws(
     State(state): State<AppState>,
     session: Option<Extension<super::local_session::SessionId>>,
@@ -230,7 +234,7 @@ impl WsConn {
     }
 }
 
-/// What a connecting client is sent first: the `config` event, then `srvinfo`.
+/// What a connecting client is sent first: the `config` event, `srvinfo`, then the LAN peers.
 async fn send_greeting(socket: &mut WebSocket, state: &AppState) {
     // The "config" wave event goes via the RPC eventrecv path so the frontend populates
     // fullConfigAtom (and shows the widget bar). The frontend only processes events via:
@@ -251,6 +255,12 @@ async fn send_greeting(socket: &mut WebSocket, state: &AppState) {
     // the machine, whose names and paths the UI shows and builds.
     let info = crate::srv_info::srv_info(&state.version, &state.hostname);
     if let Ok(msg) = serde_json::to_string(&srv_info_event(info)) {
+        let _ = socket.send(Message::Text(msg.into())).await;
+    }
+
+    // LAN discovery announces only when the peer list changes, so a window opened
+    // after the last change would show "no peers" until the next one.
+    if let Ok(msg) = serde_json::to_string(&lan_instances_event(state.lan_discovery.get_instances())) {
         let _ = socket.send(Message::Text(msg.into())).await;
     }
 }
@@ -1302,6 +1312,15 @@ mod tests {
         assert_eq!(ev["data"]["command"], "eventrecv");
         assert_eq!(ev["data"]["data"]["event"], "srvinfo");
         assert_eq!(ev["data"]["data"]["data"]["version"], "1.2.3");
+    }
+
+    #[test]
+    fn lan_instances_event_carries_the_peers_on_the_eventrecv_path() {
+        let ev = super::lan_instances_event(Vec::new());
+        assert_eq!(ev["eventtype"], "rpc");
+        assert_eq!(ev["data"]["command"], "eventrecv");
+        assert_eq!(ev["data"]["data"]["event"], "laninstances");
+        assert!(ev["data"]["data"]["data"].is_array());
     }
 }
 
