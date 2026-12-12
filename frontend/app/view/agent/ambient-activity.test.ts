@@ -92,6 +92,14 @@ describe("personRequests", () => {
         expect(personRequests(nodes)).toEqual(["msg 4", "msg 5", "msg 6", "msg 7", "msg 8", "msg 9"]);
     });
 
+    it("keeps both ends of a message past the cap, so an instruction after a long paste survives", () => {
+        const [clipped] = personRequests([user(`${"x".repeat(6000)} now ship release 0.60.72 to 3 hosts`)]);
+        expect(clipped.length).toBe(4001);
+        expect(clipped.startsWith("xxx")).toBe(true);
+        expect(clipped.endsWith("now ship release 0.60.72 to 3 hosts")).toBe(true);
+        expect(personRequests([user("y".repeat(4000))])[0]).toBe("y".repeat(4000));
+    });
+
     it("is empty when the person has said nothing in the pane", () => {
         expect(personRequests([jekt("from an agent", "incoming"), said("Hello.")])).toEqual([]);
     });
