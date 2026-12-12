@@ -459,7 +459,7 @@ describe("the provider the template resolves to", () => {
     });
 
     it("tells a template whose resolved provider has no container image that it runs natively", async () => {
-        vi.mocked(resolveEffectiveLaunchProvider).mockResolvedValue("codex");
+        vi.mocked(resolveEffectiveLaunchProvider).mockResolvedValue("gemini");
         renderForm();
         await settle();
         expect(screen.getByText("Claude Code can only run as a Native agent.")).toBeTruthy();

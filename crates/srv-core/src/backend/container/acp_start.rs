@@ -33,11 +33,12 @@ pub fn runs_in_container(provider_id: &str) -> bool {
     HARNESSES.contains(&crate::backend::providers::resolve_provider_alias(provider_id))
 }
 
-/// Whether a harness has a container build at all: Claude Code, which the image carries, and the ACP harnesses that run from a
-/// shared copy of their CLI. Every other harness (Codex, Gemini, Copilot, DeepSeek) stays native. The New Agent form's
-/// `containerSupported` is the same list (`defaults/cli-catalog.ts`).
+/// Whether a harness has a container build at all: Claude Code and Codex, whose CLI the first start installs from npm into the
+/// agent's own volume and which run one `exec` per turn (`container::cli`), and the ACP harnesses that run from a shared copy of
+/// their CLI. Every other harness (Gemini, Copilot) stays native. The New Agent form's `containerSupported` is the same list
+/// (`defaults/cli-catalog.ts`).
 pub fn has_container_build(provider_id: &str) -> bool {
-    crate::backend::providers::resolve_provider_alias(provider_id) == "claude" || runs_in_container(provider_id)
+    matches!(crate::backend::providers::resolve_provider_alias(provider_id), "claude" | "codex") || runs_in_container(provider_id)
 }
 
 /// What a new agent is told when it is asked to run in a container and its harness has no container build: the line the New

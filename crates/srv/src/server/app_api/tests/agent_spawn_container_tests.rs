@@ -150,10 +150,10 @@ fn a_new_agent_defaults_to_a_container_unless_the_setting_says_native() {
 #[test]
 fn only_claude_code_and_the_acp_harnesses_with_a_shared_cli_run_in_a_container() {
     assert!(has_container_image("claude"));
-    for harness in ["hermes", "opencode", "pi", "grok", "dsh"] {
+    for harness in ["codex", "hermes", "opencode", "pi", "grok", "dsh"] {
         assert!(has_container_image(harness), "{harness}");
     }
-    for other in ["codex", "gemini", "copilot", ""] {
+    for other in ["gemini", "copilot", ""] {
         assert!(!has_container_image(other), "{other}");
     }
 }
@@ -171,19 +171,30 @@ async fn a_call_that_says_nothing_stays_as_its_source_when_there_is_no_docker() 
 
 #[test]
 fn a_harness_with_no_container_build_is_refused_a_container_before_anything_is_made() {
-    let host = test_agent_def("tpl-host", "tpl-host", "codex", "host", 1, "");
-    let boxed = test_agent_def("tpl-box", "tpl-box", "codex", "container", 1, "");
+    let host = test_agent_def("tpl-host", "tpl-host", "gemini", "host", 1, "");
+    let boxed = test_agent_def("tpl-box", "tpl-box", "gemini", "container", 1, "");
     let plan = Placement::Container(ContainerPlan { image: DEFAULT_AGENT_IMAGE.to_string(), memory_mb: None, cpus: None });
-    // Codex has none: asked for, or followed from a container source, on a route or not, it is refused with the form's line.
-    for (placement, source, on_route) in [(&plan, &host, false), (&plan, &host, true), (&Placement::AsSource, &boxed, false)] {
-        let e = placement.container_refusal(source, "codex", "Codex CLI", on_route).unwrap_err();
+    // Gemini has none: asked for, or followed from a container source, it is refused with the form's line.
+    for (placement, source) in [(&plan, &host), (&Placement::AsSource, &boxed)] {
+        let e = placement.container_refusal(source, "gemini", "Gemini CLI", false).unwrap_err();
         assert_eq!(e.status, StatusCode::BAD_REQUEST);
-        assert!(e.message.contains("Codex CLI can only run as a Native agent"), "{}", e.message);
+        assert!(e.message.contains("Gemini CLI can only run as a Native agent"), "{}", e.message);
     }
     // On the host it goes on, and so does a harness that has a container build.
-    assert!(Placement::Native.container_refusal(&boxed, "codex", "Codex CLI", true).is_ok());
-    assert!(Placement::AsSource.container_refusal(&host, "codex", "Codex CLI", true).is_ok());
-    for harness in ["claude", "pi", "grok"] {
+    assert!(Placement::Native.container_refusal(&boxed, "gemini", "Gemini CLI", false).is_ok());
+    assert!(Placement::AsSource.container_refusal(&host, "gemini", "Gemini CLI", false).is_ok());
+    for harness in ["claude", "codex", "pi", "grok", "dsh"] {
         assert!(plan.container_refusal(&host, harness, harness, false).is_ok(), "{harness}");
     }
+}
+
+#[test]
+fn a_codex_agent_in_a_container_is_refused_only_a_model_route() {
+    let host = test_agent_def("tpl-host", "tpl-host", "codex", "host", 1, "");
+    let plan = Placement::Container(ContainerPlan { image: DEFAULT_AGENT_IMAGE.to_string(), memory_mb: None, cpus: None });
+    let e = plan.container_refusal(&host, "codex", "Codex CLI", true).unwrap_err();
+    assert_eq!(e.status, StatusCode::BAD_REQUEST);
+    assert!(e.message.contains("can't use a model route yet") && e.message.contains("Run it on the host"), "{}", e.message);
+    assert!(plan.container_refusal(&host, "codex", "Codex CLI", false).is_ok());
+    assert!(Placement::Native.container_refusal(&host, "codex", "Codex CLI", true).is_ok());
 }

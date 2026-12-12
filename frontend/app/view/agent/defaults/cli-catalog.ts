@@ -84,9 +84,11 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         popoverMarkdown:
             "OpenAI's coding agent. Fast and focused — good at small, well-defined tasks and quick refactors. Can work on several files in parallel. Uses your OpenAI account.",
         hostSupported: true,
-        // No container build: the image does not carry Codex. srv refuses a container Codex agent the same way
-        // (`acp_start::has_container_build`), so the two lists stay one.
-        containerSupported: false,
+        // The first start installs the CLI from npm into the agent's own volume, and a turn is one `exec`
+        // (`container::cli`). srv's list is the same (`acp_start::has_container_build`). Not the default: its sign-in is an
+        // account's, which is never carried into a container. A model route is not usable in a container yet (srv says so).
+        containerSupported: true,
+        containerByDefault: false,
     },
     {
         provider: "gemini",
