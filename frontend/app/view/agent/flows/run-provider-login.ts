@@ -302,8 +302,8 @@ async function pollForCliAuthReady(
 type CliAuthWait = "ready" | "closed" | "timeout";
 
 /** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
-function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean): Promise<CliAuthWait> {
-    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: signInTerminalClosed });
+function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal) });
 }
 
 /** How a terminal sign-in ended: `signedIn` when the CLI said so, else closed or out of time. */
@@ -312,10 +312,11 @@ function terminalOutcome(wait: CliAuthWait, signedIn: ProviderLoginOutcome = "te
     return wait === "closed" ? "terminal-closed" : "terminal-timeout";
 }
 
-/** Whether the host says the sign-in terminal was closed. Unknown (an older host, srv's own login) is not closed. */
-async function signInTerminalClosed(): Promise<boolean> {
+/** Whether the host says the sign-in terminal (the number `openTerminal` answered) was closed. Unknown (an older host,
+ *  srv's own login) is not closed. */
+async function signInTerminalClosed(terminal?: number): Promise<boolean> {
     try {
-        return (await loginBackend().status()).terminal_open === false;
+        return (await loginBackend().status(terminal)).terminal_open === false;
     } catch {
         return false;
     }
@@ -647,15 +648,15 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         terminalEnv[p.provider.authConfigDirEnvVar] = minted.dir;
     }
 
+    let terminal: number | undefined;
     try {
-        await loginBackend().openTerminal(p.cliPath, p.provider.authLoginCommand, terminalEnv);
+        terminal = await loginBackend().openTerminal(p.cliPath, p.provider.authLoginCommand, terminalEnv);
     } catch (err: any) {
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";
     }
     p.log("auth", "a terminal window opened — complete the login there");
-    // Matches pollForCliAuthReady's own default timeoutMs below (the call
-    // passes no custom one) — if that default ever changes, this display value
+    // Matches pollForCliAuthReady's own default timeoutMs below (the call passes no custom one) — if that default ever changes, this display value
     // must move with it. It used to name a second sibling,
     // pollForGlobalLoginSeed, which was deleted with the seed-from-global path
     // 2026-08-31; there is one poll here now, not two.
@@ -665,12 +666,12 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     if (minted) {
         // One completion strategy for every provider now (see terminalEnv
         // above): ask the CLI whether it's authenticated IN THE ISOLATED DIR.
-        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled);
+        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal);
         if (wait !== "ready") return terminalOutcome(wait);
     } else if (p.provider.authType === "cli-managed" && p.provider.authCheckCommand.length > 0) {
         // The CLI keeps its own login (Pi): ask it, in the env the terminal
         // got, and there is no account to save.
-        return terminalOutcome(await waitForTerminalSignIn(p, terminalEnv, isCancelled), "terminal-cli-signed-in");
+        return terminalOutcome(await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal), "terminal-cli-signed-in");
     } else {
         // Not oauth-class (or the dir mint itself failed) — nothing to poll
         // for and nothing to persist; the terminal opened, but there's no
