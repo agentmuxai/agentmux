@@ -1054,7 +1054,7 @@ fn capture_cred_baseline(
 /// first credential probe (a present-but-expired token still reports
 /// "authenticated" — see force-login.ts's doc comment) and reap the login
 /// child before the user ever finished authorizing.
-pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+pub fn get_cli_login_status(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let active = state
         .cli_login_active
         .load(std::sync::atomic::Ordering::SeqCst);
@@ -1084,7 +1084,7 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
         .cli_login_generation
         .load(std::sync::atomic::Ordering::SeqCst);
     // `terminal_open`: false once the person closed the sign-in terminal, null when that cannot be told.
-    Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation, "terminal_open": super::login_terminal_watch::terminal_open() }))
+    Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation, "terminal_open": super::login_terminal_watch::terminal_open(args.get("watch").and_then(|v| v.as_u64())) }))
 }
 
 /// Spawn the CLI login command in a NEW visible console window so the OS can
@@ -1142,14 +1142,12 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
     // detection, its browser-open call and its "Paste code here" prompt all
     // need them (login_console.rs).
     #[cfg(windows)]
-    super::login_terminal_watch::watch_console(super::login_console::spawn(&cmd_str, &auth_env)?);
+    let watch = super::login_terminal_watch::watch_console(super::login_console::spawn(&cmd_str, &auth_env)?);
 
     #[cfg(target_os = "macos")]
-    {
-        // `open -a Terminal` can't carry env vars or a shell command directly,
-        // so write a disposable script and open Terminal.app on that instead.
+    let watch = {
+        // `open -a Terminal` can't carry env vars or a shell command directly: write a disposable script, open Terminal.app on it.
         // The script self-deletes on exit so repeated logins don't litter tmp.
-        //
         // reagent P1 on #2255: the old name (`agentmux-login-{pid}.command`,
         // just the host process's own PID) is CONSTANT for the process's
         // whole lifetime — a second login attempt (a different agent, or a
@@ -1163,7 +1161,8 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
             std::process::id(),
             uuid::Uuid::new_v4(),
         ));
-        let mut script = format!("#!/bin/sh\n{}\n", super::login_terminal_watch::watch_prelude());
+        let (prelude, watch) = super::login_terminal_watch::watch_prelude();
+        let mut script = format!("#!/bin/sh\n{prelude}\n");
         for (k, v) in &auth_env {
             script.push_str(&format!("export {}={}\n", k, agentmux_common::shell_quote::posix_single_quote(v)));
         }
@@ -1190,14 +1189,13 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
             .args(["-a", "Terminal", script_path.to_string_lossy().as_ref()])
             .spawn()
             .map_err(|e| format!("open_login_terminal: spawn failed: {e}"))?;
-    }
+        watch
+    };
 
     #[cfg(target_os = "linux")]
-    {
-        // No single terminal emulator is guaranteed present; try common ones
-        // in order and use whichever spawns successfully. `-e` runs the
-        // command and the shell stays open after exit so any CLI error is
-        // visible instead of the window vanishing immediately.
+    let watch = {
+        // No single terminal emulator is guaranteed present; try common ones in order and use whichever spawns.
+        // `-e` runs the command and the shell stays open after exit so any CLI error is visible.
         //
         // reagent P2 on #2255: single-instance terminal emulators like
         // gnome-terminal proxy the "open a window" request to an
@@ -1212,8 +1210,8 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
         for (k, v) in &auth_env {
             export_prelude.push_str(&format!("export {}='{}'; ", k, v.replace('\'', "'\\''")));
         }
-        let watch = super::login_terminal_watch::watch_prelude();
-        let sh_cmd = format!("{watch}{export_prelude}{cmd_str}; echo; echo '[login finished — press Enter to close]'; read _");
+        let (prelude, watch) = super::login_terminal_watch::watch_prelude();
+        let sh_cmd = format!("{prelude}{export_prelude}{cmd_str}; echo; echo '[login finished — press Enter to close]'; read _");
         let mut spawned = false;
         for (bin, prefix_args) in super::cli_login_terminal::linux_terminal_candidates(std::env::var("TERMINAL").ok().as_deref()) {
             let mut command = std::process::Command::new(bin);
@@ -1233,9 +1231,10 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
                     .to_string(),
             );
         }
-    }
+        watch
+    };
 
-    Ok(serde_json::json!({ "opened": true }))
+    Ok(serde_json::json!({ "opened": true, "watch": watch }))
 }
 
 /// Best-effort kill of a child process by PID — `SIGTERM` on Unix (an

@@ -714,12 +714,13 @@ declare global {
             authConfigDirEnvVar?: string
         ) => Promise<string | null>;
         cancelCliLogin: () => Promise<void>;
-        getCliLoginStatus: () => Promise<{ active: boolean; credential_changed: boolean; generation: number }>;
+        /** `watch`: the terminal number `openLoginTerminal` answered, to learn whether that terminal is still open. */
+        getCliLoginStatus: (watch?: number) => Promise<{ active: boolean; credential_changed: boolean; generation: number; terminal_open?: boolean | null }>;
         openLoginTerminal: (
             cliPath: string,
             loginArgs: string[],
             authEnv: Record<string, string>
-        ) => Promise<{ opened: boolean }>;
+        ) => Promise<{ opened: boolean; watch?: number }>;
         listen: <T = any>(event: string, callback: (payload: T) => void) => Promise<() => void>;
         startCrossDrag: (
             dragType: "pane" | "tab",
