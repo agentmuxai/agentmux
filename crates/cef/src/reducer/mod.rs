@@ -225,6 +225,16 @@ impl Default for HostState {
 }
 
 impl HostState {
+    /// The labels of the live browser panes created in window `window_label`, by the window each entry records.
+    /// What an overlay clip from that window may reach (`browser_panes/clip.rs`).
+    pub fn live_pane_labels_in(&self, window_label: &str) -> Vec<String> {
+        self.browser_panes
+            .values()
+            .filter(|e| matches!(e.lifecycle, crate::state::BrowserPaneLifecycle::Live) && e.window_label == window_label)
+            .map(|e| e.label.clone())
+            .collect()
+    }
+
     /// Initial state. `background_service_enabled` comes from the caller
     /// (`AppState::default` reads `AGENTMUX_BACKGROUND_SERVICE`) so the reducer
     /// never reads the environment.
