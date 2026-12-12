@@ -231,6 +231,15 @@ describe("launch-phase-state: cancel mid-login", () => {
         expect(events).toContainEqual({ type: "login-failed", id: 1, failure, notice: null });
     });
 
+    it("a cancel takes the sign-in link down at once, not when the flow ends", () => {
+        const { state } = run([
+            { type: "LoginRequested", via: "relogin", retryAfterLogin: false },
+            { type: "AuthUrlSet", url: "https://claude.com/authorize" },
+            { type: "CancelRequested" },
+        ]);
+        expect(state.authUrl).toBeNull();
+    });
+
     it("a cancelled in-app session still drops its dead URL box", () => {
         const { state } = run([
             { type: "LoginRequested", via: "relogin", retryAfterLogin: false },

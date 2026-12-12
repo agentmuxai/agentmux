@@ -87,7 +87,7 @@ export function LiveLine(props: {
                 {summary.rightText()}
                 <Show when={summary.showCancelLogin()}>
                     <Button
-                        variant="link"
+                        density="compact"
                         class="agent-working-row-cancel-login"
                         onClick={() => row.onCancelLogin?.()}
                     >
