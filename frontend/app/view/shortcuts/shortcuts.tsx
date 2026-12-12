@@ -268,6 +268,48 @@ function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: b
     return openedBySplit ? t("shortcuts.hint.close") : null;
 }
 
+/** The keys row at the bottom of the square: what the arrows and Enter do, or how to clear a filter that matched nothing. */
+function ShortcutsHints(props: {
+    filtered: () => WidgetConfigType[];
+    term: () => string;
+    escapeHint: () => string | null;
+}): JSX.Element {
+    return (
+        <div
+            class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-foreground"
+            data-testid="shortcuts-hints"
+        >
+            <Show
+                when={props.filtered().length > 0}
+                fallback={
+                    <span>
+                        {t("shortcuts.noMatch", { term: props.term() })} <Kbd>{t("shortcuts.key.esc")}</Kbd>{" "}
+                        {t("shortcuts.noMatchClear")}
+                    </span>
+                }
+            >
+                <span class="inline-flex items-center gap-1">
+                    <Kbd>↑</Kbd>
+                    <Kbd>↓</Kbd>
+                    <Kbd>←</Kbd>
+                    <Kbd>→</Kbd>
+                    <span class="ml-1">{t("shortcuts.hint.move")}</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                    <Kbd>{t("shortcuts.key.enter")}</Kbd> {t("shortcuts.hint.open")}
+                </span>
+                <Show when={props.escapeHint()}>
+                    {(hint) => (
+                        <span class="inline-flex items-center gap-1.5">
+                            <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
+                        </span>
+                    )}
+                </Show>
+            </Show>
+        </div>
+    );
+}
+
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
  *  labels, the filter and the hints all scale with it; 1 when not given. */
 function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }): JSX.Element {
@@ -374,37 +416,7 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
                         </For>
                     </div>
                 </div>
-                <div
-                    class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-foreground"
-                    data-testid="shortcuts-hints"
-                >
-                    <Show
-                        when={filteredWidgets().length > 0}
-                        fallback={
-                            <span>
-                                {t("shortcuts.noMatch", { term: searchTerm() })} <Kbd>{t("shortcuts.key.esc")}</Kbd> {t("shortcuts.noMatchClear")}
-                            </span>
-                        }
-                    >
-                        <span class="inline-flex items-center gap-1">
-                            <Kbd>↑</Kbd>
-                            <Kbd>↓</Kbd>
-                            <Kbd>←</Kbd>
-                            <Kbd>→</Kbd>
-                            <span class="ml-1">{t("shortcuts.hint.move")}</span>
-                        </span>
-                        <span class="inline-flex items-center gap-1.5">
-                            <Kbd>{t("shortcuts.key.enter")}</Kbd> {t("shortcuts.hint.open")}
-                        </span>
-                        <Show when={escapeHint()}>
-                            {(hint) => (
-                                <span class="inline-flex items-center gap-1.5">
-                                    <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
-                                </span>
-                            )}
-                        </Show>
-                    </Show>
-                </div>
+                <ShortcutsHints filtered={filteredWidgets} term={searchTerm} escapeHint={escapeHint} />
             </div>
         </div>
     );
