@@ -113,10 +113,8 @@ mod tests {
 
     #[test]
     fn a_pid_that_is_gone_is_closed() {
-        let mut child = std::process::Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
-        let pid = child.id();
-        child.wait().unwrap();
-        let (_dir, path) = pid_file(&pid.to_string());
+        // The largest pid there can be: no process has it (kill answers ESRCH).
+        let (_dir, path) = pid_file(&i32::MAX.to_string());
         assert_eq!(look(&path), Some(false));
     }
 
