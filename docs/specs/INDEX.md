@@ -274,6 +274,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12`](SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md) | SPEC: Antigravity (agy) agents get accounts, as Claude Code's do | active | 2026-12-12 |  |
 | [`SPEC_HOST_GRANT_HOLDERS_2026_12_10`](SPEC_HOST_GRANT_HOLDERS_2026_12_10.md) | A host agent's credential works from that agent's processes | draft | 2026-12-10 |  |
 | [`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09`](SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md) | Spec: ACP agents run in containers (Hermes first, then the other ACP harnesses) | active | 2026-12-09 |  |
 | [`SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09`](SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09.md) | Spec: A new agent's first reply says it is an AgentMux agent and gives three or four pointers (task #49636) | active | 2026-12-09 |  |
