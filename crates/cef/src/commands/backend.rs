@@ -164,7 +164,7 @@ pub async fn restart_backend(state: Arc<AppState>) -> Result<serde_json::Value, 
         "ws": result.ws_endpoint,
         "web": result.web_endpoint,
     });
-    crate::events::emit_event_from_state(&state, "backend-ready", &payload);
+    crate::events::emit_event_to_top_level_windows(&state, "backend-ready", &payload);
 
     tracing::info!(
         "[restart_backend] backend restarted: ws={} web={}",
