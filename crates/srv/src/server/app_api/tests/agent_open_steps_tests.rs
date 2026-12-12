@@ -115,6 +115,21 @@ fn a_host_agent_opens_persistent_and_a_container_agent_opens_a_subprocess() {
     assert_eq!(open_controller_type(&container, claude()).unwrap(), "subprocess");
 }
 
+/// A container agent of a harness that has no copy in the container (agy here) is refused with where it runs, not opened
+/// as a Claude turn that dies with "claude: command not found" (#49916). One that does run there is driven by ACP.
+#[test]
+fn a_container_agent_of_an_acp_harness_with_no_container_copy_is_refused_and_one_with_a_copy_is_not() {
+    let agy = providers::get_provider("agy").expect("agy is a provider");
+    let boxed = test_agent_def("agent-ct-agy", "Boxed agy", "agy", "container", 1, "");
+    let why = open_controller_type(&boxed, agy).unwrap_err();
+    assert!(why.contains("agy runs on this computer, not in a container") && why.contains("Native"), "{why}");
+    let on_host = test_agent_def("agent-ct-agy2", "Host agy", "agy", "host", 1, "");
+    assert_eq!(open_controller_type(&on_host, agy).unwrap(), "acp");
+    let hermes = providers::get_provider("hermes").expect("hermes is a provider");
+    let boxed_hermes = test_agent_def("agent-ct-hermes", "Boxed hermes", "hermes", "container", 1, "");
+    assert_eq!(open_controller_type(&boxed_hermes, hermes).unwrap(), "acp");
+}
+
 #[tokio::test]
 async fn nothing_is_resumed_when_there_is_no_shared_registry() {
     let mut def = test_agent_def("agent-resume-1", "Resume One", "claude", "host", 1, "");
