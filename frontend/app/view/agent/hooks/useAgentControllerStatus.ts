@@ -523,7 +523,7 @@ async function runLoginAndConfirm(
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).
         ...(via === "relogin" ? { awaitTier1Completion: true } : {}),
         onTierChange: (event) => {
-            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: prov.terminalLoginHint });
+            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: event.tier === "polling" ? prov.terminalLoginHint : undefined });
         },
     });
 }
