@@ -807,6 +807,7 @@ declare global {
         "cmd:closeonexitforce"?: boolean;
         "cmd:closeonexitdelay"?: number;
         "cmd:nowsh"?: boolean;
+        "cmd:nolocalbrowser"?: boolean;
         "cmd:args"?: string[];
         "cmd:shell"?: boolean;
         "cmd:allowconnchange"?: boolean;

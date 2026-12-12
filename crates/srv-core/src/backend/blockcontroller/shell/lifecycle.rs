@@ -377,6 +377,10 @@ impl ShellController {
     /// settings, the block's own (an agent's current identity in), the strip.
     pub(super) fn apply_cmd_env(&self, c: &mut CommandBuilder, block_meta: &MetaMapType) {
         cmd_env_overrides(&self.live_settings(), &self.with_agent_identity(block_meta)).apply_to(c);
+        // A sign-in terminal on a headless server: the CLI opens no browser on the server's own desktop.
+        if crate::backend::obj::meta_get_bool(block_meta, crate::backend::pane_env::META_KEY_NO_LOCAL_BROWSER, false) {
+            crate::backend::pane_env::apply_no_local_browser_pty(c);
+        }
     }
 
     /// Ends a start that was refused before anything ran: the pane is done,

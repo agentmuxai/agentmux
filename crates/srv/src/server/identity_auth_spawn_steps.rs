@@ -173,6 +173,8 @@ fn spawn_piped_child(login: &Login) -> Option<tokio::process::Child> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // On a headless server the login opens no browser of its own: the person signs in from the link in their page.
+    crate::backend::pane_env::apply_no_local_browser(&mut cmd);
     // CREATE_NO_WINDOW: console-flash suppression, see crates/common/src/cli.rs
     #[cfg(windows)]
     {
@@ -371,6 +373,7 @@ fn start_pty(login: &Login) -> Option<Started> {
     for (k, v) in &login.auth_env {
         cmd.env(k, v);
     }
+    crate::backend::pane_env::apply_no_local_browser_pty(&mut cmd);
     if let Ok(cwd) = std::env::current_dir() {
         cmd.cwd(cwd);
     }

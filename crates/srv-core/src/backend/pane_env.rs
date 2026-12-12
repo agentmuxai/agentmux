@@ -236,6 +236,47 @@ pub fn sanitize_external_command(cmd: &mut tokio::process::Command) {
     cmd.env(NESTING_SENTINEL_KEY, "1");
 }
 
+/// On a login terminal's block meta: the CLI is not to open a browser on this computer (`no_local_browser`).
+pub const META_KEY_NO_LOCAL_BROWSER: &str = "cmd:nolocalbrowser";
+
+/// What a login child is given so that it opens no browser on a headless server's own desktop, where nobody sees it and a sign-in
+/// page is left open in the server user's default profile. The person signs in from the link AgentMux shows in their own browser.
+/// `(set, remove)`: `BROWSER` is a command that does nothing (`xdg-open` and most CLIs run it instead of a browser), and the
+/// display variables are gone, so a CLI that looks for a screen finds none. Nothing for a desktop AgentMux, whose person is at the
+/// screen, and nothing on Windows, where neither variable decides.
+pub fn no_local_browser(hostless: bool, windows: bool) -> (Vec<(&'static str, &'static str)>, Vec<&'static str>) {
+    if !hostless || windows {
+        return (Vec::new(), Vec::new());
+    }
+    (vec![("BROWSER", "true")], vec!["DISPLAY", "WAYLAND_DISPLAY"])
+}
+
+fn local_browser_kept() -> (Vec<(&'static str, &'static str)>, Vec<&'static str>) {
+    no_local_browser(agentmux_common::server_kind::server_kind().is_hostless(), cfg!(windows))
+}
+
+/// [`no_local_browser`] for a login child run with tokio.
+pub fn apply_no_local_browser(cmd: &mut tokio::process::Command) {
+    let (set, remove) = local_browser_kept();
+    for (k, v) in set {
+        cmd.env(k, v);
+    }
+    for k in remove {
+        cmd.env_remove(k);
+    }
+}
+
+/// [`no_local_browser`] for a PTY command (the login's own, or the sign-in terminal's).
+pub fn apply_no_local_browser_pty(c: &mut portable_pty::CommandBuilder) {
+    let (set, remove) = local_browser_kept();
+    for (k, v) in set {
+        c.env(k, v);
+    }
+    for k in remove {
+        c.env_remove(k);
+    }
+}
+
 /// `sanitize_external_command` for a PTY command.
 pub fn sanitize_external_pty_command(c: &mut portable_pty::CommandBuilder) {
     for key in all_agentmux_keys() {
@@ -1066,5 +1107,19 @@ mod tests {
         std::env::set_var("AGENTMUX_TEST_ONLY_LEAK", "1");
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
+    }
+}
+
+#[cfg(test)]
+mod no_local_browser_tests {
+    use super::no_local_browser;
+
+    #[test]
+    fn a_headless_server_gives_a_login_no_browser_and_no_screen_and_a_desktop_gives_it_nothing() {
+        let (set, remove) = no_local_browser(true, false);
+        assert_eq!(set, vec![("BROWSER", "true")]);
+        assert_eq!(remove, vec!["DISPLAY", "WAYLAND_DISPLAY"]);
+        assert_eq!(no_local_browser(false, false), (Vec::new(), Vec::new()), "the person at a desktop sees its browser");
+        assert_eq!(no_local_browser(true, true), (Vec::new(), Vec::new()), "neither variable decides on Windows");
     }
 }
