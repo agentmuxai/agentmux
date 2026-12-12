@@ -10,7 +10,8 @@
 
 import { getApi } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
-import { getLayoutModelForStaticTab } from "@/layout/index";
+import { makeORef } from "@/app/store/mos";
+import { ObjectService } from "@/app/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { sleep } from "@/util/util";
@@ -39,13 +40,16 @@ export interface LoginStatus {
     terminal_open?: boolean | null;
 }
 
-/** Whether the pane `blockId` is still in the tab. Unknown (no block, no layout yet) is open: nothing then ends a wait early. */
-function paneIsOpen(blockId: string | undefined): boolean {
+/** Whether the pane `blockId` still exists: srv is asked, so it holds for any tab, a floating pane included, and a closed pane
+ *  (by the person, or by itself after the CLI exited) is gone. Only srv's own "not found" says it is gone: any other answer or
+ *  failure is "open", so nothing ends a wait early. */
+async function paneIsOpen(blockId: string | undefined): Promise<boolean> {
     if (!blockId) return true;
     try {
-        return getLayoutModelForStaticTab().getNodeByBlockId(blockId) != null;
-    } catch {
+        await ObjectService.GetObject(makeORef("block", blockId));
         return true;
+    } catch (e) {
+        return !/not found/i.test(String((e as Error)?.message ?? e));
     }
 }
 
@@ -181,7 +185,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             noteCodeDelivered();
         },
         async status(terminal) {
-            const terminal_open = terminal === undefined ? undefined : paneIsOpen(terminals.get(terminal));
+            const terminal_open = terminal === undefined ? undefined : await paneIsOpen(terminals.get(terminal));
             if (!sessionId) return { active: false, credential_changed: false, generation, terminal_open };
             const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";

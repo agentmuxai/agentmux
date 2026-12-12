@@ -14,9 +14,15 @@ vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
 }));
 
 const openPanes = vi.hoisted(() => new Set<string>());
-vi.mock("@/layout/index", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("@/layout/index")>()),
-    getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => (openPanes.has(id) ? { id } : undefined) }),
+const getObject = vi.hoisted(() =>
+    vi.fn(async (oref: string) => {
+        if (openPanes.has(oref.replace(/^block:/, ""))) return { oid: oref };
+        throw new Error(`not found: ${oref}`);
+    }),
+);
+vi.mock("@/app/store/services", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/app/store/services")>()),
+    ObjectService: { GetObject: getObject },
 }));
 
 import { __test, loginBackend, type LoginStart } from "./login-backend";
@@ -211,6 +217,10 @@ describe("srv login terminal: is it still open", () => {
         expect(await backend.status(watch)).toMatchObject({ terminal_open: false });
         // No number, nothing to say: it is not "closed".
         expect((await backend.status()).terminal_open).toBeUndefined();
+        // A failed lookup is not "gone": srv down or slow ends no wait.
+        openPanes.add("block-1");
+        getObject.mockRejectedValueOnce(new Error("connection reset"));
+        expect(await backend.status(watch)).toMatchObject({ terminal_open: true });
     });
 });
 
