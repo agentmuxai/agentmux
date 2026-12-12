@@ -146,17 +146,8 @@ pub fn build_config_files(
     let instructions_filename = crate::backend::providers::get_provider(provider_id)
         .and_then(|p| p.startup_instructions_filename);
     if let Some(filename) = instructions_filename {
-        let text = instructions_parts.join("");
-        // A harness that reads only so much of its startup file (agy: 24,000 bytes a rule file) gets the file composed to
-        // fit, and the rest in a second file the first one lists and points to, never cut off at the end.
-        let (text, overflow) = match crate::backend::startup_fit::startup_file_cap(provider_id) {
-            Some(cap) => crate::backend::startup_fit::fit(&text, cap),
-            None => (text, None),
-        };
-        files.push(AgentConfigFile { filename: filename.to_string(), content: text });
-        if let Some(content) = overflow {
-            files.push(AgentConfigFile { filename: crate::backend::startup_fit::STARTUP_OVERFLOW_FILENAME.to_string(), content });
-        }
+        // A harness that reads only so much of its startup file (agy) gets it composed to fit, the rest in a second file.
+        files.extend(crate::backend::startup_fit::startup_files(filename, provider_id, instructions_parts.join("")));
     }
 
     // ----------------------------------------------------------------

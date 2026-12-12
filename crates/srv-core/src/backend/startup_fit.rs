@@ -45,6 +45,19 @@ pub fn is_startup_overflow_filename(path: &str) -> bool {
     path == STARTUP_OVERFLOW_FILENAME
 }
 
+/// The files of a launch for the startup instructions `text`: the startup file `filename`, composed to fit what the harness
+/// of `provider_id` reads from it, and the second file when some of it did not fit.
+pub fn startup_files(filename: &str, provider_id: &str, text: String) -> Vec<crate::backend::agent_config::AgentConfigFile> {
+    use crate::backend::agent_config::AgentConfigFile;
+    let (text, overflow) = match startup_file_cap(provider_id) {
+        Some(cap) => fit(&text, cap),
+        None => (text, None),
+    };
+    let mut files = vec![AgentConfigFile { filename: filename.to_string(), content: text }];
+    files.extend(overflow.map(|content| AgentConfigFile { filename: STARTUP_OVERFLOW_FILENAME.to_string(), content }));
+    files
+}
+
 /// `text` as the startup file (at most `cap` bytes) and, when it did not fit, the file for the rest.
 pub fn fit(text: &str, cap: usize) -> (String, Option<String>) {
     if text.len() <= cap {
