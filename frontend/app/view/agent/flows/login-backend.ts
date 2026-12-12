@@ -24,6 +24,17 @@ export interface LoginStart {
     authEnv: Record<string, string>;
     requiresTty: boolean;
     authConfigDirEnvVar: string;
+    /** The login opens with a question, which the app answers with Enter (`ProviderDefinition.loginEnterFirst`). */
+    enterFirst?: boolean;
+}
+
+/** How long a login that asks a question first has to reach it before the app answers. */
+const ENTER_FIRST_MS = 1_500;
+
+/** Enter for a login that asks a question first, only while that login still runs (an answer to none would be saved as a token). */
+async function answerFirstQuestion(providerId: string): Promise<void> {
+    const status = await getApi().getCliLoginStatus().catch(() => null);
+    if (status?.active) await getApi().setProviderAuth(providerId, "").catch(() => {});
 }
 
 export interface LoginStatus {
@@ -86,6 +97,7 @@ function noteCodeDelivered(): void {
 const hostBackend: LoginBackend = {
     start: async (p) => {
         forgetCode();
+        if (p.enterFirst) setTimeout(() => void answerFirstQuestion(p.providerId), ENTER_FIRST_MS);
         const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar);
         return url ? { url } : null;
     },
@@ -149,6 +161,9 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             });
             if (await overtaken(mine, id)) return SUPERSEDED;
             sessionId = id;
+            if (p.enterFirst) {
+                setTimeout(() => void rpc.AuthSubmitCallbackCommand(client(), { sessionId: id, callbackUrl: "" }).catch(() => {}), ENTER_FIRST_MS);
+            }
             if (authUrl) return { url: authUrl };
             const deadline = Date.now() + URL_CAPTURE_MS;
             while (Date.now() < deadline) {

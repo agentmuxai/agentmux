@@ -89,7 +89,10 @@ fn patterns_for(provider_id: &str) -> &'static [LineMatcher] {
         // API-key providers don't OAuth — these patterns never match.
         // Listed here so the dispatch is exhaustive and adding a new
         // provider always lands a code edit in this table.
-        "pi" => &[],
+        // Pi fronts other companies' sign-ins: Claude and ChatGPT print an OAuth link, GitHub Copilot (and ChatGPT
+        // without a browser) a link and a code on one line. Any other link it prints is still not read as OAuth
+        // (`is_api_key_provider`).
+        "pi" => &[match_pi_device_code, match_pi_url],
         _ => &[],
     }
 }
@@ -196,6 +199,22 @@ fn match_copilot_device_code(line: &str) -> Option<AuthPatternMatch> {
         });
     }
     None
+}
+
+/// `pi auth login github-copilot` and `pi auth login openai-codex --no-browser` print
+/// "Open https://github.com/login/device and enter code: ABCD-1234" (ChatGPT's code is `ABCD-12345`).
+fn match_pi_device_code(line: &str) -> Option<AuthPatternMatch> {
+    let verification_url = extract_first_https_url(line)?;
+    let (_, after) = line.split_once("enter code")?;
+    let code = after.trim_start_matches(':').split_whitespace().next()?.trim_end_matches(['.', ',']);
+    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+    shaped.then(|| AuthPatternMatch::DeviceCode { code: code.to_string(), verification_url })
+}
+
+/// `pi auth login anthropic` and `openai-codex` print "Open this URL to sign in:" and the provider's OAuth link.
+fn match_pi_url(line: &str) -> Option<AuthPatternMatch> {
+    let url = extract_first_https_url(line)?;
+    url.contains("/oauth/authorize").then(|| AuthPatternMatch::OAuthUrl(url))
 }
 
 fn match_logged_in_as(line: &str) -> Option<AuthPatternMatch> {
@@ -420,6 +439,26 @@ mod tests {
             let m = match_line(provider, "Get your API key at https://example.com/keys");
             assert!(m.is_none(), "provider {provider} unexpectedly matched");
         }
+    }
+
+    #[test]
+    fn pi_sign_in_links_and_codes_are_matched() {
+        let claude = "  https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz";
+        assert_eq!(match_line("pi", claude), Some(AuthPatternMatch::OAuthUrl(claude.trim().to_string())));
+        let openai = "  https://auth.openai.com/oauth/authorize?response_type=code&client_id=abc&originator=pi";
+        assert_eq!(match_line("pi", openai), Some(AuthPatternMatch::OAuthUrl(openai.trim().to_string())));
+        assert_eq!(
+            match_line("pi", "Open https://github.com/login/device and enter code: B3FC-8DA8"),
+            Some(AuthPatternMatch::DeviceCode { code: "B3FC-8DA8".to_string(), verification_url: "https://github.com/login/device".to_string() })
+        );
+        assert_eq!(
+            match_line("pi", "Open https://auth.openai.com/codex/device and enter code: ABCD-12345"),
+            Some(AuthPatternMatch::DeviceCode { code: "ABCD-12345".to_string(), verification_url: "https://auth.openai.com/codex/device".to_string() })
+        );
+        // The prompts around them are not matches.
+        assert_eq!(match_line("pi", "Open this URL to sign in:"), None);
+        assert_eq!(match_line("pi", "Waiting for authentication..."), None);
+        assert_eq!(match_line("pi", "and enter code please"), None);
     }
 
     #[test]

@@ -63,9 +63,9 @@ export function useFailureRow(opts: {
         // check and always opens the OAuth (SPEC_REAUTH_FROM_AUTH_ERROR §11). `retryAfterLogin` is
         // whether a turn ran before this failure: the pre-launch row ("Log in", no turn) must not
         // re-send the agent's last old message once login succeeds.
-        onLoginAgain: (turnAttempted: boolean) => {
+        onLoginAgain: (turnAttempted: boolean, event?: MouseEvent) => {
             log("auth", turnAttempted ? "Login Again — forcing a fresh provider login" : "Log in — starting the provider login (no turn to retry)");
-            void status.relogin({ retryAfterLogin: turnAttempted });
+            void status.relogin({ retryAfterLogin: turnAttempted, event });
         },
         // Opens a real console window so the browser OAuth can launch; polls for the new credentials.
         onLoginViaTerminal: (turnAttempted: boolean) => {

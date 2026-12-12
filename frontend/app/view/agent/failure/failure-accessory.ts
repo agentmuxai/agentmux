@@ -26,7 +26,7 @@ export interface FailureActions {
     /** Re-run the failed turn (re-send the last user message → resumes via `--resume`). */
     retry: () => void;
     /** Re-authenticate this agent's provider account (auth failures). */
-    loginAgain: () => void;
+    loginAgain: (event?: MouseEvent) => void;
     /** Open a real terminal window so the browser OAuth can open, then poll for creds. */
     loginViaTerminal: () => void;
     /** Open Connectors → Accounts. */

@@ -7,7 +7,7 @@
 // every external consumer keeps importing from "providers"/"providers/index"
 // unchanged.
 
-export type { ProviderModel, ProviderDefinition } from "./types";
+export type { ProviderModel, ProviderDefinition, LoginChoice } from "./types";
 
 export { PROVIDERS, resolveProviderAlias } from "./catalog";
 

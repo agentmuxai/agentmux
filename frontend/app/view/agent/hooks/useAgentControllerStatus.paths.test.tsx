@@ -32,9 +32,13 @@ const hub = vi.hoisted(() => ({
     setMeta: vi.fn(),
     accountSwitch: vi.fn(),
     notifyLinksChanged: vi.fn(),
+    menus: [] as { label?: string; type?: string; click?: () => void }[][],
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({}));
+vi.mock("@/app/store/contextmenu", () => ({
+    ContextMenuModel: { showContextMenu: (items: { label?: string }[]) => hub.menus.push(items) },
+}));
 vi.mock("@/app/store/global", () => ({
     getApi: () => ({}),
     getBlockMetaKeyAtom: (blockId: string, key: string) => () => hub.meta[`${blockId}|${key}`],
@@ -388,6 +392,61 @@ describe("the pane's own login", () => {
             const { status } = mk();
             await status.relogin();
             expect(loginArgs().skipTier1).toBe(false);
+        });
+    });
+
+    describe("a harness with several sign-ins (Pi)", () => {
+        const pi = (): Prov =>
+            claude({
+                id: "pi",
+                loginChoices: [
+                    { id: "anthropic", label: "Claude", program: "pi", loginArgs: ["auth", "login", "--no-browser", "anthropic"], checkArgs: ["auth", "check", "--provider", "anthropic"] },
+                ],
+                headlessLoginUrlUnsupported: true,
+            });
+        const click = { clientX: 4, clientY: 5 } as MouseEvent;
+
+        it("opens a menu of its sign-ins at the click, and starts none until one is picked", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(hub.menus[0].map((i) => i.label ?? i.type)).toEqual(["Claude", "separator", "Other providers, in the Pi window"]);
+            });
+        });
+
+        it("signs in with the pick: the pi program beside the harness, its arguments, link capture on", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            setMeta("cmd", "/cli/bin/pi-acp");
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][0].click!();
+                await flush();
+                const a = loginArgs();
+                expect(a.cliPath).toBe("/cli/bin/pi");
+                expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "login", "--no-browser", "anthropic"], requiresLoginTty: true });
+                expect(a.skipTier1).toBe(false);
+            });
+        });
+
+        it("runs the harness's own terminal login for 'other providers', and asks nothing with no click to anchor on", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][2].click!();
+                await flush();
+                expect(loginArgs().skipTier1).toBe(true);
+                hub.logInAndConfirm.mockClear();
+                await status.relogin();
+                expect(hub.menus).toHaveLength(1);
+                expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+            });
         });
     });
 

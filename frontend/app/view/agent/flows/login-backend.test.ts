@@ -65,6 +65,20 @@ describe("srv login backend", () => {
         });
     });
 
+    it("answers a login's first question with Enter once, only when the login asks one", async () => {
+        const asking = fakeRpc([], "https://auth.example/x");
+        await asking.backend.start({ ...START, enterFirst: true });
+        expect(asking.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(asking.rpc.AuthSubmitCallbackCommand).toHaveBeenCalledTimes(1);
+        expect(asking.rpc.AuthSubmitCallbackCommand).toHaveBeenCalledWith(expect.anything(), { sessionId: "s1", callbackUrl: "" });
+
+        const plain = fakeRpc([], "https://auth.example/x");
+        await plain.backend.start(START);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(plain.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+    });
+
     it("polls for a URL that appears later, a device code's included", async () => {
         const { backend } = fakeRpc([
             { status: "pending" },

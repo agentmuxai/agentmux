@@ -8,8 +8,9 @@
 use agentmux_common::login_pty::strip_terminal_codes;
 use tokio::sync::oneshot::{channel, Receiver, Sender};
 
-/// Copilot prints the URL and the code together: "To authenticate, visit <url> and enter code ABCD-1234".
-const INLINE_PROMPT: &str = "enter code ";
+/// Copilot prints the URL and the code together: "To authenticate, visit <url> and enter code ABCD-1234"; Pi's
+/// `auth login --no-browser` prints "Open <url> and enter code: ABCD-1234".
+const INLINE_PROMPT: &str = "enter code";
 
 /// The code is on the line after one of these prompts (Grok Build, xai-grok-login `prompt_and_poll`).
 const PROMPTS: [&str; 2] = ["Confirm this code in your browser:", "Then enter this code:"];
@@ -34,7 +35,7 @@ fn code_of(line: &str) -> Option<String> {
 /// The code after "enter code " on `line`, when the URL and the code share a line (Copilot).
 fn inline_code(line: &str) -> Option<String> {
     let clean = strip_terminal_codes(line).text;
-    let after = &clean[clean.find(INLINE_PROMPT)? + INLINE_PROMPT.len()..];
+    let after = clean[clean.find(INLINE_PROMPT)? + INLINE_PROMPT.len()..].trim_start_matches(':');
     code_of(after.split_whitespace().next()?.trim_end_matches(['.', ',']))
 }
 
@@ -58,7 +59,7 @@ impl DeviceCodeScan {
     /// A scan for a login run with these args, and the receiver its code arrives on. Any other login gets a scan
     /// that never matches and no receiver.
     pub(super) fn for_login(login_args: &[String]) -> (Self, Option<Receiver<Option<String>>>) {
-        if !login_args.iter().any(|a| a == "--device-auth" || a == "--device-code") {
+        if !login_args.iter().any(|a| matches!(a.as_str(), "--device-auth" | "--device-code" | "--no-browser")) {
             return (Self { tx: None, awaiting: false }, None);
         }
         let (tx, rx) = channel();
@@ -155,6 +156,14 @@ mod tests {
             Some("6E53-41CF")
         );
         assert_eq!(inline_code("\u{1b}[1m... and enter code ABCD-1234.\u{1b}[0m").as_deref(), Some("ABCD-1234"));
+        assert_eq!(
+            inline_code("Open https://github.com/login/device and enter code: 6E53-41CF").as_deref(),
+            Some("6E53-41CF")
+        );
+        assert_eq!(
+            inline_code("Open https://auth.openai.com/codex/device and enter code: ABCD-12345").as_deref(),
+            Some("ABCD-12345")
+        );
         assert_eq!(inline_code("Waiting for authorization..."), None);
         assert_eq!(inline_code("and enter code please"), None);
     }
@@ -165,6 +174,14 @@ mod tests {
         let mut rx = rx.expect("a device-code login has a receiver");
         assert!(!scan.feed("Waiting for authorization..."));
         assert!(scan.feed("To authenticate, visit https://github.com/login/device and enter code 6E53-41CF"));
+        assert_eq!(rx.try_recv().ok().flatten().as_deref(), Some("6E53-41CF"));
+    }
+
+    #[test]
+    fn a_pi_login_without_a_browser_takes_the_inline_code() {
+        let (mut scan, rx) = DeviceCodeScan::for_login(&args(&["auth", "login", "--no-browser", "github-copilot"]));
+        let mut rx = rx.expect("a login without a browser has a receiver");
+        assert!(scan.feed("Open https://github.com/login/device and enter code: 6E53-41CF"));
         assert_eq!(rx.try_recv().ok().flatten().as_deref(), Some("6E53-41CF"));
     }
 

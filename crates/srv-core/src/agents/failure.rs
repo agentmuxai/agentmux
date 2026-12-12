@@ -764,6 +764,15 @@ mod tests {
         assert_eq!(classify(Some(1), None, "Prompt is too long", None).code, FailureClass::ContextExceeded);
     }
 
+    /// Pi refuses `session/new` with this until a provider is signed in: the pane then offers "Log in".
+    #[test]
+    fn a_harness_that_requires_authentication_is_auth_but_a_proxy_is_not() {
+        let refused = r#"{"code":-32000,"message":"Authentication required","data":{"authMethods":[]}}"#;
+        assert_eq!(classify(None, None, refused, None).code, FailureClass::Auth);
+        let proxy = "HTTP 407 Proxy Authentication Required";
+        assert_ne!(classify(None, None, proxy, None).code, FailureClass::Auth);
+    }
+
     #[test]
     fn invalid_authentication_credentials_is_auth() {
         let f = classify(Some(0), None, "invalid authentication credentials", None);

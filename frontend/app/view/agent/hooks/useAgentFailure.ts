@@ -153,7 +153,7 @@ export interface UseAgentFailureOptions {
      * there is no failed turn to re-run, and re-running anyway makes a
      * successful login silently re-send that agent's last OLD message.
      */
-    onLoginAgain: (turnAttempted: boolean) => void;
+    onLoginAgain: (turnAttempted: boolean, event?: MouseEvent) => void;
     /**
      * Open a real terminal window for browser-based OAuth (Claude v2.1.x).
      *
@@ -756,7 +756,7 @@ function rowActions(s: FailureHookState, pf: PaneFailure): FailureActions {
         // the button's label and its relogin() argument can never
         // disagree about which case this is (a never-started agent must
         // not have an old message re-sent after a successful login).
-        loginAgain: () => opts.onLoginAgain(pf.turnAttempted ?? true),
+        loginAgain: (event) => opts.onLoginAgain(pf.turnAttempted ?? true, event),
         // Same single-source forwarding as loginAgain above.
         loginViaTerminal: () => opts.onLoginViaTerminal(pf.turnAttempted ?? true),
         openAccounts: opts.onOpenAccounts,
