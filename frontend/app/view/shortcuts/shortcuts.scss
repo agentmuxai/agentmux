@@ -136,7 +136,7 @@ $gap: 2.4cqw;
 // A small square cannot spare the hints' lines: keep them to the tile room.
 @container shortcuts-square (max-width: 300px) {
     .shortcuts-hints {
-        font-size: 11px;
+        font-size: var(--text-xs);
         gap: 4px 10px;
     }
 }
