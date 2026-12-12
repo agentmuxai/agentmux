@@ -175,7 +175,8 @@ const CLI_CATALOG: CliCatalogEntry[] = [
     {
         provider: "agy",
         displayName: "Antigravity CLI",
-        icon: "A",
+        // No letter glyph: the Antigravity mark is drawn from the provider (ProviderLogo), never an "A".
+        icon: "",
         blurb: "Google's coding agent",
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
