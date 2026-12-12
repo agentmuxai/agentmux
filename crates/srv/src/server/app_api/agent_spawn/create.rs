@@ -80,7 +80,7 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let provider = state.id_store.resolve_effective_provider_id(&template);
     let placement = container::decide_here(state, &req.container, &leader.def, &template, &provider).await?;
     let picked = pick_route(state, &req, &template, &provider)?;
-    placement.route_refusal(&template, &provider, picked.is_some())?;
+    placement.container_refusal(&template, &provider, &template.name, picked.is_some())?;
     // An account is linked when one is named, or the caller's can be used; an agent with none is bound at its first open.
     // An agent on a model route is billed to the route's key and has none.
     let account = match (&picked, choose_account(state, &leader, &provider, req.account.as_deref())) {

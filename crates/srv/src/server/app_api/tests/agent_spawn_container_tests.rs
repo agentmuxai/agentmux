@@ -170,19 +170,20 @@ async fn a_call_that_says_nothing_stays_as_its_source_when_there_is_no_docker() 
 }
 
 #[test]
-fn a_codex_agent_in_a_container_is_refused_a_model_route_before_anything_is_made() {
+fn a_harness_with_no_container_build_is_refused_a_container_before_anything_is_made() {
     let host = test_agent_def("tpl-host", "tpl-host", "codex", "host", 1, "");
     let boxed = test_agent_def("tpl-box", "tpl-box", "codex", "container", 1, "");
     let plan = Placement::Container(ContainerPlan { image: DEFAULT_AGENT_IMAGE.to_string(), memory_mb: None, cpus: None });
-    // In a container, on a route, Codex: refused with the plain reason, as a bad request.
-    for (placement, source) in [(&plan, &host), (&Placement::AsSource, &boxed)] {
-        let e = placement.route_refusal(source, "codex", true).unwrap_err();
+    // Codex has none: asked for, or followed from a container source, on a route or not, it is refused with the form's line.
+    for (placement, source, on_route) in [(&plan, &host, false), (&plan, &host, true), (&Placement::AsSource, &boxed, false)] {
+        let e = placement.container_refusal(source, "codex", "Codex CLI", on_route).unwrap_err();
         assert_eq!(e.status, StatusCode::BAD_REQUEST);
-        assert!(e.message.contains("can't use a model route yet") && e.message.contains("Run it on the host"), "{}", e.message);
+        assert!(e.message.contains("Codex CLI can only run as a Native agent"), "{}", e.message);
     }
-    // Every other combination goes on: on the host, off the route, or another harness.
-    assert!(Placement::Native.route_refusal(&boxed, "codex", true).is_ok());
-    assert!(Placement::AsSource.route_refusal(&host, "codex", true).is_ok());
-    assert!(plan.route_refusal(&host, "codex", false).is_ok());
-    assert!(plan.route_refusal(&host, "claude", true).is_ok());
+    // On the host it goes on, and so does a harness that has a container build.
+    assert!(Placement::Native.container_refusal(&boxed, "codex", "Codex CLI", true).is_ok());
+    assert!(Placement::AsSource.container_refusal(&host, "codex", "Codex CLI", true).is_ok());
+    for harness in ["claude", "pi", "grok"] {
+        assert!(plan.container_refusal(&host, harness, harness, false).is_ok(), "{harness}");
+    }
 }
