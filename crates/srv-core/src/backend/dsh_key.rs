@@ -54,13 +54,12 @@ pub fn sync(store: &Store, home: &Path, agent: &str) -> Result<Synced, String> {
 
 /// The file with `KEY_NAME` set to `key`: the line it has, or a new last line. Every other line is kept as it was,
 /// so the other credentials the harness keeps there survive. The key is written as a YAML scalar; one that is not
-/// plain (it holds punctuation YAML reads, a `#` among them) is quoted.
+/// plain (it holds punctuation YAML reads, a `#` among them) is quoted. The text ends with a newline, as the
+/// harness's own file does, so a file written here is a whole line and not one waiting for a last line.
 pub fn merge(old: &str, key: &str) -> String {
-    let (head, tail) = (old.strip_suffix('\n').unwrap_or(old), old.ends_with('\n'));
-    let lines: Vec<&str> = if head.is_empty() { Vec::new() } else { head.lines().collect() };
-    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 1);
+    let mut out: Vec<String> = Vec::with_capacity(old.lines().count() + 1);
     let mut replaced = false;
-    for line in lines {
+    for line in old.lines() {
         if line_name(line) == Some(KEY_NAME) {
             out.push(format!("{KEY_NAME}: {}", scalar(key)));
             replaced = true;
@@ -72,9 +71,7 @@ pub fn merge(old: &str, key: &str) -> String {
         out.push(format!("{KEY_NAME}: {}", scalar(key)));
     }
     let mut text = out.join("\n");
-    if tail {
-        text.push('\n');
-    }
+    text.push('\n');
     text
 }
 
@@ -144,8 +141,9 @@ fn scalar(key: &str) -> String {
 }
 
 /// Puts `key` in the credential file of `home`, making the home when it is not there. The file is replaced in one
-/// step (a temporary file in the same folder, then a rename), so a harness that reloads it never reads half of one,
-/// and it is readable by its owner only.
+/// step (a temporary file of its own in the same folder, then a rename), so a harness that reloads it never reads half
+/// of one, and a second writer — a launch beside a Vault-change sync — gets a staging file of its own instead of
+/// sharing one. It is readable by its owner only from the moment it exists.
 fn write(home: &Path, key: &str) -> Result<(), String> {
     if key.trim().is_empty() {
         return Err("the Vault's DeepSeek key is empty".to_string());
@@ -164,20 +162,37 @@ fn write(home: &Path, key: &str) -> Result<(), String> {
     if text == old {
         return Ok(());
     }
-    let temp = file.with_extension("agentmux-tmp");
-    std::fs::write(&temp, text).map_err(|e| format!("{} could not be written: {e}", temp.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600)) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(format!("{} could not be made private: {e}", temp.display()));
-        }
+    let temp = file.with_file_name(format!(".credentials.agentmux-{}.tmp", uuid::Uuid::new_v4()));
+    if let Err(e) = write_private(&temp, &text) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
     }
     std::fs::rename(&temp, &file).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
         format!("{} could not be replaced: {e}", file.display())
     })
+}
+
+/// `text` in `path`, a new file its owner alone may read: made 0600 by the open itself on unix, so the key is never in
+/// a file another local user could read, not even for the moment before its permissions are set.
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("{} could not be made: {e}", path.display()))?;
+        file.write_all(text.as_bytes()).map_err(|e| format!("{} could not be written: {e}", path.display()))?;
+        file.sync_all().map_err(|e| format!("{} could not be flushed: {e}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, text).map_err(|e| format!("{} could not be written: {e}", path.display()))
+    }
 }
 
 /// Writes the Vault's DeepSeek key for a launch whose environment names its home, if it has one. A failure is
@@ -230,9 +245,9 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_the_key_gets_it_as_a_new_last_line_and_a_missing_final_newline_is_kept() {
-        assert_eq!(merge("OTHER_KEY: other", "sk-new"), "OTHER_KEY: other\nDEEPSEEK_API_KEY: sk-new");
-        assert_eq!(merge("", "sk-new"), "DEEPSEEK_API_KEY: sk-new");
+    fn a_file_without_the_key_gets_it_as_a_new_last_line_and_ends_with_a_newline() {
+        assert_eq!(merge("OTHER_KEY: other", "sk-new"), "OTHER_KEY: other\nDEEPSEEK_API_KEY: sk-new\n");
+        assert_eq!(merge("", "sk-new"), "DEEPSEEK_API_KEY: sk-new\n");
         assert_eq!(merge("OTHER_KEY: other\n", "sk-new"), "OTHER_KEY: other\nDEEPSEEK_API_KEY: sk-new\n");
     }
 
