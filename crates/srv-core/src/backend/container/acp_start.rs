@@ -33,6 +33,19 @@ pub fn runs_in_container(provider_id: &str) -> bool {
     HARNESSES.contains(&crate::backend::providers::resolve_provider_alias(provider_id))
 }
 
+/// Whether a harness has a container build at all: Claude Code, which the image carries, and the ACP harnesses that run from a
+/// shared copy of their CLI. Every other harness (Codex, Gemini, Copilot, DeepSeek) stays native. The New Agent form's
+/// `containerSupported` is the same list (`defaults/cli-catalog.ts`).
+pub fn has_container_build(provider_id: &str) -> bool {
+    crate::backend::providers::resolve_provider_alias(provider_id) == "claude" || runs_in_container(provider_id)
+}
+
+/// What a new agent is told when it is asked to run in a container and its harness has no container build: the line the New
+/// Agent form shows (`agentCreate.runtime.nativeOnly`), with what to do.
+pub fn native_only_message(name: &str) -> String {
+    format!("{name} can only run as a Native agent. Make it a Native agent (runtime: native).")
+}
+
 /// Whether a new agent of `provider_id` is put in a container when nobody said where. A harness whose usual sign-in is an
 /// account's (Grok's `grok login`) is not: the account's sign-in is never carried into a container, so there it would start
 /// signed out. It still runs in a container for a person who asks for one, with a route or a key.

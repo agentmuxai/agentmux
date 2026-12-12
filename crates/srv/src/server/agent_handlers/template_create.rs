@@ -94,6 +94,11 @@ pub(crate) fn create_from_template(
     if cli_source == crate::backend::storage::agent_cli_source::AgentCliSource::System && new_def.runtime().is_container() {
         return Err("agentdefcreatefromtemplate: a container agent cannot run the copy on this computer".to_string());
     }
+    // The form offers no container for a harness with no container build; the server says the same to every other way in.
+    let harness = id_store.resolve_effective_provider_id(&new_def);
+    if new_def.runtime().is_container() && !crate::backend::container::acp_start::has_container_build(&harness) {
+        return Err(format!("agentdefcreatefromtemplate: {}", crate::backend::container::acp_start::native_only_message(&template.name)));
+    }
     mstore
         .agent_def_insert(&mut new_def)
         .map_err(|e| format!("agentdefcreatefromtemplate: insert: {e}"))?;

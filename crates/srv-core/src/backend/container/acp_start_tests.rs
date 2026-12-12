@@ -25,6 +25,17 @@ fn hermes_opencode_pi_and_grok_run_in_a_container_and_the_others_do_not_yet() {
 }
 
 #[test]
+fn only_claude_code_and_the_acp_harnesses_have_a_container_build_and_the_refusal_says_so() {
+    for harness in ["claude", "hermes", "opencode", "pi", "grok"] {
+        assert!(has_container_build(harness), "{harness}");
+    }
+    for other in ["codex", "gemini", "dsh", "muse", "copilot", ""] {
+        assert!(!has_container_build(other), "{other}");
+    }
+    assert_eq!(native_only_message("Codex CLI"), "Codex CLI can only run as a Native agent. Make it a Native agent (runtime: native).");
+}
+
+#[test]
 fn a_harness_keeps_its_files_under_the_agents_own_volume() {
     assert_eq!(provider_home("hermes"), "/home/agent/.claude/hermes");
 }
