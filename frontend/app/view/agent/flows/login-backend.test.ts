@@ -13,6 +13,18 @@ vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     createBlock,
 }));
 
+const openPanes = vi.hoisted(() => new Set<string>());
+const getObject = vi.hoisted(() =>
+    vi.fn(async (oref: string) => {
+        if (openPanes.has(oref.replace(/^block:/, ""))) return { oid: oref };
+        throw new Error(`not found: ${oref}`);
+    }),
+);
+vi.mock("@/app/store/services", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/app/store/services")>()),
+    ObjectService: { GetObject: getObject },
+}));
+
 import { __test, loginBackend, type LoginStart } from "./login-backend";
 
 const START: LoginStart = {
@@ -219,6 +231,25 @@ describe("srv login terminal (L3)", () => {
                 "cmd:closeonexit": true,
             }),
         });
+    });
+});
+
+describe("srv login terminal: is it still open", () => {
+    it("tells a sign-in with no status command (Hermes' wizard) is over when its pane is gone", async () => {
+        const { backend } = fakeRpc();
+        openPanes.clear();
+        openPanes.add("block-1");
+        const watch = await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        expect(typeof watch).toBe("number");
+        expect(await backend.status(watch)).toMatchObject({ terminal_open: true });
+        openPanes.delete("block-1");
+        expect(await backend.status(watch)).toMatchObject({ terminal_open: false });
+        // No number, nothing to say: it is not "closed".
+        expect((await backend.status()).terminal_open).toBeUndefined();
+        // A failed lookup is not "gone": srv down or slow ends no wait.
+        openPanes.add("block-1");
+        getObject.mockRejectedValueOnce(new Error("connection reset"));
+        expect(await backend.status(watch)).toMatchObject({ terminal_open: true });
     });
 });
 

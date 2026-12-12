@@ -190,11 +190,14 @@ describe("getProviderList", () => {
             expect(PROVIDERS[id].authLoginCommand).toEqual(id === "grok" ? ["login", "--device-auth"] : ["login"]);
             expect(PROVIDERS[id].authConfigDirEnvVar).toBe(expected[id]);
         }
-        // Grok's device-code login prints its sign-in URL, so the in-app sign-in captures it; Muse's prints none.
+        // Both device logins print a sign-in link (Muse's carries its code), so the in-app sign-in captures it.
         expect(PROVIDERS.grok.headlessLoginUrlUnsupported).toBeUndefined();
-        expect(PROVIDERS.muse.headlessLoginUrlUnsupported).toBe(true);
-        // Grok's device login has nothing to paste. Claude and Codex still do.
+        expect(PROVIDERS.muse.headlessLoginUrlUnsupported).toBeUndefined();
+        // Their device logins have nothing to paste. Claude and Codex still do.
         expect(PROVIDERS.grok.pasteLoginCode).toBe(false);
+        expect(PROVIDERS.muse.pasteLoginCode).toBe(false);
+        // Muse on a terminal waits for Enter before it opens the browser; piped it prints the link and waits for approval.
+        expect(PROVIDERS.muse.requiresLoginTty).toBeUndefined();
         expect(PROVIDERS.claude.pasteLoginCode).toBeUndefined();
         expect(PROVIDERS.codex.pasteLoginCode).toBeUndefined();
     });

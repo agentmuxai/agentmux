@@ -314,16 +314,50 @@ export async function computeMenuPosition(
         ],
     });
 
+    // A menu opened at a point (a right-click) that fits the window but not the room on either side of the point
+    // slides up over the point to fit whole, as a native context menu does, instead of scrolling in what is left.
+    let y = computed.y;
+    let finalPlacement = computed.placement;
+    if (anchorRect.width === 0 && anchorRect.height === 0) {
+        const height = naturalHeight(floatingEl);
+        if (height > maxHeight + 1 && height <= boundary.height - 2 * gutter) {
+            y = slideToFit(boundary, anchorRect, height, gutter);
+            maxHeight = Math.floor(height);
+            finalPlacement = computed.placement.replace(/^top/, "bottom") as Placement;
+        }
+    }
     return {
         style: {
             position: "fixed",
             left: `${Math.round(computed.x)}px`,
-            top: `${Math.round(computed.y)}px`,
+            top: `${Math.round(y)}px`,
         },
-        placement: computed.placement,
+        placement: finalPlacement,
         maxHeight,
         maxWidth,
     };
+}
+
+/** An element's own scale: its size on screen over its size in its own units (the chrome zoom, on an element that carries it). */
+function screenScale(el: HTMLElement): number {
+    const shown = el.getBoundingClientRect().height;
+    return el.offsetHeight > 0 && shown > 0 ? shown / el.offsetHeight : 1;
+}
+
+/**
+ * A menu's whole height in screen pixels, even when its own max-height has cut it to what showed. The zoom is on the
+ * body inside the shell, not on the shell, so the body's content is scaled by the body's own scale.
+ */
+function naturalHeight(el: HTMLElement): number {
+    const body = el.firstElementChild as HTMLElement | null;
+    const shown = el.getBoundingClientRect().height;
+    const content = body ? body.scrollHeight * screenScale(body) : el.scrollHeight * screenScale(el);
+    return Math.max(shown, content);
+}
+
+/** The top of a menu of `height` opened at a point: just below it, or as far up as the menu needs to sit inside `boundary`. */
+export function slideToFit(boundary: DOMRect, point: DOMRect, height: number, gutter: number): number {
+    return Math.max(boundary.top + gutter, Math.min(point.bottom + gutter, boundary.bottom - gutter - height));
 }
 
 /** `side-start` or `side-end` by which half of `container` the anchor's centre is in. */

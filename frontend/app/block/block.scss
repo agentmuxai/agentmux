@@ -526,6 +526,19 @@
     gap: var(--space-2);
 }
 
+// The pin mark of a pinned pane: passive (no hover or click state), first in the header's content so it is in view
+// whenever the header is not scrolled, and dimmed so it does not read as one more control.
+// The pin itself is a menu row (pin-menu.ts).
+.block-frame-pinned-mark {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    color: var(--secondary-text-color);
+    opacity: 0.55;
+    font-size: var(--text-xs);
+    cursor: default;
+}
+
 // The free room between the tabs and the grip while the header fits; 0 once it overflows.
 .block-frame-header-spacer {
     flex: 1 1 0;

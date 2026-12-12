@@ -11,6 +11,8 @@
 import { withUserCode } from "./device-code";
 import { getApi } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
+import { makeORef } from "@/app/store/mos";
+import { ObjectService } from "@/app/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { sleep } from "@/util/util";
@@ -61,6 +63,19 @@ export interface LoginStatus {
     /** The terminal window of a terminal sign-in: false once the person closed it. Absent or null when the host cannot
      *  tell (srv's own login, an older host, a shell that has not started yet). */
     terminal_open?: boolean | null;
+}
+
+/** Whether the pane `blockId` still exists: srv is asked, so it holds for any tab, a floating pane included, and a closed pane
+ *  (by the person, or by itself after the CLI exited) is gone. Only srv's own "not found" says it is gone: any other answer or
+ *  failure is "open", so nothing ends a wait early. */
+async function paneIsOpen(blockId: string | undefined): Promise<boolean> {
+    if (!blockId) return true;
+    try {
+        await ObjectService.GetObject(makeORef("block", blockId));
+        return true;
+    } catch (e) {
+        return !/not found/i.test(String((e as Error)?.message ?? e));
+    }
 }
 
 /** Where the user signs in; a device-code login also has the code to enter there. */
@@ -143,6 +158,8 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
     // Bumped by every start and cancel: a start whose number is no longer
     // current was overtaken while it awaited srv, and gives its session up.
     let attempt = 0;
+    // The sign-in terminal panes this page opened, by the number `openTerminal` answered (srv has no process of its own to ask).
+    const terminals = new Map<number, string>();
 
     const stopSession = async () => {
         const id = sessionId;
@@ -199,11 +216,12 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             if (!r.success) throw new Error(r.error ?? "the sign-in didn't accept the code");
             noteCodeDelivered();
         },
-        async status() {
-            if (!sessionId) return { active: false, credential_changed: false, generation };
+        async status(terminal) {
+            const terminal_open = terminal === undefined ? undefined : await paneIsOpen(terminals.get(terminal));
+            if (!sessionId) return { active: false, credential_changed: false, generation, terminal_open };
             const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";
-            return { active: !done, credential_changed: s.status === "success", generation };
+            return { active: !done, credential_changed: s.status === "success", generation, terminal_open };
         },
         async cancel() {
             attempt += 1;
@@ -213,7 +231,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
         async openTerminal(cliPath, loginArgs, env) {
             // An ordinary terminal pane that srv runs the login in (phase L3);
             // the flow then asks the CLI, through srv, whether it's signed in.
-            await createBlock({
+            const blockId = await createBlock({
                 meta: {
                     view: "term",
                     controller: "cmd",
@@ -230,7 +248,8 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                     "frame:title": "Sign in",
                 },
             });
-            return undefined;
+            // "Open" until the pane is gone (closed by the person, or by itself after the CLI exited): how a wizard sign-in is known to be over.
+            return terminals.set(terminals.size + 1, blockId).size;
         },
     };
 }
