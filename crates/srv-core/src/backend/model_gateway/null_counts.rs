@@ -64,8 +64,8 @@ fn scrub_line(line: &[u8]) -> Option<Vec<u8>> {
 /// Removes the `null` entries of the event's `usage` (and of a `message_start`'s `message.usage`); whether any went.
 fn drop_nulls(event: &mut Value) -> bool {
     let mut changed = false;
-    for usage in [event.pointer_mut("/usage"), event.pointer_mut("/message/usage")].into_iter().flatten() {
-        if let Some(entries) = usage.as_object_mut() {
+    for place in ["/usage", "/message/usage"] {
+        if let Some(entries) = event.pointer_mut(place).and_then(Value::as_object_mut) {
             let before = entries.len();
             entries.retain(|_, v| !v.is_null());
             changed |= entries.len() != before;
