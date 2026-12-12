@@ -72,7 +72,7 @@ pub fn install(mstore: Arc<Store>, identity: Arc<Store>, config: Arc<ConfigState
     let _ = CONTEXT.set(Context { mstore, identity, config, broker, http });
 }
 
-fn publish_changed(broker: &Broker) {
+pub(crate) fn publish_changed(broker: &Broker) {
     broker.publish_event::<crate::backend::mps_events::WorkQueueChanged>(&(), vec![], 0);
 }
 
