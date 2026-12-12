@@ -250,6 +250,15 @@ fn start_config_watchers(
     config_watcher
 }
 
+/// A prompt a harness has answered with nothing for two minutes gets a "No answer yet" row instead of an endless "Working…"
+/// (`first_answer_watch`).
+fn spawn_first_answer_watch(mstore: &Arc<Store>, broker: &Arc<Broker>, event_bus: &Arc<EventBus>) {
+    let (store, broker, bus) = (Arc::clone(mstore), broker.clone(), Arc::clone(event_bus));
+    tokio::spawn(async move {
+        backend::blockcontroller::first_answer_watch::run(store, broker, bus).await;
+    });
+}
+
 /// Starts the sampling and watching loops that need no app state.
 fn spawn_sampling_loops(
     mstore: &Arc<Store>,
@@ -284,6 +293,8 @@ fn spawn_sampling_loops(
     tokio::spawn(async move {
         backend::blockcontroller::watchdog::run_watchdog_loop(watchdog_config, watchdog_store, watchdog_work_store, watchdog_broker).await;
     });
+
+    spawn_first_answer_watch(mstore, broker, event_bus);
 
     // Recover a missing session title for a running agent (the Swarm row and
     // pane header read it); see activity_watcher.rs —

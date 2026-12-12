@@ -274,6 +274,27 @@ fn sentence_end(rest: &str, in_string: bool) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A prompt the harness has had for `silent_secs` and answered with nothing: no reply, no thought, no tool call and no end of
+/// turn. The cause is often outside AgentMux (the harness waiting on a model that never answers), so the row says what it
+/// knows and offers a retry; it is cleared by the first answer.
+pub fn no_answer_yet(provider: &str, silent_secs: u64) -> AgentFailure {
+    let minutes = silent_secs / 60;
+    let waited = if minutes >= 1 { format!("{minutes} min") } else { format!("{silent_secs} s") };
+    let why = match provider {
+        "opencode" => " OpenCode's own free models stop answering when their free usage limit is reached; run OpenCode on an OpenRouter or Bedrock route, or pick another model.",
+        _ => " Its model may be slow, rate-limited or unreachable.",
+    };
+    build(
+        FailureClass::NoOutput,
+        "No answer yet",
+        &format!("The agent has not answered for {waited} since your message, and it may still be working.{why} Retry sends the message again."),
+        true,
+        None,
+        None,
+        "",
+    )
+}
+
 fn build(
     code: FailureClass,
     title: &str,

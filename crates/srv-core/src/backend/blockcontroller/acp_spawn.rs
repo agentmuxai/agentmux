@@ -403,6 +403,9 @@ impl AcpStdoutReader {
         // Parse as JSON to check for session/update notifications
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
             self.reply_to_agent_request(&json);
+            if super::super::first_answer_watch::is_answer(&json) {
+                self.health_clone.note_answer();
+            }
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
             self.on_prompt_resolved(&json, &mut state);
