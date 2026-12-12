@@ -8,8 +8,8 @@
 //! "Working…", and the person's next message waits behind it. Nothing in the protocol says so, so this watches the clock:
 //! when a turn has run [`SILENT_AFTER_MS`] and the harness has produced no answer in it (a reply, a thought, a tool call or
 //! the prompt's own result: not the commands and options it announces), the pane stores a "No answer yet" failure with a
-//! retry. The turn is left running (it may be a model that thinks for minutes); the first answer, or the end of the turn,
-//! clears the row. The next message, the row's Retry or one the person types, replaces the unanswered prompt
+//! retry. The turn is left running (it may be a model that thinks for minutes), and the pane shows the row without ending
+//! it; the first answer, or the end of the turn, takes the row off. The next message, the row's Retry or one the person types, replaces the unanswered prompt
 //! (`AcpController::replace_unanswered`: `session/cancel`, then the new prompt) rather than queueing behind it.
 
 use std::collections::HashMap;
@@ -21,7 +21,6 @@ use serde_json::Value;
 use super::get_all_controllers;
 use super::acp::AcpController;
 use crate::backend::eventbus::EventBus;
-use crate::backend::mps::Broker;
 use crate::backend::storage::store::Store;
 
 /// How long a turn may run with no answer before the pane says so.
@@ -95,8 +94,10 @@ fn is_our_row(block: &crate::backend::obj::Block) -> bool {
         .is_some_and(|f| f.code == crate::agents::failure::FailureClass::NoOutput && f.title == NO_ANSWER_TITLE)
 }
 
-/// Run the watch. Never returns.
-pub async fn run(store: Arc<Store>, broker: Arc<Broker>, event_bus: Arc<EventBus>) {
+/// Run the watch. Never returns. The row is stored in the block's meta only (`agent:last_failure`), not published as a
+/// failure event: an event ends the pane's turn as failed, and this turn is still running. The pane watches that meta key
+/// (`failure/no-answer-row.ts`), shows the row without ending the turn, and takes it off when the key is cleared.
+pub async fn run(store: Arc<Store>, event_bus: Arc<EventBus>) {
     let mut ticker = tokio::time::interval(Duration::from_secs(SCAN_SECS));
     // block_id -> the start of the pass it was flagged for.
     let mut flagged: HashMap<String, i64> = HashMap::new();
@@ -127,7 +128,7 @@ pub async fn run(store: Arc<Store>, broker: Arc<Broker>, event_bus: Arc<EventBus
                         .unwrap_or_default();
                     let failure = crate::agents::failure::no_answer_yet(&provider, ((now_ms - since).max(0) / 1000) as u64);
                     tracing::info!(block_id = %block_id, provider = %provider, silent_secs = (now_ms - since) / 1000, "ACP: the prompt has had no answer; the pane says so");
-                    super::persistent::surface_failure(&block_id, &failure, Some(broker.as_ref()), &mstore, &bus);
+                    super::core::persist_last_failure(&block_id, Some(&failure), &mstore, &bus);
                     flagged.insert(block_id, since);
                 }
                 Step::Clear => {
