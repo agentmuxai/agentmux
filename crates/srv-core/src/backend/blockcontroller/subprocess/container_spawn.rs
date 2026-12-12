@@ -335,7 +335,7 @@ impl SubprocessController {
         if trimmed.is_empty() {
             return;
         }
-        stats.record_line(trimmed.len(), mstore);
+        stats.record_line(trimmed.len(), mstore, event_bus);
 
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
             // Capture session_id from provider init event.

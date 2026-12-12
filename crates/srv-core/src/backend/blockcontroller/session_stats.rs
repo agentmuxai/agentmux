@@ -17,6 +17,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::backend::eventbus::EventBus;
 use crate::backend::obj::MetaMapType;
 use crate::backend::storage::store::Store;
 
@@ -48,6 +49,10 @@ pub struct SessionStatsAccumulator {
     token_estimate: u64,
     /// Wall-clock instant of the last flush; `None` = never flushed.
     last_flush: Option<Instant>,
+    /// Minute (`last_activity_ms / 60_000`) of the last block update sent to
+    /// windows; -1 = none yet. A window shows "last active" in whole minutes,
+    /// so it needs a new block only when that minute changes.
+    published_minute: i64,
 }
 
 impl SessionStatsAccumulator {
@@ -60,6 +65,7 @@ impl SessionStatsAccumulator {
             line_count: 0,
             token_estimate: 0,
             last_flush: None,
+            published_minute: -1,
         }
     }
 
@@ -68,7 +74,7 @@ impl SessionStatsAccumulator {
     /// Updates in-memory counters.  Flushes to the Store if the debounce
     /// interval has elapsed *or* if this is the very first line (so the
     /// frontend sees `session:start_ts_ms` promptly).
-    pub fn record_line(&mut self, line_len: usize, mstore: &Option<Arc<Store>>) {
+    pub fn record_line(&mut self, line_len: usize, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) {
         let ts = now_ms();
         let is_first = self.start_ts_ms == 0;
 
@@ -87,7 +93,7 @@ impl SessionStatsAccumulator {
 
         if should_flush {
             if let Some(ref store) = mstore {
-                self.flush(store);
+                self.flush(store, event_bus);
             }
         }
     }
@@ -95,7 +101,7 @@ impl SessionStatsAccumulator {
     /// Force-flush all accumulated stats to the Store right now.
     ///
     /// Called by `record_line` when the debounce window has elapsed.
-    fn flush(&mut self, mstore: &Arc<Store>) {
+    fn flush(&mut self, mstore: &Arc<Store>, event_bus: &Option<Arc<EventBus>>) {
         let oref_str = format!("block:{}", self.block_id);
         let mut meta_update = MetaMapType::new();
 
@@ -126,6 +132,14 @@ impl SessionStatsAccumulator {
                     token_estimate = self.token_estimate,
                     "session stats flushed"
                 );
+                // The write reaches SQLite only; tell the windows once per displayed minute.
+                let minute = self.last_activity_ms / 60_000;
+                if minute != self.published_minute {
+                    if let Some(bus) = event_bus {
+                        super::core::broadcast_block_update(mstore, bus, &self.block_id);
+                        self.published_minute = minute;
+                    }
+                }
             }
             Err(e) => {
                 tracing::warn!(
@@ -148,7 +162,7 @@ mod tests {
     fn test_accumulator_first_line_sets_start_ts() {
         let mut acc = SessionStatsAccumulator::new("blk-1".to_string());
         // No mstore — flush is skipped but counters still update.
-        acc.record_line(100, &None);
+        acc.record_line(100, &None, &None);
         assert_ne!(acc.start_ts_ms, 0);
         assert_eq!(acc.line_count, 1);
         assert_eq!(acc.token_estimate, 25); // 100 / 4
@@ -157,9 +171,9 @@ mod tests {
     #[test]
     fn test_accumulator_multiple_lines() {
         let mut acc = SessionStatsAccumulator::new("blk-2".to_string());
-        acc.record_line(40, &None);
-        acc.record_line(80, &None);
-        acc.record_line(120, &None);
+        acc.record_line(40, &None, &None);
+        acc.record_line(80, &None, &None);
+        acc.record_line(120, &None, &None);
         assert_eq!(acc.line_count, 3);
         // 40/4 + 80/4 + 120/4 = 10 + 20 + 30 = 60
         assert_eq!(acc.token_estimate, 60);
@@ -168,9 +182,9 @@ mod tests {
     #[test]
     fn test_accumulator_start_ts_not_reset_on_second_line() {
         let mut acc = SessionStatsAccumulator::new("blk-3".to_string());
-        acc.record_line(10, &None);
+        acc.record_line(10, &None, &None);
         let first_ts = acc.start_ts_ms;
-        acc.record_line(10, &None);
+        acc.record_line(10, &None, &None);
         assert_eq!(acc.start_ts_ms, first_ts, "start_ts must not change after first line");
     }
 
