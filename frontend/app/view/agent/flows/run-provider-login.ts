@@ -303,7 +303,20 @@ type CliAuthWait = "ready" | "closed" | "timeout";
 
 /** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
 function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+    if (p.provider.authCheckCommand.length === 0) return waitForWizardEnd(isCancelled, terminal);
     return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal) });
+}
+
+/** A sign-in with no status command (Hermes: `hermes setup`, a wizard in a terminal) is over when its terminal is closed: the
+ *  wizard's own end is the only signal there is, and the message the login then sends again shows whether it took. Without the
+ *  terminal's number (an older host) nothing can be watched. */
+async function waitForWizardEnd(isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+    const deadline = performance.now() + 5 * 60 * 1_000;
+    while (terminal !== undefined && performance.now() < deadline && !isCancelled()) {
+        if (await signInTerminalClosed(terminal)) return "ready";
+        await sleep(1_000);
+    }
+    return "timeout";
 }
 
 /** How a terminal sign-in ended: `signedIn` when the CLI said so, else closed or out of time. */
@@ -668,9 +681,9 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // above): ask the CLI whether it's authenticated IN THE ISOLATED DIR.
         const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal);
         if (wait !== "ready") return terminalOutcome(wait);
-    } else if (p.provider.authType === "cli-managed" && p.provider.authCheckCommand.length > 0) {
+    } else if (p.provider.authType === "cli-managed" && (p.provider.authCheckCommand.length > 0 || p.provider.requiresLoginTty)) {
         // The CLI keeps its own login (Pi): ask it, in the env the terminal
-        // got, and there is no account to save.
+        // got, and there is no account to save. One with no status command (Hermes' wizard) is over when its terminal closes.
         return terminalOutcome(await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal), "terminal-cli-signed-in");
     } else {
         // Not oauth-class (or the dir mint itself failed) — nothing to poll

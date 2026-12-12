@@ -469,6 +469,30 @@ describe("runProviderLogin", () => {
         expect(hub.openPane).not.toHaveBeenCalled();
     });
 
+    it("a wizard sign-in with no status command (Hermes setup) is over when its terminal closes, not at once (task #49936)", async () => {
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "", dir: "" });
+        hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 7 });
+        hub.getCliLoginStatus
+            .mockResolvedValueOnce({ active: false, credential_changed: false, terminal_open: true })
+            .mockResolvedValue({ active: false, credential_changed: false, terminal_open: false });
+        const hermes = {
+            id: "hermes",
+            authType: "cli-managed",
+            authLoginCommand: ["setup"],
+            authConfigDirEnvVar: "HERMES_HOME",
+            authCheckCommand: [],
+            requiresLoginTty: true,
+        } as any;
+        vi.useFakeTimers();
+
+        const done = runProviderLogin({ provider: hermes, cliPath: "hermes", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        expect(await done).toBe("terminal-cli-signed-in");
+        expect(hub.openLoginTerminal).toHaveBeenCalledWith("hermes", ["setup"], {});
+        expect(hub.checkCliAuthCommand).not.toHaveBeenCalled();
+    });
+
     it("reagent P1: fires onTierChange({tier: 'fallback'}) once tier 1 fails, so a caller's stale URL-capture countdown doesn't freeze while tier 3 (up to 5 more minutes) takes over", async () => {
         hub.runCliLogin.mockResolvedValue(null); // tier 1: no URL captured
         const onTierChange = vi.fn();

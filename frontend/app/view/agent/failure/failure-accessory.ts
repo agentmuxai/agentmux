@@ -220,10 +220,19 @@ function rowTitle(f: AgentFailure, view: FailureViewState): string {
     return t("failureRow.tried", { title, count: view.tries ?? 0, seconds: String(view.autoRetryIn) });
 }
 
+/** The title srv gives a turn refused because the agent has no sign-in at all (failure_rules.rs `no_model_provider`). */
+export const NOT_SIGNED_IN_TITLE = "Not signed in";
+
+/** Whether a sign-in was tried before this failure: not when it is the pane's own pre-launch row, nor a turn refused for lack of any
+ *  sign-in (srv's "Not signed in", Hermes with no provider), which is a first sign-in too: "Log in", not "Login Again". */
+function signInTried(f: AgentFailure, view: FailureViewState): boolean {
+    return (view.turnAttempted ?? true) && !(f.code === "auth" && f.title === NOT_SIGNED_IN_TITLE);
+}
+
 /** Project a failure + view state + handlers into a PaneRow descriptor. */
 export function failureToRow(f: AgentFailure, view: FailureViewState, on: FailureActions): FailureRow {
     if (view.verdict === "lapsed") return lapsedRow(f, view, on);
-    const turnAttempted = view.turnAttempted ?? true;
+    const turnAttempted = signInTried(f, view);
 
     const retryLabel = view.autoRetryIn != null ? t("failureRow.retryNowIn", { seconds: String(view.autoRetryIn) }) : t("failureRow.retryNow");
     const retry: PaneRowAction = {

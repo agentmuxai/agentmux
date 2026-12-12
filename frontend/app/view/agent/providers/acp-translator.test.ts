@@ -238,8 +238,9 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         expect(err("Internal error")).toEqual(text("**Error:** Internal error"));
         expect(err({ details: 1 })).toEqual(text("**Error:** Internal error"));
         // Hermes with no provider configured: the reason is the object's `details`.
+        // The pane's "Not signed in" row offers the sign-in, so the transcript does not repeat the harness's raw error.
         expect(err({ details: "No LLM provider configured. Run `hermes model` to select a provider." })).toEqual(
-            text("**Error:** Internal error: No LLM provider configured. Run `hermes model` to select a provider.")
+            text("**Not signed in.** This agent has no model provider yet: use Log in below.")
         );
         expect(err({ details: "Internal error" })).toEqual(text("**Error:** Internal error"));
     });

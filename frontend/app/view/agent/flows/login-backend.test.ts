@@ -13,6 +13,12 @@ vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     createBlock,
 }));
 
+const openPanes = vi.hoisted(() => new Set<string>());
+vi.mock("@/layout/index", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/layout/index")>()),
+    getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => (openPanes.has(id) ? { id } : undefined) }),
+}));
+
 import { __test, loginBackend, type LoginStart } from "./login-backend";
 
 const START: LoginStart = {
@@ -190,6 +196,21 @@ describe("srv login terminal (L3)", () => {
                 "cmd:closeonexit": true,
             }),
         });
+    });
+});
+
+describe("srv login terminal: is it still open", () => {
+    it("tells a sign-in with no status command (Hermes' wizard) is over when its pane is gone", async () => {
+        const { backend } = fakeRpc();
+        openPanes.clear();
+        openPanes.add("block-1");
+        const watch = await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        expect(typeof watch).toBe("number");
+        expect(await backend.status(watch)).toMatchObject({ terminal_open: true });
+        openPanes.delete("block-1");
+        expect(await backend.status(watch)).toMatchObject({ terminal_open: false });
+        // No number, nothing to say: it is not "closed".
+        expect((await backend.status()).terminal_open).toBeUndefined();
     });
 });
 

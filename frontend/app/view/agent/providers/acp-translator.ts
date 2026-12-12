@@ -91,6 +91,8 @@ export class AcpTranslator implements OutputTranslator {
             // reach. srv files a Vault request for the key in this pane, so say what the person can do here.
             const noKey = deepseekNoKey(said);
             if (noKey) return [{ type: "text", content: noKey }];
+            // Hermes before its first sign-in: srv shows the "Not signed in" row for it (failure_rules.rs `no_model_provider`).
+            if (/no llm provider configured/i.test(said)) return [{ type: "text", content: NO_PROVIDER_TEXT }];
             const hint = error.code === -32000 ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
             return [{ type: "text", content: `**Error:** ${said}${hint}` }];
         }
@@ -252,6 +254,9 @@ function deepseekNoKey(said: string): string | null {
     if (!/llm-deepseek: no API key for provider route/.test(said)) return null;
     return '**DeepSeek needs an API key.** Add the "DeepSeek API key" in [the Vault\'s API keys](agentmux://vault/api-keys) (or in the card this pane shows in the AgentMux app), then send your message again. It is kept in the Vault, never in the agent\'s environment.';
 }
+
+/** What the transcript says for a harness with no model provider yet (the row below it offers the sign-in). */
+const NO_PROVIDER_TEXT = "**Not signed in.** This agent has no model provider yet: use Log in below.";
 
 /** The text of a ContentBlock (`{type: "text", text}`); "" for anything else. */
 function blockText(block: any): string {
