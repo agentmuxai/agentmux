@@ -58,6 +58,7 @@ import { isKeyAccount } from "../failure/key-accounts";
 import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
+import { withAccountEnv } from "./agy-account";
 import type { ProviderDefinition } from "../providers";
 
 import type { LogFn } from "../../../agent-model/types";
@@ -305,7 +306,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     // account, and, for a host agent, the CLI itself. Run one after the other, a restart's burst of panes made
     // each of them wait three round trips before its CLI request even left the pane.
     const boundAccount =
-        agentDefinitionId && provider.authType === "oauth" ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
+        agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
     let linkedAccountId: string | undefined;
@@ -315,7 +316,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         linkLookupDone = true;
         const bound = await boundAccount;
         [linkedAccountId, onKey] = [bound.accountId, !!bound.key];
-        if (bound.dir) effectiveAuthEnv = { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir };
+        if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
     }
 
     if (isContainerAgentMode(agentMode)) {

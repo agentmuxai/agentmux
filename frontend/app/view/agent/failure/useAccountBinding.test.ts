@@ -37,7 +37,7 @@ function mount(opts: {
     const notify = vi.fn();
     const bind = vi.fn<(account: Account) => Promise<void>>(async () => {});
     const showPicker = vi.fn();
-    const signInAnother = vi.fn<(blockId: string, onSignedIn: (accountId: string) => void) => void>();
+    const signInAnother = vi.fn<(blockId: string, onSignedIn: (accountId: string) => void, providerId?: string) => void>();
     const onLogin = vi.fn();
     let push: ((list: Account[]) => void) | undefined;
     const deps: AccountBindingDeps = {
@@ -202,6 +202,18 @@ describe("useAccountBinding", () => {
         m.signInAnother.mock.calls[0][1]("acc-new");
         await flush();
         expect(m.switchAccount).toHaveBeenCalledWith("agent-1", "acc-new");
+        m.dispose();
+    });
+
+    it("an Antigravity agent's chip menu offers Sign in with another account…, and says which provider to sign in to (task #49920)", async () => {
+        const m = mount({ accounts: [], provider: "agy" });
+        await flush();
+        expect(m.canSwitchAccount()).toBe(true);
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        items.find((i) => i.label === "Sign in with another account…")!.click!();
+        expect(m.signInAnother).toHaveBeenCalledTimes(1);
+        expect(m.signInAnother.mock.calls[0][2]).toBe("agy");
         m.dispose();
     });
 

@@ -27,6 +27,7 @@
 
 import { openOAuthBrowserPane } from "./open-oauth-pane";
 import { loginBackend } from "./login-backend";
+import { accountLoginArgs } from "./agy-account";
 import type { ProviderDefinition } from "../providers";
 import type { LogFn } from "../../../agent-model/types";
 
@@ -69,7 +70,7 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
     const started = await loginBackend().start({
         providerId: provider.id,
         cliPath,
-        loginArgs: provider.authLoginCommand,
+        loginArgs: accountLoginArgs(provider.id, provider.authLoginCommand, authEnv, provider.authConfigDirEnvVar),
         checkArgs: provider.authCheckCommand,
         authEnv,
         requiresTty: provider.requiresLoginTty ?? false,

@@ -80,6 +80,15 @@ const codex = {
     authCheckCommand: ["auth", "status"],
 } as any;
 
+const agy = {
+    id: "agy",
+    authLoginCommand: ["acp", "--login"],
+    authConfigDirEnvVar: "AGENTMUX_AGY_HOME",
+    authCheckCommand: ["usage"],
+    authType: "cli-managed",
+    requiresLoginTty: true,
+} as any;
+
 const MINTED = { accountId: "acct-new", dir: "C:/agentmux/identities/acct-new/claude" };
 
 beforeEach(() => {
@@ -467,6 +476,42 @@ describe("runProviderLogin", () => {
         expect(outcome).toBe("terminal-success");
         expect(hub.runCliLogin).not.toHaveBeenCalled();
         expect(hub.openPane).not.toHaveBeenCalled();
+    });
+
+    it("an agy account's login runs in a folder of its own: the home flag and the file-storage switch go with it (task #49920)", async () => {
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+
+        const outcome = await runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            addAccount: true,
+        });
+
+        expect(outcome).toBe("terminal-success");
+        expect(hub.openLoginTerminal).toHaveBeenCalledWith(
+            "agy",
+            ["acp", "--login", "--gemini-dir=C:/agentmux/identities/acct-agy/agy"],
+            { AGENTMUX_AGY_HOME: "C:/agentmux/identities/acct-agy/agy", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+        );
+    });
+
+    it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {
+        const outcome = await runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+        });
+
+        expect(hub.ensureAccountDir).not.toHaveBeenCalled();
+        expect(outcome).toBe("terminal-cli-signed-in");
+        expect(hub.openLoginTerminal).toHaveBeenCalledWith("agy", ["acp", "--login"], {});
     });
 
     it("reagent P1: fires onTierChange({tier: 'fallback'}) once tier 1 fails, so a caller's stale URL-capture countdown doesn't freeze while tier 3 (up to 5 more minutes) takes over", async () => {
