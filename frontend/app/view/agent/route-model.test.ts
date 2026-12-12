@@ -84,6 +84,11 @@ describe("modelMakerLogo", () => {
         expect(logo("google-vertex/gemini-4-neon")).toBe("gemini");
         expect(logo("openrouter/deepseek/deepseek-v4.1")).toBe("deepseek");
         expect(logo("openrouter/gemini-4-neon")).toBe("gemini");
+        // Google is the maker's company, the Gemini family is the mark: the family segment wins however the id is
+        // written, and a Google model with no family of its own keeps the Google G.
+        expect(logo("google/gemini-4-neon")).toBe("gemini");
+        expect(logo("openrouter/google/gemini-4-neon")).toBe("gemini");
+        expect(logo("google/gemma-3-27b")).toBe("google");
         expect(logo("azure-openai/gpt-6")).toBe("openai");
         expect(logo("anthropic/claude-sonnet-5-5")).toBe("anthropic");
         expect(logo("deepseek/deepseek-v4.1")).toBe("deepseek");

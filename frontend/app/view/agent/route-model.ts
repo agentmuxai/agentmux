@@ -157,17 +157,26 @@ export function makerLogoForModelId(modelId: string | null | undefined, _route?:
     if (!id) return null;
     const parts = id.split("/").filter(Boolean);
     if (parts.length > 1) {
+        // Google is both a maker (`google/…`) and the company whose Gemini family has its own mark: keep looking
+        // past it for a model family, so `google/gemini-4-neon` and `openrouter/google/gemini-4-neon` badge Gemini,
+        // while a Google model with no family of its own (`google/gemma-3`) still badges the Google G.
+        let google = false;
         for (const part of parts) {
             // A hosting prefix names where the model runs, not who makes it: `google-vertex/gemini-4-neon` is a
             // Gemini model (Gemini's mark), and `google-vertex/anthropic.claude-…` an Anthropic one.
             if (GATEWAYS.has(part)) continue;
             const named = makerFromSegment(part);
+            if (named === "google") {
+                google = true;
+                continue;
+            }
             if (named) return named;
             const dotted = makerFromDotted(part);
             if (dotted) return dotted;
             const prefix = makerFromPrefix(part);
             if (prefix) return prefix;
         }
+        if (google) return "google";
         const first = parts[0];
         return GATEWAYS.has(first) ? null : (makerFromSegment(first) ?? first);
     }
