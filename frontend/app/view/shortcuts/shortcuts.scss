@@ -12,7 +12,7 @@
 // buttons: the square and the logo are the same value, so they grow and shrink together.
 $square: clamp(280px, 70%, 560px);
 
-// One tile track, as a fraction of the square: the grid fits about five tracks to a row.
+// One tile track, as a fraction of the square: the grid fits about four tracks to a row.
 $track: 18cqw;
 $gap: 2.4cqw;
 
@@ -71,7 +71,7 @@ $gap: 2.4cqw;
 
 .shortcuts-grid {
     display: grid;
-    // About five tile tracks to a row, each a fraction of the square; in a pane narrower than a
+    // About four tile tracks to a row, each a fraction of the square; in a pane narrower than a
     // track, one track as wide as the square.
     grid-template-columns: repeat(auto-fit, minmax(min(#{$track}, 100%), 1fr));
     gap: $gap;
