@@ -955,6 +955,9 @@ declare global {
          *  (kind plus what makes it new, such as the reset), so a different failure, reset or move shows again.
          *  Written by the pane; a dismissal holds in every window (view/agent/unavailable/). */
         "agent:unavailable_dismissed"?: { kind?: string; at?: number } | null;
+        /** When this pane last completed a turn (Unix ms). Written by the pane, persisted so a reload does
+         *  not revive an account move the pane has already lived through (view/agent/unavailable/). */
+        "agent:last_completed_turn"?: number | null;
         /** A switch of the agent's account asked for mid-turn, applied by srv when no pane of the agent is in a
          *  turn (agent.account.switch, `after_turn`): the account id, and who asked. */
         "agent:pending_account"?: string;

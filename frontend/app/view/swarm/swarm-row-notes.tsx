@@ -20,7 +20,8 @@
  *   whether AgentMux is repairing them or has given up (SPEC_AGENT_MCP_SELF_HEAL_2026_10_10.md §4.2).
  */
 
-import { unavailableChipText, unavailableTitle, type AgentUnavailable } from "@/app/store/agent-unavailable";
+import { type AgentUnavailable } from "@/app/store/agent-unavailable";
+import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 import { Tooltip } from "@/app/element/tooltip";
 import { HELD_INPUT_META_KEY } from "@/app/view/agent/offline/useOfflineInput";
 import { Show, type Accessor, type JSX } from "solid-js";
@@ -32,13 +33,14 @@ import { t } from "@/app/i18n/i18n";
 /** The chip for an agent that can't start a turn, with the reset time when it is known. */
 export function UnavailableChip(props: { unavailable: AgentUnavailable; now?: Accessor<number> }): JSX.Element {
     const now = () => props.now?.() ?? Date.now();
+    const projected = () => projectUnavailable(props.unavailable, now());
     return (
         <span
             class={`swarm-unavailable-chip swarm-unavailable-chip--${props.unavailable.reason}`}
-            {...tip(unavailableTitle(props.unavailable))}
+            {...tip(projected().tooltip)}
         >
             <i class="fa-solid fa-circle-exclamation swarm-unavailable-icon" />
-            <span class="swarm-unavailable-label">{unavailableChipText(props.unavailable, now())}</span>
+            <span class="swarm-unavailable-label">{projected().chip}</span>
         </span>
     );
 }

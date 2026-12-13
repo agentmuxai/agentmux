@@ -27,6 +27,9 @@ import type { HeldInput } from "../offline/offline-input";
 /** The block meta key a dismissal is written under: `{kind, at}`, so it holds in every window. */
 export const UNAVAILABLE_DISMISSED_META_KEY = "agent:unavailable_dismissed";
 
+/** When the pane last completed a turn (Unix ms), persisted so a reload cannot revive an old move. */
+export const TURN_COMPLETED_META_KEY = "agent:last_completed_turn";
+
 /** The block meta key that says whether the agent should be running (`running` / `stopped`). */
 export const DESIRED_META_KEY = "agent:desired";
 
@@ -117,7 +120,7 @@ export interface UnavailableFacts {
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
     accountRemoved: string[];
     /** AgentMux moved the agent to another account after a failover. */
-    moved: { to: string; from?: string } | null;
+    moved: { to: string; from?: string; fromId?: string } | null;
     /** Messages waiting: the pane's held messages, plus the ones AgentMux holds for it. */
     waiting: number;
     /** The stream dropped: nothing on screen is current, so the panel yields. */
@@ -158,6 +161,8 @@ export interface UnavailableDescriptor {
     switchTo?: string;
     switchToId?: string;
     dismissible: boolean;
+    /** How many messages wait for it: the pane's held ones plus the ones AgentMux holds. */
+    waiting: number;
     /** The value stored in the dismissal meta; a different value is a new state. */
     dismissKey: string;
 }
@@ -338,7 +343,7 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
 }
 
 /** Everything a descriptor has besides the three fields every state shares. */
-type DescribedState = Omit<UnavailableDescriptor, "kind" | "sentence" | "sentenceSuffix">;
+type DescribedState = Omit<UnavailableDescriptor, "kind" | "sentence" | "sentenceSuffix" | "waiting">;
 
 /** The two states about the agent's process rather than an account, a route or the API. */
 function describeLifecycle(kind: "cant_start" | "stopped", f: UnavailableFacts): DescribedState {
@@ -507,11 +512,14 @@ function describeRemoved(f: UnavailableFacts): DescribedState {
 
 /** AgentMux moved the agent to another account after a failover. */
 function describeMoved(f: UnavailableFacts): DescribedState {
+    // Undo is offered only while the account it came from is still a candidate: signed in, same
+    // provider, and not itself in an open limit episode (spec §6 note).
+    const canUndo = !!f.moved?.fromId && f.candidates.some((c) => c.id === f.moved?.fromId);
     return {
         tone: "accent",
         sigil: "→",
         title: t("unavailable.title.moved", { account: f.moved?.to ?? "" }),
-        primary: "undo",
+        primary: canUndo ? "undo" : "switch_account",
         secondaries: ["details", "dismiss"],
         dismissible: true,
         dismissKey: `moved:${f.moved?.to ?? ""}:${f.moved?.from ?? ""}`,
@@ -523,6 +531,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
     const base = {
         kind,
         sentence,
+        waiting: f.waiting,
         ...(suffix ? { sentenceSuffix: suffix } : {}),
     };
     const state =

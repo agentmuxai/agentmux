@@ -266,11 +266,16 @@ describe("resolveUnavailable: wording", () => {
         expect(d.sentenceSuffix).toBe("The sign-in opens in your browser; this agent has no display.");
     });
 
-    it("names the moved-to and moved-from accounts", () => {
-        const d = resolveUnavailable(facts({ moved: { to: "Personal", from: "Work" } }))!;
-        expect(d.title).toBe("Moved to Personal");
-        expect(d.sentence).toContain("after Work hit its limit");
-        expect(d.primary).toBe("undo");
+    it("names the moved-to and moved-from accounts, and offers Undo only while it can go back", () => {
+        const movable = resolveUnavailable(
+            facts({ moved: { to: "Personal", from: "Work", fromId: "acc-1" }, candidates: [{ id: "acc-1", label: "Work" }] })
+        )!;
+        expect(movable.title).toBe("Moved to Personal");
+        expect(movable.sentence).toContain("after Work hit its limit");
+        expect(movable.primary).toBe("undo");
+        // The account it came from is out of the candidates (signed out, or itself out of quota).
+        const stuck = resolveUnavailable(facts({ moved: { to: "Personal", from: "Work", fromId: "acc-1" }, candidates: [] }))!;
+        expect(stuck.primary).toBe("switch_account");
     });
 });
 
