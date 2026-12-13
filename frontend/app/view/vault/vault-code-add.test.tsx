@@ -73,6 +73,24 @@ describe("Add one-time code", () => {
         await waitFor(() => expect(screen.getByText("Added 1 code.")).toBeTruthy());
     });
 
+    it("keeps the accounts that were refused on screen for another try, and does not send the ones already added again", async () => {
+        commitCodes.mockResolvedValueOnce({ added: [{ id: "a0", entry: "github", label: "GitHub", replaced: false }], refused: [{ id: "a1", why: "another account of this batch goes to the same login" }] });
+        commitCodes.mockResolvedValueOnce({ added: [{ id: "a1", entry: "other", label: "Other", replaced: false }], refused: [] });
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        typeKey("some link");
+        press(/Continue/);
+        await waitFor(() => expect(row("a1")).toBeTruthy());
+        fireEvent.change(row("a1").querySelector("select") as HTMLSelectElement, { target: { value: "github" } });
+        press(/Add \(2\)/);
+        await waitFor(() => expect(document.body.textContent).toContain("another account of this batch goes to the same login"));
+        expect(document.body.textContent).toContain("Added 1 code.");
+        expect(document.querySelector('[data-account="a0"]')).toBeNull();
+        fireEvent.change(row("a1").querySelector("select") as HTMLSelectElement, { target: { value: "other" } });
+        press(/Add \(1\)/);
+        await waitFor(() => expect(commitCodes).toHaveBeenLastCalledWith("t1", [{ id: "a1", entry: "other" }]));
+        await waitFor(() => expect(screen.getByText("Added 2 codes.")).toBeTruthy());
+    });
+
     it("offers no master login and leaves an account with no login unticked", async () => {
         render(() => <VaultCodeAdd onDone={() => {}} />);
         typeKey("some link");

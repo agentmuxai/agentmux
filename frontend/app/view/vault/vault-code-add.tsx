@@ -119,6 +119,10 @@ function PickStep(props: {
     ticked: Record<string, boolean>;
     target: Record<string, string>;
     count: number;
+    /** Accounts of an earlier try that were not kept, with why: the person changes the login and tries again. */
+    left: { who: string; why: string }[];
+    /** How many were added by earlier tries of this batch. */
+    kept: number;
     error: string | null;
     busy: boolean;
     onTick: (id: string, on: boolean) => void;
@@ -128,6 +132,10 @@ function PickStep(props: {
 }): JSX.Element {
     return (
         <>
+            <Show when={props.kept > 0}>
+                <Notice tone="success" title={t("vault.code.added", { count: props.kept })} />
+            </Show>
+            <For each={props.left}>{(r) => <Notice tone="danger">{t("vault.code.refused", { who: r.who, why: r.why })}</Notice>}</For>
             <p class="warden-manager-dim">{t("vault.code.pick")}</p>
             <ul class="vault-code__list">
                 <For each={props.found.accounts}>
@@ -155,16 +163,11 @@ function PickStep(props: {
     );
 }
 
-/** The last step: what was added and what was refused. */
-function DoneStep(props: { found: CodeFound; done: CodeCommitted; onDone: () => void }): JSX.Element {
-    const who = (id: string) => {
-        const a = props.found.accounts.find((x) => x.id === id);
-        return (a && nameOf(a)) || id;
-    };
+/** The last step: what was added. */
+function DoneStep(props: { count: number; onDone: () => void }): JSX.Element {
     return (
         <>
-            <Notice tone="success" title={t("vault.code.added", { count: props.done.added.length })} />
-            <For each={props.done.refused}>{(r) => <Notice tone="danger">{t("vault.code.refused", { who: who(r.id), why: r.why })}</Notice>}</For>
+            <Notice tone="success" title={t("vault.code.added", { count: props.count })} />
             <div class="vault-editor-actions">
                 <Button density="compact" tone="accent" onClick={props.onDone}>
                     {t("vault.code.done")}
@@ -189,6 +192,8 @@ function createCodeFlow() {
     const [ticked, setTicked] = createSignal<Record<string, boolean>>({});
     const [target, setTarget] = createSignal<Record<string, string>>({});
     const [result, setResult] = createSignal<CodeCommitted | null>(null);
+    const [kept, setKept] = createSignal(0);
+    const [left, setLeft] = createSignal<{ who: string; why: string }[]>([]);
     const reading = createAsyncAction();
     const asking = createAsyncAction();
 
@@ -240,14 +245,24 @@ function createCodeFlow() {
     const add = () =>
         asking.run(async () => {
             const open = found();
-            if (open) setResult(await commitCodes(open.token, picks()));
+            if (!open) return;
+            const done = await commitCodes(open.token, picks());
+            setKept((k) => k + done.added.length);
+            if (done.refused.length === 0) {
+                setResult(done);
+                return;
+            }
+            // What was kept stays kept; the accounts that were not stay on screen to be changed and tried again.
+            const stays = new Set(done.refused.map((r) => r.id));
+            setLeft(done.refused.map((r) => ({ who: nameOf(open.accounts.find((a) => a.id === r.id) ?? { issuer: "", account: r.id }), why: r.why })));
+            setFound({ ...open, accounts: open.accounts.filter((a) => stays.has(a.id)) });
         });
     const pickTarget = (id: string, entry: string) => {
         setTarget((m) => ({ ...m, [id]: entry }));
         if (entry) setTicked((m) => ({ ...m, [id]: true }));
     };
 
-    return { notes, typed, setTyped, found, ticked, setTicked, target, result, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
+    return { notes, typed, setTyped, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
 }
 
 /** The panel: bring in codes, then pick. `onDone` closes it. */
@@ -281,6 +296,8 @@ export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
                                 ticked={f.ticked()}
                                 target={f.target()}
                                 count={f.picks().length}
+                                left={f.left()}
+                                kept={f.kept()}
                                 error={f.asking.error()}
                                 busy={f.asking.busy()}
                                 onTick={(id, on) => f.setTicked((m) => ({ ...m, [id]: on }))}
@@ -290,7 +307,7 @@ export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
                             />
                         }
                     >
-                        {(done) => <DoneStep found={open()} done={done()} onDone={props.onDone} />}
+                        {() => <DoneStep count={f.kept()} onDone={props.onDone} />}
                     </Show>
                 )}
             </Show>
