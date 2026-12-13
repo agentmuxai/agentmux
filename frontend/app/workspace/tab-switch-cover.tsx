@@ -23,6 +23,7 @@ import { BrainSpinner } from "@/app/element/BrainSpinner";
 import {
     flushPaneOverlayClipNow,
     overlayMeetsPane,
+    overlayMeetsShownPane,
     registerPaneOverlay,
     type PaneOverlayHandle,
 } from "@/app/platform/pane-overlay";
@@ -55,12 +56,22 @@ function CoverSurface(props: { fading: boolean }): JSX.Element {
         const clip = flushPaneOverlayClipNow();
         const show = () => setShown(true);
         if (!overlayMeetsPane(el)) {
-            // Nothing native under it: the click's own frame is the answer, as before.
+            // Nothing native under it in this window: the click's own frame is the answer, as before.
             show();
             return;
         }
+        // A pane already over the tab needs the host's cut AND the compositor to take it (two frames). One that is
+        // only about to be shown (another tab's) is placed after the answer, and the host cuts it then: the answer
+        // is enough. The host's answer means the clip is applied, not just sent.
+        const onScreen = overlayMeetsShownPane(el);
         const timer = setTimeout(show, COVER_HOLD_CAP_MS);
-        void clip.then(() => requestAnimationFrame(() => requestAnimationFrame(show)));
+        void clip.then(() => {
+            if (!onScreen) {
+                show();
+                return;
+            }
+            requestAnimationFrame(() => requestAnimationFrame(show));
+        });
         onCleanup(() => clearTimeout(timer));
     });
     onCleanup(() => overlay?.release());

@@ -231,7 +231,7 @@ function sendClip(): void {
 export function flushPaneOverlayClipNow(): Promise<void> {
     const dispatched = flushChain.then(() => flushClipAndTell()).catch(() => {});
     flushChain = dispatched;
-    // The host's answer to the clip this flush sent (or to the last one sent when it had nothing new): the walkers
+    // The host's answer to the clip this flush sent (or to the last one sent when it had nothing new): the callers
     // that need "applied", not just "sent", wait on it (`pane-overlay.ts`'s cache makes the answer immediate when it
     // was the same clip as last time).
     return dispatched.then(() => lastClipAnswered);
@@ -239,11 +239,35 @@ export function flushPaneOverlayClipNow(): Promise<void> {
 
 /**
  * Whether any native browser pane's registered rect meets `el` now: what a cover over `el` has to hide before it
- * paints. A DOM-only pane has no entry, so a cover over one never waits (task #50045).
+ * paints. A DOM-only pane has no entry, so a cover over one never waits (task #50045). The registry also holds
+ * panes of tabs that are not displayed (they keep their last real rect), so this answers "a pane could be shown
+ * under the cover", not "one is on screen now" — see `overlayMeetsShownPane` for that.
  */
 export function overlayMeetsPane(el: HTMLElement): boolean {
     const rect = rectFromElement(el);
     return rect.w > 0 && rect.h > 0 && paneCount() > 0 && anyPaneIntersects(rect);
+}
+
+/**
+ * Whether a native browser pane is ON SCREEN under `el` now (its placeholder is in the displayed window tab and its
+ * pane-stack member is active): a pane whose pixels are already over the tab, so a cover must have them cut before
+ * it paints. A pane in a hidden tab is not counted: it is placed when the switch shows it, after the clip's answer,
+ * and the host cuts it then (task #50045).
+ */
+export function overlayMeetsShownPane(el: HTMLElement): boolean {
+    const box = rectFromElement(el);
+    if (box.w <= 0 || box.h <= 0) return false;
+    for (const ph of document.querySelectorAll(".browser-placeholder")) {
+        if (isInHiddenPaneTab(ph)) continue;
+        const r = ph.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const left = Math.round(r.x);
+        const top = Math.round(r.y);
+        if (left < box.x + box.w && box.x < left + r.width && top < box.y + box.h && box.y < top + r.height) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // An overlay that mounted before its pane existed (the blank-page logo over a pane restored at app start) was skipped by

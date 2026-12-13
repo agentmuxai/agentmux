@@ -16,9 +16,15 @@ vi.mock("@/app/platform/pane-overlay", () => ({
     // Resolved at once unless a test holds it: no native pane under the cover is the common case in jsdom.
     flushPaneOverlayClipNow: vi.fn(() => Promise.resolve()),
     overlayMeetsPane: vi.fn(() => false),
+    overlayMeetsShownPane: vi.fn(() => false),
 }));
 
-import { flushPaneOverlayClipNow, overlayMeetsPane, registerPaneOverlay } from "@/app/platform/pane-overlay";
+import {
+    flushPaneOverlayClipNow,
+    overlayMeetsPane,
+    overlayMeetsShownPane,
+    registerPaneOverlay,
+} from "@/app/platform/pane-overlay";
 import { TabSwitchCover } from "./tab-switch-cover";
 
 let dispose: (() => void) | undefined;
@@ -34,6 +40,7 @@ describe("the tab-switch cover on screen", () => {
         vi.mocked(registerPaneOverlay).mockClear();
         vi.mocked(flushPaneOverlayClipNow).mockClear();
         vi.mocked(overlayMeetsPane).mockReturnValue(false);
+        vi.mocked(overlayMeetsShownPane).mockReturnValue(false);
         host = document.createElement("div");
         document.body.appendChild(host);
         dispose = render(() => <TabSwitchCover />, host);
@@ -71,6 +78,7 @@ describe("the tab-switch cover on screen", () => {
 
     it("paints only after the host has cut the pane under it, and two frames have taken that", async () => {
         vi.mocked(overlayMeetsPane).mockReturnValue(true);
+        vi.mocked(overlayMeetsShownPane).mockReturnValue(true);
         let clipped: () => void = () => {};
         vi.mocked(flushPaneOverlayClipNow).mockReturnValue(new Promise<void>((resolve) => (clipped = resolve)));
         beginTabSwitchCover("tab-2");
@@ -84,6 +92,21 @@ describe("the tab-switch cover on screen", () => {
         expect(el.classList.contains("is-held")).toBe(true);
         vi.advanceTimersByTime(50); // the two frames the compositor needs to take the cut
         expect(el.classList.contains("is-held")).toBe(false);
+    });
+
+    it("paints as soon as the host has cut a pane that is only about to be shown (another tab's)", async () => {
+        // The panes of the tab being switched to are placed after the clip's answer, and the host cuts them then.
+        vi.mocked(overlayMeetsPane).mockReturnValue(true);
+        vi.mocked(overlayMeetsShownPane).mockReturnValue(false);
+        let clipped: () => void = () => {};
+        vi.mocked(flushPaneOverlayClipNow).mockReturnValue(new Promise<void>((resolve) => (clipped = resolve)));
+        beginTabSwitchCover("tab-2");
+        await Promise.resolve();
+        expect(coverEl()!.classList.contains("is-held")).toBe(true);
+        clipped();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(coverEl()!.classList.contains("is-held")).toBe(false);
     });
 
     it("paints anyway after the hold's cap, so a host that never answers cannot swallow the click", () => {
