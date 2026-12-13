@@ -102,8 +102,8 @@ const store = createRoot(() => {
     const [changedMs, setChangedMs] = createSignal(0);
     // The `changedMs` the list in `vaults` was read at; -1 until it is read.
     const [listAsOf, setListAsOf] = createSignal(-1);
-    // On a page with no host, the one request it may answer (the DeepSeek key's): empty when none waits.
-    const [answerable, setAnswerable] = createSignal("");
+    // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
+    const [answerable, setAnswerable] = createSignal<string[]>([]);
     return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
@@ -113,8 +113,8 @@ export const vaultList = store.vaults;
 /** The Vault each browser profile (`personal` or `profile:<id>`) keeps its sign-ins in, when not Personal. */
 export const signinVaultOf = store.signinVaults;
 export const vaultRequests = store.requests;
-/** The one request a page with no host may answer (the DeepSeek key's); empty when none waits. */
-export const deepSeekKeyRequestId = store.answerable;
+/** The requests a page with no host may answer (the DeepSeek key's, one per agent); empty when none waits. */
+export const deepSeekKeyRequestIds = store.answerable;
 /** What agents changed that the person has not looked at, proposals and replaced values first. */
 export const vaultChanges = store.changes;
 /** The entries archived in the last 30 days, the latest first. */
@@ -228,10 +228,10 @@ export const loadEntryChanges = (id: string) => call<{ changes: AgentChange[] }>
 export async function refreshVaultRequests(): Promise<void> {
     if (!vaultAvailable()) {
         // A page with no host cannot read the whole list, and would not be able to answer most of it: it reads back the
-        // one request it may answer, so a request already waiting when the page loads still gets its card.
-        const request = await readDeepSeekKeyRequest().catch(() => null);
-        store.setRequests(request ? [request] : []);
-        store.setAnswerable(request?.id ?? "");
+        // requests it may answer, so one already waiting when the page loads still gets its card.
+        const waiting = await readDeepSeekKeyRequests().catch(() => []);
+        store.setRequests(waiting);
+        store.setAnswerable(waiting.map((r) => r.id));
         return;
     }
     try {
@@ -570,13 +570,13 @@ export async function declineDeepSeekRequest(requestId: string): Promise<void> {
     await relay({ op: "decline", request_id: requestId });
 }
 
-/** The DeepSeek key's request while it waits, read from a page with no host: its record only (agent, kind, label, why,
- *  id), never an entry or a value. `null` when none waits. */
-async function readDeepSeekKeyRequest(): Promise<VaultRequest | null> {
+/** Every DeepSeek key request waiting, read from a page with no host: their records only (agent, kind, label, why, id),
+ *  never an entry or a value. Empty when none waits. Two DeepSeek agents may wait at once, so all of them are read. */
+async function readDeepSeekKeyRequests(): Promise<VaultRequest[]> {
     const relay = getApi()?.approvals?.vaultKey;
-    if (!relay) return null;
+    if (!relay) return [];
     const answer = await relay({ op: "request" });
-    return (answer?.request as VaultRequest | undefined) ?? null;
+    return (answer?.requests as VaultRequest[] | undefined) ?? [];
 }
 
 export const declineRequest = (requestId: string) =>

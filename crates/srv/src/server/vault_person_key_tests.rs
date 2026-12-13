@@ -79,23 +79,24 @@ async fn a_request_for_another_entry_is_left_for_the_desktop_app() {
 }
 
 #[tokio::test]
-async fn the_pending_request_reads_back_and_only_the_keys() {
-    // Another entry's request is never the one the read names.
+async fn the_pending_requests_read_back_for_every_agent_and_only_the_keys() {
+    // Another entry's request is never one the read names; two DeepSeek agents' are both there (task #49949).
     let login = ask("test-key-agent-read-login", "login", "Another login", "req-key-read-login");
-    let mine = ask("test-key-agent-read", "api-key", crate::backend::dsh_balance::KEY_LABEL, "req-key-read");
-    let waiting = requests::requests().list();
-    assert!(waiting.iter().any(|r| is_the_key_request(r) && r.id == mine), "the key's request is answerable");
-    assert!(!waiting.iter().any(|r| is_the_key_request(r) && r.id == login), "another entry's request is not");
-    // The answer carries the request record and nothing of any entry or value.
+    let one = ask("test-key-agent-read-1", "api-key", crate::backend::dsh_balance::KEY_LABEL, "req-key-read-1");
+    let two = ask("test-key-agent-read-2", "api-key", crate::backend::dsh_balance::KEY_LABEL, "req-key-read-2");
+    let waiting = pending_key_requests();
+    assert!(waiting.iter().any(|r| r.id == one), "the first agent's request is answerable");
+    assert!(waiting.iter().any(|r| r.id == two), "and so is the second's");
+    assert!(!waiting.iter().any(|r| r.id == login), "another entry's request is not");
+    // The answer carries their records and nothing of any entry or value.
     let (status, answer) = said(pending_answer()).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let said_request = &answer["data"]["request"];
-    if !said_request.is_null() {
-        assert_eq!(said_request["kind"], json!("api-key"));
-        assert_eq!(said_request["label"], json!(crate::backend::dsh_balance::KEY_LABEL));
-        assert!(said_request.get("value").is_none(), "{said_request}");
-    }
-    requests::requests().answer(&mine, requests::Answer::Declined);
+    let listed = answer["data"]["requests"].as_array().expect("a list of requests");
+    assert!(listed.iter().all(|r| r["kind"] == json!("api-key") && r["label"] == json!(crate::backend::dsh_balance::KEY_LABEL)));
+    assert!(listed.iter().any(|r| r["id"] == json!(one)) && listed.iter().any(|r| r["id"] == json!(two)), "{answer}");
+    assert!(listed.iter().all(|r| r.get("value").is_none()), "{answer}");
+    requests::requests().answer(&one, requests::Answer::Declined);
+    requests::requests().answer(&two, requests::Answer::Declined);
     requests::requests().answer(&login, requests::Answer::Declined);
 }
 

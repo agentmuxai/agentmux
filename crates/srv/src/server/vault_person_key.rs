@@ -12,8 +12,9 @@
 //!   (`dsh_balance::KEY_LABEL`), through the same write the desktop pane makes (`vault::create_in`), so the Vault's own
 //!   history records it as the person's; when the body names the agent's request for that key, it answers it;
 //! - `decline` answers that request with no key;
-//! - `request` reads back the agent's own pending request — its record (agent, kind, label, why, id), never an entry
-//!   and never a value — so a page that opens or reloads while one is waiting still shows its card.
+//! - `request` reads back every agent's pending request for that key — their records (agent, kind, label, why, id), never
+//!   an entry and never a value — so a page that opens or reloads while one is waiting still shows its card, and two
+//!   DeepSeek agents waiting at once each get one (task #49949).
 //!
 //! It cannot list, read, change or delete an entry, and it cannot create an entry of another kind or label.
 //!
@@ -120,9 +121,10 @@ pub(crate) async fn handle_person_vault_key(
     }
 }
 
-/// The answer of the `request` op: the agent's pending request, or `null`.
+/// The answer of the `request` op: every DeepSeek key request still waiting, one per agent (a request is deduplicated
+/// per agent, so two agents waiting for a key are two records), or none.
 fn pending_answer() -> Response {
-    done(json!({ "request": pending_key_request() }))
+    done(json!({ "requests": pending_key_requests() }))
 }
 
 /// The agent's request this route may answer: the DeepSeek key's, and no other.
@@ -130,9 +132,10 @@ fn is_the_key_request(request: &requests::VaultRequest) -> bool {
     request.kind == "api-key" && request.label == crate::backend::dsh_balance::KEY_LABEL
 }
 
-/// The agent's request still waiting, if any. Its record only: no entry and no value.
-fn pending_key_request() -> Option<requests::VaultRequest> {
-    requests::requests().list().into_iter().find(is_the_key_request)
+/// Every DeepSeek key request still waiting, one per agent. All of them, not the first: two DeepSeek agents on the same
+/// machine may both be waiting, and each pane needs its own card (task #49949). Their records only: no entry and no value.
+fn pending_key_requests() -> Vec<requests::VaultRequest> {
+    requests::requests().list().into_iter().filter(is_the_key_request).collect()
 }
 
 /// The entry a key makes: the DeepSeek key's label and kind, and nothing the page chose. `None` instead of an entry
