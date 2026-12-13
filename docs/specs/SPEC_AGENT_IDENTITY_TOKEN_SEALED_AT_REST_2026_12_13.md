@@ -45,8 +45,9 @@ fresh nonce and associated data (`backend/vault/seal.rs`).
    make a key.
 6. **The plaintext does not survive in the file.** After a pass that sealed rows: `PRAGMA
    secure_delete=ON`, then `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`, so the cleared cells,
-   free pages and WAL frames that held the value are overwritten. A failure there is logged and
-   retried at the next start; the rows are already sealed.
+   free pages and WAL frames that held the value are overwritten. If the compaction itself fails (a
+   full disk, an I/O error), the rows are still sealed and every later start truncates the WAL, so
+   the frame that wrote the plaintext goes with the first truncate that succeeds.
 7. **Reads unseal.** The boot index and `agent_token_load` open the sealed value with the key the
    boot pass read. A sealed row that cannot be opened is logged and left out of the index (that
    agent is unattributed, which is fail-open by design), never treated as a refusal.

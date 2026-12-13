@@ -323,12 +323,16 @@ impl Store {
         if sealed_rows > 0 {
             // The rows are sealed; overwrite what SQLite still holds of the
             // plaintext. VACUUM rewrites the file with secure_delete on, and a
-            // truncating checkpoint drops the WAL frames that wrote it. A
-            // failure here is not fatal: the rows are already sealed, and the
-            // next start tries again.
+            // truncating checkpoint drops the WAL frames that wrote it.
             if let Err(e) = conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
-                tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be compacted; the next start tries again");
+                tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be compacted; the WAL is truncated at the next start");
             }
+        } else {
+            // A later start: the pass that sealed may have failed to truncate
+            // the WAL (a full disk, an I/O error), so a frame that wrote a
+            // plaintext can still be in it. Truncating here drops it, and once
+            // it has, this is a cheap no-op.
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         }
         Ok(sealed_rows)
     }
