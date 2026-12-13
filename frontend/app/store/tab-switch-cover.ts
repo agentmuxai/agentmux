@@ -125,6 +125,9 @@ export function revealTabSwitchCover(gen: number): void {
 
 /** The cover is on screen: its last chance to start a reveal that arrived while it was held back. */
 export function noteTabSwitchCoverPainted(gen: number): void {
+    // A report from a switch that has been replaced (a component effect scheduled before the re-arm) must not mark the
+    // newer cover: its own report comes, and a reveal waiting on the older one is dropped by the generation check.
+    if (state().gen !== gen) return;
     paintedGen = gen;
     if (pendingReveal === gen) {
         pendingReveal = null;

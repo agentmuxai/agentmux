@@ -13,17 +13,16 @@
  * Linux — that service only runs on Windows — which is why the registration is explicit.
  *
  * The cover paints only once the host has the cut: a pane that is over the tab content draws over the DOM, so a
- * cover painted in the same frame as the clip would have the page over it until the host applied the clip and the
- * compositor took it (task #50045). With no native pane under the cover there is nothing to wait for and it paints
- * in the click's frame. A cover that never got the word paints anyway after `COVER_HOLD_CAP_MS`, so a slow host
- * delays the click's answer rather than swallowing it.
+ * cover painted in the same frame as the clip would have the page over it until the host applied the clip (task
+ * #50045). With no native pane under the cover there is nothing to wait for and it paints in the click's frame. A
+ * cover that never got the word paints anyway after `COVER_HOLD_CAP_MS`, so a slow host delays the click's answer
+ * rather than swallowing it.
  */
 
 import { BrainSpinner } from "@/app/element/BrainSpinner";
 import {
     flushPaneOverlayClipNow,
     overlayMeetsPane,
-    overlayMeetsShownPane,
     registerPaneOverlay,
     type PaneOverlayHandle,
 } from "@/app/platform/pane-overlay";
@@ -60,26 +59,22 @@ function CoverSurface(props: { fading: boolean }): JSX.Element {
             show();
             return;
         }
-        // A pane already over the tab needs the host's cut AND the compositor to take it (two frames). One that is
-        // only about to be shown (another tab's) is placed after the answer, and the host cuts it then: the answer
-        // is enough. The host's answer means the clip is applied, not just sent.
-        const onScreen = overlayMeetsShownPane(el);
+        // The host's answer, not the dispatch: it means the panes are cut, so the cover goes up on the next frame
+        // with nothing native over it. No extra frames: a native pane's cut is already applied, and waiting longer
+        // would only show the pane's placeholder (a dark hole) where the page was.
         const timer = setTimeout(show, COVER_HOLD_CAP_MS);
-        void clip.then(() => {
-            if (!onScreen) {
-                show();
-                return;
-            }
-            requestAnimationFrame(() => requestAnimationFrame(show));
-        });
+        void clip.then(show);
         onCleanup(() => clearTimeout(timer));
     });
     onCleanup(() => overlay?.release());
     // The store holds a reveal that arrives before the cover painted (it would fade a cover nobody saw). Reported per
-    // generation, since a newer switch re-arms this same element.
+    // generation, since a newer switch re-arms this same element, and two frames after `shown`: a rAF callback runs
+    // before its frame paints, so the first of the two is the frame the opaque cover is drawn in. Without that the
+    // reveal could start in the same frame the hold ends and the fade would run from opacity 0 (Linux look check).
     createEffect(() => {
         const gen = tabSwitchCover().gen;
-        if (shown()) noteTabSwitchCoverPainted(gen);
+        if (!shown()) return;
+        requestAnimationFrame(() => requestAnimationFrame(() => noteTabSwitchCoverPainted(gen)));
     });
     return (
         <div
