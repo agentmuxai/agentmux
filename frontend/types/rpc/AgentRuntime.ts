@@ -49,7 +49,7 @@ runtime: RuntimeKind,
  * Messages AgentMux holds for this agent (jekt held and not yet read): what the pane's one
  * "agent can't run" panel counts beside its own held messages, so a leader sees a no-pane worker's
  * waiting messages before it has a pane. Counts only, never a body or a sender; absent when none
- * are held (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10).
+ * are held (the agent pane's one can't-run panel, §10).
  */
 held_for_you?: number, 
 /**
