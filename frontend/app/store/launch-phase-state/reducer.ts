@@ -57,12 +57,12 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
         case "unavailable":
             return via === "relogin"
                 ? view(
-                      "Couldn't start a browser login or open a terminal window. " +
+                      "Couldn't start a browser login or open the Sign in pane. " +
                           "The provider's CLI may also not be installed correctly (see the host log). " +
                           "Sign in to this provider from Connectors → Accounts, then try again.",
                       false,
                   )
-                : view("Couldn't open a terminal window for login on this platform.", false);
+                : view("Couldn't open the Sign in pane for login.", false);
         case "not-detected":
             if (via === "terminal") {
                 // A terminal login has no link stages.

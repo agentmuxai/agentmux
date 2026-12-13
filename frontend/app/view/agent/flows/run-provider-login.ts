@@ -653,7 +653,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // Tier 1 (in-app) → tier 3 (terminal) is now the whole ladder, and tier 3
     // treats Claude exactly like every other oauth provider.
 
-    p.log("auth", "opening a terminal window for a fresh login…");
+    p.log("auth", "opening the Sign in pane for a fresh login…");
 
     const terminalEnv: Record<string, string> = { ...companionCliEnv(p.provider.id, p.cliPath), ...p.authEnv };
     if (minted) {
@@ -680,7 +680,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";
     }
-    p.log("auth", "a terminal window opened — complete the login there");
+    p.log("auth", "the Sign in pane opened — complete the login there");
     // Matches pollForCliAuthReady's own default timeoutMs below (the call passes no custom one) — if that default ever changes, this display value
     // must move with it. It used to name a second sibling,
     // pollForGlobalLoginSeed, which was deleted with the seed-from-global path

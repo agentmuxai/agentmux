@@ -253,6 +253,40 @@ describe("srv login terminal: is it still open", () => {
     });
 });
 
+describe("the desktop host's sign-in terminal", () => {
+    const original = window.api;
+    afterEach(() => {
+        window.api = original;
+    });
+
+    it("is a Sign in pane, never a window of the system's terminal, and its closing is asked of srv", async () => {
+        const openLoginTerminal = vi.fn();
+        const getCliLoginStatus = vi.fn(async () => ({ active: true, credential_changed: true, generation: 4 }));
+        window.api = { openLoginTerminal, getCliLoginStatus } as any;
+        createBlock.mockClear();
+        openPanes.clear();
+        openPanes.add("block-1");
+
+        const watch = await __test.hostBackend.openTerminal("/bin/codex", ["login"], { CODEX_HOME: "/c" });
+
+        expect(openLoginTerminal).not.toHaveBeenCalled();
+        expect(createBlock).toHaveBeenCalledWith({
+            meta: expect.objectContaining({ view: "term", cmd: "/bin/codex", "cmd:args": ["login"], "cmd:env": { CODEX_HOME: "/c" }, "frame:title": "Sign in" }),
+        });
+        // Open while the pane is; the host's own login state (generation) is kept, but it is not "active" or "changed" by a pane.
+        expect(await __test.hostBackend.status(watch)).toEqual({ active: false, credential_changed: false, generation: 4, terminal_open: true });
+        openPanes.delete("block-1");
+        expect(await __test.hostBackend.status(watch)).toMatchObject({ terminal_open: false });
+    });
+
+    it("asks the host about a login of its own (no pane), as before", async () => {
+        const getCliLoginStatus = vi.fn(async () => ({ active: true, credential_changed: false, generation: 2 }));
+        window.api = { getCliLoginStatus } as any;
+        expect(await __test.hostBackend.status()).toEqual({ active: true, credential_changed: false, generation: 2 });
+        expect(getCliLoginStatus).toHaveBeenCalledWith(undefined);
+    });
+});
+
 describe("loginBackend()", () => {
     const original = window.api;
     afterEach(() => {

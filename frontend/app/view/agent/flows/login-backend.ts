@@ -127,6 +127,9 @@ function noteCodeDelivered(): void {
     codeDeliveredAtMs = Date.now();
 }
 
+/** The sign-in panes the desktop host's backend opened, by the number `openTerminal` answered. */
+const hostPanes = new Map<number, string>();
+
 /** The desktop host's commands. */
 const hostBackend: LoginBackend = {
     start: async (p) => {
@@ -139,14 +142,18 @@ const hostBackend: LoginBackend = {
         await getApi().setProviderAuth(providerId, code);
         noteCodeDelivered();
     },
-    status: (terminal) => getApi().getCliLoginStatus(terminal),
+    status: async (terminal) => {
+        const pane = terminal === undefined ? undefined : hostPanes.get(terminal);
+        // A sign-in pane is srv's: whether it is still open is asked of srv, whatever the host says of the logins it runs itself.
+        if (pane !== undefined) return { ...(await getApi().getCliLoginStatus()), active: false, credential_changed: false, terminal_open: await paneIsOpen(pane) };
+        return getApi().getCliLoginStatus(terminal);
+    },
     cancel: () => {
         clearEnter();
         return getApi().cancelCliLogin();
     },
-    openTerminal: async (cliPath, loginArgs, env) => {
-        return (await getApi().openLoginTerminal(cliPath, loginArgs, env)).watch;
-    },
+    // Never a window of the system's terminal: the same "Sign in" pane a browser page gets.
+    openTerminal: async (cliPath, loginArgs, env) => hostPanes.set(hostPanes.size + 1, await openSignInPane(cliPath, loginArgs, env)).size,
 };
 
 /** How long `start` waits for a URL, as the host's capture does. */
