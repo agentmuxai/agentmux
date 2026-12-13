@@ -230,8 +230,12 @@ pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64)
         return Use::None;
     }
     let Ok(held) = store.vault_leases_of(entry_id, uid, now) else { return Use::None };
+    // The tags are read again at each use: a test account's lease stops when the person takes the tag off, and no lease
+    // survives a master flag.
+    let Ok(Some(row)) = store.vault_get(entry_id) else { return Use::None };
+    let Ok(tier) = tier_of(&row) else { return Use::None };
     let mut capped = None;
-    for lease in held.into_iter().filter(|l| covers(l, origin)) {
+    for lease in held.into_iter().filter(|l| covers(l, origin) && (l.tier != TIER_TEST || tier == TIER_TEST)) {
         if store.vault_lease_use(&lease.id, now / DAY_MS, now).unwrap_or(false) {
             return Use::Counted(lease.id);
         }

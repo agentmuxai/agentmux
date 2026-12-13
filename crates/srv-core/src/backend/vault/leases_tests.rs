@@ -145,3 +145,22 @@ fn an_agent_that_is_gone_takes_its_leases() {
     assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None);
     assert!(matches!(use_one(&s, &id, "u-2", SITE, now_ms()), Use::Counted(_)));
 }
+
+#[test]
+fn a_lease_stops_when_the_person_takes_the_test_tag_off_or_flags_the_login_master() {
+    let s = store();
+    let id = test_login(&s);
+    ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap();
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)));
+    // The person's edit of the tags, as the pane makes it.
+    let set_tags = |tags: &[&str]| {
+        let json = serde_json::to_string(tags).unwrap();
+        s.vault_run_sql_for_tests(&format!("UPDATE db_vault_entries SET tags = '{json}' WHERE id = '{id}'"));
+    };
+    set_tags(&[]);
+    assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None, "the tag is gone");
+    set_tags(&[TEST_TAG]);
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)), "and back");
+    set_tags(&[TEST_TAG, MASTER_TAG]);
+    assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None, "master wins");
+}
