@@ -134,6 +134,7 @@ export const ModalLayer: Component<ModalLayerProps> = (props) => {
                     layout. Phase 2 of MODAL_COMPACT_VARIANT_
                     ARCHITECTURE_2026_05_26. */}
                 <div
+                    data-theme-scope
                     class={props.fill ? "modal-layer-mount modal-layer-mount--fill" : "modal-layer-mount"}
                     ref={setMountEl} style={props.style}
                 >

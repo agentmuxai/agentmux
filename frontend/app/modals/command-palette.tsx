@@ -352,7 +352,7 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
             panelClass="command-palette-panel"
             ariaLabel={t("commandPalette.aria")}
         >
-            <div class="command-palette-container" onKeyDown={handleKeyDown}>
+            <div class="command-palette-container" data-theme-scope onKeyDown={handleKeyDown}>
                 <div class="command-palette-input-row">
                     <SearchIcon />
                     <input

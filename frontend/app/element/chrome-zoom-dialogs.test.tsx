@@ -97,7 +97,7 @@ describe("toasts and chrome zoom", () => {
         // The usual bottom gap is one row of the bar times the zoom; the bar itself is marked, so a taller bar moves
         // the stack up instead of being covered.
         const bar = readFileSync(join(__dirname, "../statusbar/StatusBar.tsx"), "utf8");
-        expect(bar).toMatch(/<div class="status-bar" data-toast-avoid ref=/);
+        expect(bar).toMatch(/<div class="status-bar" data-toast-avoid[^>]*ref=/);
     });
 
     it("opens at the current zoom's gaps when the zoom changed while no toast showed", () => {

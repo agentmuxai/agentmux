@@ -47,7 +47,7 @@ const ToastStackBox = (props: { setStack: (el: HTMLDivElement) => void; style: J
                 props.setStack(el);
             }}
             style={props.style}
-            class="notification-bubbles"
+            class="notification-bubbles" data-theme-scope
             data-pane-overlay
             onClick={(e) => e.stopPropagation()}
         >

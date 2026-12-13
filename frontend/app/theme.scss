@@ -888,6 +888,13 @@ select optgroup {
     color: var(--main-text-color);
 }
 
+// The window's background layer paints the theme's own colour while a theme is scoped to the
+// on-screen elements (instant theme switch, spec §4.8): a translucent header or status bar then
+// composites over the new colour, not over the old `<body>` behind it.
+.app-bg {
+    background-color: var(--main-bg-color);
+}
+
 // The default theme (no `data-theme`): its terminal blue is 2.68:1 on its
 // surface, too faint for an icon, and its brighter cyan sits further from it.
 :root:not([data-theme]) {

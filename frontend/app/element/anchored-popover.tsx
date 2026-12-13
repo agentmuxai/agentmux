@@ -294,6 +294,7 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
         <Portal>
             <div
                 ref={registerShell}
+                data-theme-scope
                 class={`anchored-popover${props.shellClass ? ` ${props.shellClass}` : ""}`}
                 style={shellStyle()}
                 data-pane-overlay data-operator-only={props.operatorOnly ? "" : undefined}
