@@ -24,7 +24,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/section-panes", () => ({
     openConnectors: vi.fn(),
-    openMemory: vi.fn(),
+    openInstructionSets: vi.fn(),
 }));
 vi.mock("@/app/view/agent/components/AgentPicker", () => ({
     useAgentDefinitions: () => [() => agentsList, () => false],
@@ -44,8 +44,8 @@ describe("BundleSummaryPanel", () => {
 
     it("renders the generic pointer-only form when agentId is absent", () => {
         render(() => <BundleSummaryPanel kind="Bundle" />);
-        expect(screen.getByText(/Manage in Memory/)).toBeInTheDocument();
-        expect(screen.queryByText("This agent's own bundle")).not.toBeInTheDocument();
+        expect(screen.getByText(/Manage in Settings/)).toBeInTheDocument();
+        expect(screen.queryByText("This agent's own instruction set")).not.toBeInTheDocument();
     });
 
     it("shows the bound bundle's name, and its provider as a hint, when the agent has one", async () => {
@@ -66,7 +66,7 @@ describe("BundleSummaryPanel", () => {
         });
         expect(getMemory).toHaveBeenCalledWith({}, { id: "mem-1" });
         expect(screen.getByText(/^Suggested for /)).toBeInTheDocument();
-        expect(screen.getByText(/Edit in Memory/)).toBeInTheDocument();
+        expect(screen.getByText(/Edit in Settings/)).toBeInTheDocument();
     });
 
     it("shows a hint when the agent has no bundle of its own yet", async () => {
@@ -75,7 +75,7 @@ describe("BundleSummaryPanel", () => {
         render(() => <BundleSummaryPanel kind="Bundle" agentId="agent-1" />);
 
         await waitFor(() => {
-            expect(screen.getByText(/has no bundle of its own yet/)).toBeInTheDocument();
+            expect(screen.getByText(/has no instruction set of its own yet/)).toBeInTheDocument();
         });
         expect(getMemory).not.toHaveBeenCalled();
     });
@@ -96,7 +96,7 @@ describe("BundleSummaryPanel", () => {
 
         render(() => <BundleSummaryPanel kind="Bundle" agentId="agent-1" />);
 
-        expect(screen.queryByText("This agent's own bundle")).not.toBeInTheDocument();
+        expect(screen.queryByText("This agent's own instruction set")).not.toBeInTheDocument();
         expect(getMemory).not.toHaveBeenCalled();
     });
 });

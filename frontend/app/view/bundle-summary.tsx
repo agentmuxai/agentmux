@@ -36,7 +36,7 @@
 
 import { createMemo, createResource, Show, type JSX } from "solid-js";
 
-import { openConnectors, openMemory } from "@/app/store/section-panes";
+import { openConnectors, openInstructionSets } from "@/app/store/section-panes";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
@@ -117,7 +117,7 @@ export const BundleSummaryPanel = (props: BundleSummaryPanelProps): JSX.Element 
                 <Button
                     tone="accent"
                     class="bundle-summary-btn"
-                    onClick={() => void (props.kind === "Identity" ? openConnectors("accounts") : openMemory("bundles"))}
+                    onClick={() => void (props.kind === "Identity" ? openConnectors("accounts") : openInstructionSets())}
                 >
                     {t(
                         props.agentId && boundBundle()

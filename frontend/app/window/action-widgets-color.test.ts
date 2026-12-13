@@ -14,6 +14,7 @@ vi.mock("@/app/store/block-atom-cache", () => ({
 // A window with no theme of its own shows the default theme setting.
 vi.mock("@/app/store/window-appearance", () => ({
     currentWindowTheme: () => (settings()["window:theme"] as string) ?? "omarchy-anduril-bluechip",
+    settledWindowTheme: () => (settings()["window:theme"] as string) ?? "omarchy-anduril-bluechip",
 }));
 
 import { paneRoleColor } from "@/app/block/pane-color-scheme";

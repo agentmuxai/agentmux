@@ -311,9 +311,7 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "global",
                 "personal",
                 "memory",
-                "skills",
-                "bundles",
-                "abf"
+                "skills"
             ],
             group: "views",
             places: [
@@ -339,10 +337,6 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                 {
                                     id: "skills",
                                     labelKey: "deeplinks.places.memory.skills"
-                                },
-                                {
-                                    id: "bundles",
-                                    labelKey: "deeplinks.places.memory.bundles"
                                 }
                             ]
                         }

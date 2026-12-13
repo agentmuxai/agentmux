@@ -234,24 +234,32 @@ fn new_lease(row: &VaultRow, tier: &str, (uid, agent): (&str, &str), sites: &[St
 }
 
 /// The agent's lease with `sites` added to it: nothing changes when it covers them already.
-fn widen(store: &Store, row: &VaultRow, agent: &str, held: LeaseRow, sites: &[String], reason: &str) -> Result<Issued, Refusal> {
-    let mut all = sites_of(&held);
-    let before = all.len();
-    for s in sites {
-        if !all.iter().any(|a| signins::same_site(a, s)) {
-            all.push(s.clone());
+fn widen(store: &Store, row: &VaultRow, agent: &str, mut held: LeaseRow, sites: &[String], reason: &str) -> Result<Issued, Refusal> {
+    // The sites are set only over the sites that were read: another ask that widened the lease first is read again and
+    // added to, never written over.
+    for _ in 0..4 {
+        let mut all = sites_of(&held);
+        let before = all.len();
+        for s in sites {
+            if !all.iter().any(|a| signins::same_site(a, s)) {
+                all.push(s.clone());
+            }
         }
+        if all.len() == before {
+            return Ok(Issued { lease: held, already: true });
+        }
+        let json = serde_json::to_string(&all).unwrap_or_else(|_| "[]".into());
+        if store.vault_lease_set_sites(&held.id, &held.sites, &json).map_err(|e| Refusal::No(e.to_string()))? {
+            let lease = LeaseRow { sites: json, ..held };
+            note(store, row, agent, WIDENED, &all.join(", "), "done", reason, Some(&lease.id));
+            return Ok(Issued { lease, already: false });
+        }
+        held = match store.vault_lease_get(&held.id).map_err(|e| Refusal::No(e.to_string()))? {
+            Some(l) if l.ended_at == 0 => l,
+            _ => return no("the lease ended while it was being widened: ask again"),
+        };
     }
-    if all.len() == before {
-        return Ok(Issued { lease: held, already: true });
-    }
-    let json = serde_json::to_string(&all).unwrap_or_else(|_| "[]".into());
-    if !store.vault_lease_set_sites(&held.id, &json).map_err(|e| Refusal::No(e.to_string()))? {
-        return no("the lease ended while it was being widened: ask again");
-    }
-    let lease = LeaseRow { sites: json, ..held };
-    note(store, row, agent, WIDENED, &all.join(", "), "done", reason, Some(&lease.id));
-    Ok(Issued { lease, already: false })
+    no("the lease kept changing while it was being widened: ask again")
 }
 
 /// What a sign-in found when it looked for a lease.

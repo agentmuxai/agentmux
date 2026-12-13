@@ -54,12 +54,18 @@ fn only_the_notice_of_that_pane_is_stopped() {
 #[derive(Default)]
 struct Host {
     seen: StdMutex<Vec<(String, Value)>>,
+    /// What the sign-in answers: 0 typed it, 1 the page had the password and refused it, 2 no field took it.
+    answer: std::sync::atomic::AtomicU8,
 }
 
 async fn host_route(AxState(h): AxState<Arc<Host>>, Path(route): Path<String>, Json(body): Json<Value>) -> Json<Value> {
     h.seen.lock().unwrap().push((route.clone(), body));
     match route.as_str() {
-        "signin_fill" => Json(json!({ "ok": true, "data": { "filled": true, "username_filled": true } })),
+        "signin_fill" => match h.answer.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Json(json!({ "ok": true, "data": { "filled": false, "username_filled": false, "typed": true, "note": "the page cleared the field" } })),
+            2 => Json(json!({ "ok": false, "error": "no sign-in form is on the page now, so nothing was typed" })),
+            _ => Json(json!({ "ok": true, "data": { "filled": true, "username_filled": true, "typed": true } })),
+        },
         "totp_fill" => Json(json!({ "ok": true, "data": { "typed": true } })),
         _ => Json(json!({ "ok": false, "error": "unknown" })),
     }
@@ -810,4 +816,24 @@ async fn a_login_edited_while_the_person_is_asked_gets_no_code() {
     edit_then_yes.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(code_typed(&s).is_empty(), "the login that was approved is not the login that is there now");
+}
+
+/// A leased sign-in of a test login: the lease's count after the sign-in, for what the host answered.
+async fn leased_sign_in_counted(answer: u8) -> (StatusCode, i64) {
+    let s = setup(None).await;
+    let entry = save_with_code(&s, "alex@example.com", &[crate::backend::vault::leases::TEST_TAG]);
+    let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
+    let now = agentmux_common::time::now_ms();
+    let lease = crate::backend::vault::leases::issue(&s.state.identity_store, &row, crate::backend::vault::leases::TIER_TEST, (&s.uid, &s.auth.agent_id), vec![s.site.clone()], "the intranet test", (24, 50), now).ok().unwrap().lease;
+    s.host.answer.store(answer, std::sync::atomic::Ordering::Relaxed);
+    let (status, _) = signin(&s, Some(&entry)).await;
+    let counted = s.state.identity_store.vault_lease_get(&lease.id).unwrap().unwrap().use_count;
+    (status, counted)
+}
+
+#[tokio::test]
+async fn a_leased_sign_in_is_given_back_only_when_nothing_was_typed() {
+    assert_eq!(leased_sign_in_counted(0).await, (StatusCode::OK, 1), "typed: counted");
+    assert_eq!(leased_sign_in_counted(2).await, (StatusCode::BAD_GATEWAY, 0), "no field took it: given back");
+    assert_eq!(leased_sign_in_counted(1).await, (StatusCode::BAD_GATEWAY, 1), "the page had the password and refused it: counted");
 }

@@ -52,6 +52,7 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:launch_blocked": null,
     "agent:pending_account": null,
     "agent:prep": null,
+    "agent:account_move": null,
     "agent:context": null,
 };
 

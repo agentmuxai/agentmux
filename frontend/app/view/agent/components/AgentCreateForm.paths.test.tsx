@@ -16,13 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 type Created = (agent: CreatedAgent) => Promise<void>;
 type CreateResp = Awaited<ReturnType<typeof RpcApi.AgentDefCreateFromTemplateCommand>>;
 const acct = (id: string, provider: string): Account => ({ id, name: id, provider }) as unknown as Account;
-const bundle = (id: string): Bundle => ({ id, name: id, is_blank: false }) as unknown as Bundle;
 const never = () => new Promise<CreateResp>(() => {});
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentDefCreateFromTemplateCommand: vi.fn(),
-        ListBundlesCommand: vi.fn(),
         // Mount-time daemon probe (drives the host/container dropdown).
         // Default → no reachable runtime → host-only.
         ContainerRuntimeAvailableCommand: vi.fn(),
@@ -40,7 +38,7 @@ vi.mock("../agent-launch-env", () => ({
     resolveEffectiveLaunchProvider: vi.fn(async (t: { provider: string }) => t.provider),
 }));
 
-import type { AgentDefinition, Bundle } from "@/app/store/rpc-api";
+import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { resetCapabilities } from "@/app/store/toolchain-capabilities";
 import type { Account } from "@/app/view/identity/identity-model";
@@ -83,7 +81,6 @@ beforeEach(() => {
     resetCapabilities();
     vi.mocked(resolveEffectiveLaunchProvider).mockImplementation(async (t) => t.provider);
     vi.mocked(refreshAccountCache).mockResolvedValue([acct("id-work", "claude")]);
-    vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([bundle("mem-notes")]);
     // Default: Docker daemon not reachable → host-only. Consumed via the
     // shared toolchain-capabilities store, not called directly by the
     // component — see docs/retro/RETRO_DOCKER_DETECTION_DIVERGENCE_2026_07_04.md.
@@ -176,12 +173,11 @@ async function containerOn(over: Partial<RenderOpts> = {}) {
 }
 
 describe("the draft", () => {
-    it("opens as a native agent with no bundles, the standard image and nothing touched", () => {
+    it("opens as a native agent with the standard image and nothing touched", () => {
         const d = createCreateDraft(template);
         expect(d.name()).toBe("");
         expect(d.runtime()).toBe("host");
         expect(d.containerImage()).toBe("standard");
-        expect(d.bundleIds()).toEqual([]);
         expect(d.model()).toBe("");
         expect(d.runtimeTouched).toBe(false);
         expect(d.modelTouched).toBe(false);
@@ -206,10 +202,8 @@ describe("what Create sends and hands on", () => {
             memory_id: "mem-from-server",
             slug: "slug-9",
         } as unknown as CreateResp);
-        vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([bundle("mem-notes")]);
         const { onCreated } = renderForm({ name: "Mary" });
         await settle();
-        fireEvent.change(screen.getByTestId("bundle-list-editor-add"), { target: { value: "mem-notes" } });
         fireEvent.click(submitButton());
         await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
         expect(onCreated.mock.calls[0][0]).toEqual({
@@ -352,7 +346,6 @@ describe("the keys", () => {
 
 describe("while creating", () => {
     it("locks every control, marks Create busy, and clears the busy flag when the pane closes", async () => {
-        vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([bundle("mem-notes")]);
         vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mockReturnValue(never());
         const { onBusyChange, unmount } = await containerOn({ name: "Mary" });
         await settle();
@@ -364,7 +357,6 @@ describe("while creating", () => {
         expect(imageSelect().disabled).toBe(true);
         expect(modelSelect().disabled).toBe(true);
         expect(vendorInput().disabled).toBe(true);
-        expect((screen.getByTestId("bundle-list-editor-add") as HTMLSelectElement).disabled).toBe(true);
         expect((screen.getByText("Cancel") as HTMLButtonElement).disabled).toBe(true);
         unmount();
         expect(onBusyChange).toHaveBeenLastCalledWith(false);
@@ -415,7 +407,7 @@ describe("the error", () => {
     });
 });
 
-describe("the accounts and bundles lists", () => {
+describe("the accounts list", () => {
     it("keeps Create disabled while the accounts load, even once the provider has", async () => {
         let resolveAccounts!: (v: Account[]) => void;
         vi.mocked(refreshAccountCache).mockReturnValue(
@@ -434,13 +426,6 @@ describe("the accounts and bundles lists", () => {
         expect(submitButton().disabled).toBe(false);
     });
 
-    it("copes with a bundle list that comes back empty-handed", async () => {
-        vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue(undefined as unknown as Bundle[]);
-        renderForm({ name: "Mary" });
-        await settle();
-        expect(screen.getByRole("group", { name: "Bundles" })).toBeTruthy();
-        expect(submitButton().disabled).toBe(false);
-    });
 });
 
 describe("the provider the template resolves to", () => {

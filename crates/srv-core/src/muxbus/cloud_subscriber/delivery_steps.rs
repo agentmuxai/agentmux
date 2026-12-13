@@ -5,6 +5,7 @@
 //! (signatures), the request it is delivered as, and its files.
 
 use super::*;
+use crate::backend::message_origin::OriginSig;
 
 /// What was checked about one claimed message: kept for the delivery and for noting it delivered.
 pub(super) struct Checked {
@@ -339,14 +340,14 @@ pub(super) fn reagent_verdict(inj: &PendingInj, agent_id: &str, now: i64) -> Opt
     // by delivery time alone, which read a genuine late notice as a
     // forgery. A second copy of one already delivered is dropped by the
     // caller (`Checked::repeat_of`), not rendered as a forgery.
-    reagent_checks(inj, agent_id, now).map(|(age_ok, signature_ok)| age_ok && signature_ok)
+    reagent_checks(inj, agent_id, now).map(|(age_ok, signature_ok)| OriginSig::judge(age_ok, signature_ok).verdict())
 }
 
 /// Whether a reagent-signed message's signature is genuine (under the trusted key) and fails only the age rules:
 /// it renders `SIG=expired`, not `SIG=invalid`. It is still `reagent_verified == Some(false)`, so it is still
 /// `TIER=sensitive` and still needs a stop.
 pub(super) fn reagent_expired(inj: &PendingInj, agent_id: &str, now: i64) -> bool {
-    reagent_checks(inj, agent_id, now) == Some((false, true))
+    reagent_checks(inj, agent_id, now).map(|(age_ok, signature_ok)| OriginSig::judge(age_ok, signature_ok)) == Some(OriginSig::Expired)
 }
 
 /// What the age rules and the signature each say of a reagent-signed message, as (age ok, signature verifies

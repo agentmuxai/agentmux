@@ -61,7 +61,7 @@ pub(super) async fn build_export_for_agent(
     let bundle = id_store
         .bundle_get(bundle_id)
         .map_err(|e| format!("{err_prefix}: {e}"))?
-        .ok_or_else(|| format!("{err_prefix}: no bundle with id {bundle_id}"))?;
+        .ok_or_else(|| format!("{err_prefix}: no instruction set with id {bundle_id}"))?;
     let agent = mstore
         .agent_def_get(agent_id)
         .map_err(|e| format!("{err_prefix}: {e}"))?

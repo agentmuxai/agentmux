@@ -120,6 +120,43 @@ pub enum OriginSig {
     Expired,
 }
 
+impl OriginSig {
+    /// What a review notice's two checks come to: the age rules and the signature under the trusted key. A genuine signature that
+    /// fails only the age rules is `Expired`, never `Invalid`, so a reader does not take a late genuine notice for a forgery.
+    pub fn judge(age_ok: bool, signature_ok: bool) -> Self {
+        match (age_ok, signature_ok) {
+            (true, true) => Self::Verified,
+            (false, true) => Self::Expired,
+            (_, false) => Self::Invalid,
+        }
+    }
+
+    /// The `reagent_verified` a request carries for this outcome: only `Verified` is `Some(true)`; `Expired` and `Invalid` are both
+    /// `Some(false)`, so the tier and the stop are the same for them.
+    pub fn verdict(self) -> bool {
+        self == Self::Verified
+    }
+
+    /// The outcome a request's `reagent_verified` and `reagent_expired` stand for; `None` when no signature was checked.
+    pub fn of_request(reagent_verified: Option<bool>, reagent_expired: bool) -> Option<Self> {
+        match reagent_verified {
+            Some(true) => Some(Self::Verified),
+            Some(false) if reagent_expired => Some(Self::Expired),
+            Some(false) => Some(Self::Invalid),
+            None => None,
+        }
+    }
+
+    /// The marker's `SIG=` field for this outcome (with its leading space).
+    pub fn marker_field(self) -> &'static str {
+        match self {
+            Self::Verified => " SIG=verified",
+            Self::Expired => " SIG=expired",
+            Self::Invalid => " SIG=invalid",
+        }
+    }
+}
+
 /// Who or what a message is from, set by srv from typed values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

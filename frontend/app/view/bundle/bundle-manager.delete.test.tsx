@@ -46,17 +46,17 @@ async function openDetail() {
 describe("deleting a bundle", () => {
     it("asks in the pane first; Cancel deletes nothing and the question can be asked again", async () => {
         fireEvent.click(await openDetail());
-        expect(await screen.findByText("Delete this bundle?")).toBeTruthy();
+        expect(await screen.findByText("Delete this instruction set?")).toBeTruthy();
         fireEvent.click(screen.getByText("Cancel"));
         expect(deleteMock).not.toHaveBeenCalled();
-        await waitFor(() => expect(screen.queryByText("Delete this bundle?")).toBeNull());
+        await waitFor(() => expect(screen.queryByText("Delete this instruction set?")).toBeNull());
         fireEvent.click(screen.getAllByText("Delete")[0]);
-        expect(await screen.findByText("Delete this bundle?")).toBeTruthy();
+        expect(await screen.findByText("Delete this instruction set?")).toBeTruthy();
     });
 
     it("the confirm button deletes it", async () => {
         fireEvent.click(await openDetail());
-        await screen.findByText("Delete this bundle?");
+        await screen.findByText("Delete this instruction set?");
         fireEvent.click(screen.getAllByText("Delete").at(-1)!);
         await waitFor(() => expect(deleteMock).toHaveBeenCalledTimes(1));
         expect(deleteMock.mock.calls[0][1]).toEqual({ id: "b1" });

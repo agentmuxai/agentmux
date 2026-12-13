@@ -235,6 +235,8 @@ export interface KanbanAgent {
 
 export interface KanbanTask {
     id: string;
+    /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
+    v?: string;
     title: string;
     payload: string;
     kind: string;

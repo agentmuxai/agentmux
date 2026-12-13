@@ -35,7 +35,7 @@ type ForkState =
     // name input expanded; `edited`: the user changed the suggested name, so a click outside no longer dismisses it
     | { kind: "naming"; label: string; loading: boolean; error: string | null; edited?: boolean };
 
-export type SubView = "seat" | "bundles" | "env" | "spend" | "move" | "delete";
+export type SubView = "seat" | "advanced" | "bundles" | "env" | "spend" | "move" | "delete";
 
 export interface RenameState {
     label: string;
@@ -92,7 +92,7 @@ function createRowPanelsState(props: MyAgentsListProps, data: RowPanelsState["da
     const [freshOpen, setFreshOpen] = createSignal<Map<string, string> | null>(null);
     // The panel under a tile (AgentRowPanel): one row's at a time, and the views of one row are
     // alternatives: the actions (the chevron), a rename, a fork name or the already-open choice (a tile
-    // click), and Seat, Bundles, Environment and delete (reached from the actions). Opening one closes
+    // click), and Seat, Advanced, Environment and delete (reached from the actions). Opening one closes
     // the others, on this row and on every other. Like the New Agent panel it stays until it is closed
     // (its X, Esc, or the tile's chevron again), not on an outside click.
     const [openMenuId, setOpenMenuId] = createSignal<string | null>(null);
@@ -330,7 +330,7 @@ function watchEscape(s: RowPanelsState): void {
     });
 }
 
-// Seat, Bundles, Environment and delete are views of the row's panel (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §3
+// Seat, Advanced (its instruction sets), Environment and delete are views of the row's panel (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §3
 // for the seat). Each was a modal over the picker.
 // A change of view is one step: the open id must not be empty in between, or the panel is torn down and
 // built again (and replays its opening) instead of changing its body.
@@ -486,10 +486,10 @@ function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boo
             onSelect: () => openSubView(s, row, "seat"),
         },
         {
-            label: t("myAgentsRow.bundles"),
-            icon: "layer-group",
-            testId: "agent-my-agents-bundles",
-            onSelect: () => openSubView(s, row, "bundles"),
+            label: t("myAgentsRow.advanced"),
+            icon: "sliders",
+            testId: "agent-my-agents-advanced",
+            onSelect: () => openSubView(s, row, "advanced"),
         },
         {
             label: t("myAgentsRow.environment"),
@@ -644,6 +644,7 @@ export function createRowPanels(
         isRowExpanded: (definitionId: string): boolean => isRowExpanded(s, definitionId),
         toggleRowPanel: (row: RecentSessionRow): void => toggleRowPanel(s, row),
         subView: s.subView,
+        openSubView: (row: RecentSessionRow, kind: SubView): void => openSubView(s, row, kind),
         seatFormOf: (id: string): SeatForm => seatFormOf(s, id),
         envDraftOf: (id: string): EnvDraft => envDraftOf(s, id),
         setOpenMenuId: s.setOpenMenuId,

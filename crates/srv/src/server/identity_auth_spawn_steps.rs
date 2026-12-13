@@ -182,6 +182,7 @@ fn spawn_piped_child(login: &Login) -> Option<tokio::process::Child> {
             );
             if let Some(pid) = c.id() {
                 mgr.attach_pty_pid(session_id, pid);
+                crate::backend::login_confine::confine_login(&login.provider_id, &login.auth_login_args, pid);
             }
             c
         }
@@ -389,6 +390,7 @@ fn start_pty(login: &Login) -> Option<Started> {
 
     if let Some(pid) = child.process_id() {
         mgr.attach_pty_pid(session_id, pid);
+        crate::backend::login_confine::confine_login(&login.provider_id, &login.auth_login_args, pid);
     }
 
     let reader = match pair.master.try_clone_reader() {

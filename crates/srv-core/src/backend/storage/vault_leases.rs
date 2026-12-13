@@ -110,10 +110,10 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Sets the sites of lease `id` (a JSON array) while it has not ended: its expiry, cap and count stay as they are.
-    pub fn vault_lease_set_sites(&self, id: &str, sites: &str) -> Result<bool, StoreError> {
+    /// Sets the sites of lease `id` (a JSON array) to `sites` while it has not ended and still has the sites `was`: its expiry, cap and count stay as they are.
+    pub fn vault_lease_set_sites(&self, id: &str, was: &str, sites: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn.execute("UPDATE db_vault_leases SET sites = ?2 WHERE id = ?1 AND ended_at = 0", params![id, sites])? > 0)
+        Ok(conn.execute("UPDATE db_vault_leases SET sites = ?3 WHERE id = ?1 AND ended_at = 0 AND sites = ?2", params![id, was, sites])? > 0)
     }
 
     /// Gives back one sign-in counted for `day` on lease `id`: it was counted and then nothing was typed.

@@ -17,6 +17,7 @@ vi.mock("@/app/store/block-atom-cache", () => ({
 const [windowTheme, setWindowTheme] = createSignal("default");
 vi.mock("@/app/store/window-appearance", () => ({
     currentWindowTheme: () => windowTheme(),
+    settledWindowTheme: () => windowTheme(),
 }));
 
 import { blockRoleColor, isLightThemeActive, resolvePaneIdentity, widgetColorView, widgetColorFor } from "./pane-identity";

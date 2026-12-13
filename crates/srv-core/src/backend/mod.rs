@@ -227,6 +227,7 @@ pub mod gpu;
 pub mod publish_guard;
 pub mod shared_folder_hooks;
 pub mod account_login_guard;
+pub mod login_confine;
 pub mod pane_env;
 pub mod posix_shell;
 pub mod shellintegration;

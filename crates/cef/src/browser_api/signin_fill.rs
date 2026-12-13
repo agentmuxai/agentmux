@@ -56,6 +56,11 @@ pub struct SigninFillData {
     pub filled: bool,
     /// The form had a user name field and it was filled.
     pub username_filled: bool,
+    /// The page had the password, also when it then refused it: srv counts such a sign-in as used.
+    pub typed: bool,
+    /// Why a typed password was not kept; empty otherwise.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 /// A field a person can see and type into: shown, not hidden by style,
@@ -175,6 +180,8 @@ pub async fn signin_fill_route(State(state): State<Arc<AppState>>, Json(req): Js
     }
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
+        // The page had the password, so this is not "nothing was typed": srv keeps the sign-in counted.
+        Err(note) if typed => (StatusCode::OK, Json(ApiResponse::ok(SigninFillData { filled: false, username_filled: false, typed: true, note }))),
         Err(e) => fail(e),
     }
 }
@@ -428,7 +435,7 @@ async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, type
     if let Some(focused) = focused {
         give_back_focus(cdp, &focused).await;
     }
-    Ok(Some(Step::Password(SigninFillData { filled: true, username_filled })))
+    Ok(Some(Step::Password(SigninFillData { filled: true, username_filled, typed: true, note: String::new() })))
 }
 
 /// Gives focus back to the element that had it when a fill started, if it is still in the page and is a

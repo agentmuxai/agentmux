@@ -591,7 +591,7 @@ async fn export_for_agent_errors_for_an_unknown_bundle_or_agent() {
         agent_id: "agent-1".to_string(),
         format: String::new(),
     }).await.unwrap_err();
-    assert!(err.contains("no bundle"));
+    assert!(err.contains("no instruction set"));
 
     let err = bundle_export_for_agent_impl(&state.id_store, &state.mstore, &state.identity_store, ExportForAgentReq {
         bundle_id: "bundle-1".to_string(),

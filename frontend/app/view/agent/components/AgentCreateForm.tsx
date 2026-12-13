@@ -6,7 +6,7 @@
  * card (SPEC_AGENT_PICKER_INLINE_CREATE_2026_10_18.md §2.3). It was the
  * "Create new agent from {template}" modal: same fields, same rules, now
  * inline. Collects a name, the runtime, the model, a custom endpoint where the
- * harness takes one, and the bundles (the account is the provider's first),
+ * harness takes one (the account is the provider's first),
  * then clones the seeded template into a new user-owned definition with
  * `agentdefcreatefromtemplate` and hands it to the picker to launch.
  *
@@ -19,7 +19,6 @@ import { createEffect, createMemo, createResource, createSignal, For, onCleanup,
 import { Button, Select, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
-import { BundleListEditor } from "./BundleListEditor";
 import { LocalModelsField, useLocalModels } from "./agent-create-local-models";
 import { AgySignInRoutes } from "./AgySignInRoutes";
 import { useRuntimeChoice, type RuntimeChoice } from "./use-runtime-choice";
@@ -40,8 +39,7 @@ import { resolveEffectiveLaunchProvider } from "../agent-launch-env";
 import { providerSupportsModelFlag } from "../buildRuntimeArgs";
 import { isHarnessProvider, refreshHarnessModels } from "../harness-options";
 import { refreshAccountCache, type Account } from "@/app/view/identity/identity-model";
-import type { AgentDefinition, Bundle } from "@/app/store/rpc-api";
-// The field layout the bundle modal and this form share.
+import type { AgentDefinition } from "@/app/store/rpc-api";
 import "./AgentCreateForm.scss";
 import { isContainerRuntime } from "@/util/runtime-kind";
 
@@ -49,8 +47,6 @@ import { isContainerRuntime } from "@/util/runtime-kind";
 export interface CreateDraft {
     name: Accessor<string>;
     setName: Setter<string>;
-    bundleIds: Accessor<string[]>;
-    setBundleIds: Setter<string[]>;
     runtime: Accessor<"host" | "container">;
     setRuntime: Setter<"host" | "container">;
     /** The user chose the runtime: stop defaulting it. */
@@ -70,7 +66,6 @@ export interface CreateDraft {
  *  suggests the template's name (SPEC_CREATE_AGENT_NAME_NO_PREFILL_2026_10_06.md). */
 export function createCreateDraft(template: AgentDefinition): CreateDraft {
     const [name, setName] = createSignal("");
-    const [bundleIds, setBundleIds] = createSignal<string[]>([]);
     const [runtime, setRuntime] = createSignal<"host" | "container">("host");
     const [containerImage, setContainerImage] = createSignal<ContainerImageChoice>("standard");
     const [model, setModel] = createSignal("");
@@ -78,8 +73,6 @@ export function createCreateDraft(template: AgentDefinition): CreateDraft {
     return {
         name,
         setName,
-        bundleIds,
-        setBundleIds,
         runtime,
         setRuntime,
         runtimeTouched: false,
@@ -236,20 +229,19 @@ function useDeveloperImageAccess(draft: CreateDraft, canPickContainer: Accessor<
     return developerAccess;
 }
 
-/** The account and bundle lists, and the account the agent is created with. */
-function useAccountsAndBundles(effectiveProviderId: Accessor<string>) {
+/** The account list, and the account the agent is created with. */
+function useAccounts(effectiveProviderId: Accessor<string>) {
     const [accountId, setAccountId] = createSignal("");
     const [allAccounts, setAllAccounts] = createSignal<Account[]>([]);
     // The account list has been fetched (or failed to): Create waits for it,
     // since the first account is used without a field to show it.
     const [accountsReady, setAccountsReady] = createSignal(false);
-    const [bundles, setBundles] = createSignal<Bundle[]>([]);
 
     // Derived, not filtered once at fetch time, so it reacts whichever of the
     // account fetch and the provider resolution lands first (#2596).
     const accounts = createMemo(() => allAccounts().filter((a) => a.provider === effectiveProviderId()));
 
-    // Accounts and bundles. An empty account ("No auth") is allowed: the agent
+    // Accounts. An empty account ("No auth") is allowed: the agent
     // can be created before any account exists, and the launch gate asks for
     // one before an oauth-class agent runs.
     onMount(() => {
@@ -260,24 +252,17 @@ function useAccountsAndBundles(effectiveProviderId: Accessor<string>) {
                 /* non-fatal; the agent can still be created without one */
             }
             setAccountsReady(true);
-            try {
-                setBundles((await RpcApi.ListBundlesCommand(TabRpcClient, {})) ?? []);
-            } catch {
-                /* non-fatal */
-            }
         })();
     });
 
     // The provider's first account, re-picked whenever `accounts()` changes
     // (it depends on the async provider resolution, #2596). No account field:
     // it's changed later in Connectors → Accounts (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md
-    // §3.6). System bundles are workspace policy, not a per-agent choice
-    // (#2782).
-    const realBundles = createMemo(() => bundles().filter((m) => !m.is_blank && !m.is_system));
+    // §3.6).
     createEffect(() => {
         setAccountId(accounts()[0]?.id ?? "");
     });
-    return { accountId, accountsReady, realBundles };
+    return { accountId, accountsReady };
 }
 
 interface SubmitState {
@@ -308,7 +293,6 @@ function useSubmit(s: SubmitState) {
         const name = draft.name().trim();
         // The copy of the CLI on this computer is a host program: whatever the runtime field reads, the agent is native.
         const agentType = props.cliSource === "system" ? "host" : draft.runtime();
-        const bundleIds = draft.bundleIds();
         const model = s.modelOptions().length > 0 ? draft.model() : "";
         s.setSubmitting(true);
         s.setError(null);
@@ -319,10 +303,10 @@ function useSubmit(s: SubmitState) {
                 template_id: props.template.id,
                 name,
                 identity_id: s.accountId(),
-                // Only echoed back, for the launch's record of a bundle (first
-                // pick); the agent still gets a fresh bundle of its own.
-                memory_id: bundleIds[0] ?? "",
-                bundle_ids: bundleIds,
+                // A new agent starts with no instruction sets (the template carries the right instructions); they are
+                // added later under Advanced in My Agents.
+                memory_id: "",
+                bundle_ids: [],
                 // Persisted on the new definition so later launches use it.
                 agent_type: agentType,
                 // Always sent: the form always has a concrete value.
@@ -489,26 +473,6 @@ const VendorField = (props: FieldProps & { providerId: Accessor<string>; onKeyDo
     </label>
 );
 
-const BundlesField = (props: FieldProps & { bundles: Accessor<Bundle[]> }): JSX.Element => (
-    // Several controls, so a group, not a <label>. Starts empty: the
-    // agent gets Global Memory and its own bundle.
-    <div class="agent-create-form-field" role="group" aria-labelledby="create-from-template-bundles-label">
-        <span class="agent-create-form-label" id="create-from-template-bundles-label">
-            {t("agentCreate.bundles.label")}
-        </span>
-        <BundleListEditor
-            bundles={props.bundles()}
-            value={props.draft.bundleIds()}
-            onChange={props.draft.setBundleIds}
-            disabled={props.submitting()}
-            testId="create-from-template-bundles"
-        />
-        <span class="agent-create-form-note">
-            {t("agentCreate.bundles.note")}
-        </span>
-    </div>
-);
-
 const FormActions = (props: {
     submitting: Accessor<boolean>;
     canSubmit: () => boolean;
@@ -555,7 +519,7 @@ export const AgentCreateForm = (props: AgentCreateFormProps): JSX.Element => {
     // (its Tools and Install steps are host steps) and hands the answer in.
     const runtime = props.runtime ?? useRuntimeChoice(props.template, draft, provider.effectiveProviderId, props.cliSource === "system");
     const developerAccess = useDeveloperImageAccess(draft, runtime.canPickContainer);
-    const lists = useAccountsAndBundles(provider.effectiveProviderId);
+    const lists = useAccounts(provider.effectiveProviderId);
     const { canSubmit, submit, onKeyDown } = useSubmit({
         props,
         draft,
@@ -597,7 +561,6 @@ export const AgentCreateForm = (props: AgentCreateFormProps): JSX.Element => {
             <Show when={provider.effectiveProviderId() === "agy"}>
                 <AgySignInRoutes />
             </Show>
-            <BundlesField draft={draft} submitting={submitting} bundles={lists.realBundles} />
             {props.footer?.()}
             <FormActions
                 submitting={submitting}

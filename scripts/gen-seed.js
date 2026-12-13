@@ -176,7 +176,7 @@ const MEMORY_WORKSPACE_RULES = `## Workspace Rules
 
 const MEMORY_AGENTMUX_DEV = `## AgentMux Development
 
-Context for working on the AgentMux codebase. Add this bundle to an agent
+Context for working on the AgentMux codebase. Add this instruction set to an agent
 that works on agentmux.
 
 ### Stack

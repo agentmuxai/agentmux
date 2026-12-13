@@ -24,9 +24,6 @@ vi.mock("@/app/view/native-memory/native-memory-manager", () => ({
 vi.mock("@/app/view/dreams/dreams-manager", () => ({
     DreamsManager: () => <div data-testid="dreams-manager" />,
 }));
-vi.mock("@/app/view/bundle/bundle-manager", () => ({
-    BundleManager: () => <div data-testid="bundle-manager" />,
-}));
 vi.mock("@/app/view/mcp/mcp-manager", () => ({
     McpManager: () => <div data-testid="mcp-manager" />,
 }));
@@ -172,9 +169,9 @@ describe("Connectors → Remotes", () => {
 });
 
 describe("Memory pane", () => {
-    it("has the sections Global, Personal, Dreams, Skills and Bundles, on Global by default", () => {
+    it("has the sections Global, Personal, Dreams and Skills, on Global by default (the instruction sets live in Settings)", () => {
         const { container, title } = mount(memoryPaneTab);
-        expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "Skills", "Bundles"]);
+        expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "Skills"]);
         expect(visiblePane(container)).toBe("global-bundle-manager");
         expect(title()).toBe("Memory · Global");
     });
@@ -183,16 +180,20 @@ describe("Memory pane", () => {
         ["personal", "native-memory-manager"],
         ["dreams", "dreams-manager"],
         ["skills", "skill-manager"],
-        ["bundles", "bundle-manager"],
     ])("opens on memory:section=%s", (section, testId) => {
         const { container } = mount(memoryPaneTab, { "memory:section": section });
         expect(visiblePane(container)).toBe(testId);
     });
 
+    it("opens a pane saved on the old Bundles section on Global", () => {
+        const { container } = mount(memoryPaneTab, { "memory:section": "bundles" });
+        expect(visiblePane(container)).toBe("global-bundle-manager");
+    });
+
     it("keeps every section mounted, hiding all but the selected one", () => {
         const { container } = mount(memoryPaneTab);
-        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane")).toHaveLength(5);
-        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane.is-hidden")).toHaveLength(4);
+        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane")).toHaveLength(4);
+        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane.is-hidden")).toHaveLength(3);
     });
 
     it("clicking a tab writes memory:section", () => {
@@ -215,10 +216,10 @@ describe("Memory pane", () => {
         expect(tablist.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it("gives no tab a standing accent, Bundles included", () => {
+    it("gives no tab a standing accent", () => {
         const { container } = mount(memoryPaneTab);
         const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
-        expect(tabs.map((el) => el.textContent)).toContain("Bundles");
+        expect(tabs.map((el) => el.textContent)).not.toContain("Bundles");
         expect(tabs.filter((el) => el.className.includes("highlight"))).toEqual([]);
     });
 });

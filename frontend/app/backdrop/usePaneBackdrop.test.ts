@@ -7,10 +7,7 @@
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const theme = vi.hoisted(() => ({ read: (): string => "default" }));
-vi.mock("../store/window-appearance", () => ({ currentWindowTheme: () => theme.read() }));
-vi.mock("../block/pane-identity", () => ({ isLightThemeActive: () => theme.read() === "light" }));
-
+import { markWindowThemeSettled } from "../store/window-appearance";
 import { ANSI_TOKENS, resetThemeAnsi } from "./ansi";
 import { getPaneScope } from "./scope";
 import { usePaneBackdrop } from "./usePaneBackdrop";
@@ -21,7 +18,7 @@ const realMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
 afterEach(() => {
     resetThemeAnsi();
     while (disposers.length) disposers.pop()!();
-    theme.read = () => "default";
+    markWindowThemeSettled("test-reset");
     if (realMatchMedia) Object.defineProperty(window, "matchMedia", realMatchMedia);
     else delete (window as { matchMedia?: unknown }).matchMedia;
 });
@@ -88,23 +85,21 @@ describe("usePaneBackdrop", () => {
     });
 
     it("re-derives a built-in for the other side when the app theme switches", () => {
-        const [themeId, setThemeId] = createSignal("default");
-        theme.read = themeId;
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         mount("hb-theme", () => ({ backdrop: teal }));
         const dark = getPaneScope("hb-theme")()?.["--surface"];
         expect(getPaneScope("hb-theme")()?.["color-scheme"]).toBe("dark");
-        setThemeId("light");
+        markWindowThemeSettled("omarchy-white");
         expect(getPaneScope("hb-theme")()?.["--surface"]).not.toBe(dark);
         expect(getPaneScope("hb-theme")()?.["color-scheme"]).toBe("light");
     });
 
     it("has no backdrop under the high-contrast theme, and gets it back after", () => {
-        const [themeId, setThemeId] = createSignal("high-contrast");
-        theme.read = themeId;
+        markWindowThemeSettled("high-contrast");
         const r = mount("hb-hc", () => ({ backdrop: teal }));
         expect(r()).toBeUndefined();
         expect(getPaneScope("hb-hc")()).toBeUndefined();
-        setThemeId("default");
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         expect(r()?.id).toBe("builtin:teal");
     });
 
@@ -153,6 +148,7 @@ describe("usePaneBackdrop and the theme's terminal palette", () => {
     afterEach(() => {
         for (const t of ANSI_TOKENS) root.style.removeProperty(t);
         root.removeAttribute("data-theme");
+        markWindowThemeSettled("test-reset");
         resetThemeAnsi();
     });
 
@@ -176,7 +172,7 @@ describe("usePaneBackdrop and the theme's terminal palette", () => {
         mount("hb-ansi-theme", () => ({ backdrop: teal }));
         const first = getPaneScope("hb-ansi-theme")()?.["--term-green"];
         root.style.setProperty("--term-green", "#a6e3a1");
-        root.setAttribute("data-theme", "catppuccin");
+        markWindowThemeSettled("catppuccin");
         await tick();
         const second = getPaneScope("hb-ansi-theme")()?.["--term-green"];
         expect(second).toMatch(/^#[0-9a-f]{6}$/);
