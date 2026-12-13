@@ -97,15 +97,6 @@ pub fn group(number: &str) -> String {
     out
 }
 
-/// How many digits the security code has: four for American Express, three otherwise.
-pub fn cvc_length(brand: &str) -> usize {
-    if brand == "amex" {
-        4
-    } else {
-        3
-    }
-}
-
 fn month_of(text: &str) -> Option<u32> {
     let m: u32 = text.trim().parse().ok()?;
     (1..=12).contains(&m).then_some(m)
@@ -302,14 +293,6 @@ mod tests {
         assert_eq!(normalize_number("4111 1111-1111 1111").as_deref(), Some("4111111111111111"));
         assert_eq!(normalize_number("4111x"), None);
         assert_eq!(normalize_number("  "), None);
-    }
-
-    #[test]
-    fn the_code_is_four_digits_for_amex_only() {
-        assert_eq!(cvc_length("amex"), 4);
-        for b in ["visa", "mastercard", "discover", "diners", "jcb", "unionpay", ""] {
-            assert_eq!(cvc_length(b), 3, "{b}");
-        }
     }
 
     #[test]

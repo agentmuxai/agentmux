@@ -19,7 +19,6 @@
 
 pub mod atomic;
 pub mod complete_enumeration;
-pub mod def_migrate;
 pub mod def_record_lock;
 pub mod def_schema;
 pub mod def_slug_index;
@@ -57,7 +56,6 @@ pub use paths::{
 // from resolve_shared_store_path()'s (isolation-aware) return value.
 pub use paths::{resolve_global_shared_root, shared_root_ignoring_deferral};
 pub use complete_enumeration::enumerate_objects_dbs_complete;
-pub use def_migrate::{migrate_definitions_global_once, DefMigrateStats};
 pub use def_schema::{
     DefContentBlob, DefSkillBlob, DefValidationError, DefinitionRecord, DefinitionRecordV1,
     FormerSlug, AgentSeat, Handover, DEF_MAX_SUPPORTED_SCHEMA, DEF_MIN_SUPPORTED_SCHEMA,
