@@ -69,6 +69,18 @@ describe("the tab-switch cover", () => {
         expect(tabSwitchCover()).toMatchObject({ phase: "covered", target: "tab-3", gen: second });
     });
 
+    it("ignores a paint report from a switch that has been replaced", () => {
+        const first = beginTabSwitchCover("tab-2");
+        const second = beginTabSwitchCover("tab-3");
+        revealTabSwitchCover(second);
+        // The component reports painted a couple of frames later, so the replaced switch's report can land after the
+        // re-arm: it must not stand in for the new cover's paint and start its fade unseen.
+        noteTabSwitchCoverPainted(first);
+        expect(tabSwitchCover()).toMatchObject({ phase: "covered", target: "tab-3", gen: second });
+        noteTabSwitchCoverPainted(second);
+        expect(tabSwitchCover().phase).toBe("fading");
+    });
+
     it("stays covered when a switch begins during the fade, and does not let the old fade hide it", () => {
         const first = beginTabSwitchCover("tab-2");
         noteTabSwitchCoverPainted(first);
