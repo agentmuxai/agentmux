@@ -77,20 +77,32 @@ fn store(folder: &Path, png: &[u8]) -> Result<AuditShot, String> {
     let file = format!("{sha256}.png");
     let path = folder.join(&file);
     // Written whole beside it and renamed into place, every time: a crash leaves no truncated picture under a valid
-    // name, and a picture taken again is as new as the row that points at it, so pruning never takes it.
-    let part = folder.join(format!("{sha256}.part"));
+    // name, and a picture taken again is as new as the row that points at it, so pruning never takes it. The staging
+    // name is this write's own: two captures of the same picture at once would otherwise write one file together, or
+    // one would rename it from under the other.
+    let part = folder.join(format!("{sha256}.{}.part", uuid::Uuid::new_v4().simple()));
     std::fs::write(&part, png).map_err(|e| format!("write the audit picture: {e}"))?;
-    std::fs::rename(&part, &path).map_err(|e| format!("keep the audit picture: {e}"))?;
+    if let Err(e) = std::fs::rename(&part, &path) {
+        let _ = std::fs::remove_file(&part);
+        // Another capture of the same picture put it there at the same moment (Windows can refuse a rename onto a
+        // file being replaced): its name is its hash, so what is there is this picture.
+        let kept = std::fs::metadata(&path).is_ok_and(|m| m.len() == png.len() as u64);
+        if !kept {
+            return Err(format!("keep the audit picture: {e}"));
+        }
+        let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
+    }
     prune(folder, SystemTime::now(), RETENTION);
     Ok(AuditShot { sha256, file, bytes: png.len() as u64, at: agentmux_common::time::now_secs_u64() })
 }
 
-/// Delete the `*.png` files in `folder` last written more than `max_age` before `now`. Best-effort.
+/// Delete the `*.png` files, and the staging files a crash left, in `folder` last written more than `max_age` before
+/// `now`. Best-effort.
 fn prune(folder: &Path, now: SystemTime, max_age: Duration) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("png") {
+        if !matches!(path.extension().and_then(|e| e.to_str()), Some("png" | "part")) {
             continue;
         }
         let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else { continue };
@@ -153,6 +165,35 @@ mod tests {
         assert_eq!(again.file, shot.file);
         assert_eq!(read_from(tmp.path(), &again.file).unwrap(), PNG, "the row's picture is still there");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "no half-written file is left beside it");
+    }
+
+    #[test]
+    fn the_same_picture_taken_at_once_is_one_whole_file_and_no_staging_file_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let png = vec![7u8; 256 * 1024];
+        let shots: Vec<_> = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..8).map(|_| s.spawn(|| store(tmp.path(), &png))).collect();
+            workers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        for shot in &shots {
+            let shot = shot.as_ref().expect("every capture is kept");
+            assert_eq!(read_from(tmp.path(), &shot.file).unwrap(), png, "the file is whole");
+        }
+        let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names.len(), 1, "one picture and nothing staged beside it: {names:?}");
+    }
+
+    #[test]
+    fn a_staging_file_a_crash_left_goes_with_the_old_pictures_and_a_fresh_one_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (stale, fresh) = (tmp.path().join("aa.old.part"), tmp.path().join("bb.new.part"));
+        std::fs::write(&stale, b"x").unwrap();
+        std::fs::write(&fresh, b"x").unwrap();
+        let old = SystemTime::now() - RETENTION - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
+        prune(tmp.path(), SystemTime::now(), RETENTION);
+        assert!(!stale.exists());
+        assert!(fresh.exists(), "a write in progress is not touched");
     }
 
     #[test]
