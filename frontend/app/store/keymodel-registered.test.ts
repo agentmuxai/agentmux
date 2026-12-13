@@ -108,6 +108,8 @@ describe("registerGlobalKeys", () => {
             "pane:resize:left",
             "pane:swap:right",
             "pane:resize:right",
+            "pane:dock:left",
+            "pane:dock:right",
             "pane:refocus",
             "agent:focusComposer",
             "pane:replaceWithLauncher",

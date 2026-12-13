@@ -304,6 +304,11 @@ function computeMoveToEdge(layoutState: LayoutTreeState, nodeToMoveId: string, d
     return { type: LayoutTreeActionType.MoveToEdge, nodeId: nodeToMoveId, edge };
 }
 
+/** The move that docks `nodeId` as the full-height left or right column of the layout (what dropping it on that dock does), or none where it already is that or cannot be. */
+export function computeDockToSide(layoutState: LayoutTreeState, nodeId: string, side: "left" | "right"): LayoutTreeMoveToEdgeAction | undefined {
+    return computeMoveToEdge(layoutState, nodeId, side === "left" ? DropDirection.WideLeft : DropDirection.WideRight);
+}
+
 export function moveNode(layoutState: LayoutTreeState, action: LayoutTreeMoveNodeAction) {
     const rootNode = layoutState.rootNode;
     if (!action) {

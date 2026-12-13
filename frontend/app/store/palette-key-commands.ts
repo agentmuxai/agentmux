@@ -59,6 +59,8 @@ export const KEY_COMMANDS: readonly KeyCommandSpec[] = [
     { id: "pane:swap:down", labelKey: "paletteKeys.swapDown", category: "Pane", icon: "arrow-down", keywords: "move exchange neighbour below" },
     { id: "pane:swap:left", labelKey: "paletteKeys.swapLeft", category: "Pane", icon: "arrow-left", keywords: "move exchange neighbour" },
     { id: "pane:swap:right", labelKey: "paletteKeys.swapRight", category: "Pane", icon: "arrow-right", keywords: "move exchange neighbour" },
+    { id: "pane:dock:left", labelKey: "paletteKeys.dockLeft", category: "Pane", icon: "arrow-left", keywords: "dock side column full height move edge" },
+    { id: "pane:dock:right", labelKey: "paletteKeys.dockRight", category: "Pane", icon: "arrow-right", keywords: "dock side column full height move edge" },
     { id: "pane:resize:up", labelKey: "paletteKeys.borderUp", category: "Pane", icon: "arrows-up-down", keywords: "resize taller shorter" },
     { id: "pane:resize:down", labelKey: "paletteKeys.borderDown", category: "Pane", icon: "arrows-up-down", keywords: "resize taller shorter" },
     { id: "pane:resize:left", labelKey: "paletteKeys.borderLeft", category: "Pane", icon: "arrows-left-right", keywords: "resize wider narrower" },

@@ -22,7 +22,7 @@ import { BlockStatsBadge, statsBadgeShown } from "@/element/blockstats";
 import { ErrorBoundary } from "@/element/errorboundary";
 import { ClosingLabel } from "./closing-label";
 import { paneActionMenuItems } from "./pane-action-menu";
-import { minimizeToHeader, useBlockConnection, useBodyContextMenu, useHeaderFit } from "./blockframe-hooks";
+import { dockMenuActions, minimizeToHeader, useBlockConnection, useBodyContextMenu, useHeaderFit } from "./blockframe-hooks";
 import { useHeaderScrollRange } from "./header-scroll-range";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import { NodeModel } from "@/layout/index";
@@ -49,7 +49,7 @@ import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
-import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneContextMenuOpts, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
@@ -235,7 +235,8 @@ function handleHeaderContextMenu(
     onMagnifyToggle: () => void,
     onClose: () => void,
     onMinimizeToHeader?: () => void,
-    extraItems: ContextMenuItem[] = []
+    extraItems: ContextMenuItem[] = [],
+    dock?: PaneContextMenuOpts["dock"]
 ) {
     e.preventDefault();
     e.stopPropagation();
@@ -252,6 +253,7 @@ function handleHeaderContextMenu(
             onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
+            dock,
             pinItems: pinMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
             omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
@@ -287,7 +289,7 @@ function handleHeaderContextMenu(
 export function showPaneTabMenu(e: MouseEvent, nodeModel: NodeModel, blockId: string, viewModel: ViewModel | null, extraItems: ContextMenuItem[]) {
     const blockData = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))();
     if (blockData == null) return;
-    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.isMagnified(), nodeModel.toggleMagnify, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems);
+    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.isMagnified(), nodeModel.toggleMagnify, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems, dockMenuActions(nodeModel));
 }
 
 /** Inline editable name field shown in the pane header when the viewModel provides setViewName. */
@@ -660,7 +662,7 @@ function BlockFrame_Header(
             props.nodeModel.isMagnified(),
             props.nodeModel.toggleMagnify,
             props.nodeModel.onClose,
-            minimizeToHeader(props.nodeModel)
+            minimizeToHeader(props.nodeModel), [], dockMenuActions(props.nodeModel)
         );
     };
     const viewFaviconUrl = createMemo(() => util.useAtomValueSafe(props.viewModel?.viewFaviconUrl));

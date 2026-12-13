@@ -68,6 +68,7 @@ const GROUP_NAMES: Record<string, () => string> = {
     "Focus pane by direction": () => t("keys.group.focusDirection"),
     "Focus pane 1–9": () => t("keys.group.focusNumber"),
     "Swap pane with neighbour": () => t("keys.group.swapPane"),
+    "Dock pane to a side": () => t("keys.group.dockPane"),
     "Resize pane": () => t("keys.group.resizePane"),
 };
 

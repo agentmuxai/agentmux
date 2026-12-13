@@ -501,6 +501,38 @@
       "vk": 105
     },
     {
+      "command": "pane:dock:left",
+      "source": "ctrl+shift+s alt+ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "pane:dock:right",
+      "source": "ctrl+shift+s alt+ArrowRight",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 39
+      }
+    },
+    {
       "command": "pane:refocus",
       "source": "meta+i",
       "ctrl": false,
@@ -1145,6 +1177,38 @@
       "alt": false,
       "meta": false,
       "vk": 105
+    },
+    {
+      "command": "pane:dock:left",
+      "source": "ctrl+shift+s alt+ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "pane:dock:right",
+      "source": "ctrl+shift+s alt+ArrowRight",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 39
+      }
     },
     {
       "command": "pane:changeConnection",
@@ -1800,6 +1864,38 @@
       "alt": false,
       "meta": false,
       "vk": 105
+    },
+    {
+      "command": "pane:dock:left",
+      "source": "ctrl+shift+s alt+ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "pane:dock:right",
+      "source": "ctrl+shift+s alt+ArrowRight",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 39
+      }
     },
     {
       "command": "pane:changeConnection",
