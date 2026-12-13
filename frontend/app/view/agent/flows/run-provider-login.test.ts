@@ -34,6 +34,7 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/global", () => ({
+    getSettingsKeyAtom: () => () => undefined,
     getApi: () => ({
         runCliLogin: hub.runCliLogin,
         checkCliAuth: hub.checkCliAuth,
