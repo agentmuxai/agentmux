@@ -339,7 +339,8 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
 fn open_lan_ports(report: &mut Report) {
     use agentmux_lan_firewall::{EXIT_OK, EXIT_UNVERIFIED};
     match agentmux_lan_firewall::configure() {
-        EXIT_OK | EXIT_UNVERIFIED => report.say("Windows Firewall lets other computers on your private networks reach AgentMux (rules on its ports; a new version keeps them)."),
+        EXIT_OK => report.say("Windows Firewall lets other computers on your private networks reach AgentMux (rules on its ports; a new version keeps them)."),
+        EXIT_UNVERIFIED => report.say("Note: the Windows Firewall rules for other computers are made, but some of the firewall's other rules could not be read, so it cannot be said that none of them blocks AgentMux. `agentmux doctor` says more."),
         code => report.say(&format!("Note: the Windows Firewall rules for other computers were not made (code {code}), so the LAN side stays off. `agentmux --configure-lan-firewall` tries again.")),
     }
 }

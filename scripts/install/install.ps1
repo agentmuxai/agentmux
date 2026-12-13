@@ -515,7 +515,8 @@ short of running the installer (used by its tests).
             $code = $p.ExitCode
         } catch { $code = -1 }
         switch ($code) {
-            { $_ -in 0, 4 } { Say "Windows Firewall now lets other computers on your private networks reach AgentMux" }
+            0 { Say "Windows Firewall now lets other computers on your private networks reach AgentMux" }
+            4 { Say "the firewall rules for other computers are made, but some of Windows' other rules could not be read, so it cannot be said that none of them blocks AgentMux: run  agentmux doctor  to see" }
             1223 { Say "the firewall rules were not made (permission was not given): AgentMux works on this computer only. Run  agentmux --configure-lan-firewall  to allow other computers" }
             2 { Say "a policy decides this computer's firewall, so AgentMux cannot open its ports for other computers" }
             default { Say "the firewall rules could not be made (code $code): AgentMux works on this computer. Run  agentmux --configure-lan-firewall  to try again, and  agentmux doctor  to see why" }
