@@ -14,6 +14,13 @@ vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
 }));
 
 const openPanes = vi.hoisted(() => new Set<string>());
+const closeNode = vi.hoisted(() => vi.fn(async (_id: string) => {}));
+const deleteBlock = vi.hoisted(() => vi.fn(async (_id: string) => {}));
+const layoutNodes = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/layout/index", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/layout/index")>()),
+    getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => (layoutNodes.has(id) ? { id: layoutNodes.get(id) } : undefined), closeNode }),
+}));
 const getObject = vi.hoisted(() =>
     vi.fn(async (oref: string) => {
         if (openPanes.has(oref.replace(/^block:/, ""))) return { oid: oref };
@@ -22,7 +29,7 @@ const getObject = vi.hoisted(() =>
 );
 vi.mock("@/app/store/services", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/services")>()),
-    ObjectService: { GetObject: getObject },
+    ObjectService: { GetObject: getObject, DeleteBlock: deleteBlock },
 }));
 
 import { __test, loginBackend, type LoginStart } from "./login-backend";
@@ -250,6 +257,46 @@ describe("srv login terminal: is it still open", () => {
         openPanes.add("block-1");
         getObject.mockRejectedValueOnce(new Error("connection reset"));
         expect(await backend.status(watch)).toMatchObject({ terminal_open: true });
+    });
+});
+
+describe("srv login terminal: Cancel", () => {
+    beforeEach(() => {
+        closeNode.mockClear();
+        deleteBlock.mockClear();
+        layoutNodes.clear();
+        openPanes.clear();
+    });
+
+    it("closes the sign-in pane that is still open, through the layout when it is in the tab on screen", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        layoutNodes.set("block-1", "node-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        await backend.cancel();
+        expect(closeNode).toHaveBeenCalledWith("node-1");
+        expect(deleteBlock).not.toHaveBeenCalled();
+    });
+
+    it("deletes the block of one that is not in the tab on screen, and leaves a pane that is already gone alone", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        await backend.cancel();
+        expect(deleteBlock).toHaveBeenCalledWith("block-1");
+        deleteBlock.mockClear();
+        openPanes.clear();
+        await backend.cancel();
+        expect(deleteBlock).not.toHaveBeenCalled();
+        expect(closeNode).not.toHaveBeenCalled();
+    });
+
+    it("is not stopped by a pane that can't be closed", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        deleteBlock.mockRejectedValueOnce(new Error("srv down"));
+        await expect(backend.cancel()).resolves.toBeUndefined();
     });
 });
 

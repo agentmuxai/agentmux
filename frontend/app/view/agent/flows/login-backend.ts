@@ -11,6 +11,7 @@
 import { withUserCode } from "./device-code";
 import { getApi } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
+import { getLayoutModelForStaticTab } from "@/layout/index";
 import { makeORef } from "@/app/store/mos";
 import { ObjectService } from "@/app/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -81,6 +82,22 @@ async function paneIsOpen(blockId: string | undefined): Promise<boolean> {
         return true;
     } catch (e) {
         return !/not found/i.test(String((e as Error)?.message ?? e));
+    }
+}
+
+/** Closes the sign-in panes still open (the person cancelled the sign-in): the CLI in each stops with its pane. One already gone is left alone. */
+async function closeSignInPanes(blockIds: Iterable<string>): Promise<void> {
+    for (const blockId of blockIds) {
+        if (!(await paneIsOpen(blockId))) continue;
+        try {
+            const layout = getLayoutModelForStaticTab();
+            const node = layout?.getNodeByBlockId(blockId);
+            // In another window tab than the one on screen: the block itself goes.
+            if (node) await layout.closeNode(node.id);
+            else await ObjectService.DeleteBlock(blockId);
+        } catch {
+            // Gone in the meantime, or srv is not answering: nothing more a cancel can do for it.
+        }
     }
 }
 
@@ -230,7 +247,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
         async cancel() {
             attempt += 1;
             clearEnter();
-            await stopSession();
+            await Promise.all([stopSession(), closeSignInPanes(terminals.values())]);
         },
         async openTerminal(cliPath, loginArgs, env) {
             // An ordinary terminal pane that srv runs the login in (phase L3);
