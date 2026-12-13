@@ -947,19 +947,3 @@ select optgroup {
     --syntax-string: #2f7432;
     --syntax-invalid: #c0001a;
 }
-
-// The inverse tokens above are computed where they are declared, so a scoped element would inherit the
-// root's values for a frame (instant theme switch, spec §4.8). Declaring them on the themed element makes a
-// toast, the header or a popover re-resolve them from its own theme in the click's frame.
-[data-theme] {
-    --inverse-bg-color: var(--main-text-color);
-    --inverse-text-color: var(--modal-bg-color);
-    --inverse-secondary-text-color: color-mix(in srgb, var(--secondary-text-color) 20%, var(--inverse-text-color));
-    --inverse-link-color: color-mix(in srgb, var(--link-color) 20%, var(--inverse-text-color));
-    --inverse-accent-color: color-mix(in srgb, var(--accent-color) 20%, var(--inverse-text-color));
-    --inverse-accent-fg-color: color-mix(in srgb, var(--accent-fg-color) 20%, var(--inverse-text-color));
-    --inverse-success-text-color: color-mix(in srgb, var(--success-text-color) 20%, var(--inverse-text-color));
-    --inverse-warning-text-color: color-mix(in srgb, var(--warning-text-color) 20%, var(--inverse-text-color));
-    --inverse-error-text-color: color-mix(in srgb, var(--error-text-color) 20%, var(--inverse-text-color));
-    --inverse-error-color: color-mix(in srgb, var(--error-color) 20%, var(--inverse-text-color));
-}
