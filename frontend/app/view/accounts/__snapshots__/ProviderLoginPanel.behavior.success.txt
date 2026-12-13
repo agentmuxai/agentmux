@@ -2,7 +2,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -19,7 +19,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -36,7 +36,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -52,7 +52,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -67,7 +67,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -82,7 +82,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -97,7 +97,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -112,7 +112,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
