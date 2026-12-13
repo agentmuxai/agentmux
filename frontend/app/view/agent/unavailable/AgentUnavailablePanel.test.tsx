@@ -6,30 +6,47 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentUnavailablePanel } from "./AgentUnavailablePanel";
 import type { AgentUnavailableView, UnavailableAction, UnavailableDescriptor } from "./agent-unavailable";
 
-const showContextMenu = vi.fn();
-vi.mock("@/app/store/contextmenu", () => ({
-    ContextMenuModel: { showContextMenu: (...a: unknown[]) => showContextMenu(...a) },
+vi.mock("@/app/platform/pane-overlay", () => ({ usePaneOverlay: vi.fn(), useHiddenTabMarker: () => () => undefined }));
+vi.mock("@/app/util/menu-position", () => ({
+    computeMenuPosition: vi.fn(async () => ({ style: { position: "fixed", left: "0px", top: "0px" } })),
 }));
 
 let visualWidth = 800;
+
+// The kit Menu places itself on the first frame; run it so a press shows the rows.
+let frames: FrameRequestCallback[] = [];
+const placed = async (): Promise<void> => {
+    const due = frames;
+    frames = [];
+    for (const cb of due) cb(0);
+    await Promise.resolve();
+    await Promise.resolve();
+};
 
 class TestResizeObserver {
     constructor(private cb: ResizeObserverCallback) {}
     observe(el: Element) {
         this.cb([{ target: el } as ResizeObserverEntry], this as unknown as ResizeObserver);
     }
+    unobserve() {}
     disconnect() {}
 }
 (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = TestResizeObserver;
 
 beforeEach(() => {
     visualWidth = 800;
-    showContextMenu.mockClear();
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
     Element.prototype.getBoundingClientRect = () =>
         ({ width: visualWidth, height: 100, top: 0, left: 0, bottom: 100, right: visualWidth, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
 });
 
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+});
 
 function action(id: UnavailableAction["id"], label: string, extra: Partial<UnavailableAction> = {}): UnavailableAction {
     return { id, label, onClick: vi.fn(), ...extra };
@@ -91,21 +108,27 @@ describe("AgentUnavailablePanel", () => {
         expect(document.querySelector(".agent-unavailable-close")).toBeTruthy();
     });
 
-    it("on a narrow pane keeps the primary and puts every secondary behind More", () => {
+    it("on a narrow pane keeps the primary and puts every secondary behind More", async () => {
         visualWidth = 300;
-        render(() => <AgentUnavailablePanel view={view()} />);
+        const v = view();
+        render(() => <AgentUnavailablePanel view={v} />);
         expect(screen.queryByText("Open Connectors → Accounts")).toBeNull();
         const more = document.querySelector(".agent-unavailable-more") as HTMLElement;
         expect(more).toBeTruthy();
+        expect(more.getAttribute("aria-haspopup")).toBe("menu");
+        expect(more.getAttribute("aria-expanded")).toBe("false");
         fireEvent.click(more);
-        expect(showContextMenu).toHaveBeenCalledTimes(1);
-        const items = showContextMenu.mock.calls[0][0] as Array<{ label: string }>;
-        expect(items.map((i) => i.label)).toEqual([
-            "Open Connectors → Accounts",
-            "Upgrade plan",
-            "Copy details",
-            "Details",
-        ]);
+        await placed();
+        expect(more.getAttribute("aria-expanded")).toBe("true");
+        // The kit Menu's rows, in order: every non-primary secondary, and the dismiss stays the title-row close.
+        expect(screen.getByRole("menu")).toBeTruthy();
+        expect(screen.getByTestId("unavailable-more-open_accounts").textContent).toContain("Open Connectors → Accounts");
+        expect(screen.getByTestId("unavailable-more-upgrade_plan").textContent).toContain("Upgrade plan");
+        expect(screen.getByTestId("unavailable-more-copy_details").textContent).toContain("Copy details");
+        expect(screen.getByTestId("unavailable-more-details").textContent).toContain("Details");
+        expect(screen.queryByTestId("unavailable-more-dismiss")).toBeNull();
+        fireEvent.click(screen.getByTestId("unavailable-more-details"));
+        expect(v.actions.find((a) => a.id === "details")?.onClick).toHaveBeenCalledTimes(1);
         // On a narrow pane the dismiss is the close in the title row, not a More item.
         expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close")).toBeTruthy();
     });

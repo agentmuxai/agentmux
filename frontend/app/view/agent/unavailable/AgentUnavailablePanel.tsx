@@ -13,9 +13,8 @@
  * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
  */
 
-import { Button, CloseButton } from "@/app/element/ui";
+import { Button, CloseButton, Menu, type MenuEntry } from "@/app/element/ui";
 import { Show, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, type JSX } from "solid-js";
-import { ContextMenuModel } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { clockTime } from "@/store/muxbus-delivery";
 import { panelTier, splitActions, type AgentUnavailableView, type UnavailableAction } from "./agent-unavailable";
@@ -56,11 +55,12 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
     const inline = createMemo(() => secondaries().filter((a) => split().inline.includes(a.id)));
     const more = createMemo(() => secondaries().filter((a) => split().more.includes(a.id)));
     const narrow = createMemo(() => TIER_NARROW.has(tier()));
-
-    const openMore = (e: MouseEvent) => {
-        const items = more().map((a) => ({ label: a.label, click: () => a.onClick(e) }));
-        if (items.length > 0) ContextMenuModel.showContextMenu(items, e);
-    };
+    // "More" is the kit's own Menu, hung from its button: one anchored menu, keyboard-driven, the same as
+    // every other menu in the app (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md).
+    const [menuAnchor, setMenuAnchor] = createSignal<HTMLElement>();
+    const moreItems = createMemo<MenuEntry[]>(() =>
+        more().map((a) => ({ label: a.label, onSelect: () => a.onClick(), testId: `unavailable-more-${a.id}` }))
+    );
 
     const buttonFor = (action: UnavailableAction, primary = false): JSX.Element => (
         <Button
@@ -166,10 +166,23 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
                         tone="neutral"
                         class="agent-unavailable-more"
                         title={t("unavailable.action.more")}
-                        onClick={(e) => openMore(e)}
+                        aria-haspopup="menu"
+                        aria-expanded={menuAnchor() != null}
+                        onClick={(e) => setMenuAnchor(e.currentTarget as HTMLElement)}
                     >
                         <span class="agent-unavailable-action-text">{t("unavailable.action.more")}</span>
                     </Button>
+                </Show>
+                <Show when={menuAnchor()}>
+                    {(anchor) => (
+                        <Menu
+                            anchor={anchor()}
+                            items={moreItems()}
+                            placement="bottom-end"
+                            aria-label={t("unavailable.action.more")}
+                            onClose={() => setMenuAnchor(undefined)}
+                        />
+                    )}
                 </Show>
                 <Show when={!narrow() && closeAction()}>
                     {(action) => (

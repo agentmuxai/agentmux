@@ -136,7 +136,7 @@
 
         .agent-unavailable-note {
             grid-column: 1 / -1;
-            color: var(--error-text-color, var(--error-color));
+            color: var(--error-text-color);
             font-size: var(--text-xs);
             overflow-wrap: anywhere;
         }
