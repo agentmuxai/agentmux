@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * BrainSpinner — the pulsating AgentMux mark (the four blocks of the app icon; it was a brain until the icon
- * changed, hence the name) as a reusable loading
- * indicator. The same asset/animation as the startup splash
- * (index.html's #startup-loading, frontend/app/init/startup-splash.ts), but
- * that one is a single-shot, non-reusable singleton overlay tied to one DOM
- * id — this component can be mounted per-pane instead, any number of times,
- * each fading independently via the `fading` prop.
+ * BrainSpinner — the AgentMux mark (the four blocks of the app icon; it was a brain until the icon changed, hence the
+ * name) as a reusable loading indicator, fixed and solid. Only the startup splash (index.html's #startup-loading,
+ * frontend/app/init/startup-splash.ts) and the window-tab switch cover turn it (`flip`); every other mark, every
+ * cover of a single pane and the browser's load mark included, is the fixed logo: a turning mark costs a style
+ * recalculation per frame, which the operator saw as lag (#49953; a test lists the places, BrainSpinner.places.test.ts).
+ * The splash is a single-shot, non-reusable singleton overlay tied to one DOM id; this component can be mounted
+ * per-pane, any number of times, each fading independently via the `fading` prop.
  *
  * See docs/specs/REPORT_AGENT_PANE_BLANK_LOAD_BRAIN_INDICATOR_2026_07_04.md.
  */
@@ -22,15 +22,15 @@ interface BrainSpinnerProps {
      *  after the transition ends (e.g. via a short timeout matching the CSS
      *  duration) — this component only handles the visual fade. */
     fading?: boolean;
-    /** Show the mark solid and still (no turn, no pulse, full opacity): a pane's loading cover. */
-    still?: boolean;
+    /** Turn the four blocks. Only the window-tab switch cover does; leave it off everywhere else (see above). */
+    flip?: boolean;
     class?: string;
 }
 
 export const BrainSpinner = (props: BrainSpinnerProps): JSX.Element => {
     return (
         <div
-            class={`brain-spinner${props.still ? " is-still" : ""}${props.fading ? " is-fading" : ""}${props.class ? ` ${props.class}` : ""}`}
+            class={`brain-spinner${props.flip ? " is-flipping" : ""}${props.fading ? " is-fading" : ""}${props.class ? ` ${props.class}` : ""}`}
             aria-hidden="true"
             innerHTML={markSvg}
         />

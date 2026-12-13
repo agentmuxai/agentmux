@@ -153,7 +153,43 @@ fn parse_cmd_wrapper(cmd_path: &str) -> Option<ResolvedShim> {
             });
         }
     }
-    None
+    // Not npm's shape: a shim an installer wrote by hand names its program by an environment variable or a full path.
+    content.lines().find_map(|line| exe_named_outright(line.trim(), |name| std::env::var(name).ok()))
+}
+
+/// The `.exe` a hand-written shim runs: a line like `"%LOCALAPPDATA%\agy\bin\agy.exe" %*` (the Antigravity CLI's shim) or
+/// `"C:\tools\x.exe" %*`. The variables are filled in with `lookup`; a line that doesn't name one existing absolute `.exe`
+/// is not one.
+#[cfg(windows)]
+fn exe_named_outright(line: &str, lookup: impl Fn(&str) -> Option<String>) -> Option<ResolvedShim> {
+    if !line.contains("%*") {
+        return None;
+    }
+    let rest = line.trim_start_matches('@').strip_prefix('"')?;
+    let target = expand_percent_vars(&rest[..rest.find('"')?], lookup)?;
+    let path = std::path::Path::new(&target);
+    let is_exe = target.to_ascii_lowercase().ends_with(".exe");
+    if is_exe && path.is_absolute() && path.is_file() {
+        Some(ResolvedShim::Executable(target))
+    } else {
+        None
+    }
+}
+
+/// `s` with each `%NAME%` replaced by `lookup(NAME)`; `None` when one is not set or a `%` has no partner.
+#[cfg(windows)]
+fn expand_percent_vars(s: &str, lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after.find('%')?;
+        out.push_str(&lookup(&after[..end])?);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 #[cfg(all(test, windows))]
@@ -228,6 +264,39 @@ mod tests {
         assert_eq!(program, "node");
         assert_eq!(args.len(), 1, "expected exactly the script path as the sole arg: {args:?}");
         assert!(args[0].ends_with("cli.js"), "expected the resolved script path, got: {args:?}");
+    }
+
+    /// The Antigravity CLI's installer shim names its program by a variable, not relative to the shim (a user's `agy.cmd`
+    /// then could not be parsed, so its sign-in never started on Windows).
+    #[test]
+    fn resolves_a_shim_that_names_its_exe_by_an_environment_variable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("agy.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let lookup = |name: &str| (name == "AGYHOME").then(|| dir.path().to_string_lossy().to_string());
+
+        let line = "\"%AGYHOME%\\agy.exe\" %*";
+        match exe_named_outright(line, lookup) {
+            Some(ResolvedShim::Executable(path)) => assert_eq!(std::path::Path::new(&path), exe),
+            _ => panic!("expected the exe the variable names"),
+        }
+        // An unset variable, a missing file and a program that is not an exe are not resolved.
+        assert!(exe_named_outright(line, |_| None).is_none());
+        assert!(exe_named_outright("\"%AGYHOME%\\gone.exe\" %*", lookup).is_none());
+        assert!(exe_named_outright("\"%AGYHOME%\\agy.exe\"", lookup).is_none());
+    }
+
+    #[test]
+    fn resolves_the_installers_agy_shim_through_resolve_cli_spawn_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd_path = dir.path().join("agy.cmd");
+        // SystemRoot is set on every Windows: a real exe under it stands in for agy's.
+        std::fs::write(&cmd_path, "@echo off\r\n\"%SystemRoot%\\System32\\whoami.exe\" %*\r\n").unwrap();
+
+        let (program, args) = resolve_cli_spawn_target(&cmd_path.to_string_lossy()).expect("the shim names a real exe");
+
+        assert!(program.to_ascii_lowercase().ends_with("system32\\whoami.exe"), "got: {program}");
+        assert!(args.is_empty());
     }
 
     #[test]

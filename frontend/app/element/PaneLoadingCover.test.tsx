@@ -40,7 +40,7 @@ describe("PaneLoadingCover", () => {
         render(() => <PaneLoadingCover phase={() => "assembling" as PaneReadinessPhase} />);
         const marks = document.querySelectorAll(".agent-pane-loading-overlay .brain-spinner");
         expect(marks.length).toBe(1);
-        expect(marks[0].classList.contains("is-still")).toBe(true);
+        expect(marks[0].classList.contains("is-flipping")).toBe(false);
     });
 
     it("keeps the cover mounted but fading while revealing", () => {
