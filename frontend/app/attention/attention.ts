@@ -4,9 +4,8 @@
 /**
  * Is anyone looking? One answer for every clock, animation and poll that only matters to a person watching.
  *
- * narko's own perf log (55 h, REPORT_UI_HOT_SPOTS 2026-12-13) puts 82% of the page's blocked time in frames drawn
- * while the window was not the one being used: spinners, one-second counters, the Atlas and the status bar kept
- * working for nobody. Each of them used to decide for itself, or not at all. They ask here.
+ * Spinners, one-second counters, the Atlas and the status bar redraw on timers and on every store change, and most
+ * of that time the window is not the one in use. Each of them used to decide for itself, or not at all. They ask here.
  *
  *   active    the user is in this window (page focused, or one of its browser panes has the keys) and it is visible.
  *             Everything runs as before.

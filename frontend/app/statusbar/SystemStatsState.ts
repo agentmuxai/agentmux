@@ -35,6 +35,31 @@ export type SysStats = {
 
 export type SystemStatsState = ReturnType<typeof createSystemStats>;
 
+/** A system-info reading as the status bar shows it. */
+function sysStatsOf(vals: Record<string, number>): SysStats {
+    return {
+        cpu: vals["cpu"] ?? 0,
+        gpu: vals["gpu"] != null ? vals["gpu"] : null,
+        gpuMem: vals["gpu:mem"] != null ? vals["gpu:mem"] : null,
+        memUsed: vals["mem:used"] ?? 0,
+        memTotal: vals["mem:total"] ?? 0,
+        commitUsed: vals["mem:commit:used"] ?? 0,
+        commitTotal: vals["mem:commit:total"] ?? 0,
+        diskRead: vals["disk:read"] ?? 0,
+        diskWrite: vals["disk:write"] ?? 0,
+        netSent: vals["net:bytessent"] ?? 0,
+        netRecv: vals["net:bytesrecv"] ?? 0,
+        watchVolumeFreeGb: vals["disk:watch:free_gb"] ?? null,
+        watchVolumeFreePct: vals["disk:watch:free_pct"] ?? null,
+        // Presence, not truthiness: an ABSENT key means "not
+        // Windows", which is a different state from an explicit
+        // false (fixed-size page file). Collapsing them mutes the
+        // pill everywhere off Windows.
+        pagefileSystemManaged:
+            vals["disk:pagefile_system_managed"] != null ? vals["disk:pagefile_system_managed"] > 0 : null,
+    };
+}
+
 export function createSystemStats() {
     const [stats, setStats] = createSignal<SysStats | null>(null);
     // Per-volume list — feeds the Disk readout's tooltip (naming the drive
@@ -63,27 +88,7 @@ export function createSystemStats() {
         // the window is back. The low-disk watch below still sees every reading.
         let held: Record<string, number> | null = null;
         const show = (vals: Record<string, number>, volumes: DiskVolume[]) => {
-            setStats({
-                cpu: vals["cpu"] ?? 0,
-                gpu: vals["gpu"] != null ? vals["gpu"] : null,
-                gpuMem: vals["gpu:mem"] != null ? vals["gpu:mem"] : null,
-                memUsed: vals["mem:used"] ?? 0,
-                memTotal: vals["mem:total"] ?? 0,
-                commitUsed: vals["mem:commit:used"] ?? 0,
-                commitTotal: vals["mem:commit:total"] ?? 0,
-                diskRead: vals["disk:read"] ?? 0,
-                diskWrite: vals["disk:write"] ?? 0,
-                netSent: vals["net:bytessent"] ?? 0,
-                netRecv: vals["net:bytesrecv"] ?? 0,
-                watchVolumeFreeGb: vals["disk:watch:free_gb"] ?? null,
-                watchVolumeFreePct: vals["disk:watch:free_pct"] ?? null,
-                // Presence, not truthiness: an ABSENT key means "not
-                // Windows", which is a different state from an explicit
-                // false (fixed-size page file). Collapsing them mutes the
-                // pill everywhere off Windows.
-                pagefileSystemManaged:
-                    vals["disk:pagefile_system_managed"] != null ? vals["disk:pagefile_system_managed"] > 0 : null,
-            });
+            setStats(sysStatsOf(vals));
             setDiskVolumes(volumes);
         };
         const stopAttention = onAttention((next, prev) => {
