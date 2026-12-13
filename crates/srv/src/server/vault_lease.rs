@@ -3,7 +3,7 @@
 
 //! `POST /api/v1/vault/lease`: an agent asks to be able to sign in with a login without being asked each time
 //! (docs/specs/SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md §3 and §5). A login the person tagged `test-account` gives its lease
-//! at once, with the tag's limits; any other login is the person's to switch on, and a login flagged `master` is never
+//! at once, with the tag's limits; any other login waits for the person's card in the Vault pane, and a login flagged `master` is never
 //! leased. The agent learns the lease's id, its sites and its limits: never a user name, a password or a code, which the
 //! browser types when the agent signs in.
 
@@ -38,6 +38,11 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
+/// The answer while the person's card waits: not a refusal, and not a lease yet.
+fn pending(request: &str) -> Response {
+    (StatusCode::ACCEPTED, Json(json!({ "status": "pending", "request": request, "next": leases::PENDING_TEXT }))).into_response()
+}
+
 /// `POST /api/v1/vault/lease`.
 pub(crate) async fn handle_vault_lease(State(state): State<AppState>, caller: Option<axum::Extension<super::caller::Caller>>, Json(body): Json<LeaseBody>) -> Response {
     let (agent, pane) = asking_agent(&state, caller.as_deref(), body.auth.as_ref());
@@ -52,7 +57,11 @@ pub(crate) async fn handle_vault_lease(State(state): State<AppState>, caller: Op
     let asked = tokio::task::spawn_blocking(move || leases::ask(&store, &id, &who, &who_uid, &sites, reason.as_deref())).await;
     let issued = match asked {
         Ok(Ok(issued)) => issued,
-        Ok(Err(Refusal::NeedsPerson)) => return error(StatusCode::FORBIDDEN, leases::NEEDS_PERSON),
+        Ok(Err(Refusal::Pending(request))) => {
+            // The person's card is in the pane now.
+            publish(&state);
+            return pending(&request);
+        }
         Ok(Err(Refusal::No(why))) if why.starts_with("no entry") => return error(StatusCode::NOT_FOUND, why),
         Ok(Err(Refusal::No(why))) => return error(StatusCode::BAD_REQUEST, why),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

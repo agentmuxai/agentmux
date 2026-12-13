@@ -8,8 +8,8 @@
 //! - A login tagged `test-account` by the person is a **test** account: an agent that asks is given a lease at once, with
 //!   the tag's default limits ([`TEST_HOURS`] hours, [`TEST_CAP`] sign-ins a day, the login's own sites).
 //! - A login tagged `master` is never leased.
-//! - Any other login is a real account: its lease needs the person's yes (the card, and the defaults [`REAL_HOURS`] and
-//!   [`REAL_CAP`]), which an agent cannot give itself.
+//! - Any other login is a real account: its lease needs the person's yes (the card of `lease_card`, which starts at the
+//!   defaults [`REAL_HOURS`] and [`REAL_CAP`] and lets the person shorten them), which an agent cannot give itself.
 //!
 //! A lease can be held by an agent of the entry's Vault only (the entry's Vault must be open to it), for a `login`, and
 //! only on the origins the login is saved for (its `site` and `also_sites`): leasing a login for a site it was not made
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use agentmux_common::time::now_ms;
 use serde::Serialize;
 
-use super::{agent_set, history, inspect, signins, Line};
+use super::{agent_set, history, inspect, lease_card, signins, Line};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use crate::backend::storage::vault_leases::LeaseRow;
@@ -45,8 +45,9 @@ pub const TEST_CAP: i64 = 50;
 /// A real account's lease, unless the person sets other limits: hours, and sign-ins a day.
 pub const REAL_HOURS: i64 = 8;
 pub const REAL_CAP: i64 = 10;
-/// The longest a lease may run, in days.
+/// The longest a lease may run, in days, and the most sign-ins a day the person can give one.
 pub const MAX_DAYS: i64 = 7;
+pub const MAX_CAP: i64 = 200;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 /// Milliseconds in a day: the unit `use_day` counts.
@@ -58,15 +59,19 @@ pub const WIDENED: &str = "widened a lease";
 pub const ENDED: &str = "ended a lease";
 pub const USED: &str = "signed in under a lease";
 pub const REFUSED: &str = "refused a lease";
+pub const ASKED: &str = "asked for a lease";
+pub const ALLOWED: &str = "allowed a lease";
+pub const DECLINED: &str = "declined a lease";
 
-/// What an agent is told when the login is a real account: the person decides.
-pub const NEEDS_PERSON: &str = "this account is not tagged test-account, so a lease on it is the person's to switch on, for the agent, the sites and a time";
+/// What an agent is told when the login is a real account: the person decides on a card in the Vault pane.
+pub const PENDING_TEXT: &str = "this account is not tagged test-account, so a lease on it is the person's to switch on: a card in the Vault pane asks them for the agent, the sites and a time. Ask again later, or sign in, which asks them as before";
 
 /// Why a lease was not given.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The login is a real account: only the person's yes gives a lease on it.
-    NeedsPerson,
+    /// The login is a real account: only the person's yes gives a lease on it, and the request (its id) waits on their card
+    /// in the Vault pane.
+    Pending(String),
     /// Nothing can lease it (the reason is for the agent).
     No(String),
 }
@@ -75,7 +80,7 @@ impl Refusal {
     /// The line for the agent.
     pub fn text(&self) -> String {
         match self {
-            Refusal::NeedsPerson => NEEDS_PERSON.to_string(),
+            Refusal::Pending(_) => PENDING_TEXT.to_string(),
             Refusal::No(why) => why.clone(),
         }
     }
@@ -157,12 +162,13 @@ pub fn sites_of(lease: &LeaseRow) -> Vec<String> {
 }
 
 /// Whether a lease on `site` is held: one of its sites is the same origin.
-fn covers(lease: &LeaseRow, site: &str) -> bool {
+pub(super) fn covers(lease: &LeaseRow, site: &str) -> bool {
     sites_of(lease).iter().any(|s| signins::same_site(s, site))
 }
 
-/// An agent's request for a lease on entry `id`. For a test account the lease is made now; for a real account the answer
-/// is [`Refusal::NeedsPerson`]. `uid` is the agent's permanent uid, proven by the caller.
+/// An agent's request for a lease on entry `id`. For a test account the lease is made now; for a real account the request
+/// waits for the person's card ([`Refusal::Pending`]), unless the agent holds a lease that covers it already. `uid` is the
+/// agent's permanent uid, proven by the caller.
 pub fn ask(store: &Store, id: &str, agent: &str, uid: &str, asked_sites: &[String], reason: Option<&str>) -> Result<Issued, Refusal> {
     let reason = history::require_reason(reason).map_err(Refusal::No)?;
     if uid.is_empty() || uid.contains('|') {
@@ -174,15 +180,17 @@ pub fn ask(store: &Store, id: &str, agent: &str, uid: &str, asked_sites: &[Strin
         note(store, &row, agent, REFUSED, &asked_sites.join(", "), "refused", &reason, None);
         return no(why);
     }
-    let outcome = tier_of(&row).and_then(|tier| if tier == TIER_TEST { Ok(()) } else { Err(Refusal::NeedsPerson) });
-    let sites = match outcome.and_then(|()| sites_for(&row, asked_sites)) {
-        Ok(sites) => sites,
+    let found = tier_of(&row).and_then(|tier| sites_for(&row, asked_sites).map(|sites| (tier, sites)));
+    let (tier, sites) = match found {
+        Ok(found) => found,
         Err(refusal) => {
-            let outcome = if refusal == Refusal::NeedsPerson { "needs the person" } else { "refused" };
-            note(store, &row, agent, REFUSED, &asked_sites.join(", "), outcome, &reason, None);
+            note(store, &row, agent, REFUSED, &asked_sites.join(", "), "refused", &reason, None);
             return Err(refusal);
         }
     };
+    if tier == TIER_LEASED {
+        return lease_card::ask_person(store, &row, (uid, agent), sites, &reason, now_ms());
+    }
     issue(store, &row, TIER_TEST, (uid, agent), sites, &reason, (TEST_HOURS, TEST_CAP), now_ms())
 }
 
