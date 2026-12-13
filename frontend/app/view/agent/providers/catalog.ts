@@ -489,10 +489,11 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         outputFormat: "acp",
         styledOutputFormat: "acp",
         // The person's own Nous Portal sign-in or a provider key, kept by Hermes under HERMES_HOME (a folder of
-        // AgentMux's per agent). No status command, so no check; `hermes setup` is its sign-in and model wizard.
+        // AgentMux's per agent). No status command, so no check. "Log in" is the Nous Portal sign-in (`hermes setup --portal`: a
+        // browser page and a device code, then it exits); a provider key or another provider is `hermes model` / `hermes setup`.
         authType: "cli-managed",
         authCheckCommand: [],
-        authLoginCommand: ["setup"],
+        authLoginCommand: ["setup", "--portal"],
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
         npmPackage: "",
