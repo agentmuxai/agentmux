@@ -66,6 +66,7 @@ pub(super) const GROUPS: &[&[Declared]] = &[
     super::routes::STREAMED_BROWSER_ROUTES,
     super::routes::ROOT_HEALTH_ROUTE,
     super::routes::HEALTH_ROUTE,
+    super::routes::FAVICON_ROUTES,
     super::routes::MODEL_GATEWAY_ROUTE,
     super::routes::LOCAL_HOOK_ROUTE,
 ];

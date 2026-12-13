@@ -143,6 +143,7 @@ pub(crate) mod peer_process;
 pub(crate) mod token_origin;
 pub(crate) mod grant_origin;
 mod ui_cache;
+mod favicon;
 pub(crate) mod mux_obj_bridge;
 mod websocket;
 mod pane_caller;
