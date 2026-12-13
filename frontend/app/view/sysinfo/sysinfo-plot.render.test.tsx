@@ -46,7 +46,7 @@ vi.mock("uplot", () => {
 });
 vi.mock("uplot/dist/uPlot.min.css", () => ({}));
 
-import { markWindowThemeApplied } from "@/app/store/window-appearance";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
 import { sampleReducer } from "./sysinfo-model";
 import { SingleLinePlot } from "./sysinfo-plot";
 import { SysinfoZoomContext } from "./sysinfo-zoom";
@@ -179,10 +179,10 @@ describe("SingleLinePlot on uPlot", () => {
     it("is built again when the theme changes, so its canvas takes the new colors", async () => {
         mount(() => series(sample(base, 40)));
         await vi.advanceTimersByTimeAsync(200);
-        markWindowThemeApplied("monokai");
+        markWindowThemeSettled("monokai");
         expect(made.charts).toHaveLength(2);
         expect(made.charts[0].destroyed).toBe(true);
-        markWindowThemeApplied("default");
+        markWindowThemeSettled("default");
     });
 
     it("is destroyed with the pane", async () => {

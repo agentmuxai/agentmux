@@ -7,7 +7,7 @@ import { setFaintBackground } from "@/app/view/term/termfaint";
 import { computeTheme } from "@/app/view/term/termutil";
 import { TermWrap } from "@/app/view/term/termwrap";
 import { atoms } from "@/app/store/global";
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { createEffect, createMemo } from "solid-js";
 import type { JSX } from "solid-js";
 
@@ -22,7 +22,7 @@ function TermThemeUpdater(props: TermThemeProps): JSX.Element {
         const fullConfig = atoms.fullConfigAtom();
         // A terminal with no theme of its own takes the window theme's
         // CSS colours, so recompute once this window's theme is applied.
-        appliedWindowTheme();
+        settledWindowTheme();
         const blockTermTheme = props.model.termThemeNameAtom();
         const transparency = props.model.termTransparencyAtom();
         return computeTheme(fullConfig, blockTermTheme, transparency);

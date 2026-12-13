@@ -45,6 +45,7 @@ vi.mock("@/app/store/conn-status", async (orig) => ({
 vi.mock("@/app/store/window-appearance", async (orig) => ({
     ...(await orig<Record<string, unknown>>()),
     currentWindowTheme: () => h.theme,
+    settledWindowTheme: () => h.theme,
 }));
 // The tack is Windows-only (floating-ontop.tsx); the header's choice to draw it is what is read here.
 vi.mock("./floating-ontop", async (orig) => ({

@@ -26,6 +26,9 @@ export const FILES = [
     // The pane controls (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md §3): their steps are afterControlPaint(...) calls.
     "frontend/layout/lib/controls/controlPath.ts",
     "frontend/layout/lib/controls/paneControls.ts",
+    // The theme click (docs/specs/SPEC_INSTANT_THEME_SWITCH_2026_12_10.md §7): phase A writes the attributes and queues phase B; nothing reads, awaits or calls the host before the paint.
+    "frontend/app/store/window-appearance.ts",
+    "frontend/app/window/logo-menu-state.ts",
 ];
 
 /** What must not run before the paint, with how it reads in the report. */
