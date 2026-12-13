@@ -139,7 +139,7 @@ fn check_and_set() -> String {
     const w = this.ownerDocument.defaultView;
     if (w.top !== w) return "framed";
   }}
-  const fits = kind === "password" ? this.type === "password" : ["text", "email", "tel", ""].includes(this.type);
+  const fits = kind === "password" ? this.type === "password" : (kind === "code" ? ["text", "tel", "number", ""] : ["text", "email", "tel", ""]).includes(this.type);
   if (!fits || !({VISIBLE})(this)) return "changed";
   if (!({ON_TOP}).call(this)) return "covered";
   this.setAttribute(attr, "1");
@@ -462,7 +462,7 @@ pub(super) async fn call_on_object(cdp: &mut CdpSession, obj: &str, func: &str) 
 
 /// Focus `obj` and scroll it into view (as the person would), then check it and
 /// set `text` as its value in one call ([`check_and_set`]). `kind` is the field
-/// it was found as: `password` or `user`. Checked to be in a document of
+/// it was found as: `password`, `user` or `code` (a one-time code's field). Checked to be in a document of
 /// `origin` before focusing too.
 pub(super) async fn type_into(cdp: &mut CdpSession, obj: &str, text: &str, origin: &str, kind: &str, set: &mut bool) -> Result<(), String> {
     type_into_in(cdp, obj, text, origin, kind, set, false).await

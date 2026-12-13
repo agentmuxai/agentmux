@@ -265,26 +265,36 @@ pub enum Use {
     Capped(String),
 }
 
-/// Looks for a lease of agent `uid` on entry `entry_id` for `origin` at `now`, and counts one sign-in against it. Any
-/// failure to read the store is "no lease": the person is asked.
-pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Use {
-    // A login whose value or site an agent set and the person has not seen never goes ahead on silence, a lease included.
+/// The leases of agent `uid` on `entry_id` that cover `origin` at `now`. The tags are read again at each use: a test
+/// account's lease stops when the person takes the tag off, and no lease survives a master flag. A login whose value or
+/// site an agent set and the person has not seen never goes ahead on silence, a lease included. Any failure to read the
+/// store is "no lease": the person is asked.
+fn covering(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Vec<LeaseRow> {
     if uid.is_empty() || agent_set::is_unseen(store, entry_id) {
-        return Use::None;
+        return Vec::new();
     }
-    let Ok(held) = store.vault_leases_of(entry_id, uid, now) else { return Use::None };
-    // The tags are read again at each use: a test account's lease stops when the person takes the tag off, and no lease
-    // survives a master flag.
-    let Ok(Some(row)) = store.vault_get(entry_id) else { return Use::None };
-    let Ok(tier) = tier_of(&row) else { return Use::None };
+    let Ok(held) = store.vault_leases_of(entry_id, uid, now) else { return Vec::new() };
+    let Ok(Some(row)) = store.vault_get(entry_id) else { return Vec::new() };
+    let Ok(tier) = tier_of(&row) else { return Vec::new() };
+    held.into_iter().filter(|l| covers(l, origin) && (l.tier != TIER_TEST || tier == TIER_TEST)).collect()
+}
+
+/// Looks for a lease of agent `uid` on entry `entry_id` for `origin` at `now`, and counts one sign-in against it.
+pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Use {
     let mut capped = None;
-    for lease in held.into_iter().filter(|l| covers(l, origin) && (l.tier != TIER_TEST || tier == TIER_TEST)) {
+    for lease in covering(store, entry_id, uid, origin, now) {
         if store.vault_lease_use(&lease.id, now / DAY_MS, now).unwrap_or(false) {
             return Use::Counted(lease.id);
         }
         capped = Some(lease.id);
     }
     capped.map_or(Use::None, Use::Capped)
+}
+
+/// Whether a lease of the agent covers the entry on `origin` now, counting nothing: a one-time code typed in the middle of
+/// a sign-in is part of that sign-in, which was counted when it began.
+pub fn holds(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Option<String> {
+    covering(store, entry_id, uid, origin, now).into_iter().next().map(|l| l.id)
 }
 
 /// Ends lease `id` now, by `by` (the person, or `srv` when it runs out of its own): the lease as it was, or `None` when it

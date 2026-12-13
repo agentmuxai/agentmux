@@ -53,6 +53,14 @@ fn an_otpauth_link_keeps_its_algorithm_digits_and_period() {
 }
 
 #[test]
+fn an_otpauth_links_escaped_values_are_decoded() {
+    let plain = code("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA256&digits=8", 59).unwrap();
+    let escaped = code("otpauth://totp/x?secret=GEZDGNBV%47Y3TQOJQ%20GEZDGNBVGY3TQOJQ%3D&algorithm=SHA%32%35%36&digits=%38", 59).unwrap();
+    assert_eq!(escaped.as_str(), plain.as_str(), "%XX in the seed, the algorithm and the digits");
+    assert!(Totp::parse("otpauth://totp/x?secret=GEZDGNBV%4&digits=8").is_err(), "an escape that is cut short stays as written and is not base32");
+}
+
+#[test]
 fn a_part_that_is_not_a_usable_seed_is_refused_without_saying_the_part() {
     for bad in ["", "   ", "not base32 !", "otpauth://hotp/x?secret=GEZDGNBV&counter=1", "otpauth://totp/x?issuer=Example", "otpauth://totp/x?secret=GEZDGNBV&digits=4", "otpauth://totp/x?secret=GEZDGNBV&digits=9", "otpauth://totp/x?secret=GEZDGNBV&period=0", "otpauth://totp/x?secret=GEZDGNBV&algorithm=MD5"] {
         let err = code(bad, 59).unwrap_err();

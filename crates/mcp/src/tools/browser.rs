@@ -129,7 +129,7 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    browser_signin(cx, auth, pane_arg(arguments), arguments.get("entry").and_then(Value::as_str), arguments.get("reason").and_then(Value::as_str)).await
+    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
 }
 
 /// `capture`: a secret the page shows once goes into the Vault, read by the host.
@@ -998,8 +998,8 @@ async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiA
     Ok(capture_text(&body))
 }
 
-async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, entry: Option<&str>, reason: Option<&str>) -> Result<String> {
-    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "reason": reason });
+async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part): (Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
+    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "reason": reason });
     let url = format!("{}/api/v1/ui/browser/signin", cx.local_url.trim_end_matches('/'));
     // The first sign-in with an entry waits for the person.
     let resp = cx
@@ -1030,6 +1030,14 @@ pub(super) fn approval_text(approval: Option<&Value>) -> String {
 /// The agent's answer to a sign-in: which entry went where, never a value.
 fn signin_text(body: &Value) -> String {
     let d = |k: &str| body.pointer(&format!("/data/{k}")).and_then(Value::as_str).unwrap_or("");
+    if body.pointer("/data/typed").and_then(Value::as_bool) == Some(true) {
+        return format!(
+            "Browser signin: typed the one-time code of the Vault entry {} into the code field on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the page's own button, then take a snapshot to see whether the site accepted it.{}",
+            d("entry"),
+            d("site"),
+            approval_text(body.pointer("/data/approval"))
+        );
+    }
     let user = if body.pointer("/data/username_filled").and_then(Value::as_bool) == Some(true) {
         "the user name and password"
     } else {

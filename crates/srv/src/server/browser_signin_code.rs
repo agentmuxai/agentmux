@@ -1,0 +1,215 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Browser` `signin` with `part: "totp"`: the one-time code of a saved login, typed into the code field of its sign-in
+//! (docs/specs/SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md §4.1).
+//!
+//! srv makes the code from the login's `totp` part when the step goes ahead and hands it to the host, which types it only
+//! into a code field in the page's own frame, and only if that frame is of exactly the origin the login is saved for
+//! (`browser_api/totp_fill.rs`). The agent is told `typed` or why not: never the seed or the digits.
+//!
+//! No question is asked while the agent holds a lease on the login for that site; otherwise the person is asked each time,
+//! and there is no "Always". A code is typed once for each time step of its period in a pane: a second use in the same step
+//! is refused, so a page cannot have the agent type one code twice.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use parking_lot::Mutex;
+use serde_json::json;
+
+use super::browser_actions::How;
+use super::browser_signin::{noted, NOT_SHARED};
+use super::ui_handlers::err_response;
+use super::AppState;
+use crate::backend::vault::uses::UseRequest;
+use crate::backend::vault::{self, leases, signins, totp};
+
+const ANSWER_WAIT: Duration = Duration::from_secs(10 * 60);
+const HOST_WAIT: Duration = Duration::from_secs(30);
+/// How long the pane shows "is signing in" before a code under a lease is typed.
+const NOTICE: Duration = Duration::from_secs(5);
+
+/// The time step of the last code typed for a pane and an entry: a second code in the same step is refused.
+static LAST: LazyLock<Mutex<HashMap<(String, String), u64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// What the call asks, as `handle_signin` has settled it.
+pub(crate) struct Ask<'a> {
+    pub block_id: &'a str,
+    pub agent: &'a str,
+    pub agent_id: &'a str,
+    pub pane: Option<&'a str>,
+    pub agent_pane: String,
+    pub profile: &'a str,
+    pub incognito: bool,
+    pub entry: Option<&'a str>,
+    pub reason: &'a str,
+}
+
+/// The login a code is typed for: its site's origin, label, version and the uid a lease or an "Always" would name.
+struct Target {
+    entry: String,
+    origin: String,
+    label: String,
+    user: String,
+    created: i64,
+    uid: String,
+    shared: bool,
+}
+
+fn refuse(state: &AppState, a: &Ask<'_>, code: StatusCode, why: impl Into<String>) -> Response {
+    let why = why.into();
+    noted(state, a.block_id, a.agent, How::Refused(why.clone()));
+    err_response(code, why)
+}
+
+/// The login the agent named, if the tab may use it: saved for this tab's profile or shared with the agent, in a Vault open
+/// to it, with a site this page could be of.
+async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Response> {
+    let (store, entry_id, profile, who) = (state.identity_store.clone(), entry.to_string(), a.profile.to_string(), a.agent.to_string());
+    let own = super::browser_signin::own_uid(state, a.agent, a.profile);
+    let uid = super::vault_agent_grant::uid_for(state, a.agent, "login").unwrap_or_default();
+    let found = tokio::task::spawn_blocking(move || {
+        let row = store.vault_get(&entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no sign-in {entry_id}"))?;
+        let origins = leases::own_origins(&row);
+        let offered = signins::offered_for_agent(&store, &profile, &origins, &who, own.as_deref())?;
+        let Some((_, origin, user)) = offered.into_iter().find(|(e, _, _)| *e == entry_id) else {
+            let unshared = own.as_deref().is_some_and(|uid| signins::unshared_for(&store, &entry_id, &origins, &who, uid));
+            return Err(if unshared { NOT_SHARED.to_string() } else { "that sign-in isn't saved for this tab's profile, or it has no site, so no code was typed".to_string() });
+        };
+        let saved = signins::fields_of(&row).get(signins::PROFILE).cloned().unwrap_or_default();
+        let shared = saved != profile;
+        let uid = if shared { own.unwrap_or_default() } else { uid };
+        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, uid, shared })
+    })
+    .await;
+    match found {
+        Ok(Ok(t)) => Ok(t),
+        Ok(Err(e)) => Err(refuse(state, a, StatusCode::BAD_REQUEST, e)),
+        Err(e) => Err(err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+/// The question for the person: the login's site and that a code of its seed is typed there.
+fn question(a: &Ask<'_>, t: &Target) -> UseRequest {
+    UseRequest {
+        agent_reason: a.reason.to_string(),
+        id: uuid::Uuid::new_v4().to_string(),
+        agent: a.agent.to_string(),
+        block_id: a.agent_pane.clone(),
+        entry_id: t.entry.clone(),
+        entry_label: t.label.clone(),
+        what: "sign-in code".to_string(),
+        origin: t.origin.clone(),
+        field: t.user.clone(),
+        offer_always: false,
+        agent_grant: false,
+        reason: format!("{} wants to type this login's one-time code into its sign-in page: a code made from the login's authenticator seed, which the agent never sees", a.agent),
+        kind: "login".to_string(),
+        signin: true,
+        shared: t.shared,
+        requested_ms: agentmux_common::time::now_ms_u64(),
+        ..Default::default()
+    }
+}
+
+/// The yes: under a lease the notice shows for [`NOTICE`] and nobody pressed Stop, else the person answered the card.
+/// `Ok(true)` when nobody answered it and it went ahead.
+async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Response> {
+    let (store, entry, uid, origin) = (state.identity_store.clone(), t.entry.clone(), t.uid.clone(), t.origin.clone());
+    let leased = !a.incognito && !uid.is_empty() && tokio::task::spawn_blocking(move || leases::holds(&store, &entry, &uid, &origin, agentmux_common::time::now_ms()).is_some()).await.unwrap_or(false);
+    if leased {
+        return match super::browser_signin::notice(state, a.block_id, a.agent, &t.origin, &t.user, "signin", NOTICE).await {
+            Some(true) => Ok(false),
+            Some(false) => Err(refuse(state, a, StatusCode::FORBIDDEN, "the person stopped the sign-in: no code was typed")),
+            None => Err(refuse(state, a, StatusCode::CONFLICT, super::browser_signin::BUSY)),
+        };
+    }
+    let headline = format!("{} wants to type a one-time code for {}", a.agent, t.origin);
+    let (ended, _) = super::vault_ask::ask(state, a.block_id, question(a, t), ANSWER_WAIT, &headline).await;
+    if !ended.allowed() {
+        let code = if ended == vault::uses::Ended::NoAnswer { StatusCode::REQUEST_TIMEOUT } else { StatusCode::FORBIDDEN };
+        return Err(refuse(state, a, code, ended.refusal("no code was typed")));
+    }
+    Ok(ended == vault::uses::Ended::WentAhead)
+}
+
+/// The code now, made from the login's `totp` part, and the step it is for. Refused when a code was already typed in this
+/// pane for this login in the same step.
+async fn make_code(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<(zeroize::Zeroizing<String>, u64), Response> {
+    let (store, entry, created) = (state.identity_store.clone(), t.entry.clone(), t.created);
+    let made = tokio::task::spawn_blocking(move || {
+        let part = vault::value_for_fill(&store, &entry, created, "totp")?;
+        let seed = totp::Totp::parse(&part)?;
+        let now = agentmux_common::time::now_ms() as u64 / 1000;
+        Ok::<_, String>((seed.code_at(now)?, now / seed.period(), seed.seconds_left(now)))
+    })
+    .await;
+    let (code, step, left) = match made {
+        Ok(Ok(m)) => m,
+        Ok(Err(e)) => return Err(refuse(state, a, StatusCode::BAD_REQUEST, e)),
+        Err(e) => return Err(err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    };
+    let key = (a.block_id.to_string(), t.entry.clone());
+    if LAST.lock().get(&key) == Some(&step) {
+        return Err(refuse(state, a, StatusCode::CONFLICT, format!("a code for this sign-in was already typed in this pane in this {left}-second step: if the page refused it, wait for the next step and try again")));
+    }
+    Ok((code, step))
+}
+
+/// `Browser signin` with `part: "totp"`.
+pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
+    let Some(entry) = a.entry.map(str::trim).filter(|e| !e.is_empty()) else {
+        return refuse(state, &a, StatusCode::BAD_REQUEST, "signin with part totp needs the entry: the login whose one-time code to type (list shows the logins you may use)");
+    };
+    let t = match target(state, &a, entry).await {
+        Ok(t) => t,
+        Err(response) => return response,
+    };
+    if !super::browser_signin_fill::fillable(&t.origin) {
+        return refuse(state, &a, StatusCode::BAD_REQUEST, format!("{} isn't https, so no code was typed", t.origin));
+    }
+    let went_ahead = match approved(state, &a, &t).await {
+        Ok(w) => w,
+        Err(response) => {
+            line(state, &a, &t, "refused");
+            return response;
+        }
+    };
+    if let Err((code, e)) = super::browser_signin::still_allowed(state, a.agent_id, a.pane, a.block_id) {
+        return refuse(state, &a, code, e);
+    }
+    let (code, step) = match make_code(state, &a, &t).await {
+        Ok(c) => c,
+        Err(response) => return response,
+    };
+    let body = json!({ "block_id": a.block_id, "origin": t.origin, "code": code.as_str() });
+    let typed = super::ui_handlers::proxy_value(state, "totp_fill", body, HOST_WAIT).await;
+    // Whatever the host says, the code is not in it: an error that quotes it is cleaned before the agent can see it.
+    let typed = typed.map_err(|(c, e)| (c, e.replace(code.as_str(), "[hidden]")));
+    drop(code);
+    line(state, &a, &t, if typed.is_ok() { "done" } else { "failed" });
+    match typed {
+        Ok(_) => {
+            LAST.lock().insert((a.block_id.to_string(), t.entry.clone()), step);
+            let _ = state.identity_store.vault_touch(&t.entry, agentmux_common::time::now_ms());
+            super::vault_handlers::publish(state);
+            noted(state, a.block_id, a.agent, How::Allowed);
+            let mut out = json!({ "typed": true, "entry": t.entry, "site": t.origin, "code": "[secret: hidden]", "next": "the code is in the field, marked secret: submit the page's own button yourself" });
+            if went_ahead {
+                out["approval"] = json!(vault::uses::WENT_AHEAD);
+            }
+            (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
+        }
+        Err((c, e)) => refuse(state, &a, if c == StatusCode::BAD_REQUEST { StatusCode::BAD_GATEWAY } else { c }, e),
+    }
+}
+
+/// The history line of a code typed or refused.
+fn line(state: &AppState, a: &Ask<'_>, t: &Target, outcome: &str) {
+    vault::record_line(&state.identity_store, vault::Line { entry_id: &t.entry, label: &t.label, actor: a.agent, action: totp::TYPED, target: &t.origin, outcome, reason: a.reason });
+}
