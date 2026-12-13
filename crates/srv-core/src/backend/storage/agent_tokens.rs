@@ -299,7 +299,7 @@ impl Store {
     /// per boot on the channel's object store, before [`Self::attach_token_index`].
     ///
     /// Nothing is read from the keychain until this store has a token to seal
-    /// or a sealed one to read: a install where no agent has spawned yet does
+    /// or a sealed one to read: an install where no agent has spawned yet does
     /// not touch the OS secret store. The key is made only while `vault` has no
     /// entries and there is a plaintext row to seal; a later start seals it.
     /// Each value is opened back and compared before the plaintext column is
@@ -346,10 +346,12 @@ impl Store {
     }
 
     /// How many rows hold a plaintext token, and how many hold a sealed one.
+    /// `length(sealed)` rather than `sealed <> ''`: an empty BLOB never equals
+    /// a text literal in SQLite, so that comparison would count every row.
     fn token_row_counts(&self) -> Result<(i64, i64), StoreError> {
         let conn = self.conn.lock().unwrap();
         let plaintext = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE token <> ''", [], |r| r.get(0))?;
-        let sealed = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE sealed <> ''", [], |r| r.get(0))?;
+        let sealed = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))?;
         Ok((plaintext, sealed))
     }
 
@@ -406,7 +408,7 @@ impl Store {
                 }
             }
         }
-        let sealed_total: i64 = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE sealed <> ''", [], |r| r.get(0))?;
+        let sealed_total: i64 = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))?;
         let marker = compaction_marker(&conn)?;
         if sealed_rows > 0 || (marker == 0 && sealed_total > 0) {
             // The rows are sealed; overwrite what SQLite still holds of the
@@ -1160,9 +1162,15 @@ mod tests {
     fn the_migration_leaves_every_row_alone_when_no_key_is_available() {
         let store = object_store();
         insert_plaintext_row(&store, "uid-nokey", "plain-token-that-must-survive");
+        assert_eq!(store.token_row_counts().unwrap(), (1, 0), "an empty sealed column is not a sealed row");
         assert_eq!(store.seal_agent_tokens_with_key(None).unwrap(), 0);
         assert_eq!(columns(&store, "uid-nokey").0, "plain-token-that-must-survive");
         assert_eq!(columns(&store, "uid-nokey").1, Vec::<u8>::new());
+        assert_eq!(
+            compaction_marker(&store.conn.lock().unwrap()).unwrap(),
+            0,
+            "nothing was sealed, so nothing is rewritten"
+        );
         assert_eq!(
             store.agent_token_load("uid-nokey").unwrap().as_deref(),
             Some("plain-token-that-must-survive"),
