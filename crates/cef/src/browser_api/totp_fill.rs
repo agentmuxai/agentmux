@@ -39,6 +39,11 @@ pub struct TotpFillReq {
 #[derive(Debug, Serialize)]
 pub struct TotpFillData {
     pub filled: bool,
+    /// The page had the code (also when it then refused it): the time step is used.
+    pub typed: bool,
+    /// Why a typed code was not kept; empty otherwise.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 /// How long a code field has to show, and how often the page is looked at.
@@ -76,6 +81,8 @@ pub async fn totp_fill_route(State(state): State<Arc<AppState>>, Json(req): Json
     }
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
+        // The page had the code, so this is not "nothing was typed": srv keeps the step used.
+        Err(note) if typed => (StatusCode::OK, Json(ApiResponse::ok(TotpFillData { filled: false, typed: true, note }))),
         Err(e) => fail(e),
     }
 }
@@ -86,7 +93,7 @@ async fn fill(root: &mut CdpSession, req: &TotpFillReq, typed: &mut bool) -> Res
     loop {
         // A look that fails (a frame or context gone mid-navigation) is "not yet"; only a refusal of the typing ends it.
         match look(root, req, typed).await {
-            Ok(Some(typed_result)) => return typed_result.map(|()| TotpFillData { filled: true }),
+            Ok(Some(typed_result)) => return typed_result.map(|()| TotpFillData { filled: true, typed: true, note: String::new() }),
             Ok(None) => {}
             Err(e) => last_look = Some(e),
         }

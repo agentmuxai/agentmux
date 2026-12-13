@@ -57,6 +57,8 @@ struct Target {
     label: String,
     user: String,
     created: i64,
+    /// The login's last change: a change while the person is asked ends the request.
+    updated: i64,
     uid: String,
     shared: bool,
 }
@@ -84,7 +86,7 @@ async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Re
         let saved = signins::fields_of(&row).get(signins::PROFILE).cloned().unwrap_or_default();
         let shared = saved != profile;
         let uid = if shared { own.unwrap_or_default() } else { uid };
-        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, uid, shared })
+        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, updated: row.updated_at, uid, shared })
     })
     .await;
     match found {
@@ -143,6 +145,14 @@ async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Res
     Ok(false)
 }
 
+/// Whether the login holds a seed that makes codes, without making one.
+async fn seed_usable(state: &AppState, t: &Target) -> Result<(), String> {
+    let (store, entry, created) = (state.identity_store.clone(), t.entry.clone(), t.created);
+    tokio::task::spawn_blocking(move || vault::value_for_fill(&store, &entry, created, "totp").map_err(|_| "this login has no one-time code seed saved, so no code was typed".to_string()).and_then(|part| totp::Totp::parse(&part).map(|_| ())))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+}
+
 /// The code now, made from the login's `totp` part, and the step it is for. Refused when a code was already typed in this
 /// pane for this login in the same step.
 async fn make_code(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<(zeroize::Zeroizing<String>, u64), Response> {
@@ -179,6 +189,10 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
     if !super::browser_signin_fill::fillable(&t.origin) {
         return refuse(state, &a, StatusCode::BAD_REQUEST, format!("{} isn't https, so no code was typed", t.origin));
     }
+    // A login with no usable seed is refused before anyone is asked: the code itself is made at use.
+    if let Err(e) = seed_usable(state, &t).await {
+        return refuse(state, &a, StatusCode::BAD_REQUEST, e);
+    }
     let went_ahead = match approved(state, &a, &t).await {
         Ok(w) => w,
         Err(response) => {
@@ -189,6 +203,13 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
     if let Err((code, e)) = super::browser_signin::still_allowed(state, a.agent_id, a.pane, a.block_id) {
         return refuse(state, &a, code, e);
     }
+    // The login may have been edited, shared elsewhere or closed while the person was asked: it is looked up again, and
+    // only the one that was approved gets a code.
+    match target(state, &a, &t.entry).await {
+        Ok(now) if (now.origin.as_str(), now.created, now.updated) == (t.origin.as_str(), t.created, t.updated) => {}
+        Ok(_) => return refuse(state, &a, StatusCode::CONFLICT, "the login changed while the sign-in waited, so no code was typed: ask again"),
+        Err(response) => return response,
+    }
     let (code, step) = match make_code(state, &a, &t).await {
         Ok(c) => c,
         Err(response) => return response,
@@ -198,7 +219,12 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
     // Whatever the host says, the code is not in it: an error that quotes it is cleaned before the agent can see it.
     let typed = typed.map_err(|(c, e)| (c, e.replace(code.as_str(), "[hidden]")));
     drop(code);
-    line(state, &a, &t, if typed.is_ok() { "done" } else { "failed" });
+    // The page may have had the code and refused it: that still used the step, and says so.
+    let refused = typed.as_ref().ok().filter(|v| v.get("filled").and_then(|f| f.as_bool()) == Some(false)).map(|v| v.get("note").and_then(|n| n.as_str()).unwrap_or("the page refused it").to_string());
+    line(state, &a, &t, if typed.is_ok() && refused.is_none() { "done" } else { "failed" });
+    if let Some(note) = refused {
+        return refuse(state, &a, StatusCode::BAD_GATEWAY, format!("the code was typed but the page did not keep it ({note}): wait for the next step before asking again"));
+    }
     match typed {
         Ok(_) => {
             let _ = state.identity_store.vault_touch(&t.entry, agentmux_common::time::now_ms());
@@ -211,13 +237,14 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
         Err((c, e)) => {
-            // Nothing was typed, so the step is free again.
-            let mut last = LAST.lock();
-            let key = (a.block_id.to_string(), t.entry.clone());
-            if last.get(&key) == Some(&step) {
-                last.remove(&key);
+            // Only the host's own answer that no field took the code frees the step; a lost answer keeps it.
+            if c == StatusCode::BAD_REQUEST {
+                let mut last = LAST.lock();
+                let key = (a.block_id.to_string(), t.entry.clone());
+                if last.get(&key) == Some(&step) {
+                    last.remove(&key);
+                }
             }
-            drop(last);
             refuse(state, &a, if c == StatusCode::BAD_REQUEST { StatusCode::BAD_GATEWAY } else { c }, e)
         }
     }

@@ -787,3 +787,27 @@ async fn under_a_lease_a_code_is_typed_without_a_question() {
     assert_eq!(code_typed(&s).len(), 1);
     assert!(uses::uses().list().into_iter().all(|u| u.agent != s.auth.agent_id), "nobody was asked");
 }
+
+#[tokio::test]
+async fn a_login_edited_while_the_person_is_asked_gets_no_code() {
+    let s = setup(None).await;
+    let entry = save_with_code(&s, "alex@example.com");
+    let (store, agent, id) = (s.state.identity_store.clone(), s.auth.agent_id.clone(), entry.clone());
+    let edit_then_yes = tokio::spawn(async move {
+        for _ in 0..200 {
+            if let Some(u) = uses::uses().list().into_iter().find(|u| u.agent == agent) {
+                let row = store.vault_get(&id).unwrap().unwrap();
+                let change = crate::backend::vault::EntryChange { id: id.clone(), label: format!("{} (renamed)", row.label), fields: signins::fields_of(&row), tags: serde_json::from_str(&row.tags).unwrap_or_default(), parts: seal::Parts(Default::default()), clear: Vec::new() };
+                crate::backend::vault::update(&store, change).unwrap();
+                uses::uses().answer(&u.id, UseAnswer::of(Decision::Once));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the code was never asked about");
+    });
+    let (status, body) = signin_code(&s, Some(&entry)).await;
+    edit_then_yes.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(code_typed(&s).is_empty(), "the login that was approved is not the login that is there now");
+}
