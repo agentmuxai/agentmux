@@ -106,9 +106,12 @@
     position: relative;
     z-index: var(--z-over-content);
     flex: none;
-    padding: 2px 8px 3px;
+    padding: 2px 4px 3px;
     font-size: var(--text-2xs);
     line-height: 1.2;
+    // One line, always: what does not fit is dropped by the queries below, never wrapped onto a second line.
+    white-space: nowrap;
+    overflow: hidden;
 
     .ui-kbd {
         min-width: 1.4em;
@@ -126,8 +129,15 @@
     }
 }
 
-// Too narrow for the hints to read as a line.
-@container shortcuts (max-width: 140px) {
+// Too narrow for the Esc hint beside the other two (the longest wording, "clear filter", needs about this much).
+@container shortcuts (max-width: 270px) {
+    .shortcuts-hints .shortcuts-hint-esc {
+        display: none;
+    }
+}
+
+// Too narrow for the hints to read as one line.
+@container shortcuts (max-width: 190px) {
     .shortcuts-hints {
         display: none;
     }
