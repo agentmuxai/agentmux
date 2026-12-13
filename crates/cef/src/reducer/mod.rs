@@ -235,6 +235,15 @@ impl HostState {
             .collect()
     }
 
+    /// The window the live pane `label` was created in. A pane that becomes live is cut from the overlays its window
+    /// last published (`browser_panes::apply_published_overlays`), which needs the window it belongs to.
+    pub fn window_label_of_pane(&self, label: &str) -> Option<String> {
+        self.browser_panes
+            .values()
+            .find(|e| e.label == label)
+            .map(|e| e.window_label.clone())
+    }
+
     /// Initial state. `background_service_enabled` comes from the caller
     /// (`AppState::default` reads `AGENTMUX_BACKGROUND_SERVICE`) so the reducer
     /// never reads the environment.

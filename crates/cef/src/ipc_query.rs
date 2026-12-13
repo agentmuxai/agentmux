@@ -23,8 +23,9 @@
 //! The lane carries `browser_panes_set_rects` and `browser_panes_set_overlay_clip`. The clip (a menu, a popover, a
 //! dialog over a pane, and the window-tab switch cover) is applied INLINE here, on the UI thread the handler already
 //! runs on: over HTTP it waits for the round trip and a `post_task` hop, and the tab-switch cover's native page
-//! stayed over the cover for a frame or two (task #49761). For a window whose panes are child windows (Windows), the
-//! handler refuses and the page's HTTP call applies the clip as before. A query must carry the IPC token `/ipc`
+//! stayed over the cover for a frame or two (task #49761). Views panes and Windows child-window panes alike are cut
+//! here (task #50045); the page's HTTP call is the fallback for a pane the cache could not be tried for on this
+//! thread. A query must carry the IPC token `/ipc`
 //! requires (the page has it in `window.__AGENTMUX_IPC_TOKEN__`; a pane's page doesn't), and must not come from a
 //! browser pane. The function is only put on the main frame of a browser created with [`app_extra_info`], which the
 //! app's windows pass at creation, so a pane's page never sees it.
@@ -58,9 +59,9 @@ const COMMANDS: &[&str] = &[SET_RECTS, SET_OVERLAY_CLIP];
 const BAD_REQUEST: i32 = 400;
 const UNAUTHORIZED: i32 = 401;
 const NOT_AN_APP_WINDOW: i32 = 403;
-/// A clip for a window whose panes are not Views panes (Windows child windows): the page's HTTP call applies it.
-/// Deliberately not the router's -1, which would make the page stop using the lane for every command.
-const NOT_A_VIEWS_WINDOW: i32 = 503;
+/// A clip the UI thread could not apply (the clip cache was busy on it): the page's HTTP call applies it, waiting
+/// for the cache. Deliberately not the router's -1, which would make the page stop using the lane for every command.
+const CLIP_NOT_APPLIED: i32 = 503;
 
 /// The same values on both sides, or the renderer's messages go unanswered.
 fn config() -> MessageRouterConfig {
@@ -153,16 +154,17 @@ impl BrowserSideHandler for PaneRectsHandler {
             return true;
         }
         if cmd == SET_OVERLAY_CLIP {
-            // Applied here, on the UI thread: a Views window's clip is the work `SetPaneOverlayClipViewsTask`
-            // posts, and a tab switch that leaves a native page cannot afford that hop (task #49761).
+            // Applied here, on the UI thread, for Views and child-window panes alike: a tab switch that leaves a
+            // native page cannot afford the `post_task` hop (task #49761), and the cover paints only on this answer
+            // (task #50045).
             let (window_label, rects, passive) = crate::browser_panes::parse_overlay_clip_args(&args);
             if crate::browser_panes::apply_overlay_clip_on_ui_thread(&self.state, &window_label, &rects, &passive) {
                 if let Ok(cb) = callback.lock() {
                     cb.success_str("true");
                 }
             } else {
-                // A child-window pane's clip is Win32 region work the HTTP handler does; the page falls back.
-                fail(&callback, NOT_A_VIEWS_WINDOW, "not a Views window");
+                // The clip cache was busy on this thread: the page's HTTP call applies it and may wait for the cache.
+                fail(&callback, CLIP_NOT_APPLIED, "clip not applied on the UI thread");
             }
             return true;
         }

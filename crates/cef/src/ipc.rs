@@ -1153,8 +1153,8 @@ fn set_overlay_clip(state: &Arc<AppState>, args: &serde_json::Value) -> serde_js
     // window's panes, so a modal in window B does not clip window A's (#544); it defaults to "main"
     // for older frontends. Each rect: { x, y, w, h } in main-window client pixels, and `passive: true`
     // for an overlay shown over the page without taking it over (a toast; only macOS acts on it).
-    // The same args reach the process-message lane (`ipc_query.rs`), which applies a Views window's clip
-    // inline on the UI thread; this path stays for child-window panes and for a page without the lane.
+    // The same args reach the process-message lane (`ipc_query.rs`), which applies the clip inline on the UI thread
+    // (Views and child-window panes alike); this path stays for a page without the lane and as the lane's fallback.
     let (window_label, rects, passive) = crate::browser_panes::parse_overlay_clip_args(args);
     state
         .browser_panes

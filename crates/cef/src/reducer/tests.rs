@@ -1822,3 +1822,23 @@ fn live_pane_labels_in_returns_only_the_panes_of_that_window() {
     update(&mut state, HostCommand::EnqueueBrowserPaneClose { block_id: "b1".into(), now: t0() });
     assert_eq!(state.live_pane_labels_in("window-a"), vec!["browser-pane-b2-2".to_string()]);
 }
+
+// A pane that becomes live is cut from the overlays of the window it was created in, which the entry records.
+#[test]
+fn window_label_of_pane_names_the_window_its_entry_records() {
+    let mut state = HostState::default();
+    let pending = |window: &str| crate::state::PendingBrowserPaneCreate {
+        url: "https://example.test".into(),
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        window_label: window.into(),
+    };
+    update(
+        &mut state,
+        HostCommand::TryRegisterBrowserPaneLive { block_id: "b1".into(), pending: Some(pending("floating-x")) },
+    );
+    assert_eq!(state.window_label_of_pane("browser-pane-b1-1"), Some("floating-x".to_string()));
+    assert_eq!(state.window_label_of_pane("browser-pane-unknown-9"), None);
+}
