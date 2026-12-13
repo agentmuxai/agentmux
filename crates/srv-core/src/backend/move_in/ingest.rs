@@ -253,17 +253,36 @@ fn ingest_one(fs: &FileStore, row: &super::inventory::SessionRow, checkpoint: &m
 /// The session's canonical bytes with every secret-shaped value withheld, and the lines something was
 /// withheld from.
 fn canonical_bytes(session: &Session) -> (Vec<u8>, Vec<usize>) {
+    let (clean, found) = scrub_session(session);
     let mut body = String::new();
-    let mut found = Vec::new();
-    for (index, line) in canonical::lines(session).iter().enumerate() {
-        let (clean, was) = super::secrets::scrub(line);
-        if was {
-            found.push(index + 1);
-        }
-        body.push_str(&clean);
+    for line in canonical::lines(&clean) {
+        body.push_str(&line);
         body.push('\n');
     }
     (body.into_bytes(), found)
+}
+
+/// A copy of the session whose message text and tool names hold no secret-shaped value, and the messages
+/// (1-based) something was withheld from. The scrub runs on the text, not on a serialized record: a
+/// `key: value` match can run into the record's own quotes, and a line that no longer parses is not a
+/// message the store can read.
+fn scrub_session(session: &Session) -> (Session, Vec<usize>) {
+    let mut clean = session.clone();
+    let mut found = Vec::new();
+    for (index, message) in clean.messages.iter_mut().enumerate() {
+        let (text, text_found) = super::secrets::scrub(&message.text);
+        message.text = text;
+        let mut was = text_found;
+        if let Some(tool) = message.tool.take() {
+            let (tool, tool_found) = super::secrets::scrub(&tool);
+            message.tool = Some(tool);
+            was |= tool_found;
+        }
+        if was {
+            found.push(index + 1);
+        }
+    }
+    (clean, found)
 }
 
 /// Write `bytes` as `name` in `zone`: to `<name>.part` first, read back and compared, then appended under its
@@ -436,6 +455,43 @@ mod tests {
         let (_, bytes) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
         let text = String::from_utf8(bytes).unwrap();
         assert!(!text.contains("sk-abcdefghijklmnopqrstuvwxyz012345"), "{text}");
+    }
+
+    #[test]
+    fn a_key_value_in_a_message_is_withheld_and_the_line_stays_json() {
+        let home = tempfile::tempdir().unwrap();
+        let projects = home.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        // "tokens" holds "token": the unquoted key/value pass rewrites the value, and the record must still
+        // parse, which it would not if the pass ran on the serialized line.
+        std::fs::write(
+            projects.join("s3.jsonl"),
+            concat!(
+                r#"{"type":"user","sessionId":"s3","cwd":"/w","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"used 5 tokens: 100"}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let inv = inventory::scan(&inventory::Request {
+            home: Home::for_os(Os::Linux, home.path()),
+            extra_folders: Vec::new(),
+            exclusions: Vec::new(),
+            tools: vec![Tool::ClaudeCode],
+            consent: Consent::default(),
+            now_ms: 1_700_000_000_000,
+        });
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        let report = run(&fs, &inv, &data).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.withheld.len(), 1, "the key: value text is withheld");
+        let (_, bytes) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
+        let text = String::from_utf8(bytes).unwrap();
+        for line in text.lines() {
+            let parsed: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            assert!(parsed.get("message").is_some(), "{line}");
+        }
+        assert!(text.contains("[redacted]"), "{text}");
     }
 
     #[test]

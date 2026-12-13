@@ -128,6 +128,10 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
 /// runtime, so a long import does not stall the server; a session that fails is named in the report and the
 /// rest carry on.
 pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<IngestBody>) -> Response {
+    let asked = body.plan_id.trim();
+    if !asked.is_empty() && !plan::valid_plan_id(asked) {
+        return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
+    }
     let data_dir = get_mux_data_dir();
     let fs = state.filestore.clone();
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {

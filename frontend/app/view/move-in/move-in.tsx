@@ -419,6 +419,11 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
                                 failed: String(report().failed.length),
                             })}
                         </p>
+                        <div class="move-in-actions">
+                            <button type="button" class="move-in-run" disabled={props.ingesting} onClick={props.onImport}>
+                                {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.again")}
+                            </button>
+                        </div>
                         <Show when={report().withheld.length > 0}>
                             <p class="move-in-muted">{t("moveIn.import.withheld", { count: String(report().withheld.length) })}</p>
                         </Show>

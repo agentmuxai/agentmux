@@ -197,6 +197,17 @@ pub fn read_last(data_dir: &Path) -> Option<Inventory> {
     read(data_dir, &id)
 }
 
+/// Whether an id is one this build wrote: a single plan-folder name, never a path.
+pub fn valid_plan_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 120
+        && !id.contains('/')
+        && !id.contains('\\')
+        && !id.contains(':')
+        && !id.contains("..")
+        && id != "."
+}
+
 /// The inventory of one plan, read back from its folder.
 pub fn read(data_dir: &Path, plan_id: &str) -> Option<Inventory> {
     let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(INVENTORY_JSON)).ok()?;
