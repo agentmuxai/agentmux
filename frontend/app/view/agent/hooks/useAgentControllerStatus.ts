@@ -44,7 +44,10 @@ import {
 } from "../flows/login-and-confirm";
 import { registerController } from "../flows/register-controller";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
-import type { ProviderDefinition } from "../providers";
+import type { LoginChoice, ProviderDefinition } from "../providers";
+import { choiceTarget } from "../flows/login-choice";
+import { ContextMenuModel } from "@/app/store/contextmenu";
+import { t } from "@/app/i18n/i18n";
 import { notifyLinksChanged } from "@/app/view/identity/account-agents";
 import type { Account } from "@/app/view/identity/identity-model";
 import {
@@ -94,6 +97,13 @@ export interface UseAgentControllerStatusOptions {
     onControllerStatus?: (rts: BlockControllerRuntimeStatus) => void;
 }
 
+/** `relogin`'s options. `event`: the click that asked, which a harness with several sign-ins (Pi) opens its menu at; `choice`: the pick. */
+export interface ReloginOpts {
+    retryAfterLogin?: boolean;
+    event?: MouseEvent;
+    choice?: LoginChoice;
+}
+
 export interface UseAgentControllerStatus {
     authUrl: Accessor<string | null>;
     setAuthUrl: (url: string | null) => void;
@@ -135,7 +145,7 @@ export interface UseAgentControllerStatus {
      * Always opens the OAuth, bypassing CheckCliAuth. See
      * SPEC_REAUTH_FROM_AUTH_ERROR §11.
      */
-    relogin: (opts?: { retryAfterLogin?: boolean }) => Promise<void>;
+    relogin: (opts?: ReloginOpts) => Promise<void>;
     /**
      * Open a real terminal window (CREATE_NEW_CONSOLE on Windows) running the
      * provider's login command so the OS can open the browser — the piped/PTY
@@ -490,21 +500,25 @@ async function loginCliPath(
     return resolved.cliPath;
 }
 
-/** Run the provider's login and confirm it signed in. */
+/** Run the provider's login and confirm it signed in. `choice`: the sign-in picked from a harness's menu, run in place of the catalog's. */
 async function runLoginAndConfirm(
     c: ControllerCtx,
-    prov: ProviderDefinition,
+    harness: ProviderDefinition,
     via: LoginVia,
-    cliPath: string,
+    harnessCliPath: string,
     step: ReportLoginStep,
+    choice?: LoginChoice,
 ): Promise<LoginConfirmation> {
     const { opts } = c;
+    const { provider: prov, cliPath } = choice ? choiceTarget(harness, harnessCliPath, choice) : { provider: harness, cliPath: harnessCliPath };
     const authEnv = await recoveryAuthEnv(opts.blockId, prov);
     const agentDefinitionId = getBlockMetaKeyAtom(opts.blockId, "agentId")() as string | undefined;
     // A terminal login skips the link capture; so does a provider
     // whose CLI never prints a link.
     const skipTier1 = via === "terminal" || prov.headlessLoginUrlUnsupported === true;
     step({ step: "provider-login", linkCapture: !skipTier1 });
+    // The terminal's hint is for a login that runs in a terminal, not one the panel shows the link of while it polls.
+    let terminalOpen = skipTier1;
     return logInAndConfirm({
         provider: prov,
         cliPath,
@@ -523,7 +537,8 @@ async function runLoginAndConfirm(
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).
         ...(via === "relogin" ? { awaitTier1Completion: true } : {}),
         onTierChange: (event) => {
-            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: event.tier === "polling" ? prov.terminalLoginHint : undefined });
+            if (event.tier === "fallback") terminalOpen = true;
+            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: terminalOpen ? prov.terminalLoginHint : undefined });
         },
     });
 }
@@ -557,7 +572,7 @@ function onLoginNotSignedIn(c: ControllerCtx, via: LoginVia, id: number, result:
 
 /** The pane's own login: "Log in" / "Login Again" (relogin) or "Login via
  *  terminal". One at a time; the reducer drops a second request. */
-async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: boolean) {
+async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: boolean, choice?: LoginChoice) {
     const { opts, store, dispatch } = c;
     if (store.snapshot().login) return;
     const prov = opts.provider();
@@ -576,7 +591,7 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         const cliPath = await loginCliPath(c, prov, via, id, step);
         if (cliPath === null) return;
         step({ step: "cli-ready" });
-        const result = await runLoginAndConfirm(c, prov, via, cliPath, step);
+        const result = await runLoginAndConfirm(c, prov, via, cliPath, step, choice);
         if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email, result.unconfirmed);
         else onLoginNotSignedIn(c, via, id, result);
     } catch (err: any) {
@@ -590,10 +605,25 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
 
 // The login's window opens inside the click (its URL comes later), and is
 // closed on every way out of the flow if no URL used it (login-window.ts).
-function relogin(c: ControllerCtx, reloginOpts: { retryAfterLogin?: boolean } = {}) {
-    return c.store.snapshot().login
-        ? Promise.resolve()
-        : withLoginWindow(c.opts.provider(), () => runPaneLogin(c, "relogin", reloginOpts.retryAfterLogin ?? true));
+function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
+    if (c.store.snapshot().login) return Promise.resolve();
+    const prov = c.opts.provider();
+    // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
+    if (prov?.loginChoices && !reloginOpts.choice && reloginOpts.event) {
+        chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);
+        return Promise.resolve();
+    }
+    const { choice } = reloginOpts;
+    // A pick is a link-capturing sign-in, so it holds a window as any other does.
+    return withLoginWindow(choice ? {} : prov, () => runPaneLogin(c, "relogin", reloginOpts.retryAfterLogin ?? true, choice));
+}
+
+/** The menu of sign-ins at the click: each pick signs in in the app; the last is the harness's own terminal login. */
+function chooseLogin(c: ControllerCtx, choices: LoginChoice[], reloginOpts: ReloginOpts, event: MouseEvent) {
+    const retryAfterLogin = reloginOpts.retryAfterLogin ?? true;
+    const items: ContextMenuItem[] = choices.map((choice) => ({ label: choice.label, click: () => void relogin(c, { retryAfterLogin, choice }) }));
+    items.push({ type: "separator" }, { label: t("providerCatalog.piChoice.elsewhere"), click: () => void loginViaTerminal(c, { retryAfterLogin }) });
+    ContextMenuModel.showContextMenu(items, event);
 }
 
 // A real visible terminal, so the browser OAuth works: runProviderLogin's

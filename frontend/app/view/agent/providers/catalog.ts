@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from "@/app/i18n/i18n";
-import type { ProviderDefinition, SystemPrereq } from "./types";
+import type { LoginChoice, ProviderDefinition, SystemPrereq } from "./types";
 
 /** Shared git prereq — claude-code calls `git` from session-start
  *  (issue anthropics/claude-code#29898), and other CLIs use git for
@@ -335,8 +335,25 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authType: "cli-managed",
         authCheckCommand: ["--list-models"],
         authLoginCommand: ["--terminal-login"],
-        // Pi has no login command that prints a link: its interactive screen is where `/login` picks a provider
-        // and opens that provider's page itself.
+        // `pi auth login <provider>` prints a link (and a code for GitHub) on a terminal, so "Log in" offers the
+        // OAuth providers and signs in through the app's panel, as the other harnesses do. `--no-browser` has Pi print
+        // the link and wait, instead of opening a browser of its own beside the app's. Google is not here: Pi asks it
+        // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Login via terminal").
+        get loginChoices() {
+            const choice = (id: string, label: string, enterFirst = false): LoginChoice => ({
+                id,
+                label,
+                program: "pi",
+                loginArgs: ["auth", "login", "--no-browser", id],
+                checkArgs: ["auth", "check", "--provider", id],
+                ...(enterFirst ? { enterFirst } : {}),
+            });
+            return [
+                choice("anthropic", t("providerCatalog.piChoice.anthropic")),
+                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex")),
+                choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), true),
+            ];
+        },
         get terminalLoginHint() { return t("providerCatalog.piLoginHint"); },
         // A terminal-only login (pi-acp's documented terminal auth method):
         // URL capture would only burn its timeout before the terminal opens.

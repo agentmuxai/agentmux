@@ -34,7 +34,7 @@ import type { LogFn } from "../../../agent-model/types";
 export interface ForceLoginParams {
     provider: Pick<
         ProviderDefinition,
-        "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar"
+        "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar" | "loginEnterFirst"
     >;
     /** Resolved CLI path (from block meta `cmd`, set at launch). */
     cliPath: string;
@@ -74,6 +74,7 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
         checkArgs: provider.authCheckCommand,
         authEnv,
         requiresTty: provider.requiresLoginTty ?? false,
+        enterFirst: provider.loginEnterFirst,
         authConfigDirEnvVar: provider.authConfigDirEnvVar,
     });
     if (started && "superseded" in started) {

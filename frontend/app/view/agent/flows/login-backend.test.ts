@@ -77,6 +77,34 @@ describe("srv login backend", () => {
         });
     });
 
+    it("answers a login's first question with Enter once, only when the login asks one", async () => {
+        const asking = fakeRpc([], "https://auth.example/x");
+        await asking.backend.start({ ...START, enterFirst: true });
+        expect(asking.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(asking.rpc.AuthSubmitCallbackCommand).toHaveBeenCalledTimes(1);
+        expect(asking.rpc.AuthSubmitCallbackCommand).toHaveBeenCalledWith(expect.anything(), { sessionId: "s1", callbackUrl: "" });
+
+        const plain = fakeRpc([], "https://auth.example/x");
+        await plain.backend.start(START);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(plain.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+    });
+
+    it("sends no Enter for a login that was cancelled or replaced before it was due", async () => {
+        const cancelled = fakeRpc([], "https://auth.example/x");
+        await cancelled.backend.start({ ...START, enterFirst: true });
+        await cancelled.backend.cancel();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(cancelled.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+
+        const replaced = fakeRpc([], "https://auth.example/x");
+        await replaced.backend.start({ ...START, enterFirst: true });
+        await replaced.backend.start(START);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(replaced.rpc.AuthSubmitCallbackCommand).not.toHaveBeenCalled();
+    });
+
     it("polls for a URL that appears later, a device code's included", async () => {
         const { backend } = fakeRpc([
             { status: "pending" },

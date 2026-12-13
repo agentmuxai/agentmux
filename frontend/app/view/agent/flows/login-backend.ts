@@ -26,6 +26,36 @@ export interface LoginStart {
     authEnv: Record<string, string>;
     requiresTty: boolean;
     authConfigDirEnvVar: string;
+    /** The login opens with a question, which the app answers with Enter (`ProviderDefinition.loginEnterFirst`). */
+    enterFirst?: boolean;
+}
+
+/** How long a login that asks a question first has to reach it before the app answers. */
+const ENTER_FIRST_MS = 1_500;
+
+/** The Enter that answers the running login's first question, until it is sent or its login is cancelled or replaced. */
+let enterTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearEnter(): void {
+    clearTimeout(enterTimer);
+    enterTimer = undefined;
+}
+
+/** A new login has had no code and has no Enter pending from an earlier one. */
+function beginLogin(): void {
+    forgetCode();
+    clearEnter();
+}
+
+function answerFirstQuestion(send: () => Promise<unknown>): void {
+    clearEnter();
+    enterTimer = setTimeout(() => void send().catch(() => {}), ENTER_FIRST_MS);
+}
+
+/** Enter for a login that asks a question first, only while that login still runs (an answer to none would be saved as a token). */
+async function hostEnter(providerId: string): Promise<void> {
+    const status = await getApi().getCliLoginStatus().catch(() => null);
+    if (status?.active) await getApi().setProviderAuth(providerId, "");
 }
 
 export interface LoginStatus {
@@ -100,7 +130,8 @@ function noteCodeDelivered(): void {
 /** The desktop host's commands. */
 const hostBackend: LoginBackend = {
     start: async (p) => {
-        forgetCode();
+        beginLogin();
+        if (p.enterFirst) answerFirstQuestion(() => hostEnter(p.providerId));
         const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar);
         return url ? { url } : null;
     },
@@ -109,7 +140,10 @@ const hostBackend: LoginBackend = {
         noteCodeDelivered();
     },
     status: (terminal) => getApi().getCliLoginStatus(terminal),
-    cancel: () => getApi().cancelCliLogin(),
+    cancel: () => {
+        clearEnter();
+        return getApi().cancelCliLogin();
+    },
     openTerminal: async (cliPath, loginArgs, env) => {
         return (await getApi().openLoginTerminal(cliPath, loginArgs, env)).watch;
     },
@@ -151,7 +185,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             // session is cancelled as soon as srv answers.
             const mine = ++attempt;
             generation += 1;
-            forgetCode();
+            beginLogin();
             await stopSession();
             // Not `directAccount`: the flow has already made the account's
             // directory (it's in authEnv) and saves the account itself, as it
@@ -166,6 +200,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             });
             if (await overtaken(mine, id)) return SUPERSEDED;
             sessionId = id;
+            if (p.enterFirst) answerFirstQuestion(() => rpc.AuthSubmitCallbackCommand(client(), { sessionId: id, callbackUrl: "" }));
             if (authUrl) return { url: authUrl };
             const deadline = Date.now() + URL_CAPTURE_MS;
             while (Date.now() < deadline) {
@@ -194,6 +229,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
         },
         async cancel() {
             attempt += 1;
+            clearEnter();
             await stopSession();
         },
         async openTerminal(cliPath, loginArgs, env) {

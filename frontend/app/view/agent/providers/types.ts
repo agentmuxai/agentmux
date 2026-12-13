@@ -61,6 +61,20 @@ export interface ProviderModel {
  *  the person registers, which is not in this catalog; catalog-parity.test.ts keeps the two equal. */
 export type ProviderTier = "first_class";
 
+/** One sign-in a harness offers in its "Log in" menu. */
+export interface LoginChoice {
+    id: string;
+    /** The menu row's text. */
+    label: string;
+    /** The sign-in program, found in the folder of the harness's own command (`pi` beside `pi-acp`). */
+    program: string;
+    loginArgs: string[];
+    /** The check that says the sign-in worked (its exit status). */
+    checkArgs: string[];
+    /** See `ProviderDefinition.loginEnterFirst`. */
+    enterFirst?: boolean;
+}
+
 export interface ProviderDefinition {
     id: string;
     /** Always `first_class` for a built-in harness; it decides nothing about containers. */
@@ -154,6 +168,12 @@ export interface ProviderDefinition {
     // future provider whose CLI genuinely prints nothing should set it rather
     // than reintroducing per-call-site skipTier1 hardcoding.
     headlessLoginUrlUnsupported?: boolean;
+    /** A harness that fronts several providers' sign-ins (Pi): "Log in" opens a menu of them, and the one picked runs
+     *  in place of `authLoginCommand` and `authCheckCommand`. */
+    loginChoices?: LoginChoice[];
+    /** The login's first output is a question the app answers with Enter (Pi's GitHub Copilot asks for an Enterprise
+     *  domain, blank for github.com), before the link and code come. */
+    loginEnterFirst?: boolean;
     /** System tools the provider's CLI needs at runtime. Probed before
      *  the user launches the agent so we can show install links
      *  instead of letting the CLI fail with cryptic stderr. */
