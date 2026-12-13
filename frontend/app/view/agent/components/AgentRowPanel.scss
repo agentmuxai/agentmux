@@ -52,6 +52,14 @@
     color: var(--secondary-text-color);
 }
 
+// The Advanced view's button keeps inside the panel and wraps its label when the pane is very narrow, like the words
+// around the links in the modal notes.
+.agent-row-panel-advanced .ui-button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+}
+
 // The first view: what the agent's state says, then what to do with it (open, switch, fork), then the
 // row's other actions under a hairline.
 .agent-row-panel-actions-view {

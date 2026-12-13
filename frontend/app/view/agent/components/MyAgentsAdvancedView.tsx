@@ -34,7 +34,7 @@ async function pickedCount(agentId: string): Promise<number> {
 export const MyAgentsAdvancedView = (props: AdvancedViewProps): JSX.Element => {
     const [picked] = createResource(() => props.row.definition_id, pickedCount);
     return (
-        <div class="agent-row-panel-actions-view" data-testid="agent-row-advanced">
+        <div class="agent-row-panel-actions-view agent-row-panel-advanced" data-testid="agent-row-advanced">
             <div class="agent-row-panel-actions">
                 <Button
                     icon="layer-group"
