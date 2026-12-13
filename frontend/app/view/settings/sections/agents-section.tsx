@@ -13,7 +13,7 @@ import { AGENT_VIEW_SETTING, AgentViewSetting } from "./agent-view-setting";
 import { DESKTOP_DRIVING_SETTING, DesktopDriving } from "./desktop-driving";
 import { FLOAT_BROWSERS_SETTING, FloatBrowsers } from "./float-browsers";
 import { FORK_SLUG_SETTING, ForkSlugMigration } from "./fork-slug-migration";
-import { SIGN_IN_TEST_MODE_SETTING, SignInTestMode } from "./sign-in-test-mode";
+import { SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING, SignInTestMode } from "./sign-in-test-mode";
 import { START_AGENTS_SETTING, StartAgents } from "./start-agents";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
@@ -23,6 +23,7 @@ export const AGENTS_SETTINGS = {
     startAgents: START_AGENTS_SETTING,
     floatBrowsers: FLOAT_BROWSERS_SETTING,
     signInTestMode: SIGN_IN_TEST_MODE_SETTING,
+    signInTestDrivers: SIGN_IN_TEST_DRIVERS_SETTING,
     agentView: AGENT_VIEW_SETTING,
     outdatedIds: FORK_SLUG_SETTING,
 };
