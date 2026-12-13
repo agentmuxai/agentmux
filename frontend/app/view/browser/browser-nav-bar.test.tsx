@@ -213,12 +213,20 @@ describe("the toolbar's grid areas", () => {
         expect(wide).toEqual(["nav", "address", "bookmarks", "profile"]);
         const thinAreas = scss.match(/@container[^{]*\{[\s\S]*?grid-template-areas:([^;]+);/)![1];
         const rows = [...thinAreas.matchAll(/"([^"]+)"/g)].map((m) => m[1].split(/\s+/));
-        // Buttons and Profile on top, a line, then the address bar with Bookmarks last on its row.
+        // Buttons and Profile on top (Profile over the last two columns, so the last one is only as wide as
+        // Bookmarks), a line, then the address bar with Bookmarks last on its row.
         expect(rows).toEqual([
-            ["nav", ".", ".", "profile"],
+            ["nav", ".", "profile", "profile"],
             ["break", "break", "break", "break"],
             ["address", "address", "address", "bookmarks"],
         ]);
+    });
+
+    it("takes the grid gap back at the address bar's right, so it meets Bookmarks in both layouts", () => {
+        const wrap = scss.match(/\.browser-address-wrap\s*\{([^}]*)\}/)![1];
+        expect(wrap).toMatch(/margin-inline-end:\s*calc\(-1 \* var\(--space-1\)\)/);
+        // No Bookmarks alignment in the thin layout that would leave the button short of its column's edge.
+        expect(scss).not.toMatch(/\.browser-nav-group--bookmarks\s*\{[^}]*justify-self/);
     });
 });
 
