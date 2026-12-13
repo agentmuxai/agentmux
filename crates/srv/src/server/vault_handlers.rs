@@ -395,6 +395,11 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
             Ok((json!({}), false))
         }
+        // The person turns off a lease (the list "Accounts agents can use without asking").
+        "lease_end" => {
+            let ended = vault::leases::end(store, &text_arg(&body, "id"), vault::PERSON)?;
+            Ok((json!({ "ended": ended.is_some() }), true))
+        }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
 }
@@ -410,6 +415,7 @@ fn op_list(store: &Store) -> OpResult {
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
             "archived": vault::tidy::list(store)?,
+            "leases": vault::leases::listed(store, agentmux_common::time::now_ms()),
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,

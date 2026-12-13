@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use agentmux_common::time::now_ms;
+use serde::Serialize;
 
 use super::{agent_set, history, inspect, signins, Line};
 use crate::backend::storage::store::Store;
@@ -295,6 +296,45 @@ pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64)
 /// a sign-in is part of that sign-in, which was counted when it began.
 pub fn holds(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Option<String> {
     covering(store, entry_id, uid, origin, now).into_iter().next().map(|l| l.id)
+}
+
+/// A lease as the Vault pane lists it: who may sign in with which login, where, until when and how much of today is used.
+/// Never a user name, a password or a code.
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    pub id: String,
+    pub entry: String,
+    pub label: String,
+    pub agent: String,
+    /// A test account's lease (given at once), not a real account's.
+    pub test: bool,
+    pub sites: Vec<String>,
+    pub granted_at: i64,
+    pub expires_at: i64,
+    pub cap_per_day: i64,
+    pub used_today: i64,
+}
+
+/// The leases that hold at `now`, oldest first.
+pub fn listed(store: &Store, now: i64) -> Vec<Listed> {
+    let Ok(live) = store.vault_leases_live(now) else { return Vec::new() };
+    live.into_iter()
+        .map(|l| {
+            let label = store.vault_get(&l.entry_id).ok().flatten().map(|r| r.label).unwrap_or_default();
+            Listed {
+                sites: sites_of(&l),
+                used_today: if l.use_day == now / DAY_MS { l.use_count } else { 0 },
+                test: l.tier == TIER_TEST,
+                id: l.id,
+                entry: l.entry_id,
+                label,
+                agent: l.agent,
+                granted_at: l.granted_at,
+                expires_at: l.expires_at,
+                cap_per_day: l.cap_per_day,
+            }
+        })
+        .collect()
 }
 
 /// Ends lease `id` now, by `by` (the person, or `srv` when it runs out of its own): the lease as it was, or `None` when it
