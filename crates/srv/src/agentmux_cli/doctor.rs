@@ -185,7 +185,7 @@ fn lan_firewall_check(status: &agentmux_lan_firewall::Status) -> Option<Check> {
     use agentmux_lan_firewall::Status;
     match status {
         Status::NotWindows => None,
-        Status::Open => Some(check("lan firewall", Level::Ok, "Windows Firewall lets other computers on your private networks reach AgentMux (two rules on its ports, which a new version keeps)", None)),
+        Status::Open => Some(check("lan firewall", Level::Ok, "the two Windows Firewall rules on AgentMux's ports are in place (a new version keeps them); a setting such as \"block all incoming connections\" would still override them, and the LAN status in the app says whether peers can reach it", None)),
         Status::NeedsSetup => Some(check(
             "lan firewall",
             Level::Warn,
