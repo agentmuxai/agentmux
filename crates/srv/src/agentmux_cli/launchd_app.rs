@@ -279,11 +279,17 @@ pub fn render_job_plist(label: &str, args: &[String], log: &Path) -> String {
     )
 }
 
-/// The install folder a command run through `current` belongs to: `<base>/current/bin/<program>`.
+/// The install folder a command belongs to: `<base>/current/bin/<program>`, or `<base>/<version>/bin/<program>` where it is
+/// the folder `current` leads to. The service often runs a link to the program (a command on the PATH that leads into the
+/// install), whose own parents are not the install, so the link is followed first; the path as it was given is the way when
+/// it cannot be followed (a program that is not there yet).
 pub fn base_of(exe: &Path) -> Option<PathBuf> {
-    let base = exe.parent()?.parent()?.parent()?;
-    base.join("current").symlink_metadata().ok()?;
-    Some(base.to_path_buf())
+    let followed = exe.canonicalize().ok();
+    followed.iter().map(PathBuf::as_path).chain(std::iter::once(exe)).find_map(|path| {
+        let base = path.parent()?.parent()?.parent()?;
+        base.join("current").symlink_metadata().ok()?;
+        Some(base.to_path_buf())
+    })
 }
 
 /// Called when the server starts under the service: an install made before the app existed gets the app named, once for each
