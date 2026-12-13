@@ -272,6 +272,10 @@ pub struct AppState {
     /// bug, where the pasted code has nowhere to be delivered.
     pub cli_login_generation: std::sync::atomic::AtomicU64,
 
+    /// The attempt that has claimed a login but not started its CLI yet (it is waiting for the user's login PATH), or 0.
+    /// A cancel clears it and a newer attempt replaces it, so the waiting start can tell it is no longer wanted.
+    pub cli_login_starting: std::sync::atomic::AtomicU64,
+
     /// True while a CLI login child (either transport) is alive. Set by
     /// `run_cli_login`/`run_cli_login_pty` right after spawn, cleared by
     /// their reaper tasks once the child has actually exited — the SAME
@@ -742,6 +746,7 @@ impl Default for AppState {
             cli_login_pty_pid: Mutex::new(None),
             cli_login_stdin: Mutex::new(None),
             cli_login_generation: std::sync::atomic::AtomicU64::new(0),
+            cli_login_starting: std::sync::atomic::AtomicU64::new(0),
             cli_login_active: std::sync::atomic::AtomicBool::new(false),
             cli_login_cred_baseline: Mutex::new(None),
             ipc_port: Mutex::new(0),

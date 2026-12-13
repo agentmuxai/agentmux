@@ -24,6 +24,42 @@ pub(super) fn spawn_in_own_group(cmd: tokio::process::Command, cli_path: &str) -
     cmd.spawn().map_err(|e| format!("failed to spawn {cli_path}: {e}"))
 }
 
+/// Take the next attempt number: the attempt in progress is ended first, and this one is marked as waiting to start.
+fn claim_attempt(state: &std::sync::Arc<crate::state::AppState>) -> u64 {
+    let _ = super::cli_login::cancel_cli_login(state);
+    let generation = state.cli_login_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    mark_starting(&state.cli_login_starting, generation);
+    generation
+}
+
+fn mark_starting(starting: &std::sync::atomic::AtomicU64, generation: u64) {
+    starting.store(generation, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// A cancel (or a newer attempt) while this one waited for the login PATH leaves nothing to start.
+pub(super) fn clear_starting(starting: &std::sync::atomic::AtomicU64) {
+    starting.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether `generation` is still the attempt that should start its CLI; true once, for the one attempt that is.
+fn take_starting(starting: &std::sync::atomic::AtomicU64, generation: u64) -> bool {
+    starting
+        .compare_exchange(generation, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
+        .is_ok()
+}
+
+/// Begin a login attempt: claim it first, so a cancel or a newer attempt during the wait for the login PATH (a login
+/// shell takes a second or two when the app has not built it yet) is seen, then give back the attempt's number and the
+/// environment its CLI starts with. `None` when the attempt was cancelled or superseded while it waited.
+pub(super) async fn begin_attempt(
+    state: &std::sync::Arc<crate::state::AppState>,
+    args: &serde_json::Value,
+) -> Option<(u64, std::collections::HashMap<String, String>)> {
+    let generation = claim_attempt(state);
+    let env = login_env(args).await;
+    take_starting(&state.cli_login_starting, generation).then_some((generation, env))
+}
+
 /// Whether a login CLI should be given the user's login-shell PATH: the caller did not set a PATH of its own, and this app's
 /// is launchd's bare one (an app opened from Finder or the Dock).
 fn wants_login_path(env: &std::collections::HashMap<String, String>, inherited: &str) -> bool {
@@ -75,8 +111,9 @@ pub(super) async fn stop_login_child(child: &mut tokio::process::Child) {
 
 #[cfg(test)]
 mod tests {
-    use super::wants_login_path;
+    use super::{clear_starting, mark_starting, take_starting, wants_login_path};
     use std::collections::HashMap;
+    use std::sync::atomic::AtomicU64;
 
     const BARE: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -89,6 +126,31 @@ mod tests {
     fn a_path_that_already_finds_the_users_tools_is_left_alone() {
         assert!(!wants_login_path(&HashMap::new(), "/opt/homebrew/bin:/usr/bin:/bin"));
         assert!(!wants_login_path(&HashMap::new(), ""), "an empty PATH is not launchd's");
+    }
+
+    #[test]
+    fn an_attempt_nobody_cancelled_starts_its_cli_once() {
+        let starting = AtomicU64::new(0);
+        mark_starting(&starting, 3);
+        assert!(take_starting(&starting, 3));
+        assert!(!take_starting(&starting, 3), "a second start of the same attempt is refused");
+    }
+
+    #[test]
+    fn a_cancel_while_the_attempt_waits_leaves_nothing_to_start() {
+        let starting = AtomicU64::new(0);
+        mark_starting(&starting, 3);
+        clear_starting(&starting);
+        assert!(!take_starting(&starting, 3));
+    }
+
+    #[test]
+    fn a_newer_attempt_wins_over_an_older_one_still_waiting() {
+        let starting = AtomicU64::new(0);
+        mark_starting(&starting, 3);
+        mark_starting(&starting, 4);
+        assert!(!take_starting(&starting, 3), "the older start must not launch, nor end the newer one");
+        assert!(take_starting(&starting, 4));
     }
 
     #[test]
