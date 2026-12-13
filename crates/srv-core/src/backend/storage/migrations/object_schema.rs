@@ -579,9 +579,16 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
         -- No FOREIGN KEY on purpose: a token must be mintable in the same
         -- critical section as the row it belongs to without ordering the
         -- two inserts, and purge_agent_dependents already owns cleanup.
+        --
+        -- `sealed` (added without a version bump) is where the token is
+        -- kept: sealed with the Vault key, AAD `agent-token:<agent_id>`.
+        -- `token` is empty for a sealed row and holds a value only for one
+        -- the one-time boot migration could not seal (no Vault key); an
+        -- older build ignores the column and reads the plaintext rows.
         CREATE TABLE IF NOT EXISTS db_agent_tokens (
             agent_id   TEXT PRIMARY KEY,
-            token      TEXT NOT NULL,
+            token      TEXT NOT NULL DEFAULT '',
+            sealed     BLOB NOT NULL DEFAULT x'',
             created_at INTEGER NOT NULL DEFAULT 0
         );
 
@@ -996,6 +1003,10 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // replayed with TIER=info and never sensitive, as it was accepted. No bump: an older build ignores it.
         "ALTER TABLE db_jekt_held ADD COLUMN unproven INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
+        // The agent identity token sealed with the Vault key (storage/agent_tokens.rs): the plaintext
+        // `token` column is cleared once the boot migration has sealed and verified it. No bump: an
+        // older build ignores the column and reads the plaintext rows a failed seal leaves behind.
+        "ALTER TABLE db_agent_tokens ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
     ])?;
     Ok(())
 }

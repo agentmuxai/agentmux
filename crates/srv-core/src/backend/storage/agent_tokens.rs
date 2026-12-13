@@ -39,8 +39,19 @@
 //! `X-Agent-Token` is attributed to the UID the token was minted for
 //! (spec §6.5.3). Attribution only — an unknown token is treated as absent,
 //! never refused.
+//!
+//! **At rest.** The token is a secret, so `db_agent_tokens.sealed` holds it
+//! sealed with the Vault key (`backend::vault::seal`: ChaCha20-Poly1305, a
+//! random nonce, and an AAD of `agent-token:<uid>`, so a value moved to
+//! another row doesn't open). The plaintext `token` column stays only for a
+//! row the one-time migration could not seal (the key was unavailable, or an
+//! older build wrote it); [`Store::seal_agent_tokens`] seals every such row at
+//! boot, opens each value back before clearing it, and then asks SQLite to
+//! overwrite the pages and WAL frames the plaintext was in. A mint or rotate
+//! after that writes the sealed column only. The plaintext is unsealed into
+//! the index and for a spawn's environment, never logged.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 
 use rusqlite::params;
@@ -49,6 +60,8 @@ use super::agent_lan_keys::random_seed_bytes;
 use super::error::StoreError;
 use super::store::Store;
 
+use crate::backend::vault::seal::{self, Parts};
+
 use agentmux_common::time::now_secs;
 
 /// 32 bytes of CSPRNG randomness from `random_seed_bytes`, hex-encoded
@@ -56,6 +69,86 @@ use agentmux_common::time::now_secs;
 /// environment-variable or shell context without quoting.
 fn random_token() -> String {
     hex::encode(random_seed_bytes())
+}
+
+/// What [`seal::seal`] binds a token to: its row's UID. A sealed token moved
+/// to another agent's row does not open.
+fn token_aad(uid: &str) -> String {
+    format!("agent-token:{uid}")
+}
+
+fn token_parts(token: &str) -> Parts {
+    Parts(BTreeMap::from([("token".to_string(), token.to_string())]))
+}
+
+fn seal_token(key: &seal::Key, uid: &str, token: &str) -> Result<Vec<u8>, String> {
+    seal::seal(key, &token_aad(uid), &token_parts(token))
+}
+
+fn open_token(key: &seal::Key, uid: &str, sealed: &[u8]) -> Result<String, String> {
+    let parts = seal::open(key, &token_aad(uid), sealed)?;
+    parts.get("token").map(str::to_string).ok_or_else(|| format!("the sealed token of {uid} holds no token"))
+}
+
+/// A row of `db_agent_tokens`: the plaintext column (empty for a sealed row)
+/// and the sealed bytes.
+struct TokenRow {
+    token: String,
+    sealed: Vec<u8>,
+}
+
+fn read_row(conn: &rusqlite::Connection, uid: &str) -> Result<Option<TokenRow>, StoreError> {
+    let mut stmt = conn.prepare("SELECT token, sealed FROM db_agent_tokens WHERE agent_id = ?1")?;
+    match stmt.query_row(params![uid], |r| Ok(TokenRow { token: r.get(0)?, sealed: r.get(1)? })) {
+        Ok(row) => Ok(Some(row)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The token a row holds: opened from the sealed column with the key this
+/// process has already read, else the plaintext column. An error means the
+/// row's token can't be read here — never that the agent has no token.
+fn open_row(uid: &str, row: &TokenRow) -> Result<String, String> {
+    if !row.sealed.is_empty() {
+        let key = seal::cached().ok_or_else(|| "the Vault key is not available".to_string())?;
+        return open_token(&key, uid, &row.sealed);
+    }
+    if row.token.is_empty() {
+        return Err(format!("the stored row for {uid} holds no token"));
+    }
+    Ok(row.token.clone())
+}
+
+/// The two column values to write for `token`: sealed alone when a key is
+/// already available and the sealed value opens back to the same bytes, else
+/// the plaintext column, which [`Store::seal_agent_tokens`] seals at the next
+/// start. A token that can't be sealed must never cost an agent its identity
+/// or a spawn.
+fn columns_for(key: Option<&seal::Key>, uid: &str, token: &str) -> (String, Vec<u8>) {
+    let Some(key) = key else {
+        return (token.to_string(), Vec::new());
+    };
+    match seal_token(key, uid, token) {
+        Ok(sealed) => match open_token(key, uid, &sealed) {
+            Ok(back) if back == token => (String::new(), sealed),
+            _ => {
+                tracing::warn!(uid, "identity: a sealed agent token did not open back; keeping it plaintext for the next start");
+                (token.to_string(), Vec::new())
+            }
+        },
+        Err(e) => {
+            tracing::warn!(uid, error = %e, "identity: an agent token could not be sealed; keeping it plaintext for the next start");
+            (token.to_string(), Vec::new())
+        }
+    }
+}
+
+/// A key may be made only while the Vault has no entries: one made over
+/// entries would leave every one of them unopenable. A count that cannot be
+/// read is not a licence to create one.
+fn may_create_vault_key(vault: &Store) -> bool {
+    vault.vault_count().map(|n| n == 0).unwrap_or(false)
 }
 
 /// token → UID, in memory, so attributing a request never reads the store
@@ -120,20 +213,124 @@ impl Store {
     /// it, so mint and revoke keep it current from here on. Called once, on
     /// the channel's object store at boot — never on the shared, identity or
     /// migration-time stores, which must not grow an index of their own.
+    ///
+    /// A sealed row is opened with the key [`Store::seal_agent_tokens`] read at
+    /// boot; a row that cannot be opened is logged and left out, so one bad
+    /// row never costs every other agent its attribution.
     pub fn attach_token_index(&self) -> Result<Arc<TokenIndex>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let index = Arc::new(TokenIndex::default());
         {
-            let mut stmt = conn.prepare("SELECT agent_id, token FROM db_agent_tokens")?;
-            let rows =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut stmt = conn.prepare("SELECT agent_id, token, sealed FROM db_agent_tokens")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    TokenRow { token: r.get(1)?, sealed: r.get(2)? },
+                ))
+            })?;
             for row in rows {
-                let (uid, token) = row?;
-                index.insert(&uid, &token);
+                let (uid, row) = row?;
+                match open_row(&uid, &row) {
+                    Ok(token) => index.insert(&uid, &token),
+                    Err(e) => tracing::warn!(
+                        uid,
+                        error = %e,
+                        "identity: a stored agent token could not be opened; that agent stays unattributed"
+                    ),
+                }
             }
         }
         *self.token_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(index.clone());
         Ok(index)
+    }
+
+    /// Seals every plaintext token left in `db_agent_tokens` with the Vault
+    /// key, so no row holds one after this returns (except a row this pass
+    /// could not seal, which is kept plaintext rather than lost). Called once
+    /// per boot on the channel's object store, before [`Self::attach_token_index`].
+    ///
+    /// The key is read here (and made only while `vault` has no entries), so
+    /// every later mint seals without touching the keychain. Each value is
+    /// opened back and compared before the plaintext column is cleared; only
+    /// then is the database compacted so the plaintext does not survive in a
+    /// free page or a WAL frame.
+    ///
+    /// Returns how many rows it sealed: 0 when there was nothing to do or the
+    /// key is unavailable, which leaves every row as it was.
+    pub fn seal_agent_tokens(&self, vault: &Store) -> Result<usize, StoreError> {
+        let key = match seal::cached() {
+            Some(key) => Some(key),
+            None => match seal::key(false) {
+                Ok(key) => Some(key),
+                Err(missing) => {
+                    if may_create_vault_key(vault) {
+                        match seal::key(true) {
+                            Ok(key) => Some(key),
+                            Err(e) => {
+                                tracing::warn!(error = %e, "identity: the Vault key could not be made; agent tokens stay plaintext");
+                                None
+                            }
+                        }
+                    } else {
+                        tracing::warn!(error = %missing, "identity: the Vault key is unavailable; agent tokens stay plaintext");
+                        None
+                    }
+                }
+            },
+        };
+        let Some(key) = key else { return Ok(0) };
+        self.seal_agent_tokens_with_key(Some(&key))
+    }
+
+    /// [`Self::seal_agent_tokens`] with the key in hand, so a test can check
+    /// the no-key path without the keychain.
+    fn seal_agent_tokens_with_key(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
+        let Some(key) = key else { return Ok(0) };
+        let conn = self.conn.lock().unwrap();
+        // Future deletes are overwritten, not left in a free page.
+        conn.execute_batch("PRAGMA secure_delete=ON;")?;
+        let rows: Vec<(String, String)> = {
+            let mut stmt = conn.prepare("SELECT agent_id, token FROM db_agent_tokens WHERE token <> ''")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut sealed_rows = 0usize;
+        for (uid, token) in rows {
+            if token.trim().is_empty() {
+                continue;
+            }
+            let sealed = match seal_token(key, &uid, &token) {
+                Ok(sealed) => sealed,
+                Err(e) => {
+                    tracing::warn!(uid, error = %e, "identity: an agent token could not be sealed; it stays plaintext");
+                    continue;
+                }
+            };
+            match open_token(key, &uid, &sealed) {
+                Ok(back) if back == token => {}
+                _ => {
+                    tracing::warn!(uid, "identity: a sealed agent token did not open back; it stays plaintext");
+                    continue;
+                }
+            }
+            // The plaintext value is part of the WHERE, so a value that changed
+            // since this pass read it is never cleared without its replacement.
+            sealed_rows += conn.execute(
+                "UPDATE db_agent_tokens SET sealed = ?2, token = '' WHERE agent_id = ?1 AND token = ?3",
+                params![uid, sealed, token],
+            )?;
+        }
+        if sealed_rows > 0 {
+            // The rows are sealed; overwrite what SQLite still holds of the
+            // plaintext. VACUUM rewrites the file with secure_delete on, and a
+            // truncating checkpoint drops the WAL frames that wrote it. A
+            // failure here is not fatal: the rows are already sealed, and the
+            // next start tries again.
+            if let Err(e) = conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
+                tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be compacted; the next start tries again");
+            }
+        }
+        Ok(sealed_rows)
     }
 
     /// The attached [`TokenIndex`], if this store has one.
@@ -153,24 +350,29 @@ impl Store {
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub fn agent_token_load(&self, uid: &str) -> Result<Option<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT token FROM db_agent_tokens WHERE agent_id = ?1")?;
-        match stmt.query_row(params![uid], |row| row.get::<_, String>(0)) {
-            Ok(v) => Ok(Some(v)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        let Some(row) = read_row(&conn, uid)? else {
+            return Ok(None);
+        };
+        let token = open_row(uid, &row).map_err(|e| StoreError::Other(format!("agent_token_load: {e}")))?;
+        crate::backend::transcript::withhold::register(&token);
+        Ok(Some(token))
     }
 
     /// This agent's token, minting and persisting one on first use.
     ///
-    /// Race-safe under concurrent first use, the same way
-    /// `agent_jekt_key_ensure` is: the insert is `OR IGNORE` and the row is
-    /// re-read regardless of whether this call's insert won, so two spawns
-    /// of a never-before-seen agent agree on one token instead of each
-    /// holding a different one. An empty `uid` is refused rather than given
-    /// a token: a token keyed by `""` would be shared by every caller that
-    /// failed to resolve an identity, which is the shared-credential defect
-    /// this table exists to remove.
+    /// Race-safe under concurrent first use: both spawns take the store's
+    /// connection lock, and only a call that finds no readable row mints one,
+    /// so two spawns of a never-before-seen agent agree on one token instead
+    /// of each holding a different one. An empty `uid` is refused rather than
+    /// given a token: a token keyed by `""` would be shared by every caller
+    /// that failed to resolve an identity, which is the shared-credential
+    /// defect this table exists to remove.
+    ///
+    /// A token is written sealed when the Vault key is available (the boot
+    /// pass makes it) and plaintext only as a fallback, which the next start
+    /// seals. A sealed value this key cannot open is not overwritten: the
+    /// agent spawns without a token (attribution only), and the row survives
+    /// for a later start.
     pub fn agent_token_ensure(&self, uid: &str) -> Result<String, StoreError> {
         if uid.trim().is_empty() {
             return Err(StoreError::Other(
@@ -178,14 +380,32 @@ impl Store {
             ));
         }
         let conn = self.conn.lock().unwrap();
+        if let Some(row) = read_row(&conn, uid)? {
+            match open_row(uid, &row) {
+                Ok(token) => {
+                    crate::backend::transcript::withhold::register(&token);
+                    // Still under the connection lock: the index follows the row.
+                    if let Some(index) = self.token_index() {
+                        index.insert(uid, &token);
+                    }
+                    return Ok(token);
+                }
+                Err(e) if !row.sealed.is_empty() => {
+                    return Err(StoreError::Other(format!("agent_token_ensure: {e}")));
+                }
+                Err(e) => {
+                    // A row with no token at all is repaired by minting one.
+                    tracing::warn!(uid, error = %e, "identity: an empty agent token row; minting a token");
+                }
+            }
+        }
+        let token = random_token();
+        let (plaintext, sealed) = columns_for(seal::cached().as_ref(), uid, &token);
         conn.execute(
-            "INSERT OR IGNORE INTO db_agent_tokens (agent_id, token, created_at) VALUES (?1, ?2, ?3)",
-            params![uid, random_token(), now_secs()],
+            "INSERT OR REPLACE INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![uid, plaintext, sealed, now_secs()],
         )?;
-        let mut stmt = conn.prepare("SELECT token FROM db_agent_tokens WHERE agent_id = ?1")?;
-        let token: String = stmt.query_row(params![uid], |row| row.get(0))?;
         crate::backend::transcript::withhold::register(&token);
-        // Still under the connection lock: the index follows the row.
         if let Some(index) = self.token_index() {
             index.insert(uid, &token);
         }
@@ -202,10 +422,11 @@ impl Store {
             return Err(StoreError::Other("agent_token_rotate: refusing to rotate the token of an empty uid".to_string()));
         }
         let token = random_token();
+        let (plaintext, sealed) = columns_for(seal::cached().as_ref(), uid, &token);
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT OR REPLACE INTO db_agent_tokens (agent_id, token, created_at) VALUES (?1, ?2, ?3)",
-            params![uid, token, now_secs()],
+            "INSERT OR REPLACE INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![uid, plaintext, sealed, now_secs()],
         )?;
         // The new value is withheld from transcripts; the old one stays withheld, so a line that already
         // holds it is still redacted when read.
@@ -698,5 +919,171 @@ mod tests {
             store.test_force_slug(id, slug).unwrap();
         }
         store
+    }
+
+    // ---- at rest: the Vault key seals every token ----------------------
+
+    /// A store whose Vault tables exist, so a migration can read the count.
+    fn identity_store() -> Store {
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        store
+    }
+
+    fn insert_plaintext_row(store: &Store, uid: &str, token: &str) {
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_tokens (agent_id, token, created_at) VALUES (?1, ?2, 1)",
+                params![uid, token],
+            )
+            .unwrap();
+    }
+
+    fn columns(store: &Store, uid: &str) -> (String, Vec<u8>) {
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT token, sealed FROM db_agent_tokens WHERE agent_id = ?1", params![uid], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+    }
+
+    /// The one-time pass: every plaintext row is sealed, the value opens back
+    /// before the plaintext is cleared, and the load, index and a later mint
+    /// all read the same value. A second pass has nothing to do.
+    #[test]
+    fn the_migration_seals_every_plaintext_row_and_clears_it() {
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        let store = object_store();
+        let plain = [
+            ("uid-seal-a", "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+            ("uid-seal-b", "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"),
+        ];
+        for (uid, token) in plain {
+            insert_plaintext_row(&store, uid, token);
+        }
+
+        let sealed = store.seal_agent_tokens(&identity_store()).unwrap();
+        assert_eq!(sealed, 2);
+
+        for (uid, token) in plain {
+            let (column, bytes) = columns(&store, uid);
+            assert_eq!(column, "", "the plaintext column is cleared");
+            assert!(!bytes.is_empty(), "the token is sealed");
+            assert!(
+                !bytes.windows(token.len()).any(|w| w == token.as_bytes()),
+                "the sealed value does not hold the token"
+            );
+            assert_eq!(store.agent_token_load(uid).unwrap().as_deref(), Some(token));
+        }
+        // The boot index reads the sealed rows, and a spawn after it gets the same value.
+        let index = store.attach_token_index().unwrap();
+        assert_eq!(index.uid_for(plain[0].1).as_deref(), Some("uid-seal-a"));
+        assert_eq!(store.agent_token_ensure("uid-seal-a").unwrap(), plain[0].1);
+        let (column, _) = columns(&store, "uid-seal-a");
+        assert_eq!(column, "", "ensure does not put the plaintext back");
+        assert_eq!(store.seal_agent_tokens(&identity_store()).unwrap(), 0, "nothing left to seal");
+    }
+
+    /// The no-key path: the rows are left exactly as they were, so a later
+    /// start can seal them. Nothing is lost and nothing is half-done.
+    #[test]
+    fn the_migration_leaves_every_row_alone_when_no_key_is_available() {
+        let store = object_store();
+        insert_plaintext_row(&store, "uid-nokey", "plain-token-that-must-survive");
+        assert_eq!(store.seal_agent_tokens_with_key(None).unwrap(), 0);
+        assert_eq!(columns(&store, "uid-nokey").0, "plain-token-that-must-survive");
+        assert_eq!(columns(&store, "uid-nokey").1, Vec::<u8>::new());
+        assert_eq!(
+            store.agent_token_load("uid-nokey").unwrap().as_deref(),
+            Some("plain-token-that-must-survive"),
+            "a plaintext row stays readable"
+        );
+    }
+
+    /// A mint after the key is in hand is sealed only; load opens it; rotate
+    /// replaces the sealed value and clears the plaintext column; an index
+    /// rebuild reads the rotated value.
+    #[test]
+    fn a_mint_and_a_rotate_keep_the_token_sealed_only() {
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        let store = object_store();
+        let index = store.attach_token_index().unwrap();
+
+        let first = store.agent_token_ensure("uid-sealed").unwrap();
+        let (column, bytes) = columns(&store, "uid-sealed");
+        assert_eq!(column, "", "minted sealed");
+        assert!(!bytes.is_empty());
+        assert!(!bytes.windows(first.len()).any(|w| w == first.as_bytes()));
+        assert_eq!(store.agent_token_load("uid-sealed").unwrap().as_deref(), Some(first.as_str()));
+        assert_eq!(index.uid_for(&first).as_deref(), Some("uid-sealed"));
+
+        store.agent_token_rotate("uid-sealed").unwrap();
+        let second = store.agent_token_load("uid-sealed").unwrap().unwrap();
+        assert_ne!(second, first);
+        assert_eq!(columns(&store, "uid-sealed").0, "", "rotated sealed");
+        assert_eq!(index.uid_for(&first), None);
+        assert_eq!(index.uid_for(&second).as_deref(), Some("uid-sealed"));
+
+        let rebuilt = store.attach_token_index().unwrap();
+        assert_eq!(rebuilt.uid_for(&second).as_deref(), Some("uid-sealed"));
+        assert_eq!(rebuilt.uid_for(&first), None);
+        assert_eq!(rebuilt.len(), 1);
+    }
+
+    /// The AAD binds a sealed token to its row: a value sealed for one agent
+    /// does not open in another's row, and is not loaded as that agent.
+    #[test]
+    fn a_sealed_token_moved_to_another_row_does_not_open() {
+        use crate::backend::vault::seal;
+        use crate::backend::vault::seal::Parts;
+        seal::use_test_key();
+        let store = object_store();
+        let key = seal::cached().expect("the test key");
+        let sealed = seal::seal(
+            &key,
+            "agent-token:uid-owner",
+            &Parts(std::collections::BTreeMap::from([("token".to_string(), "owned-token".to_string())])),
+        )
+        .unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES ('uid-thief', '', ?1, 1)",
+                params![sealed],
+            )
+            .unwrap();
+
+        assert!(store.agent_token_load("uid-thief").is_err(), "it does not open");
+        let index = store.attach_token_index().unwrap();
+        assert_eq!(index.len(), 0, "and is not attributed to anyone");
+    }
+
+    /// A key is made only while the Vault is empty. An entry in it, or an
+    /// unreadable count, forbids making one.
+    #[test]
+    fn a_vault_key_may_be_made_only_while_the_vault_is_empty() {
+        let empty = identity_store();
+        assert!(may_create_vault_key(&empty));
+        empty
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_vault_entries (id, kind, label, sealed) VALUES ('e1', 'api-key', 'A key', x'01')",
+                [],
+            )
+            .unwrap();
+        assert!(!may_create_vault_key(&empty));
+        assert!(!may_create_vault_key(&object_store()), "no Vault table: no count, no key");
     }
 }
