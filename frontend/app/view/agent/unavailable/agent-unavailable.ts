@@ -114,8 +114,8 @@ export interface UnavailableFacts {
     spend: { scope: "agent" | "route"; spent: number; cap: number; route?: string } | null;
     /** The model API: down, degraded, or the CLI is retrying. */
     api: { offline: boolean; degraded: boolean; retrying: boolean };
-    /** The identity account this agent was running on was deleted or unlinked. */
-    accountRemoved: boolean;
+    /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
+    accountRemoved: string[];
     /** AgentMux moved the agent to another account after a failover. */
     moved: { to: string; from?: string } | null;
     /** Messages waiting: the pane's held messages, plus the ones AgentMux holds for it. */
@@ -386,7 +386,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 ],
                 detail: t("unavailable.detail.noAccount", { provider: f.provider }),
                 dismissible: true,
-                dismissKey: `no_account:${failure?.at ?? f.now}`,
+                dismissKey: `no_account:${failure?.at ?? ""}`,
                 ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
             };
         case "sign_in_expired":
@@ -414,7 +414,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 detail: t(kind === "sign_in_expired" ? "unavailable.detail.signInExpired" : "unavailable.detail.signedOut", { provider: f.provider }),
                 codeLine: codeLineOf(failure),
                 dismissible: true,
-                dismissKey: `${kind}:${failure?.at ?? f.now}`,
+                dismissKey: `${kind}:${failure?.at ?? ""}`,
                 ...(failure?.detail ? { rawDetail: failure.detail } : {}),
                 ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
             };
@@ -428,7 +428,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 secondaries: ["retry_now", "copy_details", "details", "dismiss"],
                 codeLine: codeLineOf(failure),
                 dismissible: true,
-                dismissKey: `route_credits:${resets ?? failure?.at ?? f.now}`,
+                dismissKey: `route_credits:${resets ?? failure?.at ?? ""}`,
                 ...(failure?.detail ? { rawDetail: failure.detail } : {}),
                 ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
             };
@@ -442,7 +442,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 secondaries: ["retry_now", "copy_details", "details", "dismiss"],
                 codeLine: codeLineOf(failure),
                 dismissible: true,
-                dismissKey: `route_refused:${failure?.at ?? f.now}`,
+                dismissKey: `route_refused:${failure?.at ?? ""}`,
                 ...(failure?.detail ? { rawDetail: failure.detail } : {}),
                 ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
             };
@@ -472,7 +472,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 ...(known ? { resetAtMs: resets, resetExact: exactResetLabel(resets!) } : {}),
                 codeLine: codeLineOf(failure, known ? resets : undefined),
                 dismissible: true,
-                dismissKey: `out_of_quota:${known ? resets : failure?.at ?? f.now}`,
+                dismissKey: `out_of_quota:${known ? resets : failure?.at ?? ""}`,
                 ...(failure?.detail ? { rawDetail: failure.detail } : {}),
                 ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
             };
@@ -513,7 +513,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 primary: "sign_in",
                 secondaries: ["details", "dismiss"],
                 dismissible: true,
-                dismissKey: `account_removed:${f.now}`,
+                dismissKey: `account_removed:${f.accountRemoved.join(",")}`,
             };
         case "moved":
             return {
@@ -571,7 +571,7 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     // 9–12. Spend, the API, a revoked account, a move.
     if (f.spend) return describe("spend_cap", f);
     if (f.api.offline || f.api.degraded || f.api.retrying) return describe("api_offline", f);
-    if (f.accountRemoved) return describe("account_removed", f);
+    if (f.accountRemoved.length > 0) return describe("account_removed", f);
     if (f.moved) return describe("moved", f);
 
     return null;

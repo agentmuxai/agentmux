@@ -13,7 +13,7 @@
  * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §4.
  */
 
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
@@ -109,7 +109,14 @@ export interface UseAgentUnavailableResult {
 }
 
 export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentUnavailableResult {
-    const now = useTick(60_000);
+    // `useTick` is a counter, not a clock: read it so `now` follows it, then ask the clock itself.
+    const tick = useTick(60_000);
+    const [resetTick, setResetTick] = createSignal(0);
+    const now = createMemo(() => {
+        tick();
+        resetTick();
+        return Date.now();
+    });
     if (connectivity() === null) void loadConnectivity();
 
     const [expanded, setExpanded] = createSignal(false);
@@ -120,11 +127,21 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     onCleanup(() => clearTimeout(copyTimer));
 
-    // The credentials-revoked event used to live in its own chip; the panel absorbs it.
+    // The credentials-revoked event used to live in its own chip; the panel absorbs it. A sign-in that
+    // starts is a new launch: the panel no longer says the old account was removed.
     const unsub = onMuxEvent(`agentcredentials:revoked:${opts.agentId}`, ({ provider }: { provider?: string }) => {
         setRevoked((prev) => (provider && !prev.includes(provider) ? [...prev, provider] : prev));
     });
     onCleanup(unsub);
+    createEffect(
+        on(
+            () => opts.status.authUrl(),
+            (url, was) => {
+                if (url && !was) setRevoked([]);
+            },
+            { defer: true }
+        )
+    );
 
     const dismissed = () =>
         getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
@@ -157,8 +174,15 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
                   }
                 : null,
             verdict: data ? opts.verdict() : null,
+            // `stopped` is the person's explicit stop, which the block records; srv derives a wanted
+            // state from the runtime state too, and an errored agent is not "stopped".
             runtime: runtime
-                ? { state: runtime.state, desired: runtime.desired, blocked: runtime.blocked, resetsAt: runtime.resets_at }
+                ? {
+                      state: runtime.state,
+                      desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined,
+                      blocked: runtime.blocked,
+                      resetsAt: runtime.resets_at,
+                  }
                 : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
             account: account
                 ? { linked: true, label: account.display_name ?? account.name, status: account.status }
@@ -168,7 +192,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
             canAddAccount: canSignInAnother(),
             spend: spend ? { scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
             api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
-            accountRemoved: revoked().length > 0,
+            accountRemoved: revoked(),
             moved: null,
             waiting: opts.offline.held().length,
             disconnected: phase.kind === "Disconnected",
@@ -187,27 +211,47 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         return isDismissed(d, dismissed()) ? null : d;
     });
 
+    // A usage limit heals at its reset, not up to a minute later: a timer for the nearest one.
+    createEffect(() => {
+        const at = facts().failure?.resetsAtMs ?? facts().runtime?.resetsAt;
+        if (typeof at !== "number" || !Number.isFinite(at)) return;
+        const delay = at - Date.now();
+        if (delay <= 0 || delay > 24 * 60 * 60_000) return;
+        const timer = setTimeout(() => setResetTick((n) => n + 1), delay + 1_000);
+        onCleanup(() => clearTimeout(timer));
+    });
+
     // Entry debounce: a blocking state must hold PANEL_DEBOUNCE_MS; informational states show at once,
-    // and every exit is immediate.
+    // and every exit is immediate. The timer lives outside the effect, so a facts change that does not
+    // change the kind (srv's row, the verdict, a tick) cannot cancel it and leave the panel unarmed.
     const [armed, setArmed] = createSignal(false);
     let armedKind: string | null = null;
+    let disarmTimer: ReturnType<typeof setTimeout> | undefined;
+    onCleanup(() => clearTimeout(disarmTimer));
     createEffect(() => {
         const d = descriptor();
         if (!d) {
             armedKind = null;
+            clearTimeout(disarmTimer);
+            disarmTimer = undefined;
             setArmed(false);
             return;
         }
         if (!isBlockingKind(d.kind)) {
             armedKind = d.kind;
+            clearTimeout(disarmTimer);
+            disarmTimer = undefined;
             setArmed(true);
             return;
         }
         if (armedKind === d.kind) return;
         armedKind = d.kind;
+        clearTimeout(disarmTimer);
         setArmed(false);
-        const timer = setTimeout(() => setArmed(true), PANEL_DEBOUNCE_MS);
-        onCleanup(() => clearTimeout(timer));
+        disarmTimer = setTimeout(() => {
+            disarmTimer = undefined;
+            setArmed(true);
+        }, PANEL_DEBOUNCE_MS);
     });
 
     const view = createMemo<AgentUnavailableView | null>(() => {

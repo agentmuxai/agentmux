@@ -8,7 +8,7 @@
  * The one decision it makes is layout: a wide pane puts everything on one row, a medium one wraps the
  * sentence and keeps two labelled secondaries, a narrow one gives the primary the full width and puts
  * every secondary behind "More", and a very narrow one does the same with a tighter title row. The
- * width is measured on the panel's own box, so it follows pane zoom exactly.
+ * width is measured on the pane's own box, so it follows pane zoom exactly and the tiers are the spec's pane widths.
  *
  * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
  */
@@ -36,10 +36,13 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
 
     onMount(() => {
         if (!root) return;
-        const measure = () => setWidth(root?.getBoundingClientRect().width ?? 0);
+        // The tiers are the spec's pane widths, so measure the pane (the panel is the pane minus its
+        // margins, ~16 px): a 520 px pane reads medium, not narrow.
+        const pane = (root.closest(".agent-view-zoomed") ?? root.closest(".agent-view") ?? root) as HTMLElement;
+        const measure = () => setWidth(pane.getBoundingClientRect().width || root?.getBoundingClientRect().width || 0);
         measure();
         const ro = new ResizeObserver(measure);
-        ro.observe(root);
+        ro.observe(pane);
         onCleanup(() => ro.disconnect());
     });
 

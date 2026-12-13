@@ -33,7 +33,7 @@ function facts(over: Partial<UnavailableFacts> = {}): UnavailableFacts {
         canAddAccount: true,
         spend: null,
         api: { offline: false, degraded: false, retrying: false },
-        accountRemoved: false,
+        accountRemoved: [],
         moved: null,
         waiting: 0,
         disconnected: false,
@@ -163,7 +163,7 @@ describe("resolveUnavailable: precedence", () => {
         expect(spend?.kind).toBe("spend_cap");
         const api = resolveUnavailable(facts({ api: { offline: true, degraded: false, retrying: false } }));
         expect(api?.kind).toBe("api_offline");
-        const removed = resolveUnavailable(facts({ accountRemoved: true }));
+        const removed = resolveUnavailable(facts({ accountRemoved: ["claude"] }));
         expect(removed?.kind).toBe("account_removed");
         const moved = resolveUnavailable(facts({ moved: { to: "Personal", from: "Work" } }));
         expect(moved?.kind).toBe("moved");

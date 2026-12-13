@@ -1,0 +1,282 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@solidjs/testing-library";
+
+const h = vi.hoisted(() => ({
+    readMeta: null as (() => Record<string, unknown>) | null,
+    writeMeta: null as ((next: (prev: Record<string, unknown>) => Record<string, unknown>) => void) | null,
+    runtimeRow: null as Record<string, unknown> | null,
+    bumpTick: null as (() => void) | null,
+    onMux: null as ((e: { provider?: string }) => void) | null,
+}));
+
+vi.mock("@/app/store/global", async () => {
+    const { createSignal } = await import("solid-js");
+    const [meta, setMeta] = createSignal<Record<string, unknown>>({});
+    h.readMeta = meta;
+    h.writeMeta = (next) => setMeta(next);
+    return {
+        getBlockMetaKeyAtom: (_blockId: string, key: string) => () => meta()[key],
+        openLink: () => {},
+    };
+});
+vi.mock("@/app/store/block-meta", () => ({
+    setBlockMeta: (_blockId: string, update: Record<string, unknown>) => {
+        h.writeMeta!((prev) => ({ ...prev, ...update }));
+        return Promise.resolve();
+    },
+}));
+vi.mock("@/app/store/agent-runtime-live", () => ({
+    sharedAgentRuntime: () => ({ rowOfBlock: () => h.runtimeRow }),
+}));
+vi.mock("@/app/store/connectivity", () => ({
+    connectivity: () => ({ services: [] }),
+    loadConnectivity: () => Promise.resolve(),
+}));
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (_event: string, cb: (e: { provider?: string }) => void) => {
+        h.onMux = cb;
+        return () => {};
+    },
+}));
+vi.mock("@/app/store/agent-pane-state-store", () => ({ addEventListener: () => () => {} }));
+vi.mock("@/app/hook/useTick", async () => {
+    const { createSignal } = await import("solid-js");
+    const [tick, setTick] = createSignal(0);
+    h.bumpTick = () => setTick((n) => n + 1);
+    return { useTick: () => tick };
+});
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: () => Promise.resolve() }));
+vi.mock("@/app/store/section-panes", () => ({ openConnectors: () => Promise.resolve() }));
+vi.mock("@/app/errors/CopyErrorButton", () => ({ copyErrorReport: () => Promise.resolve(true) }));
+vi.mock("@/app/view/accounts/provider-guide", () => ({ guideFor: () => undefined }));
+vi.mock("../providers", () => ({ resolveProviderAlias: (p: string) => p }));
+
+import { useAgentUnavailable } from "./useAgentUnavailable";
+import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
+
+const NOW = 1_700_000_000_000;
+
+function mount(over: Record<string, unknown> = {}) {
+    const [failure, setFailure] = createSignal<unknown>(null);
+    const [verdict, setVerdict] = createSignal<"active" | "healed" | "lapsed" | null>(null);
+    const [authUrl, setAuthUrl] = createSignal<string | null>(null);
+    const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
+    const paneModel = {
+        state: {
+            get failure() {
+                return failure();
+            },
+            turnPhase: { kind: "Idle" },
+        },
+        document: () => [],
+        dispatchPane: () => {},
+    };
+    const props = {
+        blockId: "b1",
+        agentId: "a1",
+        provider: () => ({ displayName: "Claude", supportedVendors: ["claude"] }),
+        providerId: () => "claude",
+        paneModel,
+        block: () => ({ meta: h.readMeta!() }),
+        status: {
+            authUrl,
+            flowRunning: () => false,
+            relogin: () => Promise.resolve(),
+            loginViaTerminal: () => Promise.resolve(),
+        },
+        signedOut: () => false,
+        account: {
+            currentAccount: () => undefined,
+            switchCandidates: () => [],
+            switchToAccount: () => {},
+            onBindAccount: () => {},
+            onSwitchAccount: () => {},
+            signInAnother: () => {},
+        },
+        offline: {
+            held,
+            apiRetry: () => null,
+            sendNow: () => Promise.resolve(),
+            cancel: () => {},
+            notices: () => [],
+        },
+        spendStopped: () => null,
+        verdict,
+        retryLastTurn: () => {},
+        onStop: () => {},
+        log: () => {},
+        ...over,
+    };
+    let result: ReturnType<typeof useAgentUnavailable> | undefined;
+    const Probe = () => {
+        result = useAgentUnavailable(props as any);
+        return null;
+    };
+    render(() => <Probe />);
+    return {
+        result: () => result!,
+        setFailure,
+        setVerdict,
+        setAuthUrl,
+        setHeld,
+    };
+}
+
+const quota = (at: number, resetsAtMs: number) => ({
+    data: { code: "usage_limit", title: "Usage limit reached", detail: "", retryable: true, resetsAtMs, limitWindow: "seven_day" },
+    at,
+    turnAttempted: true,
+});
+
+beforeEach(() => {
+    h.writeMeta!(() => ({}));
+    h.runtimeRow = null;
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+});
+
+describe("useAgentUnavailable", () => {
+    it("holds a blocking state for the debounce and shows it once it holds", async () => {
+        const c = mount();
+        expect(c.result().view()).toBeNull();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS - 100);
+        expect(c.result().view()).toBeNull();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+        // The words are the panel's, with the reset and the window.
+        expect(c.result().view()?.descriptor.sentence).toContain("weekly limit is used up");
+    });
+
+    it("never shows a one-second blip", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(1000);
+        c.setFailure(null);
+        c.setVerdict(null);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("heals at once when the fact that held it is gone", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).not.toBeNull();
+        c.setVerdict("healed");
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("yields to the sign-in card and the disconnect banner", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).not.toBeNull();
+        c.setAuthUrl("https://example.com/login");
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("writes one dismissal for the state, and a new state shows again", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        view.onDismiss();
+        await Promise.resolve();
+        expect(((h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]) as { kind: string }).kind).toBe(view.descriptor.dismissKey);
+        expect(c.result().view()).toBeNull();
+        // A different reset is a new state: it shows again.
+        c.setFailure(quota(NOW - 500, NOW + 2 * 86_400_000));
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("counts the pane's held messages", async () => {
+        const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.waiting).toBe(1);
+    });
+
+    it("reads the clock, not the tick counter", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 3_600_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const d = c.result().view()!.descriptor;
+        expect(d.resetAtMs).toBe(NOW + 3_600_000);
+        expect(d.sentence).toContain("in 1 h");
+    });
+
+    it("a facts change inside the window does not cancel the debounce", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(700);
+        c.setHeld([{ id: "h1", text: "one", heldAt: NOW }]);
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(c.result().view()).not.toBeNull();
+    });
+
+    it("a dismissal survives the clock ticking", async () => {
+        h.runtimeRow = { state: "signed_out", desired: "running", runtime: "host" };
+        const c = mount();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("no_account");
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+        h.bumpTick!();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("an errored agent is not a stopped agent", async () => {
+        h.runtimeRow = { state: "error", desired: "stopped", runtime: "host" };
+        const c = mount();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).toBeNull();
+        // Only the person's explicit stop (block meta) shows the stopped state.
+        h.writeMeta!((prev) => ({ ...prev, "agent:desired": "stopped" }));
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("stopped");
+    });
+
+    it("a new sign-in clears a removed-account notice", async () => {
+        const c = mount();
+        h.onMux!({ provider: "claude" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()?.descriptor.kind).toBe("account_removed");
+        c.setAuthUrl("https://example.com/login");
+        await vi.advanceTimersByTimeAsync(0);
+        c.setAuthUrl(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+});

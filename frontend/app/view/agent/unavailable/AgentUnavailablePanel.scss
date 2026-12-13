@@ -87,6 +87,8 @@
         .agent-unavailable-waiting {
             grid-column: 1 / -1;
             justify-self: start;
+            max-width: 100%;
+            min-width: 0;
         }
 
         .agent-unavailable-held {
@@ -94,7 +96,7 @@
             display: flex;
             flex-direction: column;
             gap: var(--space-0-5);
-            max-height: 40%;
+            max-height: 160px;
             overflow: auto;
             padding: var(--space-1);
             background: color-mix(in srgb, var(--main-bg-color) 60%, transparent);
@@ -173,7 +175,7 @@
             display: flex;
             flex-direction: column;
             gap: var(--space-1);
-            max-height: 40%;
+            max-height: 240px;
             overflow: auto;
             padding: var(--space-1);
             background: color-mix(in srgb, var(--main-bg-color) 60%, transparent);
@@ -195,13 +197,15 @@
                 flex-wrap: wrap;
 
                 .agent-unavailable-detail-label {
-                    flex: 0 0 auto;
+                    flex: 0 1 auto;
+                    min-width: 0;
                     color: var(--secondary-text-color);
                     opacity: 0.8;
                 }
             }
 
             .agent-unavailable-code {
+                min-width: 0;
                 font-family: var(--font-mono, monospace);
                 color: var(--main-text-color);
                 overflow-wrap: anywhere;
@@ -209,6 +213,7 @@
 
             .agent-unavailable-stderr {
                 margin: 0;
+                min-height: 3em;
                 max-height: 160px;
                 overflow: auto;
                 padding: var(--space-1);
@@ -228,13 +233,15 @@
 
     // Wide: sigil + title, the sentence, and the actions right-aligned, all on one row.
     .agent-unavailable-panel--wide {
-        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 45%);
         grid-template-areas: "head text actions";
         align-items: start;
 
         .agent-unavailable-actions {
             justify-content: flex-end;
+            // At most 45% of the panel: the sentence keeps the rest, never one character per row.
             max-width: 100%;
+            min-width: 0;
         }
     }
 
@@ -255,6 +262,37 @@
                 align-self: flex-end;
                 margin-left: 0;
             }
+        }
+
+        // A held message keeps the full width for its text; time and Cancel move under it.
+        .agent-unavailable-held-item {
+            flex-wrap: wrap;
+
+            pre {
+                flex: 1 0 100%;
+            }
+
+            .agent-unavailable-held-time {
+                flex: 1 0 auto;
+            }
+        }
+
+        // The waiting chip is a full-width line, and its words wrap instead of running past the edge.
+        .agent-unavailable-waiting {
+            justify-self: stretch;
+
+            button {
+                width: 100%;
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
+        }
+
+        // A one-word-per-line width still reads its action: the label wraps rather than clipping.
+        .agent-unavailable-action-text {
+            white-space: normal;
+            overflow-wrap: anywhere;
         }
     }
 
