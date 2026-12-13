@@ -4,9 +4,11 @@
 @use "../mixins.scss";
 @use "logo-flip";
 
-// The loading animation: each of the four blocks flips on its own axis, with a short wind-up first. The stops are generated
-// (scripts/gen-logo-flip.mjs makes _logo-flip.scss and the same animation in index.html's #startup-loading); keep them in
-// sync by running that script, which a test checks.
+// The mark is fixed: its normal colours at full opacity, nothing moving. The loading animation, each of the four blocks
+// flipping on its own axis with a short wind-up first, is `.is-flipping` (BrainSpinner's `flip` prop), which only the
+// window-tab switch cover sets; the startup splash draws the same turn in index.html. The stops are generated
+// (scripts/gen-logo-flip.mjs makes _logo-flip.scss and the splash's copy); keep them in sync by running that script,
+// which a test checks.
 
 .brain-spinner {
     @include mixins.flex-center;
@@ -23,6 +25,12 @@
         height: 100%;
         max-width: 64px;
         max-height: 64px;
+        opacity: 1;
+        overflow: hidden;
+    }
+
+    // The turning mark (the window-tab switch cover only).
+    &.is-flipping svg {
         opacity: 0.9;
         // A block turning in perspective reaches past its resting box for a moment; the svg does not crop it.
         overflow: visible;
@@ -35,19 +43,6 @@
             rect {
                 animation: none;
             }
-        }
-    }
-
-    // A pane's loading cover shows the mark solid and still: its normal colours, no turn, no pulse, no ghost opacity.
-    // The longer selector beats the mixin's per-rect `:nth-of-type` rules whatever the order.
-    &.is-still svg {
-        opacity: 1;
-        overflow: hidden;
-
-        rect,
-        rect:nth-of-type(n) {
-            animation: none;
-            will-change: auto;
         }
     }
 

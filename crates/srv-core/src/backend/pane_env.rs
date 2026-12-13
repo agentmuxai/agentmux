@@ -239,16 +239,28 @@ pub fn sanitize_external_command(cmd: &mut tokio::process::Command) {
 /// On a login terminal's block meta: the CLI is not to open a browser on this computer (`no_local_browser`).
 pub const META_KEY_NO_LOCAL_BROWSER: &str = "cmd:nolocalbrowser";
 
+/// The variables a login child loses so that no screen and no desktop session is found (`no_local_browser`).
+const NO_SCREEN: [&str; 6] = [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "DESKTOP_SESSION",
+    "GNOME_DESKTOP_SESSION_ID",
+    "KDE_FULL_SESSION",
+];
+
 /// What a login child is given so that it opens no browser on a headless server's own desktop, where nobody sees it and a sign-in
 /// page is left open in the server user's default profile. The person signs in from the link AgentMux shows in their own browser.
 /// `(set, remove)`: `BROWSER` is a command that does nothing (`xdg-open` and most CLIs run it instead of a browser), and the
-/// display variables are gone, so a CLI that looks for a screen finds none. Nothing for a desktop AgentMux, whose person is at the
+/// display variables are gone, so a CLI that looks for a screen finds none. The desktop-session variables are gone too: with one set,
+/// `xdg-open` takes the desktop's own route (a D-Bus call that starts the default browser on the server's screen) and never reads
+/// `BROWSER`; without them it falls back to `BROWSER`. (`DBUS_SESSION_BUS_ADDRESS` stays: a CLI stores its sign-in through it.) Nothing for a desktop AgentMux, whose person is at the
 /// screen, and nothing on Windows, where neither variable decides.
 pub fn no_local_browser(hostless: bool, windows: bool) -> (Vec<(&'static str, &'static str)>, Vec<&'static str>) {
     if !hostless || windows {
         return (Vec::new(), Vec::new());
     }
-    (vec![("BROWSER", "true")], vec!["DISPLAY", "WAYLAND_DISPLAY"])
+    (vec![("BROWSER", "true")], NO_SCREEN.to_vec())
 }
 
 fn local_browser_kept() -> (Vec<(&'static str, &'static str)>, Vec<&'static str>) {
@@ -1126,7 +1138,9 @@ mod no_local_browser_tests {
     fn a_headless_server_gives_a_login_no_browser_and_no_screen_and_a_desktop_gives_it_nothing() {
         let (set, remove) = no_local_browser(true, false);
         assert_eq!(set, vec![("BROWSER", "true")]);
-        assert_eq!(remove, vec!["DISPLAY", "WAYLAND_DISPLAY"]);
+        assert!(remove.contains(&"DISPLAY") && remove.contains(&"WAYLAND_DISPLAY"));
+        assert!(remove.contains(&"XDG_CURRENT_DESKTOP"), "xdg-open's desktop route ignores BROWSER");
+        assert!(!remove.contains(&"DBUS_SESSION_BUS_ADDRESS"), "a CLI stores its sign-in through the session bus");
         assert_eq!(no_local_browser(false, false), (Vec::new(), Vec::new()), "the person at a desktop sees its browser");
         assert_eq!(no_local_browser(true, true), (Vec::new(), Vec::new()), "neither variable decides on Windows");
     }

@@ -168,7 +168,7 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "Nous Research's open-source agent. AgentMux installs it for you; then sign in with `hermes setup` (your own Nous Portal account or a provider key such as OpenRouter), or name an OpenAI-compatible endpoint in the agent's environment (`OPENAI_BASE_URL`, and `HERMES_MODEL` for the model it serves). Only its coding agent runs: its messaging gateway, cron and Kanban are never started.",
+            "Nous Research's open-source agent. AgentMux installs it for you; then Log in with your own Nous Portal account, or set a provider key such as OpenRouter with `hermes model` in a terminal, or name an OpenAI-compatible endpoint in the agent's environment (`OPENAI_BASE_URL`, and `HERMES_MODEL` for the model it serves). Only its coding agent runs: its messaging gateway, cron and Kanban are never started.",
         hostSupported: true,
         // Runs from a shared, read-only copy in the container (`acp_start::runs_in_container` in srv-core).
         containerSupported: true,

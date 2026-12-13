@@ -30,6 +30,9 @@ export enum DropDirection {
     WideTop = 9,
     WideCenter = 10,
     WideBottom = 11,
+    /** A full-height column across the whole layout: at its left edge, at its right edge (the tall guides, dropGuides.ts). */
+    WideLeft = 12,
+    WideRight = 13,
 }
 
 export enum FlexDirection {

@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { futureLayoutOf, type FutureLayout } from "@/layout/lib/futureLayout";
-import { dropActionOf, dropOptionsOf, nearestPane, resetDropOptions, wideOptionsOf, type DropOption, type DropSubject } from "@/layout/lib/dropOptions";
+import { dropActionOf, dropOptionsOf, nearestPane, resetDropOptions, tallOptionsOf, wideOptionsOf, type DropOption, type DropSubject } from "@/layout/lib/dropOptions";
 import { GUIDE_GRACE_MS, guideSpots, hideAllGuides, hideGuide, onGuidesShown, showGuide, spotAt, wideGuideSpots, wideZoneAt, withWideSpots, type GuideSpot } from "@/layout/lib/dropGuides";
 import { pillStandIn } from "@/layout/lib/paneBodyDrop";
 import { walkNodes } from "@/layout/lib/layoutNode";
@@ -500,5 +500,126 @@ describe("nearestPane", () => {
         expect(near?.nodeId).toBe("wide");
         expect(near?.offset).toEqual({ x: below.x, y: wide.top + wide.height });
         expect(nearestPane(m, below, "wide")?.nodeId).toBe("narrow");
+    });
+});
+
+describe("the tall guides: the dragged pane as a full-height column down the left or the right of the layout", () => {
+    const sized = (tree: LayoutNode, width = 1200, height = 800): LayoutModel => {
+        const m = modelOf(tree);
+        m.getBoundingRect = () => ({ top: 0, left: 0, width, height });
+        m.displayContainerRef.current = { getBoundingClientRect: () => ({ top: 0, left: 0, width, height }) } as any;
+        m.updateTree();
+        return m;
+    };
+    const subject = (targetId: string, draggedId: string): DropSubject => ({ targetId, draggedId });
+    const nowOf = (m: LayoutModel) => m.leafs().map((l) => ({ id: l.id, rect: m.getNodeRectById(l.id) }));
+    const TALL = [DropDirection.WideLeft, DropDirection.WideRight];
+    const column = (o: DropOption) => o.future!.rects[o.future!.movedId];
+
+    it("offers a column down the left and one down the right, each a layout of its own that fills the layout's height", () => {
+        resetDropOptions();
+        const m = modelOf(TREES["two panes stacked"]());
+        const options = tallOptionsOf(m, subject("a", "b"));
+        expect(options.map((o) => o.direction)).toEqual(TALL);
+        const [left, right] = options.map(column);
+        for (const r of [left, right]) expect([Math.round(r.top), Math.round(r.height)]).toEqual([0, 800]);
+        expect(Math.round(left.left)).toBe(0);
+        expect(Math.round(right.left + right.width)).toBe(1200);
+        // The one that was above it keeps the room that is left, beside the column.
+        const rest = options[0].future!.leafIds.filter((id) => id !== options[0].future!.movedId).map((id) => options[0].future!.rects[id]);
+        expect(rest.map((r) => Math.round(r.left))).toEqual([Math.round(left.width)]);
+    });
+
+    it("is the action the release commits, and the layout it leaves is the one in the spot", () => {
+        resetDropOptions();
+        for (const name of ["two panes stacked", "a pane beside a stack of two", "three columns, one nested"]) {
+            const m = modelOf(TREES[name]());
+            const dragged = leafIds(TREES[name]()).includes("c") ? "c" : "b";
+            for (const option of tallOptionsOf(m, subject("a", dragged))) {
+                const action = dropActionOf(m, subject("a", dragged), option.direction)!;
+                expect(action.type).toBe(LayoutTreeActionType.MoveToEdge);
+                expect(seen(futureLayoutOf(m, action)!)).toBe(seen(option.future!));
+            }
+        }
+    });
+
+    it("offers nothing that leaves the layout as it is: a pane that already is the first or last column of a root row", () => {
+        resetDropOptions();
+        const pair = modelOf(TREES["two panes side by side"]());
+        // `a` is the left column already, `b` the right one.
+        expect(tallOptionsOf(pair, subject("b", "a")).map((o) => o.direction)).toEqual([DropDirection.WideRight]);
+        expect(tallOptionsOf(pair, subject("a", "b")).map((o) => o.direction)).toEqual([DropDirection.WideLeft]);
+        resetDropOptions();
+        const stack = modelOf(TREES["two panes stacked"]());
+        expect(tallOptionsOf(stack, subject("b", "a")).map((o) => o.direction)).toEqual(TALL);
+    });
+
+    it("is none for a pane that is the whole layout, and for a node that is not a pane of this tree", () => {
+        resetDropOptions();
+        const lone = modelOf(leaf("only"));
+        expect(tallOptionsOf(lone, subject("only", "x"))).toEqual([]);
+        const m = modelOf(TREES["three in a row"]());
+        expect(tallOptionsOf(m, { targetId: "a", draggedId: "other", foreignNode: leaf("other") })).toEqual([]);
+        expect(tallOptionsOf(m, { targetId: "a", draggedId: "pill:x", foreignNode: pillStandIn("x"), pill: true })).toEqual([]);
+    });
+
+    it("shows at the left middle and the right middle of the layout, and the wide set keeps its own zones", () => {
+        const m = sized(TREES["three in a row"]());
+        expect(wideZoneAt(m, { x: 20, y: 400 })).toBe("left");
+        expect(wideZoneAt(m, { x: 1180, y: 400 })).toBe("right");
+        expect(wideZoneAt(m, { x: 600, y: 400 })).toBeUndefined();
+        expect(wideZoneAt(m, { x: 20, y: 40 })).toBeUndefined();
+        expect(wideZoneAt(m, { x: 20, y: 780 })).toBeUndefined();
+        expect(wideZoneAt(m, { x: 600, y: 20 })).toBe("top");
+        expect(wideZoneAt(m, { x: 600, y: 780 })).toBe("bottom");
+    });
+
+    it("stacks the two spots top to bottom in the middle of the layout's height, inside it, at the edge of its zone", () => {
+        const m = sized(TREES["two panes stacked"]());
+        resetDropOptions();
+        const options = tallOptionsOf(m, subject("a", "b"));
+        for (const zone of ["left", "right"] as const) {
+            const spots = wideGuideSpots(zone, "a", options, nowOf(m));
+            expect(spots.map((s) => s.direction)).toEqual(TALL);
+            expect((spots[0].y + spots[1].y) / 2).toBeCloseTo(400, 5);
+            expect(spots[1].y - spots[0].y).toBeGreaterThan(spots[0].height);
+            expect(spots[0].x).toBe(spots[1].x);
+            for (const s of spots) {
+                expect(s.x - s.width / 2).toBeGreaterThanOrEqual(0);
+                expect(s.x + s.width / 2).toBeLessThanOrEqual(1200);
+                expect(s.y - s.height / 2).toBeGreaterThanOrEqual(0);
+                expect(s.y + s.height / 2).toBeLessThanOrEqual(800);
+            }
+            expect(zone === "left" ? spots[0].x < 150 : spots[0].x > 1050).toBe(true);
+            // The pointer is on a spot where the spot is, and the zone covers the spots.
+            expect(spotAt(spots, { x: spots[1].x, y: spots[1].y })?.direction).toBe(DropDirection.WideRight);
+            expect(wideZoneAt(m, { x: spots[0].x, y: spots[0].y })).toBe(zone);
+        }
+    });
+
+    it("has the same spot size as the wide set, so the two read as one family", () => {
+        const m = sized(TREES["three in a row"]());
+        resetDropOptions();
+        const wide = wideGuideSpots("top", "a", wideOptionsOf(m, subject("a", "b")), nowOf(m));
+        const tall = wideGuideSpots("left", "a", tallOptionsOf(m, subject("a", "b")), nowOf(m));
+        expect([tall[0].width, tall[0].height]).toEqual([wide[0].width, wide[0].height]);
+    });
+
+    it("moves a pane's own compass clear of the tall set, for a pane at the layout's left or right edge", () => {
+        const apart = (a: GuideSpot, b: GuideSpot) =>
+            Math.abs(a.x - b.x) >= (a.width + b.width) / 2 + 1 || Math.abs(a.y - b.y) >= (a.height + b.height) / 2 + 1;
+        for (const [target, zone] of [["a", "left"], ["c", "right"]] as const) {
+            const m = sized(TREES["three in a row"]());
+            resetDropOptions();
+            const now = nowOf(m);
+            const own = guideSpots(m.getNodeRectById(target), target, dropOptionsOf(m, subject(target, "b")), now);
+            const tall = wideGuideSpots(zone, target, tallOptionsOf(m, subject(target, "b")), now);
+            expect(tall.length).toBeGreaterThan(0);
+            expect(own.every((s) => tall.every((t) => apart(s, t)))).toBe(true);
+        }
+    });
+
+    it("is not shown for a layout too small for it", () => {
+        expect(wideZoneAt(sized(TREES["three in a row"](), 300, 200), { x: 5, y: 100 })).toBeUndefined();
     });
 });
