@@ -390,6 +390,25 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         return snapshot("panel-owns-the-row");
     });
 
+    it("the panel hides a failure row it does not absorb, so one state never shows twice", () => {
+        const row = {
+            sigil: "!",
+            title: "Can't reach the API",
+            meta: "network",
+            accent: "error",
+            actions: [],
+            expanded: false,
+            detail: "The connection dropped",
+        };
+        const c = mount({ failureRow: row });
+        const failureRows = () =>
+            Array.from(document.querySelectorAll("[data-stand=PaneRow]")).map((n) => n.getAttribute("data-props") ?? "");
+        expect(failureRows().some((p) => p.includes("Can't reach the API"))).toBe(true);
+        c.setUnavailable({ descriptor: { kind: "api_offline" } });
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).not.toBeNull();
+        expect(failureRows().some((p) => p.includes("Can't reach the API"))).toBe(false);
+    });
+
     it("hands the recovery notices to their own line", () => {
         const c = mount();
         c.setNotices([{ id: "n-1", text: "sent after reconnect" }]);

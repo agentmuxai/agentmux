@@ -171,7 +171,7 @@ export function RecoveryBanners(part: Part): JSX.Element {
                 rendered through the shared PaneRow accessory primitive. The panel owns the account
                 causes (auth, usage_limit, route_refused), so their rows are not drawn beside it.
                 SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16. */}
-            <Show when={p.unavailable.absorbedRow() ? null : p.failureRow()}>
+            <Show when={p.unavailable.view() || p.unavailable.absorbedRow() ? null : p.failureRow()}>
                 {(row) => (
                     <PaneRow
                         sigil={row().sigil}

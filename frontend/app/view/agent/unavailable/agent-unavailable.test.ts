@@ -169,6 +169,19 @@ describe("resolveUnavailable: precedence", () => {
         expect(moved?.kind).toBe("moved");
     });
 
+    it("offers Retry now only for a turn that failed, not for a connectivity-only outage", () => {
+        const outage = resolveUnavailable(facts({ api: { offline: true, degraded: false, retrying: false } }))!;
+        expect(outage.kind).toBe("api_offline");
+        expect(outage.primary).toBe("dismiss");
+        const failed = resolveUnavailable(
+            facts({
+                api: { offline: true, degraded: false, retrying: false },
+                failure: { code: "network", title: "Can't reach the API", detail: "", turnAttempted: true, at: NOW - 1000 },
+            })
+        )!;
+        expect(failed.primary).toBe("retry_now");
+    });
+
     it("yields to the sign-in flow and to a dropped stream", () => {
         expect(resolveUnavailable(facts({ signInFlowRunning: true, runtime: { desired: "stopped" } }))).toBeNull();
         expect(resolveUnavailable(facts({ disconnected: true, runtime: { desired: "stopped" } }))).toBeNull();

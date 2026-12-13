@@ -497,7 +497,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 tone: "warning",
                 sigil: "☁",
                 title: t("unavailable.title.apiOffline", { provider: f.provider }),
-                primary: f.api.retrying ? "stop_retrying" : "retry_now",
+                // Retry only a turn that failed: a connectivity-only offline state has nothing to retry,
+                // and re-sending an answered message would run it again.
+                primary: f.api.retrying ? "stop_retrying" : f.failure && f.failure.turnAttempted !== false ? "retry_now" : "dismiss",
                 secondaries: ["copy_details", "details", "dismiss"],
                 dismissible: true,
                 dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
