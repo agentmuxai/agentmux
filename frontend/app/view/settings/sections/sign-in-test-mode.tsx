@@ -97,6 +97,7 @@ export function SignInTestMode(): JSX.Element {
             <SettingRow
                 settingKey="browser:signintestdrivers"
                 indent
+                stacked
                 id={SIGN_IN_TEST_DRIVERS_SETTING.id}
                 label={SIGN_IN_TEST_DRIVERS_SETTING.label}
                 description={SIGN_IN_TEST_DRIVERS_SETTING.description}
