@@ -1,6 +1,6 @@
 # SPEC: A theme click paints the window at once; the rest of the theme work follows
 
-**Status:** spec, task #49813 (build #49814 starts after approval). Not built.
+**Status:** active — Phase A (the click path and its perf line) in review as PR #10009; §4.4 (cached palette table), §4.5 (visibility-gated deferral) and §4.8 (scoped-first-frame fallback, if the measurement needs it) not built yet.
 **Author:** Tovi@narko (2026-12-10).
 **Scope:** `frontend/app/window/logo-menu-state.ts`, `frontend/app/store/window-appearance.ts`, `frontend/app/app.tsx` (`AppSettingsUpdater`), `frontend/app/backdrop/{ansi,usePaneBackdrop,scope}.ts`, `frontend/app/block/sandboxed-widget-host.tsx` + `widget-bridge.ts` (`bridgeTheme`), `frontend/app/view/term/termtheme.ts` + `termutil.ts`, `frontend/app/view/editor/editor-codemirror.ts`, `frontend/app/view/sysinfo/sysinfo-{plot,heatmap}.tsx`, `frontend/app/view/agent/watermark/use-watermark.ts`, and the theme consumers of `isLightThemeActive()`/`appliedWindowTheme()`. No theme colours, no theme list, no settings schema.
 
