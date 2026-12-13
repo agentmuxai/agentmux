@@ -42,6 +42,7 @@ pub mod cleanup;
 pub mod credential_watch;
 pub mod sign_in_watch;
 pub mod staged_watch;
+pub mod signin_seal;
 pub mod foreign_dir;
 pub mod aws_broker;
 pub mod github_connect;

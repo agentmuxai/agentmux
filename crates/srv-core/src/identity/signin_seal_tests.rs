@@ -1,0 +1,127 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tests for the sealed-sign-in module (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md).
+
+use std::collections::HashSet;
+
+use super::*;
+use crate::backend::vault::seal;
+
+fn store() -> Store {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    store
+}
+
+fn dir_with_auth(body: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("auth.json"), body).unwrap();
+    dir
+}
+
+#[test]
+fn a_plain_file_is_migrated_and_materialized_with_the_same_bytes() {
+    let store = store();
+    let dir = dir_with_auth(r#"{"tokens":{"refresh_token":"r1"}}"#);
+    assert!(materialize(&store, "codex", "acct-1", dir.path()).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("auth.json")).unwrap(),
+        r#"{"tokens":{"refresh_token":"r1"}}"#
+    );
+    assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some());
+    assert!(!has_sealed_marker(dir.path()), "materialized: no marker");
+}
+
+#[test]
+fn release_seals_and_deletes_the_file_and_leaves_a_marker() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    release(&store, "codex", "acct-1", dir.path()).unwrap();
+    assert!(!dir.path().join("auth.json").exists());
+    assert!(has_sealed_marker(dir.path()));
+    assert!(store.signin_materialized_list().unwrap().is_empty());
+    // And it comes back for the next run.
+    assert!(materialize(&store, "codex", "acct-1", dir.path()).unwrap());
+    assert_eq!(std::fs::read_to_string(dir.path().join("auth.json")).unwrap(), "{\"tokens\":{}}");
+}
+
+#[test]
+fn a_refresh_write_is_sealed_over_the_record() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{\"n\":1}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    std::fs::write(dir.path().join("auth.json"), "{\"tokens\":{\"n\":2}}").unwrap();
+    resync(&store, "codex", "acct-1", dir.path()).unwrap();
+    let sealed = store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().unwrap();
+    assert_eq!(open_text("codex", "acct-1", "codex-auth", &sealed).unwrap(), "{\"tokens\":{\"n\":2}}");
+    assert!(dir.path().join("auth.json").exists(), "stays materialized for the run");
+}
+
+#[test]
+fn the_startup_sweep_cleans_what_a_crash_left() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    // A crash: the journal and the file remain.
+    assert!(dir.path().join("auth.json").exists());
+    std::fs::write(dir.path().join("auth.json"), "{\"tokens\":{\"after\":\"crash\"}}").unwrap();
+    assert_eq!(sweep_startup(&store), 1);
+    assert!(!dir.path().join("auth.json").exists());
+    assert!(has_sealed_marker(dir.path()));
+    let sealed = store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().unwrap();
+    assert_eq!(open_text("codex", "acct-1", "codex-auth", &sealed).unwrap(), "{\"tokens\":{\"after\":\"crash\"}}");
+}
+
+#[test]
+fn a_file_in_use_stays_and_an_idle_one_is_released() {
+    let store = store();
+    let a = dir_with_auth("{\"tokens\":{\"a\":1}}");
+    let b = dir_with_auth("{\"tokens\":{\"b\":1}}");
+    materialize(&store, "codex", "acct-a", a.path()).unwrap();
+    materialize(&store, "codex", "acct-b", b.path()).unwrap();
+    let mut in_use = HashSet::new();
+    in_use.insert(a.path().to_string_lossy().to_string());
+    release_unused(&store, &in_use);
+    assert!(a.path().join("auth.json").exists());
+    assert!(!b.path().join("auth.json").exists());
+    assert!(has_sealed_marker(b.path()));
+}
+
+#[test]
+fn the_config_merge_keeps_other_keys_and_forces_the_file_store() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "# mine\nmodel = \"gpt-5\"\ncli_auth_credentials_store = \"keyring\"\n",
+    )
+    .unwrap();
+    ensure_file_store(dir.path());
+    let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    assert!(text.contains("model = \"gpt-5\""), "{text}");
+    assert!(text.contains("cli_auth_credentials_store = \"file\""), "{text}");
+    assert!(!text.contains("keyring"), "{text}");
+    ensure_file_store(dir.path());
+    let again = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    assert_eq!(text, again);
+}
+
+#[test]
+fn another_accounts_sealed_value_cannot_be_opened() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    release(&store, "codex", "acct-1", dir.path()).unwrap();
+    let sealed = store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().unwrap();
+    assert!(open_text("codex", "acct-2", "codex-auth", &sealed).is_err());
+    assert!(open_text("codex", "acct-1", "claude-auth", &sealed).is_err());
+}
+
+#[test]
+fn a_provider_with_no_files_does_nothing() {
+    let store = store();
+    let dir = dir_with_auth("{}");
+    assert!(!materialize(&store, "claude", "acct-1", dir.path()).unwrap());
+    assert!(dir.path().join("auth.json").exists());
+}

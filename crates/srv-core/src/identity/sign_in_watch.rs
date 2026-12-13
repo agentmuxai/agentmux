@@ -33,6 +33,7 @@ const SETTLE: Duration = Duration::from_millis(150);
 struct Followed {
     provider: String,
     dir: String,
+    account_id: String,
     subscription: Subscription,
 }
 
@@ -46,44 +47,70 @@ fn normal(path: &Path) -> PathBuf {
 }
 
 /// The sign-in files of every account that keeps its sign-in in a config dir: file -> (provider, dir).
-fn wanted(accounts: &Store) -> HashMap<PathBuf, (String, String)> {
+fn wanted(accounts: &Store) -> HashMap<PathBuf, (String, String, String)> {
     let mut out = HashMap::new();
     for account in accounts.identity_list(None).unwrap_or_default() {
         let SecretRef::OAuthConfigDir { dir } = &account.secret_ref else { continue };
         let provider = resolve_provider_alias(&account.provider).to_string();
         if let Some(file) = sign_in_file(&provider, Path::new(dir)) {
-            out.insert(normal(&file), (provider, dir.clone()));
+            out.insert(normal(&file), (provider, dir.clone(), account.id.clone()));
         }
     }
     out
 }
 
 /// Follows the files in `wanted` and lets go of the ones no longer in it.
-fn reconcile(pool: &Arc<FsWatchPool>, wanted: HashMap<PathBuf, (String, String)>, followed: &mut HashMap<PathBuf, Followed>) {
+fn reconcile(pool: &Arc<FsWatchPool>, wanted: HashMap<PathBuf, (String, String, String)>, followed: &mut HashMap<PathBuf, Followed>) {
     let gone: Vec<PathBuf> = followed.keys().filter(|file| !wanted.contains_key(*file)).cloned().collect();
     for file in gone {
         if let Some(f) = followed.remove(&file) {
             pool.unsubscribe(f.subscription);
         }
     }
-    for (file, (provider, dir)) in wanted {
-        followed.entry(file.clone()).or_insert_with(|| Followed { subscription: pool.subscribe_file(&file), provider, dir });
+    for (file, (provider, dir, account_id)) in wanted {
+        followed
+            .entry(file.clone())
+            .or_insert_with(|| Followed { subscription: pool.subscribe_file(&file), provider, dir, account_id });
     }
 }
 
-/// Reads each of `files` once, which withholds what is in it.
-async fn look(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>) {
-    let looks: Vec<(String, String)> = files.iter().filter_map(|f| followed.get(f)).map(|f| (f.provider.clone(), f.dir.clone())).collect();
+/// Reads each of `files` once, which withholds what is in it, and re-seals a
+/// harness file the CLI just rewrote (the sealed-sign-in design).
+async fn look(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, accounts: Arc<Store>) {
+    let looks: Vec<(String, String, String)> = files
+        .iter()
+        .filter_map(|f| followed.get(f))
+        .map(|f| (f.provider.clone(), f.dir.clone(), f.account_id.clone()))
+        .collect();
     let _ = tokio::task::spawn_blocking(move || {
         let now = agentmux_common::time::now_ms();
-        for (provider, dir) in looks {
+        for (provider, dir, account_id) in looks {
             probe_oauth_status(&provider, &dir, now);
+            let _ = crate::identity::signin_seal::resync(&accounts, &provider, &account_id, Path::new(&dir));
         }
     })
     .await;
 }
 
-async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>) {
+/// Says which account-home paths a running agent is bound to, so the 15 s
+/// reconcile can release a file whose last run ended.
+pub type InUse = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
+
+async fn look_removed(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, accounts: Arc<Store>) {
+    let looks: Vec<(String, String, String)> = files
+        .iter()
+        .filter_map(|f| followed.get(f))
+        .map(|f| (f.provider.clone(), f.dir.clone(), f.account_id.clone()))
+        .collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        for (provider, dir, account_id) in looks {
+            crate::identity::signin_seal::forget_if_signed_out(&accounts, &provider, &account_id, Path::new(&dir));
+        }
+    })
+    .await;
+}
+
+async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, in_use: InUse) {
     // events() before the first subscription, or a change landing between them is missed.
     let mut events = pool.events();
     let mut followed: HashMap<PathBuf, Followed> = HashMap::new();
@@ -92,10 +119,16 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>) {
     tick.tick().await;
     loop {
         let mut changed: HashSet<PathBuf> = HashSet::new();
+        let mut removed: HashSet<PathBuf> = HashSet::new();
         tokio::select! {
             _ = tick.tick() => {
                 let accounts = accounts.clone();
-                if let Ok(now_wanted) = tokio::task::spawn_blocking(move || wanted(&accounts)).await {
+                let in_use = in_use.clone();
+                if let Ok(now_wanted) = tokio::task::spawn_blocking(move || {
+                    let wanted = wanted(&accounts);
+                    crate::identity::signin_seal::release_unused(&accounts, &in_use());
+                    wanted
+                }).await {
                     reconcile(&pool, now_wanted, &mut followed);
                 }
                 continue;
@@ -103,6 +136,9 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>) {
             event = events.recv() => match event {
                 Ok(e) if matches!(e.kind, FsWatchEventKind::Created | FsWatchEventKind::Modified | FsWatchEventKind::Other) => {
                     changed.insert(normal(&e.path));
+                }
+                Ok(e) if e.kind == FsWatchEventKind::Removed => {
+                    removed.insert(normal(&e.path));
                 }
                 Ok(_) => continue,
                 Err(RecvError::Lagged(_)) => changed.extend(followed.keys().cloned()),
@@ -113,23 +149,32 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>) {
         tokio::time::sleep(SETTLE).await;
         loop {
             match events.try_recv() {
-                Ok(e) => {
-                    changed.insert(normal(&e.path));
-                }
+                Ok(e) => match e.kind {
+                    FsWatchEventKind::Removed => {
+                        removed.insert(normal(&e.path));
+                    }
+                    _ => {
+                        changed.insert(normal(&e.path));
+                    }
+                },
                 Err(TryRecvError::Lagged(_)) => changed.extend(followed.keys().cloned()),
                 Err(_) => break,
             }
         }
         changed.retain(|file| followed.contains_key(file));
+        removed.retain(|file| followed.contains_key(file) && !changed.contains(file));
+        if !removed.is_empty() {
+            look_removed(removed, &followed, accounts.clone()).await;
+        }
         if !changed.is_empty() {
-            look(changed, &followed).await;
+            look(changed, &followed, accounts.clone()).await;
         }
     }
 }
 
 /// Starts following the sign-in files of the accounts in `accounts`. Needs a running tokio runtime.
-pub fn start(pool: Arc<FsWatchPool>, accounts: Arc<Store>) {
-    tokio::spawn(run(pool, accounts));
+pub fn start(pool: Arc<FsWatchPool>, accounts: Arc<Store>, in_use: InUse) {
+    tokio::spawn(run(pool, accounts, in_use));
 }
 
 #[cfg(test)]
