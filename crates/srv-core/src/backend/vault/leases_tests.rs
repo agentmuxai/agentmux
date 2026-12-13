@@ -119,6 +119,11 @@ fn the_list_shows_who_may_sign_in_with_what_and_how_much_of_today_is_used_and_ne
     let shown = serde_json::to_string(&listed).unwrap();
     assert!(!shown.contains("tester") && !shown.contains("correct horse"), "{shown}");
     assert_eq!(super::listed(&s, T0 + DAY_MS)[0].used_today, 0, "the next day starts at none");
+    assert_eq!(l.used_until, (T0 / DAY_MS + 1) * DAY_MS, "and the pane knows when the count stops");
+    s.vault_run_sql_for_tests(&format!("UPDATE db_vault_entries SET tags = '[]' WHERE id = '{id}'"));
+    assert!(super::listed(&s, T0 + 2).is_empty(), "a test account's lease is not listed once the person takes the tag off");
+    s.vault_run_sql_for_tests(&format!("UPDATE db_vault_entries SET tags = '[\"{TEST_TAG}\"]' WHERE id = '{id}'"));
+    assert_eq!(super::listed(&s, T0 + 2).len(), 1);
     end(&s, &lease.id, "person").unwrap();
     assert!(super::listed(&s, T0 + 3).is_empty(), "a lease turned off is not listed");
 }

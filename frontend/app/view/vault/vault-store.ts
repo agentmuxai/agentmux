@@ -61,6 +61,8 @@ export interface VaultLease {
     expires_at: number;
     cap_per_day: number;
     used_today: number;
+    /** `used_today` is for the day that ends then; after it, none is used. */
+    used_until: number;
 }
 
 export interface NewVaultEntry {

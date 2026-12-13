@@ -29,6 +29,7 @@ const lease = (over: Partial<VaultLease> = {}): VaultLease => ({
     expires_at: Date.now() + 23 * 3_600_000 + 20 * 60_000,
     cap_per_day: 50,
     used_today: 3,
+    used_until: Date.now() + 3_600_000,
     ...over,
 });
 
@@ -49,6 +50,13 @@ describe("Accounts agents can use without asking", () => {
         render(() => <VaultLeases />);
         const text = document.querySelector('[data-lease="lease-1"]')?.textContent ?? "";
         for (const part of ["Test account", "Pulp", "https://login.example.test", "23 hours left", "Used 3 of 50 sign-ins today."]) expect(text).toContain(part);
+    });
+
+    it("leaves out a lease that has run out, and counts none used once the day of the count is over", () => {
+        setLeases([lease({ id: "old", expires_at: Date.now() - 1000 }), lease({ id: "new", used_until: Date.now() - 1000 })]);
+        render(() => <VaultLeases />);
+        expect(document.querySelector('[data-lease="old"]')).toBeNull();
+        expect(document.querySelector('[data-lease="new"]')?.textContent).toContain("Used 0 of 50 sign-ins today.");
     });
 
     it("turns a lease off with its id", async () => {
