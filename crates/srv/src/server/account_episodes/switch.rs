@@ -34,8 +34,28 @@ const META_PENDING_BY: &str = "agent:pending_account_by";
 /// Where the agent moved from and to, written on the panes a switch restarted: the pane's one
 /// "agent can't run" panel reads it to say "Moved to {account}" after a failover
 /// (the agent pane's one can't-run panel, §10). `{from, from_label, to, to_label, at, by}`;
-/// overwritten by the next switch, and the panel ignores a move older than its last completed turn.
+/// overwritten by the next switch, and cleared by the first turn the pane completes on the new account
+/// ([`clear_move_after_turn`]).
 pub const META_ACCOUNT_MOVE: &str = "agent:account_move";
+
+/// The move notice stops being news with the first turn the pane completes on the account it moved to: a turn that
+/// started at or after the move (`at`) ran on the new login, so the person has seen the agent work there. srv does
+/// this, not the pane, so a turn that finishes with no pane open ends the notice too; a turn that started before the
+/// move ran on the old login and leaves it, and so does one that ends cancelled or errored (the caller only reports
+/// completed turns).
+pub(crate) fn clear_move_after_turn(state: &AppState, block_id: &str, turn_started_at_ms: u64) {
+    let Ok(Some(block)) = state.mstore.get::<Block>(block_id) else {
+        return;
+    };
+    let Some(moved) = block.meta.get(META_ACCOUNT_MOVE) else {
+        return;
+    };
+    if moved.get("at").and_then(serde_json::Value::as_u64).unwrap_or(0) > turn_started_at_ms {
+        return;
+    }
+    tracing::debug!(block_id, "account move: ended by the pane's first completed turn on the new account");
+    crate::server::prep::set_block_meta(state, &[block_id], &[(META_ACCOUNT_MOVE, serde_json::Value::Null)]);
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]

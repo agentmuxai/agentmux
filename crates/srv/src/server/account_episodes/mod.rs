@@ -159,6 +159,20 @@ struct Runtime {
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
+/// The pane and the turn's start, from a published agent turn that **completed**: only a completed turn ran to the end
+/// on the account the pane moved to, so only it ends a move notice (a cancelled or exited turn did not). AgentMux's own
+/// hidden turns (the memory reinjection) are nobody's move.
+fn completed_turn(data: Option<&serde_json::Value>) -> Option<(String, u64)> {
+    let d = data?;
+    if d.get("end").and_then(|e| e.as_str()) != Some("completed") {
+        return None;
+    }
+    if d.pointer("/trigger/kind").and_then(|k| k.as_str()) == Some("system") {
+        return None;
+    }
+    Some((d.get("block_id")?.as_str()?.to_string(), d.get("started_at_ms").and_then(|s| s.as_u64()).unwrap_or(0)))
+}
+
 /// Start following the episodes. Call once at startup.
 pub fn install(state: AppState) {
     crate::identity::sign_in_hook::set_after_sign_in(after_sign_in);
@@ -193,8 +207,16 @@ pub fn install(state: AppState) {
     if RUNTIME.set(Runtime { state, episodes: Mutex::new(Episodes::new(baseline)), wake: tokio::sync::Notify::new() }).is_err() {
         return;
     }
+    // A move notice ends with the pane's first completed turn on the new account ([`switch::clear_move_after_turn`]):
+    // the observer only queues, since it runs under the broker's locks; the task writes the meta off them.
+    let (turns_tx, mut turns_rx) = tokio::sync::mpsc::unbounded_channel::<(String, u64)>();
     // Observers run inside `Broker::publish`, under its locks: only a poke.
-    broker.add_observer(Arc::new(|ev: &MuxEvent| {
+    broker.add_observer(Arc::new(move |ev: &MuxEvent| {
+        if ev.event == crate::backend::mps::EVENT_AGENT_TURN {
+            if let Some(turn) = completed_turn(ev.data.as_ref()) {
+                let _ = turns_tx.send(turn);
+            }
+        }
         if ev.event == crate::backend::mps::EVENT_AGENT_FAILURE || ev.event == crate::backend::mps::EVENT_AGENT_TURN {
             refresh_soon();
         }
@@ -202,6 +224,13 @@ pub fn install(state: AppState) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
+    tokio::spawn(async move {
+        while let Some((block_id, started_at_ms)) = turns_rx.recv().await {
+            let Some(rt) = RUNTIME.get() else { return };
+            let state = rt.state.clone();
+            let _ = tokio::task::spawn_blocking(move || switch::clear_move_after_turn(&state, &block_id, started_at_ms)).await;
+        }
+    });
     crate::identity::staged_watch::start(sign_in_watch.0.clone());
     crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1, sign_in_watch.2, in_use);
     tokio::spawn(async {
