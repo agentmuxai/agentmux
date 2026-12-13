@@ -22,6 +22,9 @@ export const MENU_ICON = {
     openInEditor: "pen-to-square",
     openTerminal: "terminal",
     reveal: "folder-open",
+    // Layout
+    dockLeft: "arrow-left-to-line",
+    dockRight: "arrow-right-to-line",
     // Create
     add: "plus",
     newFile: "file-circle-plus",

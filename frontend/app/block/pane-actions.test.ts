@@ -46,6 +46,28 @@ const shape = (items: ContextMenuItem[]) => items.map((i) => (i.type === "separa
 
 const ALL_SECTIONS: PaneMenuSection[] = ["clipboard", "split", "magnify", "close", "inspect"];
 
+describe("buildPaneContextMenu — Dock Left / Dock Right", () => {
+    it("sit under Split Down, each only where the pane can take that side", () => {
+        const left = vi.fn();
+        const right = vi.fn();
+        const both = buildPaneContextMenu(termBlock, opts({ dock: { left, right } }));
+        expect(shape(both)).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "Dock Left", "Dock Right", "-", "Magnify Pane", "Close Pane"]);
+        (both.find((i) => i.label === "Dock Left") as ContextMenuItem).click?.();
+        (both.find((i) => i.label === "Dock Right") as ContextMenuItem).click?.();
+        expect(left).toHaveBeenCalledTimes(1);
+        expect(right).toHaveBeenCalledTimes(1);
+
+        expect(shape(buildPaneContextMenu(termBlock, opts({ dock: { right } }))).slice(3, 7)).toEqual(["Split Right", "Split Down", "Dock Right", "-"]);
+        expect(shape(buildPaneContextMenu(termBlock, opts({ dock: {} }))).slice(3, 7)).toEqual(["Split Right", "Split Down", "-", "Magnify Pane"]);
+    });
+
+    it("go with the Split section: a menu without it has no dock rows", () => {
+        const menu = buildPaneContextMenu(termBlock, opts({ dock: { left: () => {}, right: () => {} }, omit: new Set<PaneMenuSection>(["split"]) }));
+        expect(shape(menu)).not.toContain("Dock Left");
+        expect(shape(menu)).not.toContain("Dock Right");
+    });
+});
+
 describe("buildPaneContextMenu — baseline (no omit)", () => {
     it("term pane, with Inspect", () => {
         const menu = buildPaneContextMenu(termBlock, opts({ inspectAt: { x: 1, y: 2 } }));

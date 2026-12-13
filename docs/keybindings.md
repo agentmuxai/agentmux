@@ -60,6 +60,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Previous pane | ⇧F6 | Shift+F6 |
 | Focus pane 1–9 | ⌃⇧1–9 | Ctrl+Shift+1–9 |
 | Swap pane with neighbour | ⌃⌥⇧↑/↓/←/→ | Windows: Ctrl+Alt+Shift+↑/↓/←/→; Linux: Ctrl+Shift+S then Shift+↑/↓/←/→ |
+| Dock pane to a side | ⌃⇧S then ⌥←/→ | Ctrl+Shift+S then Alt+←/→ |
 | Resize pane | ⌃⌥⌘↑/↓/←/→ | Alt+Shift+↑/↓/←/→ |
 | Refocus pane | ⌘I | — |
 | Focus the message box | ⌘L | Ctrl+L |
