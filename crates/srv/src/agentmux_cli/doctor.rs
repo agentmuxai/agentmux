@@ -67,6 +67,8 @@ pub struct Facts {
     pub windows_service: Option<WindowsService>,
     /// The version folders of the install this program is in (`<base>/<version>/bin/agentmux` beside a `current` link), when it is one.
     pub install_folders: Option<InstallFolders>,
+    /// Where the Windows Firewall rules that let other computers reach AgentMux stand (`None` where they are not asked about).
+    pub lan_firewall: Option<agentmux_lan_firewall::Status>,
 }
 
 /// What `doctor` says of the install's version folders (spec 6.5 and 8.1).
@@ -174,6 +176,29 @@ fn windows_service_check(w: &WindowsService, installed_version: &str) -> Check {
     match &w.version {
         Some(v) if v != installed_version => check("windows service", Level::Warn, format!("{detail}. This install is {installed_version}"), Some("`agentmux service update` puts this version in the service")),
         _ => check("windows service", Level::Ok, detail, None),
+    }
+}
+
+/// The LAN firewall rules, on Windows. A missing rule is said here, with the one command that makes it: without it the server
+/// keeps its LAN listener off and says nothing else.
+fn lan_firewall_check(status: &agentmux_lan_firewall::Status) -> Option<Check> {
+    use agentmux_lan_firewall::Status;
+    match status {
+        Status::NotWindows => None,
+        Status::Open => Some(check("lan firewall", Level::Ok, "the two Windows Firewall rules on AgentMux's ports are in place (a new version keeps them); a setting such as \"block all incoming connections\" would still override them, and the LAN status in the app says whether peers can reach it", None)),
+        Status::NeedsSetup => Some(check(
+            "lan firewall",
+            Level::Warn,
+            "Windows Firewall's rules for AgentMux are not as the setup makes them (a port rule is missing, or an old version's rule is left), so other computers on your private networks may not reach AgentMux (this computer's own use is not affected)",
+            Some("run `agentmux --configure-lan-firewall` once: Windows asks for administrator permission, and no version change asks again"),
+        )),
+        Status::Managed => Some(check(
+            "lan firewall",
+            Level::Warn,
+            "a policy decides this computer's firewall rules, so AgentMux cannot open its LAN ports",
+            Some("ask the administrator to allow AgentMux's ports (TCP 29700-29799, UDP 5353, 29700 and 47891) on private networks"),
+        )),
+        Status::Unknown(why) => Some(check("lan firewall", Level::Warn, format!("the firewall's rules could not be read: {why}"), None)),
     }
 }
 
@@ -314,6 +339,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(w) = &f.windows_service {
         out.push(windows_service_check(w, f.installed_version));
     }
+    out.extend(f.lan_firewall.as_ref().and_then(lan_firewall_check));
     // A computer whose Headless is a Windows service is not told to set up a login service as well.
     if f.windows_service.is_none() || f.service_installed {
         out.push(login_service_check(f));
@@ -505,7 +531,24 @@ mod tests {
             service_names_exe: None,
             windows_service: None,
             install_folders: None,
+            lan_firewall: None,
         }
+    }
+
+    #[test]
+    fn a_missing_firewall_rule_is_a_warning_with_the_one_command_and_never_a_failure() {
+        use agentmux_lan_firewall::Status;
+        let with = |status| evaluate(&Facts { lan_firewall: Some(status), ..good() });
+        assert_eq!(level_of(&with(Status::Open), "lan firewall"), vec![Level::Ok]);
+        let missing = with(Status::NeedsSetup);
+        assert_eq!(level_of(&missing, "lan firewall"), vec![Level::Warn]);
+        assert!(!failed(&missing));
+        let fix = missing.iter().find(|c| c.name == "lan firewall").and_then(|c| c.fix.clone()).unwrap_or_default();
+        assert!(fix.contains("--configure-lan-firewall"), "{fix}");
+        assert_eq!(level_of(&with(Status::Managed), "lan firewall"), vec![Level::Warn]);
+        assert_eq!(level_of(&with(Status::Unknown("x".into())), "lan firewall"), vec![Level::Warn]);
+        assert!(level_of(&with(Status::NotWindows), "lan firewall").is_empty(), "nothing to say where there is no Windows Firewall");
+        assert!(level_of(&evaluate(&good()), "lan firewall").is_empty(), "not asked, not said");
     }
 
     fn level_of(checks: &[Check], name: &str) -> Vec<Level> {

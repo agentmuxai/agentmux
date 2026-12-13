@@ -316,6 +316,7 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     if let Err(e) = winevent::register_source() {
         report.say(&format!("Note: {e}"));
     }
+    open_lan_ports(report);
     report.say("Starting the service.");
     let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
@@ -328,6 +329,19 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
             Ok(())
         }
         Err(why) => roll_back(service, channel, layout, &previous, &why, report),
+    }
+}
+
+/// The two Windows Firewall rules on AgentMux's ports, which let other computers on a private network reach the service. They name
+/// ports and no program, so every later version, in its new folder, is let in by the same rules and Windows never asks again. This
+/// step is an administrator's already, so it adds no prompt; the rules are made only when they are not there. A failure costs the
+/// LAN side and never the service: it is said, with the command that tries again.
+fn open_lan_ports(report: &mut Report) {
+    use agentmux_lan_firewall::{EXIT_OK, EXIT_UNVERIFIED};
+    match agentmux_lan_firewall::configure() {
+        EXIT_OK => report.say("Windows Firewall lets other computers on your private networks reach AgentMux (rules on its ports; a new version keeps them)."),
+        EXIT_UNVERIFIED => report.say("Note: the Windows Firewall rules for other computers are made, but some of the firewall's other rules could not be read, so it cannot be said that none of them blocks AgentMux. `agentmux doctor` says more."),
+        code => report.say(&format!("Note: the Windows Firewall rules for other computers were not made (code {code}), so the LAN side stays off. `agentmux --configure-lan-firewall` tries again.")),
     }
 }
 

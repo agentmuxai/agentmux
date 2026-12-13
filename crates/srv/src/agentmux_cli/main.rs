@@ -248,6 +248,12 @@ enum Cmd {
 }
 
 fn main() {
+    // The Windows Firewall helper (`agentmux --configure-lan-firewall`, `--remove-lan-firewall`): the install and the uninstall
+    // run it, and `agentmux doctor` names it. Answered before the command line is read, which has no such command.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = agentmux_lan_firewall::run_if_requested(&args) {
+        std::process::exit(code);
+    }
     let cli = Cli::parse();
     let code = dispatch(cli);
     std::process::exit(code);
@@ -824,6 +830,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         service_names_exe: service_text.zip(exe).map(|(text, exe)| service::file_names_exe(&text, &exe)),
         windows_service: winsvc_cli::doctor_facts(&paths.channel),
         install_folders: doctor::install_folders(exe_dir().ok().map(|d| d.join("agentmux")).as_deref(), &paths.instance_dir, VERSION),
+        lan_firewall: cfg!(windows).then(agentmux_lan_firewall::status),
     }
 }
 
