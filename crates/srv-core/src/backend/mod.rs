@@ -146,7 +146,6 @@ pub mod files_watcher;
 pub mod fs_ops;
 pub mod fs_watch;
 pub mod media_file_watcher;
-pub mod ijson;
 pub mod docsite;
 pub mod eventbus;
 pub mod agent_intro;
