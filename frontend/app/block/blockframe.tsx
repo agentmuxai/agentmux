@@ -43,12 +43,13 @@ import { getEffectiveTitle, isUsableFocusRingColor, pickReadableTextColor } from
 import { BlockFrameProps } from "./blocktypes";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
+import { canTackFloatingPane, FloatingAlwaysOnTopButton, floatingOnTopMenuItems } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
 import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
-import { paneMenuPinItems, pinnedMenuOmit } from "./pin-menu";
+import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
-import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
@@ -242,7 +243,8 @@ function handleHeaderContextMenu(
     // The pane type's own actions first (an agent's Find and Messages, a terminal's Restart): they are not buttons in the
     // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, magnify,
     // close). No Copy: a right-click on the header never has a selection to copy.
-    const menu: ContextMenuItem[] = paneActionMenuItems(viewModel, e);
+    // A floating window's own row ("Always on Top") comes before all of them, so a short floater shows it unscrolled.
+    const menu: ContextMenuItem[] = joinMenuGroups([floatingOnTopMenuItems(blockData.oid), paneActionMenuItems(viewModel, e)]);
     menu.push(...buildPaneContextMenu(
         blockData,
         {
@@ -250,7 +252,7 @@ function handleHeaderContextMenu(
             onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
-            pinItems: paneMenuPinItems(blockData.oid),
+            pinItems: pinMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
             omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
         },
@@ -446,9 +448,9 @@ function EndIcons(props: {
                 hot-reload can pair this (new) header with a pre-canMinimize
                 cached model — degrade to showing the button (the toggle's own
                 countExpandedLeaves guard still enforces the policy). */}
-            {/* No pin or tack in the header's control area: the operator asked for every pin control to live in the
-                pane's right-click menu (2026-12-11). "Pin to window tab" / "Unpin from window tab" and a floating
-                window's "Always on Top" are menu rows (pin-menu.ts); the keyboard shortcut and MuxAPI are unchanged. */}
+            {/* No pin in a docked pane's control area: the operator asked for it to live in the pane's right-click menu
+                (2026-12-11). "Pin to window tab" / "Unpin from window tab" is a menu row (pin-menu.ts); the keyboard
+                shortcut and MuxAPI are unchanged. A floating window keeps its "Always on top" tack (below). */}
 
             <Show when={!ephemeral() && numLeafs() > 1 && (props.nodeModel.canMinimize?.() ?? true)}>
                 <OptMinimizeButton minimized={minimized() && !magnified()} toggleMinimize={props.nodeModel.toggleMinimize} />
@@ -466,6 +468,11 @@ function EndIcons(props: {
                             </>
                         }
                     >
+                        {/* "Always on top" tack, outermost of the window controls: a floater's pin
+                        (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). Docked panes have none (their pin is a menu row). */}
+                        <Show when={canTackFloatingPane(floatingLabel())}>
+                            <FloatingAlwaysOnTopButton label={floatingLabel()!} blockId={floatingStateBlockId()} />
+                        </Show>
                         {/* Redock just left of Maximize, part of the primary window controls
                         (SPEC_FLOATING_PANE_REDOCK_BUTTON_2026_10_15,
                         SPEC_FLOATING_PANE_WINDOW_CONTROLS_REFINEMENTS_2026_10_16 §3.1). */}

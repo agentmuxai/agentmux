@@ -855,6 +855,10 @@ declared_routes! {
     // confirmed browser of a Headless instance. The instance key is not enough for either.
     POST "/api/v1/host/lan_pairing", Plumbing => super::lan_pairing::person::handle_host_lan_pairing;
     POST "/api/v1/person/lan_pairing", Plumbing => super::lan_pairing::person::handle_person_lan_pairing;
+    // The DeepSeek key, from the person's own confirmed browser on a Headless instance, which has no host: the one Vault
+    // write a page without the host may make. It creates the DeepSeek API key's entry only, answers or declines the
+    // agent's request for it, and nothing else (task #49948).
+    POST "/api/v1/person/vault_key", Plumbing => super::vault_person_key::handle_person_vault_key;
     // The user's answer to an agent's request to drive a native app, and
     // their Stop (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4, §5.6).
     POST "/api/v1/host/desktop_request", Plumbing => app_api::desktop::handle_host_request;

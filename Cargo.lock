@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-bashwrap"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-cef"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-common"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-launcher"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-mcp"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "anyhow",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-procstats"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "libc",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-remote"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv-core"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-tmux-testkit"
-version = "0.60.72"
+version = "0.60.73"
 dependencies = [
  "portable-pty",
  "tempfile",
@@ -1585,9 +1585,9 @@ dependencies = [
 
 [[package]]
 name = "cookie"
-version = "0.18.1"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ddef33a339a91ea89fb53151bd0a4689cfce27055c291dfa69945475d22c747"
+checksum = "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
 dependencies = [
  "percent-encoding",
  "time",

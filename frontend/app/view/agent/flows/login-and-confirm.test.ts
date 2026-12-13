@@ -152,6 +152,15 @@ describe("logInAndConfirm — tier 1 'opened': poll, then persist", () => {
         expect(await result).toEqual({ kind: "not-detected", stage: "link" });
     });
 
+    it("a harness that keeps its own login (Pi) is signed in once the check passes, with no account to save", async () => {
+        vi.useFakeTimers();
+        providerLogin("opened");
+        const result = logInAndConfirm(params({ provider: { ...provider, id: "pi", authType: "cli-managed" } }));
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await result).toEqual({ kind: "signed-in", email: "me@example.com" });
+        expect(hub.persistAndLinkAccount).not.toHaveBeenCalled();
+    });
+
     it("stops at once on cancel instead of running out the window", async () => {
         vi.useFakeTimers();
         providerLogin("opened", ["acct", "/acct-dir"]);

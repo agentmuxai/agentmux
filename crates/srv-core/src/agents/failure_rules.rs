@@ -307,6 +307,9 @@ fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
         || ev.hay.contains("invalid x-api-key")
         || ev.hay.contains("unauthorized")
         || ev.hay.contains("please run /login")
+        // A harness that refuses its first session until it has a sign-in (Pi: -32000 "Authentication required"), not
+        // a proxy asking for the person's own credentials (HTTP 407).
+        || (ev.hay.contains("authentication required") && !ev.hay.contains("proxy authentication required"))
         // A login whose session ended: "Failed to authenticate: OAuth session expired and could not be
         // refreshed", also as the cause of "Prompt is too long · automatic compaction failed: …".
         || ev.hay.contains("failed to authenticate")

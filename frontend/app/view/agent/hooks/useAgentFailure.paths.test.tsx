@@ -1339,7 +1339,7 @@ describe("the row hands each action to its caller", () => {
                 external(fail("auth"), { turnAttempted });
                 click(ui, expected ? "Login Again" : "Log in");
                 click(ui, "Login via terminal");
-                expect(onLoginAgain).toHaveBeenCalledWith(expected);
+                expect(onLoginAgain.mock.calls[0][0]).toBe(expected);
                 expect(onLoginViaTerminal).toHaveBeenCalledWith(expected);
             });
         }

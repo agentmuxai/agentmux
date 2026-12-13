@@ -32,9 +32,13 @@ const hub = vi.hoisted(() => ({
     setMeta: vi.fn(),
     accountSwitch: vi.fn(),
     notifyLinksChanged: vi.fn(),
+    menus: [] as { label?: string; type?: string; click?: () => void }[][],
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({}));
+vi.mock("@/app/store/contextmenu", () => ({
+    ContextMenuModel: { showContextMenu: (items: { label?: string }[]) => hub.menus.push(items) },
+}));
 vi.mock("@/app/store/global", () => ({
     getApi: () => ({}),
     getBlockMetaKeyAtom: (blockId: string, key: string) => () => hub.meta[`${blockId}|${key}`],
@@ -391,6 +395,61 @@ describe("the pane's own login", () => {
         });
     });
 
+    describe("a harness with several sign-ins (Pi)", () => {
+        const pi = (): Prov =>
+            claude({
+                id: "pi",
+                loginChoices: [
+                    { id: "anthropic", label: "Claude", program: "pi", loginArgs: ["auth", "login", "--no-browser", "anthropic"], checkArgs: ["auth", "check", "--provider", "anthropic"] },
+                ],
+                headlessLoginUrlUnsupported: true,
+            });
+        const click = { clientX: 4, clientY: 5 } as MouseEvent;
+
+        it("opens a menu of its sign-ins at the click, and starts none until one is picked", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(hub.menus[0].map((i) => i.label ?? i.type)).toEqual(["Claude", "separator", "Other providers, in the Pi window"]);
+            });
+        });
+
+        it("signs in with the pick: the pi program beside the harness, its arguments, link capture on", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            setMeta("cmd", "/cli/bin/pi-acp");
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][0].click!();
+                await flush();
+                const a = loginArgs();
+                expect(a.cliPath).toBe("/cli/bin/pi");
+                expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "login", "--no-browser", "anthropic"], requiresLoginTty: true });
+                expect(a.skipTier1).toBe(false);
+            });
+        });
+
+        it("runs the harness's own terminal login for 'other providers', and asks nothing with no click to anchor on", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][2].click!();
+                await flush();
+                expect(loginArgs().skipTier1).toBe(true);
+                hub.logInAndConfirm.mockClear();
+                await status.relogin();
+                expect(hub.menus).toHaveLength(1);
+                expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+            });
+        });
+    });
+
     it("opens the login window for the pane's provider", async () => {
         await inRoot(async () => {
             const { status } = mk();
@@ -433,6 +492,11 @@ describe("the pane's own login", () => {
             hub.logInAndConfirm.mockImplementation(async (p: { onTierChange: (e: unknown) => void }) => {
                 p.onTierChange({ tier: "inapp-waiting", deadlineMs: 1 });
                 phases.push(h.status.launchPhase());
+                // The panel's own sign-in, polled for completion (a harness with no account to await): no terminal.
+                p.onTierChange({ tier: "polling", deadlineMs: 3 });
+                phases.push(h.status.launchPhase());
+                // Link capture failed, a terminal opened.
+                p.onTierChange({ tier: "fallback" });
                 p.onTierChange({ tier: "polling", deadlineMs: 2 });
                 phases.push(h.status.launchPhase());
                 return { kind: "signed-in", email: null };
@@ -440,7 +504,8 @@ describe("the pane's own login", () => {
             await h.status.relogin();
         });
         expect(phases[0]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 1 });
-        expect(phases[1]).toMatchObject({ kind: "waiting-for-login-completion", deadlineMs: 2, hint: "press Enter in the terminal" });
+        expect(phases[1]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 3 });
+        expect(phases[2]).toMatchObject({ kind: "waiting-for-login-completion", deadlineMs: 2, hint: "press Enter in the terminal" });
     });
 
     it("tells the footer a terminal login is opening a terminal, and a no-link relogin too", async () => {
