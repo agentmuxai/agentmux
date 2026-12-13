@@ -165,6 +165,28 @@ pub fn strip_terminal_codes(line: &str) -> TerminalLine {
     }
 }
 
+/// A device-code link whose `user_code` has a word of the next line glued on, cut back to the code: a Windows terminal
+/// can end the link's line without a space the extractor sees, so `...?user_code=ABCD-EFGH` followed by "Confirm this
+/// code" reads `...user_code=ABCD-EFGHConfirm` (Grok, #49960). A code is four capitals or digits, a hyphen and four
+/// more; it is cut only when a capitalised word (an uppercase letter, then a lowercase one) follows it directly. Any other
+/// link, and a code with nothing glued on, comes back as it was.
+pub fn tidy_user_code(url: &str) -> String {
+    const KEY: &str = "user_code=";
+    let Some(at) = url.find(KEY) else { return url.to_string() };
+    let start = at + KEY.len();
+    let end = url[start..].find(['&', '#']).map_or(url.len(), |i| start + i);
+    let value = url[start..end].as_bytes();
+    let code_first = value.len() > 10
+        && value[4] == b'-'
+        && value[..9].iter().enumerate().all(|(i, c)| i == 4 || c.is_ascii_uppercase() || c.is_ascii_digit());
+    let word_after = code_first && value[9].is_ascii_uppercase() && value[10].is_ascii_lowercase();
+    if word_after {
+        format!("{}{}", &url[..start + 9], &url[end..])
+    } else {
+        url.to_string()
+    }
+}
+
 /// Extract an OAuth URL from a line of CLI output: an `https://` URL that
 /// looks like an auth URL, from an OSC-8 link target first, else from the
 /// visible text.
@@ -182,7 +204,7 @@ pub fn extract_auth_url(line: &str) -> Option<String> {
             .unwrap_or(rest.len());
         let url = &rest[..end];
         if url.contains("oauth") || url.contains("auth") || url.contains("login") {
-            Some(url.to_string())
+            Some(tidy_user_code(url))
         } else {
             None
         }
@@ -393,5 +415,41 @@ mod strip_terminal_codes_tests {
         let t = strip_terminal_codes("open ]8;;https://a.example/xhere]8;; now");
         assert_eq!(t.text, "open here now");
         assert_eq!(t.link_uris, vec!["https://a.example/x".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod device_code_link_tests {
+    use super::{extract_auth_url, tidy_user_code};
+
+    #[test]
+    fn a_word_glued_on_the_code_is_cut_off_and_nothing_else_changes() {
+        assert_eq!(
+            tidy_user_code("https://accounts.x.ai/oauth2/device?user_code=NKWS-98BMConfirm"),
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM"
+        );
+        assert_eq!(
+            tidy_user_code("https://accounts.x.ai/oauth2/device?user_code=NKWS-98BMConfirm&x=1"),
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM&x=1"
+        );
+        for untouched in [
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM&x=1",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BMC",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM1",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS98BMConfirm",
+            "https://accounts.x.ai/oauth2/device?user_code=nkws-98bmConfirm",
+            "https://auth.x.ai/device",
+            "https://claude.ai/oauth/authorize?code=true&state=abc",
+        ] {
+            assert_eq!(tidy_user_code(untouched), untouched);
+        }
+    }
+
+    #[test]
+    fn a_login_line_whose_link_runs_into_the_next_words_gives_the_clean_link() {
+        // The terminal dropped the separator between the link and "Confirm this code in your browser:".
+        let line = "\u{1b}[36mhttps://accounts.x.ai/oauth2/device?user_code=NKWS-98BM\u{1b}[0mConfirm this code";
+        assert_eq!(extract_auth_url(line).as_deref(), Some("https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM"));
     }
 }
