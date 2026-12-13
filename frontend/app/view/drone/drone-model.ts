@@ -138,6 +138,25 @@ export class DroneViewModel {
         this._canvasSize[1](size);
     };
 
+    // --- each node's rendered width in flow pixels, kept current by the node's own
+    // ResizeObserver. A node is as wide as its content, so a wire's right-hand end
+    // reads this instead of assuming one width. A node not measured yet (or in a
+    // renderer with no layout) has no entry, and the wire uses the default width.
+    private _nodeWidths = createSignal<Record<string, number>>({});
+    nodeWidthsAtom: Accessor<Record<string, number>> = this._nodeWidths[0];
+    setNodeWidth = (id: string, width: number): void => {
+        const w = Math.round(width);
+        this._nodeWidths[1]((all) => {
+            if (all[id] === w) return all;
+            if (w <= 0) {
+                if (!(id in all)) return all;
+                const { [id]: _gone, ...rest } = all;
+                return rest;
+            }
+            return { ...all, [id]: w };
+        });
+    };
+
     // --- which EDGE is selected (for delete). Mutually exclusive with
     // node selection.
     private _selectedEdge = createSignal<string | null>(null);
@@ -610,7 +629,7 @@ export class DroneViewModel {
     addNodeAtCenter(kind: BlockKind): FlowNode {
         const v = this.viewportAtom();
         const { w, h } = this._canvasSize[0]();
-        const cx = (w / 2 - v.x) / v.zoom - 124; // half of NODE_W (248)
+        const cx = (w / 2 - v.x) / v.zoom - 124; // half of the default node width (248), a rough placement
         const cy = (h / 2 - v.y) / v.zoom - 30;
         return this.addNode(kind, { x: cx, y: cy });
     }

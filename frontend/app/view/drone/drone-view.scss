@@ -446,7 +446,13 @@
 
 .drone-node {
     position: absolute;
-    width: 248px;
+    // As wide as its header and summary need, no wider: no empty band after a short
+    // summary. The minimum keeps the header and its close button whole; the maximum
+    // is where a long summary or label ends in an ellipsis. Nodes may differ in
+    // width. A selected node (its fields open) takes the full width below.
+    width: max-content; // not fit-content: that would shrink to the canvas's room left of the node
+    min-width: 120px;
+    max-width: 248px;
     background: var(--main-bg-color);
     border: 1px solid var(--border-color);
     border-radius: 0;
@@ -458,6 +464,7 @@
         cursor: grabbing;
     }
     &--selected {
+        width: 248px;
         border-color: var(--accent-color);
         box-shadow: 0 0 0 1px var(--accent-color);
     }

@@ -613,6 +613,24 @@ describe("wiring one port to another", () => {
         expect(preview(q)).toBe("M 248 26 C 288 26, 260 100, 300 100");
     });
 
+    it("starts at the node's own right edge when the node is narrower than the default width", () => {
+        const { m, q, a, outPort } = wired();
+        // A node is as wide as its content: a measured 150 px puts the output port at x 150, not 248.
+        m.setNodeWidth(a.id, 150);
+        down(outPort, 0, 0);
+        expect(preview(q)).toBe("M 150 26 C 190 26, 110 26, 150 26");
+    });
+
+    it("measures the node and forgets it when the node goes", () => {
+        const { m, a } = wired();
+        const el = document.querySelector<HTMLElement>(".drone-node")!;
+        Object.defineProperty(el, "offsetWidth", { configurable: true, value: 137 });
+        observers.forEach((o) => o.cb());
+        expect(m.nodeWidthsAtom()[a.id]).toBe(137);
+        m.removeNode(a.id);
+        expect(m.nodeWidthsAtom()[a.id]).toBeUndefined();
+    });
+
     it("joins the port under the pointer on release, and the preview goes", () => {
         const { m, q, a, b, outPort, inPort, hit } = wired();
         down(outPort, 0, 0);
