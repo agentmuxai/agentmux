@@ -156,6 +156,37 @@ pub(super) fn resolve_command(cmd: &str, path: Option<&str>) -> Option<String> {
     in_tool_dirs.or_else(on_path).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// An absolute path for a stdio server's command inside the agent's own container: the image installs AgentMux's
+/// tools at their locked `container_path` (`/usr/local/bin/<id>`, `config/tools.lock.json`). A harness that validates
+/// `mcpServers` refuses the whole session when a command is a bare name — DeepSeek Harness: "Invalid params:
+/// mcpServers[0].command must be an absolute path" — and this computer's paths cannot be resolved from here, so the
+/// image's own are what a container agent's servers get. `None` for a name the image is not known to ship: it keeps
+/// its name, as one this computer cannot find does.
+pub(super) fn resolve_container_command(cmd: &str) -> Option<String> {
+    if std::path::Path::new(cmd).is_absolute() {
+        return Some(cmd.to_string());
+    }
+    // Only a bare name: a relative path is the folder's own file, not the image's tool of that name.
+    if cmd.contains('/') || cmd.contains('\\') {
+        return None;
+    }
+    crate::backend::agent_tools::lock()
+        .tools
+        .into_iter()
+        .find(|t| t.id == cmd)
+        .map(|t| t.container_path)
+}
+
+/// A stdio command made absolute for the agent that runs it: on this computer through AgentMux's tool folders and the
+/// agent's PATH ([`resolve_command`]), in its container through the image's paths ([`resolve_container_command`]).
+pub(super) fn resolve_session_command(cmd: &str, path: Option<&str>, in_container: bool) -> Option<String> {
+    if in_container {
+        resolve_container_command(cmd)
+    } else {
+        resolve_command(cmd, path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +364,35 @@ mod tests {
         let found = resolve_command("acp-mcp-probe-tool", Some(&path)).unwrap();
         assert_eq!(std::path::Path::new(&found), dir.path().join(&name));
         assert_eq!(resolve_command("acp-mcp-probe-tool-missing", Some(&path)), None);
+    }
+
+    #[test]
+    fn in_a_container_the_images_own_tools_get_their_paths() {
+        // A container agent's harness starts its MCP servers inside its container, where AgentMux's tools are the
+        // image's own at /usr/local/bin (tools.lock.json). dsh refuses the whole session when one is a bare name.
+        assert_eq!(resolve_container_command("agentmux-mcp").as_deref(), Some("/usr/local/bin/agentmux-mcp"));
+        assert_eq!(resolve_container_command("agentmux-bashwrap").as_deref(), Some("/usr/local/bin/agentmux-bashwrap"));
+        // As on this computer: an absolute command is kept as given.
+        assert_eq!(resolve_container_command("/usr/local/bin/other-mcp").as_deref(), Some("/usr/local/bin/other-mcp"));
+        // A name the image is not known to ship keeps its name; a relative path is the folder's own file, not a tool.
+        assert_eq!(resolve_container_command("user-tool"), None);
+        assert_eq!(resolve_container_command("./tools/user-tool"), None);
+    }
+
+    #[test]
+    fn a_containers_servers_get_the_images_absolute_paths() {
+        let s = acp_mcp_servers(MCP, false, false, |c| resolve_session_command(c, None, true), no_env);
+        let agentmux = s.iter().find(|v| v["name"] == "agentmux").unwrap();
+        assert_eq!(agentmux["command"], "/usr/local/bin/agentmux-mcp", "{agentmux}");
+        // One the image is not known to ship keeps its name rather than being dropped.
+        let git = s.iter().find(|v| v["name"] == "git").unwrap();
+        assert_eq!(git["command"], "uvx");
+    }
+
+    #[test]
+    fn outside_a_container_this_computers_paths_are_used() {
+        let given = if cfg!(windows) { r"C:\tools\x.exe" } else { "/usr/bin/x" };
+        assert_eq!(resolve_session_command(given, None, false).as_deref(), Some(given));
+        assert_eq!(resolve_session_command("acp-mcp-probe-tool-missing", None, false), None);
     }
 }
