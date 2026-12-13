@@ -239,9 +239,13 @@ pub fn register_identity_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) 
     );
 
     let state_for_pane = state.clone();
-    engine.register_typed(COMMAND_AUTH_OPEN_PANE, move |req: OpenSignInPaneReq, _ctx| {
+    engine.register_typed(COMMAND_AUTH_OPEN_PANE, move |req: OpenSignInPaneReq, ctx| {
         let state = state_for_pane.clone();
-        async move { signin_pane::open(&state, req).await }
+        async move {
+            // It signs for the agent it names, so only the AgentMux window (never an agent's own connection) may ask.
+            ctx.operator_only("only the AgentMux window opens a sign-in pane")?;
+            signin_pane::open(&state, req).await
+        }
     });
 
     let mgr = state.auth_session_manager.clone();

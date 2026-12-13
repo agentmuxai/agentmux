@@ -45,6 +45,10 @@ pub(crate) async fn open(state: &AppState, req: OpenSignInPaneReq) -> Result<Ope
         return Err(why.to_string());
     }
     let agent = req.agent_id.trim().to_string();
+    // A key is minted for a name the first time it signs, so only a running agent's name gets one.
+    if !matches!(crate::backend::reactive::handler::get_global_handler().lookup_by_name(&agent), crate::backend::reactive::handler::LookupOutcome::One(_)) {
+        return Err(format!("no running agent named {agent} to own the sign-in pane"));
+    }
     // The request `Browser open` takes, signed with the agent's own identity key as the agent's tool call is.
     let key = state.mstore.agent_jekt_key_ensure(&agent).map_err(|e| format!("the agent's identity key: {e:?}"))?;
     let ts_secs = agentmux_common::time::now_secs();
