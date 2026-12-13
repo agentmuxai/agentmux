@@ -193,7 +193,7 @@ describe("a repeat group's line", () => {
         expect(done.container.querySelector(".tool-series-status")).toBeNull();
         cleanup();
         const cases: [Partial<ToolSeriesStep>, string, string][] = [
-            [{ status: "running" }, "⏳", "tool-series-status--running"],
+            [{ status: "running" }, "▸", "tool-series-status--running"],
             [{ status: "denied" }, "⊘", "tool-series-status--denied"],
             [{ status: "canceled" }, "⏹", "tool-series-status--canceled"],
         ];

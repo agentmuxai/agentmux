@@ -141,12 +141,18 @@
     }
 }
 
-// A narrow pane leaves no room for a repeat group's words: the state word would elide to a bare "·…", and
-// "N failed" is cut mid-word. The status glyph beside the count already carries the state, and the peek lists
-// every step, so the words give way to it. Scoped to repeat groups: a Browser series' latest step (and a wait
-// on the person) is worth its room. Measured on the pane's visual width, so it fires at a high zoom too.
-@container agent-pane (max-width: 320px) {
-    .tool-series--repeat .tool-series-latest,
+// A narrow pane leaves no room for a series' words: the state or latest-step word would elide to a bare "·…" or
+// be cut at the pane edge, which says less than nothing. The peek lists every step, so the words give way to the
+// header and count. Measured on the pane's visual width, so it fires at a high zoom too.
+@container agent-pane (max-width: 400px) {
+    .tool-series-latest {
+        display: none;
+    }
+}
+
+// A repeat group's "N failed" is cut mid-word at a narrow width too; the status glyph beside the count already
+// carries the failure, so the words give way to it.
+@container agent-pane (max-width: 360px) {
     .tool-series--repeat .tool-series-status + .tool-series-failed {
         display: none;
     }

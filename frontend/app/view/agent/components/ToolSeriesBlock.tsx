@@ -17,7 +17,6 @@ import { UiIcon } from "@/app/element/ui/shared";
 import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { For, Show, createSignal, type Accessor, type JSX } from "solid-js";
-import { TOOL_STATUS } from "../../../agent-model/tool-status";
 import type { HiddenRunNode, ToolSeries, ToolSeriesStep } from "../../../agent-model/types";
 import { useNodePeek } from "../hooks/useNodePeek";
 import { stepStateText } from "../virtualization/tool-series";
@@ -57,22 +56,22 @@ interface SeriesLine {
     label: string;
 }
 
-/** The status glyph of a repeat group in its state, as the tool rows draw it (agent-model/tool-status.ts). */
+/**
+ * The glyph a repeat group's state draws beside the count. It must be a text-presentation character: an
+ * emoji-presentation one (the tool rows' ⏳ and ⚠) is drawn by Apple Color Emoji in its own colours, so the
+ * theme's state colour is lost. Running and waiting therefore use a text triangle and question mark.
+ */
+const REPEAT_STATUS_GLYPH: Record<string, string> = {
+    running: "▸",
+    waiting: "?",
+    failed: "✗",
+    denied: "⊘",
+    canceled: "⏹",
+};
+
+/** The status glyph of a repeat group in its state; null when done. */
 function repeatStatusIcon(stateClass: string): string | null {
-    switch (stateClass) {
-        case "running":
-            return TOOL_STATUS.running.icon;
-        case "waiting":
-            return TOOL_STATUS.pending_approval.icon;
-        case "failed":
-            return TOOL_STATUS.failed.icon;
-        case "denied":
-            return TOOL_STATUS.denied.icon;
-        case "canceled":
-            return TOOL_STATUS.canceled.icon;
-        default:
-            return null;
-    }
+    return REPEAT_STATUS_GLYPH[stateClass] ?? null;
 }
 
 /** The state of a repeat group: what happened to its calls, not just whether the last one finished. */
