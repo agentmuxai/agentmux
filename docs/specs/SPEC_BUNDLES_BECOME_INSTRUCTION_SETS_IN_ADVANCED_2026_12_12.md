@@ -1,6 +1,6 @@
 # Spec: "bundles" leave the everyday UI and become "Instruction sets" under Advanced
 
-**Status:** draft for review, not approved. Requirements only; no code. Owner: AgentX. Task: Kanban #49902 (a build task follows approval). Beta feature freeze applies: this is polish of existing surfaces, not a new feature.
+**Status:** implemented (the app half, PR #9997; the docs half is a separate PR in agentmux-docs). The person approved the name, the place, the `.abf` wording and the palette entry (section 9). Requirements only; no code. Owner: AgentX. Task: Kanban #49902 (a build task follows approval). Beta feature freeze applies: this is polish of existing surfaces, not a new feature.
 
 ## 1. Problem and goal
 
