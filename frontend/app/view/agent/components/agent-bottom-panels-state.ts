@@ -16,6 +16,7 @@ import type { UseAgentFailureResult } from "../hooks/useAgentFailure";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
 import type { useShellLogBridge } from "../hooks/useShellLogBridge";
 import type { useOfflineInput } from "../offline/useOfflineInput";
+import type { UseAgentUnavailableResult } from "../unavailable/useAgentUnavailable";
 import type { ActivityDock } from "./ActivityDock";
 import type { AgentDecisionPanel } from "./AgentDecisionPanel";
 import type { AgentQuestionPanel } from "./AgentQuestionPanel";
@@ -44,6 +45,8 @@ export interface AgentBottomPanelsProps {
     onCancel: QuestionProps["onCancel"];
     pendingMessages: ComponentProps<typeof PendingMessagesPanel>["pendingMessages"];
     failureRow: UseAgentFailureResult["row"];
+    /** The one "agent can't run" panel: it owns the account, stop, spend and API surfaces. */
+    unavailable: UseAgentUnavailableResult;
     backgroundTasksAtom: ComponentProps<typeof ActivityDock>["backgroundTasksAtom"];
     workingRowVisible: Accessor<boolean>;
     workingRowLoading: Accessor<boolean>;

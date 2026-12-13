@@ -70,6 +70,16 @@ const defaultDeps: AccountBindingDeps = {
 export interface AccountBinding {
     /** The bound account's login email, for the composer's sign-in chip. */
     authEmail: Accessor<string | undefined>;
+    /** The account linked for this agent's provider, if any. */
+    currentAccount: Accessor<Account | undefined>;
+    /** Other signed-in accounts this agent could switch to, outside an open limit episode. */
+    switchCandidates: Accessor<Account[]>;
+    /** Switch to a named account (the panel's one-candidate primary). */
+    switchToAccount: (account: Account) => void;
+    /** Whether the in-app sign-in can add an account for this provider. */
+    canSignInAnother: Accessor<boolean>;
+    /** Add an account through the in-app sign-in, then move the agent to it. */
+    signInAnother: () => void;
     /** Accounts this agent could bind to: valid OAuth accounts for its provider, not the linked one. */
     bindCandidates: Accessor<Account[]>;
     /** The failure row's "adopt": binds a lone candidate at once, else opens the picker. */
@@ -167,6 +177,18 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         return computeAccountBindCandidates(providerId, accountCache(), opts.signedOut?.() ? undefined : linkedAccountId());
     });
 
+    // The account the pane is on, and the ones it could move to: signed in, for the same provider,
+    // not the current one, and not already in an open limit episode (the account strip's own source).
+    const currentAccount = createMemo(() => accountCache().find((a) => a.id === linkedAccountId()));
+    const openEpisodeIds = createMemo(() => new Set((episodes?.() ?? []).map((e) => e.account_id)));
+    const switchCandidates = createMemo(() => {
+        const providerId = opts.providerId();
+        if (!providerId) return [];
+        return computeAccountBindCandidates(providerId, accountCache(), linkedAccountId()).filter(
+            (a) => !openEpisodeIds().has(a.id)
+        );
+    });
+
     // A flat picker of accounts to bind, anchored at the click — same
     // ContextMenuModel primitive Connectors → Accounts' Bind-to-Agent menu uses
     // (SPEC_ARMORY_BIND_TO_AGENT_CONTEXT_MENU_2026_08_09.md), just a flat
@@ -254,6 +276,13 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
 
     return {
         authEmail,
+        currentAccount,
+        switchCandidates,
+        switchToAccount: (account: Account) => void switchTo(account),
+        canSignInAnother,
+        signInAnother: () => {
+            if (canSignInAnother()) deps.signInAnother(opts.blockId, switchToNewAccount, resolveProviderAlias(opts.providerId() ?? ""));
+        },
         bindCandidates,
         onBindAccount,
         onSwitchAccount,

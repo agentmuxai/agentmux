@@ -32,7 +32,6 @@ import { AgentBottomPanels } from "./components/AgentBottomPanels";
 import { AgentComposerStrip } from "./components/AgentComposerStrip";
 import { AgentComposerRegion, AgentTranscriptRegion, AgentViewPopoverHost } from "./components/AgentPaneRegions";
 import { AgentModelUndoneCard } from "./components/AgentModelUndoneCard";
-import { AgentSpendCard } from "./components/AgentSpendCard";
 import { AgentPreparingRow } from "./components/AgentPreparingRow";
 import { AgentProgressBar } from "./components/AgentProgressBar";
 import { AgentFindBandItem } from "./components/AgentFindBandItem";
@@ -42,7 +41,7 @@ import { createMessagesPanelControls, MessagesPanelContext } from "./messages/me
 import { MessagesPanel } from "./messages/MessagesPanel";
 import { compactThenSwitch } from "./compact-then-switch";
 import { dismissModelUndone, readModelUndone, type ModelUndone } from "./model-undone";
-import { createSpendCards, dismissSpendStopped, resetSpendToday, setSpendCap } from "./spend-stopped";
+import { spendWarningText } from "./spend-stopped";
 import { openOrFocusHistoryTab } from "./open-history-tab";
 import { latestCompaction } from "./components/compaction-hover";
 import { countImages } from "./components/runtime-dropup-routes";
@@ -313,7 +312,6 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
     const { commands, paneBusy } = sending;
     const { account } = failure;
     const compactThenSwitchTo = compactThenSwitchFor(model.blockId, commands, paneModel);
-    const spendCards = createSpendCards(() => block()?.meta);
     return (
         <>
             {/* Login, decisions, questions, queue, recovery banners, activity dock, working row, notices (AgentBottomPanels.tsx). */}
@@ -334,6 +332,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 onCancel={turn.handleCancel}
                 pendingMessages={streams.pendingMessages}
                 failureRow={failure.failureUI.row}
+                unavailable={failure.unavailable}
                 backgroundTasksAtom={streams.backgroundTasksAtom}
                 workingRowVisible={sending.workingRowVisible}
                 workingRowLoading={paneBusy}
@@ -349,14 +348,14 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 onCompactThenSwitch={(card: ModelUndone) => compactThenSwitchTo(card.tried.route, card.tried.model)}
                 onDismiss={() => void dismissModelUndone(model.blockId)}
             />
-            {/* An agent on a model route near or at its daily spend cap (spend-stopped.ts). */}
-            <AgentSpendCard
-                stopped={spendCards.stopped}
-                warning={spendCards.warning}
-                onRaise={(cap) => setSpendCap(model.blockId, cap)}
-                onReset={() => resetSpendToday(model.blockId)}
-                onDismiss={(card) => void dismissSpendStopped(model.blockId, card)}
-            />
+            {/* From 80% of a model route's daily cap: one quiet line. At the cap the unavailable panel says it. */}
+            <Show when={failure.spend.warning()}>
+                {(card) => (
+                    <div class="agent-spend-card agent-spend-card--warning" role="status" data-testid="agent-spend-warning">
+                        <span class="agent-spend-card-title">{spendWarningText(card())}</span>
+                    </div>
+                )}
+            </Show>
 
             {/* The composer status strip: the activity ticker and the Log button (`detailsOpen` is reducer-owned). */}
             <AgentComposerStrip

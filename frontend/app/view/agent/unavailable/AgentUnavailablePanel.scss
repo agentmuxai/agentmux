@@ -1,0 +1,282 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// AgentUnavailablePanel — the one "agent can't take a turn" panel. A raised card with a 3px status
+// border, the same accent palette as PaneRow, token colours only. The layout is driven by the
+// `agent-unavailable-panel--<tier>` class (the component measures its own box, so pane zoom is
+// included), not by a global breakpoint: a 240px pane and a maximized one both get the right shape.
+// Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
+
+.agent-view {
+    .agent-unavailable-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "head"
+            "text"
+            "actions";
+        gap: var(--space-1) var(--space-2);
+        margin: var(--space-1) var(--space-1) 0;
+        padding: var(--space-1) var(--space-2);
+        background: var(--modal-bg-color);
+        border: 1px solid var(--border-color);
+        border-left-width: 3px;
+        border-radius: var(--radius-sm);
+        color: var(--main-text-color);
+        font-size: var(--text-sm);
+        line-height: 1.35;
+        flex-shrink: 0;
+        min-width: 0;
+        overflow: hidden;
+
+        // The accent only reinforces the word and the sigil; it is never the only signal.
+        &--error {
+            border-left-color: var(--error-color);
+            background: color-mix(in srgb, var(--error-bg) 55%, var(--modal-bg-color));
+        }
+        &--warning {
+            border-left-color: var(--warning-color);
+            background: color-mix(in srgb, var(--warning-bg) 55%, var(--modal-bg-color));
+        }
+        &--accent {
+            border-left-color: var(--accent-color);
+            background: color-mix(in srgb, var(--accent-bg) 55%, var(--modal-bg-color));
+        }
+        &--neutral {
+            border-left-color: var(--secondary-text-color);
+        }
+
+        .agent-unavailable-head {
+            grid-area: head;
+            display: flex;
+            align-items: center;
+            gap: var(--space-1-5);
+            min-width: 0;
+
+            .agent-unavailable-sigil {
+                flex: 0 0 auto;
+                color: var(--secondary-text-color);
+            }
+
+            .agent-unavailable-title {
+                flex: 1 1 auto;
+                min-width: 0;
+                font-weight: 600;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .agent-unavailable-close {
+                flex: 0 0 auto;
+            }
+        }
+
+        .agent-unavailable-sentence {
+            grid-area: text;
+            margin: 0;
+            min-width: 0;
+            color: var(--main-text-color);
+            overflow-wrap: anywhere;
+
+            .agent-unavailable-suffix {
+                color: var(--secondary-text-color);
+            }
+        }
+
+        .agent-unavailable-waiting {
+            grid-column: 1 / -1;
+            justify-self: start;
+        }
+
+        .agent-unavailable-held {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-0-5);
+            max-height: 40%;
+            overflow: auto;
+            padding: var(--space-1);
+            background: color-mix(in srgb, var(--main-bg-color) 60%, transparent);
+            border-radius: var(--radius-sm);
+
+            .agent-unavailable-held-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: var(--space-2);
+                color: var(--secondary-text-color);
+                font-size: var(--text-xs);
+            }
+
+            .agent-unavailable-held-item {
+                display: flex;
+                align-items: flex-start;
+                gap: var(--space-2);
+                min-width: 0;
+
+                pre {
+                    flex: 1 1 auto;
+                    min-width: 0;
+                    margin: 0;
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                    font-size: var(--text-xs);
+                }
+
+                .agent-unavailable-held-time {
+                    flex: 0 0 auto;
+                    color: var(--secondary-text-color);
+                    font-size: var(--text-xs);
+                }
+            }
+        }
+
+        .agent-unavailable-note {
+            grid-column: 1 / -1;
+            color: var(--error-text-color, var(--error-color));
+            font-size: var(--text-xs);
+            overflow-wrap: anywhere;
+        }
+
+        .agent-unavailable-actions {
+            grid-area: actions;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: var(--space-1);
+            min-width: 0;
+
+            .agent-unavailable-action,
+            .agent-unavailable-more {
+                flex: 0 1 auto;
+                min-width: 0;
+                max-width: 100%;
+            }
+
+            .agent-unavailable-action-text {
+                display: block;
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            .agent-unavailable-close {
+                flex: 0 0 auto;
+                margin-left: auto;
+            }
+        }
+
+        .agent-unavailable-details {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-1);
+            max-height: 40%;
+            overflow: auto;
+            padding: var(--space-1);
+            background: color-mix(in srgb, var(--main-bg-color) 60%, transparent);
+            border-radius: var(--radius-sm);
+            color: var(--secondary-text-color);
+            font-size: var(--text-xs);
+
+            .agent-unavailable-detail-text {
+                margin: 0;
+                overflow-wrap: anywhere;
+                white-space: pre-wrap;
+            }
+
+            .agent-unavailable-detail-line {
+                display: flex;
+                gap: var(--space-1);
+                align-items: baseline;
+                margin: 0;
+                flex-wrap: wrap;
+
+                .agent-unavailable-detail-label {
+                    flex: 0 0 auto;
+                    color: var(--secondary-text-color);
+                    opacity: 0.8;
+                }
+            }
+
+            .agent-unavailable-code {
+                font-family: var(--font-mono, monospace);
+                color: var(--main-text-color);
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-stderr {
+                margin: 0;
+                max-height: 160px;
+                overflow: auto;
+                padding: var(--space-1);
+                background: color-mix(in srgb, var(--main-bg-color) 65%, transparent);
+                border-radius: var(--radius-sm);
+                font-family: var(--font-mono, monospace);
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-copy {
+                margin: 0;
+                color: var(--main-text-color);
+            }
+        }
+    }
+
+    // Wide: sigil + title, the sentence, and the actions right-aligned, all on one row.
+    .agent-unavailable-panel--wide {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: "head text actions";
+        align-items: start;
+
+        .agent-unavailable-actions {
+            justify-content: flex-end;
+            max-width: 100%;
+        }
+    }
+
+    // Narrow and very narrow: the primary is full width and every secondary lives behind More.
+    .agent-unavailable-panel--narrow,
+    .agent-unavailable-panel--very-narrow {
+        .agent-unavailable-actions {
+            flex-direction: column;
+            align-items: stretch;
+
+            .agent-unavailable-action,
+            .agent-unavailable-more {
+                flex: 1 0 auto;
+                justify-content: center;
+            }
+
+            .agent-unavailable-close {
+                align-self: flex-end;
+                margin-left: 0;
+            }
+        }
+    }
+
+    // Very narrow: the title may wrap, and the panel keeps the pane's own edges.
+    .agent-unavailable-panel--very-narrow {
+        margin: var(--space-1) 0 0;
+        padding: var(--space-1);
+
+        .agent-unavailable-head .agent-unavailable-title {
+            white-space: normal;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .agent-unavailable-panel {
+            transition: none;
+        }
+    }
+
+    @media (forced-colors: active) {
+        .agent-unavailable-panel {
+            border-color: CanvasText;
+        }
+    }
+}

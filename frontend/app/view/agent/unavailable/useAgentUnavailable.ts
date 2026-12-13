@@ -1,0 +1,388 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * useAgentUnavailable — the live facts behind the one "agent can't run" panel.
+ *
+ * It reads what the pane already keeps (the failure record and its verdict, srv's runtime row, the
+ * account, the spend card, the API's reachability, a revoked account, the held messages), resolves
+ * one descriptor through `agent-unavailable.ts`, and binds the descriptor's action ids to the real
+ * commands. It also owns the 1500 ms entry debounce and the cross-window dismissal (block meta), so
+ * the panel never flashes, never goes stale, and a dismissal holds in every window.
+ *
+ * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §4.
+ */
+
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
+import { setBlockMeta } from "@/app/store/block-meta";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { connectivity, loadConnectivity } from "@/app/store/connectivity";
+import { onMuxEvent } from "@/app/store/mps";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { openConnectors } from "@/app/store/section-panes";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
+import { copyErrorReport } from "@/app/errors/CopyErrorButton";
+import { formatErrorReport } from "@/app/errors/error-report";
+import { t } from "@/app/i18n/i18n";
+import { useTick } from "@/app/hook/useTick";
+import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import type { Account } from "@/app/view/identity/identity-model";
+import { guideFor, type ProviderGuide } from "@/app/view/accounts/provider-guide";
+import { isContainerAgentMode } from "@/util/runtime-kind";
+import { resolveProviderAlias, type ProviderDefinition } from "../providers";
+import type { LogFn } from "../../../agent-model/types";
+import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
+import type { useOfflineInput } from "../offline/useOfflineInput";
+import type { SpendCard } from "../spend-stopped";
+import { raisedCap, resetSpendToday, setSpendCap } from "../spend-stopped";
+import { paneModelApiService, serviceReachability } from "../offline/offline-input";
+import type { FailureVerdict } from "../failure/failure-verdict";
+import {
+    ACTION_LABEL_KEY,
+    DESIRED_META_KEY,
+    PANEL_DEBOUNCE_MS,
+    UNAVAILABLE_DISMISSED_META_KEY,
+    isAbsorbedFailure,
+    isBlockingKind,
+    isDismissed,
+    resolveUnavailable,
+    type AgentUnavailableView,
+    type UnavailableAction,
+    type UnavailableActionId,
+    type UnavailableDescriptor,
+    type UnavailableFacts,
+    type UnavailableKind,
+} from "./agent-unavailable";
+
+/** The block meta that names the pane's API endpoint; `useOfflineInput` reads it too. */
+const API_ENDPOINT_META_KEY = "agent:api_endpoint";
+
+/** A label is cut for the sentence's and the button's width, with the full one in the tooltip. */
+const LABEL_MAX = 28;
+
+function cutLabel(label: string): string {
+    return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX - 1)}…` : label;
+}
+
+export interface UseAgentUnavailableOptions {
+    blockId: string;
+    /** The agent definition's id (`agent.start` takes it). */
+    agentId: string;
+    provider: () => ProviderDefinition | undefined;
+    providerId: () => string | undefined;
+    paneModel: AgentPaneModel;
+    block: () => { meta?: Record<string, unknown> } | undefined;
+    /** The pane's controller status: the sign-in flow, and the two re-login paths. */
+    status: Pick<UseAgentControllerStatus, "authUrl" | "flowRunning" | "relogin" | "loginViaTerminal">;
+    /** Whether the launch says the provider is not signed in. */
+    signedOut: () => boolean;
+    /** The pane's account binding, extended with the current account and the switch candidates. */
+    account: {
+        currentAccount: () => Account | undefined;
+        switchCandidates: () => Account[];
+        switchToAccount: (account: Account) => void;
+        onBindAccount: (e?: MouseEvent) => void;
+        onSwitchAccount: (e: MouseEvent) => void;
+        signInAnother: () => void;
+    };
+    offline: ReturnType<typeof useOfflineInput>;
+    /** The pane's daily-cap card, when it is at the cap. */
+    spendStopped: () => SpendCard | null;
+    /** `useAgentFailure`'s verdict, so the panel and the failure row judge a cause the same way. */
+    verdict: () => FailureVerdict | null;
+    /** Re-run the turn that failed (the failure row's Retry). */
+    retryLastTurn: () => void;
+    /** Stops the running turn (`Stop retrying`). */
+    onStop: () => void;
+    log: LogFn;
+}
+
+export interface UseAgentUnavailableResult {
+    /** The panel to draw, or null when there is nothing to say (or it is dismissed or debouncing). */
+    view: () => AgentUnavailableView | null;
+    /** The state before the debounce and the dismissal: for suppressing the old surfaces at once. */
+    rawKind: () => UnavailableKind;
+    /** True while the panel owns the failure record (auth / usage_limit / route_refused). */
+    absorbedRow: () => boolean;
+}
+
+export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentUnavailableResult {
+    const now = useTick(60_000);
+    if (connectivity() === null) void loadConnectivity();
+
+    const [expanded, setExpanded] = createSignal(false);
+    const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
+    const [startRefused, setStartRefused] = createSignal<string | undefined>(undefined);
+    const [startBusy, setStartBusy] = createSignal(false);
+    const [revoked, setRevoked] = createSignal<string[]>([]);
+    let copyTimer: ReturnType<typeof setTimeout> | undefined;
+    onCleanup(() => clearTimeout(copyTimer));
+
+    // The credentials-revoked event used to live in its own chip; the panel absorbs it.
+    const unsub = onMuxEvent(`agentcredentials:revoked:${opts.agentId}`, ({ provider }: { provider?: string }) => {
+        setRevoked((prev) => (provider && !prev.includes(provider) ? [...prev, provider] : prev));
+    });
+    onCleanup(unsub);
+
+    const dismissed = () =>
+        getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
+
+    const facts = createMemo<UnavailableFacts>(() => {
+        const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
+        const failure = opts.paneModel.state.failure;
+        const data = failure?.data;
+        const account = opts.account.currentAccount();
+        const spend = opts.spendStopped();
+        const retry = opts.offline.apiRetry();
+        const api = serviceReachability(
+            connectivity()?.services,
+            paneModelApiService(opts.provider()?.supportedVendors, getBlockMetaKeyAtom(opts.blockId, API_ENDPOINT_META_KEY)())
+        );
+        const phase = opts.paneModel.state.turnPhase;
+        return {
+            now: now(),
+            provider: opts.provider()?.displayName ?? "the model",
+            failure: data
+                ? {
+                      code: data.code,
+                      title: data.title,
+                      detail: data.detail,
+                      stderrTail: data.stderrTail,
+                      resetsAtMs: data.resetsAtMs,
+                      limitWindow: data.limitWindow,
+                      turnAttempted: failure!.turnAttempted !== false,
+                      at: failure!.at,
+                  }
+                : null,
+            verdict: data ? opts.verdict() : null,
+            runtime: runtime
+                ? { state: runtime.state, desired: runtime.desired, blocked: runtime.blocked, resetsAt: runtime.resets_at }
+                : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
+            account: account
+                ? { linked: true, label: account.display_name ?? account.name, status: account.status }
+                : { linked: false },
+            signedOut: opts.signedOut(),
+            candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+            canAddAccount: canSignInAnother(),
+            spend: spend ? { scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
+            api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
+            accountRemoved: revoked().length > 0,
+            moved: null,
+            waiting: opts.offline.held().length,
+            disconnected: phase.kind === "Disconnected",
+            signInFlowRunning: !!opts.status.authUrl(),
+            dismissed: dismissed(),
+            containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]),
+        };
+    });
+
+    function canSignInAnother(): boolean {
+        return ["claude", "agy"].includes(resolveProviderAlias(opts.providerId() ?? ""));
+    }
+
+    const descriptor = createMemo<UnavailableDescriptor | null>(() => {
+        const d = resolveUnavailable(facts());
+        return isDismissed(d, dismissed()) ? null : d;
+    });
+
+    // Entry debounce: a blocking state must hold PANEL_DEBOUNCE_MS; informational states show at once,
+    // and every exit is immediate.
+    const [armed, setArmed] = createSignal(false);
+    let armedKind: string | null = null;
+    createEffect(() => {
+        const d = descriptor();
+        if (!d) {
+            armedKind = null;
+            setArmed(false);
+            return;
+        }
+        if (!isBlockingKind(d.kind)) {
+            armedKind = d.kind;
+            setArmed(true);
+            return;
+        }
+        if (armedKind === d.kind) return;
+        armedKind = d.kind;
+        setArmed(false);
+        const timer = setTimeout(() => setArmed(true), PANEL_DEBOUNCE_MS);
+        onCleanup(() => clearTimeout(timer));
+    });
+
+    const view = createMemo<AgentUnavailableView | null>(() => {
+        const d = descriptor();
+        if (!d || !armed()) return null;
+        return buildView(d);
+    });
+
+    const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
+
+    function dismissedWrite(d: UnavailableDescriptor) {
+        void setBlockMeta(opts.blockId, {
+            [UNAVAILABLE_DISMISSED_META_KEY]: { kind: d.dismissKey, at: Date.now() },
+        });
+    }
+
+    async function startAgent() {
+        if (startBusy() || !opts.agentId) return;
+        setStartBusy(true);
+        setStartRefused(undefined);
+        try {
+            await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+        } catch (e) {
+            setStartRefused(e instanceof Error ? e.message : String(e));
+        } finally {
+            setStartBusy(false);
+        }
+    }
+
+    function copyDetails(d: UnavailableDescriptor) {
+        const report = formatErrorReport({
+            title: d.title,
+            message: [d.sentence, d.sentenceSuffix].filter(Boolean).join(" "),
+            code: d.codeLine,
+            where: `Agent unavailable · pane ${opts.blockId.slice(0, 8)}`,
+            details: [d.rawDetail, d.stderrTail].filter(Boolean).join("\n\n") || undefined,
+        });
+        clearTimeout(copyTimer);
+        void copyErrorReport(report).then((ok) => {
+            setCopyState(ok ? "copied" : "failed");
+            copyTimer = setTimeout(() => setCopyState("idle"), 2000);
+        });
+    }
+
+    function upgradePlan() {
+        const brand = resolveProviderAlias(opts.providerId() ?? "") as ProviderGuide["brand"];
+        const link = guideFor(brand)?.pointers.find((p) => /plan|pricing|upgrade/i.test(p.label));
+        if (link) openLink(link.url.value);
+        else void openConnectors("accounts");
+    }
+
+    function onAction(d: UnavailableDescriptor, id: UnavailableActionId, e?: MouseEvent) {
+        switch (id) {
+            case "start":
+            case "try_again":
+                void startAgent();
+                return;
+            case "sign_in":
+            case "sign_in_again":
+                opts.log("auth", "Sign in — starting the provider login");
+                void opts.status.relogin({ retryAfterLogin: d.kind !== "no_account" });
+                return;
+            case "sign_in_terminal":
+                opts.log("auth", "Sign in via terminal — opening a console window for browser login");
+                void opts.status.loginViaTerminal({ retryAfterLogin: true });
+                return;
+            case "use_account":
+                opts.account.onBindAccount(e);
+                return;
+            case "switch_to": {
+                const target = opts.account
+                    .switchCandidates()
+                    .find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
+                if (target) opts.account.switchToAccount(target);
+                return;
+            }
+            case "switch_account":
+                if (e) opts.account.onSwitchAccount(e);
+                return;
+            case "add_account":
+                opts.account.signInAnother();
+                return;
+            case "open_accounts":
+                void openConnectors("accounts");
+                return;
+            case "upgrade_plan":
+                upgradePlan();
+                return;
+            case "open_settings":
+                void openViewForPerson("settings");
+                return;
+            case "raise_cap": {
+                const spend = opts.spendStopped();
+                if (spend) void setSpendCap(opts.blockId, raisedCap(spend.cap));
+                return;
+            }
+            case "reset_spend":
+                void resetSpendToday(opts.blockId);
+                return;
+            case "retry_now":
+                opts.retryLastTurn();
+                return;
+            case "stop_retrying":
+                opts.onStop();
+                return;
+            case "send_now":
+                void opts.offline.sendNow();
+                return;
+            case "copy_details":
+                copyDetails(d);
+                return;
+            case "details":
+                setExpanded((was) => !was);
+                return;
+            case "dismiss":
+                dismissedWrite(d);
+                return;
+            case "undo": {
+                const previous = opts.account.switchCandidates()[0];
+                if (previous) opts.account.switchToAccount(previous);
+                else void openConnectors("accounts");
+                return;
+            }
+            case "open_my_agents":
+                void openViewForPerson("swarm");
+                return;
+        }
+    }
+
+    function labelFor(d: UnavailableDescriptor, id: UnavailableActionId): { label: string; title?: string } {
+        if ((id === "sign_in" || id === "sign_in_again") && d.sentenceSuffix) {
+            return { label: t("unavailable.signInInBrowser") };
+        }
+        if (id === "switch_to") {
+            const full = d.switchTo ?? "";
+            return { label: t(ACTION_LABEL_KEY.switch_to, { name: cutLabel(full) }), title: full || undefined };
+        }
+        return { label: t(ACTION_LABEL_KEY[id]) };
+    }
+
+    function buildView(d: UnavailableDescriptor): AgentUnavailableView {
+        const ids: UnavailableActionId[] = [d.primary, ...d.secondaries];
+        const actions: UnavailableAction[] = ids.map((id) => {
+            const { label, title } = labelFor(d, id);
+            return {
+                id,
+                label,
+                title,
+                ...(id === "dismiss" ? { close: true } : {}),
+                ...(id === d.primary && (id === "start" || id === "try_again") ? { disabled: startBusy() } : {}),
+                onClick: (e?: MouseEvent) => onAction(d, id, e),
+            };
+        });
+        return {
+            descriptor: d,
+            actions,
+            primary: actions[0],
+            held: opts.offline.held(),
+            waiting: opts.offline.held().length,
+            expanded: expanded(),
+            copyState: copyState(),
+            startRefused: startRefused(),
+            startBusy: startBusy(),
+            onSendNow: () => void opts.offline.sendNow(),
+            onCancelHeld: (id: string) => opts.offline.cancel(id),
+            onDismiss: () => dismissedWrite(d),
+        };
+    }
+
+    return {
+        view,
+        rawKind,
+        absorbedRow: () => {
+            const failure = opts.paneModel.state.failure;
+            return !!failure?.data && isAbsorbedFailure(failure.data.code);
+        },
+    };
+}
