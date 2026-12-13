@@ -1,0 +1,113 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// "Add one-time code": a pasted link or key, an image read in the pane, the accounts listed with no key, the person's
+// ticks and picks, and what is kept.
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CodeCommitted, CodeFound } from "./vault-store";
+import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
+
+const inspectCodes = vi.fn<(texts: string[]) => Promise<CodeFound>>();
+const commitCodes = vi.fn<(token: string, picks: { id: string; entry: string }[]) => Promise<CodeCommitted>>();
+const cancelCodes = vi.fn<(token: string) => Promise<unknown>>();
+const readQrCodes = vi.fn<(image: Blob) => Promise<string[]>>();
+
+const login = (id: string, label: string, username: string, tags: string[] = []): VaultEntryInfo =>
+    ({ id, kind: "login", section: "logins", label, vault_id: "personal", fields: { username, site: "https://example.com" }, tags, parts_set: ["password"], grants: [], tail: "", versions: 0, created_at: 1, updated_at: 1, last_used_at: 0 }) as VaultEntryInfo;
+
+vi.mock("./vault-store", () => ({
+    vaultEntries: () => [login("github", "GitHub", "alex"), login("bank", "Bank", "alex", ["master"]), login("other", "Other", "bo")],
+    inspectCodes: (texts: string[]) => inspectCodes(texts),
+    commitCodes: (token: string, picks: { id: string; entry: string }[]) => commitCodes(token, picks),
+    cancelCodes: (token: string) => cancelCodes(token),
+}));
+vi.mock("./vault-qr", () => ({ readQrCodes: (image: Blob) => readQrCodes(image) }));
+
+import { VaultCodeAdd } from "./vault-code-add";
+
+const found: CodeFound = {
+    token: "t1",
+    accounts: [
+        { id: "a0", issuer: "GitHub", account: "alex", skipped: "", matches: [{ entry: "github", label: "GitHub", site: "https://github.com", username: "alex", has_code: false, master: false }], suggested: "github" },
+        { id: "a1", issuer: "Elsewhere", account: "bo", skipped: "", matches: [], suggested: "" },
+        { id: "a2", issuer: "Old", account: "me", skipped: "counter-based codes (HOTP) are not supported", matches: [], suggested: "" },
+    ],
+};
+
+const typeKey = (text: string) => fireEvent.input(screen.getByRole("textbox"), { target: { value: text } });
+const row = (id: string) => { const el = document.querySelector(`[data-account="${id}"]`); if (!el) throw new Error("no row"); return el; };
+const press = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+describe("Add one-time code", () => {
+    beforeEach(() => {
+        for (const f of [inspectCodes, commitCodes, cancelCodes, readQrCodes]) f.mockReset();
+        inspectCodes.mockResolvedValue(found);
+        commitCodes.mockResolvedValue({ added: [{ id: "a0", entry: "github", label: "GitHub", replaced: false }], refused: [] });
+        cancelCodes.mockResolvedValue({});
+    });
+    afterEach(cleanup);
+
+    it("sends what was pasted to srv, lists the accounts it holds, and keeps no key on the page afterwards", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        expect((screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement).disabled).toBe(true);
+        typeKey("otpauth://totp/GitHub:alex?secret=GEZDGNBVGY3TQOJQ");
+        press(/Continue/);
+        await waitFor(() => expect(row("a0")).toBeTruthy());
+        expect(inspectCodes).toHaveBeenCalledWith(["otpauth://totp/GitHub:alex?secret=GEZDGNBVGY3TQOJQ"]);
+        expect(document.body.textContent).not.toContain("GEZDGNBVGY3TQOJQ");
+        expect(document.body.textContent).toContain("Not added: counter-based codes (HOTP) are not supported");
+    });
+
+    it("ticks the account with a clear fit, adds only ticked accounts with a login, and says what was added", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        typeKey("some link");
+        press(/Continue/);
+        await waitFor(() => expect(row("a0")).toBeTruthy());
+        const ticks = screen.getAllByRole("checkbox") as HTMLInputElement[];
+        expect(ticks.map((t) => t.checked)).toEqual([true, false]);
+        press(/Add \(1\)/);
+        await waitFor(() => expect(commitCodes).toHaveBeenCalledWith("t1", [{ id: "a0", entry: "github" }]));
+        await waitFor(() => expect(screen.getByText("Added 1 code.")).toBeTruthy());
+    });
+
+    it("offers no master login and leaves an account with no login unticked", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        typeKey("some link");
+        press(/Continue/);
+        await waitFor(() => expect(row("a1")).toBeTruthy());
+        const choices = [...document.querySelectorAll('[data-account="a1"] option')].map((o) => o.textContent);
+        expect(choices).toContain("Other · bo");
+        expect(choices.join(" ")).not.toContain("Bank");
+    });
+
+    it("reads images in the pane and sends only the text of their codes", async () => {
+        readQrCodes.mockResolvedValue(["otpauth-migration://offline?data=AAAA"]);
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        const file = new File(["x"], "shot.png", { type: "image/png" });
+        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+        fireEvent.change(input, { target: { files: [file] } });
+        await waitFor(() => expect(screen.getByText("Read 1 QR code from an image.")).toBeTruthy());
+        press(/Continue/);
+        await waitFor(() => expect(inspectCodes).toHaveBeenCalledWith(["otpauth-migration://offline?data=AAAA"]));
+    });
+
+    it("says when an image holds no QR code", async () => {
+        readQrCodes.mockResolvedValue([]);
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+        fireEvent.change(input, { target: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
+        await waitFor(() => expect(screen.getByText("No QR code was found in that image.")).toBeTruthy());
+    });
+
+    it("tells srv to forget the keys when the panel is closed before they are added", async () => {
+        const { unmount } = render(() => <VaultCodeAdd onDone={() => {}} />);
+        typeKey("some link");
+        press(/Continue/);
+        await waitFor(() => expect(row("a0")).toBeTruthy());
+        unmount();
+        expect(cancelCodes).toHaveBeenCalledWith("t1");
+    });
+});

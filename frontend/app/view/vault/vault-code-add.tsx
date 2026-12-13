@@ -1,0 +1,298 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// "Add one-time code": the person brings the keys of their authenticator into the Vault, as the `totp` part of the logins
+// they belong to. A QR code is pasted from the clipboard or dropped as an image and read in this pane (vault-qr.ts); a link
+// or a key is pasted as text. srv keeps the keys and answers with the accounts they belong to, never a key; the person
+// ticks the accounts and picks the login of each. Nothing here goes through an agent, and the image is never stored.
+// A panel in the pane, not a modal.
+
+import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+
+import { Button, Field, Notice, Select, TextArea, type SelectOption } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { createAsyncAction } from "./vault-action";
+import { readQrCodes } from "./vault-qr";
+import { cancelCodes, commitCodes, inspectCodes, vaultEntries, type CodeAccount, type CodeCommitted, type CodeFound } from "./vault-store";
+
+const nameOf = (a: Pick<CodeAccount, "issuer" | "account">) => [a.issuer, a.account].filter(Boolean).join(" · ");
+
+const isMaster = (tags: string[]) => tags.some((tag) => tag.trim().toLowerCase() === "master");
+
+/** The logins an account may be added to: the ones that fit it first, then the others; a master login is left out. */
+function loginOptions(account: CodeAccount): SelectOption[] {
+    const logins = (vaultEntries() ?? []).filter((e) => e.kind === "login" && !isMaster(e.tags));
+    const fits = new Set(account.matches.filter((m) => !m.master).map((m) => m.entry));
+    const name = (label: string, user: string) => (user ? `${label} · ${user}` : label);
+    const first = logins.filter((e) => fits.has(e.id));
+    const rest = logins.filter((e) => !fits.has(e.id)).sort((a, b) => a.label.localeCompare(b.label));
+    return [{ value: "", label: t("vault.code.chooseLogin") }, ...[...first, ...rest].map((e) => ({ value: e.id, label: name(e.label, e.fields["username"] ?? "") }))];
+}
+
+function AccountRow(props: {
+    account: CodeAccount;
+    ticked: boolean;
+    target: string;
+    onTick: (on: boolean) => void;
+    onTarget: (entry: string) => void;
+}): JSX.Element {
+    const a = () => props.account;
+    const who = () => nameOf(a()) || t("vault.code.unnamed");
+    const replaces = () => a().matches.some((m) => m.entry === props.target && m.has_code);
+    return (
+        <li class="vault-code__row" data-account={a().id}>
+            <Show
+                when={!a().skipped}
+                fallback={
+                    <div class="vault-code__skipped">
+                        <span>{who()}</span>
+                        <span class="warden-manager-dim">{t("vault.code.skipped", { why: a().skipped })}</span>
+                    </div>
+                }
+            >
+                <label class="vault-code__pick">
+                    <input type="checkbox" checked={props.ticked} onChange={(e) => props.onTick(e.currentTarget.checked)} aria-label={t("vault.code.tick", { who: who() })} />
+                    <span>{who()}</span>
+                </label>
+                <Select density="compact" ariaLabel={t("vault.code.loginFor", { who: who() })} options={loginOptions(a())} value={props.target} onChange={props.onTarget} />
+                <Show when={replaces()}>
+                    <span class="warden-manager-dim">{t("vault.code.replaces")}</span>
+                </Show>
+            </Show>
+        </li>
+    );
+}
+
+/** The error line of a step. */
+function Problem(props: { text: string | null }): JSX.Element {
+    return (
+        <Show when={props.text}>
+            <div class="warden-manager-error" role="alert">
+                {props.text}
+            </div>
+        </Show>
+    );
+}
+
+/** The first step: images and text go in. */
+function BringStep(props: {
+    notes: string[];
+    typed: string;
+    count: number;
+    error: string | null;
+    busy: boolean;
+    onImages: (files: Blob[]) => void;
+    onTyped: (text: string) => void;
+    onContinue: () => void;
+    onCancel: () => void;
+}): JSX.Element {
+    return (
+        <>
+            <p class="warden-manager-dim">{t("vault.code.about")}</p>
+            <div class="vault-code__drop" tabindex="0" role="group" aria-label={t("vault.code.dropAria")}>
+                {t("vault.code.drop")}
+                <label class="vault-code__file">
+                    <input type="file" accept="image/*" multiple onChange={(e) => props.onImages([...(e.currentTarget.files ?? [])])} />
+                </label>
+            </div>
+            <For each={props.notes}>{(n) => <p class="warden-manager-dim">{n}</p>}</For>
+            <Field label={t("vault.code.textLabel")} layout="stacked" description={t("vault.code.textHelp")}>
+                <TextArea density="compact" mono rows={3} value={props.typed} onInput={(e) => props.onTyped(e.currentTarget.value)} autocomplete="off" spellcheck={false} />
+            </Field>
+            <Problem text={props.error} />
+            <div class="vault-editor-actions">
+                <Button density="compact" onClick={props.onCancel} disabled={props.busy}>
+                    {t("vault.code.cancel")}
+                </Button>
+                <Button density="compact" tone="accent" busy={props.busy} disabled={props.count === 0} onClick={props.onContinue}>
+                    {t("vault.code.continue", { count: props.count })}
+                </Button>
+            </div>
+        </>
+    );
+}
+
+/** The second step: the accounts found, each ticked or not and given its login. */
+function PickStep(props: {
+    found: CodeFound;
+    ticked: Record<string, boolean>;
+    target: Record<string, string>;
+    count: number;
+    error: string | null;
+    busy: boolean;
+    onTick: (id: string, on: boolean) => void;
+    onTarget: (id: string, entry: string) => void;
+    onAdd: () => void;
+    onCancel: () => void;
+}): JSX.Element {
+    return (
+        <>
+            <p class="warden-manager-dim">{t("vault.code.pick")}</p>
+            <ul class="vault-code__list">
+                <For each={props.found.accounts}>
+                    {(a) => (
+                        <AccountRow
+                            account={a}
+                            ticked={!!props.ticked[a.id]}
+                            target={props.target[a.id] ?? ""}
+                            onTick={(on) => props.onTick(a.id, on)}
+                            onTarget={(entry) => props.onTarget(a.id, entry)}
+                        />
+                    )}
+                </For>
+            </ul>
+            <Problem text={props.error} />
+            <div class="vault-editor-actions">
+                <Button density="compact" onClick={props.onCancel} disabled={props.busy}>
+                    {t("vault.code.cancel")}
+                </Button>
+                <Button density="compact" tone="accent" busy={props.busy} disabled={props.count === 0} onClick={props.onAdd}>
+                    {t("vault.code.add", { count: props.count })}
+                </Button>
+            </div>
+        </>
+    );
+}
+
+/** The last step: what was added and what was refused. */
+function DoneStep(props: { found: CodeFound; done: CodeCommitted; onDone: () => void }): JSX.Element {
+    const who = (id: string) => {
+        const a = props.found.accounts.find((x) => x.id === id);
+        return (a && nameOf(a)) || id;
+    };
+    return (
+        <>
+            <Notice tone="success" title={t("vault.code.added", { count: props.done.added.length })} />
+            <For each={props.done.refused}>{(r) => <Notice tone="danger">{t("vault.code.refused", { who: who(r.id), why: r.why })}</Notice>}</For>
+            <div class="vault-editor-actions">
+                <Button density="compact" tone="accent" onClick={props.onDone}>
+                    {t("vault.code.done")}
+                </Button>
+            </div>
+        </>
+    );
+}
+
+/** The images pasted or dropped on the panel, as files. */
+function pastedImages(e: ClipboardEvent): File[] {
+    return [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => f !== null);
+}
+
+/** What the panel holds and does, apart from how it looks. */
+function createCodeFlow() {
+    // What the page read, until srv has it: the text of each QR code, and the text the person typed or pasted.
+    const [texts, setTexts] = createSignal<string[]>([]);
+    const [typed, setTyped] = createSignal("");
+    const [notes, setNotes] = createSignal<string[]>([]);
+    const [found, setFound] = createSignal<CodeFound | null>(null);
+    const [ticked, setTicked] = createSignal<Record<string, boolean>>({});
+    const [target, setTarget] = createSignal<Record<string, string>>({});
+    const [result, setResult] = createSignal<CodeCommitted | null>(null);
+    const reading = createAsyncAction();
+    const asking = createAsyncAction();
+
+    // A batch left open is forgotten by srv; closing the panel says so at once.
+    onCleanup(() => {
+        const open = found();
+        if (open && !result()) void cancelCodes(open.token);
+    });
+
+    const addImages = (files: Blob[]) =>
+        reading.run(async () => {
+            for (const file of files) {
+                const codes = await readQrCodes(file);
+                if (codes.length === 0) {
+                    setNotes((n) => [...n, t("vault.code.noQr")]);
+                    continue;
+                }
+                setTexts((all) => [...all, ...codes]);
+                setNotes((n) => [...n, t("vault.code.read", { count: codes.length })]);
+            }
+        });
+
+    const onPaste = (e: ClipboardEvent) => {
+        const images = pastedImages(e);
+        if (images.length === 0) return;
+        e.preventDefault();
+        void addImages(images);
+    };
+    const onDrop = (e: DragEvent) => {
+        e.preventDefault();
+        const images = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+        if (images.length) void addImages(images);
+    };
+
+    const have = createMemo(() => texts().length + (typed().trim() ? 1 : 0));
+    const look = () =>
+        asking.run(async () => {
+            const next = await inspectCodes([...texts(), typed()].filter((x) => x.trim()));
+            // srv has the keys now: the page keeps none of them.
+            setTexts([]);
+            setTyped("");
+            setNotes([]);
+            setTicked(Object.fromEntries(next.accounts.map((a) => [a.id, !a.skipped && !!a.suggested])));
+            setTarget(Object.fromEntries(next.accounts.map((a) => [a.id, a.suggested])));
+            setFound(next);
+        });
+
+    const picks = createMemo(() => (found()?.accounts ?? []).filter((a) => !a.skipped && ticked()[a.id] && target()[a.id]).map((a) => ({ id: a.id, entry: target()[a.id] })));
+    const add = () =>
+        asking.run(async () => {
+            const open = found();
+            if (open) setResult(await commitCodes(open.token, picks()));
+        });
+    const pickTarget = (id: string, entry: string) => {
+        setTarget((m) => ({ ...m, [id]: entry }));
+        if (entry) setTicked((m) => ({ ...m, [id]: true }));
+    };
+
+    return { notes, typed, setTyped, found, ticked, setTicked, target, result, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
+}
+
+/** The panel: bring in codes, then pick. `onDone` closes it. */
+export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
+    const f = createCodeFlow();
+    return (
+        <section class="vault-manage vault-code" aria-label={t("vault.code.title")} onPaste={f.onPaste} onDragOver={(e) => e.preventDefault()} onDrop={f.onDrop}>
+            <h4 class="vault-manage-title">{t("vault.code.title")}</h4>
+            <Show
+                when={f.found()}
+                fallback={
+                    <BringStep
+                        notes={f.notes()}
+                        typed={f.typed()}
+                        count={f.have()}
+                        error={f.reading.error() ?? f.asking.error()}
+                        busy={f.asking.busy() || f.reading.busy()}
+                        onImages={(files) => void f.addImages(files)}
+                        onTyped={f.setTyped}
+                        onContinue={() => void f.look()}
+                        onCancel={props.onDone}
+                    />
+                }
+            >
+                {(open) => (
+                    <Show
+                        when={f.result()}
+                        fallback={
+                            <PickStep
+                                found={open()}
+                                ticked={f.ticked()}
+                                target={f.target()}
+                                count={f.picks().length}
+                                error={f.asking.error()}
+                                busy={f.asking.busy()}
+                                onTick={(id, on) => f.setTicked((m) => ({ ...m, [id]: on }))}
+                                onTarget={f.pickTarget}
+                                onAdd={() => void f.add()}
+                                onCancel={props.onDone}
+                            />
+                        }
+                    >
+                        {(done) => <DoneStep found={open()} done={done()} onDone={props.onDone} />}
+                    </Show>
+                )}
+            </Show>
+        </section>
+    );
+}
