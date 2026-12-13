@@ -165,7 +165,7 @@ const hostBackend: LoginBackend = {
         const pane = terminal === undefined ? undefined : hostPanes.get(terminal);
         // A sign-in pane is srv's: whether it is still open is asked of srv, whatever the host says of the logins it runs itself.
         if (pane !== undefined) return { ...(await getApi().getCliLoginStatus()), active: false, credential_changed: false, terminal_open: await paneIsOpen(pane) };
-        return getApi().getCliLoginStatus(terminal);
+        return getApi().getCliLoginStatus();
     },
     cancel: async (opts) => {
         clearEnter();

@@ -498,14 +498,8 @@ function providerApi() {
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1) — see
         // cli_login.rs's get_cli_login_status doc for why credential probing
         // alone isn't enough (present-but-expired tokens false-positive it).
-        getCliLoginStatus: async (watch?: number) => {
-            return await invokeCommand<{ active: boolean; credential_changed: boolean; generation: number; terminal_open?: boolean | null }>(
-                "get_cli_login_status",
-                { watch },
-            );
-        },
-        openLoginTerminal: async (cliPath: string, loginArgs: string[], authEnv: Record<string, string>) => {
-            return await invokeCommand<{ opened: boolean; watch?: number }>("open_login_terminal", { cliPath, loginArgs, authEnv });
+        getCliLoginStatus: async () => {
+            return await invokeCommand<{ active: boolean; credential_changed: boolean; generation: number }>("get_cli_login_status");
         },
 
         listen: <T = any>(event: string, callback: (payload: T) => void) => listenEvent<T>(event, callback),
