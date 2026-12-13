@@ -17,7 +17,6 @@ startRendererStateReports();
 import { Workspace } from "@/app/workspace/workspace";
 import { FloatingPaneWorkspace } from "@/app/workspace/floating-pane-workspace";
 import { showTextInputContextMenu } from "@/store/contextmenu";
-import { isLightTheme } from "@/app/menu/base-menus";
 import { atoms, getSettingsPrefixAtom, isDev, removeFlashError, flashErrors } from "@/store/global";
 import { appHandleKeyDown, keyboardMouseDownHandler } from "@/store/keymodel";
 import {
@@ -40,12 +39,7 @@ import clsx from "clsx";
 import { debugLog } from "@/util/debuglog";
 import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { useTick } from "@/app/hook/useTick";
-import {
-    currentWindowLabel,
-    currentWindowOpacity,
-    currentWindowTheme,
-    markWindowThemeApplied,
-} from "@/app/store/window-appearance";
+import { currentWindowLabel, currentWindowOpacity, syncWindowTheme } from "@/app/store/window-appearance";
 import { dispatchWindowOpacity } from "@/app/store/window-opacity-store";
 import { AppBackground } from "./app-bg";
 import { appShellState } from "./app-shell-state";
@@ -136,19 +130,13 @@ function AppSettingsUpdater() {
             document.body.style.removeProperty("--main-bg-color");
         }
         // Apply color theme: this window's own, else the channel default
-        // (SPEC_PER_WINDOW_THEME_AND_OPACITY_2026_10_12 §5.1).
-        const theme = currentWindowTheme();
-        document.documentElement.setAttribute("data-theme", theme);
-        // The Omarchy skin's shape layer (themes/omarchy/_skin.scss) goes with every theme.
-        document.documentElement.setAttribute("data-skin", "omarchy");
-        // Generic light/dark polarity marker, independent of which specific
-        // theme is active — see LIGHT_THEME_IDS for why this exists.
-        if (isLightTheme(theme)) {
-            document.documentElement.setAttribute("data-theme-polarity", "light");
-        } else {
-            document.documentElement.removeAttribute("data-theme-polarity");
-        }
-        markWindowThemeApplied(theme);
+        // (SPEC_PER_WINDOW_THEME_AND_OPACITY_2026_10_12 §5.1). A theme the logo menu
+        // just chose has already written the attributes in its own click and settles
+        // after the paint (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.2/§4.3); this
+        // reaction covers every other writer (a settings change, another window,
+        // startup) through the same two phases. Reading the theme inside is what
+        // keeps the effect reactive to it.
+        syncWindowTheme();
     });
 
     // The window's native opacity (whole-window alpha). Only this window's

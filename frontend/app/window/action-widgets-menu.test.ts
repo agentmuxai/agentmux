@@ -25,6 +25,8 @@ vi.mock("@/util/host-caps", () => ({
 // The new window inherits this window's appearance; here it just opens.
 vi.mock("@/app/store/window-appearance", () => ({
     openWindowInheriting: (open: () => Promise<string>) => open(),
+    currentWindowTheme: () => "omarchy-anduril-bluechip",
+    settledWindowTheme: () => "omarchy-anduril-bluechip",
 }));
 vi.mock("@/app/tab/tab-presets", () => ({
     openViewInNewTab: (...args: unknown[]) => openViewInNewTab(...args),

@@ -24,23 +24,26 @@ export function taskForOpenRequest(tasks: readonly KanbanTask[], request: string
     return tasks.find((t) => t.id === request || String(t.card.num) === request);
 }
 
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 /** The new board, keeping each task and agent object that didn't change, so the cards showing them stay
  *  mounted across a refresh: a focused card keeps focus, a drag keeps its source, an open drawer doesn't
  *  refetch. Exported for its test. */
 export function keepUnchanged(prev: KanbanBoard | null, next: KanbanBoard): KanbanBoard {
     if (!prev) return next;
-    const same = <T,>(old: T[], fresh: T[], key: (x: T) => string): T[] => {
+    const same = <T,>(old: T[], fresh: T[], key: (x: T) => string, equal: (a: T, b: T) => boolean = sameJson): T[] => {
         const byKey = new Map(old.map((x) => [key(x), x]));
         return fresh.map((x) => {
             const o = byKey.get(key(x));
-            return o !== undefined && JSON.stringify(o) === JSON.stringify(x) ? o : x;
+            return o !== undefined && equal(o, x) ? o : x;
         });
     };
     return {
         ...next,
         // The boards too, so the panel's rows (and a name being typed in one) stay mounted across a refresh.
         boards: next.boards && same(prev.boards ?? [], next.boards, (b) => b.id),
-        tasks: same(prev.tasks, next.tasks, (t) => t.id),
+        // By row version when srv sends one: no serializing of every old and new task (megabytes on a busy board).
+        tasks: same(prev.tasks, next.tasks, (t) => t.id, (a, b) => (a.v !== undefined && b.v !== undefined ? a.v === b.v : sameJson(a, b))),
         agents: same(prev.agents, next.agents, (a) => a.block_id),
     };
 }

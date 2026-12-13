@@ -20,6 +20,7 @@ import { VaultShown } from "./vault-reveal";
 import { VaultExportDialog } from "./vault-export";
 import { VaultImportDialog } from "./vault-import";
 import { VaultLeases } from "./vault-leases";
+import { VaultCodeAdd } from "./vault-code-add";
 import { VaultEntryForm, type VaultFormTarget } from "./vault-entry-form";
 import { vaultKind, type VaultPaneSection } from "./vault-kinds";
 import { vaultPromptNotes } from "./vault-prompts";
@@ -222,6 +223,9 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                         </div>
                     </Show>
                     <VaultLeases />
+                    <Show when={model.codes()}>
+                        <VaultCodeAdd onDone={() => model.openCodes(false)} />
+                    </Show>
                     <VaultList model={model} vault={vault()} onShowVault={(id) => model.setMeta({ "vault:vault": id || null })} />
                     <Show when={form()}>{(target) => <VaultEntryForm target={target()} onClose={() => setForm(null)} />}</Show>
                     <Show when={model.transfer() === "export"}>

@@ -19,7 +19,7 @@ const h = vi.hoisted(() => {
 
 vi.mock("@/app/block/pane-identity", () => ({ blockRoleColor: () => h.color, isLightThemeActive: () => h.light }));
 vi.mock("@/app/store/block-atom-cache", () => ({ getSettingsKeyAtom: () => () => h.read() }));
-vi.mock("@/app/store/window-appearance", () => ({ appliedWindowTheme: () => "default" }));
+vi.mock("@/app/store/window-appearance", () => ({ settledWindowTheme: () => "default" }));
 
 import { useAgentWatermark } from "./use-watermark";
 import { watermarkUrl } from "./watermark-tile";

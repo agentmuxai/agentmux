@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ theme: "default", own: false, forced: false }));
-vi.mock("../store/window-appearance", () => ({ currentWindowTheme: () => h.theme, windowHasOwnTheme: () => h.own }));
+vi.mock("../store/window-appearance", () => ({ currentWindowTheme: () => h.theme, settledWindowTheme: () => h.theme, windowHasOwnTheme: () => h.own }));
 
 import { backdropOffReason } from "./usePaneBackdrop";
 

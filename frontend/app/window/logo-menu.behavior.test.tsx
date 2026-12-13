@@ -69,7 +69,7 @@ vi.mock("@/app/store/window-appearance", () => ({
     currentWindowOpacity: () => h.opacity[0](),
     currentWindowTheme: () => h.theme[0](),
     openNewWindowFromHere: () => (log("openNewWindowFromHere"), Promise.resolve()),
-    setCurrentWindowTheme: (id: string) => (log(`setCurrentWindowTheme ${id}`), Promise.resolve()),
+    applyTheme: (id: string) => log(`applyTheme ${id}`),
 }));
 vi.mock("@/app/store/window-opacity-store", () => ({
     liveWindowOpacity: (label: string) => h.live[0]()[label],

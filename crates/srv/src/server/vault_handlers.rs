@@ -400,6 +400,20 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             let ended = vault::leases::end(store, &text_arg(&body, "id"), vault::PERSON)?;
             Ok((json!({ "ended": ended.is_some() }), true))
         }
+        // The person adds one-time code keys from QR codes, links or a pasted key (Add one-time code): what the pane
+        // read comes in, the accounts it holds go back without any key, and the person's picks attach the keys.
+        "code_inspect" => {
+            let texts: Vec<String> = body.get("texts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            Ok((json!(vault::code_import::inspect(store, &texts)?), false))
+        }
+        "code_commit" => {
+            let picks: Vec<vault::code_import::Pick> = body.get("picks").and_then(|v| serde_json::from_value(v.clone()).ok()).ok_or_else(|| shape_error("code picks"))?;
+            Ok((json!(vault::code_import::commit(store, &text_arg(&body, "token"), &picks)?), true))
+        }
+        "code_cancel" => {
+            vault::code_import::cancel(&text_arg(&body, "token"));
+            Ok((json!({}), false))
+        }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
 }

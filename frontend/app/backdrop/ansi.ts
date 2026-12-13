@@ -5,10 +5,11 @@
  * The active app theme's terminal palette, as the transcript reads it (spec §6). Every app theme sets its own
  * `--term-*` colours, so a pane's backdrop cannot carry a table of them: it reads the ones in effect and moves each
  * to read on the pane (`scopeVars`). The read is shared by every pane, done when something first asks and again
- * only after the theme changes, never per render or per frame.
+ * only once the theme has settled after its paint, never per render or per frame.
  */
 
 import { createSignal } from "solid-js";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { hexToRgb } from "../theme/oklch";
 import mapped from "./mapped-tokens.json";
 
@@ -43,36 +44,31 @@ export function readAnsi(el: Element = document.documentElement): AnsiColours {
     return out;
 }
 
-/** The attributes the app sets on `<html>` when the theme changes. */
-const THEME_ATTRIBUTES = ["data-theme", "data-theme-polarity", "class"];
-
-const [stamp, bump] = createSignal(0);
+// The palette is read once, when something first asks, and again only once the theme has settled after its paint:
+// never in the click and never per render (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4: no document observer, no read
+// in the click). The key is read inside the caller's reactive scope, so an effect that reads the palette runs again
+// when the theme settles; the read itself waits for that run, so nothing is read ahead of a frame.
+const [resetStamp, setResetStamp] = createSignal(0);
 let current: AnsiColours | undefined;
-let observer: MutationObserver | undefined;
-
-function watchTheme(): void {
-    if (observer || typeof MutationObserver === "undefined" || typeof document === "undefined") return;
-    observer = new MutationObserver(() => {
-        current = undefined;
-        bump((n) => n + 1);
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: THEME_ATTRIBUTES });
-}
+let currentKey: string | undefined;
 
 /**
- * The active theme's palette, read on first use and again after the theme changes. Reactive: an effect that reads it
- * runs again then. A pane with no backdrop never calls it, so no read is made and nothing is watched for it.
+ * The active theme's palette, read on first use and again once the theme has settled after its paint. Reactive: an
+ * effect that reads it runs again then. A pane with no backdrop never calls it, so no read is made for it.
  */
 export function themeAnsi(): AnsiColours {
-    stamp();
-    watchTheme();
-    return (current ??= readAnsi());
+    const key = `${settledWindowTheme()}|${resetStamp()}`;
+    if (key !== currentKey) {
+        currentKey = key;
+        current = readAnsi();
+    }
+    return current!;
 }
 
-/** For tests: forget the cached palette and stop watching. Effects that read it run once more, and what they read is forgotten too. */
+/** For tests: forget the cached palette. Effects that read it run once more, and what they read is forgotten too. */
 export function resetThemeAnsi(): void {
-    observer?.disconnect();
-    observer = undefined;
-    bump((n) => n + 1);
+    setResetStamp((n) => n + 1);
+    // After the bump: an effect still mounted runs during it and would fill the cache from the old document.
     current = undefined;
+    currentKey = undefined;
 }

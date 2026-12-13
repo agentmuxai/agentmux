@@ -21,11 +21,15 @@ export function VaultBodyActions(props: { model: VaultViewModel }): JSX.Element 
                 when={!model().narrow()}
                 fallback={
                     <>
+                        <IconButton density="compact" icon="qrcode" label={t("vault.code.title")} onClick={() => model().openCodes(true)} />
                         <IconButton density="compact" icon="file-import" label={IMPORT} onClick={() => model().openTransfer("import")} />
                         <IconButton density="compact" icon="file-export" label={EXPORT} onClick={() => model().openTransfer("export")} />
                     </>
                 }
             >
+                <Button density="compact" icon="qrcode" title={t("vault.code.title")} aria-label={t("vault.code.title")} onClick={() => model().openCodes(true)}>
+                    {t("vault.code.button")}
+                </Button>
                 <Button density="compact" icon="file-import" title={IMPORT} aria-label={IMPORT} onClick={() => model().openTransfer("import")}>
                     {t("vault.import")}
                 </Button>

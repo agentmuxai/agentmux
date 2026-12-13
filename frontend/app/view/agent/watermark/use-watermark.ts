@@ -4,7 +4,7 @@
 import { createMemo, type Accessor } from "solid-js";
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { watermarkUrl } from "./watermark-tile";
 import { FALLBACK_INK, REFERENCE_SURFACE, rgbToHex, watermarkAlpha, watermarkLevel, WATERMARK_KEY } from "./watermark-tone";
 
@@ -39,7 +39,7 @@ export function useAgentWatermark(pane: {
         const light = isLightThemeActive();
         const ink = blockRoleColor(pane.block()?.meta, light, "identity") ?? FALLBACK_INK[light ? "light" : "dark"];
         // The surface is read after the theme's attribute is on the document, and again whenever the theme changes.
-        void appliedWindowTheme();
+        void settledWindowTheme();
         void customBackground();
         return watermarkUrl(pane.agentName(), ink, watermarkAlpha(level, ink, paneSurface(light)));
     });
