@@ -8,6 +8,8 @@ interface TickerEntry {
     tick: Accessor<number>;
     refCount: number;
     id: ReturnType<typeof setInterval> | undefined;
+    /** The period `id` runs at, null when there is no timer. */
+    period: number | null;
     stopAttention: () => void;
 }
 
@@ -49,10 +51,14 @@ export function useTick(ms: number): Accessor<number> {
     if (!entry) {
         const [tick, setTick] = createSignal(0);
         const bump = () => setTick((n) => n + 1);
-        const created: TickerEntry = { tick, refCount: 0, id: undefined, stopAttention: () => {} };
+        const created: TickerEntry = { tick, refCount: 0, id: undefined, period: null, stopAttention: () => {} };
+        // A timer whose period does not change keeps running: restarting it on every focus change would push its
+        // next tick back each time, and a minute counter would never tick for a person who switches windows often.
         const restart = () => {
-            if (created.id !== undefined) clearInterval(created.id);
             const period = tickPeriod(ms, attentionLevel());
+            if (period === created.period) return;
+            if (created.id !== undefined) clearInterval(created.id);
+            created.period = period;
             created.id = period == null ? undefined : setInterval(bump, period);
         };
         restart();

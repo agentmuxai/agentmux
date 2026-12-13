@@ -84,6 +84,19 @@ describe("useTick", () => {
         });
     });
 
+    it("keeps its next tick when focus changes and the period does not (a minute counter is not starved)", () => {
+        createRoot((dispose) => {
+            const tick = useTick(60_000);
+            // Switching windows every 30 s must not push the minute tick back each time.
+            for (let i = 0; i < 4; i++) {
+                vi.advanceTimersByTime(30_000);
+                setWindow({ focused: i % 2 === 1 });
+            }
+            expect(tick()).toBe(2);
+            dispose();
+        });
+    });
+
     it("starts without a timer in a hidden window and starts one when it is back", () => {
         setWindow({ hidden: true });
         createRoot((dispose) => {

@@ -28,6 +28,8 @@ interface Subscriber {
 const subscribers = new Set<Subscriber>();
 let ticks = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
+/** The period `timer` runs at. */
+let timerPeriod: number | null = null;
 let stopAttention: (() => void) | undefined;
 let failures = 0;
 
@@ -54,10 +56,11 @@ function advance(): void {
 /** (Re)start the timer at the pace the window's attention allows: TICKER_MS while the window is in use, slower
  *  while it is only watched, none while it is hidden (attention.ts). */
 function restartTimer(): void {
+    const period = subscribers.size === 0 ? null : attentionPeriod(TICKER_MS);
+    if (period === timerPeriod && (timer !== undefined) === (period != null)) return;
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
-    if (subscribers.size === 0) return;
-    const period = attentionPeriod(TICKER_MS);
+    timerPeriod = period;
     if (period != null) timer = setInterval(advance, period);
 }
 
@@ -81,6 +84,7 @@ export function subscribeFrames(draw: (tick: number) => void): () => void {
         if (subscribers.size === 0) {
             if (timer !== undefined) clearInterval(timer);
             timer = undefined;
+            timerPeriod = null;
             stopAttention?.();
             stopAttention = undefined;
             ticks = 0;
