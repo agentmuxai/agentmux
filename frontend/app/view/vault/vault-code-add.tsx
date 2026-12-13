@@ -307,7 +307,7 @@ export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
                             />
                         }
                     >
-                        {() => <DoneStep count={f.kept()} onDone={props.onDone} />}
+                        <DoneStep count={f.kept()} onDone={props.onDone} />
                     </Show>
                 )}
             </Show>
