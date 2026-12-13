@@ -263,7 +263,7 @@ fn extract_first_https_url(line: &str) -> Option<String> {
     if trimmed.is_empty() {
         None
     } else {
-        Some(trimmed.to_string())
+        Some(agentmux_common::login_pty::tidy_user_code(trimmed))
     }
 }
 
@@ -580,6 +580,13 @@ mod tests {
         );
         // The code is paired by the session, after a prompt. A bare code line is not a match.
         assert!(match_line("grok", "ABCD-EFGH").is_none());
+    }
+
+    #[test]
+    fn a_grok_link_with_the_next_words_glued_on_gives_the_clean_code_link() {
+        // The link's line ended with an escape sequence, not a space, so "Confirm this code" ran into it (#49960).
+        let m = match_line("grok", "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM\u{1b}[0mConfirm this code in your browser:");
+        assert!(matches!(&m, Some(AuthPatternMatch::OAuthUrl(u)) if u == "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM"), "{m:?}");
     }
 
     #[test]
