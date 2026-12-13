@@ -302,6 +302,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         icon: "github",
         authConfigDirEnvVar: "COPILOT_HOME",
         authDirName: "copilot",
+        authExtraEnv: { COPILOT_AUTO_UPDATE: "false" },
         supportedVendors: ["github"],
         startupInstructionsFilename: "AGENTS.md",
         launchArgs: ["--acp"],
