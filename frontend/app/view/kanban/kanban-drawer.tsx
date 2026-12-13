@@ -128,6 +128,8 @@ interface DrawerState {
     props: DrawerProps;
     t: () => KanbanTask;
     detail: Accessor<KanbanTaskDetail | null>;
+    /** The task with its long texts whole: the list carries them cut, so these come from the fetched detail. */
+    whole: () => KanbanTask;
     text: Accessor<string>;
     setText: Setter<string>;
     startOn: Accessor<string>;
@@ -190,6 +192,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
         const d = fetched();
         return d && d.task.id === t().id ? d : null;
     };
+    const whole = () => detail()?.task ?? t();
     const stages = () => stagesOfTaskBoard(t(), props.boards);
     const [text, setText] = createSignal("");
     const [startOn, setStartOn] = createSignal("");
@@ -257,7 +260,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     };
 
     return {
-        props, t, detail, text, setText, startOn, setStartOn, busy, confirming, setConfirming, giveTo, setGiveTo,
+        props, t, detail, whole, text, setText, startOn, setStartOn, busy, confirming, setConfirming, giveTo, setGiveTo,
         cancelBuild, setCancelBuild, openFollowers, docs, column, heldByAgent, otherAgents, specUnlocks,
         runningAgents, act, prAct, takeBack, moving, setMoving, moveToBoard, stages,
     };
@@ -317,11 +320,11 @@ function DrawerAbout(props: { m: DrawerState }): JSX.Element {
                 )}
             </Show>
 
-            <Show when={t().card.request_text}>
+            <Show when={props.m.whole().card.request_text}>
                 <section class="kanban-drawer__section">
                     <h4>{tr("kanban.drawer.whatYouAsked")}</h4>
                     <blockquote class="kanban-drawer__quote">
-                        <Linkified text={t().card.request_text} surface={surfaceOf(t())} />
+                        <Linkified text={props.m.whole().card.request_text} surface={surfaceOf(t())} />
                     </blockquote>
                 </section>
             </Show>
@@ -329,7 +332,7 @@ function DrawerAbout(props: { m: DrawerState }): JSX.Element {
             <section class="kanban-drawer__section">
                 <h4>{tr("kanban.drawer.theTask")}</h4>
                 <div class="kanban-drawer__payload">
-                    <Linkified text={t().payload} surface={surfaceOf(t())} />
+                    <Linkified text={props.m.whole().payload} surface={surfaceOf(t())} />
                 </div>
             </section>
 
@@ -390,11 +393,11 @@ const HANDED_BACK_STATES: ReadonlySet<string> = new Set(["failed", "open", "held
 function DrawerResult(props: { m: DrawerState }): JSX.Element {
     const t = props.m.t;
     return (
-        <Show when={t().result}>
+        <Show when={props.m.whole().result}>
             <section class="kanban-drawer__section">
                 <h4>{HANDED_BACK_STATES.has(t().state) ? tr("kanban.drawer.lastHandedBack") : tr("kanban.drawer.result")}</h4>
                 <div class="kanban-drawer__payload">
-                    <Linkified text={t().result} surface={surfaceOf(t())} />
+                    <Linkified text={props.m.whole().result} surface={surfaceOf(t())} />
                 </div>
             </section>
         </Show>
