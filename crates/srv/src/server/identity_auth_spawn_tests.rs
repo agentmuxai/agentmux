@@ -156,3 +156,34 @@ async fn a_sign_in_url_is_surfaced_while_the_cli_runs_and_cancelling_stops_it() 
         assert!(mstore.identity_get("acc-1").unwrap().is_none(), "tty={tty}: nothing saved");
     }
 }
+
+/// Whether `pid` is a live process (a zombie, not yet reaped, is gone).
+fn alive(pid: &str) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+}
+
+/// #49968: a harness that starts its sign-in through a wrapper leaves the real process, which holds the callback port,
+/// behind when only the wrapper is killed. Cancelling takes the whole group, on both transports.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_sign_in_stops_what_the_cli_started_too() {
+    for tty in [false, true] {
+        let mgr = Arc::new(AuthSessionManager::new());
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("grandchild.pid");
+        let script = format!("sleep 60 & echo $! > '{}'; echo 'Open https://example.com/oauth/authorize?x=1 to sign in'; wait", pidfile.display());
+        let session_id = spawn(&mgr, &mstore, tty, SH, &script, "exit 1", &dir);
+        until(&mgr, &session_id, "the url", |s| matches!(s, AuthSessionStatus::UrlAvailable { .. })).await;
+        let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_string();
+        assert!(alive(&pid), "tty={tty}: the helper the CLI started is running before the cancel");
+
+        assert!(mgr.cancel_session(&session_id), "tty={tty}");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive(&pid) {
+            assert!(Instant::now() < deadline, "tty={tty}: the helper the CLI started is still running after the cancel");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}

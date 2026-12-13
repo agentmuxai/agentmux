@@ -208,10 +208,15 @@ pub async fn run_cli_login(
     {
         cmd.no_window(); // CREATE_NO_WINDOW
     }
+    // Its own process group, so ending the sign-in takes what the CLI started too (a wrapper's native binary keeps
+    // the callback port open otherwise, #49968).
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to spawn {cli_path}: {e}"))?;
+    let child_pid = child.id();
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
@@ -297,10 +302,12 @@ pub async fn run_cli_login(
             }
             _ = cancel_rx => {
                 tracing::info!("run_cli_login: cancel signal received, killing child");
+                kill_group_of(child_pid);
                 let _ = child.kill().await;
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS)) => {
                 tracing::warn!("run_cli_login: login timed out, killing child");
+                kill_group_of(child_pid);
                 let _ = child.kill().await;
             }
         }
@@ -979,8 +986,18 @@ pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, Stri
         } else {
             tracing::info!(pid, "cancel_cli_login: PTY child killed");
         }
+        kill_group_of(Some(pid));
     }
     Ok(serde_json::Value::Null)
+}
+
+/// Take down what a login CLI started along with it (its process group: a PTY child leads one as a session leader, a
+/// piped one is spawned with its own): TERM, a short grace, then KILL, on a thread of its own so a cancel does not wait.
+/// Only the wrapper dies otherwise, and the real process keeps the OAuth callback port (#49968).
+fn kill_group_of(pid: Option<u32>) {
+    if let Some(pid) = pid {
+        std::thread::spawn(move || agentmux_common::process::kill_process_group(pid));
+    }
 }
 
 /// Reads the provider's config-dir env var (`config_dir_env_var` — e.g.

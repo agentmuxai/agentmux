@@ -474,15 +474,19 @@ impl AuthSessionManager {
             handle.abort();
         }
         refs.stdin_senders.remove(session_id);
-        // PTY transport: abort() doesn't reach the spawn_blocking
-        // wait task, so kill the child by PID. Pipes path doesn't
-        // need this — its tokio Child uses kill_on_drop.
+        // abort() doesn't reach a PTY's spawn_blocking wait task, so the child is killed by PID; the pipe path's
+        // `kill_on_drop` reaches only the process it started. A harness that starts its sign-in through a wrapper (a
+        // node shim that runs the native binary) leaves that binary alive, holding its callback port: so the child's
+        // whole group goes too (it leads one: a PTY child is a session leader, a piped one is spawned with its own
+        // group). #49968.
         if let Some(pid) = refs.pty_pids.remove(session_id) {
             if let Err(e) = kill_pid(pid) {
                 tracing::warn!(pid, session_id, error = %e, "end_session: kill_pid failed");
             } else {
-                tracing::info!(pid, session_id, "end_session: PTY child killed");
+                tracing::info!(pid, session_id, "end_session: login child killed");
             }
+            // The group's TERM, a short grace, then KILL: on a thread of its own so ending a session does not wait.
+            std::thread::spawn(move || agentmux_common::process::kill_process_group(pid));
         }
     }
 
@@ -501,9 +505,9 @@ impl AuthSessionManager {
             .is_none_or(|s| s.status.is_terminal())
     }
 
-    /// Register the PID of a PTY-backed auth subprocess so
-    /// `cancel_session` can terminate it. Called by `auth.start`
-    /// after spawning a PTY login (in addition to `attach_process`).
+    /// Register the PID of an auth subprocess (a PTY login's, or a piped one's, which leads its own process group)
+    /// so `cancel_session` can terminate it and the group it started. Called by `auth.start` after spawning the
+    /// login (in addition to `attach_process`).
     pub fn attach_pty_pid(&self, session_id: &str, pid: u32) {
         self.process_refs.lock().unwrap().pty_pids.insert(session_id.to_string(), pid);
         // Registered first, checked second: a session ended (replaced,
