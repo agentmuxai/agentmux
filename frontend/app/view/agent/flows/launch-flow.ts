@@ -67,6 +67,7 @@ import { markAgentOpen } from "../open-trace";
 
 import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { isContainerAgentMode } from "@/util/runtime-kind";
+import { getCliCatalogEntry } from "../defaults/cli-catalog";
 export interface LaunchFlowOptions {
     blockId: string;
     provider: ProviderDefinition | undefined;
@@ -244,6 +245,18 @@ function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Re
     return { ...Object.fromEntries(AGY_ROUTE_VARS.filter((name) => env[name]?.trim()).map((name) => [name, env[name]])), ...authEnv };
 }
 
+/** A container agent of a harness with no container build (the catalog's `containerSupported: false`) is refused here, before any
+ *  sign-in prompt: signing in could never make it run, and a "Log in" prompt would swallow the message that srv answers with this
+ *  same line (`native_only_message`). */
+function refusedForContainer(provider: ProviderDefinition, agentMode: string, log: LogFn, setPhase: (p: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): boolean {
+    if (!isContainerAgentMode(agentMode) || getCliCatalogEntry(provider.id)?.containerSupported !== false) return false;
+    const why = `${provider.displayName} can only run as a Native agent. Make it a Native agent (runtime: native).`;
+    log("docker", why, "error");
+    setPhase({ kind: "failed", reason: why });
+    notify(why, "warning");
+    return true;
+}
+
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
     const { blockId, provider, log } = opts;
     const setPhase = opts.setLaunchPhase ?? (() => {});
@@ -269,6 +282,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const blockData = MOS.getMuxObjectAtom<Block>(oref)();
     const agentMode = blockData?.meta?.agentMode ?? "host";
     const agentDefinitionId = blockData?.meta?.agentId as string | undefined;
+    if (refusedForContainer(provider, agentMode, log, setPhase, notify)) return "fatal";
 
     // Resolve this agent's ALREADY-BOUND account dir (if any) up front, and
     // use it in place of `authEnv`'s generic provider-default dir for both

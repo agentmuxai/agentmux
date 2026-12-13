@@ -179,6 +179,29 @@ describe("runLaunchFlow — no auto-login on Phase 2", () => {
     });
 });
 
+describe("runLaunchFlow, a container agent of a harness with no container build", () => {
+    const codex = { ...claude, id: "codex", displayName: "Codex CLI", cliCommand: "codex", authConfigDirEnvVar: "CODEX_HOME" };
+    const asContainer = () => hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentMode: "container", agentId: "agent-1" } }));
+
+    it("is refused with the native-only line, not asked to sign in", async () => {
+        asContainer();
+        const setLaunchPhase = vi.fn();
+        const onNotify = vi.fn();
+        const result = await runLaunchFlow({ blockId: "block-1", provider: codex, log: vi.fn(), authEnv: {}, setLaunchPhase, onNotify });
+        expect(result).toBe("fatal");
+        const why = "Codex CLI can only run as a Native agent. Make it a Native agent (runtime: native).";
+        expect(setLaunchPhase).toHaveBeenCalledWith({ kind: "failed", reason: why });
+        expect(onNotify).toHaveBeenCalledWith(why, "warning");
+        expect(onNotify).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), "sign-in");
+    });
+
+    it("leaves a native Codex agent and a container Claude agent to the sign-in as before", async () => {
+        expect(await runLaunchFlow({ blockId: "block-1", provider: codex, log: vi.fn(), authEnv: {} })).toBe("auth_failed");
+        asContainer();
+        expect(await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} })).toBe("auth_failed");
+    });
+});
+
 describe("runLaunchFlow, an agent with its own model server", () => {
     // srv takes the Claude sign-in out of such a spawn (spawn_env/endpoint.rs), so asking for one would
     // stop a local-model agent for a login it never uses.
