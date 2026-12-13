@@ -891,7 +891,7 @@ select optgroup {
 // The window's background layer paints the theme's own colour while a theme is scoped to the
 // on-screen elements (instant theme switch, spec §4.8): a translucent header or status bar then
 // composites over the new colour, not over the old `<body>` behind it.
-.app-bg {
+.app-bg[data-theme] {
     background-color: var(--main-bg-color);
 }
 
