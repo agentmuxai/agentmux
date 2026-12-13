@@ -189,7 +189,7 @@ fn lan_firewall_check(status: &agentmux_lan_firewall::Status) -> Option<Check> {
         Status::NeedsSetup => Some(check(
             "lan firewall",
             Level::Warn,
-            "Windows Firewall does not yet let other computers on your private networks reach AgentMux, so its LAN side stays off (this computer's own use is not affected)",
+            "Windows Firewall's rules for AgentMux are not as the setup makes them (a port rule is missing, or an old version's rule is left), so other computers on your private networks may not reach AgentMux (this computer's own use is not affected)",
             Some("run `agentmux --configure-lan-firewall` once: Windows asks for administrator permission, and no version change asks again"),
         )),
         Status::Managed => Some(check(
