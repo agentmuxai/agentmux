@@ -1,6 +1,6 @@
 # Architecture roundup: srv, harness and shared crates
 
-Status: report only, no code changed. Read from `origin/main` at commit `a0ee64d2bb` (2026-12-13).
+**Status:** analysis. A report only; no code changed by it. Read from `origin/main` at commit `a0ee64d2bb` (2026-12-13).
 Scope: `crates/srv-core`, `crates/srv`, `crates/common`, `crates/mcp`, `crates/launcher`, `crates/bashwrap` and, where a flow crosses into it, `crates/cef`. The frontend is a separate roundup.
 
 Method: git history since 2026-11-01, then read-only code surveys of four areas (harness lookup/spawn/kill, sign-in and credentials, messaging/LAN/tasks/updater, dead code). Nothing was built or run. Every item cites `file:line`. An item marked *unconfirmed* is reasoned from the code and was not reproduced. Dead-code checks are whole-word searches over `crates/*.rs`; they can miss use through macros, generated code or string dispatch, so each deletion needs a compile.
