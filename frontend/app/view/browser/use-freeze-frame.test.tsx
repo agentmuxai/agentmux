@@ -15,7 +15,6 @@ import { beginDrag, endDrag } from "@/app/drag/drag-session";
 import {
     __resetTabSwitchCover,
     beginTabSwitchCover,
-    noteTabSwitchCoverPainted,
     revealTabSwitchCover,
     TAB_SWITCH_COVER_FADE_MS,
     tabSwitchCover,
@@ -608,7 +607,6 @@ describe("under the window-tab switch cover", () => {
 
         // The cover lifts: its phase turns hidden first, then its own clearing clip event arrives, so the gate is
         // already closed when that event lands.
-        noteTabSwitchCoverPainted(gen);
         revealTabSwitchCover(gen);
         await vi.advanceTimersByTimeAsync(TAB_SWITCH_COVER_FADE_MS + 100);
         expect(tabSwitchCover().phase).toBe("hidden");

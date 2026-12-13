@@ -45,7 +45,7 @@ vi.mock("./tab-reveal", () => ({
 
 import { createMemo, createRoot } from "solid-js";
 import { setActiveTab, switchIntentTabId } from "./tab-actions";
-import { __resetTabSwitchCover, noteTabSwitchCoverPainted, tabSwitchCover } from "./tab-switch-cover";
+import { __resetTabSwitchCover, tabSwitchCover } from "./tab-switch-cover";
 
 describe("setActiveTab when a dependent throws during one of its writes", () => {
     beforeEach(() => {
@@ -88,10 +88,7 @@ describe("setActiveTab when a dependent throws during one of its writes", () => 
         setActiveTabRpc.mockRejectedValueOnce(new Error("no"));
         await expect(setActiveTab("tab-c")).rejects.toThrow("no");
         expect(switchIntentTabId()).toBeNull();
-        // The cover is taken down with the failed switch: its target will never be displayed. The reveal waits for
-        // the cover's paint, so it fades once the cover reports one (as the component does in the app).
-        expect(tabSwitchCover().phase).toBe("covered");
-        noteTabSwitchCoverPainted(tabSwitchCover().gen);
+        // The cover is taken down with the failed switch: its target will never be displayed.
         expect(tabSwitchCover().phase).toBe("fading");
         dispose();
     });
