@@ -21,9 +21,6 @@ use super::inventory::{Inventory, RowState};
 /// The most domains kept apart; the rest join the general one. A UI rule, not a hard limit (§8.1).
 pub const MAX_DOMAINS: usize = 6;
 
-/// The plan file the domains and their edits live in.
-pub const DOMAINS_JSON: &str = "domains.json";
-
 /// The state's format version. A reader that finds another one refuses it.
 pub const DOMAINS_VERSION: u32 = 1;
 
@@ -252,6 +249,7 @@ pub fn apply(state: &mut DomainState, edit: &Edit) -> Result<(), String> {
             target.sessions.extend(source.sessions);
             target.folders.extend(source.folders);
             target.private |= source.private;
+            target.skipped |= source.skipped;
             state.domains.retain(|d| &d.id != from);
         }
         Edit::Move { tool, session_id, to } => {
@@ -294,7 +292,7 @@ pub fn apply(state: &mut DomainState, edit: &Edit) -> Result<(), String> {
             if taken.is_empty() {
                 return Err("a split takes at least one session".to_string());
             }
-            let id = format!("d-{}", short_hash(&format!("{name}-{}", state.domains.len())));
+            let id = next_id(state, &format!("{name}-{}", state.domains.len()));
             state.domains.push(domain_of(id.clone(), taken, false));
             let last = state.domains.len() - 1;
             state.domains[last].id = id;
@@ -306,7 +304,7 @@ pub fn apply(state: &mut DomainState, edit: &Edit) -> Result<(), String> {
             if name.is_empty() || name.chars().count() > 64 {
                 return Err("a domain needs a name of at most 64 characters".to_string());
             }
-            let id = format!("d-{}", short_hash(&format!("{name}-{}", state.domains.len())));
+            let id = next_id(state, &format!("{name}-{}", state.domains.len()));
             let mut domain = domain_of(id.clone(), Vec::new(), false);
             domain.id = id;
             domain.name = name.to_string();
@@ -316,6 +314,22 @@ pub fn apply(state: &mut DomainState, edit: &Edit) -> Result<(), String> {
     }
     state.settle();
     Ok(())
+}
+
+/// An id no domain has yet: the hash of the seed, then a counter when a merge has made that seed repeat.
+fn next_id(state: &DomainState, seed: &str) -> String {
+    let base = format!("d-{}", short_hash(seed));
+    if !state.domains.iter().any(|d| d.id == base) {
+        return base;
+    }
+    let mut counter = 2;
+    loop {
+        let candidate = format!("{base}-{counter}");
+        if !state.domains.iter().any(|d| d.id == candidate) {
+            return candidate;
+        }
+        counter += 1;
+    }
 }
 
 fn find<'a>(state: &'a mut DomainState, id: &str) -> Result<&'a mut Domain, String> {
@@ -464,6 +478,22 @@ mod tests {
         let part = state.domains.iter().find(|d| d.name == "Part").unwrap();
         assert_eq!(part.sessions.len(), 1);
         assert!(apply(&mut state, &Edit::Merge { from: "general".into(), into: "general".into() }).is_err());
+    }
+
+    #[test]
+    fn a_new_domain_never_reuses_an_id() {
+        let mut state = build(&inventory(vec![row("claude_code", "s1", Some("/w/a"), 1), row("claude_code", "s2", Some("/w/b"), 2)]), 1);
+        apply(&mut state, &Edit::Add { name: "X".into() }).unwrap();
+        let first = state.domains.iter().find(|d| d.name == "X").unwrap().id.clone();
+        let a = state.domains.iter().find(|d| d.key == "/w/a").unwrap().id.clone();
+        let b = state.domains.iter().find(|d| d.key == "/w/b").unwrap().id.clone();
+        apply(&mut state, &Edit::Merge { from: a, into: b }).unwrap();
+        // The add/merge/add sequence the review described: the length is the same as before the first add.
+        apply(&mut state, &Edit::Add { name: "X".into() }).unwrap();
+        let ids: Vec<String> = state.domains.iter().filter(|d| d.name == "X").map(|d| d.id.clone()).collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert_ne!(ids[0], ids[1], "two domains with one id");
+        assert!(state.domains.iter().any(|d| d.id == first));
     }
 
     #[test]

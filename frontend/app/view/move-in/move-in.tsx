@@ -365,11 +365,13 @@ function useDomains(planId: () => string, setError: (value: string | null) => vo
             setBusy(false);
         }
     };
-    const edit = async (change: DomainEdit) => {
+    const edit = async (change: DomainEdit): Promise<boolean> => {
         try {
             setState(await editDomains(planId(), change));
+            return true;
         } catch (e) {
             setError(String(e instanceof Error ? e.message : e));
+            return false;
         }
     };
     return { state, setState, busy, build, edit };
@@ -536,7 +538,7 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
 
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
 function DomainsPanel(props: {
-    domains: { state: () => DomainState | null; busy: () => boolean; build: () => void; edit: (edit: DomainEdit) => void };
+    domains: { state: () => DomainState | null; busy: () => boolean; build: () => void; edit: (edit: DomainEdit) => Promise<boolean> };
 }): JSX.Element {
     return (
         <div class="move-in-domains">
@@ -565,12 +567,16 @@ function DomainsPanel(props: {
 }
 
 /** One domain: its name (editable), the evidence, and whether it is included or private. */
-function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => void }): JSX.Element {
+function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promise<boolean> }): JSX.Element {
     const [name, setName] = createSignal(props.domain.name);
-    const save = () => {
+    const save = async () => {
         const next = name().trim();
-        if (next && next !== props.domain.name) props.onEdit({ op: "rename", id: props.domain.id, name: next });
-        else setName(props.domain.name);
+        if (!next || next === props.domain.name) {
+            setName(props.domain.name);
+            return;
+        }
+        // A rejected rename puts the saved name back, so the input never shows a name the map does not have.
+        if (!(await props.onEdit({ op: "rename", id: props.domain.id, name: next }))) setName(props.domain.name);
     };
     return (
         <div class="move-in-domain">
@@ -579,9 +585,9 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => void }
                 value={name()}
                 aria-label={t("moveIn.domains.rename")}
                 onInput={(e) => setName(e.currentTarget.value)}
-                onBlur={save}
+                onBlur={() => void save()}
                 onKeyDown={(e) => {
-                    if (e.key === "Enter") save();
+                    if (e.key === "Enter") void save();
                 }}
             />
             <span classList={{ "move-in-badge": true, ["is-" + props.domain.confidence]: true }}>

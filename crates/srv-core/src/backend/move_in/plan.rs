@@ -233,7 +233,8 @@ pub fn write_domains(data_dir: &Path, state: &super::domains::DomainState) -> st
 /// The plan's domain map, when one was built.
 pub fn read_domains(data_dir: &Path, plan_id: &str) -> Option<super::domains::DomainState> {
     let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(DOMAINS_JSON)).ok()?;
-    serde_json::from_str(&text).ok()
+    let state: super::domains::DomainState = serde_json::from_str(&text).ok()?;
+    (state.version == super::domains::DOMAINS_VERSION).then_some(state)
 }
 
 /// The import report of a plan, when one ran.

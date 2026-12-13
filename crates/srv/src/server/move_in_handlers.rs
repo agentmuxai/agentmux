@@ -210,6 +210,10 @@ pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Jso
         return fail(StatusCode::BAD_REQUEST, "an edit is needed");
     };
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // Read, apply and write as one step: a rename on Enter and on blur, or a click during another edit,
+        // must not race and lose one of them.
+        static EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _edits = EDITS.lock().map_err(|_| "the map is busy; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to group")?
         } else {
