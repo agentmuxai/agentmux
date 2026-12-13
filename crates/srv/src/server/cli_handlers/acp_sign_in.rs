@@ -39,7 +39,8 @@ pub(super) fn verdict(answer: &Value) -> bool {
     if refuses_sign_in(error) {
         return false;
     }
-    tracing::info!(message = error.get("message").and_then(Value::as_str).unwrap_or_default(), "acp sign-in check: the harness has a sign-in but refused a session for another reason");
+    let reason = error.get("message").and_then(Value::as_str).unwrap_or_default();
+    tracing::info!(reason, "acp sign-in check: the harness has a sign-in but refused a session for another reason");
     true
 }
 
