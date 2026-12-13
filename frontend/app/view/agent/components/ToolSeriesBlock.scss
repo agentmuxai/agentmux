@@ -37,10 +37,23 @@
         color: var(--main-text-color);
     }
 
-    .tool-series-site,
     .tool-series-count,
     .tool-series-failed {
         flex-shrink: 0;
+
+        &::before {
+            content: "·";
+            margin-right: var(--space-1);
+        }
+    }
+
+    // The site (or a repeat group's argument) may be long: let it shrink and cut, so the count and state stay in
+    // view and the line never overflows the pane.
+    .tool-series-site {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
 
         &::before {
             content: "·";
@@ -114,14 +127,6 @@
             font-size: var(--text-sm);
         }
 
-        // The argument is the part that repeats, and it may be long: let it shrink and cut, the count stays in view.
-        .tool-series-site {
-            flex: 0 1 auto;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
         .tool-series-count {
             padding: 0 var(--space-2);
             border-radius: var(--radius-full);
@@ -136,12 +141,13 @@
     }
 }
 
-// A narrow pane leaves no room for a repeat group's state word: it would elide to a bare "·…", which says
-// less than nothing. The status glyph still carries the state at that width, and the peek lists every step,
-// so drop the word there. Scoped to repeat groups: a Browser series' latest step (and a wait on the person)
-// is worth its room. Measured on the pane's visual width, so it fires at a high zoom too.
+// A narrow pane leaves no room for a repeat group's words: the state word would elide to a bare "·…", and
+// "N failed" is cut mid-word. The status glyph beside the count already carries the state, and the peek lists
+// every step, so the words give way to it. Scoped to repeat groups: a Browser series' latest step (and a wait
+// on the person) is worth its room. Measured on the pane's visual width, so it fires at a high zoom too.
 @container agent-pane (max-width: 320px) {
-    .tool-series--repeat .tool-series-latest {
+    .tool-series--repeat .tool-series-latest,
+    .tool-series--repeat .tool-series-status + .tool-series-failed {
         display: none;
     }
 }
