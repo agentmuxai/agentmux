@@ -410,4 +410,42 @@ describe("useAgentUnavailable", () => {
         await Promise.resolve();
         expect(c.result().view()?.refused).toContain("no agent runs in block b");
     });
+
+    it("keeps the failed-turn flag and the click for the sign-in it opens", async () => {
+        const relogin = vi.fn((_opts?: { retryAfterLogin?: boolean; event?: MouseEvent }) => Promise.resolve());
+        const expired = { id: "acct-1", name: "work", display_name: "work", status: "expired" };
+        const c = mount({
+            account: {
+                currentAccount: () => expired,
+                switchCandidates: () => [],
+                switchToAccount: () => {},
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+            },
+            status: { authUrl: () => null, flowRunning: () => false, relogin, loginViaTerminal: () => Promise.resolve() },
+        });
+        // A pre-launch auth record with an expired linked account is sign_in_expired, not no_account;
+        // no turn ran, so logging in must not resend an old message.
+        c.setFailure({ at: NOW - 1000, turnAttempted: false, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const prelaunch = c.result().view()!;
+        expect(prelaunch.descriptor.kind).toBe("sign_in_expired");
+        const click = new MouseEvent("click");
+        prelaunch.primary.onClick(click);
+        expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
+
+        // A real turn's 401 keeps the retry, and the click is still forwarded.
+        const signedOut = mount({
+            status: { authUrl: () => null, flowRunning: () => false, relogin, loginViaTerminal: () => Promise.resolve() },
+        });
+        signedOut.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        signedOut.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(signedOut.result().view()?.descriptor.kind).toBe("signed_out");
+        const click2 = new MouseEvent("click");
+        signedOut.result().view()!.primary.onClick(click2);
+        expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: true, event: click2 });
+    });
 });

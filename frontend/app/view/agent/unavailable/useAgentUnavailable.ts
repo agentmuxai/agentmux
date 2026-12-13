@@ -339,6 +339,12 @@ function upgradePlan(opts: UseAgentUnavailableOptions): void {
     else void openConnectors("accounts");
 }
 
+/** Whether a turn ran before the failure the panel is showing: what a login may retry afterwards. */
+function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
+    const failure = opts.paneModel.state.failure;
+    return failure != null && failure.turnAttempted !== false && opts.verdict() === "active";
+}
+
 /** What each action id does; the one switch every panel button goes through. */
 function actOn(
     acts: UnavailableActs,
@@ -355,11 +361,13 @@ function actOn(
         case "sign_in":
         case "sign_in_again":
             opts.log("auth", "Sign in — starting the provider login");
-            void opts.status.relogin({ retryAfterLogin: d.kind !== "no_account" });
+            // The flag says whether a turn ran before this failure (a pre-launch login must not resend
+            // an old message), and the click is the anchor a harness's own sign-in picker opens at.
+            void opts.status.relogin({ retryAfterLogin: attemptedTurn(opts), event: e });
             return;
         case "sign_in_terminal":
             opts.log("auth", "Sign in via terminal — opening a console window for browser login");
-            void opts.status.loginViaTerminal({ retryAfterLogin: true });
+            void opts.status.loginViaTerminal({ retryAfterLogin: attemptedTurn(opts) });
             return;
         case "use_account":
             opts.account.onBindAccount(e);
