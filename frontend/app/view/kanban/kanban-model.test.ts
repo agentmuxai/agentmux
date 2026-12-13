@@ -29,6 +29,26 @@ describe("a refresh keeps what didn't change", () => {
         expect(keepUnchanged(next, board(["one", "two, renamed"], "working")).agents[0]).toBe(next.agents[0]);
     });
 
+    it("compares tasks by their row version, without serializing them, when srv sends one", () => {
+        const versioned = (title: string, v: string): KanbanBoard => {
+            const b = board([title]);
+            b.tasks[0].v = v;
+            return b;
+        };
+        const prev = versioned("one", "a1");
+        const stringify = vi.spyOn(JSON, "stringify");
+        try {
+            const same = keepUnchanged(prev, versioned("one", "a1"));
+            const changed = keepUnchanged(prev, versioned("one", "b2"));
+            const taskCalls = stringify.mock.calls.filter(([x]) => (x as { id?: string })?.id === "w0");
+            expect(taskCalls).toHaveLength(0);
+            expect(same.tasks[0]).toBe(prev.tasks[0]);
+            expect(changed.tasks[0]).not.toBe(prev.tasks[0]);
+        } finally {
+            stringify.mockRestore();
+        }
+    });
+
     it("takes the new board whole the first time", () => {
         const b = board(["one"]);
         expect(keepUnchanged(null, b)).toBe(b);

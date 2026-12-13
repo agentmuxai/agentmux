@@ -306,6 +306,18 @@ fn summarized(mut v: Value) -> Value {
     v
 }
 
+/// A row's version, `v`: a hash of the row as the list sends it. A window tells a changed task from an unchanged one by
+/// comparing two short strings, instead of serializing every old and every new task to compare them.
+fn versioned(mut v: Value) -> Value {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    v.to_string().hash(&mut hasher);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("v".into(), json!(format!("{:016x}", hasher.finish())));
+    }
+    v
+}
+
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     let regs = state.reactive_handler.list_agents();
     // One board's tasks: the one named, else the default board's. `all` is every board.
@@ -357,7 +369,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             .map(|t| {
                 let held = holder_of(&regs, &t.item).and_then(|r| regs.iter().position(|x| x.block_id == r.block_id));
                 let holder = held.map(|i| agent_json(&regs[i], states[i], colors[i].clone(), &names));
-                summarized(task_json(t, holder, held.and_then(|i| unavailable[i].clone()), &accepts, &names))
+                versioned(summarized(task_json(t, holder, held.and_then(|i| unavailable[i].clone()), &accepts, &names)))
             })
             .collect();
         let agents: Vec<Value> =
@@ -886,6 +898,19 @@ mod tests {
         assert_eq!(listed["title"], "A long brief", "short fields are untouched");
         let whole = task(&state, &json!({ "id": id })).await.unwrap();
         assert_eq!(whole["task"]["payload"].as_str().unwrap().trim(), long.trim(), "the drawer reads the whole brief");
+    }
+
+    #[tokio::test]
+    async fn a_listed_task_carries_a_version_that_moves_only_when_the_row_does() {
+        let state = test_state();
+        let made = act(&state, json!({"action": "create", "title": "First title", "payload": "do it"})).await.unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let before = task_of(&state, &id).await;
+        let v = before["v"].as_str().expect("a version").to_string();
+        assert_eq!(v.len(), 16, "{v}");
+        assert_eq!(task_of(&state, &id).await["v"], v, "the same row, the same version");
+        act(&state, json!({"action": "edit", "id": id, "title": "Second title"})).await.unwrap();
+        assert_ne!(task_of(&state, &id).await["v"], v, "a changed row, a new version");
     }
 
     #[test]
