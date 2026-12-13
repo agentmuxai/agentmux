@@ -30,8 +30,12 @@ pub fn provider_of_cli(cli_path: &str) -> Option<&'static str> {
     agentmux_common::sign_in::provider_of_cli(cli_path).filter(|p| matches!(*p, "grok" | "muse"))
 }
 
-/// The credential file of `provider` under its config dir `dir`.
+/// The credential file of `provider` under its config dir `dir`, for the CLIs read here. Claude and Codex are in the
+/// shared table too, but their files are read by their own probes, not this one.
 pub(super) fn credential_path(provider: &str, dir: &Path) -> Option<std::path::PathBuf> {
+    if matches!(provider, "claude" | "codex") {
+        return None;
+    }
     agentmux_common::sign_in::credential_file(provider, dir)
 }
 
