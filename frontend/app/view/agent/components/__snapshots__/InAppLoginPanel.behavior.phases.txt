@@ -98,7 +98,7 @@
     <div class="in-app-login-waiting-title">
       "🔐 Sign in to Codex"
     <div class="in-app-login-hint">
-      "A terminal window opened — finish the login there."
+      "The Sign in pane opened — finish the login there."
     <div class="in-app-login-actions">
       <span data-stand="Button" data-disabled="false">
         "Cancel login"

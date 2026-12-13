@@ -718,7 +718,7 @@ describe("the pane's own login", () => {
             const h = mk();
             await h.status.loginViaTerminal();
             expect(h.log).not.toHaveBeenCalledWith("auth", expect.any(String), "warn");
-            expect(h.status.authNotice()).toBe("Couldn't open a terminal window for login on this platform.");
+            expect(h.status.authNotice()).toBe("Couldn't open the Sign in pane for login.");
         });
     });
 
