@@ -1,7 +1,7 @@
 # Spec: Kanban performance, very snappy, efficient, and no slowdown anywhere else
 
-Status: draft for approval. Nothing is built.
-Date: 2026-12-13. Repository: agentmux.
+**Status:** active. Approved; the first slice is being built.
+**Date:** 2026-12-13. Repository: agentmux.
 
 ## 0. Why
 
