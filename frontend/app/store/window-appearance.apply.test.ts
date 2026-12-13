@@ -188,6 +188,33 @@ describe("applyTheme (phase A and phase B)", () => {
         await tick();
         expect(calls).toEqual(["omarchy-nord", "omarchy-white"]);
     });
+
+    it("an older click's echo does not drop a newer choice while its write waits behind it", async () => {
+        let releaseB!: () => void;
+        const bDone = new Promise<void>((resolve) => (releaseB = resolve));
+        const calls: string[] = [];
+        update.mockImplementation(async (_ref: string, meta: Record<string, unknown>) => {
+            const theme = meta["window:theme"] as string;
+            calls.push(theme);
+            if (theme === "omarchy-nord") await bDone;
+            identity.__setMuxWindow({ meta: { "window:theme": theme } });
+        });
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-anduril-bluechip" } });
+
+        applyTheme("omarchy-nord"); // B
+        await paint(); // B's write goes out and waits for its answer
+        expect(calls).toEqual(["omarchy-nord"]);
+
+        applyTheme("omarchy-white"); // C, before B's echo arrives
+        await paint(); // C queues behind B
+        expect(calls).toEqual(["omarchy-nord"]);
+
+        releaseB(); // B's echo lands while C is the choice
+        await tick();
+        expect(currentWindowTheme()).toBe("omarchy-white"); // C is not dropped
+        expect(calls).toEqual(["omarchy-nord", "omarchy-white"]);
+        expect(document.documentElement.getAttribute("data-theme")).toBe("omarchy-white");
+    });
 });
 
 describe("syncWindowTheme (a change that was not the logo menu)", () => {

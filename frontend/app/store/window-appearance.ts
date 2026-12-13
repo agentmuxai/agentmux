@@ -69,16 +69,17 @@ let choiceBaseTheme: string | undefined;
 let memos: { theme: () => string; opacity: () => number } | undefined;
 function getMemos(): { theme: () => string; opacity: () => number } {
     memos ??= createRoot(() => {
-        // A resolution that is neither the choice nor what it replaced means another writer, or a settings change,
-        // changed the theme after a choice that did not land: drop the stale choice so that theme is shown.
+        // A resolution that is neither the choice, what it replaced, nor one of our own writes in flight means another
+        // writer, or a settings change, changed the theme after a choice that did not land: drop the stale choice so
+        // that theme is shown. Our own (possibly older) write's echo is not someone else's choice.
         createEffect(() => {
             const choice = themeChoice();
             if (!choice) return;
             const resolved = themeFor(muxWindow()?.meta, settingsAtom());
-            if (resolved !== choice && resolved !== choiceBaseTheme) {
-                choiceBaseTheme = undefined;
-                setThemeChoice(undefined);
-            }
+            if (resolved === choice || resolved === choiceBaseTheme) return;
+            if (resolved === writingTheme || resolved === queuedWrite?.theme) return;
+            choiceBaseTheme = undefined;
+            setThemeChoice(undefined);
         });
         return {
             theme: createMemo(() => themeChoice() ?? themeFor(muxWindow()?.meta, settingsAtom())),
@@ -186,6 +187,8 @@ interface QueuedWrite {
 }
 let writing = false;
 let queuedWrite: QueuedWrite | undefined;
+// The theme of the write in flight, if any: its echo is ours, even when a later click is already the choice.
+let writingTheme: string | undefined;
 
 function enqueueWrite(theme: string, generation: number): void {
     if (generation !== themeGeneration) return;
@@ -208,6 +211,7 @@ function drainWrites(): void {
             if (queuedWrite) drainWrites();
             return;
         }
+        writingTheme = item.theme;
         setCurrentWindowTheme(item.theme).then(
             () => {
                 if (!windowId()) {
@@ -222,10 +226,12 @@ function drainWrites(): void {
                     // The echo carries this choice: the meta is the truth again, so nothing can snap back.
                     setThemeChoice(undefined);
                 }
+                writingTheme = undefined;
                 next();
             },
             (e: unknown) => {
                 console.error("[window-appearance] theme write failed:", e);
+                writingTheme = undefined;
                 const attempts = (item.attempts ?? 0) + 1;
                 if (attempts > 2 || item.generation !== themeGeneration) {
                     next();
@@ -255,6 +261,7 @@ export function __resetWindowThemeForTests(): void {
     writing = false;
     appliedTheme = undefined;
     choiceBaseTheme = undefined;
+    writingTheme = undefined;
     setThemeChoice(undefined);
     markWindowThemeSettled(DEFAULT_THEME_ID);
 }

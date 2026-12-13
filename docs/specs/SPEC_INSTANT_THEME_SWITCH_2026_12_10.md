@@ -26,9 +26,9 @@ Changing the theme from the logo menu should change the visible window at once. 
 | 8 | Editors reconfigure CodeMirror and mermaid diagrams re-render when `data-theme-polarity` flips (two MutationObservers), for every mounted editor and diagram. | `view/editor/editor-codemirror.ts` `watchPolarity`, `element/theme-polarity.ts` + `element/markdown-mermaid.tsx` |
 | 9 | The new colours paint. Nothing was persisted before this point except the window meta write in step 2 (that write is what triggered all of it). | |
 
-### 2.2 The cost, from the operator's log
+### 2.2 The cost, from a measured run
 
-No line measures a theme click today: the `[perf]` set has `slow-interaction`, `long-frame`, `long-task`, `slow-mux-update-slice`, `slow-ws-handler`, `ipc` and the palette/control click-to-paint lines, and none of them is emitted on this path. The pieces below are from a large real window (tens of panes across several tabs), during a run through the logo menu's Theme list on 2026-12-10 (one window-meta update per click; opacity would not restyle the document, a theme change does):
+No line measures a theme click today: the `[perf]` set has `slow-interaction`, `long-frame`, `long-task`, `slow-mux-update-slice`, `slow-ws-handler`, `ipc` and the palette/control click-to-paint lines, and none of them is emitted on this path. The pieces below are from a run through the logo menu's Theme list on a real window (one window-meta update per click; opacity would not restyle the document, a theme change does):
 
 | Piece | Value in that run |
 |---|---|
@@ -50,7 +50,7 @@ The exact click-to-paint number is **not measured**; section 6 adds the one line
 The existing rule: a click is answered in the next frame; if the work behind it is slow, the answer is the destination in a loading state and the work finishes behind it. A theme change needs no loading state: the answer *is* the whole visible window in the new colours.
 
 - **Before paint (our own work): 16 ms or less** in the click's task — a signal write, two or three attribute writes, and a queued callback. No RPC, no DOM read, no component work.
-- **Click to first themed frame: 100 ms or less at the median, 150 ms or less at the p95**, on the operator's machine, from the new line (§6). This is the app's existing instant-path budget (`INSTANT_FIRST_PAINT_MS`), not a new one; it allows for the page being busy when the press lands.
+- **Click to first themed frame: 100 ms or less at the median, 150 ms or less at the p95**, on a real window, from the new line (§6). This is the app's existing instant-path budget (`INSTANT_FIRST_PAINT_MS`), not a new one; it allows for the page being busy when the press lands.
 - **No forced layout in the click's task or the first themed frame.** A `getBoundingClientRect`/`getComputedStyle`/`offsetWidth` there fails acceptance, because on this document it is the 0.4–0.8 s cost above.
 - **Visible surfaces are themed within one frame** (the window chrome and the displayed tab's content); JS-drawn surfaces in view (terminal text, canvas, backdrop tint) within two. Nothing visible shows a mixed theme after one frame.
 - **Everything off screen is themed before its first paint**, on show; nothing off screen may make the click wait.
@@ -165,7 +165,7 @@ New line, same shape as the control and palette lines, logged by `startInstant`/
 
 (`apply-ms` is phase A, `settle-ms` from the press to phase B finishing, `settle-task-ms` the flush itself, `forced-layout-ms` from `PerformanceObserver`/LoAF if present, `panes` the displayed tab's mounted panes.)
 
-Acceptance, on the operator's machine, on a copy of their real window (same tabs and panes, agents stopped), one or two decisive runs, no lab on narko without the operator's OK, a lab card to AgentY before the run:
+Acceptance, on a real window (agents stopped), one or two decisive runs, a lab card to AgentY before the run:
 
 - `ms` ≤ 100 at the median and ≤ 150 at the p95 over 20 clicks spread across the 24 themes (a mix of dark→dark, dark→light, light→dark), with `forced-layout-ms` 0 in the click's task and the first themed frame.
 - The displayed tab's terminals show the new palette by the second frame; backdrop panes by the second; no visible mixed theme after one frame.
@@ -173,7 +173,7 @@ Acceptance, on the operator's machine, on a copy of their real window (same tabs
 - Rapid clicks through all 24 themes: the last theme is on screen and persisted; one `object.UpdateObjectMeta`; no queued work from superseded themes runs; no growth in observers/timers.
 - A forced persistence failure leaves the theme on screen and shows the existing notice.
 - The same checks with chrome zoom at 80, 100, 125 and 150 %, with a pane that has a backdrop, and with a light theme.
-- Judgement is the operator's: they click through the list and say it is instant; the numbers are before and after on the same copy.
+- Judgement is the person's: they click through the list and say it is instant; the numbers are before and after on the same copy.
 
 Record before/after in this spec's "Result" section when the build lands; today's number is §2.2's composition, not a measured click-to-paint.
 
@@ -184,8 +184,8 @@ Record before/after in this spec's "Result" section when the build lands; today'
 - **Palette table**: every bundled theme's table equals its `[data-theme]` block (the existing `theme-test-utils.ts` already parses the compiled CSS); every token the JS reads exists in every theme.
 - **`scripts/check-instant-path.mjs`**: add `frontend/app/store/window-appearance.ts` and `frontend/app/window/logo-menu-state.ts` to `FILES`, so a layout read, await, RPC or `fireAndForget` added before `afterPaint` fails the check.
 - **Existing suites stay green**: `backdrop/ansi.test.ts`, `backdrop/usePaneBackdrop.test.ts`, `element/theme-polarity`, `element/markdown-mermaid.test.tsx`, `tab/tab.test.tsx`, `sysinfo-plot.render.test.tsx`, `editor-*`, `pane-chrome-hooks`, `blockframe.*`.
-- **Frontend checks on narko**: `npx tsc --noEmit -p tsconfig.citypecheck.json` and `npx vitest run` on the touched files, from the repo root.
-- **Visual**: a visible change, so before merge a look check on macOS (Clare) and Linux (Maricon), and the operator on Windows; the checklist is the themes above plus a backdrop pane, the logo menu open across a theme change, and the four zoom steps.
+- **Frontend checks**: `npx tsc --noEmit -p tsconfig.citypecheck.json` and `npx vitest run` on the touched files, from the repo root.
+- **Visual**: a visible change, so before merge a macOS and a Linux look check (the platform testers), and a Windows check; the checklist is the themes above plus a backdrop pane, the logo menu open across a theme change, and the four zoom steps.
 
 ## 8. Risks
 
