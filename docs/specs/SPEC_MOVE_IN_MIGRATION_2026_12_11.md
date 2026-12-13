@@ -1,7 +1,6 @@
 # Spec: Move in — bring a person's scattered agent history into AgentMux
 
-**Status:** active 2026-12-13; the twelve questions in §20 are decided as written. The build comes after the
-January 2027 beta, with the read-only inventory shipped with the beta (§3, §20 item 1).
+**Status:** active — PR #10008 ships the read-only first step (the stores it knows, the parsers, the dry-run inventory and plan, the pane); ingest, domains, the team proposal, dreaming and the ready environment follow in later PRs. The twelve questions in §20 are decided as written. Verified 2026-12-13.
 **Date:** 2026-12-11
 **Working name:** "Move in". Not cleared: no trademark or name search has been run; treat it as a working name
 until one is.

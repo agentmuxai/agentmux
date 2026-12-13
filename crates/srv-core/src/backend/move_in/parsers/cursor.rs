@@ -165,6 +165,9 @@ fn search_index(db: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
         if let Some(body) = body.filter(|b| !b.trim().is_empty()) {
             push(&mut session, Role::Assistant, body, None, updated);
         }
+        if session.messages.is_empty() {
+            continue;
+        }
         f(session);
     }
     Ok(())
