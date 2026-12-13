@@ -1422,6 +1422,9 @@
 .vault-lease-asks {
     max-height: none;
     overflow-y: visible;
+    // The card is a panel with its own frame: no second one around it (the Linux look check).
+    border: none;
+    padding: 0;
 }
 
 .vault-lease-ask__limits {
