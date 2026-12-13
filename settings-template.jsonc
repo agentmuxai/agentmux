@@ -770,6 +770,12 @@
     // docked. See docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md.
     // "agent:floatbrowsers": false,
 
+    // Sign-in test mode. Off by default. On, an agent's Log in opens its sign-in page in an
+    // AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign
+    // in with nobody present; where a harness has a code-entry sign-in, that is used. Meant for
+    // test accounts on a computer you test on.
+    // "browser:signintestmode": false,
+
     // On by default; set false to turn it off. When an agent hits its usage limit, AgentMux
     // moves it, after its turn, to another signed-in account of the same provider that has
     // quota, and tells the agent and its lead in one note. It never picks a signed-out account

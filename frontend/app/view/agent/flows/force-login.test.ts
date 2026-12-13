@@ -20,10 +20,15 @@ const hub = vi.hoisted(() => ({
     runCliLogin: vi.fn(),
     checkCliAuth: vi.fn(),
     openPane: vi.fn(),
+    testMode: { on: false },
 }));
+
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 vi.mock("@/app/store/global", () => ({
     getApi: () => ({ runCliLogin: hub.runCliLogin, checkCliAuth: hub.checkCliAuth }),
+    getSettingsKeyAtom: () => () => (hub.testMode.on ? true : undefined),
 }));
 vi.mock("./open-oauth-pane", () => ({ openOAuthBrowserPane: hub.openPane }));
 
@@ -40,6 +45,7 @@ beforeEach(() => {
     hub.runCliLogin.mockReset();
     hub.checkCliAuth.mockReset();
     hub.openPane.mockReset().mockResolvedValue("pane");
+    hub.testMode.on = false;
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -68,8 +74,40 @@ describe("forceProviderLogin", () => {
             "CLAUDE_CONFIG_DIR",
         );
         expect(setAuthUrl).toHaveBeenCalledWith(URL);
-        expect(hub.openPane).toHaveBeenCalledWith(URL);
+        expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);
         expect(outcome).toBe("opened");
+    });
+
+    it("in sign-in test mode, a login in a named agent's pane opens in that agent's own pane, in the harness's code-entry mode", async () => {
+        hub.testMode.on = true;
+        hub.runCliLogin.mockResolvedValue(URL);
+        const codex = { ...provider, id: "codex", authLoginCommand: ["login"], requiresLoginTty: false } as any;
+
+        await forceProviderLogin({ provider: codex, cliPath: "x", authEnv: { AGENTMUX_AGENT_ID: "korp" }, setAuthUrl: vi.fn(), log: vi.fn() });
+
+        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login", "--device-auth"]);
+        expect(hub.openPane).toHaveBeenCalledWith(URL, "korp");
+    });
+
+    it("in sign-in test mode, a login with no agent changes nothing", async () => {
+        hub.testMode.on = true;
+        hub.runCliLogin.mockResolvedValue(URL);
+        const codex = { ...provider, id: "codex", authLoginCommand: ["login"], requiresLoginTty: false } as any;
+
+        await forceProviderLogin({ provider: codex, cliPath: "x", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn() });
+
+        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login"]);
+        expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);
+    });
+
+    it("with test mode off, a named agent changes nothing", async () => {
+        hub.runCliLogin.mockResolvedValue(URL);
+        const codex = { ...provider, id: "codex", authLoginCommand: ["login"], requiresLoginTty: false } as any;
+
+        await forceProviderLogin({ provider: codex, cliPath: "x", authEnv: { AGENTMUX_AGENT_ID: "korp" }, setAuthUrl: vi.fn(), log: vi.fn() });
+
+        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login"]);
+        expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);
     });
 
     it("NEVER consults the auth-status check (the whole point of forcing)", async () => {
