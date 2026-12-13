@@ -180,6 +180,7 @@ fn row_in(state: AgentRuntimeState, desired: agent_runtime::AgentDesiredState) -
         color: None,
         blocked: None,
         runtime: crate::backend::runtime_adapter::RuntimeKind::Host,
+        held_for_you: 0,
         model_id: None,
         model_label: None,
         model_source: None,

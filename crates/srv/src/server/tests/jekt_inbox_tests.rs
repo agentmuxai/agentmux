@@ -150,3 +150,27 @@ async fn reading_a_held_urgent_resend_tells_the_senders_of_the_copies_it_replace
     assert_eq!(mark_read(&state, "uid-resend", vec!["resend-read".to_string()]).await.unwrap(), 1);
     assert_eq!(take_waiting("resend-read"), vec![], "told when the resend was read, and only then");
 }
+
+/// The runtime row counts the messages AgentMux holds for an agent, unread only: what the pane's one
+/// "agent can't run" panel counts beside its own held messages, so a leader sees a no-pane worker's
+/// waiting messages (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10). Counts only: no body, no sender.
+#[tokio::test]
+async fn the_runtime_row_counts_the_messages_held_for_an_agent() {
+    let state = crate::server::tests::test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-held", "Held", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let mut other = crate::backend::storage::agents::test_agent_def("uid-other", "Other", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut other).unwrap();
+    state.mstore.jekt_held_insert(&held("held-1", "uid-held", "one", "", Some(true))).unwrap();
+    state.mstore.jekt_held_insert(&held("held-2", "uid-held", "two", "quota", Some(true))).unwrap();
+    state.mstore.jekt_held_insert(&held("held-3", "uid-other", "three", "", Some(true))).unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    let row = |id: &str| crate::server::agent_runtime::list(&state, now).into_iter().find(|r| r.agent_id == id).unwrap();
+
+    assert_eq!(row("uid-held").held_for_you, 2, "both of its messages, whichever reason they are held for");
+    assert_eq!(row("uid-other").held_for_you, 1, "another agent's message never counts here");
+
+    let now_i = agentmux_common::time::now_ms();
+    assert_eq!(state.mstore.jekt_held_mark_read("uid-held", &["held-1".to_string()], now_i).unwrap(), 1);
+    assert_eq!(row("uid-held").held_for_you, 1, "a read message is no longer waiting");
+}
