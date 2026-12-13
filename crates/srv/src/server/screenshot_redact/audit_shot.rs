@@ -76,9 +76,11 @@ fn store(folder: &Path, png: &[u8]) -> Result<AuditShot, String> {
     let sha256 = hex::encode(Sha256::digest(png));
     let file = format!("{sha256}.png");
     let path = folder.join(&file);
-    if !path.exists() {
-        std::fs::write(&path, png).map_err(|e| format!("write the audit picture: {e}"))?;
-    }
+    // Written whole beside it and renamed into place, every time: a crash leaves no truncated picture under a valid
+    // name, and a picture taken again is as new as the row that points at it, so pruning never takes it.
+    let part = folder.join(format!("{sha256}.part"));
+    std::fs::write(&part, png).map_err(|e| format!("write the audit picture: {e}"))?;
+    std::fs::rename(&part, &path).map_err(|e| format!("keep the audit picture: {e}"))?;
     prune(folder, SystemTime::now(), RETENTION);
     Ok(AuditShot { sha256, file, bytes: png.len() as u64, at: agentmux_common::time::now_secs_u64() })
 }
@@ -138,6 +140,19 @@ mod tests {
         let (a, b) = (store(tmp.path(), PNG).unwrap(), store(tmp.path(), PNG).unwrap());
         assert_eq!(a.file, b.file);
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_picture_taken_again_is_renewed_and_not_pruned_as_old() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = store(tmp.path(), PNG).unwrap();
+        let path = tmp.path().join(&shot.file);
+        let old = SystemTime::now() - RETENTION - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let again = store(tmp.path(), PNG).unwrap();
+        assert_eq!(again.file, shot.file);
+        assert_eq!(read_from(tmp.path(), &again.file).unwrap(), PNG, "the row's picture is still there");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "no half-written file is left beside it");
     }
 
     #[test]
