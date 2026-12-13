@@ -27,17 +27,31 @@ pub(crate) fn is_acp_check(auth_check_args: &[String]) -> bool {
     matches!(auth_check_args, [only] if only == CHECK_ARG)
 }
 
-/// What the answer to `session/new` says: a session means signed in, "Authentication required" means not, and any other
-/// error is not an answer about the sign-in.
-pub(super) fn verdict(answer: &Value) -> Result<bool, String> {
+/// What the answer to `session/new` says about the sign-in: a session means signed in, and so does an error that is not about
+/// the sign-in (Copilot says "Authentication required" before it asks the service anything, so an error from the service, such
+/// as an account without Copilot access or a request that failed, came after it accepted the stored credential). Only the
+/// harness's own sign-in refusal means not signed in. Reading the other errors as "not signed in" left a finished login for
+/// ever unconfirmed.
+pub(super) fn verdict(answer: &Value) -> bool {
     let Some(error) = answer.get("error") else {
-        return Ok(answer.get("result").is_some());
+        return answer.get("result").is_some();
     };
-    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
-    if error.get("code").and_then(Value::as_i64) == Some(-32000) || message.to_ascii_lowercase().contains("authentication required") {
-        return Ok(false);
+    if refuses_sign_in(error) {
+        return false;
     }
-    Err(format!("the harness refused a session for another reason: {message}"))
+    tracing::info!(message = error.get("message").and_then(Value::as_str).unwrap_or_default(), "acp sign-in check: the harness has a sign-in but refused a session for another reason");
+    true
+}
+
+/// Whether an error from `session/new` is the harness saying there is no (valid) sign-in.
+fn refuses_sign_in(error: &Value) -> bool {
+    let message = error.get("message").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+    let data = error.get("data");
+    let category = data.and_then(|d| d.get("category")).and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+    error.get("code").and_then(Value::as_i64) == Some(-32000)
+        || message.contains("authentication required")
+        || category.contains("authentication")
+        || data.and_then(|d| d.get("status")).and_then(Value::as_i64) == Some(401)
 }
 
 fn request(id: u64, method: &str, params: Value) -> String {
@@ -75,7 +89,7 @@ pub(crate) async fn signed_in(program: &str, env: &HashMap<String, String>) -> R
         answer_to(&mut lines, 1).await?;
         let session = json!({ "cwd": std::env::temp_dir().to_string_lossy(), "mcpServers": [] });
         stdin.write_all(request(2, "session/new", session).as_bytes()).await.map_err(|e| e.to_string())?;
-        verdict(&answer_to(&mut lines, 2).await?)
+        Ok(verdict(&answer_to(&mut lines, 2).await?))
     };
     // `child` is dropped on every way out, and kill_on_drop stops the server.
     tokio::time::timeout(CHECK_TIMEOUT, ask).await.map_err(|_| "auth check timed out".to_string())?
@@ -101,18 +115,46 @@ mod tests {
 
     #[test]
     fn the_recorded_signed_out_answer_is_not_signed_in() {
-        assert_eq!(verdict(&fixture_answer(2)), Ok(false));
+        assert!(!verdict(&fixture_answer(2)));
     }
 
     #[test]
     fn a_session_is_signed_in() {
-        assert_eq!(verdict(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "s1" } })), Ok(true));
+        assert!(verdict(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "s1" } })));
+    }
+
+    /// What Copilot 1.0.125 answers once a sign-in is stored and the service does not give a session (here a 404 from it).
+    #[test]
+    fn an_error_from_the_service_after_a_sign_in_is_still_a_sign_in() {
+        let refused = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "404 Not Found", "data": { "category": "connection", "message": "404 Not Found", "status": 404 } } });
+        assert!(verdict(&refused));
+        let no_access = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Internal error" } });
+        assert!(verdict(&no_access));
+    }
+
+    /// An account the service refuses (403, "not authorized to use this Copilot feature") is signed in: the sign-in worked.
+    #[test]
+    fn an_account_the_service_refuses_is_still_a_sign_in() {
+        let message = "403 \"unauthorized: not authorized to use this Copilot feature\\n\"";
+        for data in [json!(null), json!({ "category": "authorization", "status": 403 }), json!({ "category": "connection", "status": 403 })] {
+            let refused = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": message, "data": data } });
+            assert!(verdict(&refused), "{refused}");
+        }
     }
 
     #[test]
-    fn another_error_is_not_an_answer_about_the_sign_in() {
-        let other = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Internal error" } });
-        assert!(verdict(&other).is_err());
+    fn a_refused_credential_is_not_a_sign_in() {
+        let unauthorized = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "401 Unauthorized", "data": { "category": "connection", "status": 401 } } });
+        assert!(!verdict(&unauthorized));
+        let by_category = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Bad credentials", "data": { "category": "authentication" } } });
+        assert!(!verdict(&by_category));
+        let by_words = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Authentication required" } });
+        assert!(!verdict(&by_words));
+    }
+
+    #[test]
+    fn an_answer_with_neither_a_session_nor_an_error_is_not_a_sign_in() {
+        assert!(!verdict(&json!({ "jsonrpc": "2.0", "id": 2 })));
     }
 
     #[tokio::test]
