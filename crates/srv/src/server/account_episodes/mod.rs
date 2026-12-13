@@ -165,7 +165,31 @@ pub fn install(state: AppState) {
     crate::backend::account_availability::set_covers_block(covers_block);
     let baseline = baseline(&state.mstore);
     let broker = state.broker.clone();
-    let sign_in_watch = (state.fs_watch_pool.clone(), state.id_store.clone());
+    let sign_in_watch = (state.fs_watch_pool.clone(), state.id_store.clone(), state.identity_store.clone());
+    // The account homes a running agent is bound to: the sign-in reconcile releases a
+    // materialized file whose last run ended (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md).
+    let in_use_state = state.clone();
+    let in_use: crate::identity::sign_in_watch::InUse = Arc::new(move || {
+        let mut dirs = std::collections::HashSet::new();
+        for uid in crate::server::agent_lifecycle::running_agent_ids(&in_use_state) {
+            if let Ok(Some(instance)) = in_use_state.mstore.instance_get(&uid) {
+                if let Some(dir) = crate::identity::resolver::inject::bound_oauth_config_dir(
+                    &in_use_state.mstore,
+                    &in_use_state.id_store,
+                    &in_use_state.identity_store,
+                    &instance,
+                ) {
+                    dirs.insert(dir.to_string_lossy().to_string());
+                }
+            }
+        }
+        dirs
+    });
+    // Put back sealed anything a crash left materialized before anything starts.
+    let swept = crate::identity::signin_seal::sweep_startup(&state.identity_store);
+    if swept > 0 {
+        tracing::info!(files = swept, "sign-in: swept materialized files left by a previous run");
+    }
     if RUNTIME.set(Runtime { state, episodes: Mutex::new(Episodes::new(baseline)), wake: tokio::sync::Notify::new() }).is_err() {
         return;
     }
@@ -179,7 +203,7 @@ pub fn install(state: AppState) {
         return;
     }
     crate::identity::staged_watch::start(sign_in_watch.0.clone());
-    crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1);
+    crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1, sign_in_watch.2, in_use);
     tokio::spawn(async {
         let Some(rt) = RUNTIME.get() else { return };
         loop {

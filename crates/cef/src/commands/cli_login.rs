@@ -1002,8 +1002,23 @@ fn capture_cred_baseline(
     // The one table of where each harness keeps its sign-in; a harness it does not list keeps the Claude file name.
     let dir = std::path::Path::new(dir);
     let path = agentmux_common::sign_in::credential_file_for_env_var(config_dir_env_var, dir).unwrap_or_else(|| dir.join(".credentials.json"));
-    let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+    let mtime = cred_stamp(&path);
     Some((path, mtime))
+}
+
+/// The credential's timestamp: the file's mtime, or the sealed marker's when the file is not
+/// materialized, whichever is newer. A sealed sign-in is only the marker between runs, and a login
+/// written while it is sealed is re-sealed into the marker, so the file alone would never look
+/// changed (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md).
+fn cred_stamp(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+    let file = stamp(path);
+    let marker = path.file_name().map(|n| path.with_file_name(format!("{}.sealed", n.to_string_lossy())));
+    let marker = marker.and_then(|m| stamp(&m));
+    match (file, marker) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Report whether a CLI login child is still in flight.
@@ -1044,7 +1059,7 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
     let credential_changed = match &*state.cli_login_cred_baseline.lock() {
         None => true,
         Some((path, baseline_mtime)) => {
-            let current_mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+            let current_mtime = cred_stamp(path);
             current_mtime != *baseline_mtime
         }
     };

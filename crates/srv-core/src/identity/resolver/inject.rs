@@ -441,7 +441,7 @@ pub fn agent_has_identity_binding(mstore: &Store, identity_store: &Store, agent_
             .unwrap_or(false)
 }
 
-fn bound_oauth_config_dir(
+pub fn bound_oauth_config_dir(
     mstore: &Store,
     id_store: &Arc<Store>,
     identity_store: &Arc<Store>,

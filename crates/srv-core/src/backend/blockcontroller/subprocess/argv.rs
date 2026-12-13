@@ -175,6 +175,11 @@ pub fn build_codex_side_question_argv(model: Option<&str>) -> Vec<String> {
     }
     argv.push("-c".to_string());
     argv.push("web_search=\"disabled\"".to_string());
+    // The account's config.toml is ignored here, so the file-store setting has to
+    // be repeated or the turn would look for the keyring (and a sealed sign-in
+    // with no auth.json would look signed out).
+    argv.push("-c".to_string());
+    argv.push("cli_auth_credentials_store=\"file\"".to_string());
     if let Some(model) = model {
         argv.push("-m".to_string());
         argv.push(model.to_string());

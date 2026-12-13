@@ -491,6 +491,29 @@ pub(super) const IDENTITY_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS d
             mcp_id     TEXT PRIMARY KEY,
             added_by   TEXT NOT NULL DEFAULT 'unknown',
             changed_by TEXT NOT NULL DEFAULT 'unknown'
+        );
+
+        -- A harness sign-in sealed with the Vault key (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md):
+        -- one row per provider, account and file role, the ciphertext only. Nothing here is a person-visible
+        -- Vault entry: these never sync, share, version or show in the pane. Additive, applied on every open.
+        CREATE TABLE IF NOT EXISTS db_sealed_signins (
+            provider   TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            role       TEXT NOT NULL,
+            sealed     BLOB NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (provider, account_id, role)
+        );
+
+        -- The journal of files currently materialized for a run: the startup sweep and the 15 s reconcile put
+        -- each one back sealed and delete it. `dir` is the account home the file lives in.
+        CREATE TABLE IF NOT EXISTS db_signin_materialized (
+            provider        TEXT NOT NULL,
+            account_id      TEXT NOT NULL,
+            role            TEXT NOT NULL,
+            dir             TEXT NOT NULL,
+            materialized_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (provider, account_id, role)
         );";
 
 /// The blank Bundle singleton in the shared store.

@@ -330,6 +330,14 @@ impl BindingInjector<'_> {
         };
         self.refuse_unisolated_dir(binding, &dir)?;
         env_vars.insert(config_dir_env_var.to_string(), dir.clone());
+        if resolve_provider_alias(&binding.provider) == "codex" {
+            // The sign-in is sealed at rest; unseal it for this run (and migrate a
+            // plaintext file from before this change). A failure never blocks the
+            // spawn: the CLI runs signed out and says so.
+            if let Err(e) = crate::identity::signin_seal::materialize(self.identity_store, "codex", &account.id, std::path::Path::new(&dir)) {
+                tracing::warn!(target: "identity", account = %account.id, error = %e, "sign-in: the sealed Codex sign-in could not be materialized");
+            }
+        }
         if crate::identity::resolver::provider::account_is_optional(&binding.provider) {
             // agy keeps its sign-in in the OS credential store unless told to use a file: with this the account's folder holds it.
             env_vars.insert(crate::backend::agy_signin::FILE_STORAGE_VAR.to_string(), "1".to_string());

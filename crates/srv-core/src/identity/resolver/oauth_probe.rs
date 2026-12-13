@@ -120,6 +120,10 @@ fn probe_codex_auth(dir: &Path) -> OAuthProbeStatus {
     });
     if signed_in {
         OAuthProbeStatus::Valid
+    } else if crate::identity::signin_seal::has_sealed_marker(dir) {
+        // Sealed at rest and not materialized for a run: the sealed record is
+        // the sign-in, so this is not evidence of a sign-out.
+        OAuthProbeStatus::Valid
     } else {
         tracing::debug!(
             target: "identity",

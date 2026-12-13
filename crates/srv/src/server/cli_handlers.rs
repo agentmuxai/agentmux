@@ -844,6 +844,16 @@ async fn run_auth_check(
     auth_check_args: &[String],
     auth_env: &std::collections::HashMap<String, String>,
 ) -> Result<(bool, Option<String>, Option<String>, String), String> {
+    // A sealed sign-in is signed in even while its file is not materialized: the file exists only
+    // during a run, so the CLI's own check would see none and call a sealed account signed out
+    // (spec §4.7). The marker says a sealed record exists; it holds no value.
+    if agentmux_common::sign_in::provider_of_cli(cli_path) == Some("codex") {
+        if let Some(dir) = auth_env.get("CODEX_HOME") {
+            if crate::identity::signin_seal::has_sealed_marker(std::path::Path::new(dir)) {
+                return Ok((true, None, Some("sealed sign-in".to_string()), String::new()));
+            }
+        }
+    }
     // No check command must never read as signed in: a bare CLI with null
     // stdin often just exits 0 (pi-acp does).
     if auth_check_args.is_empty() {

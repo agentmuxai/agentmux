@@ -721,3 +721,17 @@ async fn resolvecli_without_a_package_does_not_install_an_npm_provider() {
     assert!(resp.data.is_none());
     assert!(resp.error.contains("AMX-CLI-001"), "{resp:?}");
 }
+
+#[tokio::test]
+async fn a_sealed_codex_sign_in_reads_as_signed_in_before_its_file_is_materialized() {
+    // A sealed record's marker is all that is in the account home while no run is active; the CLI's
+    // own `login status` would see no auth.json and call the account signed out (spec §4.7).
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("auth.json.sealed"), "{\"sealed\":true}").unwrap();
+    let mut env = std::collections::HashMap::new();
+    env.insert("CODEX_HOME".to_string(), dir.path().to_string_lossy().to_string());
+    let args = vec!["login".to_string(), "status".to_string()];
+    let (signed_in, _email, method, _raw) = super::run_auth_check("codex", &args, &env).await.unwrap();
+    assert!(signed_in, "a sealed sign-in is signed in");
+    assert_eq!(method.as_deref(), Some("sealed sign-in"));
+}
