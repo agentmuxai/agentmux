@@ -187,8 +187,9 @@ pub(crate) async fn handle_domains(_state: State<AppState>, Json(body): Json<Dom
         } else {
             body.plan_id.trim().to_string()
         };
-        if let Some(state) = plan::read_domains(&data_dir, &plan_id) {
-            return Ok(json!({ "ok": true, "planId": plan_id, "domains": state }));
+        match plan::read_domains(&data_dir, &plan_id)? {
+            Some(state) => return Ok(json!({ "ok": true, "planId": plan_id, "domains": state })),
+            None => {}
         }
         let inventory = plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
         let state = domains::build(&inventory, agentmux_common::time::now_ms());
@@ -219,7 +220,7 @@ pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Jso
         } else {
             body.plan_id.trim().to_string()
         };
-        let mut state = plan::read_domains(&data_dir, &plan_id).ok_or("build the map first")?;
+        let mut state = plan::read_domains(&data_dir, &plan_id)?.ok_or("build the map first")?;
         domains::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
         state.updated_ms = agentmux_common::time::now_ms();
         plan::write_domains(&data_dir, &state).map_err(|e| format!("the map could not be written: {e}"))?;
@@ -239,7 +240,8 @@ pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
     let joined = tokio::task::spawn_blocking(move || {
         plan::read_last(&data_dir).map(|inventory| {
             let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
-            let domains = plan::read_domains(&data_dir, &inventory.plan_id);
+            // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
+            let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
             (inventory, report, domains)
         })
     })

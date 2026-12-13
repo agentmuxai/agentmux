@@ -231,10 +231,19 @@ pub fn write_domains(data_dir: &Path, state: &super::domains::DomainState) -> st
 }
 
 /// The plan's domain map, when one was built.
-pub fn read_domains(data_dir: &Path, plan_id: &str) -> Option<super::domains::DomainState> {
-    let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(DOMAINS_JSON)).ok()?;
-    let state: super::domains::DomainState = serde_json::from_str(&text).ok()?;
-    (state.version == super::domains::DOMAINS_VERSION).then_some(state)
+pub fn read_domains(data_dir: &Path, plan_id: &str) -> Result<Option<super::domains::DomainState>, String> {
+    let path = plan_dir(data_dir, plan_id).join(DOMAINS_JSON);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("the map could not be read: {e}")),
+    };
+    let state: super::domains::DomainState =
+        serde_json::from_str(&text).map_err(|e| format!("the map could not be read: {e}"))?;
+    if state.version != super::domains::DOMAINS_VERSION {
+        return Err(format!("the map was written by another version ({}); this build reads {}", state.version, super::domains::DOMAINS_VERSION));
+    }
+    Ok(Some(state))
 }
 
 /// The import report of a plan, when one ran.

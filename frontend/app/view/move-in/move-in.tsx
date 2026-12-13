@@ -437,6 +437,8 @@ function usePanel(ctx: PaneTabHostContext) {
             const answer = await startDryRun([...chosen()], folders());
             setInventory(answer.inventory);
             setPlan(answer.plan);
+            // A new plan has its own map; the old plan's ids are not this run's.
+            domains.setState(null);
         } catch (e) {
             setError(String(e instanceof Error ? e.message : e));
         } finally {
@@ -460,6 +462,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setInventory(null);
         setPlan(null);
         setReport(null);
+        domains.setState(null);
     };
 
     return {
@@ -610,7 +613,12 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
                 <input
                     type="checkbox"
                     checked={!props.domain.skipped}
-                    onChange={(e) => props.onEdit({ op: "skip", id: props.domain.id, value: !e.currentTarget.checked })}
+                    onChange={(e) => {
+                        const input = e.currentTarget;
+                        void props.onEdit({ op: "skip", id: props.domain.id, value: !input.checked }).then((ok) => {
+                            if (!ok) input.checked = !props.domain.skipped;
+                        });
+                    }}
                 />
                 {t("moveIn.domains.include")}
             </label>
@@ -618,7 +626,12 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
                 <input
                     type="checkbox"
                     checked={props.domain.private}
-                    onChange={(e) => props.onEdit({ op: "private", id: props.domain.id, value: e.currentTarget.checked })}
+                    onChange={(e) => {
+                        const input = e.currentTarget;
+                        void props.onEdit({ op: "private", id: props.domain.id, value: input.checked }).then((ok) => {
+                            if (!ok) input.checked = props.domain.private;
+                        });
+                    }}
                 />
                 {t("moveIn.domains.private")}
             </label>
