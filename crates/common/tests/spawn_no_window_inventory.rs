@@ -564,8 +564,6 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "not-windows: macOS/Linux/unix-only code path"),
     ("crates/srv/src/server/identity_auth_spawn_steps.rs", "&spawn_program", 1,
      "no-window: calls no_window()/creation_flags in this file"),
-    ("crates/srv/src/server/identity_auth_spawn_steps.rs", "cli_path", 1,
-     "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv/src/server/install_task.rs", "if cfg!(windows", 1,
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv/src/server/shell_handlers.rs", "&shell", 1,
