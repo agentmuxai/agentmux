@@ -591,6 +591,15 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             sealed     BLOB NOT NULL DEFAULT x'',
             created_at INTEGER NOT NULL DEFAULT 0
         );
+        -- One row (id 1): when the rewrite that scrubs what SQLite held of a
+        -- sealed agent token last finished (0 = not yet). It exists so a VACUUM
+        -- that could not run (a full disk, an I/O error) is retried at the next
+        -- start instead of forgotten. Additive, applied on every open: no
+        -- version bump, and an older build never reads it.
+        CREATE TABLE IF NOT EXISTS db_agent_token_seal (
+            id           INTEGER PRIMARY KEY CHECK (id = 1),
+            compacted_at INTEGER NOT NULL DEFAULT 0
+        );
 
         -- v38: names of deleted agents, lowercased -- identity M4a,
         -- SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md §6.5.4. A

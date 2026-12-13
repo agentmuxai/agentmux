@@ -44,12 +44,14 @@
 //! sealed with the Vault key (`backend::vault::seal`: ChaCha20-Poly1305, a
 //! random nonce, and an AAD of `agent-token:<uid>`, so a value moved to
 //! another row doesn't open). The plaintext `token` column stays only for a
-//! row the one-time migration could not seal (the key was unavailable, or an
-//! older build wrote it); [`Store::seal_agent_tokens`] seals every such row at
-//! boot, opens each value back before clearing it, and then asks SQLite to
-//! overwrite the pages and WAL frames the plaintext was in. A mint or rotate
-//! after that writes the sealed column only. The plaintext is unsealed into
-//! the index and for a spawn's environment, never logged.
+//! row the migration could not seal (the key was unavailable, or an older
+//! build wrote it); [`Store::seal_agent_tokens`] seals every such row at boot,
+//! opens each value back before clearing it, and then rewrites the database
+//! with `secure_delete` on (VACUUM + a truncating WAL checkpoint) so the
+//! plaintext does not survive in a free page or a WAL frame. A mint or rotate
+//! after that writes the sealed column only. The keychain is untouched until
+//! this store holds a token: no agent, no key read. The plaintext is unsealed
+//! into the index and for a spawn's environment, never logged.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
@@ -151,6 +153,41 @@ fn may_create_vault_key(vault: &Store) -> bool {
     vault.vault_count().map(|n| n == 0).unwrap_or(false)
 }
 
+/// When the rewrite that scrubs what SQLite held of a sealed token last
+/// finished (0 = not yet). A later start retries while it is 0.
+fn compaction_marker(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
+    match conn.query_row("SELECT compacted_at FROM db_agent_token_seal WHERE id = 1", [], |r| r.get(0)) {
+        Ok(at) => Ok(at),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(0),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn mark_compacted(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO db_agent_token_seal (id, compacted_at) VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET compacted_at = ?1",
+        params![now_secs()],
+    )?;
+    Ok(())
+}
+
+/// `secure_delete`'s value: 0 OFF, 1 ON, 2 FAST. A persistent setting, so a
+/// pass that turns it on puts the old value back.
+fn secure_delete(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
+    Ok(conn.query_row("PRAGMA secure_delete", [], |r| r.get(0))?)
+}
+
+fn set_secure_delete(conn: &rusqlite::Connection, value: i64) -> Result<(), StoreError> {
+    let value = match value {
+        2 => "FAST",
+        1 => "ON",
+        _ => "OFF",
+    };
+    conn.execute_batch(&format!("PRAGMA secure_delete={value};"))?;
+    Ok(())
+}
+
 /// token → UID, in memory, so attributing a request never reads the store
 /// (spec §10.1). Attached to the channel's object store only
 /// ([`Store::attach_token_index`]) and kept in step with `db_agent_tokens`
@@ -249,21 +286,29 @@ impl Store {
     /// could not seal, which is kept plaintext rather than lost). Called once
     /// per boot on the channel's object store, before [`Self::attach_token_index`].
     ///
-    /// The key is read here (and made only while `vault` has no entries), so
-    /// every later mint seals without touching the keychain. Each value is
-    /// opened back and compared before the plaintext column is cleared; only
-    /// then is the database compacted so the plaintext does not survive in a
-    /// free page or a WAL frame.
+    /// Nothing is read from the keychain until this store has a token to seal
+    /// or a sealed one to read: a install where no agent has spawned yet does
+    /// not touch the OS secret store. The key is made only while `vault` has no
+    /// entries and there is a plaintext row to seal; a later start seals it.
+    /// Each value is opened back and compared before the plaintext column is
+    /// cleared; only then is the database rewritten so the plaintext does not
+    /// survive in a free page or a WAL frame.
     ///
     /// Returns how many rows it sealed: 0 when there was nothing to do or the
     /// key is unavailable, which leaves every row as it was.
     pub fn seal_agent_tokens(&self, vault: &Store) -> Result<usize, StoreError> {
+        let (plaintext_rows, sealed_rows) = self.token_row_counts()?;
+        if plaintext_rows == 0 && sealed_rows == 0 {
+            return Ok(0);
+        }
         let key = match seal::cached() {
             Some(key) => Some(key),
             None => match seal::key(false) {
                 Ok(key) => Some(key),
                 Err(missing) => {
-                    if may_create_vault_key(vault) {
+                    // A new key can't open a sealed row and is only made to
+                    // seal a plaintext one, and only while the Vault is empty.
+                    if plaintext_rows > 0 && may_create_vault_key(vault) {
                         match seal::key(true) {
                             Ok(key) => Some(key),
                             Err(e) => {
@@ -272,67 +317,98 @@ impl Store {
                             }
                         }
                     } else {
-                        tracing::warn!(error = %missing, "identity: the Vault key is unavailable; agent tokens stay plaintext");
+                        tracing::warn!(error = %missing, "identity: the Vault key is unavailable; agent tokens stay as they are");
                         None
                     }
                 }
             },
         };
-        let Some(key) = key else { return Ok(0) };
-        self.seal_agent_tokens_with_key(Some(&key))
+        self.seal_agent_tokens_with_key(key.as_ref())
     }
 
-    /// [`Self::seal_agent_tokens`] with the key in hand, so a test can check
-    /// the no-key path without the keychain.
-    fn seal_agent_tokens_with_key(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
-        let Some(key) = key else { return Ok(0) };
+    /// How many rows hold a plaintext token, and how many hold a sealed one.
+    fn token_row_counts(&self) -> Result<(i64, i64), StoreError> {
         let conn = self.conn.lock().unwrap();
-        // Future deletes are overwritten, not left in a free page.
-        conn.execute_batch("PRAGMA secure_delete=ON;")?;
+        let plaintext = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE token <> ''", [], |r| r.get(0))?;
+        let sealed = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE sealed <> ''", [], |r| r.get(0))?;
+        Ok((plaintext, sealed))
+    }
+
+    /// [`Self::seal_agent_tokens`] with the key in hand (or none), so a test can
+    /// check the no-key path without the keychain.
+    ///
+    /// The rewrite runs when this pass cleared a plaintext, and again on a later
+    /// start that finds the marker unset: a VACUUM that couldn't run (a full
+    /// disk, an I/O error) is retried instead of forgotten.
+    fn seal_agent_tokens_with_key(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
         let rows: Vec<(String, String)> = {
             let mut stmt = conn.prepare("SELECT agent_id, token FROM db_agent_tokens WHERE token <> ''")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             rows.collect::<Result<_, _>>()?
         };
+        // secure_delete is a persistent setting, so it is put back the way it
+        // was: only a pass that clears a token pays the overwrite cost.
+        let prior = secure_delete(&conn)?;
+        let mut changed_setting = false;
         let mut sealed_rows = 0usize;
-        for (uid, token) in rows {
-            if token.trim().is_empty() {
-                continue;
-            }
-            let sealed = match seal_token(key, &uid, &token) {
-                Ok(sealed) => sealed,
-                Err(e) => {
-                    tracing::warn!(uid, error = %e, "identity: an agent token could not be sealed; it stays plaintext");
-                    continue;
+        if !rows.is_empty() {
+            if let Some(key) = key {
+                set_secure_delete(&conn, 1)?;
+                changed_setting = prior != 1;
+                for (uid, token) in rows {
+                    if token.trim().is_empty() {
+                        continue;
+                    }
+                    let sealed = match seal_token(key, &uid, &token) {
+                        Ok(sealed) => sealed,
+                        Err(e) => {
+                            tracing::warn!(uid, error = %e, "identity: an agent token could not be sealed; it stays plaintext");
+                            continue;
+                        }
+                    };
+                    match open_token(key, &uid, &sealed) {
+                        Ok(back) if back == token => {}
+                        _ => {
+                            tracing::warn!(uid, "identity: a sealed agent token did not open back; it stays plaintext");
+                            continue;
+                        }
+                    }
+                    // The plaintext value is part of the WHERE, so a value that
+                    // changed since this pass read it is never cleared without
+                    // its replacement.
+                    match conn.execute(
+                        "UPDATE db_agent_tokens SET sealed = ?2, token = '' WHERE agent_id = ?1 AND token = ?3",
+                        params![uid, sealed, token],
+                    ) {
+                        Ok(n) => sealed_rows += n,
+                        Err(e) => tracing::warn!(uid, error = %e, "identity: an agent token could not be stored sealed; it stays plaintext"),
+                    }
                 }
-            };
-            match open_token(key, &uid, &sealed) {
-                Ok(back) if back == token => {}
-                _ => {
-                    tracing::warn!(uid, "identity: a sealed agent token did not open back; it stays plaintext");
-                    continue;
-                }
             }
-            // The plaintext value is part of the WHERE, so a value that changed
-            // since this pass read it is never cleared without its replacement.
-            sealed_rows += conn.execute(
-                "UPDATE db_agent_tokens SET sealed = ?2, token = '' WHERE agent_id = ?1 AND token = ?3",
-                params![uid, sealed, token],
-            )?;
         }
-        if sealed_rows > 0 {
+        let sealed_total: i64 = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE sealed <> ''", [], |r| r.get(0))?;
+        let marker = compaction_marker(&conn)?;
+        if sealed_rows > 0 || (marker == 0 && sealed_total > 0) {
             // The rows are sealed; overwrite what SQLite still holds of the
             // plaintext. VACUUM rewrites the file with secure_delete on, and a
-            // truncating checkpoint drops the WAL frames that wrote it.
-            if let Err(e) = conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
-                tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be compacted; the WAL is truncated at the next start");
+            // truncating checkpoint drops the WAL frames that wrote it. The
+            // marker is stamped only when both ran.
+            if prior != 1 {
+                changed_setting = true;
             }
-        } else {
-            // A later start: the pass that sealed may have failed to truncate
-            // the WAL (a full disk, an I/O error), so a frame that wrote a
-            // plaintext can still be in it. Truncating here drops it, and once
-            // it has, this is a cheap no-op.
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            if let Err(e) = set_secure_delete(&conn, 1)
+                .and_then(|()| conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(Into::into))
+            {
+                tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be rewritten; the next start retries");
+            } else if let Err(e) = mark_compacted(&conn) {
+                tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
+            }
+        }
+        if changed_setting {
+            if let Err(e) = set_secure_delete(&conn, prior) {
+                tracing::warn!(error = %e, "identity: the database's secure_delete setting could not be put back");
+            }
         }
         Ok(sealed_rows)
     }
@@ -992,7 +1068,71 @@ mod tests {
         assert_eq!(store.agent_token_ensure("uid-seal-a").unwrap(), plain[0].1);
         let (column, _) = columns(&store, "uid-seal-a");
         assert_eq!(column, "", "ensure does not put the plaintext back");
+        assert!(
+            compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0,
+            "the rewrite that scrubs the file is recorded"
+        );
+        assert_eq!(
+            secure_delete(&store.conn.lock().unwrap()).unwrap(),
+            0,
+            "secure_delete is put back as it was"
+        );
         assert_eq!(store.seal_agent_tokens(&identity_store()).unwrap(), 0, "nothing left to seal");
+    }
+
+    /// A rewrite that could not run is retried: a later start finds the marker
+    /// unset and runs it again, even though no plaintext is left to seal.
+    #[test]
+    fn a_rewrite_that_could_not_run_is_retried_at_the_next_start() {
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        let store = object_store();
+        insert_plaintext_row(&store, "uid-retry", "a-token-to-seal");
+        assert_eq!(store.seal_agent_tokens(&identity_store()).unwrap(), 1);
+        // The rewrite failed (a full disk, an I/O error): the marker never went in.
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM db_agent_token_seal", [])
+            .unwrap();
+        assert_eq!(compaction_marker(&store.conn.lock().unwrap()).unwrap(), 0);
+
+        assert_eq!(store.seal_agent_tokens(&identity_store()).unwrap(), 0, "nothing left to seal");
+        assert!(
+            compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0,
+            "the retry ran the rewrite"
+        );
+    }
+
+    /// The rewrite needs no key: a sealed row whose key is gone still gets the
+    /// file scrubbed, so a missing key does not leave the plaintext behind.
+    #[test]
+    fn the_rewrite_runs_even_when_the_key_is_not_available() {
+        let store = object_store();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES ('uid-no-key', '', x'0102', 1)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(store.seal_agent_tokens_with_key(None).unwrap(), 0);
+        assert!(
+            compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0,
+            "the file was scrubbed without a key"
+        );
+    }
+
+    /// A store with no token at all does nothing: no rewrite, no marker, and
+    /// the keychain is not needed.
+    #[test]
+    fn a_store_with_no_tokens_does_nothing() {
+        let store = object_store();
+        assert_eq!(store.seal_agent_tokens(&identity_store()).unwrap(), 0);
+        assert_eq!(compaction_marker(&store.conn.lock().unwrap()).unwrap(), 0, "no rewrite is recorded");
     }
 
     /// The no-key path: the rows are left exactly as they were, so a later

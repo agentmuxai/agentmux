@@ -1,7 +1,6 @@
 # SPEC: An agent's identity token is sealed at rest
 
-**Status:** active — the agent identity token (`AGENTMUX_AGENT_TOKEN`) is sealed in the channel's
-`objects.db` in the PR this spec ships with.
+**Status:** active — the agent identity token is sealed in `db_agent_tokens` in PR #10023.
 **Author:** Tovi@narko (2026-12-13).
 **Scope:** the per-agent local identity token in `db_agent_tokens` (`crates/srv-core/src/backend/storage/agent_tokens.rs`).
 Not the harness sign-ins (`SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md`), not the agents'
@@ -34,20 +33,24 @@ fresh nonce and associated data (`backend/vault/seal.rs`).
 3. **Mint and rotate write the sealed column only.** `token` is written `''`. A mint reads the key
    only if the process has already read it (`seal::cached`), so a spawn never asks the OS for
    anything; the boot pass is what makes it available.
-4. **Boot migration, once.** After the identity store opens, [`Store::seal_agent_tokens`] seals every
-   row whose plaintext column is non-empty, opens each value back and compares it before clearing
-   the plaintext. A row it cannot seal stays exactly as it was (nothing is lost). Only then is the
-   token index attached, so no row is left plaintext behind an attached index.
-5. **The key is made only while the Vault is empty.** If no Vault key exists and the Vault has no
-   entries, one is made (the same rule every other seal caller follows); if the Vault has entries
-   and the key is missing, no key is made — that key could not open the entries — a warning is
-   logged, and the tokens stay plaintext. A Vault count that cannot be read is not a licence to
-   make a key.
-6. **The plaintext does not survive in the file.** After a pass that sealed rows: `PRAGMA
-   secure_delete=ON`, then `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`, so the cleared cells,
-   free pages and WAL frames that held the value are overwritten. If the compaction itself fails (a
-   full disk, an I/O error), the rows are still sealed and every later start truncates the WAL, so
-   the frame that wrote the plaintext goes with the first truncate that succeeds.
+4. **Boot pass, only when there is something to do.** [`Store::seal_agent_tokens`] runs only when the
+   table holds a token at all: an install where no agent has spawned never reads the OS secret
+   store. When it runs, every row whose plaintext column is non-empty is sealed, opened back and
+   compared before the plaintext is cleared; a row it cannot seal stays exactly as it was (nothing
+   is lost). Only then is the token index attached, so no row is left plaintext behind an attached
+   index. A token minted on a start that had no key stays plaintext until the next start that can
+   seal it.
+5. **The key is made only while the Vault is empty, and only to seal a token.** If no Vault key
+   exists and the Vault has no entries and there is a plaintext row to seal, one is made (the same
+   rule every other seal caller follows); if the Vault has entries (a new key could not open them),
+   or the count cannot be read, no key is made, a warning is logged, and the tokens stay plaintext.
+   A start that holds only sealed rows reads the key to open them; it never makes one.
+6. **The plaintext does not survive in the file.** The pass turns `secure_delete` on, clears the
+   plaintext cells, then runs `VACUUM` and `PRAGMA wal_checkpoint(TRUNCATE)`, so the free pages and
+   WAL frames that held the value are overwritten; the previous `secure_delete` setting is put back
+   afterwards, so deletes elsewhere pay nothing for it. A row in `db_agent_token_seal` records that
+   the rewrite finished. If it could not run (a full disk, an I/O error) the row stays unset and
+   every later start retries the rewrite, even though no plaintext is left to seal.
 7. **Reads unseal.** The boot index and `agent_token_load` open the sealed value with the key the
    boot pass read. A sealed row that cannot be opened is logged and left out of the index (that
    agent is unattributed, which is fail-open by design), never treated as a refusal.
@@ -75,4 +78,7 @@ fresh nonce and associated data (`backend/vault/seal.rs`).
 - a mint and a rotate write the sealed column only, load opens it, and a rotated token survives an
   index rebuild while the old one stops working;
 - a sealed token moved to another agent's row does not open and is not attributed;
-- a Vault key may be made only while the Vault is empty: an entry, or an unreadable count, forbids it.
+- the rewrite is recorded, the previous `secure_delete` setting is put back, and a rewrite that did
+  not run is retried at the next start (with the key and without it);
+- a Vault key may be made only while the Vault is empty: an entry, or an unreadable count, forbids it;
+- a store with no token does nothing at all.
