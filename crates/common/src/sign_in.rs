@@ -56,7 +56,7 @@ const PROGRAMS: &[&str] = &["claude", "codex", "copilot", "agy", "grok", "muse"]
 /// its path: a Codex program under a folder called "claude" is Codex.
 pub fn provider_of_cli(cli_path: &str) -> Option<&'static str> {
     let stem = Path::new(cli_path).file_stem()?.to_str()?.to_ascii_lowercase();
-    PROGRAMS.iter().copied().find(|name| stem == *name || stem.strip_prefix(name).is_some_and(|rest| rest.starts_with('-')))
+    PROGRAMS.iter().copied().find(|name| stem == *name || stem.strip_prefix(*name).is_some_and(|rest| rest.starts_with('-')))
 }
 
 /// The sign-in file of `provider` under its config folder `dir`; `None` for a harness that keeps none there.

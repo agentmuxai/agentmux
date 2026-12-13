@@ -77,7 +77,7 @@ async fn answer_to<R: tokio::io::AsyncBufRead + Unpin>(lines: &mut tokio::io::Li
 /// did not answer in time) is `Unknown`, never signed out.
 pub(crate) async fn signed_in(program: &str, env: &HashMap<String, String>) -> SignIn {
     ask(program, env).await.unwrap_or_else(|why| {
-        tracing::info!(why, "acp sign-in check: no answer");
+        tracing::info!(why = %why, "acp sign-in check: no answer");
         SignIn::Unknown
     })
 }

@@ -1,8 +1,8 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-#[cfg(windows)]
 use agentmux_common::sign_in::SignIn;
+#[cfg(windows)]
 use agentmux_common::win32::NoWindow;
 use std::sync::Arc;
 
