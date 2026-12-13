@@ -31,6 +31,7 @@ pub mod inspect;
 pub mod kdbx_export;
 pub mod kdbx_names;
 pub mod kinds;
+pub mod leases;
 pub mod linked;
 pub mod pace;
 pub mod pass;
