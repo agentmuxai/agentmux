@@ -155,9 +155,27 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     );
     onCleanup(() => acceptedUnsub());
 
-    // A held message is sent with no expiry, so if its acceptance event never reaches the pane (the srv log shows it
-    // published) the "Sending" row would stay for good. srv publishes the acceptance before it answers the send, so a
-    // delivered entry still here, and not waiting behind the agent's process, is settled the way the event would have.
+    settleDeliveredWithoutEvent(opts.blockId, getPending, accept);
+
+    // srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to
+    // the background): it says so, and how many messages are ahead, so the panel doesn't promise "any moment".
+    const queuedUnsub = onMuxEvent(WpsEvent.AgentMessageQueued, (data) => {
+        if (!data.message_id || !getPending().some((m) => m.id === data.message_id)) return;
+        opts.model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
+    }, MOS.makeORef("block", opts.blockId));
+    onCleanup(() => queuedUnsub());
+}
+
+/**
+ * A held message is sent with no expiry, so if its acceptance event never reaches the pane (the srv log shows it
+ * published) the "Sending" row would stay for good. srv publishes the acceptance before it answers the send, so a
+ * delivered entry still here, and not waiting behind the agent's process, is settled the way the event would have.
+ */
+function settleDeliveredWithoutEvent(
+    blockId: string,
+    getPending: Accessor<PendingMessage[]>,
+    accept: (messageId: string) => void,
+): void {
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     createEffect(() => {
         const live = new Set<string>();
@@ -175,7 +193,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
                     trail("agent:pending:settled-without-event", { messageId: m.id });
                     // In the host log (`[fe]`), so the next time the event is lost there is a line to find it by.
                     console.warn(
-                        `[pending] pane=${opts.blockId.slice(0, 7)} message=${m.id} settled ${Date.now() - (m.delivered ?? 0)}ms after srv answered: the acceptance event never reached the pane`,
+                        `[pending] pane=${blockId.slice(0, 7)} message=${m.id} settled ${Date.now() - (m.delivered ?? 0)}ms after srv answered: the acceptance event never reached the pane`,
                     );
                     accept(m.id);
                 }, wait),
@@ -188,12 +206,4 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
         }
     });
     onCleanup(() => timers.forEach((timer) => clearTimeout(timer)));
-
-    // srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to
-    // the background): it says so, and how many messages are ahead, so the panel doesn't promise "any moment".
-    const queuedUnsub = onMuxEvent(WpsEvent.AgentMessageQueued, (data) => {
-        if (!data.message_id || !getPending().some((m) => m.id === data.message_id)) return;
-        opts.model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
-    }, MOS.makeORef("block", opts.blockId));
-    onCleanup(() => queuedUnsub());
 }
