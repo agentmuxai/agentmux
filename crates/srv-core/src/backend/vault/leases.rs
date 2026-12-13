@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use agentmux_common::time::now_ms;
 
-use super::{history, inspect, signins, Line};
+use super::{agent_set, history, inspect, signins, Line};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use crate::backend::storage::vault_leases::LeaseRow;
@@ -166,6 +166,11 @@ pub fn ask(store: &Store, id: &str, agent: &str, uid: &str, asked_sites: &[Strin
         return no("this agent has no permanent identity a lease could name");
     }
     let row = inspect::entry_for(store, id, Some(agent)).map_err(Refusal::No)?;
+    if agent_set::is_unseen(store, &row.id) {
+        let why = "an agent set this login's value or site and the person has not looked at it yet, so no lease is given on it: the person sees it in the Vault pane first";
+        note(store, &row, agent, REFUSED, &asked_sites.join(", "), "refused", &reason, None);
+        return no(why);
+    }
     let outcome = tier_of(&row).and_then(|tier| if tier == TIER_TEST { Ok(()) } else { Err(Refusal::NeedsPerson) });
     let sites = match outcome.and_then(|()| sites_for(&row, asked_sites)) {
         Ok(sites) => sites,
@@ -226,7 +231,8 @@ pub enum Use {
 /// Looks for a lease of agent `uid` on entry `entry_id` for `origin` at `now`, and counts one sign-in against it. Any
 /// failure to read the store is "no lease": the person is asked.
 pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Use {
-    if uid.is_empty() {
+    // A login whose value or site an agent set and the person has not seen never goes ahead on silence, a lease included.
+    if uid.is_empty() || agent_set::is_unseen(store, entry_id) {
         return Use::None;
     }
     let Ok(held) = store.vault_leases_of(entry_id, uid, now) else { return Use::None };

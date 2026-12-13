@@ -164,3 +164,18 @@ fn a_lease_stops_when_the_person_takes_the_test_tag_off_or_flags_the_login_maste
     set_tags(&[TEST_TAG, MASTER_TAG]);
     assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None, "master wins");
 }
+
+#[test]
+fn a_login_an_agent_set_and_the_person_has_not_seen_is_not_leased_and_stops_a_lease_it_has() {
+    let s = store();
+    let id = test_login(&s);
+    ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap();
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)));
+    // An agent changes the login's site: the person has not seen that.
+    agent_set::mark_site(&s, &id, "Pulp");
+    assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None, "no sign-in goes ahead on silence");
+    let refused = ask(&s, &id, "Clamk", "u-2", &[], Some(WHY)).unwrap_err();
+    assert!(matches!(&refused, Refusal::No(why) if why.contains("not looked at it")), "{refused:?}");
+    assert!(agent_set::clear(&s, &id), "the person has now seen it");
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)), "and the lease holds again");
+}
