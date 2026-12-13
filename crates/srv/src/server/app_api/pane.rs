@@ -318,9 +318,8 @@ pub(crate) fn build_pane_meta(cmd: &CommandPaneOpenData) -> Result<MetaMapType, 
             meta.insert("view".to_string(), json!("browser"));
             meta.insert("url".to_string(), json!(url));
         }
-        // Tower, the read-only task manager. Opening one is harmless: its data
-        // goes only to the window (`tower.*` refuses agents).
-        "sysinfo" | "help" | "tower" => {
+        // Tower, the read-only task manager, and Move in's dry run: opening one is harmless.
+        "sysinfo" | "help" | "tower" | "move-in" => {
             meta.insert("view".to_string(), json!(cmd.view));
         }
         // The Media pane is folded into the Editor: a media request opens an
@@ -335,7 +334,7 @@ pub(crate) fn build_pane_meta(cmd: &CommandPaneOpenData) -> Result<MetaMapType, 
         "files" => files_meta(&mut meta, cmd)?,
         other => {
             return Err(format!(
-                "INVALID_VIEW: unsupported view '{other}' (expected editor/term/browser/sysinfo/help/media/files/tower)"
+                "INVALID_VIEW: unsupported view '{other}' (expected editor/term/browser/sysinfo/help/media/files/tower/move-in)"
             ));
         }
     }

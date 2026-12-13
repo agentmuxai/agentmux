@@ -1,0 +1,308 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where a dry run keeps what it found, so the next step and the person can read it back (§6.4, §13).
+//!
+//! One plan is one folder under the AgentMux data directory: `move-in/<plan-id>/`. It holds the plan
+//! itself as NDJSON (a header line, one line per session, a summary line) for the steps that read it, the
+//! inventory the panel showed, and nothing else. A later run writes a new plan folder and points
+//! `last.json` at it; no plan is ever edited in place, and the pointer is what "the last dry run" means.
+//! The files are written through a temporary name and a rename, so a crash leaves no half a plan that
+//! reads as one.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::inventory::Inventory;
+
+/// The folder under the data directory that holds every plan.
+pub const PLAN_ROOT: &str = "move-in";
+/// The pointer to the plan a later step reads.
+pub const LAST_JSON: &str = "last.json";
+/// The plan itself, one JSON object per line.
+pub const PLAN_NDJSON: &str = "plan.ndjson";
+/// The inventory the panel showed, as it was returned.
+pub const INVENTORY_JSON: &str = "inventory.json";
+
+/// The plan format's version. A reader that finds another one refuses it rather than guessing.
+pub const PLAN_VERSION: u32 = 1;
+
+/// The first line of a plan: which plan, when, on which system, and what the person consented to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanHeader {
+    pub kind: String,
+    pub version: u32,
+    pub plan_id: String,
+    pub created_ms: i64,
+    pub os: String,
+    pub consent: Consent,
+}
+
+/// What the person allowed in the panel. A later step reads it rather than asking again, and undo names
+/// what was created under it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Consent {
+    /// A model may label domains and write memory drafts. Off unless the person turned it on.
+    pub model: bool,
+    /// The store ids the person left checked.
+    pub tools: Vec<String>,
+    /// Folders the person added, beyond the known stores (repositories, a downloads folder).
+    pub extra_folders: Vec<String>,
+    /// Paths or globs never read.
+    pub exclusions: Vec<String>,
+}
+
+/// One line of a plan: a session the dry run found, or the closing summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PlanLine {
+    /// A session, read or refused, with what the inventory knows about it.
+    Session(PlanSession),
+    /// What the plan holds, in one line.
+    Summary(PlanSummary),
+}
+
+/// A session's line in the plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSession {
+    pub tool: String,
+    pub session_id: String,
+    pub path: String,
+    pub cwd: Option<String>,
+    pub started_ms: Option<i64>,
+    pub ended_ms: Option<i64>,
+    pub messages: usize,
+    pub bytes: u64,
+    /// `parsed`, `skipped` (a duplicate) or `failed` (with its reason).
+    pub state: String,
+    pub content_hash: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// The plan's closing line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSummary {
+    pub sessions: usize,
+    pub bytes: u64,
+    pub duplicates: usize,
+    pub failed: usize,
+}
+
+/// Where the plan a dry run wrote is, and the pointer a reader follows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanPaths {
+    pub dir: String,
+    pub plan: String,
+    pub inventory: String,
+}
+
+/// A plan folder's id: sortable (a later plan sorts after) and unique to the millisecond.
+pub fn new_plan_id(now_ms: i64) -> String {
+    format!("{now_ms}-{}", std::process::id())
+}
+
+/// The folder a plan id lives in.
+pub fn plan_dir(data_dir: &Path, plan_id: &str) -> PathBuf {
+    data_dir.join(PLAN_ROOT).join(plan_id)
+}
+
+/// Every line of `inventory` as the plan writes it.
+pub fn lines_of(inventory: &Inventory) -> Vec<PlanLine> {
+    let mut lines: Vec<PlanLine> = inventory
+        .sessions
+        .iter()
+        .map(|s| {
+            PlanLine::Session(PlanSession {
+                tool: s.tool.clone(),
+                session_id: s.session_id.clone(),
+                path: s.path.clone(),
+                cwd: s.cwd.clone(),
+                started_ms: s.started_ms,
+                ended_ms: s.ended_ms,
+                messages: s.messages,
+                bytes: s.bytes,
+                state: s.state.name().to_string(),
+                content_hash: s.content_hash.clone(),
+                reason: s.reason.clone(),
+            })
+        })
+        .collect();
+    lines.push(PlanLine::Summary(PlanSummary {
+        sessions: inventory.summary.sessions,
+        bytes: inventory.summary.bytes,
+        duplicates: inventory.summary.duplicates,
+        failed: inventory.summary.failed,
+    }));
+    lines
+}
+
+/// Write `inventory` as a plan under `data_dir/<PLAN_ROOT>/<plan-id>/` and point `last.json` at it.
+/// The files are written beside their names and renamed into place, so a reader never sees half of one.
+pub fn write(data_dir: &Path, inventory: &Inventory) -> std::io::Result<PlanPaths> {
+    let dir = plan_dir(data_dir, &inventory.plan_id);
+    std::fs::create_dir_all(&dir)?;
+    let mut body = String::new();
+    body.push_str(&serde_json::to_string(&PlanHeader {
+        kind: "plan".to_string(),
+        version: PLAN_VERSION,
+        plan_id: inventory.plan_id.clone(),
+        created_ms: inventory.created_ms,
+        os: inventory.os.clone(),
+        consent: inventory.consent.clone(),
+    })?);
+    body.push('\n');
+    for line in lines_of(inventory) {
+        body.push_str(&serde_json::to_string(&line)?);
+        body.push('\n');
+    }
+    let plan = dir.join(PLAN_NDJSON);
+    write_atomic(&plan, body.as_bytes())?;
+    let inventory_json = dir.join(INVENTORY_JSON);
+    write_atomic(&inventory_json, serde_json::to_string_pretty(inventory)?.as_bytes())?;
+    let last = data_dir.join(PLAN_ROOT).join(LAST_JSON);
+    write_atomic(
+        &last,
+        serde_json::to_string(&serde_json::json!({
+            "planId": inventory.plan_id,
+            "createdMs": inventory.created_ms,
+        }))?
+        .as_bytes(),
+    )?;
+    Ok(PlanPaths {
+        dir: dir.to_string_lossy().into_owned(),
+        plan: plan.to_string_lossy().into_owned(),
+        inventory: inventory_json.to_string_lossy().into_owned(),
+    })
+}
+
+/// The id of the most recent plan, when there is one.
+pub fn last_plan_id(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join(PLAN_ROOT).join(LAST_JSON)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("planId")?.as_str().map(str::to_string)
+}
+
+/// The inventory of the most recent plan, read back.
+pub fn read_last(data_dir: &Path) -> Option<Inventory> {
+    let id = last_plan_id(data_dir)?;
+    read(data_dir, &id)
+}
+
+/// The inventory of one plan, read back from its folder.
+pub fn read(data_dir: &Path, plan_id: &str) -> Option<Inventory> {
+    let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(INVENTORY_JSON)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Write `bytes` to `path` through `<path>.part`, renamed the moment it is complete.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // One temporary per call: two runs finishing together must not write the same part file.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let part = path.with_extension(format!(
+        "{}.{}.{}.part",
+        path.extension().and_then(|e| e.to_str()).unwrap_or(""),
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    {
+        let mut f = std::fs::File::create(&part)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&part, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::move_in::inventory::{Problem, RowState, SessionRow, Summary, ToolInventory};
+    use crate::backend::move_in::stores::Tool;
+
+    fn sample() -> Inventory {
+        Inventory {
+            plan_id: "p1".into(),
+            created_ms: 1_700_000_000_000,
+            os: "linux".into(),
+            consent: Consent { model: false, tools: vec!["claude_code".into()], extra_folders: Vec::new(), exclusions: Vec::new() },
+            tools: vec![ToolInventory {
+                tool: Tool::ClaudeCode,
+                label: "Claude Code".into(),
+                capability: "full".into(),
+                limit_note: "".into(),
+                found: true,
+                paths: vec!["/h/.claude/projects".into()],
+                sessions: 1,
+                parsed: 1,
+                skipped: 0,
+                bytes: 12,
+                started_ms: Some(10),
+                ended_ms: Some(20),
+                projects: vec!["/w/site".into()],
+            }],
+            sessions: vec![SessionRow {
+                tool: "claude_code".into(),
+                session_id: "s1".into(),
+                path: "/h/.claude/projects/x/s1.jsonl".into(),
+                cwd: Some("/w/site".into()),
+                started_ms: Some(10),
+                ended_ms: Some(20),
+                messages: 3,
+                bytes: 12,
+                state: RowState::Parsed,
+                content_hash: Some("abcdef01".into()),
+                reason: None,
+            }],
+            problems: vec![Problem { tool: "codex".into(), path: "/h/.codex/x.zst".into(), reason: "truncated".into() }],
+            summary: Summary { sessions: 1, parsed: 1, duplicates: 0, failed: 0, bytes: 12, projects: 1 },
+        }
+    }
+
+    #[test]
+    fn a_plan_round_trips_and_points_at_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let inv = sample();
+        let paths = write(dir.path(), &inv).unwrap();
+        assert!(std::path::Path::new(&paths.plan).exists());
+        assert_eq!(last_plan_id(dir.path()).as_deref(), Some("p1"));
+        assert_eq!(read_last(dir.path()).unwrap(), inv);
+        assert_eq!(read(dir.path(), "nope"), None);
+    }
+
+    #[test]
+    fn the_ndjson_is_a_header_lines_and_a_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let inv = sample();
+        write(dir.path(), &inv).unwrap();
+        let text = std::fs::read_to_string(plan_dir(dir.path(), "p1").join(PLAN_NDJSON)).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 3, "header, one session, summary");
+        assert_eq!((lines[0]["kind"].as_str(), lines[0]["version"].as_u64()), (Some("plan"), Some(1)));
+        assert_eq!(lines[1]["kind"], "session");
+        assert_eq!(lines[1]["contentHash"], "abcdef01");
+        assert_eq!((lines[2]["kind"].as_str(), lines[2]["sessions"].as_u64()), (Some("summary"), Some(1)));
+        assert_eq!(lines[0]["consent"]["model"], false);
+    }
+
+    #[test]
+    fn writing_the_same_plan_again_leaves_no_part_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let inv = sample();
+        write(dir.path(), &inv).unwrap();
+        write(dir.path(), &inv).unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(plan_dir(dir.path(), "p1"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+}

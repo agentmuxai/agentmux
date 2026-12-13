@@ -364,6 +364,22 @@ const VIEWS: &[View] = &[
         ],
     },
     View {
+        id: "move-in",
+        pane_view: Some("move-in"),
+        label_key: "deeplinks.views.moveIn",
+        icon: "truck-ramp-box",
+        build: 1,
+        effect: Effect::None,
+        sensitivity: Sensitivity::Private,
+        agent: AgentRule::Yes,
+        surfaces: &["desktop", "web"],
+        command: None,
+        prefix: false,
+        requires_place: false,
+        places: &[
+        ],
+    },
+    View {
         id: "sysinfo",
         pane_view: Some("sysinfo"),
         label_key: "deeplinks.views.sysinfo",

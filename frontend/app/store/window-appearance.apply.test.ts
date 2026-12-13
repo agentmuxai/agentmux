@@ -62,6 +62,7 @@ import * as configModule from "./config-signals";
 import { ObjectService } from "./services";
 import * as identityModule from "./window-identity";
 import { __resetWindowThemeForTests, applyTheme, currentWindowTheme, settledWindowTheme, syncWindowTheme } from "./window-appearance";
+import { setThemeScopeActive } from "./theme-scope";
 
 type IdentityMock = typeof identityModule & { __setMuxWindow: (w: { meta?: Record<string, unknown> }) => void };
 type ConfigMock = typeof configModule & { __setSettings: (s: Record<string, unknown>) => void };
@@ -100,6 +101,66 @@ beforeEach(() => {
 
 afterEach(() => {
     vi.useRealTimers();
+});
+
+describe("scoped first frame (section 4.8)", () => {
+    it("themes the on-screen scopes in the click, then hoists the theme to <html> after the paint", async () => {
+        const header = document.createElement("div");
+        header.setAttribute("data-theme-scope", "");
+        const tab = document.createElement("div");
+        tab.setAttribute("data-theme-scope", "");
+        document.body.append(header, tab);
+        try {
+            applyTheme("omarchy-lupine");
+            expect(header.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(tab.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(root.hasAttribute("data-theme")).toBe(false);
+            await paint();
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(header.hasAttribute("data-theme")).toBe(false);
+            expect(tab.hasAttribute("data-theme")).toBe(false);
+        } finally {
+            header.remove();
+            tab.remove();
+        }
+    });
+
+    it("a tab shown between the click and the hoist is themed before it paints, and the one left keeps none", async () => {
+        const first = document.createElement("div");
+        const second = document.createElement("div");
+        document.body.append(first, second);
+        try {
+            setThemeScopeActive(first, true);
+            applyTheme("omarchy-lupine");
+            expect(first.getAttribute("data-theme")).toBe("omarchy-lupine");
+            setThemeScopeActive(first, false);
+            setThemeScopeActive(second, true);
+            expect(second.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(first.hasAttribute("data-theme")).toBe(false);
+            await paint();
+            expect(second.hasAttribute("data-theme")).toBe(false);
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+        } finally {
+            first.remove();
+            second.remove();
+        }
+    });
+
+    it("keeps <html>'s polarity in step when a scoped click flips light and dark", async () => {
+        const tab = document.createElement("div");
+        document.body.append(tab);
+        try {
+            setThemeScopeActive(tab, true);
+            applyTheme("omarchy-white");
+            expect(root.getAttribute("data-theme-polarity")).toBe("light");
+            expect(tab.getAttribute("data-theme-polarity")).toBe("light");
+            applyTheme("omarchy-nord");
+            expect(root.hasAttribute("data-theme-polarity")).toBe(false);
+            await paint();
+        } finally {
+            tab.remove();
+        }
+    });
 });
 
 describe("applyTheme (phase A and phase B)", () => {

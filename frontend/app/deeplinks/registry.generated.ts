@@ -669,6 +669,30 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             places: []
         },
         {
+            id: "move-in",
+            labelKey: "deeplinks.views.moveIn",
+            icon: "truck-ramp-box",
+            build: 1,
+            effect: "none",
+            sensitivity: "private",
+            agent: "yes",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            keywords: [
+                "history",
+                "import",
+                "migrate",
+                "export",
+                "claude",
+                "codex",
+                "cursor"
+            ],
+            group: "views",
+            places: []
+        },
+        {
             id: "sysinfo",
             labelKey: "deeplinks.views.sysinfo",
             icon: "chart-line",

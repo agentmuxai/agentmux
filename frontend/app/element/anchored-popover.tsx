@@ -38,6 +38,7 @@ import { fadeOutCopy } from "@/app/element/exit-copy";
 import type { EnterKind } from "@/app/motion/primitives";
 import { useMotion } from "@/app/motion/solid";
 import { useHiddenTabMarker, usePaneOverlay } from "@/app/platform/pane-overlay";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { holdBottomEdge } from "@/app/util/hold-bottom-edge";
 import { computeMenuPosition } from "@/app/util/menu-position";
 import { autoUpdate, type Placement } from "@floating-ui/dom";
@@ -293,7 +294,8 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     return (
         <Portal>
             <div
-                ref={registerShell}
+                ref={(el) => { registerShell(el); setThemeScopeActive(el, true); }}
+                data-theme-scope
                 class={`anchored-popover${props.shellClass ? ` ${props.shellClass}` : ""}`}
                 style={shellStyle()}
                 data-pane-overlay data-operator-only={props.operatorOnly ? "" : undefined}

@@ -271,6 +271,11 @@
 /api/v1/message-flow	open
 /api/v1/message-stats	open
 /api/v1/model/x/x	open
+/api/v1/move-in/	open
+/api/v1/move-in/inventory	open
+/api/v1/move-in/more	open
+/api/v1/move-in/status	open
+/api/v1/move-in/stores	open
 /api/v1/muxspect/background-tasks	open
 /api/v1/muxspect/browsers	open
 /api/v1/muxspect/conversations	open

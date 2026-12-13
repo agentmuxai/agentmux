@@ -62,16 +62,17 @@ fn asking_again_returns_the_lease_it_holds() {
 }
 
 #[test]
-fn a_real_account_needs_the_person_and_a_master_login_never_leases() {
+fn a_real_account_waits_for_the_person_and_a_master_login_never_leases() {
     let s = store();
     let real = login(&s, "Work login", &[], &[("site", SITE), ("username", "me")]);
-    assert_eq!(ask(&s, &real, "Pulp", "u-1", &[], Some(WHY)).unwrap_err(), Refusal::NeedsPerson);
+    assert!(matches!(ask(&s, &real, "Pulp", "u-1", &[], Some(WHY)).unwrap_err(), Refusal::Pending(_)));
     let master = login(&s, "Root login", &[MASTER_TAG, TEST_TAG], &[("site", SITE), ("username", "root")]);
     let refused = ask(&s, &master, "Pulp", "u-1", &[], Some(WHY)).unwrap_err();
     assert!(matches!(&refused, Refusal::No(why) if why.contains("master")), "{refused:?}: master wins over a test tag");
     assert!(s.vault_leases_live(now_ms()).unwrap().is_empty());
     let log = s.vault_activity_list(10).unwrap();
-    assert_eq!(log.iter().filter(|a| a.action == REFUSED).count(), 2, "each refusal is a history line");
+    assert_eq!(log.iter().filter(|a| a.action == REFUSED).count(), 1, "a refusal is a history line");
+    assert_eq!(log.iter().filter(|a| a.action == ASKED).count(), 1, "and so is the question to the person");
 }
 
 #[test]

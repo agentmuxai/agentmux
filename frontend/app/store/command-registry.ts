@@ -166,6 +166,13 @@ function registerOpenCommands(): void {
     // Settings, the Vault, Connectors, Memory, Kanban, the Swarm, System Info and Files: from the deep-link registry.
     for (const entry of destinationCommands()) commandRegistry.register(entry);
     commandRegistry.register({
+        id: "open:move-in",
+        get label() { return t("cmd.open.moveIn"); },
+        category: "Open",
+        icon: "truck-ramp-box",
+        execute: (opts) => openPane({ meta: { view: "move-in" } }, opts?.forceNew),
+    });
+    commandRegistry.register({
         id: "open:tower",
         get label() { return t("cmd.open.tower"); },
         category: "Open",

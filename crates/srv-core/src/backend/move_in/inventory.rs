@@ -1,0 +1,545 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The dry run's inventory (§6.4): what each known store holds, how much of it parses, which sessions
+//! are duplicates, and what could not be read — a report and a plan, with nothing written to the stores
+//! and nothing imported.
+//!
+//! The scan is pure: it reads, and the only files a run creates are the plan's own, written by
+//! [`plan::write`](super::plan::write) after the scan returns. That is what makes a dry run re-runnable
+//! and safe.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::parsers;
+use super::plan::{self, Consent};
+use super::session::Session;
+use super::stores::{self, Home, Tool};
+
+/// The most a source file may be for a dry run to read it (the import's own cap, §13). A file over it is
+/// listed, not sampled: a sample could not be proven lossless.
+pub const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// What to scan.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub home: Home,
+    /// Folders the person added: repositories (for Aider) and a folder holding export zips.
+    pub extra_folders: Vec<PathBuf>,
+    /// Folders or paths never read, matched as path prefixes.
+    pub exclusions: Vec<String>,
+    /// The stores the person left checked. Empty means every store.
+    pub tools: Vec<Tool>,
+    /// The consent record the plan keeps.
+    pub consent: Consent,
+    /// A stable time for the plan id and `createdMs` (tests pass one).
+    pub now_ms: i64,
+}
+
+/// The inventory a dry run reports and writes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inventory {
+    pub plan_id: String,
+    pub created_ms: i64,
+    pub os: String,
+    pub consent: Consent,
+    pub tools: Vec<ToolInventory>,
+    pub sessions: Vec<SessionRow>,
+    pub problems: Vec<Problem>,
+    pub summary: Summary,
+}
+
+/// One tool's line in the panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolInventory {
+    pub tool: Tool,
+    pub label: String,
+    /// `full`, `pinned`, `partial` or `binary` (§6.3).
+    pub capability: String,
+    /// Why the capability is not `full`, for the person.
+    pub limit_note: String,
+    pub found: bool,
+    /// The paths the scan read (or looked for).
+    pub paths: Vec<String>,
+    pub sessions: usize,
+    pub parsed: usize,
+    pub skipped: usize,
+    pub bytes: u64,
+    pub started_ms: Option<i64>,
+    pub ended_ms: Option<i64>,
+    /// The distinct working folders (or projects) the sessions name.
+    pub projects: Vec<String>,
+}
+
+/// One session the scan found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRow {
+    pub tool: String,
+    pub session_id: String,
+    pub path: String,
+    pub cwd: Option<String>,
+    pub started_ms: Option<i64>,
+    pub ended_ms: Option<i64>,
+    pub messages: usize,
+    pub bytes: u64,
+    pub state: RowState,
+    pub content_hash: Option<String>,
+    /// Why it was skipped or could not be read.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RowState {
+    Parsed,
+    Skipped,
+    Failed,
+}
+
+impl RowState {
+    pub fn name(self) -> &'static str {
+        match self {
+            RowState::Parsed => "parsed",
+            RowState::Skipped => "skipped",
+            RowState::Failed => "failed",
+        }
+    }
+}
+
+/// Something the scan could not read, with the reason the person sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Problem {
+    pub tool: String,
+    pub path: String,
+    pub reason: String,
+}
+
+/// The panel's totals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub sessions: usize,
+    pub parsed: usize,
+    pub duplicates: usize,
+    pub failed: usize,
+    pub bytes: u64,
+    pub projects: usize,
+}
+
+/// Run the scan. Reads the known stores (and the person's folders), parses what it can, and returns the
+/// inventory. No store is written; the plan is written by the caller.
+pub fn scan(request: &Request) -> Inventory {
+    let now = request.now_ms;
+    let mut inventory = Inventory {
+        plan_id: plan::new_plan_id(now),
+        created_ms: now,
+        os: request.home.os.name().to_string(),
+        consent: request.consent.clone(),
+        tools: Vec::new(),
+        sessions: Vec::new(),
+        problems: Vec::new(),
+        summary: Summary::default(),
+    };
+    let wanted: Vec<Tool> = if request.tools.is_empty() { Tool::ALL.to_vec() } else { request.tools.clone() };
+    let stores = stores::discover(&request.home);
+    // A session's content hash names the session: the same hash found twice is one session imported
+    // once, and the second copy is named in the inventory (§7.2).
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for tool in wanted {
+        let store = stores.iter().find(|s| s.tool == tool);
+        let mut scanned = scan_tool(tool, store, request, &mut seen);
+        inventory.summary.sessions += scanned.line.sessions;
+        inventory.summary.parsed += scanned.line.parsed;
+        inventory.summary.duplicates += scanned.line.skipped;
+        inventory.summary.bytes += scanned.line.bytes;
+        inventory.sessions.append(&mut scanned.rows);
+        inventory.problems.append(&mut scanned.problems);
+        inventory.tools.push(scanned.line);
+    }
+    inventory.summary.failed = inventory.sessions.iter().filter(|r| r.state == RowState::Failed).count();
+    inventory.summary.projects = inventory
+        .sessions
+        .iter()
+        .filter_map(|r| r.cwd.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    inventory
+}
+
+/// One tool's part of a scan: its rows, the reasons it could not read some sources, and its panel line.
+struct ToolScan {
+    line: ToolInventory,
+    rows: Vec<SessionRow>,
+    problems: Vec<Problem>,
+}
+
+/// Scan one tool's store: every session file it has, parsed, hashed, and deduplicated against `seen`.
+fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen: &mut HashMap<String, String>) -> ToolScan {
+    let mut rows: Vec<SessionRow> = Vec::new();
+    let mut problems: Vec<Problem> = Vec::new();
+    // The bytes a tool holds are its sources' sizes, counted once: one export zip is one file even
+    // when it holds many conversations.
+    let mut sources_seen: BTreeMap<String, u64> = BTreeMap::new();
+    let sources = match tool {
+        Tool::Aider | Tool::Exports => sources_in_extra_folders(tool, request),
+        _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
+    };
+    for source in sources {
+        if excluded(&source, &request.exclusions) {
+            continue;
+        }
+        let bytes = size_of(&source);
+        sources_seen.insert(source.to_string_lossy().into_owned(), bytes);
+        if bytes > MAX_SOURCE_BYTES {
+            problems.push(Problem {
+                tool: tool.id().to_string(),
+                path: source.to_string_lossy().into_owned(),
+                reason: format!("larger than the {} GiB import cap", MAX_SOURCE_BYTES / (1024 * 1024 * 1024)),
+            });
+            rows.push(row(tool, &source, bytes, RowState::Failed, None, Some("larger than the import cap")));
+            continue;
+        }
+        let parsed = parsers::parse_into(tool, &source, &mut |session| {
+            rows.push(session_row(tool, &source, &session, seen));
+        });
+        match parsed {
+            Ok(()) => {}
+            Err(reason) => {
+                problems.push(Problem {
+                    tool: tool.id().to_string(),
+                    path: source.to_string_lossy().into_owned(),
+                    reason: reason.clone(),
+                });
+                rows.push(row(tool, &source, bytes, RowState::Failed, None, Some(&reason)));
+            }
+        }
+    }
+
+    let paths = store
+        .map(|s| s.paths.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let mut projects: BTreeMap<String, ()> = BTreeMap::new();
+    for r in &rows {
+        if let Some(cwd) = &r.cwd {
+            projects.insert(cwd.clone(), ());
+        }
+    }
+    let line = ToolInventory {
+        tool,
+        label: tool.label().to_string(),
+        capability: tool.capability().name().to_string(),
+        limit_note: tool.limit_note().to_string(),
+        found: store.map(|s| s.found).unwrap_or(false) || !rows.is_empty(),
+        paths,
+        sessions: rows.len(),
+        parsed: rows.iter().filter(|r| r.state == RowState::Parsed).count(),
+        skipped: rows.iter().filter(|r| r.state == RowState::Skipped).count(),
+        bytes: sources_seen.values().sum(),
+        started_ms: rows.iter().filter_map(|r| r.started_ms).min(),
+        ended_ms: rows.iter().filter_map(|r| r.ended_ms).max(),
+        projects: projects.keys().cloned().collect(),
+    };
+    ToolScan { line, rows, problems }
+}
+
+/// A parsed session's row: its hash decides whether it is the first copy or a duplicate.
+fn session_row(tool: Tool, source: &Path, session: &Session, seen: &mut HashMap<String, String>) -> SessionRow {
+    let hash = session.content_hash();
+    let duplicate_of = seen.insert(hash.clone(), session.path.clone());
+    let state = if duplicate_of.is_some() { RowState::Skipped } else { RowState::Parsed };
+    let reason = duplicate_of.map(|p| format!("duplicate of {p}"));
+    let mut drawn = row(tool, source, session.bytes, state, Some(hash), reason.as_deref());
+    let (started, ended) = session.date_range();
+    drawn.session_id = session.session_id.clone();
+    drawn.cwd = session.cwd.clone();
+    drawn.started_ms = started;
+    drawn.ended_ms = ended;
+    drawn.messages = session.messages.len();
+    drawn
+}
+
+/// A row's skeleton: the fields the parser fills in later.
+fn row(tool: Tool, source: &Path, bytes: u64, state: RowState, hash: Option<String>, reason: Option<&str>) -> SessionRow {
+    SessionRow {
+        tool: tool.id().to_string(),
+        session_id: parsers::session_id_of(tool, source),
+        path: source.to_string_lossy().into_owned(),
+        cwd: None,
+        started_ms: None,
+        ended_ms: None,
+        messages: 0,
+        bytes,
+        state,
+        content_hash: hash,
+        reason: reason.map(str::to_string),
+    }
+}
+
+/// The sources of a repository-level or export store: the folders the person added, one level deep for
+/// repositories, and the zips directly inside them.
+fn sources_in_extra_folders(tool: Tool, request: &Request) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for folder in &request.extra_folders {
+        if !folder.is_dir() {
+            // A zip picked directly is an export the person chose.
+            if tool == Tool::Exports && parsers::looks_like_export(folder) {
+                out.push(folder.clone());
+            }
+            continue;
+        }
+        match tool {
+            Tool::Aider => {
+                for dir in [folder.clone()].into_iter().chain(one_level_of(folder)) {
+                    let history = dir.join(".aider.chat.history.md");
+                    if history.is_file() {
+                        out.push(history);
+                    }
+                }
+            }
+            Tool::Exports => {
+                if let Ok(entries) = std::fs::read_dir(folder) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        // Only a zip that holds a conversations.json: another zip is not an export.
+                        if parsers::looks_like_export(&path) {
+                            out.push(path);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The folders directly under `dir` (one level: a person's projects folder, not a walk of the home).
+fn one_level_of(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The size of a file or of every file in a session folder.
+fn size_of(path: &Path) -> u64 {
+    if path.is_file() {
+        return std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    }
+    walk_size(path, 0)
+}
+
+fn walk_size(dir: &Path, depth: usize) -> u64 {
+    if depth > 4 {
+        return 0;
+    }
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| {
+                    let p = e.path();
+                    if p.is_dir() {
+                        walk_size(&p, depth + 1)
+                    } else {
+                        std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0)
+                    }
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Whether a source is inside a folder the person excluded. Compared as path prefixes, with `\` and `/`
+/// read alike so a path works whichever system wrote it.
+fn excluded(path: &Path, exclusions: &[String]) -> bool {
+    let p = path.to_string_lossy().replace('\\', "/");
+    exclusions.iter().any(|e| {
+        let e = e.trim_end_matches(['/', '\\']).replace('\\', "/");
+        !e.is_empty() && (p == e || p.starts_with(&format!("{e}/")))
+    })
+}
+
+/// A parsed session as the canonical form, exposed for the importer and the tests.
+pub fn canonical(session: &Session) -> Session {
+    session.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::move_in::stores::Os;
+
+    fn request(home: &Path, now: i64) -> Request {
+        Request {
+            home: Home::for_os(Os::Linux, home),
+            extra_folders: Vec::new(),
+            exclusions: Vec::new(),
+            tools: Vec::new(),
+            consent: Consent::default(),
+            now_ms: now,
+        }
+    }
+
+    /// A Claude Code store with two sessions: one recorded twice (a duplicate file) and one that does
+    /// not parse.
+    fn claude_home(dir: &Path) -> PathBuf {
+        let projects = dir.join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        let line = |uuid: &str| {
+            format!(
+                r#"{{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","uuid":"{uuid}","message":{{"role":"user","content":"hello"}}}}"#
+            )
+        };
+        std::fs::write(projects.join("s1.jsonl"), format!("{}\n", line("a"))).unwrap();
+        std::fs::write(projects.join("s1-copy.jsonl"), format!("{}\n", line("a"))).unwrap();
+        std::fs::write(projects.join("broken.jsonl"), "not json at all\n").unwrap();
+        dir.to_path_buf()
+    }
+
+    #[test]
+    fn the_scan_counts_parses_and_names_duplicates_and_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = claude_home(dir.path());
+        let inv = scan(&request(&home, 1_700_000_000_000));
+        let claude = inv.tools.iter().find(|t| t.tool == Tool::ClaudeCode).unwrap();
+        assert!(claude.found);
+        assert_eq!(claude.sessions, 3);
+        assert_eq!((claude.parsed, claude.skipped), (1, 1), "one parsed, one duplicate, one failed");
+        assert_eq!(inv.summary.sessions, 3);
+        assert_eq!(inv.summary.duplicates, 1);
+        assert_eq!(inv.summary.failed, 1);
+        assert_eq!(inv.problems.len(), 1, "the broken file has a reason");
+        assert_eq!(inv.summary.projects, 1);
+        assert_eq!(claude.projects, vec!["/work/site"]);
+        // A second store with nothing in it is reported as looked for, not parsed.
+        let codex = inv.tools.iter().find(|t| t.tool == Tool::Codex).unwrap();
+        assert!(!codex.found);
+        assert_eq!(codex.sessions, 0);
+    }
+
+    #[test]
+    fn an_empty_store_gives_an_empty_inventory_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let inv = scan(&request(dir.path(), 1));
+        assert_eq!(inv.sessions.len(), 0);
+        assert_eq!(inv.tools.len(), Tool::ALL.len(), "every tool still gets a line");
+        assert_eq!(inv.plan_id, format!("1-{}", std::process::id()));
+    }
+
+    #[test]
+    fn an_excluded_folder_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = claude_home(dir.path());
+        let mut req = request(&home, 1);
+        req.exclusions = vec![home.join(".claude").to_string_lossy().into_owned()];
+        let inv = scan(&req);
+        assert!(inv.sessions.is_empty(), "{:?}", inv.sessions);
+    }
+
+    #[test]
+    fn the_scan_writes_nothing_to_the_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = claude_home(dir.path());
+        let before = listing(&home);
+        scan(&request(&home, 1));
+        assert_eq!(listing(&home), before, "a dry run reads only");
+    }
+
+    /// Every path under `dir` with its size, for the no-writes test.
+    fn listing(dir: &Path) -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    out.push((p.to_string_lossy().into_owned(), std::fs::metadata(&p).unwrap().len()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_folder_the_person_added_is_read_for_repositories_one_level_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let repos = dir.path().join("work");
+        std::fs::create_dir_all(repos.join("site")).unwrap();
+        std::fs::write(repos.join("site").join(".aider.chat.history.md"), AIDER).unwrap();
+        let mut req = request(dir.path(), 1);
+        req.extra_folders = vec![repos];
+        req.tools = vec![Tool::Aider];
+        let inv = scan(&req);
+        assert_eq!(inv.sessions.len(), 1);
+        assert!(inv.sessions[0].path.ends_with("site/.aider.chat.history.md") || inv.sessions[0].path.contains("site"));
+        assert_eq!(inv.tools[0].projects.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_two_tools_used_is_one_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::write(
+            projects.join("s1.jsonl"),
+            r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"hi"}}"#,
+        )
+        .unwrap();
+        let sessions = dir.path().join(".codex").join("sessions").join("2026").join("12").join("01");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join("rollout-x.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"c1","cwd":"/work/site"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-01T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let inv = scan(&request(dir.path(), 1));
+        assert_eq!(inv.summary.projects, 1, "{:?}", inv.tools.iter().map(|t| (t.tool, &t.projects)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn another_zip_in_a_folder_is_not_an_export_and_not_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("downloads");
+        std::fs::create_dir_all(&docs).unwrap();
+        let other = docs.join("photos.zip");
+        {
+            let file = std::fs::File::create(&other).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, b"not a conversation").unwrap();
+            zip.finish().unwrap();
+        }
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Exports];
+        req.extra_folders = vec![docs];
+        let inv = scan(&req);
+        assert!(inv.sessions.is_empty(), "{:?}", inv.sessions);
+        assert!(inv.problems.is_empty(), "{:?}", inv.problems);
+    }
+
+    const AIDER: &str = "# aider chat started at 2026-05-20 10:00:00\n\n#### add a test\n\n> Tokens: 1k sent\n\n#### now the fix\n";
+}

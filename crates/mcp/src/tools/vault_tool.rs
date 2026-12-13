@@ -68,7 +68,7 @@ async fn share(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String
 }
 
 /// `lease`: ask to be able to sign in with a login without being asked each time. A test account gives its lease at once;
-/// any other login is the person's to switch on. The answer names the lease and its limits, never a user name or a password.
+/// any other login waits for the person's card in the Vault pane (the answer is `pending`). The answer names the lease and its limits, never a user name or a password.
 async fn lease(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
     let id = arguments.get("id").and_then(Value::as_str).unwrap_or("").trim();
     if id.is_empty() {

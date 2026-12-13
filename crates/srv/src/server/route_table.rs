@@ -44,6 +44,7 @@ pub(super) struct Declared {
 /// Every group declared with `declared_routes!`.
 pub(super) const GROUPS: &[&[Declared]] = &[
     super::vault_routes::VAULT_ROUTES,
+    super::move_in_routes::MOVE_IN_ROUTES,
     super::routes::REACTIVE_ROUTES,
     super::routes::BUS_ROUTES,
     super::routes::AGENT_API_ROUTES,
