@@ -28,16 +28,24 @@ pub(super) fn spawn_in_own_group(cmd: tokio::process::Command, cli_path: &str) -
 fn claim_attempt(state: &std::sync::Arc<crate::state::AppState>) -> u64 {
     let _ = super::cli_login::cancel_cli_login(state);
     let generation = state.cli_login_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    mark_starting(&state.cli_login_starting, generation);
+    mark_starting(&STARTING, generation);
     generation
 }
+
+/// The attempt that has claimed a login but not started its CLI yet (it is waiting for the user's login PATH), or 0. A cancel
+/// clears it and a newer attempt replaces it, so the waiting start can tell it is no longer wanted.
+static STARTING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn mark_starting(starting: &std::sync::atomic::AtomicU64, generation: u64) {
     starting.store(generation, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// A cancel (or a newer attempt) while this one waited for the login PATH leaves nothing to start.
-pub(super) fn clear_starting(starting: &std::sync::atomic::AtomicU64) {
+pub(super) fn cancel_starting() {
+    clear_starting(&STARTING);
+}
+
+fn clear_starting(starting: &std::sync::atomic::AtomicU64) {
     starting.store(0, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -57,7 +65,7 @@ pub(super) async fn begin_attempt(
 ) -> Option<(u64, std::collections::HashMap<String, String>)> {
     let generation = claim_attempt(state);
     let env = login_env(args).await;
-    take_starting(&state.cli_login_starting, generation).then_some((generation, env))
+    take_starting(&STARTING, generation).then_some((generation, env))
 }
 
 /// Whether a login CLI should be given the user's login-shell PATH: the caller did not set a PATH of its own, and this app's

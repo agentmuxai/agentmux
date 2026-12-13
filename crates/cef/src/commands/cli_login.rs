@@ -946,7 +946,7 @@ fn redact_url_query(url: &str) -> String {
 /// `spawn_blocking` task that doesn't react to outer-task abort.
 pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     // An attempt still waiting to start its CLI is not wanted any more.
-    group::clear_starting(&state.cli_login_starting);
+    group::cancel_starting();
     // Pipe path.
     let sender = {
         let mut stored = state.cli_login_cancel.lock();
