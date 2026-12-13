@@ -492,6 +492,7 @@ pub fn is_sensitive_message(msg: &str) -> bool {
 /// stop-or-not by cross-referencing `TRUST`/`SIG` itself — an authoritative,
 /// server-computed field is harder to argue around via prompt injection than
 /// asking the reading LLM to do that inference live.
+#[cfg(test)]
 pub fn wrap_jekt_message(
     msg: &str,
     source_agent: Option<&str>,
@@ -508,25 +509,7 @@ pub fn wrap_jekt_message(
     priority: &str,
     held_sent_at_ms: Option<i64>,
 ) -> String {
-    wrap_jekt_message_with_files(
-        msg,
-        source_agent,
-        target_agent,
-        effective_tier,
-        delivery_tier,
-        sig_verified,
-        reagent_verified,
-        false,
-        lan_verified,
-        channel_verified,
-        wan_instance,
-        requires_stop,
-        msg_id,
-        priority,
-        held_sent_at_ms,
-        None,
-        false,
-    )
+    Marker { msg, source_agent, target_agent, effective_tier, delivery_tier, sig_verified, reagent_verified, lan_verified, channel_verified, wan_instance, requires_stop, msg_id, priority, held_sent_at_ms, ..Default::default() }.wrap()
 }
 
 /// How far a jekt's sender is trusted: the marker's `TRUST=` label, and the
@@ -576,27 +559,19 @@ pub fn jekt_trust(
 /// check held and the request names the instance, `Some(false)` when a check was made and failed,
 /// `None` off the WAN tier or when nothing was checked.
 pub fn wan_verdict(req: &super::types::InjectionRequest, delivery_tier: &str) -> Option<bool> {
-    if delivery_tier != "wan" {
-        return None;
-    }
-    match req.wan_verified {
-        Some(true) if req.wan_instance.is_some() => Some(true),
-        Some(false) => Some(false),
-        _ => None,
-    }
+    request_marker(req, delivery_tier).wan_verdict()
 }
 
-/// Whether this message's envelope was admitted as a service by this machine's registry (Jekt v2 part 4).
-fn is_service(req: &super::types::InjectionRequest) -> bool {
-    req.v2.as_ref().is_some_and(|d| d.service.is_some())
+/// The [`Marker`] a request's audit line and record are made from: the same fields a delivery's marker has, for `delivery_tier`.
+fn request_marker<'a>(req: &'a super::types::InjectionRequest, delivery_tier: &'a str) -> Marker<'a> {
+    Marker { delivery_tier, ..Marker::from_request(req, "", "", false, "") }
 }
 
 /// How a delivery travelled and how far its sender was proven, for its audit line: the delivery tier (`host`, `channel`,
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let trust = if is_service(req) { crate::backend::message_origin::OriginTrust::ServiceVerified } else { jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other()) };
-    (tier.to_string(), trust.label().to_string())
+    (tier.to_string(), request_marker(req, tier).trust().label().to_string())
 }
 
 /// Where a jekt came from, as the record of it stores it (`message_origin`),
@@ -617,7 +592,7 @@ pub fn jekt_origin(
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    origin.trust = Some(if is_service(req) { crate::backend::message_origin::OriginTrust::ServiceVerified } else { jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()) });
+    origin.trust = Some(request_marker(req, delivery_tier).trust());
     if let Some(person) = req.lan_person.as_ref().filter(|_| delivery_tier == "lan") {
         origin.person = Some(crate::backend::message_origin::OriginPerson { id: person.id.clone(), name: person.name.clone(), relation: person.relation });
         origin.paired = person.paired.then_some(true);
@@ -648,58 +623,6 @@ pub fn jekt_origin(
     origin
 }
 
-/// [`wrap_jekt_message`] for a jekt that was sent with files
-/// (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §6.2): the marker gains
-/// `FILES=<n delivered>`, and srv's own text for them (the
-/// `<attached_files>` list, or why there is none) follows the message
-/// inside the block. Only srv writes that list: the sender's text has its
-/// list tags quoted ([`neutralize_file_lists`]), on every jekt.
-#[allow(clippy::too_many_arguments)]
-pub fn wrap_jekt_message_with_files(
-    msg: &str,
-    source_agent: Option<&str>,
-    target_agent: &str,
-    effective_tier: &str,
-    delivery_tier: &str,
-    sig_verified: Option<bool>,
-    reagent_verified: Option<bool>,
-    reagent_expired: bool,
-    lan_verified: Option<bool>,
-    channel_verified: Option<bool>,
-    wan_instance: Option<&super::types::WanInstanceInfo>,
-    requires_stop: bool,
-    msg_id: &str,
-    priority: &str,
-    held_sent_at_ms: Option<i64>,
-    files: Option<&super::types::FilesDelivery>,
-    reply_none: bool,
-) -> String {
-    wrap_jekt_message_full(
-        msg,
-        source_agent,
-        target_agent,
-        effective_tier,
-        delivery_tier,
-        sig_verified,
-        reagent_verified,
-        reagent_expired,
-        lan_verified,
-        channel_verified,
-        wan_instance,
-        false,
-        requires_stop,
-        msg_id,
-        priority,
-        held_sent_at_ms,
-        files,
-        reply_none,
-        None,
-        false,
-        None,
-        None,
-    )
-}
-
 /// The marker's `SIG=` field for a review notification signed by muxreview's key.
 fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &'static str {
     match reagent_verified {
@@ -710,13 +633,10 @@ fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &
     }
 }
 
-/// A service this machine's registry admitted has its own `TRUST=` label and a `SERVICE=` field, from the checked envelope and
-/// nowhere else (Jekt v2 part 4, section 4); any other message keeps the label it was given and has no such field.
-fn service_marker<'a>(v2: Option<&crate::backend::jekt_v2::Delivery>, trust: &'a str) -> (&'a str, String) {
-    match v2.and_then(|d| d.service.as_deref()) {
-        Some(admitted) => (crate::backend::message_origin::OriginTrust::ServiceVerified.label(), format!(" SERVICE={}", marker_field(&admitted.name))),
-        None => (trust, String::new()),
-    }
+/// A service this machine's registry admitted has a `SERVICE=` field (and its own `TRUST=` label, from [`Marker::trust`]), from the
+/// checked envelope and nowhere else (Jekt v2 part 4, section 4); any other message has no such field.
+fn service_field(v2: Option<&crate::backend::jekt_v2::Delivery>) -> String {
+    v2.and_then(|d| d.service.as_deref()).map(|admitted| format!(" SERVICE={}", marker_field(&admitted.name))).unwrap_or_default()
 }
 
 /// The marker's version and the fields a checked Jekt v2 envelope sets (draft 4.1): its kind before the reply expectation and,
@@ -785,94 +705,104 @@ fn sender_marker(source_agent: Option<&str>, delivery_tier: &str, reagent_verifi
     (from, from_is_agent)
 }
 
-/// [`wrap_jekt_message_with_files`] for a fire of this AgentMux's own scheduler: the marker also names the job and who it
-/// runs for (`JOB=` and `FOR=`), from [`super::types::SchedulerFire`], which srv set and no sender can.
+/// Everything a marker block is made from, and the one way to make it: a live delivery, a held message's preview (`inbox`), the
+/// echo to a sender and the audit line all build a `Marker` and ask it, so none of them can say something the others do not.
+/// [`Marker::from_request`] fills it from a request; a field left out reads as nothing known (no verdict, no file, no job).
 ///
-/// `unproven` is [`InjectionRequest::unproven`](super::types::InjectionRequest): a message with no sender identity at
-/// all, from this computer's `agentmux jekt` endpoint without a token (tmux support spec §7.2). Its marker names its
-/// sender `?local-program` — a name no agent id can be, so no reply hint follows — and the human line reads "a local
-/// program (unproven)": a pane showing only `TRUST=self-declared`/`FROM=unknown` made an anonymous local process look
-/// like an agent called "unknown".
-#[allow(clippy::too_many_arguments)]
-pub fn wrap_jekt_message_full(
-    msg: &str,
-    source_agent: Option<&str>,
-    target_agent: &str,
-    effective_tier: &str,
-    delivery_tier: &str,
-    sig_verified: Option<bool>,
-    reagent_verified: Option<bool>,
-    reagent_expired: bool,
-    lan_verified: Option<bool>,
-    channel_verified: Option<bool>,
-    wan_instance: Option<&super::types::WanInstanceInfo>,
-    wan_failed: bool,
-    requires_stop: bool,
-    msg_id: &str,
-    priority: &str,
-    held_sent_at_ms: Option<i64>,
-    files: Option<&super::types::FilesDelivery>,
-    reply_none: bool,
-    scheduler: Option<&super::types::SchedulerFire>,
-    unproven: bool,
-    person: Option<&super::types::LanPerson>,
-    chat: Option<&super::types::ChatVia>,
-) -> String {
-    wrap_jekt_message_v2_full(
-        msg,
-        source_agent,
-        target_agent,
-        effective_tier,
-        delivery_tier,
-        sig_verified,
-        reagent_verified,
-        reagent_expired,
-        lan_verified,
-        channel_verified,
-        wan_instance,
-        wan_failed,
-        requires_stop,
-        msg_id,
-        priority,
-        held_sent_at_ms,
-        files,
-        reply_none,
-        scheduler,
-        unproven,
-        person,
-        chat,
-        None,
-    )
+/// `unproven` is [`InjectionRequest::unproven`](super::types::InjectionRequest): a message with no sender identity at all, from
+/// this computer's `agentmux jekt` endpoint without a token (tmux support spec §7.2). Its marker names its sender
+/// `?local-program` (a name no agent id can be, so no reply hint follows) and the human line reads "a local program (unproven)".
+///
+/// The fields are the marker's: see the doc comment of `wrap_jekt_message` for what each verdict
+/// (`sig_verified`, `reagent_verified`, `lan_verified`, `channel_verified`, `wan_instance`, `requires_stop`) renders. `v2` is what a
+/// checked Jekt v2 envelope proved: with it the marker says `V=2` and shows `KIND=` and `EXPIRES=`, and takes `REPLY` and
+/// `PRIORITY` from it; without it, it is the version 1 marker.
+#[derive(Clone, Copy, Default)]
+pub struct Marker<'a> {
+    pub msg: &'a str,
+    pub source_agent: Option<&'a str>,
+    pub target_agent: &'a str,
+    pub effective_tier: &'a str,
+    pub delivery_tier: &'a str,
+    pub sig_verified: Option<bool>,
+    pub reagent_verified: Option<bool>,
+    pub reagent_expired: bool,
+    pub lan_verified: Option<bool>,
+    pub channel_verified: Option<bool>,
+    /// Given only when srv's check of the WAN sender's instance held.
+    pub wan_instance: Option<&'a super::types::WanInstanceInfo>,
+    /// A WAN check was made and failed.
+    pub wan_failed: bool,
+    pub requires_stop: bool,
+    pub msg_id: &'a str,
+    pub priority: &'a str,
+    pub held_sent_at_ms: Option<i64>,
+    pub files: Option<&'a super::types::FilesDelivery>,
+    pub reply_none: bool,
+    pub scheduler: Option<&'a super::types::SchedulerFire>,
+    pub unproven: bool,
+    pub person: Option<&'a super::types::LanPerson>,
+    pub chat: Option<&'a super::types::ChatVia>,
+    pub v2: Option<&'a crate::backend::jekt_v2::Delivery>,
 }
 
-/// [`wrap_jekt_message_full`] for a message that may have been a Jekt v2 envelope: `v2` is what its checked signature proved. With it the marker
-/// says `V=2` and shows `KIND=` and `EXPIRES=`, and takes `REPLY` and `PRIORITY` from it; with `None` it is the version 1 marker.
-#[allow(clippy::too_many_arguments)]
-pub fn wrap_jekt_message_v2_full(
-    msg: &str,
-    source_agent: Option<&str>,
-    target_agent: &str,
-    effective_tier: &str,
-    delivery_tier: &str,
-    sig_verified: Option<bool>,
-    reagent_verified: Option<bool>,
-    reagent_expired: bool,
-    lan_verified: Option<bool>,
-    channel_verified: Option<bool>,
-    wan_instance: Option<&super::types::WanInstanceInfo>,
-    wan_failed: bool,
-    requires_stop: bool,
-    msg_id: &str,
-    priority: &str,
-    held_sent_at_ms: Option<i64>,
-    files: Option<&super::types::FilesDelivery>,
-    reply_none: bool,
-    scheduler: Option<&super::types::SchedulerFire>,
-    unproven: bool,
-    person: Option<&super::types::LanPerson>,
-    chat: Option<&super::types::ChatVia>,
-    v2: Option<&crate::backend::jekt_v2::Delivery>,
-) -> String {
+impl<'a> Marker<'a> {
+    /// The marker of `req` as a delivery of it renders it: `msg` is the body to show (sanitised, and with the WAN pin note when it
+    /// has one), `effective_tier` and `requires_stop` are what the tier decision came to.
+    pub fn from_request(req: &'a super::types::InjectionRequest, msg: &'a str, effective_tier: &'a str, requires_stop: bool, msg_id: &'a str) -> Self {
+        Marker {
+            msg,
+            source_agent: req.source_agent.as_deref(),
+            target_agent: req.marker_target.as_deref().unwrap_or(&req.target_agent),
+            effective_tier,
+            delivery_tier: req.delivery_tier.as_deref().unwrap_or("host"),
+            sig_verified: req.sig_verified,
+            reagent_verified: req.reagent_verified,
+            reagent_expired: req.reagent_expired,
+            lan_verified: req.lan_verified,
+            channel_verified: req.channel_verified,
+            wan_instance: req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
+            wan_failed: req.wan_verified == Some(false),
+            requires_stop,
+            msg_id,
+            priority: req.priority.as_deref().unwrap_or("normal"),
+            held_sent_at_ms: req.held_sent_at_ms,
+            files: req.files_delivery.as_ref(),
+            reply_none: req.reply.as_deref() == Some("none"),
+            scheduler: req.scheduler_fire.as_ref(),
+            unproven: req.unproven,
+            person: req.lan_person.as_ref(),
+            chat: req.chat.as_ref(),
+            v2: req.v2.as_ref(),
+        }
+    }
+
+    /// What srv's check of a WAN sender's instance came to: `Some(true)` when it held and the instance is named, `Some(false)` when
+    /// it was made and failed, `None` off the WAN tier or when nothing was checked.
+    fn wan_verdict(&self) -> Option<bool> {
+        if self.delivery_tier != "wan" {
+            None
+        } else if self.wan_instance.is_some() {
+            Some(true)
+        } else {
+            self.wan_failed.then_some(false)
+        }
+    }
+
+    /// How far the sender is trusted: the marker's `TRUST=` label, the audit line's and the record's (`message_origin`) all come
+    /// from this. A service this machine's registry admitted has its own label; otherwise [`jekt_trust`] decides.
+    pub fn trust(&self) -> crate::backend::message_origin::OriginTrust {
+        if self.v2.is_some_and(|d| d.service.is_some()) {
+            return crate::backend::message_origin::OriginTrust::ServiceVerified;
+        }
+        // Only another person's agent changes the label, and only on the LAN tier it arrived by.
+        let person = self.person.is_some_and(super::types::LanPerson::is_other) && self.delivery_tier == "lan";
+        jekt_trust(self.delivery_tier, self.sig_verified, self.lan_verified, self.channel_verified, self.wan_verdict(), person)
+    }
+
+    /// The `[JEKT:...]` block: structured tag, human-readable header, body (quoted), files, the quote and the reply hint.
+    pub fn wrap(&self) -> String {
+        let Marker { msg, source_agent, target_agent, effective_tier, delivery_tier, sig_verified, reagent_verified, reagent_expired, lan_verified: _, channel_verified: _, wan_instance, wan_failed: _, requires_stop, msg_id, priority, held_sent_at_ms, files, reply_none, scheduler, unproven, person, chat, v2 } = *self;
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
     // the replay time as if it were current (durable jekt spec §2.4).
@@ -895,11 +825,10 @@ pub fn wrap_jekt_message_v2_full(
     let delivery_tier = delivery_tier.as_str();
     let msg = neutralize_file_lists(&neutralize_markers(msg));
     let wan_instance = wan_instance.filter(|_| delivery_tier == "wan");
-    // The instance is given only when srv's check of it held; `wan_failed` is a check that was made and failed.
-    let wan = if wan_instance.is_some() { Some(true) } else { (wan_failed && delivery_tier == "wan").then_some(false) };
     // Only another person's agent changes the label, and only on the LAN tier it arrived by.
     let person = person.filter(|p| p.is_other() && delivery_tier == "lan");
-    let (trust, service_field) = service_marker(v2, jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label());
+    let trust = self.trust().label();
+    let service_field = service_field(v2);
     let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
     let sig_field = reagent_sig_field(reagent_verified, reagent_expired);
@@ -947,6 +876,7 @@ pub fn wrap_jekt_message_v2_full(
     format!(
         "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{quoted_text}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
     )
+    }
 }
 
 /// The line under a message that says how to answer it: in the conversation for a chat message (never as a message to the

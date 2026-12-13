@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::sanitize::{format_injected_message, is_sensitive_message, sanitize_message, validate_agent_id, wrap_jekt_message_v2_full};
+use super::sanitize::{format_injected_message, is_sensitive_message, sanitize_message, validate_agent_id, Marker};
 use super::types::*;
 use super::{now_unix_millis, AUDIT_LOG_MAX, RATE_LIMIT_MAX};
 
@@ -877,7 +877,6 @@ impl Handler {
 
         let deliver_steps::TierDecision { effective_tier, requires_stop } = deliver_steps::decide_tier(&req, &sanitized);
         let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
-        let priority = req.priority.as_deref().unwrap_or("normal");
 
         // Wrap in JEKT marker block (structured tag + human-readable header).
         // Note: `req.sig_verified` (three-state) is passed through as-is for
@@ -887,29 +886,8 @@ impl Handler {
         // checked," e.g. a Slack-bridge message) from `Some(true)`
         // ("actually verified") rather than collapsing both to the same
         // label — see `wrap_jekt_message`'s doc comment.
-        let wrapped = wrap_jekt_message_v2_full(
-            &super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req),
-            req.source_agent.as_deref(),
-            req.marker_target.as_deref().unwrap_or(&req.target_agent),
-            effective_tier,
-            delivery_tier,
-            req.sig_verified,
-            req.reagent_verified,
-            req.reagent_expired,
-            req.lan_verified,
-            req.channel_verified,
-            req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
-            req.wan_verified == Some(false),
-            requires_stop,
-            &request_id,
-            priority,
-            req.held_sent_at_ms,
-            req.files_delivery.as_ref(),
-            req.reply.as_deref() == Some("none"),
-            req.scheduler_fire.as_ref(),
-            req.unproven,
-            req.lan_person.as_ref(), req.chat.as_ref(), req.v2.as_ref(),
-        );
+        let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
+        let wrapped = Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap();
 
         // Legacy source-prefix format preserved for PTY controllers that don't
         // parse the JEKT block — the wrap_jekt_message output already includes
