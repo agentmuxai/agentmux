@@ -81,11 +81,15 @@ pub fn status() -> super::Status {
     if state.managed {
         return Status::Managed;
     }
-    if rules::plan(Mode::Configure, &state.existing()).is_empty() {
-        Status::Open
-    } else {
-        Status::NeedsSetup
+    if !rules::plan(Mode::Configure, &state.existing()).is_empty() {
+        return Status::NeedsSetup;
     }
+    // A rule that could not be read might be the block that overrides ours: not "open", as the helper's own exit says
+    // (`finish`, `EXIT_UNVERIFIED`).
+    if state.unreadable != 0 {
+        return Status::Unknown(format!("{} firewall rule(s) could not be read, so it cannot be said that none of them blocks AgentMux", state.unreadable));
+    }
+    Status::Open
 }
 
 /// The exit code for a run that has looked at the firewall: success only when nothing is left to change and every rule
