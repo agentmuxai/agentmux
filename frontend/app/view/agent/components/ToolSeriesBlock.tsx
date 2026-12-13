@@ -16,7 +16,7 @@ import { Button } from "@/app/element/ui/Button";
 import { UiIcon } from "@/app/element/ui/shared";
 import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal, type Accessor, type JSX } from "solid-js";
 import type { HiddenRunNode, ToolSeries, ToolSeriesStep } from "../../../agent-model/types";
 import { useNodePeek } from "../hooks/useNodePeek";
 import { stepStateText } from "../virtualization/tool-series";
@@ -33,48 +33,98 @@ const stepClass = (step: ToolSeriesStep): string => (step.waiting ? "waiting" : 
 /** "click · e12 · running…": a step as the line and the list say it. */
 const stepText = (step: ToolSeriesStep): string => `${step.label} · ${stepStateText(step)}`;
 
+/** Everything the line says, in one piece: the same words the row and its assistive-tech label use. */
+interface SeriesLine {
+    /** The series is a repeat group, not a Browser series. */
+    repeat: boolean;
+    /** The tool or series name; null when the icon and target already say it. */
+    heading: string | null;
+    /** The site of a Browser series, or the repeated call's range and argument. */
+    target: string | null;
+    /** The count as the line shows it: "3 steps", or just the number for a repeat group's badge. */
+    count: string;
+    /** The count as it is read out: "3 steps" or "5 calls". */
+    countLabel: string;
+    /** "2 failed"; null when nothing failed. */
+    failed: string | null;
+    /** The group's state, or the latest Browser step with its state; "" where a failure already says it. */
+    state: string;
+    stateClass: string;
+    /** The row's accessible label. */
+    label: string;
+}
+
+function seriesLine(series: ToolSeries): SeriesLine {
+    const repeat = !!series.header;
+    const latest = series.steps[series.steps.length - 1];
+    const failed = series.steps.filter((s) => s.status === "failed").length;
+    const running = series.steps.some((s) => s.status === "running");
+    const heading = series.header ? series.header.label : t("browserSeries.name");
+    const target = series.header
+        ? [series.header.range, series.header.detail].filter((part): part is string => !!part).join(" ") || null
+        : series.site;
+    const countText = t("browserSeries.steps", { count: series.steps.length });
+    const countLabel = repeat ? t("toolRepeat.calls", { count: series.steps.length }) : countText;
+    const count = repeat ? String(series.steps.length) : countText;
+    const failedText =
+        failed > 0
+            ? repeat
+                ? t("toolRepeat.failed", { count: failed })
+                : t("browserSeries.failed", { count: failed })
+            : null;
+    // A repeat group reads the same on every row, so its line names the state of the group rather than a step. A
+    // failed group's "1 failed" already says it, so the state word is left out there: no second "failed" on the line.
+    const state = repeat
+        ? running
+            ? t("toolSeries.running")
+            : failed > 0
+              ? ""
+              : t("swarm.background.done")
+        : stepText(latest);
+    const stateClass = repeat ? (running ? "running" : failed > 0 ? "failed" : "success") : stepClass(latest);
+    const label = [heading, target, countLabel, failedText, state]
+        .filter((part): part is string => !!part)
+        .join(", ");
+    return { repeat, heading, target, count, countLabel, failed: failedText, state, stateClass, label };
+}
+
+/** The hover/focus list: every step in order with its state; a repeat group's calls all read the same, so their labels are left out. */
+function SeriesPeek(props: {
+    series: ToolSeries;
+    repeat: boolean;
+    show: boolean;
+    rowEl: Accessor<HTMLElement | undefined>;
+}): JSX.Element {
+    return (
+        <PeekOverlay show={props.show} rowEl={props.rowEl} class="tool-series-peek">
+            <ol class="tool-series-steps">
+                <For each={props.series.steps}>
+                    {(step, i) => (
+                        <li class={clsx("tool-series-step", `tool-series-step--${stepClass(step)}`)}>
+                            <span class="tool-series-step-n">{i() + 1}</span>
+                            <span class="tool-series-step-label">
+                                <Show when={!props.repeat}>{step.label}</Show>
+                            </span>
+                            <span class="tool-series-step-state">{stepStateText(step)}</span>
+                        </li>
+                    )}
+                </For>
+            </ol>
+        </PeekOverlay>
+    );
+}
+
 export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
     const peek = useNodePeek();
     const [focused, setFocused] = createSignal(false);
     // A click focuses the line too, and the hover has shown the list already: only focus that came by keyboard opens it.
     let pressed = false;
     const series = () => props.node.series;
-    const repeat = () => !!series().header;
-    const latest = () => series().steps[series().steps.length - 1];
-    const failed = () => series().steps.filter((s) => s.status === "failed").length;
-    const running = () => series().steps.some((s) => s.status === "running");
-    const heading = (): string | null => (series().header ? series().header.label : t("browserSeries.name"));
-    /** The site of a Browser series, or the repeated call's range and argument. */
-    const target = (): string | null => {
-        const header = series().header;
-        if (!header) return series().site;
-        return [header.range, header.detail].filter((part): part is string => !!part).join(" ") || null;
-    };
-    const countText = () =>
-        series().header
-            ? t("toolRepeat.calls", { count: series().steps.length })
-            : t("browserSeries.steps", { count: series().steps.length });
-    const failedText = () =>
-        series().header
-            ? t("toolRepeat.failed", { count: failed() })
-            : t("browserSeries.failed", { count: failed() });
-    // A repeat group reads the same on every row, so its line names the state of the group rather than a step. A
-    // failed group's "1 failed" already says it, so the state word is left out there: no second "failed" on the line.
-    const stateText = (): string => {
-        if (!repeat()) return stepText(latest());
-        if (running()) return t("toolSeries.running");
-        return failed() > 0 ? "" : t("swarm.background.done");
-    };
-    const stateClass = (): string =>
-        repeat() ? (running() ? "running" : failed() > 0 ? "failed" : "success") : stepClass(latest());
-    const label = () =>
-        [heading(), target(), countText(), failed() > 0 ? failedText() : null, stateText()]
-            .filter((part): part is string => !!part)
-            .join(", ");
+    const line = () => seriesLine(series());
 
     return (
         <div
-            class={clsx("tool-series", `tool-series--${series().attention ?? "none"}`, { "tool-series--repeat": repeat() })}
+            class={clsx("tool-series", `tool-series--${series().attention ?? "none"}`, { "tool-series--repeat": line().repeat })}
             data-tool-series={props.node.id}
         >
             <Button
@@ -82,7 +132,7 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
                 ref={peek.setRowEl}
                 class="tool-series-line"
                 aria-expanded={props.node.open}
-                aria-label={label()}
+                aria-label={line().label}
                 onClick={props.onToggle}
                 onMouseEnter={peek.handlePeekEnter}
                 onMouseLeave={peek.handlePeekLeave}
@@ -101,36 +151,22 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
                         {(icon) => icon()}
                     </Show>
                 </span>
-                <Show when={heading()}>
-                    <span class="tool-series-name">{heading()}</span>
+                <Show when={line().heading}>
+                    <span class="tool-series-name">{line().heading}</span>
                 </Show>
-                <Show when={target()}>
-                    <span class="tool-series-site tool-series-target">{target()}</span>
+                <Show when={line().target}>
+                    <span class="tool-series-site tool-series-target">{line().target}</span>
                 </Show>
                 {/* A repeat group shows the run's number, as a console repeat counter does; a Browser series names its steps. */}
-                <span class="tool-series-count">{repeat() ? String(series().steps.length) : countText()}</span>
-                <Show when={failed() > 0}>
-                    <span class="tool-series-failed">{failedText()}</span>
+                <span class="tool-series-count">{line().count}</span>
+                <Show when={line().failed}>
+                    <span class="tool-series-failed">{line().failed}</span>
                 </Show>
-                <Show when={stateText()}>
-                    <span class={clsx("tool-series-latest", `tool-series-latest--${stateClass()}`)}>{stateText()}</span>
+                <Show when={line().state}>
+                    <span class={clsx("tool-series-latest", `tool-series-latest--${line().stateClass}`)}>{line().state}</span>
                 </Show>
             </Button>
-            <PeekOverlay show={peek.isPeeking() || focused()} rowEl={peek.rowEl} class="tool-series-peek">
-                <ol class="tool-series-steps">
-                    <For each={series().steps}>
-                        {(step, i) => (
-                            <li class={clsx("tool-series-step", `tool-series-step--${stepClass(step)}`)}>
-                                <span class="tool-series-step-n">{i() + 1}</span>
-                                <span class="tool-series-step-label">
-                                    <Show when={!repeat()}>{step.label}</Show>
-                                </span>
-                                <span class="tool-series-step-state">{stepStateText(step)}</span>
-                            </li>
-                        )}
-                    </For>
-                </ol>
-            </PeekOverlay>
+            <SeriesPeek series={series()} repeat={line().repeat} show={peek.isPeeking() || focused()} rowEl={peek.rowEl} />
         </div>
     );
 }
