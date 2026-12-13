@@ -7,6 +7,8 @@
  * hidden (docs/specs/SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12.md §3).
  */
 
+// reactive-coverage: one-shot the count is read when the view opens; the list is edited in a view of its own, and coming back to this one asks again
+
 import { createResource, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
