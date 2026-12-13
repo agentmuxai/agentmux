@@ -76,10 +76,6 @@ where
         .collect())
 }
 
-pub(crate) fn is_zero_i32(v: &i32) -> bool {
-    *v == 0
-}
-
 // ---- SettingsType ----
 
 /// Application settings. Matches Go's `wconfig.SettingsType` JSON tags.
@@ -90,9 +86,6 @@ pub struct SettingsType {
     // -- App settings --
     #[serde(rename = "app:*", default, skip_serializing_if = "is_false")]
     pub app_clear: bool,
-
-    #[serde(rename = "app:dismissarchitecturewarning", default, skip_serializing_if = "is_false")]
-    pub app_dismiss_architecture_warning: bool,
 
     #[serde(rename = "app:defaultnewblock", default, skip_serializing_if = "String::is_empty")]
     pub app_default_new_block: String,
@@ -237,14 +230,6 @@ pub struct SettingsType {
     #[serde(rename = "blockheader:showblockids", default, skip_serializing_if = "is_false")]
     pub block_header_show_block_ids: bool,
 
-    // -- Preview settings --
-    #[serde(rename = "preview:showhiddenfiles", default, skip_serializing_if = "Option::is_none")]
-    pub preview_show_hidden_files: Option<bool>,
-
-    // -- Tab settings --
-    #[serde(rename = "tab:preset", default, skip_serializing_if = "String::is_empty")]
-    pub tab_preset: String,
-
     // -- Widget settings --
     #[serde(rename = "widget:*", default, skip_serializing_if = "is_false")]
     pub widget_clear: bool,
@@ -314,11 +299,6 @@ pub struct SettingsType {
     #[serde(rename = "window:autorecycle", default, skip_serializing_if = "Option::is_none")]
     pub window_autorecycle: Option<bool>,
 
-    /// Deprecated, ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15).
-    /// Kept so settings files that still set it load.
-    #[serde(rename = "window:reducedmotion", default, skip_serializing_if = "is_false")]
-    pub window_reduced_motion: bool,
-
     /// Live reflow while a pane is dragged: the other panes glide to where the drop leaves them, instead of a
     /// landing rectangle (SPEC_LIVE_REFLOW_PANE_DRAG_2026_11_06). The frontend reads it. Absent is on.
     #[serde(rename = "layout:livereflow", default, skip_serializing_if = "Option::is_none")]
@@ -344,21 +324,9 @@ pub struct SettingsType {
     #[serde(rename = "window:tilegapsize", default, skip_serializing_if = "Option::is_none")]
     pub window_tile_gap_size: Option<i64>,
 
-    #[serde(rename = "window:showmenubar", default, skip_serializing_if = "is_false")]
-    pub window_show_menu_bar: bool,
-
     /// Draw the status bar (absent = on). The frontend reads it.
     #[serde(rename = "window:showstatusbar", default, skip_serializing_if = "Option::is_none")]
     pub window_show_status_bar: Option<bool>,
-
-    #[serde(rename = "window:nativetitlebar", default, skip_serializing_if = "is_false")]
-    pub window_native_title_bar: bool,
-
-    #[serde(rename = "window:disablehardwareacceleration", default, skip_serializing_if = "is_false")]
-    pub window_disable_hardware_acceleration: bool,
-
-    #[serde(rename = "window:maxtabcachesize", default, skip_serializing_if = "is_zero_i32")]
-    pub window_max_tab_cache_size: i32,
 
     #[serde(rename = "window:magnifiedblockopacity", default, skip_serializing_if = "Option::is_none")]
     pub window_magnified_block_opacity: Option<f64>,
@@ -374,9 +342,6 @@ pub struct SettingsType {
 
     #[serde(rename = "window:confirmclose", default, skip_serializing_if = "is_false")]
     pub window_confirm_close: bool,
-
-    #[serde(rename = "window:savelastwindow", default, skip_serializing_if = "is_false")]
-    pub window_save_last_window: bool,
 
     /// Keep inactive window tabs laid out (`visibility: hidden`) instead of
     /// skipping their layout (`content-visibility: hidden`), so switching
@@ -414,9 +379,6 @@ pub struct SettingsType {
     // -- Telemetry settings --
     #[serde(rename = "telemetry:*", default, skip_serializing_if = "is_false")]
     pub telemetry_clear: bool,
-
-    #[serde(rename = "telemetry:enabled", default, skip_serializing_if = "is_false")]
-    pub telemetry_enabled: bool,
 
     #[serde(rename = "telemetry:interval", default, skip_serializing_if = "is_zero_f64")]
     pub telemetry_interval: f64,

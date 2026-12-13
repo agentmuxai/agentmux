@@ -1149,7 +1149,6 @@ declare global {
     // wconfig.SettingsType
     type SettingsType = {
         "app:*"?: boolean;
-        "app:dismissarchitecturewarning"?: boolean;
         "app:defaultnewblock"?: string;
         "app:showoverlayblocknums"?: boolean;
         /** Check for a newer release in the background (absent = on). */
@@ -1201,8 +1200,6 @@ declare global {
         "cmd:env"?: {[key: string]: string};
         "blockheader:*"?: boolean;
         "blockheader:showblockids"?: boolean;
-        "preview:showhiddenfiles"?: boolean;
-        "tab:preset"?: string;
         "tab:confirmclose"?: boolean;
         "mouse:sidebuttons"?: boolean;
         "splash:disabled"?: boolean;
@@ -1228,7 +1225,6 @@ declare global {
         "window:opacity"?: number;
         "window:bgcolor"?: string;
         /** @deprecated Ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15). */
-        "window:reducedmotion"?: boolean;
         /** Live reflow while a pane is dragged: the other panes glide to where the drop leaves them (SPEC_LIVE_REFLOW_PANE_DRAG_2026_11_06). Default off. */
         "debug:layoutreadprobe"?: boolean;
         "layout:livereflow"?: boolean;
@@ -1253,19 +1249,14 @@ declare global {
         /** With "custom": replace slides, zooms and bounces with fades. */
         "animation:reducemovement"?: boolean;
         "window:tilegapsize"?: number;
-        "window:showmenubar"?: boolean;
         /** Draw the status bar (absent = on). */
         "window:showstatusbar"?: boolean;
-        "window:nativetitlebar"?: boolean;
-        "window:disablehardwareacceleration"?: boolean;
-        "window:maxtabcachesize"?: number;
         "window:magnifiedblockopacity"?: number;
         "window:magnifiedblocksize"?: number;
         "window:magnifiedblockblurprimarypx"?: number;
         "window:magnifiedblockblursecondarypx"?: number;
         "window:confirmclose"?: boolean;
         "window:confirmcloseworking"?: boolean;
-        "window:savelastwindow"?: boolean;
         "window:keepinactivetabslaidout"?: boolean;
         "window:prewarmagenttabs"?: boolean;
         "window:lighttabshow"?: boolean;
@@ -1286,7 +1277,6 @@ declare global {
         "swarm:retiredrows"?: [string, number][];
         "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
-        "telemetry:enabled"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
         "conn:*"?: boolean;
