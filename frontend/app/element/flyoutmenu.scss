@@ -164,7 +164,7 @@
     flex: 0 1 auto;
     min-width: 0;
     max-width: 220px;
-    margin-left: var(--space-2);
+    margin-left: var(--menu-hint-gap);
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
     pointer-events: none;
@@ -178,7 +178,7 @@
 // VSCode-style keyboard shortcut hint — right-aligned, muted, mono.
 .menu-item-shortcut {
     flex-shrink: 0;
-    margin-left: var(--space-2);
+    margin-left: var(--menu-hint-gap);
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
     font-family: var(--font-mono, "Hack", monospace);
