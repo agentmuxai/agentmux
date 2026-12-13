@@ -393,6 +393,14 @@ pub fn make_external_cli_cmd(cli_path: &str) -> tokio::process::Command {
     cmd
 }
 
+/// [`make_external_cli_cmd`] for a program that is given its own PATH after this call (an MCP server's config `env`): a bare
+/// name is looked for on that PATH first.
+pub fn make_external_cli_cmd_in(cli_path: &str, path_var: Option<&str>) -> tokio::process::Command {
+    let mut cmd = agentmux_common::make_cli_cmd_in(cli_path, path_var);
+    sanitize_external_command(&mut cmd);
+    cmd
+}
+
 /// [`make_external_cli_cmd`] for a start on a thread that waits for the output (a `--version` probe).
 pub fn make_external_cli_std_cmd(cli_path: &str) -> std::process::Command {
     let mut cmd = agentmux_common::make_cli_std_cmd(cli_path);
