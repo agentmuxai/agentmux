@@ -6,6 +6,7 @@ import { ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 import {
     UNAVAILABLE_DISMISSED_META_KEY,
     exactResetLabel,
+    contentWidth,
     isAbsorbedFailure,
     isBlockingKind,
     isDismissed,
@@ -362,7 +363,7 @@ describe("the small pure pieces", () => {
         );
     });
 
-    it("tiers the panel by its own visual width", () => {
+    it("tiers the panel by its own content width", () => {
         expect(panelTier(1200)).toBe("wide");
         expect(panelTier(520)).toBe("wide");
         expect(panelTier(519)).toBe("medium");
@@ -370,6 +371,13 @@ describe("the small pure pieces", () => {
         expect(panelTier(359)).toBe("narrow");
         expect(panelTier(250)).toBe("narrow");
         expect(panelTier(249)).toBe("very-narrow");
+        // Pane zoom scales the box, not the layout: a 520 px pane at 200% is 260 px of content.
+        expect(contentWidth(520, 2)).toBe(260);
+        expect(panelTier(contentWidth(520, 2))).toBe("narrow");
+        expect(contentWidth(480, 1.25)).toBe(384);
+        // A missing or unusable factor is 1, never a division by zero.
+        expect(contentWidth(520, 0)).toBe(520);
+        expect(contentWidth(520, Number.NaN)).toBe(520);
     });
 
     it("splits actions for the tier", () => {

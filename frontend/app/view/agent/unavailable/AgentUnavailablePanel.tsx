@@ -17,7 +17,7 @@ import { Button, CloseButton, Menu, type MenuEntry } from "@/app/element/ui";
 import { Show, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { clockTime } from "@/store/muxbus-delivery";
-import { panelTier, splitActions, type AgentUnavailableView, type UnavailableAction, type UnavailableDescriptor } from "./agent-unavailable";
+import { panelTier, splitActions, contentWidth, type AgentUnavailableView, type UnavailableAction, type UnavailableDescriptor } from "./agent-unavailable";
 import "./AgentUnavailablePanel.scss";
 
 export interface AgentUnavailablePanelProps {
@@ -227,9 +227,15 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
     onMount(() => {
         if (!root) return;
         // The tiers are the spec's pane widths, so measure the pane (the panel is the pane minus its
-        // margins, ~16 px): a 520 px pane reads medium, not narrow.
+        // margins, ~16 px): a 520 px pane reads medium, not narrow. CSS `zoom` scales the box, and the
+        // pane is laid out at 1/zoom of the width it shows at, so the factor the pane publishes is
+        // divided out: a 520 px pane at 200% is 260 px of content and reads narrow, not wide.
         const pane = (root.closest(".agent-view-zoomed") ?? root.closest(".agent-view") ?? root) as HTMLElement;
-        const measure = () => setWidth(pane.getBoundingClientRect().width || root?.getBoundingClientRect().width || 0);
+        const measure = () => {
+            const visual = pane.getBoundingClientRect().width || root?.getBoundingClientRect().width || 0;
+            const zoom = Number.parseFloat(getComputedStyle(pane).getPropertyValue("--agent-pane-zoom")) || 1;
+            setWidth(contentWidth(visual, zoom));
+        };
         measure();
         const ro = new ResizeObserver(measure);
         ro.observe(pane);

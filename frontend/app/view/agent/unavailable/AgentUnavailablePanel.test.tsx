@@ -149,6 +149,19 @@ describe("AgentUnavailablePanel", () => {
         expect(typeof e.clientY).toBe("number");
     });
 
+    it("measures the layout width, so pane zoom picks the tier", () => {
+        // A 520 px pane at 200% is laid out at 260 px: the narrow row, not the wide one.
+        visualWidth = 520;
+        render(() => (
+            <div class="agent-view" style={{ "--agent-pane-zoom": "2" }}>
+                <AgentUnavailablePanel view={view()} />
+            </div>
+        ));
+        const panel = document.querySelector(".agent-unavailable-panel") as HTMLElement;
+        expect(panel.classList.contains("agent-unavailable-panel--narrow")).toBe(true);
+        expect(document.querySelector(".agent-unavailable-more")).toBeTruthy();
+    });
+
     it("shows the waiting chip, expands the held list, and sends or cancels", () => {
         const held = [
             { id: "h-1", text: "u there?", heldAt: 1 },

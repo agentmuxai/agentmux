@@ -597,8 +597,18 @@ export function isDismissed(d: UnavailableDescriptor | null, dismissed: Unavaila
     return !!d && d.dismissible && dismissed?.kind === d.dismissKey;
 }
 
-/** The panel's tier for a visual width, in the pane's own container width (CSS pixels). */
+/** The panel's tier for a content width (the pane's layout width, pane zoom divided out). */
 export type PanelTier = "wide" | "medium" | "narrow" | "very-narrow";
+
+/**
+ * The width the pane's content is laid out in. CSS `zoom` scales the box it shows at, so the visual
+ * width is `zoom` times the layout width the text actually gets (a 520 px pane at 200% is 260 px of
+ * content). `--agent-pane-zoom` is the factor the pane publishes (agent-view-layout.tsx); a missing or
+ * unusable one is 1.
+ */
+export function contentWidth(visualWidth: number, zoom: number): number {
+    return Number.isFinite(zoom) && zoom > 0 ? visualWidth / zoom : visualWidth;
+}
 
 export function panelTier(visualWidth: number): PanelTier {
     if (visualWidth >= 520) return "wide";
