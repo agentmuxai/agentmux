@@ -82,9 +82,10 @@ fn checked_pid(pid: u32) -> io::Result<i32> {
     })
 }
 
-/// Terminate one process by PID — `SIGTERM` on Unix; `taskkill /F /T /PID`
-/// on Windows (which also takes the tree, since Windows has no
-/// process-group signal).
+/// Signal one process to end — `SIGTERM` on Unix, to its whole process group when it leads one (a PTY child is a
+/// session leader, a CLI spawned with `process_group(0)` leads its own group), so the helpers it started get it
+/// too; `taskkill /F /T /PID` on Windows (which also takes the tree, since Windows has no process-group signal).
+/// No grace and no `SIGKILL` follow: for the full escalation use [`kill_tree`].
 ///
 /// Returns `Err` if the PID is `0` or out of range for `pid_t` (see the
 /// module doc), or if the signal/command could not be delivered. A process
@@ -94,7 +95,8 @@ fn checked_pid(pid: u32) -> io::Result<i32> {
 ///
 /// `1` is accepted here: to `kill(2)` a positive `1` is exactly one process
 /// (row one of the table), not a special value. It only becomes the
-/// broadcast when *negated*, which this function never does.
+/// broadcast when *negated*, which a plain pid never is: the group path is
+/// taken only for `pid >= 2`.
 pub fn kill_pid(pid: u32) -> io::Result<()> {
     let pid = checked_pid(pid)?;
     #[cfg(windows)]
@@ -108,6 +110,11 @@ pub fn kill_pid(pid: u32) -> io::Result<()> {
     }
     #[cfg(unix)]
     {
+        // A group leader (a PTY child is a session leader; a CLI spawned with `process_group(0)` leads its own
+        // group) takes its group with it, so the helpers it started get the signal too. Anything else is one pid.
+        if pid >= 2 && leads_own_group(pid as u32) {
+            return signal_process_group(pid as u32, libc::SIGTERM);
+        }
         // SAFETY: kill(2) is a well-defined POSIX syscall; `pid` is a
         // checked, strictly-positive pid_t (never 0, never negative), so
         // this is row one of the module-doc table — exactly one process.
@@ -119,39 +126,57 @@ pub fn kill_pid(pid: u32) -> io::Result<()> {
     }
 }
 
-/// Terminate a process **group** led by `pid`, with escalation: `SIGTERM`
-/// to the group, a short grace, then `SIGKILL` to the group. On Windows
-/// the same `taskkill /F /T /PID` as [`kill_pid`] — there is no group
-/// signal, and `/T` already takes the tree.
+/// How long [`kill_tree`] waits between its polite signal and the forced one.
+#[cfg(unix)]
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The one process-tree kill for a caller that has only a PID: the process and everything it started.
 ///
-/// Unix callers must have spawned the child as a group leader
-/// (`process_group(0)` / `setsid`) for the negative-pid signal to reach
-/// its descendants; that is the contract every prior copy relied on.
-/// Best-effort: nothing is returned because there is nothing useful a
-/// caller can do about a failed kill of an already-dying group.
+/// - **Unix:** `SIGTERM`, [`KILL_GRACE`], then `SIGKILL`. To the whole process group when `pid` leads one (or led
+///   one that still has members: a leader that exited and was reaped), otherwise to `pid` alone, and the forced
+///   signal only while the pid still has the start time it had at the first (a reused pid is left alone).
+/// - **Windows:** `taskkill /F /T /PID`, which takes the tree at once.
 ///
-/// A PID of `0`, `1`, or anything out of range for `pid_t` is a **no-op**.
-/// `0` and out-of-range are refused by [`checked_pid`]; `1` is refused
-/// here specifically because this function negates its argument and
-/// `kill(-1, …)` is the system-wide broadcast (row three of the module-doc
-/// table), not "process group 1".
-pub fn kill_process_group(pid: u32) {
-    let Ok(pgid) = checked_pid(pid) else { return };
-    if pgid < 2 {
-        // pgid == 1 → -pgid == -1 → broadcast to every signalable process.
-        // (pgid == 0 is already impossible here; checked_pid refused it.)
+/// Blocks for the grace period on Unix: from async code run it on a thread of its own. Best-effort and silent,
+/// because a caller cannot do anything about a tree that is already going; `0`, `1` and an out-of-range pid
+/// are refused (see the module doc).
+pub fn kill_tree(pid: u32) {
+    let Ok(checked) = checked_pid(pid) else { return };
+    if checked < 2 {
+        // `1` is init, and negated it is the broadcast.
         return;
     }
     #[cfg(windows)]
     {
-        let _ = taskkill_tree(pgid).status();
+        let _ = taskkill_tree(checked).status();
     }
     #[cfg(unix)]
     {
-        let _ = signal_process_group(pid, libc::SIGTERM);
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let _ = signal_process_group(pid, libc::SIGKILL);
+        if leads_own_group(pid) || orphaned_group_alive(pid) {
+            let _ = signal_process_group(pid, libc::SIGTERM);
+            std::thread::sleep(KILL_GRACE);
+            let _ = signal_process_group(pid, libc::SIGKILL);
+            return;
+        }
+        let started = process_start_time(pid);
+        // SAFETY: kill(2) with a checked pid >= 2: row one of the module-doc table, exactly one process.
+        if unsafe { libc::kill(checked, libc::SIGTERM) } != 0 {
+            return; // already gone
+        }
+        std::thread::sleep(KILL_GRACE);
+        if started.is_some() && process_start_time(pid) == started {
+            // SAFETY: as above; the start time is unchanged, so this is still the process we signalled.
+            unsafe { libc::kill(checked, libc::SIGKILL) };
+        }
     }
+}
+
+/// Terminate a process **group** led by `pid`, with escalation. The same as [`kill_tree`], which it now calls:
+/// kept for the callers that spawned the child as a group leader and say so.
+///
+/// A PID of `0`, `1`, or anything out of range for `pid_t` is a **no-op**.
+pub fn kill_process_group(pid: u32) {
+    kill_tree(pid);
 }
 
 /// Send one `signal` to the process group led by `pid`, with no grace and
@@ -206,7 +231,15 @@ pub fn force_kill_tree(pid: u32) -> io::Result<()> {
 /// still this child's and can't have been reused. A child that doesn't lead
 /// its own group (spawned without `process_group(0)`) gets only the
 /// single-pid kill, as before: its group is srv's.
+///
+/// On Windows the child's tree goes first (`taskkill /T`, which finds the descendants through the child, so the
+/// child must still be running), then the child itself.
 pub async fn kill_child_and_group(child: &mut tokio::process::Child) -> io::Result<()> {
+    #[cfg(windows)]
+    if let Some(pid) = child.id().and_then(|p| checked_pid(p).ok()) {
+        let _ = tokio::process::Command::from(taskkill_tree(pid)).status().await;
+    }
+    #[cfg(unix)]
     signal_unreaped_group(child);
     child.kill().await
 }
@@ -251,8 +284,11 @@ fn signal_unreaped_group(child: &tokio::process::Child) {
             let _ = signal_process_group(pid, libc::SIGKILL);
         }
     }
-    #[cfg(not(unix))]
-    let _ = child;
+    // Windows has no process group to signal: the tree is found through the child's pid, while it is running.
+    #[cfg(windows)]
+    if let Some(pid) = child.id().and_then(|p| checked_pid(p).ok()) {
+        let _ = taskkill_tree(pid).status();
+    }
 }
 
 /// True when `pid` is the leader of its own process group, so `kill(-pid)`
@@ -608,6 +644,131 @@ mod tests {
         assert!(!leads_own_group(child.id().unwrap()));
         kill_child_and_group(&mut child).await.unwrap();
         assert!(child.wait().await.is_ok());
+    }
+
+    // ── kill_tree: the one process-tree kill ────────────────────────────
+
+    #[test]
+    fn kill_tree_refuses_zero_one_and_a_pid_that_would_wrap_negative() {
+        for pid in [0, 1, u32::MAX - 1] {
+            kill_tree(pid);
+        }
+    }
+
+    /// The first line a child prints (its pid report, or a "ready"), read a byte at a time so nothing after it is lost.
+    #[cfg(unix)]
+    async fn first_line(child: &mut tokio::process::Child) -> String {
+        let out = child.stdout.as_mut().expect("piped stdout");
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while tokio::io::AsyncReadExt::read(out, &mut byte).await.unwrap() == 1 && byte[0] != b'\n' {
+            line.push(byte[0]);
+        }
+        String::from_utf8(line).unwrap().trim().to_string()
+    }
+
+    #[cfg(unix)]
+    async fn wait_gone(pid: u32) -> bool {
+        for _ in 0..100 {
+            if process_start_time(pid).is_none() || is_zombie(pid) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    /// A group leader whose grandchild ignores `SIGTERM` (an ignored signal survives `exec`): the grace passes and
+    /// the forced signal takes the grandchild.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kill_tree_takes_a_group_leaders_grandchild_that_ignores_term() {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args(["-c", "trap '' TERM; sleep 30 & echo $!; wait"]).stdout(std::process::Stdio::piped()).process_group(0);
+        let mut child = cmd.spawn().expect("spawn sh");
+        let grandchild: u32 = first_line(&mut child).await.parse().unwrap();
+        assert!(process_start_time(grandchild).is_some());
+        let leader = child.id().unwrap();
+        tokio::task::spawn_blocking(move || kill_tree(leader)).await.unwrap();
+        child.wait().await.expect("reap the leader");
+        assert!(wait_gone(grandchild).await, "the grandchild outlived the tree kill");
+    }
+
+    /// A process that leads no group of its own is killed alone, and escalated past an ignored `SIGTERM`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kill_tree_escalates_for_a_process_outside_its_own_group() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args(["-c", "trap '' TERM; echo ready; exec sleep 30"]).stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().expect("spawn sh");
+        assert_eq!(first_line(&mut child).await, "ready");
+        let pid = child.id().unwrap();
+        assert!(!leads_own_group(pid));
+        tokio::task::spawn_blocking(move || kill_tree(pid)).await.unwrap();
+        let status = child.wait().await.expect("reap");
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
+
+    /// `kill_pid` on a group leader reaches what the leader started, not only the leader.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kill_pid_on_a_group_leader_reaches_its_grandchild() {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo $!; wait"]).stdout(std::process::Stdio::piped()).process_group(0);
+        let mut child = cmd.spawn().expect("spawn sh");
+        let grandchild: u32 = first_line(&mut child).await.parse().unwrap();
+        kill_pid(child.id().unwrap()).expect("signal the group");
+        child.wait().await.expect("reap the leader");
+        assert!(wait_gone(grandchild).await, "the grandchild did not get the signal");
+    }
+
+    /// Windows: the tree under a child goes with it (`taskkill /T` finds it through the child, which must still run).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn kill_child_and_group_takes_the_grandchild_on_windows() {
+        use crate::win32::NoWindow as _;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        const STILL_ACTIVE: u32 = 259;
+        fn alive(pid: u32) -> bool {
+            // SAFETY: OpenProcess/GetExitCodeProcess/CloseHandle on a handle this function opens and closes.
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    return false;
+                }
+                let mut code = 0u32;
+                let ok = GetExitCodeProcess(handle, &mut code);
+                CloseHandle(handle);
+                ok != 0 && code == STILL_ACTIVE
+            }
+        }
+        let mut cmd = tokio::process::Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-Command",
+            "$p = Start-Process -PassThru -WindowStyle Hidden ping -ArgumentList '-n','60','127.0.0.1'; $p.Id; $p.WaitForExit()",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .no_window();
+        let mut child = cmd.spawn().expect("spawn powershell");
+        let out = child.stdout.as_mut().expect("piped stdout");
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while tokio::io::AsyncReadExt::read(out, &mut byte).await.unwrap() == 1 && byte[0] != b'\n' {
+            line.push(byte[0]);
+        }
+        let grandchild: u32 = String::from_utf8(line).unwrap().trim().parse().unwrap();
+        assert!(alive(grandchild), "the grandchild runs before the kill");
+        kill_child_and_group(&mut child).await.ok();
+        for _ in 0..100 {
+            if !alive(grandchild) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the grandchild outlived kill_child_and_group");
     }
 
     #[cfg(windows)]
