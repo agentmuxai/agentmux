@@ -107,7 +107,7 @@ codegen-units = 16  # Parallel codegen - uses multiple CPU cores
 strip = true
 opt-level = 2       # Still optimized, but not as aggressive as "s"
 
-# ─── CEF 156 binding patch ──────────────────────────────────────────────
+# ─── CEF binding patch (156 notes first, then the 160 note) ─────────────
 # `cef-dll-sys` 156.4.0+156.0.26 on crates.io is generated from upstream
 # CEF 156 headers, which do NOT include
 # `CefWindow::BeginWindowDrag()` (the AgentMux source patch lives on
@@ -166,5 +166,5 @@ opt-level = 2       # Still optimized, but not as aggressive as "s"
 # docs/specs/SPEC_CEF_156_UPGRADE_2026_11_10.md,
 # docs/specs/SPEC_CEF_RS_BINDING_FORK_UNDER_ORG_2026_09_22.md
 [patch.crates-io]
-cef = { git = "https://github.com/agentmuxai/cef-rs", rev = "c5aa6acea39300b90a1156f2800c6cfaaf94adc4" }
-cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "c5aa6acea39300b90a1156f2800c6cfaaf94adc4" }
+cef = { git = "https://github.com/agentmuxai/cef-rs", rev = "3127ddceb7c52f7a9b9b021f39cc9443535a1651" }
+cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "3127ddceb7c52f7a9b9b021f39cc9443535a1651" }
