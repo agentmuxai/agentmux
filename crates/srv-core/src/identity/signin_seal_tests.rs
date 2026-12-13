@@ -10,7 +10,7 @@ use crate::backend::vault::seal;
 
 fn store() -> Store {
     seal::use_test_key();
-    let store = Store::open_in_memory().unwrap();
+    let store = Store::open_identity_store(Path::new(":memory:")).unwrap();
     store
 }
 
@@ -83,7 +83,7 @@ fn a_file_in_use_stays_and_an_idle_one_is_released() {
     materialize(&store, "codex", "acct-b", b.path()).unwrap();
     let mut in_use = HashSet::new();
     in_use.insert(a.path().to_string_lossy().to_string());
-    release_unused(&store, &in_use);
+    release_unused_after(&store, &in_use, 0);
     assert!(a.path().join("auth.json").exists());
     assert!(!b.path().join("auth.json").exists());
     assert!(has_sealed_marker(b.path()));
@@ -124,4 +124,40 @@ fn a_provider_with_no_files_does_nothing() {
     let dir = dir_with_auth("{}");
     assert!(!materialize(&store, "claude", "acct-1", dir.path()).unwrap());
     assert!(dir.path().join("auth.json").exists());
+}
+
+#[test]
+fn a_release_with_the_file_gone_is_a_sign_out_and_drops_the_record() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    std::fs::remove_file(dir.path().join("auth.json")).unwrap();
+    forget_if_signed_out(&store, "codex", "acct-1", dir.path());
+    assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_none());
+    assert!(!materialize(&store, "codex", "acct-1", dir.path()).unwrap(), "signed out: nothing to restore");
+}
+
+#[test]
+fn a_config_with_tables_gets_the_setting_before_the_first_table() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "model = \"gpt-5\"\n\n[mcp_servers.agentmux]\ncli_auth_credentials_store = \"keyring\"\n",
+    )
+    .unwrap();
+    ensure_file_store(dir.path());
+    let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    let top = text.find("cli_auth_credentials_store = \"file\"").expect("a top-level setting");
+    let table = text.find("[mcp_servers.agentmux]").expect("the table");
+    assert!(top < table, "the setting must be top-level, before the table: {text}");
+    assert!(text.contains("cli_auth_credentials_store = \"keyring\""), "the table's own key is kept: {text}");
+}
+
+#[test]
+fn a_fresh_journal_row_is_not_released_before_the_controller_is_running() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    release_unused(&store, &HashSet::new());
+    assert!(dir.path().join("auth.json").exists(), "the grace period keeps a just-materialized file");
 }

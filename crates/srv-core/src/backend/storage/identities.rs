@@ -502,9 +502,10 @@ impl Store {
             params![id],
         )?;
         let rows = tx.execute("DELETE FROM db_accounts WHERE id = ?1", params![id])?;
-        // A sealed harness sign-in and any materialized journal row belong to the account.
-        tx.execute("DELETE FROM db_sealed_signins WHERE account_id = ?1", params![id])?;
-        tx.execute("DELETE FROM db_signin_materialized WHERE account_id = ?1", params![id])?;
+        // A sealed harness sign-in and any materialized journal row belong to the account. A store that
+        // does not hold those tables (a non-identity store) has none to delete.
+        let _ = tx.execute("DELETE FROM db_sealed_signins WHERE account_id = ?1", params![id]);
+        let _ = tx.execute("DELETE FROM db_signin_materialized WHERE account_id = ?1", params![id]);
         tx.commit()?;
         Ok(IdentityDeleteOutcome {
             deleted: rows > 0,

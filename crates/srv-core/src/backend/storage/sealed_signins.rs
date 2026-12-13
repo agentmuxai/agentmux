@@ -90,11 +90,11 @@ impl Store {
         Ok(())
     }
 
-    /// Every materialized role: `(provider, account_id, role, dir)`.
-    pub fn signin_materialized_list(&self) -> Result<Vec<(String, String, String, String)>, StoreError> {
+    /// Every materialized role: `(provider, account_id, role, dir, materialized_at)`.
+    pub fn signin_materialized_list(&self) -> Result<Vec<(String, String, String, String, i64)>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT provider, account_id, role, dir FROM db_signin_materialized")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        let mut stmt = conn.prepare("SELECT provider, account_id, role, dir, materialized_at FROM db_signin_materialized")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 }
