@@ -135,6 +135,10 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     let data_dir = get_mux_data_dir();
     let fs = state.filestore.clone();
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // One import at a time: two panels writing the same tool's zone together would each see a partial
+        // view of what the other wrote.
+        static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _import = IMPORT.lock().map_err(|_| "an import is already running; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
         } else {
