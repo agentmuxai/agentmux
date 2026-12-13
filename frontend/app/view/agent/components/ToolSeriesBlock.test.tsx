@@ -191,6 +191,30 @@ describe("a repeat group's line", () => {
         expect(container.querySelector(".tool-series-failed")?.textContent).toBe("1 failed");
     });
 
+    it("reads a refused call as denied, not done", () => {
+        const steps = [rstep("a", { status: "denied" }), rstep("b", { status: "denied" })];
+        const { container } = render(() => <HiddenRunBlock node={repeatRun(steps)} onToggle={() => {}} />);
+        const latest = container.querySelector(".tool-series-latest")!;
+        expect(latest.textContent).toBe("denied");
+        expect(latest.classList.contains("tool-series-latest--denied")).toBe(true);
+        const label = container.querySelector("button")!.getAttribute("aria-label")!;
+        expect(label).toContain("denied");
+        expect(label).not.toContain("done");
+    });
+
+    it("reads an interrupted call as stopped, and a mixed group by what did not complete", () => {
+        const stopped = render(() => (
+            <HiddenRunBlock node={repeatRun([rstep("a", { status: "canceled" }), rstep("b")])} onToggle={() => {}} />
+        ));
+        expect(stopped.container.querySelector(".tool-series-latest")?.textContent).toBe("stopped");
+        cleanup();
+        const mixed = render(() => (
+            <HiddenRunBlock node={repeatRun([rstep("a"), rstep("b", { status: "denied" })])} onToggle={() => {}} />
+        ));
+        expect(mixed.container.querySelector(".tool-series-latest")?.textContent).toBe("denied");
+        expect(mixed.container.querySelector(".tool-series-latest")?.classList.contains("tool-series-latest--success")).toBe(false);
+    });
+
     it("opens on a click and reports its state to assistive tech", () => {
         const onToggle = vi.fn();
         const { container } = render(() => <HiddenRunBlock node={repeatRun([rstep("a"), rstep("b")], { open: true })} onToggle={onToggle} />);

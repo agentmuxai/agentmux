@@ -54,11 +54,24 @@ interface SeriesLine {
     label: string;
 }
 
+/** The state of a repeat group: what happened to its calls, not just whether the last one finished. */
+function repeatState(steps: ToolSeriesStep[]): Pick<SeriesLine, "state" | "stateClass"> {
+    const any = (status: ToolSeriesStep["status"]) => steps.some((step) => step.status === status);
+    if (any("running")) return { state: t("toolSeries.running"), stateClass: "running" };
+    // A call the provider gated never folds, but a group that somehow holds one must not read as finished.
+    if (any("pending_approval") || any("awaiting_answer")) return { state: t("toolSeries.waiting"), stateClass: "waiting" };
+    // A refused or interrupted call did not complete: the line says so, as the hover list does, rather than "done".
+    if (any("denied")) return { state: t("toolSeries.denied"), stateClass: "denied" };
+    if (any("canceled")) return { state: t("swarm.background.stopped"), stateClass: "canceled" };
+    // A failed call's "N failed" already says it, so the state word is left out there: no second "failed" on the line.
+    if (any("failed")) return { state: "", stateClass: "failed" };
+    return { state: t("swarm.background.done"), stateClass: "success" };
+}
+
 function seriesLine(series: ToolSeries): SeriesLine {
     const repeat = !!series.header;
     const latest = series.steps[series.steps.length - 1];
     const failed = series.steps.filter((s) => s.status === "failed").length;
-    const running = series.steps.some((s) => s.status === "running");
     const heading = series.header ? series.header.label : t("browserSeries.name");
     const target = series.header
         ? [series.header.range, series.header.detail].filter((part): part is string => !!part).join(" ") || null
@@ -72,16 +85,10 @@ function seriesLine(series: ToolSeries): SeriesLine {
                 ? t("toolRepeat.failed", { count: failed })
                 : t("browserSeries.failed", { count: failed })
             : null;
-    // A repeat group reads the same on every row, so its line names the state of the group rather than a step. A
-    // failed group's "1 failed" already says it, so the state word is left out there: no second "failed" on the line.
-    const state = repeat
-        ? running
-            ? t("toolSeries.running")
-            : failed > 0
-              ? ""
-              : t("swarm.background.done")
-        : stepText(latest);
-    const stateClass = repeat ? (running ? "running" : failed > 0 ? "failed" : "success") : stepClass(latest);
+    // A repeat group reads the same on every row, so its line names the state of the group rather than a step.
+    const group = repeat ? repeatState(series.steps) : null;
+    const state = group ? group.state : stepText(latest);
+    const stateClass = group ? group.stateClass : stepClass(latest);
     const label = [heading, target, countLabel, failedText, state]
         .filter((part): part is string => !!part)
         .join(", ");
