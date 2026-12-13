@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use serde_json::json;
@@ -80,8 +80,7 @@ fn store(folder: &Path, png: &[u8]) -> Result<AuditShot, String> {
         std::fs::write(&path, png).map_err(|e| format!("write the audit picture: {e}"))?;
     }
     prune(folder, SystemTime::now(), RETENTION);
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    Ok(AuditShot { sha256, file, bytes: png.len() as u64, at })
+    Ok(AuditShot { sha256, file, bytes: png.len() as u64, at: agentmux_common::time::now_secs_u64() })
 }
 
 /// Delete the `*.png` files in `folder` last written more than `max_age` before `now`. Best-effort.
