@@ -202,6 +202,8 @@ struct Refusal {
     how: How,
     code: StatusCode,
     why: String,
+    /// The lease a sign-in was counted against before it was refused (see [`lease_counted`]).
+    lease: Option<String>,
 }
 
 /// The tab's profile, and whether it is Incognito, which keeps no sign-ins of
@@ -258,40 +260,60 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 /// The person's yes: under an "Always" the notice shows and nobody pressed
 /// Stop; otherwise they answered the Vault's prompt, in `agent_pane`. True when
 /// nobody answered it and it went ahead.
-async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<bool, Refusal> {
+async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<(bool, Option<String>), Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
     let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
     let own = !incognito && !c.grant_agent.is_empty();
     // A lease the person (or a test account's tag) gave this agent for this site takes the question away, up to its cap.
-    let granted = own && (lease_counted(state, agent, c, reason).await || tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false));
+    let leased = if own { lease_counted(state, agent, c, reason).await } else { None };
+    let granted = leased.is_some() || (own && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false));
     if !granted {
-        return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await;
+        return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await.map(|went_ahead| (went_ahead, None));
     }
     match notice(state, block_id, agent, &c.origin, &c.user, "signin", NOTICE).await {
-        Some(true) => Ok(false),
-        Some(false) => Err(Refusal { outcome: "stopped", how: How::Declined, code: StatusCode::FORBIDDEN, why: "the person stopped the sign-in: nothing was typed".to_string() }),
-        None => Err(Refusal { outcome: "another was showing", how: How::Refused(BUSY.to_string()), code: StatusCode::CONFLICT, why: BUSY.to_string() }),
+        Some(true) => Ok((false, leased)),
+        Some(false) => Err(Refusal { outcome: "stopped", how: How::Declined, code: StatusCode::FORBIDDEN, why: "the person stopped the sign-in: nothing was typed".to_string(), lease: leased }),
+        None => Err(Refusal { outcome: "another was showing", how: How::Refused(BUSY.to_string()), code: StatusCode::CONFLICT, why: BUSY.to_string(), lease: leased }),
     }
 }
 
-/// Whether a lease of the agent covers this sign-in, counting it against the lease and writing the history line (a lease
-/// whose day is used up is a line too, and the person is asked as before).
-async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) -> bool {
+/// The id of the lease of the agent that covers this sign-in, with one sign-in counted against it, or `None` (a lease whose
+/// day is used up is a history line, and the person is asked as before). The sign-in is counted before it is typed so two at
+/// once cannot both take the last place; what happened is written by [`lease_outcome`] once it is known.
+async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) -> Option<String> {
     use crate::backend::vault::leases::{self, Use};
     let (store, entry, uid, origin, who, why) = (state.identity_store.clone(), c.entry.clone(), c.grant_agent.clone(), c.origin.clone(), agent.to_string(), reason.to_string());
-    tokio::task::spawn_blocking(move || {
-        let (lease, action, outcome) = match leases::use_one(&store, &entry, &uid, &origin, agentmux_common::time::now_ms()) {
-            Use::Counted(id) => (id, leases::USED, "done"),
-            Use::Capped(id) => (id, leases::REFUSED, "daily cap reached"),
-            Use::None => return false,
-        };
-        if let Ok(Some(row)) = store.vault_get(&entry) {
-            leases::note(&store, &row, &who, action, &origin, outcome, &why, Some(&lease));
+    tokio::task::spawn_blocking(move || match leases::use_one(&store, &entry, &uid, &origin, agentmux_common::time::now_ms()) {
+        Use::Counted(id) => Some(id),
+        Use::Capped(id) => {
+            if let Ok(Some(row)) = store.vault_get(&entry) {
+                leases::note(&store, &row, &who, leases::REFUSED, &origin, "daily cap reached", &why, Some(&id));
+            }
+            None
         }
-        outcome == "done"
+        Use::None => None,
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(None)
+}
+
+/// What became of a sign-in counted against `lease`: `done` writes the line for a sign-in under a lease; anything else gives
+/// the count back (nothing was typed) and writes the refusal or failure.
+async fn lease_outcome(state: &AppState, agent: &str, c: &Chosen, reason: &str, lease: Option<String>, outcome: &str) {
+    use crate::backend::vault::leases;
+    let Some(lease) = lease else { return };
+    let (store, entry, origin, who, why, outcome) = (state.identity_store.clone(), c.entry.clone(), c.origin.clone(), agent.to_string(), reason.to_string(), outcome.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        let now = agentmux_common::time::now_ms();
+        let action = if outcome == "done" { leases::USED } else { leases::REFUSED };
+        if outcome != "done" {
+            let _ = store.vault_lease_release_use(&lease, now / leases::DAY_MS);
+        }
+        if let Ok(Some(row)) = store.vault_get(&entry) {
+            leases::note(&store, &row, &who, action, &origin, &outcome, &why, Some(&lease));
+        }
+    })
+    .await;
 }
 
 /// The agent may still act on the pane after the wait: the person had time to
@@ -349,7 +371,7 @@ async fn ask(state: &AppState, block_id: &str, agent: &str, agent_pane: String, 
         }
         ended => {
             let (how, code) = if ended == Ended::NoAnswer { (How::TimedOut, StatusCode::REQUEST_TIMEOUT) } else { (How::Declined, StatusCode::FORBIDDEN) };
-            Err(Refusal { outcome: ended.outcome(), how, code, why: ended.refusal("nothing was typed") })
+            Err(Refusal { outcome: ended.outcome(), how, code, why: ended.refusal("nothing was typed"), lease: None })
         }
     }
 }
@@ -383,9 +405,10 @@ pub(crate) async fn handle_signin(
         Err(response) => return response,
     };
     tracing::info!(agent = %agent, block_id = %block_id, entry = %c.entry, "[signin] an agent asked to sign in");
-    let went_ahead = match approve(&state, &block_id, &agent, agent_pane, &c, incognito, &reason).await {
+    let (went_ahead, lease) = match approve(&state, &block_id, &agent, agent_pane, &c, incognito, &reason).await {
         Ok(w) => w,
         Err(r) => {
+            lease_outcome(&state, &agent, &c, &reason, r.lease.clone(), r.outcome).await;
             crate::backend::vault::record_line(
                 &state.identity_store,
                 crate::backend::vault::Line { entry_id: &c.entry, label: &c.label, actor: &agent, action: signins::SIGNED_IN, target: &c.origin, outcome: r.outcome, reason: &reason },
@@ -396,11 +419,14 @@ pub(crate) async fn handle_signin(
         }
     };
     if let Err((code, e)) = still_allowed(&state, &req.auth.agent_id, req.pane.as_deref(), &block_id) {
+        lease_outcome(&state, &agent, &c, &reason, lease, "the pane changed").await;
         noted(&state, &block_id, &agent, How::Refused(e.clone()));
         return err_response(code, e);
     }
 
-    match super::browser_signin_fill::fill_as(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await {
+    let filled = super::browser_signin_fill::fill_as(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
+    lease_outcome(&state, &agent, &c, &reason, lease, if filled.is_ok() { "done" } else { "failed" }).await;
+    match filled {
         Ok((site, username_filled)) => {
             noted(&state, &block_id, &agent, How::Allowed);
             let mut out = json!({ "filled": true, "entry": c.entry, "site": site, "username_filled": username_filled, "password": "[secret: hidden]" });

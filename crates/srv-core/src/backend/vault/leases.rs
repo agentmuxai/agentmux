@@ -53,6 +53,7 @@ pub const DAY_MS: i64 = 24 * HOUR_MS;
 
 /// The history actions of a lease.
 pub const STARTED: &str = "started a lease";
+pub const WIDENED: &str = "widened a lease";
 pub const ENDED: &str = "ended a lease";
 pub const USED: &str = "signed in under a lease";
 pub const REFUSED: &str = "refused a lease";
@@ -109,7 +110,8 @@ pub fn tier_of(row: &VaultRow) -> Result<&'static str, Refusal> {
 pub fn own_origins(row: &VaultRow) -> Vec<String> {
     let fields: BTreeMap<String, String> = signins::fields_of(row);
     let mut out: Vec<String> = Vec::new();
-    let site = fields.get(signins::SITE).and_then(|s| agentmux_common::allowed_origins::bare_origin(s));
+    // A site may be a login page's address (`https://example.com/login`): the lease is for its origin.
+    let site = fields.get(signins::SITE).and_then(|s| agentmux_common::allowed_origins::target_origin(s));
     for origin in site.into_iter().chain(signins::also_of(&fields)) {
         if !out.contains(&origin) {
             out.push(origin);
@@ -183,37 +185,72 @@ pub fn ask(store: &Store, id: &str, agent: &str, uid: &str, asked_sites: &[Strin
     issue(store, &row, TIER_TEST, (uid, agent), sites, &reason, (TEST_HOURS, TEST_CAP), now_ms())
 }
 
-/// Makes a lease for `uid` (called `agent`) on `row`, or returns the one it holds that already covers `sites`.
+/// The lease agent `uid` (called `agent`) holds on `row`: one per agent and login. Asking again for more sites widens it and
+/// keeps its expiry, its cap and today's count, so asking for another site never makes a fresh allowance; a lease of the
+/// other tier (the login's tag changed) is ended and replaced.
 #[allow(clippy::too_many_arguments)]
 pub fn issue(store: &Store, row: &VaultRow, tier: &str, (uid, agent): (&str, &str), sites: Vec<String>, reason: &str, (hours, cap): (i64, i64), now: i64) -> Result<Issued, Refusal> {
-    let held = store.vault_leases_of(&row.id, uid, now).map_err(|e| Refusal::No(e.to_string()))?;
-    if let Some(lease) = held.into_iter().find(|l| l.tier == tier && sites.iter().all(|s| covers(l, s))) {
-        return Ok(Issued { lease, already: true });
+    let failed = |e: crate::backend::storage::StoreError| Refusal::No(e.to_string());
+    // A second look when another ask made the lease first: the unique index stops a second live one.
+    for _ in 0..2 {
+        if let Some(held) = store.vault_leases_of(&row.id, uid, now).map_err(failed)?.into_iter().next() {
+            if held.tier == tier {
+                return widen(store, row, agent, held, &sites, reason);
+            }
+            store.vault_lease_end(&held.id, now, "replaced").map_err(failed)?;
+        }
+        let lease = new_lease(row, tier, (uid, agent), &sites, reason, (hours, cap), now);
+        match store.vault_lease_add(&lease) {
+            Ok(true) => {
+                note(store, row, agent, STARTED, &sites.join(", "), &format!("done, {} hours, {} a day", (lease.expires_at - lease.granted_at) / HOUR_MS, lease.cap_per_day), reason, Some(&lease.id));
+                return Ok(Issued { lease, already: false });
+            }
+            Ok(false) => return no("the login changed while the lease was being made: ask again"),
+            Err(e) if e.to_string().contains("UNIQUE") => continue,
+            Err(e) => return no(e.to_string()),
+        }
     }
-    let hours = hours.clamp(1, MAX_DAYS * 24);
-    let lease = LeaseRow {
+    no("the lease could not be made: ask again")
+}
+
+fn new_lease(row: &VaultRow, tier: &str, (uid, agent): (&str, &str), sites: &[String], reason: &str, (hours, cap): (i64, i64), now: i64) -> LeaseRow {
+    LeaseRow {
         id: format!("lease-{}", uuid::Uuid::new_v4()),
         entry_id: row.id.clone(),
         entry_created_at: row.created_at,
         agent_uid: uid.to_string(),
         agent: agent.to_string(),
-        sites: serde_json::to_string(&sites).unwrap_or_else(|_| "[]".into()),
+        sites: serde_json::to_string(sites).unwrap_or_else(|_| "[]".into()),
         tier: tier.to_string(),
         reason: reason.to_string(),
         granted_at: now,
-        expires_at: now + hours * HOUR_MS,
+        expires_at: now + hours.clamp(1, MAX_DAYS * 24) * HOUR_MS,
         cap_per_day: cap.max(1),
         use_day: 0,
         use_count: 0,
         ended_at: 0,
         ended_by: String::new(),
-    };
-    match store.vault_lease_add(&lease) {
-        Ok(true) => {}
-        Ok(false) => return no("the login changed while the lease was being made: ask again"),
-        Err(e) => return no(e.to_string()),
     }
-    note(store, row, agent, STARTED, &sites.join(", "), &format!("done, {hours} hours, {} a day", lease.cap_per_day), reason, Some(&lease.id));
+}
+
+/// The agent's lease with `sites` added to it: nothing changes when it covers them already.
+fn widen(store: &Store, row: &VaultRow, agent: &str, held: LeaseRow, sites: &[String], reason: &str) -> Result<Issued, Refusal> {
+    let mut all = sites_of(&held);
+    let before = all.len();
+    for s in sites {
+        if !all.iter().any(|a| signins::same_site(a, s)) {
+            all.push(s.clone());
+        }
+    }
+    if all.len() == before {
+        return Ok(Issued { lease: held, already: true });
+    }
+    let json = serde_json::to_string(&all).unwrap_or_else(|_| "[]".into());
+    if !store.vault_lease_set_sites(&held.id, &json).map_err(|e| Refusal::No(e.to_string()))? {
+        return no("the lease ended while it was being widened: ask again");
+    }
+    let lease = LeaseRow { sites: json, ..held };
+    note(store, row, agent, WIDENED, &all.join(", "), "done", reason, Some(&lease.id));
     Ok(Issued { lease, already: false })
 }
 

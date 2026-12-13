@@ -35,6 +35,8 @@ pub(super) const SCHEMA: &str = "
         ended_by         TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_vault_leases_entry ON db_vault_leases (entry_id, agent_uid);
+    -- One lease that has not ended for an agent and an entry: two asks at once cannot make two allowances.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_leases_live ON db_vault_leases (entry_id, agent_uid) WHERE ended_at = 0;
 ";
 
 /// How long an ended or expired lease stays in the table (its history lines stay in the entry's history).
@@ -88,17 +90,36 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<LeaseRow> {
 const LIVE: &str = "ended_at = 0 AND expires_at > ?1 AND EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = entry_id AND e.created_at = entry_created_at AND e.id NOT IN (SELECT entry_id FROM db_vault_archived))";
 
 impl Store {
-    /// Keeps `lease`, only for the entry it was made for. False when that entry is gone or was made again. Leases that
-    /// ended or ran out over 30 days ago are dropped on the way.
+    /// Keeps `lease`, only for the entry it was made for. False when that entry is gone or was made again. A lease of the same
+    /// agent and entry that ran out is ended first (the agent holds one that has not ended, at most), and leases that ended
+    /// or ran out over 30 days ago are dropped. Fails when the agent already holds a live lease on the entry: ask for it.
     pub fn vault_lease_add(&self, lease: &LeaseRow) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM db_vault_leases WHERE (CASE WHEN ended_at > 0 THEN ended_at ELSE expires_at END) < ?1", params![lease.granted_at - KEEP_MS])?;
-        let n = conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM db_vault_leases WHERE (CASE WHEN ended_at > 0 THEN ended_at ELSE expires_at END) < ?1", params![lease.granted_at - KEEP_MS])?;
+        tx.execute(
+            "UPDATE db_vault_leases SET ended_at = ?3, ended_by = 'expired' WHERE entry_id = ?1 AND agent_uid = ?2 AND ended_at = 0 AND expires_at <= ?3",
+            params![lease.entry_id, lease.agent_uid, lease.granted_at],
+        )?;
+        let n = tx.execute(
             "INSERT INTO db_vault_leases (id, entry_id, entry_created_at, agent_uid, agent, sites, tier, reason, granted_at, expires_at, cap_per_day)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE EXISTS (SELECT 1 FROM db_vault_entries WHERE id = ?2 AND created_at = ?3)",
             params![lease.id, lease.entry_id, lease.entry_created_at, lease.agent_uid, lease.agent, lease.sites, lease.tier, lease.reason, lease.granted_at, lease.expires_at, lease.cap_per_day],
         )?;
+        tx.commit()?;
         Ok(n > 0)
+    }
+
+    /// Sets the sites of lease `id` (a JSON array) while it has not ended: its expiry, cap and count stay as they are.
+    pub fn vault_lease_set_sites(&self, id: &str, sites: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("UPDATE db_vault_leases SET sites = ?2 WHERE id = ?1 AND ended_at = 0", params![id, sites])? > 0)
+    }
+
+    /// Gives back one sign-in counted for `day` on lease `id`: it was counted and then nothing was typed.
+    pub fn vault_lease_release_use(&self, id: &str, day: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("UPDATE db_vault_leases SET use_count = use_count - 1 WHERE id = ?1 AND use_day = ?2 AND use_count > 0", params![id, day])? > 0)
     }
 
     /// One lease, held or not.

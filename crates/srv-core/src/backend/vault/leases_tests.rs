@@ -179,3 +179,49 @@ fn a_login_an_agent_set_and_the_person_has_not_seen_is_not_leased_and_stops_a_le
     assert!(agent_set::clear(&s, &id), "the person has now seen it");
     assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)), "and the lease holds again");
 }
+
+#[test]
+fn asking_for_more_sites_widens_the_one_lease_and_keeps_its_count_so_the_cap_cannot_be_started_over() {
+    let s = store();
+    let other = "https://other.example.test";
+    let id = login(&s, "Two sites", &[TEST_TAG], &[("site", SITE), ("username", "t"), ("also_sites", other)]);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let first = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (48, 2), T0).unwrap().lease;
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(_)));
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, T0 + 2), Use::Counted(_)));
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, T0 + 3), Use::Capped(_)), "the day's two are used");
+    let wider = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string(), other.to_string()], WHY, (48, 2), T0 + 4).unwrap();
+    assert!(!wider.already);
+    assert_eq!(wider.lease.id, first.id, "the same lease, widened");
+    assert_eq!(sites_of(&wider.lease), vec![SITE.to_string(), other.to_string()]);
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, T0 + 5), Use::Capped(_)), "no fresh count for the old site");
+    assert!(matches!(use_one(&s, &id, "u-1", other, T0 + 6), Use::Capped(_)), "nor for the new one: the lease has one allowance");
+    assert_eq!(s.vault_leases_live(T0 + 7).unwrap().len(), 1);
+    let again = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![other.to_string()], WHY, (48, 2), T0 + 8).unwrap();
+    assert!(again.already, "a site it already covers changes nothing");
+}
+
+#[test]
+fn an_agent_holds_one_live_lease_per_login_and_one_that_ran_out_is_replaced() {
+    let s = store();
+    let id = test_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let old = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (1, 5), T0).unwrap().lease;
+    // The unique index refuses a second live lease made behind issue()'s back.
+    let twin = LeaseRow { id: "lease-twin".into(), ..old.clone() };
+    assert!(s.vault_lease_add(&twin).is_err(), "no second live lease for the agent and login");
+    // An hour later the first has run out: a new lease takes its place.
+    let new = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (1, 5), T0 + 2 * 60 * 60 * 1000).unwrap();
+    assert!(!new.already);
+    assert_ne!(new.lease.id, old.id);
+    assert_eq!(s.vault_lease_get(&old.id).unwrap().unwrap().ended_by, "expired");
+}
+
+#[test]
+fn a_login_saved_as_its_login_page_is_leased_for_its_origin() {
+    let s = store();
+    let id = login(&s, "Login page", &[TEST_TAG], &[("site", "https://login.example.test/signin?next=/home"), ("username", "t")]);
+    let lease = ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap().lease;
+    assert_eq!(sites_of(&lease), vec![SITE.to_string()]);
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)));
+}
