@@ -17,7 +17,7 @@ import { Button, CloseButton, Menu, type MenuEntry } from "@/app/element/ui";
 import { Show, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { clockTime } from "@/store/muxbus-delivery";
-import { panelTier, splitActions, type AgentUnavailableView, type UnavailableAction } from "./agent-unavailable";
+import { panelTier, splitActions, type AgentUnavailableView, type UnavailableAction, type UnavailableDescriptor } from "./agent-unavailable";
 import "./AgentUnavailablePanel.scss";
 
 export interface AgentUnavailablePanelProps {
@@ -26,93 +26,35 @@ export interface AgentUnavailablePanelProps {
 
 const TIER_NARROW = new Set(["narrow", "very-narrow"]);
 
-export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.Element {
-    const titleId = createUniqueId();
-    const sentenceId = createUniqueId();
-    const [width, setWidth] = createSignal(0);
-    const [heldOpen, setHeldOpen] = createSignal(false);
-    let root: HTMLDivElement | undefined;
-
-    onMount(() => {
-        if (!root) return;
-        // The tiers are the spec's pane widths, so measure the pane (the panel is the pane minus its
-        // margins, ~16 px): a 520 px pane reads medium, not narrow.
-        const pane = (root.closest(".agent-view-zoomed") ?? root.closest(".agent-view") ?? root) as HTMLElement;
-        const measure = () => setWidth(pane.getBoundingClientRect().width || root?.getBoundingClientRect().width || 0);
-        measure();
-        const ro = new ResizeObserver(measure);
-        ro.observe(pane);
-        onCleanup(() => ro.disconnect());
-    });
-
-    const tier = createMemo(() => panelTier(width() || 9999));
-    const d = () => props.view.descriptor;
-    const closeAction = createMemo(() => props.view.actions.find((a) => a.close));
-    const secondaries = createMemo(() => props.view.actions.filter((a) => a.id !== props.view.primary.id && !a.close));
-    const split = createMemo(() =>
-        splitActions(tier(), { ...d(), primary: props.view.primary.id, secondaries: secondaries().map((a) => a.id) })
-    );
-    const inline = createMemo(() => secondaries().filter((a) => split().inline.includes(a.id)));
-    const more = createMemo(() => secondaries().filter((a) => split().more.includes(a.id)));
-    const narrow = createMemo(() => TIER_NARROW.has(tier()));
-    // "More" is the kit's own Menu, hung from its button: one anchored menu, keyboard-driven, the same as
-    // every other menu in the app (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md).
-    const [menuAnchor, setMenuAnchor] = createSignal<HTMLElement>();
-    const moreItems = createMemo<MenuEntry[]>(() =>
-        more().map((a) => ({ label: a.label, onSelect: () => a.onClick(), testId: `unavailable-more-${a.id}` }))
-    );
-
-    const buttonFor = (action: UnavailableAction, primary = false): JSX.Element => (
-        <Button
-            density="compact"
-            tone={primary ? "accent" : "neutral"}
-            class="agent-unavailable-action"
-            title={action.title ?? action.label}
-            aria-label={action.title ?? action.label}
-            disabled={action.disabled}
-            onClick={(e) => action.onClick(e)}
-        >
-            <span class="agent-unavailable-action-text">{action.label}</span>
-        </Button>
-    );
-
+/** The sigil, the title, and (on a narrow pane) the close, on the panel's first line. */
+function PanelHead(props: { titleId: string; descriptor: UnavailableDescriptor; close?: UnavailableAction }): JSX.Element {
     return (
-        <div
-            ref={root}
-            class={`agent-unavailable-panel agent-unavailable-panel--${d().tone} agent-unavailable-panel--${tier()}`}
-            role="status"
-            aria-live="polite"
-            aria-labelledby={titleId}
-            aria-describedby={sentenceId}
-            data-kind={d().kind}
-        >
-            <div class="agent-unavailable-head">
-                <span class="agent-unavailable-sigil" aria-hidden="true">
-                    {d().sigil}
-                </span>
-                <span class="agent-unavailable-title" id={titleId}>
-                    {d().title}
-                </span>
-                <Show when={narrow() && closeAction()}>
-                    {(action) => (
-                        <CloseButton
-                            size="sm"
-                            class="agent-unavailable-close"
-                            label={action().label}
-                            onClick={(e) => action().onClick(e)}
-                        />
-                    )}
-                </Show>
-            </div>
+        <div class="agent-unavailable-head">
+            <span class="agent-unavailable-sigil" aria-hidden="true">
+                {props.descriptor.sigil}
+            </span>
+            <span class="agent-unavailable-title" id={props.titleId}>
+                {props.descriptor.title}
+            </span>
+            <Show when={props.close}>
+                {(action) => (
+                    <CloseButton
+                        size="sm"
+                        class="agent-unavailable-close"
+                        label={action().label}
+                        onClick={(e) => action().onClick(e)}
+                    />
+                )}
+            </Show>
+        </div>
+    );
+}
 
-            <p class="agent-unavailable-sentence" id={sentenceId}>
-                {d().sentence}
-                <Show when={d().sentenceSuffix}>
-                    {" "}
-                    <span class="agent-unavailable-suffix">{d().sentenceSuffix}</span>
-                </Show>
-            </p>
-
+/** The "N messages waiting" chip and, when it is open, the messages themselves. */
+function PanelWaitingHeld(props: { view: AgentUnavailableView }): JSX.Element {
+    const [heldOpen, setHeldOpen] = createSignal(false);
+    return (
+        <>
             <Show when={props.view.waiting > 0}>
                 <div class="agent-unavailable-waiting">
                     <Button
@@ -150,6 +92,166 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
                     </For>
                 </div>
             </Show>
+        </>
+    );
+}
+
+/** The action row: the primary, the tier's inline secondaries, "More" (the kit's Menu), and the close. */
+function PanelActions(props: {
+    view: AgentUnavailableView;
+    inline: UnavailableAction[];
+    more: UnavailableAction[];
+    narrow: boolean;
+    closeAction?: UnavailableAction;
+}): JSX.Element {
+    // "More" is the kit's own Menu, hung from its button: one anchored menu, keyboard-driven, the same as
+    // every other menu in the app (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md).
+    const [menuAnchor, setMenuAnchor] = createSignal<HTMLElement>();
+    const moreItems = createMemo<MenuEntry[]>(() =>
+        props.more.map((a) => ({ label: a.label, onSelect: () => a.onClick(), testId: `unavailable-more-${a.id}` }))
+    );
+
+    const buttonFor = (action: UnavailableAction, primary = false): JSX.Element => (
+        <Button
+            density="compact"
+            tone={primary ? "accent" : "neutral"}
+            class="agent-unavailable-action"
+            title={action.title ?? action.label}
+            aria-label={action.title ?? action.label}
+            disabled={action.disabled}
+            onClick={(e) => action.onClick(e)}
+        >
+            <span class="agent-unavailable-action-text">{action.label}</span>
+        </Button>
+    );
+
+    return (
+        <div class="agent-unavailable-actions">
+            {buttonFor(props.view.primary, true)}
+            <For each={props.inline}>{(action) => buttonFor(action)}</For>
+            <Show when={props.more.length > 0}>
+                <Button
+                    density="compact"
+                    tone="neutral"
+                    class="agent-unavailable-more"
+                    title={t("unavailable.action.more")}
+                    aria-haspopup="menu"
+                    aria-expanded={menuAnchor() != null}
+                    onClick={(e) => setMenuAnchor(e.currentTarget as HTMLElement)}
+                >
+                    <span class="agent-unavailable-action-text">{t("unavailable.action.more")}</span>
+                </Button>
+            </Show>
+            <Show when={menuAnchor()}>
+                {(anchor) => (
+                    <Menu
+                        anchor={anchor()}
+                        items={moreItems()}
+                        placement="bottom-end"
+                        aria-label={t("unavailable.action.more")}
+                        onClose={() => setMenuAnchor(undefined)}
+                    />
+                )}
+            </Show>
+            <Show when={!props.narrow && props.closeAction}>
+                {(action) => (
+                    <CloseButton
+                        size="sm"
+                        class="agent-unavailable-close"
+                        label={action().label}
+                        onClick={(e) => action().onClick(e)}
+                    />
+                )}
+            </Show>
+        </div>
+    );
+}
+
+/** The expanded Details: the exact reset, the raw code, the stderr tail and what Copy did. */
+function PanelDetails(props: { descriptor: UnavailableDescriptor; copyState: AgentUnavailableView["copyState"] }): JSX.Element {
+    const d = () => props.descriptor;
+    return (
+        <div class="agent-unavailable-details">
+            <Show when={d().detail}>
+                <p class="agent-unavailable-detail-text">{d().detail}</p>
+            </Show>
+            <Show when={d().resetExact}>
+                <p class="agent-unavailable-detail-line">
+                    <span class="agent-unavailable-detail-label">{t("unavailable.details.reset")}</span>
+                    <span>{d().resetExact}</span>
+                </p>
+            </Show>
+            <Show when={d().codeLine}>
+                <p class="agent-unavailable-detail-line">
+                    <span class="agent-unavailable-detail-label">{t("unavailable.details.code")}</span>
+                    <code class="agent-unavailable-code">{d().codeLine}</code>
+                </p>
+            </Show>
+            <Show when={d().rawDetail}>
+                <p class="agent-unavailable-detail-text">{d().rawDetail}</p>
+            </Show>
+            <Show when={d().stderrTail}>
+                <pre class="agent-unavailable-stderr">{d().stderrTail}</pre>
+            </Show>
+            <Show when={props.copyState !== "idle"}>
+                <p class="agent-unavailable-copy" aria-live="polite">
+                    {t(props.copyState === "copied" ? "unavailable.copy.copied" : "unavailable.copy.failed")}
+                </p>
+            </Show>
+        </div>
+    );
+}
+
+export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.Element {
+    const titleId = createUniqueId();
+    const sentenceId = createUniqueId();
+    const [width, setWidth] = createSignal(0);
+    let root: HTMLDivElement | undefined;
+
+    onMount(() => {
+        if (!root) return;
+        // The tiers are the spec's pane widths, so measure the pane (the panel is the pane minus its
+        // margins, ~16 px): a 520 px pane reads medium, not narrow.
+        const pane = (root.closest(".agent-view-zoomed") ?? root.closest(".agent-view") ?? root) as HTMLElement;
+        const measure = () => setWidth(pane.getBoundingClientRect().width || root?.getBoundingClientRect().width || 0);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(pane);
+        onCleanup(() => ro.disconnect());
+    });
+
+    const tier = createMemo(() => panelTier(width() || 9999));
+    const d = () => props.view.descriptor;
+    const closeAction = createMemo(() => props.view.actions.find((a) => a.close));
+    const secondaries = createMemo(() => props.view.actions.filter((a) => a.id !== props.view.primary.id && !a.close));
+    const split = createMemo(() =>
+        splitActions(tier(), { ...d(), primary: props.view.primary.id, secondaries: secondaries().map((a) => a.id) })
+    );
+    const inline = createMemo(() => secondaries().filter((a) => split().inline.includes(a.id)));
+    const more = createMemo(() => secondaries().filter((a) => split().more.includes(a.id)));
+    const narrow = createMemo(() => TIER_NARROW.has(tier()));
+
+    return (
+        <div
+            ref={root}
+            class={`agent-unavailable-panel agent-unavailable-panel--${d().tone} agent-unavailable-panel--${tier()}`}
+            role="status"
+            aria-live="polite"
+            aria-labelledby={titleId}
+            aria-describedby={sentenceId}
+            data-kind={d().kind}
+        >
+            <PanelHead titleId={titleId} descriptor={d()} close={narrow() ? closeAction() : undefined} />
+
+            <p class="agent-unavailable-sentence" id={sentenceId}>
+                {d().sentence}
+                <Show when={d().sentenceSuffix}>
+                    {" "}
+                    <span class="agent-unavailable-suffix">{d().sentenceSuffix}</span>
+                </Show>
+            </p>
+
+            <PanelWaitingHeld view={props.view} />
 
             <Show when={props.view.startRefused}>
                 <div class="agent-unavailable-note" role="alert">
@@ -157,74 +259,16 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
                 </div>
             </Show>
 
-            <div class="agent-unavailable-actions">
-                {buttonFor(props.view.primary, true)}
-                <For each={inline()}>{(action) => buttonFor(action)}</For>
-                <Show when={more().length > 0}>
-                    <Button
-                        density="compact"
-                        tone="neutral"
-                        class="agent-unavailable-more"
-                        title={t("unavailable.action.more")}
-                        aria-haspopup="menu"
-                        aria-expanded={menuAnchor() != null}
-                        onClick={(e) => setMenuAnchor(e.currentTarget as HTMLElement)}
-                    >
-                        <span class="agent-unavailable-action-text">{t("unavailable.action.more")}</span>
-                    </Button>
-                </Show>
-                <Show when={menuAnchor()}>
-                    {(anchor) => (
-                        <Menu
-                            anchor={anchor()}
-                            items={moreItems()}
-                            placement="bottom-end"
-                            aria-label={t("unavailable.action.more")}
-                            onClose={() => setMenuAnchor(undefined)}
-                        />
-                    )}
-                </Show>
-                <Show when={!narrow() && closeAction()}>
-                    {(action) => (
-                        <CloseButton
-                            size="sm"
-                            class="agent-unavailable-close"
-                            label={action().label}
-                            onClick={(e) => action().onClick(e)}
-                        />
-                    )}
-                </Show>
-            </div>
+            <PanelActions
+                view={props.view}
+                inline={inline()}
+                more={more()}
+                narrow={narrow()}
+                closeAction={closeAction()}
+            />
 
             <Show when={props.view.expanded}>
-                <div class="agent-unavailable-details">
-                    <Show when={d().detail}>
-                        <p class="agent-unavailable-detail-text">{d().detail}</p>
-                    </Show>
-                    <Show when={d().resetExact}>
-                        <p class="agent-unavailable-detail-line">
-                            <span class="agent-unavailable-detail-label">{t("unavailable.details.reset")}</span>
-                            <span>{d().resetExact}</span>
-                        </p>
-                    </Show>
-                    <Show when={d().codeLine}>
-                        <p class="agent-unavailable-detail-line">
-                            <span class="agent-unavailable-detail-label">{t("unavailable.details.code")}</span>
-                            <code class="agent-unavailable-code">{d().codeLine}</code>
-                        </p>
-                    </Show>
-                    <Show when={d().rawDetail}>
-                        <p class="agent-unavailable-detail-text">{d().rawDetail}</p>
-                    </Show>
-                    <Show when={d().stderrTail}>
-                        <pre class="agent-unavailable-stderr">{d().stderrTail}</pre>
-                    </Show>
-                    <Show when={props.view.copyState !== "idle"}>
-                        <p class="agent-unavailable-copy" aria-live="polite">
-                            {t(props.view.copyState === "copied" ? "unavailable.copy.copied" : "unavailable.copy.failed")}
-                        </p>
-                    </Show>
-                </div>
+                <PanelDetails descriptor={d()} copyState={props.view.copyState} />
             </Show>
         </div>
     );

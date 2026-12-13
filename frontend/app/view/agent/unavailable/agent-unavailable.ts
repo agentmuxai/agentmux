@@ -337,198 +337,211 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
     }
 }
 
-function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): UnavailableDescriptor {
+/** Everything a descriptor has besides the three fields every state shares. */
+type DescribedState = Omit<UnavailableDescriptor, "kind" | "sentence" | "sentenceSuffix">;
+
+/** The two states about the agent's process rather than an account, a route or the API. */
+function describeLifecycle(kind: "cant_start" | "stopped", f: UnavailableFacts): DescribedState {
+    const failure = f.failure;
+    if (kind === "cant_start") {
+        return {
+            tone: "warning",
+            sigil: "▲",
+            title: t("unavailable.title.cantStart"),
+            blockedReason: f.runtime?.blocked,
+            primary: "try_again",
+            secondaries: ["open_my_agents", "details"],
+            dismissible: false,
+            dismissKey: `cant_start:${f.runtime?.blocked ?? ""}`,
+        };
+    }
+    return {
+        tone: "neutral",
+        sigil: "■",
+        title: t("unavailable.title.stopped"),
+        primary: "start",
+        secondaries: [],
+        dismissible: false,
+        dismissKey: `stopped:${failure?.at ?? ""}`,
+    };
+}
+
+/** No account, a sign-in that expired, and a provider that refused the sign-in. */
+function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", f: UnavailableFacts): DescribedState {
     const failure = f.failure;
     const candidates = f.candidates;
-    const { sentence, suffix } = sentenceFor(kind, f);
+    const useAccount = candidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : [];
+    if (kind === "no_account") {
+        return {
+            tone: "accent",
+            sigil: "🔑",
+            title: t("unavailable.title.noAccount"),
+            primary: "sign_in",
+            secondaries: [...useAccount, "open_accounts", "dismiss"],
+            detail: t("unavailable.detail.noAccount", { provider: f.provider }),
+            dismissible: true,
+            dismissKey: `no_account:${failure?.at ?? ""}`,
+            ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+        };
+    }
+    const signedOut = kind === "signed_out";
+    return {
+        tone: signedOut ? "error" : "warning",
+        sigil: "🔑",
+        title: t(signedOut ? "unavailable.title.signedOut" : "unavailable.title.signInExpired"),
+        primary: "sign_in_again",
+        secondaries: [
+            ...useAccount,
+            ...(signedOut ? (["sign_in_terminal", "copy_details"] as UnavailableActionId[]) : []),
+            "details",
+            "dismiss",
+        ],
+        detail: t(signedOut ? "unavailable.detail.signedOut" : "unavailable.detail.signInExpired", { provider: f.provider }),
+        codeLine: codeLineOf(failure),
+        dismissible: true,
+        dismissKey: `${kind}:${failure?.at ?? ""}`,
+        ...(failure?.detail ? { rawDetail: failure.detail } : {}),
+        ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+    };
+}
+
+/** The model route running out of credits, and the route refusing the request. */
+function describeRoute(kind: "route_credits" | "route_refused", f: UnavailableFacts): DescribedState {
+    const failure = f.failure;
     const resets = failure?.resetsAtMs ?? f.runtime?.resetsAt;
+    const credits = kind === "route_credits";
+    return {
+        tone: "error",
+        sigil: credits ? "💳" : "🚧",
+        title: t(credits ? "unavailable.title.routeCredits" : "unavailable.title.routeRefused"),
+        primary: "open_accounts",
+        secondaries: ["retry_now", "copy_details", "details", "dismiss"],
+        codeLine: codeLineOf(failure),
+        dismissible: true,
+        dismissKey: credits ? `route_credits:${resets ?? failure?.at ?? ""}` : `route_refused:${failure?.at ?? ""}`,
+        ...(failure?.detail ? { rawDetail: failure.detail } : {}),
+        ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+    };
+}
+
+/** A plan window used up: the account it can move to decides the primary. */
+function describeQuota(f: UnavailableFacts): DescribedState {
+    const failure = f.failure;
+    const candidates = f.candidates;
+    const resets = failure?.resetsAtMs ?? f.runtime?.resetsAt;
+    const known = typeof resets === "number" && Number.isFinite(resets) && resets > f.now;
+    const primary: UnavailableActionId =
+        candidates.length === 1
+            ? "switch_to"
+            : candidates.length > 1
+              ? "switch_account"
+              : f.canAddAccount
+                ? "add_account"
+                : "upgrade_plan";
+    const secondaries: UnavailableActionId[] = [];
+    if (f.canAddAccount && primary !== "add_account") secondaries.push("add_account");
+    secondaries.push("open_accounts");
+    if (primary !== "upgrade_plan") secondaries.push("upgrade_plan");
+    secondaries.push("copy_details", "details", "dismiss");
+    return {
+        tone: "error",
+        sigil: "⏳",
+        title: t("unavailable.title.outOfQuota"),
+        primary,
+        secondaries,
+        ...(candidates.length === 1 ? { switchTo: candidates[0].label, switchToId: candidates[0].id } : {}),
+        ...(known ? { resetAtMs: resets, resetExact: exactResetLabel(resets!) } : {}),
+        codeLine: codeLineOf(failure, known ? resets : undefined),
+        dismissible: true,
+        dismissKey: `out_of_quota:${known ? resets : failure?.at ?? ""}`,
+        ...(failure?.detail ? { rawDetail: failure.detail } : {}),
+        ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+    };
+}
+
+/** A daily cap reached: the agent's own, or its route's. */
+function describeSpend(f: UnavailableFacts): DescribedState {
+    const spend = f.spend ?? { at: 0, scope: "agent" as const, spent: 0, cap: 0 };
+    const agentScope = spend.scope === "agent";
+    return {
+        tone: "warning",
+        sigil: "💳",
+        title: t(agentScope ? "unavailable.title.spendCap" : "unavailable.title.spendCapRoute"),
+        primary: agentScope ? "raise_cap" : "open_settings",
+        secondaries: [...(agentScope ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
+        dismissible: true,
+        dismissKey: `spend_cap:${spend.scope}:${spend.cap}:${spend.at}`,
+    };
+}
+
+/** The model API down, degraded, or being retried. */
+function describeApi(f: UnavailableFacts): DescribedState {
+    const failure = f.failure;
+    return {
+        tone: "warning",
+        sigil: "☁",
+        title: t("unavailable.title.apiOffline", { provider: f.provider }),
+        // Retry now is the state's one action (spec §7, row 10); what it does depends on the source: a
+        // failed turn is sent again, a connectivity-only outage lifts the hold.
+        primary: f.api.retrying ? "stop_retrying" : "retry_now",
+        secondaries: ["copy_details", "details", "dismiss"],
+        dismissible: true,
+        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
+        ...(failure?.detail ? { rawDetail: failure.detail } : {}),
+        ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+    };
+}
+
+/** The identity account deleted or unlinked under the pane. */
+function describeRemoved(f: UnavailableFacts): DescribedState {
+    return {
+        tone: "warning",
+        sigil: "👤",
+        title: t("unavailable.title.accountRemoved"),
+        primary: "sign_in",
+        secondaries: ["details", "dismiss"],
+        dismissible: true,
+        dismissKey: `account_removed:${f.accountRemoved.join(",")}`,
+    };
+}
+
+/** AgentMux moved the agent to another account after a failover. */
+function describeMoved(f: UnavailableFacts): DescribedState {
+    return {
+        tone: "accent",
+        sigil: "→",
+        title: t("unavailable.title.moved", { account: f.moved?.to ?? "" }),
+        primary: "undo",
+        secondaries: ["details", "dismiss"],
+        dismissible: true,
+        dismissKey: `moved:${f.moved?.to ?? ""}:${f.moved?.from ?? ""}`,
+    };
+}
+
+function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): UnavailableDescriptor {
+    const { sentence, suffix } = sentenceFor(kind, f);
     const base = {
         kind,
         sentence,
         ...(suffix ? { sentenceSuffix: suffix } : {}),
     };
-
-    switch (kind) {
-        case "cant_start":
-            return {
-                ...base,
-                tone: "warning",
-                sigil: "▲",
-                title: t("unavailable.title.cantStart"),
-                blockedReason: f.runtime?.blocked,
-                primary: "try_again",
-                secondaries: ["open_my_agents", "details"],
-                dismissible: false,
-                dismissKey: `cant_start:${f.runtime?.blocked ?? ""}`,
-            };
-        case "stopped":
-            return {
-                ...base,
-                tone: "neutral",
-                sigil: "■",
-                title: t("unavailable.title.stopped"),
-                primary: "start",
-                secondaries: [],
-                dismissible: false,
-                dismissKey: `stopped:${failure?.at ?? ""}`,
-            };
-        case "no_account":
-            return {
-                ...base,
-                tone: "accent",
-                sigil: "🔑",
-                title: t("unavailable.title.noAccount"),
-                primary: "sign_in",
-                secondaries: [
-                    ...(candidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : []),
-                    "open_accounts",
-                    "dismiss",
-                ],
-                detail: t("unavailable.detail.noAccount", { provider: f.provider }),
-                dismissible: true,
-                dismissKey: `no_account:${failure?.at ?? ""}`,
-                ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
-            };
-        case "sign_in_expired":
-        case "signed_out":
-            return {
-                ...base,
-                tone: kind === "sign_in_expired" ? "warning" : "error",
-                sigil: "🔑",
-                title: t(kind === "sign_in_expired" ? "unavailable.title.signInExpired" : "unavailable.title.signedOut"),
-                primary: "sign_in_again",
-                secondaries:
-                    kind === "signed_out"
-                        ? [
-                              ...(candidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : []),
-                              "sign_in_terminal",
-                              "copy_details",
-                              "details",
-                              "dismiss",
-                          ]
-                        : [
-                              ...(candidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : []),
-                              "details",
-                              "dismiss",
-                          ],
-                detail: t(kind === "sign_in_expired" ? "unavailable.detail.signInExpired" : "unavailable.detail.signedOut", { provider: f.provider }),
-                codeLine: codeLineOf(failure),
-                dismissible: true,
-                dismissKey: `${kind}:${failure?.at ?? ""}`,
-                ...(failure?.detail ? { rawDetail: failure.detail } : {}),
-                ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
-            };
-        case "route_credits":
-            return {
-                ...base,
-                tone: "error",
-                sigil: "💳",
-                title: t("unavailable.title.routeCredits"),
-                primary: "open_accounts",
-                secondaries: ["retry_now", "copy_details", "details", "dismiss"],
-                codeLine: codeLineOf(failure),
-                dismissible: true,
-                dismissKey: `route_credits:${resets ?? failure?.at ?? ""}`,
-                ...(failure?.detail ? { rawDetail: failure.detail } : {}),
-                ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
-            };
-        case "route_refused":
-            return {
-                ...base,
-                tone: "error",
-                sigil: "🚧",
-                title: t("unavailable.title.routeRefused"),
-                primary: "open_accounts",
-                secondaries: ["retry_now", "copy_details", "details", "dismiss"],
-                codeLine: codeLineOf(failure),
-                dismissible: true,
-                dismissKey: `route_refused:${failure?.at ?? ""}`,
-                ...(failure?.detail ? { rawDetail: failure.detail } : {}),
-                ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
-            };
-        case "out_of_quota": {
-            const known = typeof resets === "number" && Number.isFinite(resets) && resets > f.now;
-            const primary: UnavailableActionId =
-                candidates.length === 1
-                    ? "switch_to"
-                    : candidates.length > 1
-                      ? "switch_account"
-                      : f.canAddAccount
-                        ? "add_account"
-                        : "upgrade_plan";
-            const secondaries: UnavailableActionId[] = [];
-            if (f.canAddAccount && primary !== "add_account") secondaries.push("add_account");
-            secondaries.push("open_accounts");
-            if (primary !== "upgrade_plan") secondaries.push("upgrade_plan");
-            secondaries.push("copy_details", "details", "dismiss");
-            return {
-                ...base,
-                tone: "error",
-                sigil: "⏳",
-                title: t("unavailable.title.outOfQuota"),
-                primary,
-                secondaries,
-                ...(candidates.length === 1 ? { switchTo: candidates[0].label, switchToId: candidates[0].id } : {}),
-                ...(known ? { resetAtMs: resets, resetExact: exactResetLabel(resets!) } : {}),
-                codeLine: codeLineOf(failure, known ? resets : undefined),
-                dismissible: true,
-                dismissKey: `out_of_quota:${known ? resets : failure?.at ?? ""}`,
-                ...(failure?.detail ? { rawDetail: failure.detail } : {}),
-                ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
-            };
-        }
-        case "spend_cap": {
-            const spend = f.spend ?? { at: 0, scope: "agent" as const, spent: 0, cap: 0 };
-            const agentScope = spend.scope === "agent";
-            return {
-                ...base,
-                tone: "warning",
-                sigil: "💳",
-                title: t(agentScope ? "unavailable.title.spendCap" : "unavailable.title.spendCapRoute"),
-                primary: agentScope ? "raise_cap" : "open_settings",
-                secondaries: [...(agentScope ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
-                dismissible: true,
-                dismissKey: `spend_cap:${spend.scope}:${spend.cap}:${spend.at}`,
-            };
-        }
-        case "api_offline":
-            return {
-                ...base,
-                tone: "warning",
-                sigil: "☁",
-                title: t("unavailable.title.apiOffline", { provider: f.provider }),
-                // Retry now is the state's one action (spec §7, row 10); what it does depends on the
-                // source: a failed turn is sent again, a connectivity-only outage lifts the hold.
-                primary: f.api.retrying ? "stop_retrying" : "retry_now",
-                secondaries: ["copy_details", "details", "dismiss"],
-                dismissible: true,
-                dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
-                ...(failure?.detail ? { rawDetail: failure.detail } : {}),
-                ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
-            };
-        case "account_removed":
-            return {
-                ...base,
-                tone: "warning",
-                sigil: "👤",
-                title: t("unavailable.title.accountRemoved"),
-                primary: "sign_in",
-                secondaries: ["details", "dismiss"],
-                dismissible: true,
-                dismissKey: `account_removed:${f.accountRemoved.join(",")}`,
-            };
-        case "moved":
-            return {
-                ...base,
-                tone: "accent",
-                sigil: "→",
-                title: t("unavailable.title.moved", { account: f.moved?.to ?? "" }),
-                primary: "undo",
-                secondaries: ["details", "dismiss"],
-                dismissible: true,
-                dismissKey: `moved:${f.moved?.to ?? ""}:${f.moved?.from ?? ""}`,
-            };
-    }
+    const state =
+        kind === "cant_start" || kind === "stopped"
+            ? describeLifecycle(kind, f)
+            : kind === "no_account" || kind === "sign_in_expired" || kind === "signed_out"
+              ? describeAccount(kind, f)
+              : kind === "route_credits" || kind === "route_refused"
+                ? describeRoute(kind, f)
+                : kind === "out_of_quota"
+                  ? describeQuota(f)
+                  : kind === "spend_cap"
+                    ? describeSpend(f)
+                    : kind === "api_offline"
+                      ? describeApi(f)
+                      : kind === "account_removed"
+                        ? describeRemoved(f)
+                        : describeMoved(f);
+    return { ...base, ...state };
 }
 
 /**
