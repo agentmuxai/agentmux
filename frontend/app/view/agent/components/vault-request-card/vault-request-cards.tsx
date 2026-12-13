@@ -22,7 +22,7 @@ import { Button } from "@/app/element/ui";
 import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
-import { deepSeekKeyRequestId, declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequestAnswerable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
+import { deepSeekKeyRequestIds, declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequestAnswerable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
 import { CLIP, clip } from "@/app/view/vault/vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
@@ -111,7 +111,7 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                 </Button>
                 {/* A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its route
                     creates that one entry. Anything else waits for the desktop app rather than sending a value nowhere. */}
-                {vaultAvailable() || r.id === deepSeekKeyRequestId() ? (
+                {vaultAvailable() || deepSeekKeyRequestIds().includes(r.id) ? (
                     <Button tone="accent" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
                         {t("vaultRequestCards.addIt")}
                     </Button>
