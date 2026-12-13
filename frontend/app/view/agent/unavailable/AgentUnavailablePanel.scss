@@ -268,12 +268,6 @@
         }
     }
 
-    @media (prefers-reduced-motion: reduce) {
-        .agent-unavailable-panel {
-            transition: none;
-        }
-    }
-
     @media (forced-colors: active) {
         .agent-unavailable-panel {
             border-color: CanvasText;
