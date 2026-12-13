@@ -155,12 +155,12 @@ async fn run_piped(login: Arc<Login>, stdin_rx: Receiver<String>) {
 /// Spawn the provider CLI with piped stdio. `None` (the session already failed) when it cannot be started.
 fn spawn_piped_child(login: &Login) -> Option<tokio::process::Child> {
     use std::process::Stdio;
-    use tokio::process::Command;
     let (mgr, session_id, cli_path) = (&login.mgr, &login.session_id, &login.cli_path);
 
     // Spawn the CLI. kill_on_drop guarantees cleanup if our
-    // task is aborted (cancel path).
-    let mut cmd = Command::new(cli_path);
+    // task is aborted (cancel path). Through the shim parser (`make_cli_cmd`), as the PTY login and the desktop host's
+    // login are: a raw npm `.cmd` shim spawned with piped stdio loses its arguments and output on Windows.
+    let mut cmd = agentmux_common::make_cli_cmd(cli_path);
     // A provider OAuth CLI is a third-party, network-connected binary.
     // Without this it inherits srv's whole AGENTMUX_* environment — channel,
     // data dir, cache dir, and this instance's API endpoint. Stricter than

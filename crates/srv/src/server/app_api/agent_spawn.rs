@@ -573,7 +573,7 @@ pub(crate) fn account_blocks_at(state: &AppState, accounts: &[IdentityAccount], 
     use crate::agents::failure::FailureClass;
     let mut blocked = std::collections::HashMap::new();
     for a in accounts {
-        if matches!(a.status.as_str(), "expired" | "needs_reauth" | "invalid") {
+        if agentmux_common::sign_in::status_blocks_agent(&a.status) {
             blocked.insert(a.id.clone(), "needs the user to sign in again".to_string());
         }
     }

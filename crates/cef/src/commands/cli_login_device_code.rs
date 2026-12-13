@@ -5,48 +5,21 @@
 // person confirms on that page: a few lines later (Grok), or on the URL's own line (Copilot). The login capture (cli_login.rs) reads the URL; this reads the code, so the page the host
 // opens has the code filled in and nobody has to type one.
 
-use agentmux_common::login_pty::strip_terminal_codes;
+use agentmux_common::login_pty::{device_code_line as code_of, is_device_code_prompt as is_prompt, strip_terminal_codes, url_with_user_code};
 use tokio::sync::oneshot::{channel, Receiver, Sender};
 
 /// Copilot prints the URL and the code together: "To authenticate, visit <url> and enter code ABCD-1234"; Pi's
 /// `auth login --no-browser` prints "Open <url> and enter code: ABCD-1234".
 const INLINE_PROMPT: &str = "enter code";
 
-/// The code is on the line after one of these prompts (Grok Build, xai-grok-login `prompt_and_poll`).
-const PROMPTS: [&str; 2] = ["Confirm this code in your browser:", "Then enter this code:"];
-
 /// How long the capture waits for the code once it has the URL: Grok prints it a few lines later.
 const WAIT_SECS: u64 = 3;
-
-fn is_prompt(line: &str) -> bool {
-    let clean = strip_terminal_codes(line).text;
-    PROMPTS.iter().any(|p| clean.contains(p))
-}
-
-/// The code on `line`: capital letters, digits and hyphens, 4 to 32 of them (what Grok accepts from the server).
-fn code_of(line: &str) -> Option<String> {
-    let clean = strip_terminal_codes(line).text;
-    let code = clean.trim();
-    let shaped = (4..=32).contains(&code.len())
-        && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
-    shaped.then(|| code.to_string())
-}
 
 /// The code after "enter code " on `line`, when the URL and the code share a line (Copilot).
 fn inline_code(line: &str) -> Option<String> {
     let clean = strip_terminal_codes(line).text;
     let after = clean[clean.find(INLINE_PROMPT)? + INLINE_PROMPT.len()..].trim_start_matches(':');
     code_of(after.split_whitespace().next()?.trim_end_matches(['.', ',']))
-}
-
-/// The sign-in URL with the code in it when the URL doesn't carry it: the page then opens with the code filled in.
-/// Grok's own terminal UI does the same when the server sends no pre-filled URL.
-fn url_with_user_code(url: &str, code: &str) -> String {
-    if url.contains("user_code=") || url.contains(code) {
-        return url.to_string();
-    }
-    let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{sep}user_code={code}")
 }
 
 /// Reads a login's output line by line for its device code.

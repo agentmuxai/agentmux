@@ -63,11 +63,7 @@ pub fn claude_token_expiry_ms(dir: &str) -> Option<i64> {
 /// The file `probe_oauth_status` reads the sign-in of `provider` from under config dir `dir`, or `None` for a provider
 /// it does not read a file for.
 pub fn sign_in_file(provider: &str, dir: &Path) -> Option<std::path::PathBuf> {
-    match provider {
-        "claude" => Some(dir.join(".credentials.json")),
-        "codex" => Some(dir.join("auth.json")),
-        _ => super::cli_sign_in_files::credential_path(provider, dir),
-    }
+    agentmux_common::sign_in::credential_file(provider, dir)
 }
 
 /// The longest sign-in value that is withheld (bytes). A file a container can write could hold a value so large that

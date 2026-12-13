@@ -215,7 +215,11 @@ pub fn live_background_pids(tasks: &[BackgroundTaskEntry]) -> Vec<u32> {
 /// on Windows), leaves first, after re-checking that `pid` is still the
 /// process started at `started_at_ms` (0 = unknown, judged by PID alone).
 /// One OS snapshot. Returns how many processes it signalled.
-pub fn force_kill_tree(pid: u32, started_at_ms: u64) -> usize {
+///
+/// Not the same as `agentmux_common::process::kill_tree`: that one needs a pid the caller still owns (a child it
+/// spawned, a group it leads) and escalates; this one is for a recorded pid that may be another process by now, and
+/// finds the descendants by parent links when no group names them.
+pub fn kill_tree_if_same_process(pid: u32, started_at_ms: u64) -> usize {
     let mut sys = sysinfo::System::new();
     sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
     let root = sysinfo::Pid::from_u32(pid);
@@ -401,10 +405,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
 
-        assert_eq!(force_kill_tree(pid, 60_000), 0, "a start time that doesn't match: not this process, nothing killed");
+        assert_eq!(kill_tree_if_same_process(pid, 60_000), 0, "a start time that doesn't match: not this process, nothing killed");
         // Children go first; a shell whose child died may exit on its own
         // before its turn, so count >= 1 and check both are gone below.
-        assert!(force_kill_tree(pid, 0) >= 1);
+        assert!(kill_tree_if_same_process(pid, 0) >= 1);
 
         // The parent, by its handle: the wait is bounded, and a PID alone may be another process by now.
         let until = Instant::now() + Duration::from_secs(10);

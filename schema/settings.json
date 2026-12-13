@@ -9,10 +9,6 @@
           "type": "boolean",
           "x-section": "App"
         },
-        "app:dismissarchitecturewarning": {
-          "type": "boolean",
-          "x-section": "App"
-        },
         "app:defaultnewblock": {
           "type": "string",
           "description": "View type opened by default for new tabs and panes (for example term, agent, shortcuts). Blank or unset opens a terminal.",
@@ -370,16 +366,6 @@
           "x-section": "Panes and tabs",
           "default": false
         },
-        "preview:showhiddenfiles": {
-          "type": "boolean",
-          "x-section": "Panes and tabs",
-          "default": false
-        },
-        "tab:preset": {
-          "type": "string",
-          "x-section": "Panes and tabs",
-          "default": ""
-        },
         "tab:confirmclose": {
           "type": "boolean",
           "default": false,
@@ -390,12 +376,6 @@
           "type": "boolean",
           "default": true,
           "description": "The mouse side buttons (Back / Forward) re-select the previous / next pane you selected, across tabs. Off leaves them to the page.",
-          "x-section": "Panes and tabs"
-        },
-        "tab:skipcloseconfirm": {
-          "type": "boolean",
-          "deprecated": true,
-          "description": "No longer read; closing a tab asks only when tab:confirmclose is true.",
           "x-section": "Panes and tabs"
         },
         "widget:*": {
@@ -505,11 +485,6 @@
           "x-section": "Window",
           "default": ""
         },
-        "window:reducedmotion": {
-          "type": "boolean",
-          "description": "Deprecated, ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15).",
-          "x-section": "Animations"
-        },
         "debug:layoutreadprobe": {
           "type": "boolean",
           "description": "Measuring aid, off by default. While on, a call that makes the page lay out during a websocket message (getBoundingClientRect, offsetWidth and the like) and takes 1 ms or more is written to the log as a [perf] layout-read line: the message's kind, the call, the place in the code and the milliseconds. Never message content; at most 20 lines per 10 seconds.",
@@ -560,31 +535,11 @@
           "x-section": "Window",
           "default": 3
         },
-        "window:showmenubar": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
         "window:showstatusbar": {
           "type": "boolean",
           "default": true,
           "description": "Show the status bar along the bottom of the window. Default true; set false to hide it. It comes back by itself while the backend is down. The \"Toggle Status Bar\" palette command flips it.",
           "x-section": "Window"
-        },
-        "window:nativetitlebar": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
-        "window:disablehardwareacceleration": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
-        "window:maxtabcachesize": {
-          "type": "integer",
-          "x-section": "Window",
-          "default": 10
         },
         "window:magnifiedblockopacity": {
           "type": "number",
@@ -620,11 +575,6 @@
           "default": true,
           "description": "Ask before closing a window while an agent in it is mid-turn. Closing stops its agents; the window stays in the workspace, to reopen from the version panel.",
           "x-section": "Window"
-        },
-        "window:savelastwindow": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": true
         },
         "window:keepinactivetabslaidout": {
           "type": "boolean",
@@ -709,11 +659,6 @@
         "telemetry:*": {
           "type": "boolean",
           "x-section": "Telemetry"
-        },
-        "telemetry:enabled": {
-          "type": "boolean",
-          "x-section": "Telemetry",
-          "default": true
         },
         "telemetry:interval": {
           "type": "number",

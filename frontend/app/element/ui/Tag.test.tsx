@@ -289,6 +289,82 @@ describe("TagList", () => {
         const { container } = render(() => <TagList tags={[]} />);
         expect(container.querySelector(".ui-tag-list")).toBeNull();
     });
+
+    describe("when the tags are made again", () => {
+        /** The same tags as new objects, as a store refresh hands them out. */
+        const specs = (over: Partial<TagSpec> = {}): TagSpec[] => [
+            { id: "free", label: "Free", tone: "ok", group: "plan", detail: "No charge" },
+            { id: "model", label: "Opus", group: "fact", detail: "The model" },
+            { id: "host", label: "narko", group: "where", ...over },
+            { id: "gone", label: "Held", kind: "ribbon", tone: "warn" },
+        ];
+        const nodes = (c: HTMLElement) => [...c.querySelectorAll(".ui-tag")];
+
+        it("keeps every chip and its tooltip anchor in the page", () => {
+            const [tags, setTags] = createSignal<TagSpec[]>(specs());
+            const { container } = render(() => <TagList tags={tags()} max={5} />);
+            const before = nodes(container);
+            const anchors = [...container.querySelectorAll(".ui-tag-anchor")];
+            expect(before.length).toBe(4);
+            expect(anchors.length).toBe(2);
+            setTags(specs());
+            setTags(specs());
+            expect(nodes(container)).toEqual(before);
+            expect([...container.querySelectorAll(".ui-tag-anchor")]).toEqual(anchors);
+        });
+
+        it("touches the page not at all for tags that say the same", () => {
+            const [tags, setTags] = createSignal<TagSpec[]>(specs());
+            const { container } = render(() => <TagList tags={tags()} max={5} />);
+            let mutations = 0;
+            const watch = new MutationObserver((records) => {
+                mutations += records.length;
+            });
+            watch.observe(container, { childList: true, subtree: true, attributes: true, characterData: true });
+            for (let i = 0; i < 20; i++) setTags(specs());
+            mutations += watch.takeRecords().length;
+            watch.disconnect();
+            expect(mutations).toBe(0);
+        });
+
+        it("changes only the chip whose tag changed", () => {
+            const [tags, setTags] = createSignal<TagSpec[]>(specs());
+            const { container } = render(() => <TagList tags={tags()} max={5} />);
+            const before = nodes(container);
+            setTags(specs({ label: "gamerlove", tone: "accent" }));
+            const after = nodes(container);
+            expect(after).toEqual(before);
+            const host = after.find((n) => n.textContent === "gamerlove")!;
+            expect(host.classList.contains("ui-tag--accent")).toBe(true);
+        });
+
+        it("adds a chip without making the others again, and drops one that left", () => {
+            const [tags, setTags] = createSignal<TagSpec[]>(specs());
+            const { container } = render(() => <TagList tags={tags()} max={5} />);
+            const free = screen.getByText("Free");
+            setTags([...specs(), { id: "new", label: "Local", group: "where" }]);
+            expect(screen.getByText("Free")).toBe(free);
+            expect(screen.getByText("Local")).toBeTruthy();
+            setTags(specs().filter((t) => t.id !== "model"));
+            expect(screen.getByText("Free")).toBe(free);
+            expect(screen.queryByText("Opus")).toBeNull();
+            expect(container.querySelectorAll(".ui-tag").length).toBe(3);
+        });
+
+        it("follows a change of order", () => {
+            const [tags, setTags] = createSignal<TagSpec[]>(specs());
+            render(() => <TagList tags={tags()} max={5} />);
+            const free = screen.getByText("Free");
+            setTags(specs().reverse());
+            expect(screen.getByText("Free")).toBe(free);
+        });
+
+        it("shows a tag whose id another repeats", () => {
+            render(() => <TagList tags={[{ id: "x", label: "One" }, { id: "x", label: "Two" }]} />);
+            expect(screen.getByText("One")).toBeTruthy();
+            expect(screen.getByText("Two")).toBeTruthy();
+        });
+    });
 });
 
 describe("FilterChips", () => {
