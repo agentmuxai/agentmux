@@ -22,6 +22,20 @@ const FILE_PATH_REGEXES: RegExp[] = [
 // Match trailing :line or :line:col suffix
 const LINE_COL_SUFFIX = /^(.+):(\d+)(?::(\d+))?$/;
 
+// A web address, the same shape the web-links addon finds. A path-like piece of one ("//host.name/page") is part of
+// the address, never a file: a file link over it would take the click from the web link.
+const WEB_URL = /(?:https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\\^<>`]*[^\s"':,.!?{}|\\\^~[\]`()<>]/g;
+
+/** Where each web address starts and ends in `text`. */
+export function webUrlRanges(text: string): Array<{ start: number; end: number }> {
+    const ranges: Array<{ start: number; end: number }> = [];
+    for (const m of text.matchAll(WEB_URL)) ranges.push({ start: m.index, end: m.index + m[0].length });
+    return ranges;
+}
+
+// The most a wrapped line is read for web addresses, either way from the row.
+const MAX_LOGICAL_LINE = 2048;
+
 export class FilePathLinkProvider implements ILinkProvider {
     constructor(
         private readonly terminal: Terminal,
@@ -35,8 +49,12 @@ export class FilePathLinkProvider implements ILinkProvider {
             return;
         }
 
+        // A web address wraps over several rows in a narrow pane, so the row is read with the rows it wraps into.
+        const { text, offset } = this.getLogicalLine(lineNumber, line);
+        const urls = webUrlRanges(text);
         const links: ILink[] = [];
         for (const match of this.findPaths(line)) {
+            if (urls.some((u) => match.start + offset < u.end && match.end + offset > u.start)) continue;
             links.push({
                 range: {
                     start: { x: match.start + 1, y: lineNumber },
@@ -56,6 +74,31 @@ export class FilePathLinkProvider implements ILinkProvider {
         const buffer = this.terminal.buffer.active;
         const line = buffer.getLine(lineNumber - 1);
         return line?.translateToString(true);
+    }
+
+    /** The row with the rows it wraps from and into, and where the row starts in that text. */
+    private getLogicalLine(lineNumber: number, line: string): { text: string; offset: number } {
+        const buffer = this.terminal.buffer.active;
+        let top = lineNumber - 1;
+        const above: string[] = [];
+        let length = 0;
+        while (buffer.getLine(top)?.isWrapped && length < MAX_LOGICAL_LINE) {
+            const row = buffer.getLine(--top)?.translateToString(true);
+            if (row === undefined) break;
+            above.unshift(row);
+            length += row.length;
+        }
+        const below: string[] = [];
+        length = 0;
+        let bottom = lineNumber;
+        while (buffer.getLine(bottom)?.isWrapped && length < MAX_LOGICAL_LINE) {
+            const row = buffer.getLine(bottom++)?.translateToString(true);
+            if (row === undefined) break;
+            below.push(row);
+            length += row.length;
+        }
+        const before = above.join("");
+        return { text: before + line + below.join(""), offset: before.length };
     }
 
     private findPaths(text: string): Array<{ start: number; end: number; text: string }> {
