@@ -149,13 +149,13 @@ describe("MoveInView dry run", () => {
             const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : u.endsWith("/api/v1/move-in/ingest") ? ingest : status;
             return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
         });
-        const { getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
         await settle();
         await settle();
-        fireEvent.click(container.querySelector(".move-in-run") as HTMLButtonElement);
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
         await settle();
         await settle();
-        fireEvent.click(getByText("Import these sessions"));
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
         await settle();
         await settle();
         expect(getByText("3 imported · 1 already there · 0 updated · 0 failed")).toBeTruthy();

@@ -402,9 +402,9 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
                     <>
                         <p class="move-in-muted">{t("moveIn.import.hint")}</p>
                         <div class="move-in-actions">
-                            <button type="button" class="move-in-run" disabled={props.ingesting} onClick={props.onImport}>
+                            <Button tone="accent" pending="lock" disabled={props.ingesting} onClick={props.onImport}>
                                 {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.run")}
-                            </button>
+                            </Button>
                         </div>
                     </>
                 }
@@ -420,9 +420,9 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
                             })}
                         </p>
                         <div class="move-in-actions">
-                            <button type="button" class="move-in-run" disabled={props.ingesting} onClick={props.onImport}>
+                            <Button pending="lock" disabled={props.ingesting} onClick={props.onImport}>
                                 {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.again")}
-                            </button>
+                            </Button>
                         </div>
                         <Show when={report().withheld.length > 0}>
                             <p class="move-in-muted">{t("moveIn.import.withheld", { count: String(report().withheld.length) })}</p>
