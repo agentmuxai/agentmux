@@ -277,13 +277,13 @@ function ShortcutsHints(props: {
 }): JSX.Element {
     return (
         <div
-            class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-foreground"
+            class="shortcuts-hints flex items-center justify-center gap-x-2 text-foreground"
             data-testid="shortcuts-hints"
         >
             <Show
                 when={props.filtered().length > 0}
                 fallback={
-                    <span>
+                    <span class="shortcuts-hint-nomatch">
                         {t("shortcuts.noMatch", { term: props.term() })} <Kbd>{t("shortcuts.key.esc")}</Kbd>{" "}
                         {t("shortcuts.noMatchClear")}
                     </span>
@@ -301,7 +301,7 @@ function ShortcutsHints(props: {
                 </span>
                 <Show when={props.escapeHint()}>
                     {(hint) => (
-                        <span class="inline-flex items-center gap-1.5">
+                        <span class="shortcuts-hint-esc inline-flex items-center gap-1.5">
                             <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
                         </span>
                     )}

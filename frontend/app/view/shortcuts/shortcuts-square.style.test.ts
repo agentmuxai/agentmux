@@ -63,4 +63,12 @@ describe("the Shortcuts pane's stylesheet", () => {
         expect(hints).toMatch(/font-size:\s*var\(--text-2xs\);/);
         expect(rule(".shortcuts-hints .ui-kbd")).toMatch(/font-size:\s*var\(--text-3xs\);/);
     });
+
+    it("keeps the key hints on one line: no wrap, the Esc hint goes first, the row goes below 190px unless it holds the no-match sentence, which goes below 140px", () => {
+        expect(rule(".shortcuts-hints")).toMatch(/white-space:\s*nowrap;/);
+        expect(css).toMatch(/@container shortcuts \(max-width:\s*300px\)\s*\{\s*\.shortcuts-hints \.shortcuts-hint-esc\s*\{\s*display:\s*none;/);
+        expect(rule(".shortcuts-hints .shortcuts-hint-nomatch")).toMatch(/white-space:\s*normal;/);
+        expect(css).toMatch(/@container shortcuts \(max-width:\s*190px\)\s*\{\s*\.shortcuts-hints:not\(:has\(\.shortcuts-hint-nomatch\)\)\s*\{\s*display:\s*none;/);
+        expect(css).toMatch(/@container shortcuts \(max-width:\s*140px\)\s*\{\s*\.shortcuts-hints\s*\{\s*display:\s*none;/);
+    });
 });
