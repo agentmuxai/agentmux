@@ -12,6 +12,7 @@ import { withUserCode } from "./device-code";
 import { getApi } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { getLayoutModelForStaticTab } from "@/layout/index";
+import { closeBlockInStack } from "@/layout/lib/layoutStack";
 import { makeORef } from "@/app/store/mos";
 import { ObjectService } from "@/app/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -92,8 +93,9 @@ export async function closeSignInPanes(blockIds: Iterable<string>): Promise<void
         try {
             const layout = getLayoutModelForStaticTab();
             const node = layout?.getNodeByBlockId(blockId);
+            // Only this block: a pane the person stacked it with keeps its other members.
             // In another window tab than the one on screen: the block itself goes.
-            if (node) await layout.closeNode(node.id);
+            if (node) await closeBlockInStack(layout, node.id, blockId);
             else await ObjectService.DeleteBlock(blockId);
         } catch {
             // Gone in the meantime, or srv is not answering: nothing more a cancel can do for it.
@@ -119,8 +121,8 @@ export interface LoginBackend {
     submitCode(providerId: string, code: string): Promise<void>;
     /** `terminal`: the number `openTerminal` answered, so `terminal_open` tells about that sign-in's terminal. */
     status(terminal?: number): Promise<LoginStatus>;
-    /** Stop the running login, if any. */
-    cancel(): Promise<void>;
+    /** Stop the running login, if any. `closeTerminal`: the person cancelled it, so the sign-in terminal pane it opened goes too. */
+    cancel(opts?: { closeTerminal?: boolean }): Promise<void>;
     /** Run the login in a terminal the user drives. Resolves with the terminal's number when the host can watch it. */
     openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<number | undefined>;
 }
@@ -244,10 +246,10 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             const done = s.status === "success" || s.status === "failed";
             return { active: !done, credential_changed: s.status === "success", generation, terminal_open };
         },
-        async cancel() {
+        async cancel(opts) {
             attempt += 1;
             clearEnter();
-            await Promise.all([stopSession(), closeSignInPanes(terminals.values())]);
+            await Promise.all([stopSession(), opts?.closeTerminal ? closeSignInPanes(terminals.values()) : undefined]);
         },
         async openTerminal(cliPath, loginArgs, env) {
             // An ordinary terminal pane that srv runs the login in (phase L3);

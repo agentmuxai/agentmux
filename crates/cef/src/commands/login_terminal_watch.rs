@@ -76,16 +76,11 @@ fn pid_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
 }
 
-/// The pid the shell wrote to its file, or `None` before it has written one.
-#[cfg(unix)]
-fn pid_in(path: &std::path::Path) -> Option<u32> {
-    std::fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()
-}
-
 /// One look at a pid file: whether the shell that wrote it is still there, or `None` before it has written its pid.
 #[cfg(unix)]
 fn look(path: &std::path::Path) -> Option<bool> {
-    Some(pid_alive(pid_in(path)?))
+    let pid = std::fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()?;
+    Some(pid_alive(pid))
 }
 
 /// One look at the terminal being watched.
@@ -106,33 +101,6 @@ fn look_at(watch: &mut Watch) -> Option<bool> {
 /// about whichever terminal is watched.
 pub(crate) fn terminal_open(id: Option<u64>) -> Option<bool> {
     ask(CURRENT.lock().as_mut()?, id)
-}
-
-/// Closes the watched terminal: the person cancelled the sign-in that ran in it, and its window must not stay open (a shell that
-/// waits for Enter after the CLI, a wizard waiting for an answer). Best effort: a terminal already closed, or one whose shell has
-/// not written its pid yet, is left alone.
-pub(crate) fn close_current() {
-    if let Some(current) = CURRENT.lock().as_mut() {
-        close(current);
-    }
-}
-
-fn close(current: &mut Current) {
-    if current.closed || look_at(&mut current.watch) != Some(true) {
-        return;
-    }
-    // The shell of the window (unix) or the `start /wait` that holds the console (Windows): taking it takes the window.
-    let pid = match &current.watch {
-        #[cfg(unix)]
-        Watch::PidFile(path) => pid_in(path),
-        #[cfg(windows)]
-        Watch::Console(child) => Some(child.id()),
-    };
-    if let Some(pid) = pid {
-        if let Err(e) = agentmux_common::process::kill_pid(pid) {
-            tracing::warn!(pid, error = %e, "close_current: could not close the sign-in terminal");
-        }
-    }
 }
 
 /// A terminal seen closed stays closed until a newer sign-in replaces it, and a question about an older sign-in's
@@ -216,19 +184,6 @@ mod tests {
     fn an_open_terminal_is_open() {
         let (_dir, mut current) = watching(1, &std::process::id().to_string());
         assert_eq!(ask(&mut current, Some(1)), Some(true));
-    }
-
-    #[test]
-    fn closing_takes_the_shell_of_an_open_terminal_and_leaves_a_closed_one_alone() {
-        let mut shell = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        let (_dir, mut current) = watching(1, &shell.id().to_string());
-        close(&mut current);
-        // The shell got the signal: it ends at once, where `sleep 30` alone would run for half a minute.
-        let status = shell.wait().unwrap();
-        assert!(!status.success());
-        // One that is already gone: nothing is signalled (the pid is nobody's), and nothing fails.
-        let (_dir2, mut gone) = watching(2, &i32::MAX.to_string());
-        close(&mut gone);
     }
 
     #[test]

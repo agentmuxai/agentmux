@@ -959,8 +959,6 @@ fn redact_url_query(url: &str) -> String {
 /// kill-by-PID because the `portable_pty::Child` lives inside a
 /// `spawn_blocking` task that doesn't react to outer-task abort.
 pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
-    // The terminal window a sign-in opened (`open_login_terminal`) is the person's to close no longer: it goes with the cancel.
-    super::login_terminal_watch::close_current();
     // Pipe path.
     let sender = {
         let mut stored = state.cli_login_cancel.lock();

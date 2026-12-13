@@ -15,6 +15,11 @@ vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
 
 const openPanes = vi.hoisted(() => new Set<string>());
 const closeNode = vi.hoisted(() => vi.fn(async (_id: string) => {}));
+const closeBlockInStack = vi.hoisted(() => vi.fn(async (_layout: unknown, _node: string, _block: string) => {}));
+vi.mock("@/layout/lib/layoutStack", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/layout/lib/layoutStack")>()),
+    closeBlockInStack,
+}));
 const deleteBlock = vi.hoisted(() => vi.fn(async (_id: string) => {}));
 const layoutNodes = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/layout/index", async (importOriginal) => ({
@@ -167,7 +172,7 @@ describe("srv login backend", () => {
             () => new Promise((resolve) => (release = () => resolve({ sessionId: "late", authUrl: "https://late" }))),
         );
         const started = backend.start(START);
-        await backend.cancel();
+        await backend.cancel({ closeTerminal: true });
         release();
         await expect(started).resolves.toEqual({ superseded: true });
         expect(rpc.AuthCancelCommand).toHaveBeenCalledWith(expect.anything(), { sessionId: "late" });
@@ -215,8 +220,8 @@ describe("srv login backend", () => {
     it("cancel stops the session once; status is idle after", async () => {
         const { rpc, backend } = fakeRpc([], "https://u");
         await backend.start(START);
-        await backend.cancel();
-        await backend.cancel();
+        await backend.cancel({ closeTerminal: true });
+        await backend.cancel({ closeTerminal: true });
         expect(rpc.AuthCancelCommand).toHaveBeenCalledTimes(1);
         expect(await backend.status()).toMatchObject({ active: false });
     });
@@ -262,19 +267,29 @@ describe("srv login terminal: is it still open", () => {
 
 describe("srv login terminal: Cancel", () => {
     beforeEach(() => {
-        closeNode.mockClear();
+        closeBlockInStack.mockClear();
         deleteBlock.mockClear();
         layoutNodes.clear();
         openPanes.clear();
     });
 
-    it("closes the sign-in pane that is still open, through the layout when it is in the tab on screen", async () => {
+    it("closes only the sign-in block of the pane when it is in the tab on screen (a pane it was stacked with keeps its other members)", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        layoutNodes.set("block-1", "node-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        await backend.cancel({ closeTerminal: true });
+        expect(closeBlockInStack).toHaveBeenCalledWith(expect.anything(), "node-1", "block-1");
+        expect(deleteBlock).not.toHaveBeenCalled();
+    });
+
+    it("leaves the panes alone for a cancel that is not the person's (a pane closing, a fallback)", async () => {
         const { backend } = fakeRpc();
         openPanes.add("block-1");
         layoutNodes.set("block-1", "node-1");
         await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
         await backend.cancel();
-        expect(closeNode).toHaveBeenCalledWith("node-1");
+        expect(closeBlockInStack).not.toHaveBeenCalled();
         expect(deleteBlock).not.toHaveBeenCalled();
     });
 
@@ -282,13 +297,13 @@ describe("srv login terminal: Cancel", () => {
         const { backend } = fakeRpc();
         openPanes.add("block-1");
         await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
-        await backend.cancel();
+        await backend.cancel({ closeTerminal: true });
         expect(deleteBlock).toHaveBeenCalledWith("block-1");
         deleteBlock.mockClear();
         openPanes.clear();
-        await backend.cancel();
+        await backend.cancel({ closeTerminal: true });
         expect(deleteBlock).not.toHaveBeenCalled();
-        expect(closeNode).not.toHaveBeenCalled();
+        expect(closeBlockInStack).not.toHaveBeenCalled();
     });
 
     it("is not stopped by a pane that can't be closed", async () => {
@@ -296,7 +311,7 @@ describe("srv login terminal: Cancel", () => {
         openPanes.add("block-1");
         await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
         deleteBlock.mockRejectedValueOnce(new Error("srv down"));
-        await expect(backend.cancel()).resolves.toBeUndefined();
+        await expect(backend.cancel({ closeTerminal: true })).resolves.toBeUndefined();
     });
 });
 
