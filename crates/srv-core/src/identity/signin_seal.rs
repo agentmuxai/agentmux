@@ -230,6 +230,11 @@ pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) 
         let Some(sealed) = store.sealed_signin_get(provider, account_id, f.role).map_err(|e| e.to_string())? else { continue };
         let path = dir.join(f.file);
         if already_materialized.contains(f.role) && read_text(&path).is_some() {
+            // Restart the release grace for this run: the row's timestamp is what keeps a reconcile tick from
+            // deleting the file under a CLI that just started and is not yet reported RUNNING.
+            store
+                .signin_materialized_put(provider, account_id, f.role, &dir.to_string_lossy())
+                .map_err(|e| e.to_string())?;
             any = true;
             continue;
         }

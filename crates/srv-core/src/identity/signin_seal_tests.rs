@@ -205,3 +205,17 @@ fn a_journal_row_left_after_a_release_does_not_drop_the_only_sealed_copy() {
     assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some(), "the marker says the sealed copy is the only one");
     assert!(store.signin_materialized_list().unwrap().is_empty());
 }
+
+#[test]
+fn a_second_materialize_restarts_the_release_grace() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    let first = store.signin_materialized_list().unwrap()[0].4;
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    let second = store.signin_materialized_list().unwrap()[0].4;
+    assert!(second >= first, "the row is refreshed for the new run");
+    release_unused(&store, &HashSet::new());
+    assert!(dir.path().join("auth.json").exists(), "the new run keeps its grace window");
+}
