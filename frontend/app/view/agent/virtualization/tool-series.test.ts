@@ -182,6 +182,17 @@ describe("foldToolSeries: repeated calls", () => {
         expect(runs(out)[0].open).toBe(true);
         expect(ids(out)).toEqual(["hidden-run:a", "a", "b", "t"]);
     });
+
+    it("stays open when one of its calls is pinned, so a pinned row does not disappear into the group", () => {
+        // The person opened row a; an identical call b arrives right after it (a retry of the same command).
+        const nodes = [tasks("a"), tasks("b"), text("t")];
+        expect(runs(foldToolSeries(nodes, NONE))[0].open).toBe(false);
+        const out = foldToolSeries(nodes, new Set(["a"]));
+        expect(runs(out)[0].open).toBe(true);
+        expect(ids(out)).toEqual(["hidden-run:a", "a", "b", "t"]);
+        // The second call being the pinned one opens it too: its output is what the person is reading.
+        expect(runs(foldToolSeries(nodes, new Set(["b"])))[0].open).toBe(true);
+    });
 });
 
 describe("foldToolSeries: the line", () => {
@@ -266,6 +277,12 @@ describe("foldToolSeries: opening", () => {
         expect(foldToolSeries([a, b], NONE)[0]).toBe(one);
         const done = call("b", {}, { status: "success" });
         expect(foldToolSeries([a, done], NONE)[0]).not.toBe(one);
+    });
+
+    it("opens a Browser series when one of its calls is pinned, its rows following it", () => {
+        const out = foldToolSeries([call("a"), call("b"), text("t")], new Set(["a"]));
+        expect(runs(out)[0].open).toBe(true);
+        expect(ids(out)).toEqual(["hidden-run:a", "a", "b", "t"]);
     });
 });
 
