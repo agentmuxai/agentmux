@@ -106,9 +106,18 @@
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
-                gap: var(--space-2);
+                flex-wrap: wrap;
+                gap: var(--space-1) var(--space-2);
                 color: var(--secondary-text-color);
                 font-size: var(--text-xs);
+
+                // The label wraps instead of forcing the list wider than the panel; Send now keeps its room
+                // on the first line when it fits, and drops to its own line when it does not.
+                > span {
+                    flex: 1 1 8em;
+                    min-width: 0;
+                    overflow-wrap: anywhere;
+                }
             }
 
             .agent-unavailable-held-item {
@@ -277,6 +286,13 @@
             }
         }
 
+        // In the held list's header, Send now may take its own line and wrap; it never widens the list.
+        .agent-unavailable-held-head button {
+            max-width: 100%;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
         // The waiting chip is a full-width line, and its words wrap instead of running past the edge.
         .agent-unavailable-waiting {
             justify-self: stretch;
@@ -289,10 +305,12 @@
             }
         }
 
-        // A one-word-per-line width still reads its action: the label wraps rather than clipping.
-        .agent-unavailable-action-text {
+        // A one-word-per-line width still reads its action: the label wraps rather than clipping. This has
+        // to carry the actions class to outrank the base rule that sets the ellipsis.
+        .agent-unavailable-actions .agent-unavailable-action-text {
             white-space: normal;
             overflow-wrap: anywhere;
+            text-overflow: clip;
         }
     }
 
