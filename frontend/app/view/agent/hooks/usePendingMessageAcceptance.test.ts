@@ -225,6 +225,16 @@ describe("usePendingMessageAcceptance — a delivered message whose acceptance e
         dispose();
     });
 
+    it("does not start a turn the agent has already finished", () => {
+        hub.turnPhase = { kind: "Done", outcome: "completed", finishedAt: 0 };
+        const pending = [{ id: "m1", text: "hello", delivered: Date.now() } as PendingMessage];
+        const { dispatched, pushedNodes, dispose } = setupLive(pending);
+        vi.advanceTimersByTime(SETTLE_WITHOUT_EVENT_MS);
+        expect(dispatched.map((c) => c.type)).toEqual(["PendingMessageAccepted"]);
+        expect(pushedNodes).toHaveLength(1);
+        dispose();
+    });
+
     it("settles each delivered message from its own delivery time", () => {
         const now = Date.now();
         const pending = [

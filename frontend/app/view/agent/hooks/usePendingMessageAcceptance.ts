@@ -77,7 +77,9 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     // pending zone into a real `user_message` document node. That
     // color shift (amber → accent blue) is the user's visible
     // "accepted" transition for the user.
-    const accept = (messageId: string): void => {
+    // `startTurn` false: the settle fallback, which acts on srv's answer long after the fact. The agent may have
+    // finished meanwhile, and a turn it already ended must not be started again.
+    const accept = (messageId: string, startTurn = true): void => {
             const pending = getPending().find((m) => m.id === messageId);
             if (!pending) {
                 // Accepted event for an id we don't know about.
@@ -103,10 +105,11 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
             // See ANALYSIS_IDLE_SEND_RACE_2026_06_11 (never committed to this repo).
             const currentPhase = paneSnapshot(opts.blockId)?.turnPhase;
             const needsTurnStart =
-                currentPhase?.kind === "Done" ||
-                currentPhase?.kind === "Idle" ||
-                currentPhase?.kind === "Disconnected" ||
-                currentPhase == null;
+                startTurn &&
+                (currentPhase?.kind === "Done" ||
+                    currentPhase?.kind === "Idle" ||
+                    currentPhase?.kind === "Disconnected" ||
+                    currentPhase == null);
             if (needsTurnStart) {
                 trail("agent:dispatch:TurnStart", { messageId });
                 opts.model.dispatchPane({ type: "TurnStart", at: Date.now(), content: pending.text });
@@ -174,7 +177,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
 function settleDeliveredWithoutEvent(
     blockId: string,
     getPending: Accessor<PendingMessage[]>,
-    accept: (messageId: string) => void,
+    accept: (messageId: string, startTurn: boolean) => void,
 ): void {
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     createEffect(() => {
@@ -195,7 +198,7 @@ function settleDeliveredWithoutEvent(
                     console.warn(
                         `[pending] pane=${blockId.slice(0, 7)} message=${m.id} settled ${Date.now() - (m.delivered ?? 0)}ms after srv answered: the acceptance event never reached the pane`,
                     );
-                    accept(m.id);
+                    accept(m.id, false);
                 }, wait),
             );
         }
