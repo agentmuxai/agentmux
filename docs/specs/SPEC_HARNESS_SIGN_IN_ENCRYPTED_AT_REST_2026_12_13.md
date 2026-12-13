@@ -1,6 +1,6 @@
 # SPEC: Every harness's sign-in is sealed at rest (Codex first)
 
-**Status:** proposed — the Codex build is in the PR that adds this file; the other harnesses follow in the rollout order.
+**Status:** active — Codex is sealed in PR #10017; the other harnesses follow in the rollout order.
 **Author:** Tovi@narko (2026-12-13).
 **Scope:** the sign-in files AgentMux makes a harness keep in its per-account home: Claude Code, Codex, Gemini, Copilot, Grok, Muse, Antigravity (`agy`), and the DeepSeek harness's Vault key file. Not the model routes (their keys already stay in srv; the harness gets a per-agent gateway token), not the person's own ambient `~/.claude`, `~/.codex`, etc., not container images, and not a per-agent gateway for OAuth plans (option 3 below is a separate future spec).
 **Hard rule:** no new prompt of any kind on any platform — no UAC or admin step, no macOS "allow access" prompt for a harness binary, no Linux keyring unlock that can hang a headless host. The design must not add a prompt where there is none today.
