@@ -26,7 +26,7 @@ const theme = read("theme.scss");
 
 describe("the shared menu row metrics", () => {
     it("are defined once, in theme.scss", () => {
-        for (const token of ["menu-pad", "menu-row-gap", "menu-row-pad-y", "menu-row-pad-x", "menu-row-font-size", "menu-icon-col", "menu-icon-gap", "menu-divider-margin"]) {
+        for (const token of ["menu-pad", "menu-row-gap", "menu-row-pad-y", "menu-row-pad-x", "menu-row-font-size", "menu-icon-col", "menu-icon-gap", "menu-hint-gap", "menu-divider-margin"]) {
             expect(theme, token).toMatch(new RegExp(`--${token}:`));
         }
     });
@@ -39,6 +39,12 @@ describe("the shared menu row metrics", () => {
         expect(rule(flyout, ".menu-item-icon")).toContain("margin-right: var(--menu-icon-gap)");
         expect(rule(flyout, ".menu-divider")).toContain("margin: var(--menu-divider-margin)");
         expect(rule(flyout, ".menu")).toContain("gap: var(--menu-row-gap)");
+    });
+
+    it("keep the least gap between a row's label and its hint or shortcut (12px, in every theme)", () => {
+        expect(theme).toMatch(/--menu-hint-gap:\s*12px;/);
+        expect(rule(flyout, ".menu-item-sublabel")).toContain("margin-left: var(--menu-hint-gap)");
+        expect(rule(flyout, ".menu-item-shortcut")).toContain("margin-left: var(--menu-hint-gap)");
     });
 
     it("are what a context-menu row and divider read, and the same frame padding", () => {
