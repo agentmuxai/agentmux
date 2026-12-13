@@ -1254,6 +1254,69 @@
     margin: 0;
 }
 
+.vault-code__drop {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+}
+
+// In a narrow pane nothing in the panel is wider than the pane: the drop box, the file input and a login's name shorten
+// or wrap instead of scrolling the panel sideways (the macOS look check).
+.vault-code,
+.vault-code__drop {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.vault-code__file input[type="file"] {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.vault-code__row {
+    min-width: 0;
+}
+
+.vault-code__row select {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+
+.vault-code__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-code__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.vault-code__pick {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 8em;
+    overflow-wrap: anywhere;
+}
+
+.vault-code__skipped {
+    display: flex;
+    flex-direction: column;
+}
+
 .vault-in-vault {
     opacity: 0.8;
 }

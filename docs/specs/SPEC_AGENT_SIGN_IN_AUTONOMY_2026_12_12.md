@@ -43,6 +43,7 @@
 - `Browser signin` takes `part: "totp"`. srv hands the window the current code, once; the window types it into a code field **on the entry's exact origin** and nowhere else. The agent gets `typed` or a refusal, never the digits.
 - A code is made at the moment of use (it is not cached), and a second use in the same step is refused so a page cannot make the agent replay it.
 - Test tier and a valid lease: no ask. Other tier: asked each time, no "Always" (as D3).
+- **The person brings the seed in** with "Add one-time code" in the Vault pane, never through an agent: a QR code pasted from the clipboard or dropped as an image is read in the pane (the image stays in memory and is never saved or sent on), or a link or key is pasted as text. It reads `otpauth://totp/` links, an authenticator's `otpauth-migration://offline` export (several accounts in one link, several links in a row), and a bare base32 key. srv keeps the keys for 15 minutes under a token and answers with the issuer and account name of each account, never a key; the person ticks the accounts and picks the login of each, and each key is attached as that login's `totp` part. A login flagged `master` takes no key (its password and code on one computer are one factor). Each addition is a history line with no key in it. A login that holds no password cannot be made here: the login comes first. Scanning with the camera is a later addition.
 
 ### 4.2 Other second factors, in order of preference
 
