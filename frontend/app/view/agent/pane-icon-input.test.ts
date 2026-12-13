@@ -7,6 +7,7 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import type { ModelFacts } from "@/app/agent-model/model-tag";
 
 import { iconInputFor, iconInputForHarness, iconInputForProvider, paneIconInput, samePaneIconInput } from "./pane-icon-input";
+import { resolveEffectiveVendor } from "./providers/catalog";
 
 const ROUTED = {
     route: "openrouter",
@@ -190,6 +191,32 @@ describe("paneIconInput, from the agent's live model facts", () => {
         const meta = { agentProvider: "claude", "agent:route_model": ROUTED };
         const shown = paneIconInput(meta, [], facts({ id: "moonshotai/kimi-k3", source: "requested" }));
         expect(shown).toEqual({ harness: "claude", vendor: "deepseek", modelText: "DeepSeek V4.1 Flash via OpenRouter" });
+    });
+});
+
+describe("a harness with no model reported yet", () => {
+    it("badges an agy agent Gemini, not the Google G", () => {
+        // An agy agent only runs Gemini models, so a stopped or never-launched one badges Gemini until a model is reported.
+        expect(iconInputForHarness("agy")).toEqual({ harness: "agy", vendor: "gemini" });
+        expect(iconInputForProvider("agy")).toEqual({ harness: "agy", vendor: "gemini" });
+        expect(iconInputForProvider("agy-cli")).toEqual({ harness: "agy", vendor: "gemini" });
+        expect(iconInputFor(undefined, "agy")).toEqual({ harness: "agy", vendor: "gemini" });
+        // The pane's agent id names the harness too (a quick launch, no provider string).
+        expect(paneIconInput({ agentId: "agy" }, [])).toEqual({ harness: "agy", vendor: "gemini" });
+    });
+
+    it("leaves the catalog's company vendor alone", () => {
+        // "google" is the company, used for service selection and the account brand; only the badge prefers Gemini's mark.
+        expect(resolveEffectiveVendor("agy", undefined)).toBe("google");
+        expect(iconInputForProvider("claude")?.vendor).toBe("anthropic");
+    });
+
+    it("keeps a custom endpoint as its own badge", () => {
+        expect(iconInputForHarness("agy", undefined, "http://localhost:1234")?.vendor).toBe("custom");
+    });
+
+    it("badges Gemini for an agy model id that names no maker", () => {
+        expect(iconInputForHarness("agy", facts({ provider: "agy", id: "some-model", source: "effective" }))?.vendor).toBe("gemini");
     });
 });
 
