@@ -24,6 +24,12 @@ const call = (id: string, params: Record<string, unknown> = { action: "snapshot"
 
 const other = (id: string): DocumentNode =>
     ({ type: "tool", id, tool: "Bash", toolName: "Bash", params: { command: "ls" }, status: "success", collapsed: true, summary: "" }) as DocumentNode;
+/** Any tool row: the repeated-call tests are about what two rows read on the line, not which tool they are. */
+const tool = (id: string, toolName: string, params: Record<string, unknown> = {}, over: Partial<ToolNode> = {}): DocumentNode =>
+    ({ type: "tool", id, tool: "Other", toolName, params, status: "success", collapsed: true, summary: "", ...over }) as DocumentNode;
+/** The operator's example: an MCP call whose header reads "agentmux · Tasks enqueue". */
+const tasks = (id: string, action = "enqueue", over: Partial<ToolNode> = {}): DocumentNode =>
+    tool(id, "mcp__agentmux__Tasks", { action }, over);
 const text = (id: string): DocumentNode => ({ type: "markdown", id, content: "hello" }) as DocumentNode;
 const thought = (id: string): DocumentNode => ({ type: "markdown", id, content: "hmm", metadata: { thinking: true } }) as DocumentNode;
 
@@ -92,8 +98,89 @@ describe("foldToolSeries: grouping", () => {
         expect(runs(first)[0].id).toBe(runs(later)[0].id);
     });
 
-    it("does not fold other tools", () => {
-        expect(ids(foldToolSeries([other("x"), other("y")], NONE))).toEqual(["x", "y"]);
+    it("does not fold other tools into a Browser series", () => {
+        // Two calls that read differently stay separate rows; two that read the same fold as a repeat (below).
+        expect(ids(foldToolSeries([other("x"), tool("y", "Bash", { command: "pwd" })], NONE))).toEqual(["x", "y"]);
+    });
+});
+
+describe("foldToolSeries: repeated calls", () => {
+    it("folds two or more consecutive calls that read the same into one line with their count", () => {
+        const out = foldToolSeries([tasks("a"), tasks("b"), tasks("c")], NONE);
+        expect(ids(out)).toEqual(["hidden-run:a"]);
+        const run = runs(out)[0];
+        expect(run.hiddenIds).toEqual(["a", "b", "c"]);
+        expect(run.counts).toEqual([{ kind: "tool", count: 3 }]);
+        expect(run.failed).toBe(0);
+        expect(run.series?.site).toBeNull();
+        // The line takes the repeated call's own header, and its steps differ only in which row and how it ended.
+        expect(run.series?.header).toMatchObject({ label: "agentmux · Tasks", detail: "enqueue", range: null });
+        expect(run.series?.steps.map((s) => s.id)).toEqual(["a", "b", "c"]);
+        expect(run.series?.steps.map((s) => s.label)).toEqual(["", "", ""]);
+    });
+
+    it("folds any tool's identical rows, not only a family's MCP calls", () => {
+        expect(ids(foldToolSeries([other("x"), other("y")], NONE))).toEqual(["hidden-run:x"]);
+    });
+
+    it("keeps a lone call an ordinary row", () => {
+        const nodes = [text("t"), tasks("a"), text("u")];
+        expect(foldToolSeries(nodes, NONE)).toBe(nodes);
+    });
+
+    it("ends the group at a call that reads differently", () => {
+        expect(ids(foldToolSeries([tasks("a"), tasks("b"), tasks("c", "update")], NONE))).toEqual(["hidden-run:a", "c"]);
+    });
+
+    it("ends the group at another row, and a matching call after it starts a new one", () => {
+        const out = foldToolSeries([tasks("a"), tasks("b"), text("t"), tasks("c"), tasks("d")], NONE);
+        expect(ids(out)).toEqual(["hidden-run:a", "t", "hidden-run:c"]);
+    });
+
+    it("does not fold a call the provider gated: its decision panel stays on its own row", () => {
+        const nodes = [tasks("a"), tasks("b", "enqueue", { status: "pending_approval" }), tasks("c")];
+        expect(foldToolSeries(nodes, NONE)).toBe(nodes);
+    });
+
+    it("does not fold an answered question, which renders as the person's message", () => {
+        const nodes = [tool("q1", "AskUserQuestion", {}), tool("q2", "AskUserQuestion", {})];
+        expect(foldToolSeries(nodes, NONE)).toBe(nodes);
+    });
+
+    it("counts failed calls on the line's attention, even when a later one succeeded", () => {
+        const run = runs(foldToolSeries([tasks("a", "enqueue", { status: "failed" }), tasks("b"), tasks("c")], NONE))[0];
+        expect(run.failed).toBe(1);
+        expect(run.series?.attention).toBe("failed");
+        expect(run.series?.steps.map((s) => s.status)).toEqual(["failed", "success", "success"]);
+    });
+
+    it("keeps a running step's state, so the line can say the group is running", () => {
+        const run = runs(foldToolSeries([tasks("a"), tasks("b", "enqueue", { status: "running" })], NONE))[0];
+        expect(run.series?.steps.at(-1)?.status).toBe("running");
+    });
+
+    it("prefers a Browser series for Browser calls on one pane, and folds identical calls on different panes as a repeat", () => {
+        const samePane = foldToolSeries([call("a", { action: "snapshot", pane: "p1" }), call("b", { action: "snapshot", pane: "p1" })], NONE);
+        expect(runs(samePane)[0].series?.header).toBeUndefined();
+        const otherPanes = foldToolSeries([call("a", { action: "snapshot", pane: "p1" }), call("b", { action: "snapshot", pane: "p2" })], NONE);
+        expect(runs(otherPanes)[0].series?.header).toMatchObject({ detail: "snapshot" });
+    });
+
+    it("keeps the group's id from its first call as rows are appended, and a new line when a row's state changes", () => {
+        const a = tasks("a");
+        const b = tasks("b");
+        const one = foldToolSeries([a, b], NONE)[0];
+        expect(foldToolSeries([a, b], NONE)[0]).toBe(one);
+        expect(foldToolSeries([a, b, tasks("c")], NONE)[0]).not.toBe(one);
+        expect(runs(foldToolSeries([a, b, tasks("c")], NONE))[0].id).toBe(runs([one])[0].id);
+    });
+
+    it("opens when its own id is pinned, its rows following it", () => {
+        const nodes = [tasks("a"), tasks("b"), text("t")];
+        expect(runs(foldToolSeries(nodes, NONE))[0].open).toBe(false);
+        const out = foldToolSeries(nodes, new Set(["hidden-run:a"]));
+        expect(runs(out)[0].open).toBe(true);
+        expect(ids(out)).toEqual(["hidden-run:a", "a", "b", "t"]);
     });
 });
 

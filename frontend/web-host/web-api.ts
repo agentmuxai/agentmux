@@ -369,7 +369,6 @@ function loginApi() {
         runCliLogin: notInBrowser("Host sign-in"),
         cancelCliLogin: resolved(undefined),
         getCliLoginStatus: resolved({ active: false, credential_changed: false, generation: 0 }),
-        openLoginTerminal: notInBrowser("A login terminal"),
 
         // No host events.
         listen: async () => noop,

@@ -22,9 +22,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Shorter than this is not reported: it is what a person starts to call a freeze.
-const STALL_MS: u64 = 250;
+const STALL_MS: u64 = 150;
 /// How often the watcher asks the UI thread for a sign of life.
 const PING_EVERY: Duration = Duration::from_millis(200);
+/// A ping still unanswered after this long is posted again, so one that was not taken off does not leave the
+/// watch waiting, and blind to the stalls that follow, for all of `GIVE_UP`.
+const RESEND_AFTER: Duration = Duration::from_secs(1);
 /// Stop waiting for one answer after this long, so a hung process is not sampled forever.
 const GIVE_UP: Duration = Duration::from_secs(20);
 /// Stack samples per stall, and the gap between them.
@@ -67,7 +70,8 @@ unsafe extern "system" fn ping_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if code == HC_ACTION as i32 && wparam == PM_REMOVE as usize && lparam != 0 {
         let msg = &*(lparam as *const MSG);
         if u64::from(msg.message) == PING_MSG.load(Ordering::Relaxed) {
-            PONG.store(msg.wParam as u64, Ordering::SeqCst);
+            // Never lower it: a ping posted again can arrive after a newer one.
+            PONG.fetch_max(msg.wParam as u64, Ordering::SeqCst);
         }
     }
     CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
@@ -86,11 +90,18 @@ fn watch(ui_thread: u32, msg: u32, stacks: bool) {
         }
         let mut samples: Vec<(u64, String)> = Vec::new();
         let mut last_sample: Option<Instant> = None;
+        let mut last_post = sent;
+        let mut reposted = false;
         while PONG.load(Ordering::SeqCst) < seq {
             std::thread::sleep(Duration::from_millis(10));
             let waited = sent.elapsed();
             if waited > GIVE_UP {
                 break;
+            }
+            if last_post.elapsed() >= RESEND_AFTER {
+                last_post = Instant::now();
+                reposted = true;
+                unsafe { PostThreadMessageW(ui_thread, msg, seq as WPARAM, 0) };
             }
             let due = last_sample.is_none_or(|t| t.elapsed() >= SAMPLE_GAP);
             if let Some(sampler) = sampler.as_ref().filter(|_| waited.as_millis() as u64 >= STALL_MS && due && samples.len() < MAX_SAMPLES) {
@@ -101,7 +112,7 @@ fn watch(ui_thread: u32, msg: u32, stacks: bool) {
         let stalled = sent.elapsed().as_millis() as u64;
         if stalled >= STALL_MS && last_logged.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             last_logged = Some(Instant::now());
-            tracing::warn!("[ui-stall] the UI thread took no message for {stalled} ms");
+            tracing::warn!("[ui-stall] the UI thread took no message for {stalled} ms (ping posted again: {reposted})");
             for (at, frames) in &samples {
                 tracing::warn!("[ui-stall] stack at {at} ms: {frames}");
             }

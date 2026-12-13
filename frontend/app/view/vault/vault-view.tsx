@@ -83,7 +83,11 @@ export function focusedRequest(model: Pick<VaultViewModel, "focusAtom" | "resetA
     return focused;
 }
 
-/** While shown, renews srv's note that a Vault pane is on screen every 10 s (it lasts 30 s) and clears
+/** How often a shown Vault pane renews srv's note that it is on screen. The note lasts 30 s (`ON_SCREEN_MS` in
+ *  srv's vault handlers), so this leaves a third of that for a slow call before the note lapses. */
+export const ON_SCREEN_RENEW_MS = 20_000;
+
+/** While shown, renews srv's note that a Vault pane is on screen every `ON_SCREEN_RENEW_MS` and clears
  *  it when hidden or closed. Notes go one at a time, so a quick hide and show can't land as show-then-clear. */
 function keepOnScreenNoted(model: VaultViewModel): void {
     let sending: Promise<unknown> = Promise.resolve();
@@ -95,7 +99,7 @@ function keepOnScreenNoted(model: VaultViewModel): void {
     createEffect(() => {
         if (!vaultAvailable() || !model.shown()) return;
         note(true);
-        const timer = setInterval(() => note(true), 10_000);
+        const timer = setInterval(() => note(true), ON_SCREEN_RENEW_MS);
         onCleanup(() => {
             clearInterval(timer);
             note(false);

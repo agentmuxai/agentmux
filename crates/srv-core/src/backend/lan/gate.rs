@@ -78,12 +78,6 @@ pub enum Verdict {
     Refuse(&'static str),
 }
 
-impl Verdict {
-    pub fn is_allowed(self) -> bool {
-        self == Verdict::Allow
-    }
-}
-
 /// The sentence for an unpaired install.
 pub const NOT_PAIRED: &str = "not paired with this machine";
 /// The sentence for a surface another person's install never has.
