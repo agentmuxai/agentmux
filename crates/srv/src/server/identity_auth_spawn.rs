@@ -113,7 +113,8 @@ async fn confirm_authenticated(
     // A harness with no status command (Copilot) is asked through its protocol: `--acp` run bare would exit 0 or
     // hang whatever the sign-in is.
     if super::cli_handlers::acp_sign_in::is_acp_check(args) {
-        return super::cli_handlers::acp_sign_in::signed_in(cli_path, env).await.unwrap_or(false);
+        // Only the harness saying it is signed in ends the wait; no answer is not yet.
+        return super::cli_handlers::acp_sign_in::signed_in(cli_path, env).await == agentmux_common::sign_in::SignIn::SignedIn;
     }
     // Through the shim parser (`make_cli_cmd`): a raw npm `.cmd` shim spawned
     // with piped stdio can drop its arguments or never run the CLI, which

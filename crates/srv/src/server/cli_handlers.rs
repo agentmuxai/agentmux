@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(windows)]
+use agentmux_common::sign_in::SignIn;
 use agentmux_common::win32::NoWindow;
 use std::sync::Arc;
 
@@ -453,7 +454,8 @@ async fn run_npm_install(
 async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResult, String> {
     tracing::info!(cli = %cmd.cli_path, "CheckCliAuth");
 
-    if cmd.cli_path.to_lowercase().contains("claude") {
+    // The harness is told by the program's own name: a path that merely holds "claude" is not Claude's.
+    if agentmux_common::sign_in::provider_of_cli(&cmd.cli_path) == Some("claude") {
         if let Some(signed_out) = claude_credentials_gate(&cmd).await {
             return Ok(signed_out);
         }
@@ -553,13 +555,10 @@ async fn claude_credentials_gate(cmd: &CommandCheckCliAuthData) -> Option<CheckC
     // run isolated" split is the validate-spin regression's root cause
     // (phase 2 below runs `claude auth status --json` against this exact
     // dir, so phase 1 must check the same one).
-    let creds_path = cmd
-        .auth_env
-        .get("CLAUDE_CONFIG_DIR")
-        .map(|d| format!("{}/.credentials.json", d))
-        .unwrap_or_else(|| format!("{}/.claude/.credentials.json", home));
+    let claude_dir = cmd.auth_env.get("CLAUDE_CONFIG_DIR").cloned().unwrap_or_else(|| format!("{home}/.claude"));
+    let creds_path = agentmux_common::sign_in::credential_file("claude", std::path::Path::new(&claude_dir)).unwrap_or_default();
 
-    let tokens_exist = claude_tokens_exist(&creds_path);
+    let tokens_exist = claude_tokens_exist(&creds_path.to_string_lossy());
 
     // Login/logout robustness diagnostic: snapshot the SAME dir
     // we validate (token fingerprint is redacted — see
@@ -573,14 +572,9 @@ async fn claude_credentials_gate(cmd: &CommandCheckCliAuthData) -> Option<CheckC
     // above use exactly this resolution, so the snapshot always
     // reflects the dir actually validated (not only the isolated
     // case). "auth.credstate:" is `muxlog auth` vocabulary.
-    let checked_dir = cmd
-        .auth_env
-        .get("CLAUDE_CONFIG_DIR")
-        .cloned()
-        .unwrap_or_else(|| format!("{home}/.claude"));
     tracing::info!(
         "auth.credstate: check {}",
-        crate::identity::auth_diag::snapshot(&checked_dir)
+        crate::identity::auth_diag::snapshot(&claude_dir)
     );
 
     if !tokens_exist {
@@ -875,7 +869,12 @@ async fn run_auth_check(
     }
     // A harness with no status command that answers its protocol (Copilot) is asked through it.
     if acp_sign_in::is_acp_check(auth_check_args) {
-        return acp_sign_in::signed_in(cli_path, auth_env).await.map(|signed_in| (signed_in, None, None, String::new()));
+        return match acp_sign_in::signed_in(cli_path, auth_env).await {
+            SignIn::SignedIn => Ok((true, None, None, String::new())),
+            SignIn::SignedOut => Ok((false, None, None, String::new())),
+            // Not an answer: the panel keeps asking, and does not say "Not authenticated".
+            SignIn::Unknown => Err("the harness did not answer the sign-in check".to_string()),
+        };
     }
     // pi-acp has no status command of its own; the pi beside it does:
     // `pi --list-models` prints "No models available" until a provider is

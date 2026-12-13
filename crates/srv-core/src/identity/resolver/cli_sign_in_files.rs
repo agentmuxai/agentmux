@@ -26,19 +26,13 @@ const GROK_DEFAULT_LIFETIME_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// The providers whose sign-in is read from a file, by the CLI's file stem.
 pub fn provider_of_cli(cli_path: &str) -> Option<&'static str> {
-    // `muse-bin-<version>`: Muse Code's native binary on Windows, which is what the launcher installs.
-    let stem = Path::new(cli_path).file_stem()?.to_str()?.to_ascii_lowercase();
-    ["grok", "muse"].into_iter().find(|name| stem == *name || stem.starts_with(&format!("{name}-")))
+    // `muse-bin-<version>` is Muse Code's native binary on Windows, which is what the launcher installs.
+    agentmux_common::sign_in::provider_of_cli(cli_path).filter(|p| matches!(*p, "grok" | "muse"))
 }
 
 /// The credential file of `provider` under its config dir `dir`.
 pub(super) fn credential_path(provider: &str, dir: &Path) -> Option<std::path::PathBuf> {
-    match provider {
-        "grok" => Some(dir.join("auth.json")),
-        "muse" => Some(dir.join("muse").join("auth.json")),
-        "agy" => Some(dir.join("antigravity-cli").join("antigravity-oauth-token")),
-        _ => None,
-    }
+    agentmux_common::sign_in::credential_file(provider, dir)
 }
 
 fn time_ms(value: Option<&serde_json::Value>) -> Option<i64> {
