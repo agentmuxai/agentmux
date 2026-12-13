@@ -1417,12 +1417,8 @@
     overflow-wrap: anywhere;
 }
 
-// The card being answered is not capped like the other panels of the pane: its Allow and Decline buttons are never cut off at
-// the bottom of an inner scroll area (the macOS look check, at 150% zoom and in a narrow pane).
+// The card is a panel with its own frame: no second one around it (the Linux look check).
 .vault-lease-asks {
-    max-height: none;
-    overflow-y: visible;
-    // The card is a panel with its own frame: no second one around it (the Linux look check).
     border: none;
     padding: 0;
 }
