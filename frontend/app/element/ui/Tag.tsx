@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import clsx from "clsx";
-import { createContext, createMemo, createSignal, createUniqueId, For, type JSX, Show, splitProps, useContext } from "solid-js";
+import { createContext, createMemo, createSignal, createUniqueId, type JSX, Show, splitProps, useContext } from "solid-js";
 
 import { Tooltip } from "@/app/element/tooltip";
+import { ByKeyOf, shallowEqual } from "@/app/util/by-key";
 import { TAG_GROUPS, type TagGroup, type TagHue, type TagTone } from "./tag-tokens";
 
 import "./tag.scss";
@@ -196,40 +197,45 @@ const rankOf = (tag: TagSpec): number => TAG_GROUPS[tag.group ?? "fact"];
  * never folded in.
  */
 export function TagList(props: TagListProps): JSX.Element {
-    const ribbons = () => props.tags.filter((t) => t.kind === "ribbon");
-    const chips = () =>
+    const ribbons = createMemo(() => props.tags.filter((t) => t.kind === "ribbon"));
+    const chips = createMemo(() =>
         props.tags
             .map((tag, i) => ({ tag, i }))
             .filter(({ tag }) => tag.kind !== "ribbon")
             .sort((a, b) => rankOf(a.tag) - rankOf(b.tag) || a.i - b.i)
-            .map(({ tag }) => tag);
+            .map(({ tag }) => tag),
+    );
     const max = () => Math.max(0, props.max ?? 3);
     const shown = () => chips().slice(0, max());
     const hidden = () => chips().slice(max());
+    // By id: a card's tags are made again whenever anything about its agent changes, and a chip made again takes its tooltip's
+    // anchor with it (a list of cards re-mounted every chip of every card on each refresh).
     return (
         <>
-            <For each={ribbons()}>
+            <ByKeyOf each={ribbons()} keyOf={(t) => t.id} same={shallowEqual}>
                 {(t) => (
-                    <Tag kind="ribbon" tone={t.tone} icon={t.icon} size={props.size === "sm" ? "sm" : undefined}>
-                        {t.label}
+                    <Tag kind="ribbon" tone={t().tone} icon={t().icon} size={props.size === "sm" ? "sm" : undefined}>
+                        {t().label}
                     </Tag>
                 )}
-            </For>
+            </ByKeyOf>
             <Show when={chips().length > 0}>
                 <span class={clsx("ui-tag-list", props.class)}>
-                    <For each={shown()}>
+                    <ByKeyOf each={shown()} keyOf={(t) => t.id} same={shallowEqual}>
                         {(t) => (
-                            <Tag tone={t.tone} icon={t.icon} size={props.size} detail={t.detail} title={t.title}>
-                                {t.label}
+                            <Tag tone={t().tone} icon={t().icon} size={props.size} detail={t().detail} title={t().title}>
+                                {t().label}
                             </Tag>
                         )}
-                    </For>
+                    </ByKeyOf>
                     <Show when={hidden().length > 0}>
                         <Tag
                             size={props.size}
                             detail={
                                 <ul class="ui-tag-more">
-                                    <For each={hidden()}>{(t) => <li>{t.label}</li>}</For>
+                                    <ByKeyOf each={hidden()} keyOf={(t) => t.id} same={shallowEqual}>
+                                        {(t) => <li>{t().label}</li>}
+                                    </ByKeyOf>
                                 </ul>
                             }
                         >
