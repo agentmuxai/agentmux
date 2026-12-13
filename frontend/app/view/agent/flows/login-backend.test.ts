@@ -272,16 +272,14 @@ describe("the desktop host's sign-in terminal", () => {
     });
 
     it("is a Sign in pane, never a window of the system's terminal, and its closing is asked of srv", async () => {
-        const openLoginTerminal = vi.fn();
         const getCliLoginStatus = vi.fn(async () => ({ active: true, credential_changed: true, generation: 4 }));
-        window.api = { openLoginTerminal, getCliLoginStatus } as any;
+        window.api = { getCliLoginStatus } as any;
         createBlock.mockClear();
         openPanes.clear();
         openPanes.add("block-1");
 
         const watch = await __test.hostBackend.openTerminal("/bin/codex", ["login"], { CODEX_HOME: "/c" });
 
-        expect(openLoginTerminal).not.toHaveBeenCalled();
         expect(createBlock).toHaveBeenCalledWith({
             meta: expect.objectContaining({ view: "term", cmd: "/bin/codex", "cmd:args": ["login"], "cmd:env": { CODEX_HOME: "/c" }, "frame:title": "Sign in" }),
         });
@@ -331,7 +329,7 @@ describe("the desktop host's sign-in terminal", () => {
         const getCliLoginStatus = vi.fn(async () => ({ active: true, credential_changed: false, generation: 2 }));
         window.api = { getCliLoginStatus } as any;
         expect(await __test.hostBackend.status()).toEqual({ active: true, credential_changed: false, generation: 2 });
-        expect(getCliLoginStatus).toHaveBeenCalledWith(undefined);
+        expect(getCliLoginStatus).toHaveBeenCalledWith();
     });
 });
 

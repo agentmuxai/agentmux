@@ -37,7 +37,6 @@
 190 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook
 150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
-139 crates/cef/src/commands/cli_login.rs::open_login_terminal
 231 crates/cef/src/commands/cli_login.rs::run_cli_login
 303 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
@@ -63,7 +62,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-934 crates/cef/src/ipc.rs::route_command
+933 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
 259 crates/cef/src/launcher_ipc/mod.rs::connect_to_launcher
 209 crates/cef/src/launcher_ipc/mod.rs::connect_to_launcher#2
@@ -215,7 +214,6 @@
 160 crates/srv-core/src/persist_subscriber.rs::apply_event_to_mstore
 177 crates/srv-core/src/reducer.rs::run
 108 crates/srv-core/src/reducer/tab.rs::handle_move_tab
-154 crates/srv-core/src/registry/def_migrate.rs::migrate_definitions_global_once
 109 crates/srv-core/src/registry/migrate.rs::backfill_source_bases_once
 131 crates/srv-core/src/registry/migrate.rs::migrate_from_sqlite_once
 102 crates/srv/src/bootstrap/logging.rs::init_logging
