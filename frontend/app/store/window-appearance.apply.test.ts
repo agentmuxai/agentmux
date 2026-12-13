@@ -144,6 +144,22 @@ describe("scoped first frame (section 4.8)", () => {
             second.remove();
         }
     });
+
+    it("keeps <html>'s polarity in step when a scoped click flips light and dark", async () => {
+        const tab = document.createElement("div");
+        document.body.append(tab);
+        try {
+            setThemeScopeActive(tab, true);
+            applyTheme("omarchy-white");
+            expect(root.getAttribute("data-theme-polarity")).toBe("light");
+            expect(tab.getAttribute("data-theme-polarity")).toBe("light");
+            applyTheme("omarchy-nord");
+            expect(root.hasAttribute("data-theme-polarity")).toBe(false);
+            await paint();
+        } finally {
+            tab.remove();
+        }
+    });
 });
 
 describe("applyTheme (phase A and phase B)", () => {

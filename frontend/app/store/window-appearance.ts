@@ -165,6 +165,15 @@ function writeDocumentTheme(theme: string): void {
         for (const el of scopes) applyThemeAttrs(el, theme);
     }
     appliedTheme = theme;
+    // A polarity flip changes root-level variables that the light-only rules supply by inheritance
+    // (color-scheme, the seat and model edge colours) and that the `[data-theme-polarity="light"] &`
+    // selectors match through the <html> ancestor. Keeping <html>'s marker in step costs the root
+    // restyle on that click, and only that click: a palette change within one polarity stays scoped.
+    const wantLight = isLightTheme(theme);
+    if (wantLight !== (root.getAttribute("data-theme-polarity") === "light")) {
+        if (wantLight) root.setAttribute("data-theme-polarity", "light");
+        else root.removeAttribute("data-theme-polarity");
+    }
 }
 
 /** Phase B: the whole document takes the theme, so hidden window tabs restyle once, after the paint. */
