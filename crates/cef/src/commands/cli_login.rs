@@ -945,6 +945,12 @@ fn redact_url_query(url: &str) -> String {
 /// kill-by-PID because the `portable_pty::Child` lives inside a
 /// `spawn_blocking` task that doesn't react to outer-task abort.
 pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+    let _claim = group::claim_lock();
+    cancel_cli_login_locked(state)
+}
+
+/// The cancel itself, for a caller that holds the claim lock (`group::claim_lock`).
+pub(super) fn cancel_cli_login_locked(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     // An attempt still waiting to start its CLI is not wanted any more.
     group::cancel_starting();
     // Pipe path.

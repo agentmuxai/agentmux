@@ -24,9 +24,18 @@ pub(super) fn spawn_in_own_group(cmd: tokio::process::Command, cli_path: &str) -
     cmd.spawn().map_err(|e| format!("failed to spawn {cli_path}: {e}"))
 }
 
+/// Held while an attempt is claimed and while a cancel runs, so the two cannot interleave: two attempts that start together
+/// cannot swap their numbers and marks, and a cancel is never undone by a claim that was already halfway.
+static CLAIM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn claim_lock() -> std::sync::MutexGuard<'static, ()> {
+    CLAIM.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Take the next attempt number: the attempt in progress is ended first, and this one is marked as waiting to start.
 fn claim_attempt(state: &std::sync::Arc<crate::state::AppState>) -> u64 {
-    let _ = super::cli_login::cancel_cli_login(state);
+    let _claim = claim_lock();
+    let _ = super::cli_login::cancel_cli_login_locked(state);
     let generation = state.cli_login_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     mark_starting(&STARTING, generation);
     generation
@@ -65,7 +74,16 @@ pub(super) async fn begin_attempt(
 ) -> Option<(u64, std::collections::HashMap<String, String>)> {
     let generation = claim_attempt(state);
     let env = login_env(args).await;
-    take_starting(&STARTING, generation).then_some((generation, env))
+    if take_starting(&STARTING, generation) {
+        return Some((generation, env));
+    }
+    // Cancelled while it waited: the login this attempt replaced left its slots marked live, and its own reaper skips
+    // them now that the number moved on. When no newer attempt has taken over, nothing is running, so clear them.
+    if state.cli_login_generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
+        *state.cli_login_stdin.lock() = None;
+        state.cli_login_active.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    None
 }
 
 /// Whether a login CLI should be given the user's login-shell PATH: the caller did not set a PATH of its own, and this app's
