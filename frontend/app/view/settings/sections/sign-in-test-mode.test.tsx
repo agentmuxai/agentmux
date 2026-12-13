@@ -15,7 +15,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
 
 import { AGENTS_SETTINGS, AgentsSection } from "./agents-section";
-import { SIGN_IN_TEST_MODE_SETTING } from "./sign-in-test-mode";
+import { driversOf, SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING } from "./sign-in-test-mode";
 
 const testSwitch = () => document.getElementById(`setting-${SIGN_IN_TEST_MODE_SETTING.id}`)?.querySelector('[role="switch"]') ?? null;
 
@@ -44,5 +44,57 @@ describe("Sign-in test mode in Settings", () => {
 
     it("is found by searching for a sign-in", () => {
         expect(AGENTS_SETTINGS.signInTestMode.keywords).toContain("sign in");
+    });
+});
+
+describe("Agents allowed to drive test sign-in panes", () => {
+    const row = () => document.getElementById(`setting-${SIGN_IN_TEST_DRIVERS_SETTING.id}`)!;
+    const field = () => row().querySelector("input") as HTMLInputElement;
+    const addButton = () => Array.from(row().querySelectorAll("button")).find((b) => b.textContent === "Add") as HTMLButtonElement;
+
+    it("starts empty and writes nothing until an agent is added", () => {
+        render(() => <AgentsSection />);
+        expect(row().querySelectorAll("li").length).toBe(0);
+        expect(addButton().disabled).toBe(true);
+        expect(setConfig).not.toHaveBeenCalled();
+    });
+
+    it("adds an agent id (lowercased, trimmed) to browser:signintestdrivers, with Enter or the button", () => {
+        settings = { "browser:signintestdrivers": ["korp"] };
+        render(() => <AgentsSection />);
+        fireEvent.input(field(), { target: { value: "  QTest " } });
+        fireEvent.keyDown(field(), { key: "Enter" });
+        expect(setConfig).toHaveBeenCalledWith({}, { "browser:signintestdrivers": ["korp", "qtest"] });
+    });
+
+    it("does not add an agent twice", () => {
+        settings = { "browser:signintestdrivers": ["qtest"] };
+        render(() => <AgentsSection />);
+        fireEvent.input(field(), { target: { value: "QTest" } });
+        fireEvent.click(addButton());
+        expect(setConfig).not.toHaveBeenCalled();
+    });
+
+    it("removes one, and clears the setting when the last one goes", () => {
+        settings = { "browser:signintestdrivers": ["korp", "qtest"] };
+        render(() => <AgentsSection />);
+        fireEvent.click(screen.getByLabelText("Remove korp"));
+        expect(setConfig).toHaveBeenCalledWith({}, { "browser:signintestdrivers": ["qtest"] });
+        cleanup();
+        setConfig.mockReset();
+        settings = { "browser:signintestdrivers": ["qtest"] };
+        render(() => <AgentsSection />);
+        fireEvent.click(screen.getByLabelText("Remove qtest"));
+        expect(setConfig).toHaveBeenCalledWith({}, { "browser:signintestdrivers": null });
+    });
+
+    it("ignores values that are not agent ids", () => {
+        expect(driversOf(["a", 3, "", " ", null, "b"])).toEqual(["a", "b"]);
+        expect(driversOf(undefined)).toEqual([]);
+        expect(driversOf("qtest")).toEqual([]);
+    });
+
+    it("is found by searching for a tester or a driver", () => {
+        expect(AGENTS_SETTINGS.signInTestDrivers.keywords).toEqual(expect.arrayContaining(["driver", "tester"]));
     });
 });

@@ -116,13 +116,18 @@ pub(crate) async fn handle_ui_browser_take_control(
     if driven_by.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
         return (StatusCode::OK, Json(json!({ "ok": true, "data": { "pane": pane, "already": true } }))).into_response();
     }
+    // A sign-in pane test mode opened, taken by an agent the person listed for it: no ask, and the profile stays its
+    // owner's, so the profile rule below does not apply either (the person chose both in Settings → Agents).
+    let test_pane = crate::server::identity_handlers::signin_pane::may_take_without_ask(&state, &block.meta, agent);
     // The profile rule first: a pane in a profile the agent could not have opened is not asked about.
     let owner_id = crate::server::browser_identity::profile_owner(&state, agent);
-    if let Err(e) = crate::server::browser_identity::check_agent_may_use(&block.meta, &owner_id) {
-        return err_response(StatusCode::FORBIDDEN, format!("{e}: switch on Agents may use it for that profile in Settings → Browser, or ask the user to"));
+    if !test_pane {
+        if let Err(e) = crate::server::browser_identity::check_agent_may_use(&block.meta, &owner_id) {
+            return err_response(StatusCode::FORBIDDEN, format!("{e}: switch on Agents may use it for that profile in Settings → Browser, or ask the user to"));
+        }
     }
     let person_took = browser_owner::driver_of(&block.meta).as_deref() == Some("person");
-    let since_input = crate::server::browser_retake::since_person_input(&state, pane).await;
+    let since_input = if test_pane { None } else { crate::server::browser_retake::since_person_input(&state, pane).await };
     let facts = Facts {
         personal: crate::server::browser_identity::browsing_as(&block.meta) == "personal",
         in_container: crate::server::browser_identity::in_container(&state, &own),
@@ -130,6 +135,7 @@ pub(crate) async fn handle_ui_browser_take_control(
         since_input: quiet_for(since_input, browser_owner::taken_over_ago(pane), person_took),
     };
     let need = match what_it_takes(&facts) {
+        _ if test_pane => Need::Nothing,
         Ok(n) => n,
         Err(e) => return err_response(StatusCode::FORBIDDEN, e),
     };
@@ -166,7 +172,8 @@ pub(crate) async fn handle_ui_browser_take_control(
     browser_owner::record(pane, agent);
     let browsing_as = crate::server::browser_identity::browsing_as(&block.meta);
     let last = facts.since_input.filter(|d| *d != Duration::MAX).map_or("never".to_string(), |d| format!("{} s ago", d.as_secs()));
-    note(pane, agent, Kind::TookControl).detail(&format!("profile {browsing_as}, the person last acted {last}")).how(how).record(&state);
+    let why = if test_pane { format!("profile {browsing_as}, a sign-in test pane and a listed driver") } else { format!("profile {browsing_as}, the person last acted {last}") };
+    note(pane, agent, Kind::TookControl).detail(&why).how(how).record(&state);
     tracing::info!(agent_id = %agent, pane = %pane, profile = %browsing_as, "[browser-owner] agent took control of the pane");
     let data = json!({ "pane": pane, "already": false, "browsing_as": browsing_as, "limited_to": limit, "url": current_url });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()

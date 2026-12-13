@@ -1546,6 +1546,15 @@
           "description": "Sign-in test mode. Off by default. On, an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign in with nobody present. Meant for test accounts on a computer you test on.",
           "x-section": "Agents"
         },
+        "browser:signintestdrivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents allowed to drive a sign-in test mode pane without asking you, by agent id. Empty by default. A listed agent that takes control of a pane test mode opened is not asked; every other pane still asks, and the pane keeps the profile of the agent that opened it. Has no effect while sign-in test mode is off.",
+          "x-section": "Agents"
+        },
         "desktop:enabled": {
           "type": "boolean",
           "default": false,
