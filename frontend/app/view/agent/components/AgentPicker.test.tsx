@@ -338,7 +338,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(screen.queryByTestId("agent-card-tpl-gemini")).toBeNull();
     });
 
-    it("lists the harnesses whose CLI is installed first, each group in its own order", async () => {
+    it("lists the harnesses whose CLI is installed first, each group A to Z", async () => {
         const template = (id: string, provider: string) => baseDef({ id, slug: id, name: id, provider, is_seeded: 1 });
         vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
             template("tpl-a", "claude"),
@@ -784,10 +784,10 @@ describe("AgentPicker — every harness in one standard list", () => {
         providerMock.plainIds = [];
     });
 
-    it("lists Pi and OpenCode with the others, in their usual order, with no Preview group, header or toggle", async () => {
+    it("lists Pi and OpenCode with the others, A to Z for a new person, with no Preview group, header or toggle", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         await screen.findByTestId("agent-card-tpl-pi");
-        expect(cardsInList()).toEqual(["tpl-claude", "tpl-opencode", "tpl-codex", "tpl-pi"]);
+        expect(cardsInList()).toEqual(["tpl-claude", "tpl-codex", "tpl-opencode", "tpl-pi"]);
         expect(screen.queryByTestId("agent-preview-section")).toBeNull();
         expect(screen.queryByTestId("agent-preview-toggle")).toBeNull();
         expect(screen.queryByText(/Preview agent CLIs/)).toBeNull();

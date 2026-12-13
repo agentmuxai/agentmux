@@ -13,6 +13,8 @@ import { createMemo, createSignal, type Accessor } from "solid-js";
 import { matchesFilters, type CardFilter, type FilterableCard } from "../defaults/provider-access-model";
 import { createCreateDraft, type CreateDraft } from "./AgentCreateForm";
 import type { InstallStates } from "./agent-picker-install";
+import { orderTemplates } from "./agent-picker-order";
+import { getProvider } from "../providers";
 
 /**
  * A seeded template the New Agent grid offers. One on a harness that was removed, or that another has replaced, is not: this
@@ -138,13 +140,11 @@ export function createTemplates(d: {
     // recent sessions via `ListRecentSessionsCommand`). The card grid
     // below the My Agents list renders only the templates tier.
     const templates = createMemo(() => agents().filter(isOfferedTemplate));
-    // The harnesses whose CLI is installed come first; each group keeps its
-    // own order (the sort is stable). A card whose check is still out counts
-    // as not installed, and moves up when its answer comes.
-    const orderedTemplates = createMemo(() => {
-        const installed = installState();
-        return [...templates()].sort((a, b) => Number(installed[b.id] === true) - Number(installed[a.id] === true));
-    });
+    // A to Z for a new person; the harnesses they use, then those installed, move up (agent-picker-order.ts). The installed
+    // group applies once every check that can answer has, so the cards do not move under the cursor while they come in (a
+    // template on a harness AgentMux does not know is never checked, and does not hold the others back).
+    const checksAnswered = createMemo(() => templates().every((a) => installState()[a.id] !== undefined || !getProvider(a.provider)));
+    const orderedTemplates = createMemo(() => orderTemplates(templates(), agents(), installState(), checksAnswered()));
     // The Free, Local and Installed chips above the cards narrow the grid (not remembered: a
     // filter that hides cards on its own next visit looks like cards disappearing).
     // SPEC_PROVIDER_CARD_TAGS_FREE_LOCAL_2026_10_29.md §6.
