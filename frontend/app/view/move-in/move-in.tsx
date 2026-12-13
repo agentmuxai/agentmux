@@ -10,6 +10,7 @@ import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-r
 import { authHeaders } from "@/app/store/auth-headers";
 import { t } from "@/app/i18n/i18n";
 import { getWebServerEndpoint } from "@/util/endpoints";
+import { formatBytes } from "@/util/format-bytes";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import "./move-in.scss";
 
@@ -66,19 +67,6 @@ async function post<T>(route: string, body: unknown): Promise<T> {
         throw new Error((json?.error as string | undefined) ?? `HTTP ${res.status}`);
     }
     return json as T;
-}
-
-/** Bytes as a person reads them. */
-export function formatBytes(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    let value = bytes;
-    let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-        value /= 1024;
-        unit += 1;
-    }
-    return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
 /** A stamp as the date only: the inventory's ranges are day precision. */

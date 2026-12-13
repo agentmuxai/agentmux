@@ -7,7 +7,8 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
-import { formatBytes, formatDay, moveInPaneTab, MoveInView } from "./move-in";
+import { formatDay, moveInPaneTab, MoveInView } from "./move-in";
+import { formatBytes } from "@/util/format-bytes";
 
 vi.mock("@/app/store/auth-headers", () => ({ authHeaders: () => ({}) }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
