@@ -582,7 +582,7 @@ impl AcpStdoutReader {
                 let servers = inner.mcp_json.as_deref().map_or_else(Vec::new, |raw| {
                     let (http, sse) = (takes("http"), takes("sse"));
                     let path = env.get("PATH").map(String::as_str);
-                    let resolve = |c: &str| if in_container { None } else { super::super::acp_mcp::resolve_command(c, path) };
+                    let resolve = |c: &str| super::super::acp_mcp::resolve_session_command(c, path, in_container);
                     let mut servers = super::super::acp_mcp::acp_mcp_servers(raw, http, sse, resolve, lookup);
                     // dsh starts the MCP server with only the env listed here, not the agent's own.
                     super::super::acp_mcp::carry_agentmux_env(&mut servers, env);
