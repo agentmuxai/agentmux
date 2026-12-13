@@ -112,6 +112,7 @@ fn question(a: &Ask<'_>, t: &Target) -> UseRequest {
         kind: "login".to_string(),
         signin: true,
         shared: t.shared,
+        silence_is_no: true,
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }
@@ -135,7 +136,11 @@ async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Res
         let code = if ended == vault::uses::Ended::NoAnswer { StatusCode::REQUEST_TIMEOUT } else { StatusCode::FORBIDDEN };
         return Err(refuse(state, a, code, ended.refusal("no code was typed")));
     }
-    Ok(ended == vault::uses::Ended::WentAhead)
+    // The question never goes ahead on silence; if it ever did, nobody said yes and nothing is typed.
+    if ended == vault::uses::Ended::WentAhead {
+        return Err(refuse(state, a, StatusCode::FORBIDDEN, "nobody answered, so no code was typed"));
+    }
+    Ok(false)
 }
 
 /// The code now, made from the login's `totp` part, and the step it is for. Refused when a code was already typed in this
@@ -154,9 +159,10 @@ async fn make_code(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<(zeroize
         Ok(Err(e)) => return Err(refuse(state, a, StatusCode::BAD_REQUEST, e)),
         Err(e) => return Err(err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     };
+    // The step is taken under the lock, before the host types: two calls at once cannot both pass.
     let key = (a.block_id.to_string(), t.entry.clone());
-    if LAST.lock().get(&key) == Some(&step) {
-        return Err(refuse(state, a, StatusCode::CONFLICT, format!("a code for this sign-in was already typed in this pane in this {left}-second step: if the page refused it, wait for the next step and try again")));
+    if LAST.lock().insert(key, step) == Some(step) {
+        return Err(refuse(state, a, StatusCode::CONFLICT, format!("a code for this sign-in was already typed in this pane in this step: if the page refused it, wait {left} seconds for the next step and try again")));
     }
     Ok((code, step))
 }
@@ -195,7 +201,6 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
     line(state, &a, &t, if typed.is_ok() { "done" } else { "failed" });
     match typed {
         Ok(_) => {
-            LAST.lock().insert((a.block_id.to_string(), t.entry.clone()), step);
             let _ = state.identity_store.vault_touch(&t.entry, agentmux_common::time::now_ms());
             super::vault_handlers::publish(state);
             noted(state, a.block_id, a.agent, How::Allowed);
@@ -205,7 +210,16 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
             }
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
-        Err((c, e)) => refuse(state, &a, if c == StatusCode::BAD_REQUEST { StatusCode::BAD_GATEWAY } else { c }, e),
+        Err((c, e)) => {
+            // Nothing was typed, so the step is free again.
+            let mut last = LAST.lock();
+            let key = (a.block_id.to_string(), t.entry.clone());
+            if last.get(&key) == Some(&step) {
+                last.remove(&key);
+            }
+            drop(last);
+            refuse(state, &a, if c == StatusCode::BAD_REQUEST { StatusCode::BAD_GATEWAY } else { c }, e)
+        }
     }
 }
 

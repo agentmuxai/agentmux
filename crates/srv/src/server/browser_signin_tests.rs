@@ -60,6 +60,7 @@ async fn host_route(AxState(h): AxState<Arc<Host>>, Path(route): Path<String>, J
     h.seen.lock().unwrap().push((route.clone(), body));
     match route.as_str() {
         "signin_fill" => Json(json!({ "ok": true, "data": { "filled": true, "username_filled": true } })),
+        "totp_fill" => Json(json!({ "ok": true, "data": { "typed": true } })),
         _ => Json(json!({ "ok": false, "error": "unknown" })),
     }
 }
@@ -137,7 +138,7 @@ fn save(s: &Setup, user: &str) -> String {
 }
 
 async fn signin(s: &Setup, entry: Option<&str>) -> (StatusCode, Value) {
-    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("sign in to the intranet for the test".into()) };
+    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("sign in to the intranet for the test".into()), part: None };
     let resp = handle_signin(State(s.state.clone()), s.caller.clone().map(axum::Extension), Json(req)).await;
     let status = resp.status();
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -185,7 +186,7 @@ async fn a_first_sign_in_asks_the_person_and_the_agent_gets_no_value() {
 async fn a_sign_in_without_a_reason_is_refused_before_anyone_is_asked() {
     let s = setup(None).await;
     save(&s, "alex@example.com");
-    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: None, reason: None };
+    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: None, reason: None, part: None };
     let resp = handle_signin(State(s.state.clone()), None, Json(req)).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -703,4 +704,86 @@ async fn a_login_saved_for_one_origin_is_refused_on_another_unless_the_person_ac
     let sent = typed(&s).expect("the host was asked to type it");
     assert_eq!(sent["origin"].as_str(), Some(s.site.as_str()));
     assert!(!body.to_string().contains("correct horse"), "{body}");
+}
+
+/// A saved login that also holds a one-time code seed (a 300 second step, so a test never straddles one).
+fn save_with_code(s: &Setup, user: &str) -> String {
+    let entry = save(s, user);
+    let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
+    let parts = seal::Parts([("totp".to_string(), "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=300".to_string())].into());
+    let change = crate::backend::vault::EntryChange { id: entry.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags: serde_json::from_str(&row.tags).unwrap_or_default(), parts, clear: Vec::new() };
+    crate::backend::vault::update(&s.state.identity_store, change).unwrap();
+    entry
+}
+
+async fn signin_code(s: &Setup, entry: Option<&str>) -> (StatusCode, Value) {
+    let req = SigninRequest { auth: s.auth.clone(), pane: None, entry: entry.map(String::from), reason: Some("type the code for the intranet test".into()), part: Some("totp".into()) };
+    let resp = handle_signin(State(s.state.clone()), s.caller.clone().map(axum::Extension), Json(req)).await;
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or_default())
+}
+
+fn code_typed(s: &Setup) -> Vec<Value> {
+    s.host.seen.lock().unwrap().iter().filter(|(r, _)| r == "totp_fill").map(|(_, b)| b.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() {
+    let s = setup(None).await;
+    let entry = save_with_code(&s, "alex@example.com");
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = signin_code(&s, Some(&entry)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asked = ask.await.unwrap();
+    assert!(!asked.offer_always && asked.silence_is_no && !uses::goes_ahead(&asked), "no Always, and silence is a no");
+    let sent = code_typed(&s);
+    assert_eq!(sent.len(), 1, "typed once");
+    let digits = sent[0]["code"].as_str().unwrap_or_default().to_string();
+    assert!(digits.len() == 6 && digits.chars().all(|c| c.is_ascii_digit()), "a six digit code for the host");
+    assert_eq!(sent[0]["origin"].as_str(), Some(s.site.as_str()));
+    assert!(!body.to_string().contains(&digits), "the agent is not told the code: {body}");
+    let activity = serde_json::to_string(&crate::backend::vault::activity(&s.state.identity_store, 50).unwrap()).unwrap();
+    assert!(activity.contains(crate::backend::vault::totp::TYPED) && !activity.contains(&digits), "{activity}");
+}
+
+#[tokio::test]
+async fn a_no_types_no_code_and_a_second_code_in_the_same_step_is_refused() {
+    let s = setup(None).await;
+    let entry = save_with_code(&s, "alex@example.com");
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+    let (status, _) = signin_code(&s, Some(&entry)).await;
+    ask.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(code_typed(&s).is_empty(), "a no types nothing");
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    assert_eq!(signin_code(&s, Some(&entry)).await.0, StatusCode::OK);
+    ask.await.unwrap();
+    let again = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = signin_code(&s, Some(&entry)).await;
+    again.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code_typed(&s).len(), 1, "the step takes one code");
+}
+
+#[tokio::test]
+async fn a_code_needs_the_entry_and_a_seed_and_asks_nobody_without_them() {
+    let s = setup(None).await;
+    assert_eq!(signin_code(&s, None).await.0, StatusCode::BAD_REQUEST, "no entry named");
+    let no_seed = save(&s, "bo");
+    assert_eq!(signin_code(&s, Some(&no_seed)).await.0, StatusCode::BAD_REQUEST);
+    assert!(code_typed(&s).is_empty());
+}
+
+#[tokio::test]
+async fn under_a_lease_a_code_is_typed_without_a_question() {
+    let s = setup(None).await;
+    let entry = save_with_code(&s, "alex@example.com");
+    let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
+    let now = agentmux_common::time::now_ms();
+    crate::backend::vault::leases::issue(&s.state.identity_store, &row, crate::backend::vault::leases::TIER_TEST, (&s.uid, &s.auth.agent_id), vec![s.site.clone()], "the intranet test", (24, 50), now).ok().unwrap();
+    let (status, body) = signin_code(&s, Some(&entry)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(code_typed(&s).len(), 1);
+    assert!(uses::uses().list().into_iter().all(|u| u.agent != s.auth.agent_id), "nobody was asked");
 }
