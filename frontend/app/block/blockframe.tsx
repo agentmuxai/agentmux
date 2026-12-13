@@ -43,11 +43,11 @@ import { getEffectiveTitle, isUsableFocusRingColor, pickReadableTextColor } from
 import { BlockFrameProps } from "./blocktypes";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
-import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
+import { canTackFloatingPane, FloatingAlwaysOnTopButton, floatingOnTopMenuItems } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
 import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
-import { paneMenuPinItems, pinnedMenuOmit } from "./pin-menu";
+import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
 import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
@@ -251,7 +251,8 @@ function handleHeaderContextMenu(
             onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
-            pinItems: paneMenuPinItems(blockData.oid),
+            pinItems: pinMenuItems(blockData.oid),
+            windowItems: floatingOnTopMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
             omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
         },

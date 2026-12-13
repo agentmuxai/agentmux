@@ -118,6 +118,9 @@ export interface PaneContextMenuOpts {
     onClose: () => void;
     /** "Pin to window tab" / "Unpin from window tab" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
     pinItems?: ContextMenuItem[];
+    /** The rows of the window the pane is in (a floater's "Always on Top"): the menu's first group, so a short window,
+     *  which scrolls the menu, shows them without scrolling. */
+    windowItems?: ContextMenuItem[];
     /** The view's own last rows (the agent's "More"): the menu's final group, with the Pin entry just above them instead of
      *  among the pane actions. */
     tail?: ContextMenuItem[];
@@ -237,5 +240,5 @@ export function buildPaneContextMenu(
               ]
             : [];
 
-    return joinMenuGroups([clipboard, split, paneActions, inspect, last]);
+    return joinMenuGroups([opts.windowItems ?? [], clipboard, split, paneActions, inspect, last]);
 }

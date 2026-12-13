@@ -152,6 +152,15 @@ describe("buildPaneContextMenu — omit", () => {
     });
 });
 
+describe("buildPaneContextMenu — a floating window's own rows", () => {
+    it("come first, above Copy and Split, so a short floater that scrolls its menu shows them", () => {
+        const windowItems = [{ label: "Always on Top" }] as ContextMenuItem[];
+        const s = shape(buildPaneContextMenu(termBlock, opts({ windowItems })));
+        expect(s).toEqual(["Always on Top", "-", "Copy", "Paste", "-", "Split Right", "Split Down", "-", "Magnify Pane", "Close Pane"]);
+        expect(shape(buildPaneContextMenu(termBlock, opts({ windowItems: [] })))).toEqual(shape(buildPaneContextMenu(termBlock, opts())));
+    });
+});
+
 describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conversation)", () => {
     const pin = [{ label: "Pin to window tab" }] as ContextMenuItem[];
     const tail = [{ label: "More" }] as ContextMenuItem[];
