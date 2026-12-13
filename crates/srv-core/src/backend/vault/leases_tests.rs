@@ -97,7 +97,7 @@ fn a_sign_in_is_counted_against_the_lease_up_to_its_cap_and_the_count_starts_ove
     let s = store();
     let id = test_login(&s);
     let row = s.vault_get(&id).unwrap().unwrap();
-    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (24, 2), T0).unwrap().lease;
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (48, 2), T0).unwrap().lease;
     assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(lease.id.clone()));
     assert_eq!(use_one(&s, &id, "u-1", "https://login.example.test/", T0 + 2), Use::Counted(lease.id.clone()), "the same origin, however it is written");
     assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 3), Use::Capped(lease.id.clone()), "the third is over the cap of two");
