@@ -203,8 +203,12 @@ struct Refusal {
     code: StatusCode,
     why: String,
     /// The lease a sign-in was counted against before it was refused (see [`lease_counted`]).
-    lease: Option<String>,
+    lease: Option<Counted>,
 }
+
+/// A sign-in counted against a lease: the lease's id and the day (UTC, in whole days) it was counted on, so that giving the
+/// count back after midnight does not take away another sign-in's place on the new day.
+type Counted = (String, i64);
 
 /// The tab's profile, and whether it is Incognito, which keeps no sign-ins of
 /// its own: it may use Personal's, asked each time.
@@ -260,7 +264,7 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 /// The person's yes: under an "Always" the notice shows and nobody pressed
 /// Stop; otherwise they answered the Vault's prompt, in `agent_pane`. True when
 /// nobody answered it and it went ahead.
-async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<(bool, Option<String>), Refusal> {
+async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<(bool, Option<Counted>), Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
     let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
     let own = !incognito && !c.grant_agent.is_empty();
@@ -277,14 +281,15 @@ async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: Stri
     }
 }
 
-/// The id of the lease of the agent that covers this sign-in, with one sign-in counted against it, or `None` (a lease whose
+/// The lease of the agent that covers this sign-in, with one sign-in counted against it on its day, or `None` (a lease whose
 /// day is used up is a history line, and the person is asked as before). The sign-in is counted before it is typed so two at
 /// once cannot both take the last place; what happened is written by [`lease_outcome`] once it is known.
-async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) -> Option<String> {
+async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) -> Option<Counted> {
     use crate::backend::vault::leases::{self, Use};
     let (store, entry, uid, origin, who, why) = (state.identity_store.clone(), c.entry.clone(), c.grant_agent.clone(), c.origin.clone(), agent.to_string(), reason.to_string());
-    tokio::task::spawn_blocking(move || match leases::use_one(&store, &entry, &uid, &origin, agentmux_common::time::now_ms()) {
-        Use::Counted(id) => Some(id),
+    let now = agentmux_common::time::now_ms();
+    tokio::task::spawn_blocking(move || match leases::use_one(&store, &entry, &uid, &origin, now) {
+        Use::Counted(id) => Some((id, now / leases::DAY_MS)),
         Use::Capped(id) => {
             if let Ok(Some(row)) = store.vault_get(&entry) {
                 leases::note(&store, &row, &who, leases::REFUSED, &origin, "daily cap reached", &why, Some(&id));
@@ -299,15 +304,14 @@ async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) 
 
 /// What became of a sign-in counted against `lease`: `done` writes the line for a sign-in under a lease; anything else gives
 /// the count back (nothing was typed) and writes the refusal or failure.
-async fn lease_outcome(state: &AppState, agent: &str, c: &Chosen, reason: &str, lease: Option<String>, outcome: &str) {
+async fn lease_outcome(state: &AppState, agent: &str, c: &Chosen, reason: &str, lease: Option<Counted>, outcome: &str) {
     use crate::backend::vault::leases;
-    let Some(lease) = lease else { return };
+    let Some((lease, day)) = lease else { return };
     let (store, entry, origin, who, why, outcome) = (state.identity_store.clone(), c.entry.clone(), c.origin.clone(), agent.to_string(), reason.to_string(), outcome.to_string());
     let _ = tokio::task::spawn_blocking(move || {
-        let now = agentmux_common::time::now_ms();
         let action = if outcome == "done" { leases::USED } else { leases::REFUSED };
         if outcome != "done" {
-            let _ = store.vault_lease_release_use(&lease, now / leases::DAY_MS);
+            let _ = store.vault_lease_release_use(&lease, day);
         }
         if let Ok(Some(row)) = store.vault_get(&entry) {
             leases::note(&store, &row, &who, action, &origin, &outcome, &why, Some(&lease));

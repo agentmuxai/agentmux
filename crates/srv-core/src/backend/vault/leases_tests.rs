@@ -105,6 +105,20 @@ fn a_sign_in_is_counted_against_the_lease_up_to_its_cap_and_the_count_starts_ove
 }
 
 #[test]
+fn giving_a_count_back_touches_only_the_day_it_was_counted_on() {
+    let s = store();
+    let id = test_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (72, 2), T0).unwrap().lease;
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(lease.id.clone()));
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + DAY_MS), Use::Counted(lease.id.clone()));
+    assert!(!s.vault_lease_release_use(&lease.id, T0 / DAY_MS).unwrap(), "yesterday's count is gone with yesterday");
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + DAY_MS + 1), Use::Counted(lease.id.clone()));
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + DAY_MS + 2), Use::Capped(lease.id.clone()), "today still holds both of its sign-ins");
+    assert!(s.vault_lease_release_use(&lease.id, (T0 + DAY_MS) / DAY_MS).unwrap());
+}
+
+#[test]
 fn only_the_agent_the_site_and_the_time_of_a_lease_use_it() {
     let s = store();
     let id = test_login(&s);
