@@ -89,7 +89,7 @@ describe("MyAgentsList — tile and panels", () => {
         expect(tile()).toHaveClass("is-expanded");
         expect(screen.getByTestId("agent-my-agents-menu-toggle")).toHaveAttribute("aria-expanded", "true");
         expect(within(open).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(
-            expect.arrayContaining(["Rename", "Duplicate", "View History", "Seat…", "Bundles…", "Environment…", "Delete"]),
+            expect.arrayContaining(["Rename", "Duplicate", "View History", "Seat…", "Advanced", "Environment…", "Delete"]),
         );
     });
 

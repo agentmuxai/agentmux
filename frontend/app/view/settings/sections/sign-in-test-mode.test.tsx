@@ -14,6 +14,8 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
 
+// The instruction sets manager needs the pane's modal layer; this test is about the rows around it.
+vi.mock("@/app/view/bundle/bundle-manager", () => ({ BundleManager: () => null }));
 import { AGENTS_SETTINGS, AgentsSection } from "./agents-section";
 import { driversOf, SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING } from "./sign-in-test-mode";
 

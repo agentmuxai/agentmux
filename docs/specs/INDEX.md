@@ -277,6 +277,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_KANBAN_PERFORMANCE_2026_12_13`](SPEC_KANBAN_PERFORMANCE_2026_12_13.md) | Spec: Kanban performance, very snappy, efficient, and no slowdown anywhere else | active | 2026-12-13 |  |
 | [`SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12`](SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md) | Spec: agent sign-in autonomy: a built-in authenticator, leases for real accounts, and tests that sign in only through the AgentMux browser | active | 2026-12-12 |  |
 | [`SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12`](SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md) | SPEC: Antigravity (agy) agents get accounts, as Claude Code's do | active | 2026-12-12 |  |
+| [`SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12`](SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12.md) | Spec: "bundles" leave the everyday UI and become "Instruction sets" under Advanced | implemented | 2026-12-12 |  |
 | [`SPEC_HOST_GRANT_HOLDERS_2026_12_10`](SPEC_HOST_GRANT_HOLDERS_2026_12_10.md) | A host agent's credential works from that agent's processes | draft | 2026-12-10 |  |
 | [`SPEC_INSTANT_THEME_SWITCH_2026_12_10`](SPEC_INSTANT_THEME_SWITCH_2026_12_10.md) | SPEC: A theme click paints the window at once; the rest of the theme work follows | active | 2026-12-10 |  |
 | [`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09`](SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md) | Spec: ACP agents run in containers (Hermes first, then the other ACP harnesses) | active | 2026-12-09 |  |

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The panel under a My agents tile: its actions, and the views a click on one of them leads to (rename, fork
-// name, Seat, Bundles, Environment, delete). Split out of MyAgentsList.tsx (#13044 S6); the state is
+// name, Seat, Advanced, Environment, delete). Split out of MyAgentsList.tsx (#13044 S6); the state is
 // my-agents-list-panels.ts.
 
 import { Button } from "@/app/element/ui";
@@ -16,6 +16,7 @@ import { AgentMovePanel } from "./AgentMovePanel";
 import { AgentRowPanel } from "./AgentRowPanel";
 import { AgentSeatPanel } from "./AgentSeatPanel";
 import { AgentSpendPanel } from "./AgentSpendPanel";
+import { MyAgentsAdvancedView } from "./MyAgentsAdvancedView";
 import type { MyAgentsListProps } from "./MyAgentsList";
 import { NamePrompt } from "./NamePrompt";
 import type { RowPanels, SubView } from "./my-agents-list-panels";
@@ -30,6 +31,8 @@ function panelSubtitle(view: PanelView, row: RecentSessionRow): string | undefin
             return t("myAgentsRow.subtitleNewSession");
         case "seat":
             return t("myAgentsRow.subtitleSeat");
+        case "advanced":
+            return t("myAgentsRow.subtitleAdvanced");
         case "bundles":
             return t("myAgentsRow.subtitleBundles");
         case "env":
@@ -45,7 +48,7 @@ function panelSubtitle(view: PanelView, row: RecentSessionRow): string | undefin
     }
 }
 // The choices are the answer to a click on the tile, so they have nothing to go back to.
-const PANEL_HAS_BACK: ReadonlySet<PanelView> = new Set(["rename", "fork-name", "seat", "bundles", "env", "spend", "move", "delete"]);
+const PANEL_HAS_BACK: ReadonlySet<PanelView> = new Set(["rename", "fork-name", "seat", "advanced", "bundles", "env", "spend", "move", "delete"]);
 
 interface PanelProps {
     row: RecentSessionRow;
@@ -69,6 +72,8 @@ interface PanelState {
     note: () => "active" | "nopane" | undefined;
     naming: () => NamingState | null;
     toActions: () => void;
+    /** Back to the Advanced view, the one the instruction sets are reached from. */
+    toAdvanced: () => void;
 }
 
 function createPanelState(props: PanelProps): PanelState {
@@ -104,12 +109,13 @@ function createPanelState(props: PanelProps): PanelState {
                 closePanels();
                 setOpenMenuId(id);
             }),
+        toAdvanced: (): void => props.panels.openSubView(row, "advanced"),
     };
 }
 
 export const MyAgentsRowPanel = (props: PanelProps): JSX.Element => {
     const s = createPanelState(props);
-    const { id, name, view, toActions } = s;
+    const { id, name, view, toActions, toAdvanced } = s;
     const { deleteBusy, closePanels, tileEls } = props.panels;
     return (
         <AgentRowPanel
@@ -120,7 +126,7 @@ export const MyAgentsRowPanel = (props: PanelProps): JSX.Element => {
             onClose={() => {
                 if (!deleteBusy()) closePanels();
             }}
-            onBack={PANEL_HAS_BACK.has(view()) && !deleteBusy() ? toActions : undefined}
+            onBack={PANEL_HAS_BACK.has(view()) && !deleteBusy() ? (view() === "bundles" ? toAdvanced : toActions) : undefined}
         >
             <PanelBody s={s} />
         </AgentRowPanel>
@@ -146,9 +152,12 @@ function PanelBody({ s }: { s: PanelState }) {
                     <AgentSeatPanel agentId={id} agentName={name} form={seatFormOf(id)} onClose={toActions} />
                 </div>
             </Match>
+            <Match when={view() === "advanced"}>
+                <MyAgentsAdvancedView row={s.row} panels={s.props.panels} />
+            </Match>
             <Match when={view() === "bundles"}>
                 <div class="agent-row-panel-embed">
-                    <AgentBundlesTab agentId={id} onClose={toActions} />
+                    <AgentBundlesTab agentId={id} onClose={s.toAdvanced} />
                 </div>
             </Match>
             <Match when={view() === "env"}>

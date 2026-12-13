@@ -45,7 +45,7 @@ describe("the palette's place entries", () => {
         expect(byId("app:settings").keywords).toContain("configure");
         expect(byId("open:vault").keywords).toContain("lock");
         expect(byId("app:connectors").keywords).toContain("sign in");
-        expect(byId("app:memory").keywords).toContain("abf");
+        expect(byId("app:memory").keywords).toContain("skills");
     });
 
     it("bring back a pane already open through the resolver, as the person's open from the palette", async () => {

@@ -80,7 +80,7 @@ pub(super) fn bundle_export_impl(
     let bundle = id_store
         .bundle_get(&req.id)
         .map_err(|e| format!("bundle.export: {e}"))?
-        .ok_or_else(|| format!("bundle.export: no bundle with id {}", req.id))?;
+        .ok_or_else(|| format!("bundle.export: no instruction set with id {}", req.id))?;
 
     // Components come from the ref tables, which are authoritative for what a
     // bundle contains -- see resolve_bundle_components.
