@@ -426,9 +426,8 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
     Ok(format!(
         "QUEUED for {to} via the cloud relay (unconfirmed, expires in 30 min) — not confirmed \
          yet, and it may already have arrived: do not send it again now. The relay accepted \
-         it; their AgentMux picks it up when it next syncs (`Message` action `receipt` with \
-         the id below shows when it lands, for a version 2 message), and the relay drops it after 30 minutes if nothing \
-         does (which is what happens if that instance stays offline). If {to} has not written \
+         it; their AgentMux picks it up when it next syncs, and the relay drops it after 30 \
+         minutes if nothing does (which is what happens if that instance stays offline). If {to} has not written \
          to you by then, you get a note that it was never confirmed, and that is the time to \
          send it again. You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \

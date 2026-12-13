@@ -412,7 +412,7 @@ fn broadcast_report(succeeded: Vec<String>, failed: Vec<Value>, held: Vec<Value>
     if !queued.is_empty() {
         result["queued_unconfirmed"] = json!(queued);
         result["queued_unconfirmed_note"] = json!(
-            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now (`Message` action `receipt` with the request id shows when it lands). The relay drops it after 30 minutes if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
+            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after 30 minutes if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
         );
     }
     if !held.is_empty() {
