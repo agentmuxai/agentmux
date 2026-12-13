@@ -305,6 +305,10 @@ async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) 
     .unwrap_or(None)
 }
 
+/// The outcome of a leased sign-in whose password may have reached the page: the page refused it after it was typed, or the
+/// browser's answer was lost.
+const MAY_HAVE_TYPED: &str = "may have been typed";
+
 /// What became of a sign-in counted against `lease`: `done` writes the line for a sign-in under a lease; anything else gives
 /// the count back (nothing was typed) and writes the refusal or failure.
 async fn lease_outcome(state: &AppState, agent: &str, c: &Chosen, reason: &str, lease: Option<Counted>, outcome: &str) {
@@ -312,8 +316,10 @@ async fn lease_outcome(state: &AppState, agent: &str, c: &Chosen, reason: &str, 
     let Some((lease, day)) = lease else { return };
     let (store, entry, origin, who, why, outcome) = (state.identity_store.clone(), c.entry.clone(), c.origin.clone(), agent.to_string(), reason.to_string(), outcome.to_string());
     let _ = tokio::task::spawn_blocking(move || {
-        let action = if outcome == "done" { leases::USED } else { leases::REFUSED };
-        if outcome != "done" {
+        // A sign-in the page may have had the password of stays counted: only "nothing was typed" gives the count back.
+        let kept = outcome == "done" || outcome == MAY_HAVE_TYPED;
+        let action = if kept { leases::USED } else { leases::REFUSED };
+        if !kept {
             let _ = store.vault_lease_release_use(&lease, day);
         }
         if let Ok(Some(row)) = store.vault_get(&entry) {
@@ -449,8 +455,13 @@ pub(crate) async fn handle_signin(
         return err_response(code, e);
     }
 
-    let filled = super::browser_signin_fill::fill_as(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
-    lease_outcome(&state, &agent, &c, &reason, lease, if filled.is_ok() { "done" } else { "failed" }).await;
+    let filled = super::browser_signin_fill::fill_detail(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
+    let outcome = match &filled {
+        Ok(_) => "done",
+        Err((_, true)) => "failed",
+        Err((_, false)) => MAY_HAVE_TYPED,
+    };
+    lease_outcome(&state, &agent, &c, &reason, lease, outcome).await;
     match filled {
         Ok((site, username_filled)) => {
             noted(&state, &block_id, &agent, How::Allowed);
@@ -460,7 +471,7 @@ pub(crate) async fn handle_signin(
             }
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
-        Err(e) => {
+        Err((e, _)) => {
             noted(&state, &block_id, &agent, How::Refused(e.clone()));
             err_response(StatusCode::BAD_GATEWAY, e)
         }

@@ -158,6 +158,14 @@ pub(crate) async fn fill_picked(state: &AppState, block_id: &str, entry: &str, k
 /// edited (its site, or who it is shared with, included), while they were asked.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fill_as(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool), String> {
+    fill_detail(state, block_id, entry, profile, actor, shown, reason, keep_focus).await.map_err(|(e, _)| e)
+}
+
+/// [`fill_as`], and when it fails, whether it is known that nothing was typed: a refusal before the host was asked, or the
+/// host's own answer that no field took the password. A lost answer, or a page that had the password and refused it, is
+/// not known (`false`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool), (String, bool)> {
     let origins = form_origins(block_id);
     // An agent's sign-in is limited to the Vaults it may use, and in its own profile's tab to the logins shared with it.
     let own = shown.is_some().then(|| super::browser_signin::own_uid(state, actor, profile)).flatten();
@@ -178,25 +186,31 @@ pub(crate) async fn fill_as(state: &AppState, block_id: &str, entry: &str, profi
         Ok(found)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| (e.to_string(), true))?
+    .map_err(|e| (e, true))?;
     if !fillable(&origin) {
-        return Err(format!("{origin} isn't https, so the sign-in wasn't typed"));
+        return Err((format!("{origin} isn't https, so the sign-in wasn't typed"), true));
     }
     let body = json!({ "block_id": block_id, "origin": origin, "username": username, "password": password.as_str(), "keep_focus": keep_focus });
     let typed = super::ui_handlers::proxy_value(state, "signin_fill", body, HOST_WAIT).await;
     drop(password);
-    let outcome = if typed.is_ok() { "done" } else { "failed" };
+    // A password the page had and refused is not a failure to type it.
+    let refused_after_typing = typed.as_ref().ok().filter(|v| v.get("typed").and_then(Value::as_bool) == Some(true) && v.get("filled").and_then(Value::as_bool) == Some(false)).and_then(|v| v.get("note").and_then(Value::as_str)).map(str::to_string);
+    let outcome = if typed.is_ok() && refused_after_typing.is_none() { "done" } else { "failed" };
     crate::backend::vault::record_line(
         &state.identity_store,
         crate::backend::vault::Line { entry_id: entry, label: &label, actor, action: signins::SIGNED_IN, target: &origin, outcome, reason },
     );
+    if let Some(note) = refused_after_typing {
+        return Err((note, false));
+    }
     if typed.is_ok() {
         if let Err(e) = state.identity_store.vault_touch(entry, agentmux_common::time::now_ms()) {
             tracing::warn!(error = %e, "[signin-fill] couldn't note the sign-in's use");
         }
         super::vault_handlers::publish(state);
     }
-    let typed = typed.map_err(|(_, e)| e)?;
+    let typed = typed.map_err(|(code, e)| (e, code == axum::http::StatusCode::BAD_REQUEST))?;
     Ok((origin, typed.get("username_filled").and_then(Value::as_bool).unwrap_or(false)))
 }
 
