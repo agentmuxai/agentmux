@@ -331,6 +331,7 @@ impl Store {
         }
         tx.execute("DELETE FROM db_vault_archived WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_grants WHERE entry_id = ?1", params![id])?;
+        tx.execute("DELETE FROM db_vault_leases WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_versions WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_details_kept WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_proposals WHERE entry_id = ?1", params![id])?;

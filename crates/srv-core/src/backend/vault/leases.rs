@@ -1,0 +1,283 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Leases (docs/specs/SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md §3 and §5): the person lets one agent sign in with one
+//! login, on the listed sites, without being asked each time, until a time and at most so many times a day. The agent
+//! never holds the password: the browser types it, as for any sign-in; a lease only takes away the question.
+//!
+//! - A login tagged `test-account` by the person is a **test** account: an agent that asks is given a lease at once, with
+//!   the tag's default limits ([`TEST_HOURS`] hours, [`TEST_CAP`] sign-ins a day, the login's own sites).
+//! - A login tagged `master` is never leased.
+//! - Any other login is a real account: its lease needs the person's yes (the card, and the defaults [`REAL_HOURS`] and
+//!   [`REAL_CAP`]), which an agent cannot give itself.
+//!
+//! A lease can be held by an agent of the entry's Vault only (the entry's Vault must be open to it), for a `login`, and
+//! only on the origins the login is saved for (its `site` and `also_sites`): leasing a login for a site it was not made
+//! for is the person's edit of the login first. Personal-section entries (IDs) and cards are never leased; the entry may
+//! sit in the Vault named Personal, which is where the fleet's test account lives.
+//!
+//! Storage is `storage::vault_leases`, apart from the grants table: grants follow a shared Vault to the person's other
+//! machines, and a lease is for this machine and a time.
+
+use std::collections::BTreeMap;
+
+use agentmux_common::time::now_ms;
+
+use super::{history, inspect, signins, Line};
+use crate::backend::storage::store::Store;
+use crate::backend::storage::vault::VaultRow;
+use crate::backend::storage::vault_leases::LeaseRow;
+
+/// The tag the person puts on a login that is a throwaway or dedicated test account.
+pub const TEST_TAG: &str = "test-account";
+/// The flag that keeps a login from ever being leased.
+pub const MASTER_TAG: &str = "master";
+
+/// The `tier` of a lease on a test account.
+pub const TIER_TEST: &str = "test";
+/// The `tier` of a lease on a real account.
+pub const TIER_LEASED: &str = "leased";
+
+/// A test account's lease: hours, and sign-ins a day.
+pub const TEST_HOURS: i64 = 24;
+pub const TEST_CAP: i64 = 50;
+/// A real account's lease, unless the person sets other limits: hours, and sign-ins a day.
+pub const REAL_HOURS: i64 = 8;
+pub const REAL_CAP: i64 = 10;
+/// The longest a lease may run, in days.
+pub const MAX_DAYS: i64 = 7;
+
+const HOUR_MS: i64 = 60 * 60 * 1000;
+/// Milliseconds in a day: the unit `use_day` counts.
+pub const DAY_MS: i64 = 24 * HOUR_MS;
+
+/// The history actions of a lease.
+pub const STARTED: &str = "started a lease";
+pub const ENDED: &str = "ended a lease";
+pub const USED: &str = "signed in under a lease";
+pub const REFUSED: &str = "refused a lease";
+
+/// What an agent is told when the login is a real account: the person decides.
+pub const NEEDS_PERSON: &str = "this account is not tagged test-account, so a lease on it is the person's to switch on, for the agent, the sites and a time";
+
+/// Why a lease was not given.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The login is a real account: only the person's yes gives a lease on it.
+    NeedsPerson,
+    /// Nothing can lease it (the reason is for the agent).
+    No(String),
+}
+
+impl Refusal {
+    /// The line for the agent.
+    pub fn text(&self) -> String {
+        match self {
+            Refusal::NeedsPerson => NEEDS_PERSON.to_string(),
+            Refusal::No(why) => why.clone(),
+        }
+    }
+}
+
+fn no<T>(why: impl Into<String>) -> Result<T, Refusal> {
+    Err(Refusal::No(why.into()))
+}
+
+/// An entry's tags.
+fn tags_of(row: &VaultRow) -> Vec<String> {
+    serde_json::from_str(&row.tags).unwrap_or_default()
+}
+
+fn has_tag(tags: &[String], tag: &str) -> bool {
+    tags.iter().any(|t| t.trim().eq_ignore_ascii_case(tag))
+}
+
+/// The tier a lease on `row` has: a test account's, or a real account's (which needs the person). `Err` for a login that
+/// can't be leased at all.
+pub fn tier_of(row: &VaultRow) -> Result<&'static str, Refusal> {
+    if row.kind != "login" {
+        return no("only a login can be leased: a lease is for signing in");
+    }
+    let tags = tags_of(row);
+    if has_tag(&tags, MASTER_TAG) {
+        return no("this login is flagged master: it is never leased, and every sign-in with it is the person's step");
+    }
+    Ok(if has_tag(&tags, TEST_TAG) { TIER_TEST } else { TIER_LEASED })
+}
+
+/// The origins a lease on `row` may name: the login's own site and the origins it also lists, each as an exact origin.
+pub fn own_origins(row: &VaultRow) -> Vec<String> {
+    let fields: BTreeMap<String, String> = signins::fields_of(row);
+    let mut out: Vec<String> = Vec::new();
+    let site = fields.get(signins::SITE).and_then(|s| agentmux_common::allowed_origins::bare_origin(s));
+    for origin in site.into_iter().chain(signins::also_of(&fields)) {
+        if !out.contains(&origin) {
+            out.push(origin);
+        }
+    }
+    out
+}
+
+/// The sites a lease on `row` covers: those `asked` (each must be one of the login's own origins), or all of them when the
+/// agent names none.
+pub fn sites_for(row: &VaultRow, asked: &[String]) -> Result<Vec<String>, Refusal> {
+    let own = own_origins(row);
+    if own.is_empty() {
+        return no("this login has no site, so there is nothing to lease it for: the person sets its site first");
+    }
+    if asked.is_empty() {
+        return Ok(own);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for site in asked {
+        let Some(origin) = own.iter().find(|o| signins::same_site(o, site)) else {
+            return no(format!("{site} is not a site this login is saved for ({}): a lease covers the login's own sites, and the person adds more to the login first", own.join(", ")));
+        };
+        if !out.contains(origin) {
+            out.push(origin.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// A lease as it was given.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Issued {
+    pub lease: LeaseRow,
+    /// True when the agent already held a lease that covers what it asked: nothing new was made.
+    pub already: bool,
+}
+
+/// The sites of a stored lease.
+pub fn sites_of(lease: &LeaseRow) -> Vec<String> {
+    serde_json::from_str(&lease.sites).unwrap_or_default()
+}
+
+/// Whether a lease on `site` is held: one of its sites is the same origin.
+fn covers(lease: &LeaseRow, site: &str) -> bool {
+    sites_of(lease).iter().any(|s| signins::same_site(s, site))
+}
+
+/// An agent's request for a lease on entry `id`. For a test account the lease is made now; for a real account the answer
+/// is [`Refusal::NeedsPerson`]. `uid` is the agent's permanent uid, proven by the caller.
+pub fn ask(store: &Store, id: &str, agent: &str, uid: &str, asked_sites: &[String], reason: Option<&str>) -> Result<Issued, Refusal> {
+    let reason = history::require_reason(reason).map_err(Refusal::No)?;
+    if uid.is_empty() || uid.contains('|') {
+        return no("this agent has no permanent identity a lease could name");
+    }
+    let row = inspect::entry_for(store, id, Some(agent)).map_err(Refusal::No)?;
+    let outcome = tier_of(&row).and_then(|tier| if tier == TIER_TEST { Ok(()) } else { Err(Refusal::NeedsPerson) });
+    let sites = match outcome.and_then(|()| sites_for(&row, asked_sites)) {
+        Ok(sites) => sites,
+        Err(refusal) => {
+            let outcome = if refusal == Refusal::NeedsPerson { "needs the person" } else { "refused" };
+            note(store, &row, agent, REFUSED, &asked_sites.join(", "), outcome, &reason, None);
+            return Err(refusal);
+        }
+    };
+    issue(store, &row, TIER_TEST, (uid, agent), sites, &reason, (TEST_HOURS, TEST_CAP), now_ms())
+}
+
+/// Makes a lease for `uid` (called `agent`) on `row`, or returns the one it holds that already covers `sites`.
+#[allow(clippy::too_many_arguments)]
+pub fn issue(store: &Store, row: &VaultRow, tier: &str, (uid, agent): (&str, &str), sites: Vec<String>, reason: &str, (hours, cap): (i64, i64), now: i64) -> Result<Issued, Refusal> {
+    let held = store.vault_leases_of(&row.id, uid, now).map_err(|e| Refusal::No(e.to_string()))?;
+    if let Some(lease) = held.into_iter().find(|l| l.tier == tier && sites.iter().all(|s| covers(l, s))) {
+        return Ok(Issued { lease, already: true });
+    }
+    let hours = hours.clamp(1, MAX_DAYS * 24);
+    let lease = LeaseRow {
+        id: format!("lease-{}", uuid::Uuid::new_v4()),
+        entry_id: row.id.clone(),
+        entry_created_at: row.created_at,
+        agent_uid: uid.to_string(),
+        agent: agent.to_string(),
+        sites: serde_json::to_string(&sites).unwrap_or_else(|_| "[]".into()),
+        tier: tier.to_string(),
+        reason: reason.to_string(),
+        granted_at: now,
+        expires_at: now + hours * HOUR_MS,
+        cap_per_day: cap.max(1),
+        use_day: 0,
+        use_count: 0,
+        ended_at: 0,
+        ended_by: String::new(),
+    };
+    match store.vault_lease_add(&lease) {
+        Ok(true) => {}
+        Ok(false) => return no("the login changed while the lease was being made: ask again"),
+        Err(e) => return no(e.to_string()),
+    }
+    note(store, row, agent, STARTED, &sites.join(", "), &format!("done, {hours} hours, {} a day", lease.cap_per_day), reason, Some(&lease.id));
+    Ok(Issued { lease, already: false })
+}
+
+/// What a sign-in found when it looked for a lease.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Use {
+    /// No lease of this agent covers the entry on this site now: ask the person as before.
+    None,
+    /// A lease covers it, and the sign-in is counted against it (its id).
+    Counted(String),
+    /// A lease covers it, but today's sign-ins are used up (its id): ask the person.
+    Capped(String),
+}
+
+/// Looks for a lease of agent `uid` on entry `entry_id` for `origin` at `now`, and counts one sign-in against it. Any
+/// failure to read the store is "no lease": the person is asked.
+pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Use {
+    if uid.is_empty() {
+        return Use::None;
+    }
+    let Ok(held) = store.vault_leases_of(entry_id, uid, now) else { return Use::None };
+    let mut capped = None;
+    for lease in held.into_iter().filter(|l| covers(l, origin)) {
+        if store.vault_lease_use(&lease.id, now / DAY_MS, now).unwrap_or(false) {
+            return Use::Counted(lease.id);
+        }
+        capped = Some(lease.id);
+    }
+    capped.map_or(Use::None, Use::Capped)
+}
+
+/// Ends lease `id` now, by `by` (the person, or `srv` when it runs out of its own): the lease as it was, or `None` when it
+/// had ended already.
+pub fn end(store: &Store, id: &str, by: &str) -> Result<Option<LeaseRow>, String> {
+    let Some(lease) = store.vault_lease_get(id).map_err(|e| e.to_string())? else { return Ok(None) };
+    if !store.vault_lease_end(id, now_ms(), by).map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    if let Ok(Some(row)) = store.vault_get(&lease.entry_id) {
+        note(store, &row, by, ENDED, &sites_of(&lease).join(", "), &format!("done, {}'s lease", lease.agent), "", Some(&lease.id));
+    }
+    Ok(Some(lease))
+}
+
+/// A line of the entry's history about a lease, with the lease's id as its reference.
+#[allow(clippy::too_many_arguments)]
+pub fn note(store: &Store, row: &VaultRow, actor: &str, action: &str, target: &str, outcome: &str, reason: &str, lease: Option<&str>) {
+    let refs: Vec<String> = lease.map(|id| vec![id.to_string()]).unwrap_or_default();
+    let line = Line { entry_id: &row.id, label: &row.label, actor, action, target, outcome, reason };
+    if refs.is_empty() {
+        super::record_line(store, line);
+        return;
+    }
+    super::record_row(
+        store,
+        crate::backend::storage::vault::VaultActivityRow {
+            entry_id: line.entry_id.into(),
+            entry_label: line.label.into(),
+            actor: line.actor.into(),
+            action: line.action.into(),
+            target: line.target.into(),
+            outcome: line.outcome.into(),
+            reason: line.reason.into(),
+            refs: history::refs_text(&refs),
+            ..Default::default()
+        },
+    );
+}
+
+#[cfg(test)]
+#[path = "leases_tests.rs"]
+mod tests;

@@ -261,7 +261,9 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<bool, Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
     let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
-    let granted = !incognito && !c.grant_agent.is_empty() && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false);
+    let own = !incognito && !c.grant_agent.is_empty();
+    // A lease the person (or a test account's tag) gave this agent for this site takes the question away, up to its cap.
+    let granted = own && (lease_counted(state, agent, c, reason).await || tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false));
     if !granted {
         return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await;
     }
@@ -270,6 +272,26 @@ async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: Stri
         Some(false) => Err(Refusal { outcome: "stopped", how: How::Declined, code: StatusCode::FORBIDDEN, why: "the person stopped the sign-in: nothing was typed".to_string() }),
         None => Err(Refusal { outcome: "another was showing", how: How::Refused(BUSY.to_string()), code: StatusCode::CONFLICT, why: BUSY.to_string() }),
     }
+}
+
+/// Whether a lease of the agent covers this sign-in, counting it against the lease and writing the history line (a lease
+/// whose day is used up is a line too, and the person is asked as before).
+async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) -> bool {
+    use crate::backend::vault::leases::{self, Use};
+    let (store, entry, uid, origin, who, why) = (state.identity_store.clone(), c.entry.clone(), c.grant_agent.clone(), c.origin.clone(), agent.to_string(), reason.to_string());
+    tokio::task::spawn_blocking(move || {
+        let (lease, action, outcome) = match leases::use_one(&store, &entry, &uid, &origin, agentmux_common::time::now_ms()) {
+            Use::Counted(id) => (id, leases::USED, "done"),
+            Use::Capped(id) => (id, leases::REFUSED, "daily cap reached"),
+            Use::None => return false,
+        };
+        if let Ok(Some(row)) = store.vault_get(&entry) {
+            leases::note(&store, &row, &who, action, &origin, outcome, &why, Some(&lease));
+        }
+        outcome == "done"
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// The agent may still act on the pane after the wait: the person had time to

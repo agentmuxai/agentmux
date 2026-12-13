@@ -1,0 +1,147 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::backend::vault::{create, seal, NewEntry, Parts};
+
+const SITE: &str = "https://login.example.test";
+const T0: i64 = 1_800_000_000_000;
+
+fn store() -> Store {
+    seal::use_test_key();
+    let s = Store::open_in_memory().unwrap();
+    s.apply_identity_schema_for_tests().unwrap();
+    s
+}
+
+fn login(s: &Store, label: &str, tags: &[&str], fields: &[(&str, &str)]) -> String {
+    create(
+        s,
+        NewEntry {
+            kind: "login".into(),
+            label: label.into(),
+            fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            parts: Parts([("password".to_string(), "correct horse battery".to_string())].into()),
+        },
+    )
+    .unwrap()
+}
+
+fn test_login(s: &Store) -> String {
+    login(s, "Test account", &[TEST_TAG], &[("site", SITE), ("username", "tester")])
+}
+
+const WHY: &str = "signing in for a test run";
+
+#[test]
+fn a_test_account_gives_its_lease_at_once_with_the_defaults_and_its_own_site() {
+    let s = store();
+    let id = test_login(&s);
+    let issued = ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap();
+    assert!(!issued.already);
+    let l = issued.lease;
+    assert_eq!((l.tier.as_str(), l.agent_uid.as_str(), l.cap_per_day), (TIER_TEST, "u-1", TEST_CAP));
+    assert_eq!(l.expires_at - l.granted_at, TEST_HOURS * 60 * 60 * 1000);
+    assert_eq!(sites_of(&l), vec![SITE.to_string()]);
+    let log = s.vault_activity_list(10).unwrap();
+    assert!(log.iter().any(|a| a.action == STARTED), "the start is in the history");
+}
+
+#[test]
+fn asking_again_returns_the_lease_it_holds() {
+    let s = store();
+    let id = test_login(&s);
+    let first = ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap();
+    let second = ask(&s, &id, "Pulp", "u-1", &[SITE.to_string()], Some(WHY)).unwrap();
+    assert!(second.already);
+    assert_eq!(second.lease.id, first.lease.id);
+    assert_eq!(s.vault_leases_live(now_ms()).unwrap().len(), 1);
+    let other = ask(&s, &id, "Clamk", "u-2", &[], Some(WHY)).unwrap();
+    assert_ne!(other.lease.id, first.lease.id, "another agent has a lease of its own");
+}
+
+#[test]
+fn a_real_account_needs_the_person_and_a_master_login_never_leases() {
+    let s = store();
+    let real = login(&s, "Work login", &[], &[("site", SITE), ("username", "me")]);
+    assert_eq!(ask(&s, &real, "Pulp", "u-1", &[], Some(WHY)).unwrap_err(), Refusal::NeedsPerson);
+    let master = login(&s, "Root login", &[MASTER_TAG, TEST_TAG], &[("site", SITE), ("username", "root")]);
+    let refused = ask(&s, &master, "Pulp", "u-1", &[], Some(WHY)).unwrap_err();
+    assert!(matches!(&refused, Refusal::No(why) if why.contains("master")), "{refused:?}: master wins over a test tag");
+    assert!(s.vault_leases_live(now_ms()).unwrap().is_empty());
+    let log = s.vault_activity_list(10).unwrap();
+    assert_eq!(log.iter().filter(|a| a.action == REFUSED).count(), 2, "each refusal is a history line");
+}
+
+#[test]
+fn a_lease_covers_the_logins_own_sites_only_and_needs_a_site_a_reason_and_a_login() {
+    let s = store();
+    let id = login(&s, "Two sites", &[TEST_TAG], &[("site", SITE), ("username", "t"), ("also_sites", "https://other.example.test")]);
+    let both = ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap().lease;
+    assert_eq!(sites_of(&both), vec![SITE.to_string(), "https://other.example.test".to_string()]);
+    let one = ask(&s, &id, "Clamk", "u-2", &["https://other.example.test/path".to_string()], Some(WHY)).unwrap().lease;
+    assert_eq!(sites_of(&one), vec!["https://other.example.test".to_string()], "a path is cut to its origin");
+    let off = ask(&s, &id, "Pulp", "u-3", &["https://evil.example.test".to_string()], Some(WHY)).unwrap_err();
+    assert!(matches!(off, Refusal::No(_)));
+    let nosite = login(&s, "No site", &[TEST_TAG], &[("username", "t")]);
+    assert!(matches!(ask(&s, &nosite, "Pulp", "u-1", &[], Some(WHY)), Err(Refusal::No(_))));
+    assert!(matches!(ask(&s, &id, "Pulp", "u-4", &[], None), Err(Refusal::No(_))), "a reason is required");
+    assert!(matches!(ask(&s, &id, "Pulp", "", &[], Some(WHY)), Err(Refusal::No(_))), "an agent with no uid has none");
+    let key = create(&s, NewEntry { kind: "api-key".into(), label: "A key".into(), fields: Default::default(), tags: vec![TEST_TAG.into()], parts: Parts([("value".to_string(), "sk-1234567890".to_string())].into()) }).unwrap();
+    assert!(matches!(ask(&s, &key, "Pulp", "u-1", &[], Some(WHY)), Err(Refusal::No(_))), "only a login");
+}
+
+#[test]
+fn a_sign_in_is_counted_against_the_lease_up_to_its_cap_and_the_count_starts_over_each_day() {
+    let s = store();
+    let id = test_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (24, 2), T0).unwrap().lease;
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(lease.id.clone()));
+    assert_eq!(use_one(&s, &id, "u-1", "https://login.example.test/", T0 + 2), Use::Counted(lease.id.clone()), "the same origin, however it is written");
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 3), Use::Capped(lease.id.clone()), "the third is over the cap of two");
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + DAY_MS), Use::Counted(lease.id.clone()), "the next day counts again");
+}
+
+#[test]
+fn only_the_agent_the_site_and_the_time_of_a_lease_use_it() {
+    let s = store();
+    let id = test_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (1, 5), T0).unwrap().lease;
+    assert_eq!(use_one(&s, &id, "u-2", SITE, T0 + 1), Use::None, "another agent");
+    assert_eq!(use_one(&s, &id, "u-1", "https://evil.example.test", T0 + 1), Use::None, "another site");
+    assert_eq!(use_one(&s, &id, "u-1", "http://login.example.test", T0 + 1), Use::None, "another scheme");
+    assert_eq!(use_one(&s, "other-entry", "u-1", SITE, T0 + 1), Use::None, "another entry");
+    assert_eq!(use_one(&s, &id, "", SITE, T0 + 1), Use::None, "no uid");
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 60 * 60 * 1000 + 1), Use::None, "after its hour");
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(lease.id), "inside it, it holds");
+}
+
+#[test]
+fn an_ended_lease_and_a_deleted_or_remade_login_hold_nothing() {
+    let s = store();
+    let id = test_login(&s);
+    let lease = ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap().lease;
+    assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)));
+    assert_eq!(end(&s, &lease.id, "you").unwrap().map(|l| l.id), Some(lease.id.clone()));
+    assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None, "turned off");
+    assert_eq!(end(&s, &lease.id, "you").unwrap(), None, "ending it twice changes nothing");
+    assert!(s.vault_leases_live(now_ms()).unwrap().is_empty());
+    let again = ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap().lease;
+    crate::backend::vault::delete(&s, &id).unwrap();
+    assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None, "the login is gone");
+    assert!(s.vault_lease_get(&again.id).unwrap().is_none(), "and its leases with it");
+}
+
+#[test]
+fn an_agent_that_is_gone_takes_its_leases() {
+    let s = store();
+    let id = test_login(&s);
+    ask(&s, &id, "Pulp", "u-1", &[], Some(WHY)).unwrap();
+    ask(&s, &id, "Clamk", "u-2", &[], Some(WHY)).unwrap();
+    assert_eq!(s.vault_leases_end_agent("u-1", now_ms()).unwrap(), 1);
+    assert_eq!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::None);
+    assert!(matches!(use_one(&s, &id, "u-2", SITE, now_ms()), Use::Counted(_)));
+}

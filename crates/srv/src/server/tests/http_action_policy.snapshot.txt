@@ -261,6 +261,7 @@ POST /api/v1/vault/health	Never
 POST /api/v1/vault/history	Never
 POST /api/v1/vault/import	Always
 POST /api/v1/vault/import_batch	Always
+POST /api/v1/vault/lease	Always
 POST /api/v1/vault/list	Never
 POST /api/v1/vault/merge	Always
 POST /api/v1/vault/request	Always
