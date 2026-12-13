@@ -1,5 +1,58 @@
 # AgentMux Version History
 
+## 0.60.75 — 2026-12-13
+
+- Every sign-in terminal step opens in an AgentMux Sign in pane, never a window of the system's terminal
+- Copilot sign-in on desktop is confirmed once GitHub has authorized the device, even when the service then refuses a session for another reason, and the Copilot CLI no longer updates itself under AgentMux
+- Provider CLI pins move to the 2026-12-13 drift report: Gemini 0.73.0 and Grok 1.0.112 (Claude, Codex, Muse and Copilot stay where they are)
+- Cancelling a sign-in closes the Sign in terminal pane it opened on a headless host
+- A sign-in's audit picture: AgentMux stores one masked screenshot of the pane for the Vault history, kept 30 days for the person
+- An agent can take out a lease on a login: a test-account login gives it at once, and while it holds Browser signin asks nobody (Vault action lease)
+- Sign-in test mode (off by default): an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns
+- A device-code sign-in link no longer carries the next line's word glued onto the code (Grok on Windows)
+- The Vault can make a login's one-time code from its totp part (RFC 6238; SHA-1, SHA-256, SHA-512; 6 to 8 digits)
+- Cancel login now stops the sign-in process and everything it started, so a harness's callback port is free again
+- A remembered Container does not preselect a harness that stays on the host
+- Headless web UI: the current app icon as the browser tab's favicon
+- A status bar tooltip no longer stays on screen after its item is redrawn or removed, the pointer leaves the window, the window loses focus or Escape is pressed
+- The launcher grid in a small pane scales its icons (and tightens the gaps) to fit instead of scrolling, is no longer the size of the AgentMux mark behind it, and its keyboard hints are smaller and sit on the pane's bottom edge
+- One CLI lookup and spawn factory: the sign-in, MCP probe, version probe and drone one-shot spawns resolve npm .cmd shims and bare names on Windows, and tools are found on the PATH without running where or which
+- srv-core: remove the unused incremental-JSON module and its file-store helpers
+- srv-core: remove the unused user-input request module
+- One shared table says which harness a program is, where it keeps its sign-in file and which account statuses cannot run an agent; a Codex program under a folder named claude is no longer read as Claude's, and a sign-in check that could not answer is no longer shown as signed out
+- Stopping a one-shot CLI (a side call, a Drone run, a memory pass) now takes its whole process tree on Windows too, and a PTY sign-in's cancel reaches the helpers it started on macOS and Linux
+- srv-core: remove unused path, platform and legacy-migration helpers from base.rs
+- srv-core: remove unused command-option, environment and constant items from shellexec
+- One Marker builder for every Jekt marker (delivery, held preview, echo) and one trust verdict for the marker, the audit line and the record
+- srv-core: remove the unused service method metadata table
+- settings: remove eleven keys nothing reads (they stay accepted in old settings files)
+- A card's tags and the Atlas task lines are kept by id when the data they come from is rebuilt, so a refresh no longer remakes every chip and its tooltip anchor
+- A sign-in link or device code is read the same way by the desktop app and the server, and the server's piped sign-in starts an npm .cmd CLI through the same shim resolver as the others
+- Pause spinners, counters and map redraws while the window is hidden, and slow them while it is only watched
+- Browser signin with part totp types a login's one-time code: asked each time, or without asking under a lease
+- fix(agent pane): fold repeated identical tool calls into one row with a count
+- Sign-in test mode: Settings lists the agents allowed to drive its sign-in panes, and a listed agent's take_control on such a pane skips the ask
+- A sign-in's audit picture is staged under a name of its own, so two captures of the same picture at once cannot clobber each other
+- Pane menu and command palette: Dock Left and Dock Right put a pane in the full-height column at that side of the layout, with a keyboard chord (Ctrl+Shift+S then Alt+Left or Right)
+- Shortcuts: the key hints stay on one line at every width
+- A shown Vault pane renews its on-screen note every 20 s instead of every 10 s, halving those host calls
+- The UI-thread stall watch posts a ping again when one is not taken off, and logs stalls from 150 ms
+- Removed the unused terminal-window sign-in launcher from the desktop host; sign-in terminals are AgentMux panes
+- Remove the unused one-time agent-definition migration from the registry
+- Remove three unused srv helpers (card lookup by id, card code length, lan verdict check)
+- A sign-in the desktop app starts from Finder or the Dock now finds node (Copilot, Pi), so its link and code show in the panel instead of falling back to a Terminal window
+- fix(agent pane): keep a pinned tool row visible when an identical call follows it
+- fix(agent pane): a failed repeat group's status can take the error colour
+- fix(agent pane): an agy agent with no model reported yet badges Gemini, not the Google G
+- Dock Left and Dock Right (chord and palette) do nothing while you work in a pinned pane over another tab
+- An MCP server check finds a bare command on the server's own PATH (Windows)
+- Headless server: a sign-in on a Windows server opens no browser on the server's own desktop
+- A sign-in that is cancelled, or replaced by a newer one, while it waits for the login PATH no longer starts its CLI or ends the newer sign-in
+- Windows headless: the install makes two Windows Firewall rules on AgentMux's ports once, so a new version keeps LAN access with no new prompt
+- Message trust: one reading of the WAN verdict for the marker, the tier, files and holding
+- Jekt: the message freshness windows live in one module that every age check reads
+- Sign-in on a headless server runs Codex's device-code login, which opens no browser on the server
+
 ## 0.60.74 — 2026-12-12
 
 - A right-click menu taller than the room either side of the pointer slides up to show whole instead of scrolling
