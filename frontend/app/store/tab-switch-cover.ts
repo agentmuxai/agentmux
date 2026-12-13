@@ -58,6 +58,14 @@ export { state as tabSwitchCover };
 let capTimer: ReturnType<typeof setTimeout> | undefined;
 let fadeTimer: ReturnType<typeof setTimeout> | undefined;
 
+/**
+ * The newest switch whose cover has painted. A cover that covers native panes does not paint until the host has cut
+ * them, and the reveal must not start on a cover nobody has seen: an `opacity: 0` cover whose fade ran would leave
+ * the tab uncovered only at its unmount. So a reveal that arrives first waits for the paint (task #50045).
+ */
+let paintedGen = 0;
+let pendingReveal: number | null = null;
+
 function clearTimers(): void {
     if (capTimer !== undefined) {
         clearTimeout(capTimer);
@@ -80,20 +88,51 @@ function clearTimers(): void {
  */
 export function beginTabSwitchCover(target: string | null): number {
     clearTimers();
+    pendingReveal = null;
     const gen = state().gen + 1;
     setState({ phase: "covered", target, gen });
     capTimer = setTimeout(
-        () => revealTabSwitchCover(gen),
+        () => cappedReveal(gen),
         target == null ? TAB_SWITCH_COVER_CREATION_CAP_MS : TAB_SWITCH_COVER_CAP_MS
     );
     return gen;
 }
 
 /**
+ * The cap: the store's own promise that a cover ends, whether or not it ever painted (no workspace mounted, or a
+ * host that never answered the clip). A reveal that waited for a paint nobody will report must not keep the cover
+ * state covered forever.
+ */
+function cappedReveal(gen: number): void {
+    if (paintedGen !== gen) paintedGen = gen;
+    revealTabSwitchCover(gen);
+}
+
+/**
  * The switch has landed: the destination is on screen and settled (or the cap ran out). Fades the cover out,
- * unless a newer switch has replaced this one.
+ * unless a newer switch has replaced this one — and once the cover has painted: a cover held back until the native
+ * panes under it were cut is not revealed before it was ever seen (see `noteTabSwitchCoverPainted`).
  */
 export function revealTabSwitchCover(gen: number): void {
+    const current = state();
+    if (current.gen !== gen || current.phase !== "covered") return;
+    if (paintedGen !== gen) {
+        pendingReveal = gen;
+        return;
+    }
+    fadeOut(gen);
+}
+
+/** The cover is on screen: its last chance to start a reveal that arrived while it was held back. */
+export function noteTabSwitchCoverPainted(gen: number): void {
+    paintedGen = gen;
+    if (pendingReveal === gen) {
+        pendingReveal = null;
+        fadeOut(gen);
+    }
+}
+
+function fadeOut(gen: number): void {
     const current = state();
     if (current.gen !== gen || current.phase !== "covered") return;
     clearTimers();
@@ -112,5 +151,7 @@ export function tabSwitchCoverHoldsPanes(): boolean {
 /** Tests only: back to hidden, with no timer left to fire into another test. */
 export function __resetTabSwitchCover(): void {
     clearTimers();
+    paintedGen = 0;
+    pendingReveal = null;
     setState(HIDDEN);
 }

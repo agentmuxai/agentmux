@@ -300,6 +300,17 @@ pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
                     );
                 }
                 crate::input_owner::windows::pane_live(state, &block_id);
+
+                // A pane made while something covers its window (the window-tab switch cover) is born shown at its
+                // rect, above the app page, and the clip that went up before it existed never reached it: cut it
+                // here, from the overlays its window last sent (task #50045). The window label is read out before the
+                // clip work, which locks the same host state (the reducer mutex is not reentrant).
+                if let Some(label) = resolve_pane_label_and_block(state, browser).map(|(label, _)| label) {
+                    let window_label = state.host_state.lock().window_label_of_pane(&label);
+                    if let Some(window_label) = window_label {
+                        crate::browser_panes::apply_published_overlays(state, &window_label);
+                    }
+                }
             }
         }
     }

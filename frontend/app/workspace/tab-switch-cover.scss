@@ -37,4 +37,12 @@
         transition-timing-function: var(--ease-out);
         pointer-events: none;
     }
+
+    // Held: the host has not cut the native panes over the tab yet, so the cover paints nothing. A pane draws over
+    // the DOM, so a cover painted before the cut has the page over it for the frames the host takes to apply it
+    // (task #50045). Not a transition either: the base rule transitions nothing, so the cover goes up in the frame
+    // the hold ends.
+    &.is-held {
+        opacity: 0;
+    }
 }

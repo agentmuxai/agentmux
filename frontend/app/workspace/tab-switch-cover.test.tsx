@@ -13,10 +13,12 @@ vi.mock("@/app/platform/pane-overlay", () => ({
         releases.push(release);
         return { update: vi.fn(), release };
     }),
-    flushPaneOverlayClipNow: vi.fn(),
+    // Resolved at once unless a test holds it: no native pane under the cover is the common case in jsdom.
+    flushPaneOverlayClipNow: vi.fn(() => Promise.resolve()),
+    overlayMeetsPane: vi.fn(() => false),
 }));
 
-import { flushPaneOverlayClipNow, registerPaneOverlay } from "@/app/platform/pane-overlay";
+import { flushPaneOverlayClipNow, overlayMeetsPane, registerPaneOverlay } from "@/app/platform/pane-overlay";
 import { TabSwitchCover } from "./tab-switch-cover";
 
 let dispose: (() => void) | undefined;
@@ -31,6 +33,7 @@ describe("the tab-switch cover on screen", () => {
         releases.length = 0;
         vi.mocked(registerPaneOverlay).mockClear();
         vi.mocked(flushPaneOverlayClipNow).mockClear();
+        vi.mocked(overlayMeetsPane).mockReturnValue(false);
         host = document.createElement("div");
         document.body.appendChild(host);
         dispose = render(() => <TabSwitchCover />, host);
@@ -54,6 +57,8 @@ describe("the tab-switch cover on screen", () => {
         expect(el!.hasAttribute("data-pane-overlay")).toBe(true);
         expect(el!.getAttribute("aria-hidden")).toBe("true");
         expect(el!.classList.contains("is-fading")).toBe(false);
+        // No native pane under it: the click's own frame is the answer, as before.
+        expect(el!.classList.contains("is-held")).toBe(false);
         expect(el!.querySelector("svg")).not.toBeNull();
         // The attribute alone registers nothing outside Windows (pane-overlay-auto.ts runs only there); the
         // explicit registration is what cuts the browser pane on macOS and Linux.
@@ -62,6 +67,33 @@ describe("the tab-switch cover on screen", () => {
         // Sent in the click's own task, not at the frame boundary: the host has to cut a native pane before this
         // frame paints, or the page that was on screen draws over the cover for one frame.
         expect(flushPaneOverlayClipNow).toHaveBeenCalledTimes(1);
+    });
+
+    it("paints only after the host has cut the pane under it, and two frames have taken that", async () => {
+        vi.mocked(overlayMeetsPane).mockReturnValue(true);
+        let clipped: () => void = () => {};
+        vi.mocked(flushPaneOverlayClipNow).mockReturnValue(new Promise<void>((resolve) => (clipped = resolve)));
+        beginTabSwitchCover("tab-2");
+        const el = coverEl()!;
+        // A native page draws over the DOM: painting the cover before the host's cut would show the page over it.
+        expect(el.classList.contains("is-held")).toBe(true);
+        expect(el.classList.contains("is-fading")).toBe(false);
+
+        clipped();
+        await Promise.resolve();
+        expect(el.classList.contains("is-held")).toBe(true);
+        vi.advanceTimersByTime(50); // the two frames the compositor needs to take the cut
+        expect(el.classList.contains("is-held")).toBe(false);
+    });
+
+    it("paints anyway after the hold's cap, so a host that never answers cannot swallow the click", () => {
+        vi.mocked(overlayMeetsPane).mockReturnValue(true);
+        vi.mocked(flushPaneOverlayClipNow).mockReturnValue(new Promise<void>(() => {}));
+        beginTabSwitchCover("tab-2");
+        const el = coverEl()!;
+        expect(el.classList.contains("is-held")).toBe(true);
+        vi.advanceTimersByTime(200);
+        expect(el.classList.contains("is-held")).toBe(false);
     });
 
     it("fades out for the reveal, then leaves the page and gives the browser panes their hole back", () => {

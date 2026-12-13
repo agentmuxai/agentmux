@@ -221,13 +221,29 @@ function sendClip(): void {
 }
 
 /**
- * Send the current overlay rects now instead of at the next frame. The tab-switch cover uses it: the host has to
- * cut a native pane in the click's own task, or the pane still paints over the cover for the frame or two the host
- * takes to apply a clip sent at the frame boundary (Linux look check, PR #9763). The rAF flush a pending
- * registration scheduled still runs; the two send the same rects and the second is deduplicated.
+ * Send the current overlay rects now instead of at the next frame, and resolve once the HOST has answered the clip.
+ * The tab-switch cover uses it: the host has to cut a native pane in the click's own task, or the pane still paints
+ * over the cover for the frame or two the host takes to apply a clip sent at the frame boundary (Linux look check,
+ * PR #9763). The returned promise is what a cover waits on before it paints (task #50045): a native pane draws over
+ * the DOM, so the clip has to be applied before the cover's own pixels go up. The rAF flush a pending registration
+ * scheduled still runs; the two send the same rects and the second is deduplicated.
  */
-export function flushPaneOverlayClipNow(): void {
-    flushChain = flushChain.then(() => flushClipAndTell()).catch(() => {});
+export function flushPaneOverlayClipNow(): Promise<void> {
+    const dispatched = flushChain.then(() => flushClipAndTell()).catch(() => {});
+    flushChain = dispatched;
+    // The host's answer to the clip this flush sent (or to the last one sent when it had nothing new): the walkers
+    // that need "applied", not just "sent", wait on it (`pane-overlay.ts`'s cache makes the answer immediate when it
+    // was the same clip as last time).
+    return dispatched.then(() => lastClipAnswered);
+}
+
+/**
+ * Whether any native browser pane's registered rect meets `el` now: what a cover over `el` has to hide before it
+ * paints. A DOM-only pane has no entry, so a cover over one never waits (task #50045).
+ */
+export function overlayMeetsPane(el: HTMLElement): boolean {
+    const rect = rectFromElement(el);
+    return rect.w > 0 && rect.h > 0 && paneCount() > 0 && anyPaneIntersects(rect);
 }
 
 // An overlay that mounted before its pane existed (the blank-page logo over a pane restored at app start) was skipped by

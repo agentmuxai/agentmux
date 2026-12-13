@@ -106,7 +106,8 @@ impl BrowserPaneManager {
     }
 
     /// `set_pane_overlay_clip_hwnd`'s body. `on_ui_thread`: the caller is the UI thread, which must never wait for
-    /// the clip cache (`lock_clip_cache`).
+    /// the clip cache (`lock_clip_cache`). Answers whether the cache was available for every pane, so the UI-thread
+    /// caller (`apply_overlay_clip_on_ui_thread`) can fall back to the HTTP path when a pane had to be skipped.
     #[cfg(target_os = "windows")]
     fn clip_hwnd_panes(
         &self,
@@ -114,7 +115,7 @@ impl BrowserPaneManager {
         window_label: &str,
         overlay_rects: &[(i32, i32, i32, i32)],
         on_ui_thread: bool,
-    ) {
+    ) -> bool {
         use windows_sys::Win32::Foundation::{POINT, RECT};
         use windows_sys::Win32::Graphics::Gdi::{
             CombineRgn, CreateRectRgn, DeleteObject, InvalidateRect, MapWindowPoints, SetWindowRgn,
@@ -124,6 +125,7 @@ impl BrowserPaneManager {
             GetAncestor, GetWindowRect, GA_ROOT,
         };
 
+        let mut cache_available = true;
         // What this clip is scoped to: the panes created in `window_label`, by the window each pane's entry
         // records (`BrowserPaneEntry::window_label`). A caller that names no window (the legacy
         // `window_label: ""`) clips every pane, as it always has. A clip that names a window with no pane
@@ -157,31 +159,12 @@ impl BrowserPaneManager {
 
             trace_floater_pane(window_label, label, pane_hwnd, overlay_rects);
 
-            // App-owned wrapper HWND (browser_pane::wrapper — see its module
-            // doc and SPEC_BROWSER_PANE_WINDOWS_TEARDOWN_SPIKE_2026_07_03.md)
-            // sits directly between `pane_hwnd` and its host window and is
-            // kept congruent with it (same origin, same size — its own
-            // `WM_SIZE` handler resizes CEF's child to exactly fill it, see
-            // `wrapper.rs`). `SetWindowRgn` only changes hit-testing for the
-            // HWND it's called on: clipping `pane_hwnd` alone stops IT from
-            // painting/claiming the hole, but Win32 hit-testing for a point
-            // inside that hole then resolves to `pane_hwnd`'s own parent —
-            // the wrapper — which still claims its full, unclipped
-            // rectangle there. The wrapper's window class paints nothing of
-            // its own (`hbrBackground: null`) so the DOM underneath still
-            // shows through visually (matches "renders fine"), but its
-            // `WM_LBUTTONDOWN`/`WM_MOUSEMOVE` fall through to
-            // `DefWindowProcW` unhandled — the input is silently absorbed
-            // there instead of reaching the DOM (matches "hover/click
-            // no-op"). See docs/analysis/ANALYSIS_WINDOWS_PANE_OVERLAY_WRAPPER_HITTEST_GAP_2026_07_13.md.
-            // Every region applied to `pane_hwnd` below must therefore also
-            // be applied to the wrapper, in the same wrapper-local
-            // coordinates (congruent, so no separate coordinate math is
-            // needed). `None` only if the wrapper hasn't been created yet /
-            // already torn down (a real race, not the common case — every
-            // embedded pane creation on Windows creates one unconditionally,
-            // `browser_pane/creation.rs`); degrade gracefully by clipping
-            // just the pane in that case rather than failing the whole call.
+            // The app-owned wrapper HWND (browser_pane::wrapper) sits between `pane_hwnd` and the host, kept
+            // congruent with the pane. `SetWindowRgn` only changes hit-testing for the HWND it is called on, so
+            // clipping the pane alone leaves the wrapper claiming its full rect in the hole: it paints nothing (the
+            // DOM shows through) but swallows the input there. Every region therefore goes to both, in the same
+            // wrapper-local coordinates; no wrapper (a real race, not the common case) degrades to pane-only.
+            // docs/analysis/ANALYSIS_WINDOWS_PANE_OVERLAY_WRAPPER_HITTEST_GAP_2026_07_13.md.
             let wrapper_hwnd = crate::browser_pane::wrapper::peek_wrapper_hwnd(label)
                 .map(|h| h as *mut std::ffi::c_void);
 
@@ -208,7 +191,10 @@ impl BrowserPaneManager {
                     // vs cache.insert and leave the recorded sig disagreeing with
                     // the live region — a later wrong-skip.
                     let sig = clip_sig_whole(pane_hwnd as isize);
-                    let Some(mut cache) = lock_clip_cache(state, on_ui_thread) else { continue };
+                    let Some(mut cache) = lock_clip_cache(state, on_ui_thread) else {
+                        cache_available = false;
+                        continue;
+                    };
                     if cache.get(label).copied() == Some(sig) {
                         continue;
                     }
@@ -288,7 +274,10 @@ impl BrowserPaneManager {
                     pane_h,
                     overlay_rects,
                 );
-                let Some(mut cache) = lock_clip_cache(state, on_ui_thread) else { continue };
+                let Some(mut cache) = lock_clip_cache(state, on_ui_thread) else {
+                    cache_available = false;
+                    continue;
+                };
                 if cache.get(label).copied() == Some(sig) {
                     continue;
                 }
@@ -382,8 +371,10 @@ impl BrowserPaneManager {
         tracing::info!(
             pane_count = labels.len(),
             overlay_count = overlay_rects.len(),
+            cache_available,
             "[pane-airspace] applied overlay clip to pane HWNDs",
         );
+        cache_available
     }
     /// Linux/macOS — equivalent of the Windows SetWindowRgn airspace
     /// workaround, but built on Views instead of HWND clip regions.
@@ -466,6 +457,10 @@ impl BrowserPaneManager {
             .pane_overlay_rects
             .lock()
             .insert(window_label.to_string(), overlay_rects.to_vec());
+        state
+            .pane_overlay_passive
+            .lock()
+            .insert(window_label.to_string(), passive.to_vec());
 
         let mut task = SetPaneOverlayClipViewsTask::new(
             state.clone(),
@@ -780,8 +775,13 @@ fn apply_views_clip_to_pane(
 
 /// Apply a clip inline, on the CEF UI thread the process-message lane runs on (`ipc_query.rs`). The tab-switch
 /// cover uses this: over HTTP the clip also waits for a round trip and a `post_task` hop, and a native page that
-/// was on screen stays over the cover for a frame or two (task #49761). False when the window's panes are not
-/// Views panes (Windows child windows): their clip is applied by the HTTP handler itself.
+/// was on screen stays over the cover for a frame or two (task #49761). False when the clip could not be applied
+/// here, and the page's HTTP call runs it instead.
+///
+/// Child-window panes (Windows) take the same lane now: their region work is Win32 calls that `reapply_hwnd_clip`
+/// already makes on this thread, and the clip cache is only ever tried, never waited for (`clip_hwnd_panes`'s
+/// `on_ui_thread` arm). The cover paints only on the host's answer to this call (task #50045), so a child-window
+/// pane's cut must land here rather than over HTTP.
 pub(crate) fn apply_overlay_clip_on_ui_thread(
     state: &Arc<AppState>,
     window_label: &str,
@@ -789,6 +789,16 @@ pub(crate) fn apply_overlay_clip_on_ui_thread(
     passive: &[bool],
 ) -> bool {
     if !crate::pane_backend::window_is_views(state, window_label) {
+        #[cfg(target_os = "windows")]
+        {
+            // The overlays this window's panes are placed with (`reapply_hwnd_clip`), so a pane placed after this
+            // clip carries it too.
+            HWND_OVERLAYS.lock().insert(window_label.to_string(), overlay_rects.to_vec());
+            // A worker holding the clip cache while its own `SetWindowRgn` waits on this thread is the deadlock
+            // `lock_clip_cache` avoids; a skipped pane means the HTTP path must do it (and may wait for the cache).
+            return state.browser_panes.clip_hwnd_panes(state, window_label, overlay_rects, true);
+        }
+        #[cfg(not(target_os = "windows"))]
         return false;
     }
     // The same publication `set_pane_overlay_clip_views` makes, so `resize_browser_pane_view` agrees with this clip.
@@ -796,6 +806,30 @@ pub(crate) fn apply_overlay_clip_on_ui_thread(
         .pane_overlay_rects
         .lock()
         .insert(window_label.to_string(), overlay_rects.to_vec());
+    state
+        .pane_overlay_passive
+        .lock()
+        .insert(window_label.to_string(), passive.to_vec());
     apply_overlay_clip_views(state, window_label, overlay_rects, passive);
     true
+}
+
+/// Cut a window's panes from the overlays it last published, now, on every platform. A pane that becomes live while
+/// something covers its window (the window-tab switch cover) is created shown at its rect, above the app page, and
+/// the clip that went up before it existed never reached it; nothing re-sends that clip, because the overlays did
+/// not change. Called as a pane is created (Windows: `on_after_created_browser_pane`; Views: the end of
+/// `create_browser_pane_view`), on the CEF UI thread.
+pub(crate) fn apply_published_overlays(state: &Arc<AppState>, window_label: &str) {
+    #[cfg(target_os = "windows")]
+    if !crate::pane_backend::window_is_views(state, window_label) {
+        // Child-window panes: the same Win32 region work a clip does, from the overlays last sent for the window.
+        state.browser_panes.reapply_hwnd_clip(state, window_label);
+        return;
+    }
+    let rects = state.pane_overlay_rects.lock().get(window_label).cloned().unwrap_or_default();
+    if rects.is_empty() {
+        return;
+    }
+    let passive = state.pane_overlay_passive.lock().get(window_label).cloned().unwrap_or_default();
+    apply_overlay_clip_views(state, window_label, &rects, &passive);
 }

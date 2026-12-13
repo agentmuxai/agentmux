@@ -768,26 +768,15 @@ wrap_task! {
                 }
             }
 
-            // macOS: explicitly focus the pane browser renderer.
-            // Link clicks already work (navigation doesn't require renderer focus),
-            // but interactive clicks (form inputs, JS handlers, content-editable)
-            // require document.hasFocus()=true. When makeKeyAndOrderFront:main
-            // makes the main window key, CEF fires windowDidResignKey on the overlay
-            // → set_focus(0) on pane browser → renderer becomes "blurred" → clicks
-            // not interactive. Calling set_focus(1) on the pane browser directly
-            // overrides this, making the renderer accept interactive clicks while the
-            // main window retains key status (sidebar keyboard still works).
-            // We post a 200ms delayed task to call set_focus(1) AFTER CEF's
-            // notification-driven set_focus(0) has fired (it fires asynchronously in
-            // a subsequent run-loop cycle after makeKeyAndOrderFront:main).
+            // macOS: focus the pane's renderer after CEF's own windowDidResignKey -> set_focus(0) has fired (it runs
+            // a run-loop cycle after makeKeyAndOrderFront:main). Interactive page clicks need document.hasFocus(),
+            // while the main window keeps key status for the sidebar's keyboard.
             #[cfg(target_os = "macos")]
             if self.retry == 1 {
                 let label_clone  = self.label.clone();
                 let state_clone  = self.state.clone();
-                // Delayed task: after can_activate=1 lets the overlay briefly
-                // steal key during creation, restore focus to the main window
-                // so sidebar keyboard input keeps working. The overlay will
-                // naturally re-acquire key when the user clicks into the pane.
+                // Delayed task: restore focus to the main window once, 200 ms after creation (the sendEvent:
+                // swizzle calls set_focus(1) before every later mouse dispatch, so one shot is enough).
                 wrap_task! {
                     struct PaneFocusTask { state: Arc<AppState>, label: String }
                     impl Task { fn execute(&self) {
@@ -832,6 +821,12 @@ wrap_task! {
                 );
                 post_delayed_task(ThreadId::UI, Some(&mut reaffirm), 50);
             }
+
+            // macOS: a pane shown here while something covers its window (the window-tab switch cover) draws above
+            // the app page, and the clip that went up before this pane existed never reached its own window. Cut it
+            // from the overlays its window last published (task #50045).
+            #[cfg(target_os = "macos")]
+            crate::browser_panes::apply_published_overlays(&self.state, &self.window_label);
         }
     }
 }
