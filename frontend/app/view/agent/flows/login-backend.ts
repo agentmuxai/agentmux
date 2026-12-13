@@ -153,6 +153,27 @@ const hostBackend: LoginBackend = {
 const URL_CAPTURE_MS = 15_000;
 const URL_POLL_MS = 400;
 
+/** The "Sign in" terminal: an ordinary AgentMux terminal pane that srv runs the login in (phase L3). Gone a few seconds after the
+ *  CLI exits (time to read the result), so a finished sign-in is never restored with the tab and run again. A browser page's
+ *  sign-in opens no browser on the server's own screen (`cmd:nolocalbrowser`: srv honors it when it runs headless). */
+async function openSignInPane(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<string> {
+    return createBlock({
+        meta: {
+            view: "term",
+            controller: "cmd",
+            cmd: cliPath,
+            "cmd:args": loginArgs,
+            "cmd:env": env,
+            "cmd:interactive": true,
+            "cmd:runonstart": true,
+            "cmd:closeonexit": true,
+            "cmd:closeonexitdelay": 5000,
+            "cmd:nolocalbrowser": true,
+            "frame:title": "Sign in",
+        },
+    });
+}
+
 /** srv's `auth.*`: one login at a time, like the host's single slot. */
 // `client` is read on every call, never captured: TabRpcClient is assigned by
 // initWshrpc after this module loads, so a value taken here would stay
@@ -235,25 +256,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
         async openTerminal(cliPath, loginArgs, env) {
             // An ordinary terminal pane that srv runs the login in (phase L3);
             // the flow then asks the CLI, through srv, whether it's signed in.
-            const blockId = await createBlock({
-                meta: {
-                    view: "term",
-                    controller: "cmd",
-                    cmd: cliPath,
-                    "cmd:args": loginArgs,
-                    "cmd:env": env,
-                    "cmd:interactive": true,
-                    "cmd:runonstart": true,
-                    // A browser page's sign-in: the CLI opens no browser on the server's screen (srv, when headless).
-                    "cmd:nolocalbrowser": true,
-                    // Gone a few seconds after the CLI exits (time to read the
-                    // result), so a finished sign-in is never restored with the
-                    // tab and run again.
-                    "cmd:closeonexit": true,
-                    "cmd:closeonexitdelay": 5000,
-                    "frame:title": "Sign in",
-                },
-            });
+            const blockId = await openSignInPane(cliPath, loginArgs, env);
             // "Open" until the pane is gone (closed by the person, or by itself after the CLI exited): how a wizard sign-in is known to be over.
             return terminals.set(terminals.size + 1, blockId).size;
         },
