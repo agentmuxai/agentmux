@@ -1264,6 +1264,30 @@
     font-size: var(--text-sm);
 }
 
+// In a narrow pane nothing in the panel is wider than the pane: the drop box, the file input and a login's name shorten
+// or wrap instead of scrolling the panel sideways (the macOS look check).
+.vault-code,
+.vault-code__drop {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.vault-code__file input[type="file"] {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.vault-code__row {
+    min-width: 0;
+}
+
+.vault-code__row select {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+
 .vault-code__list {
     display: flex;
     flex-direction: column;
