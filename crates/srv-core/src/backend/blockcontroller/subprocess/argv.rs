@@ -185,10 +185,12 @@ pub fn build_codex_side_question_argv(model: Option<&str>) -> Vec<String> {
 }
 
 /// The Gemini policy that denies every tool, built-in and MCP. Written to
-/// disk for `--policy`. Checked against the pinned CLI (0.72.1) by
-/// capturing its request: with this policy the request declares no tools
-/// at all (an empty `functionDeclarations`), where the same CLI without it
-/// declares its built-in tools.
+/// disk for `--policy`. Checked against CLI 0.72.1 by capturing its
+/// request: with this policy the request declares no tools at all (an
+/// empty `functionDeclarations`), where the same CLI without it declares
+/// its built-in tools. The pin is now 0.73.0, whose release notes change
+/// nothing in the policy format (one fix to how shell-wrapper commands are
+/// checked); the capture has not been repeated on 0.73.0.
 pub const GEMINI_DENY_ALL_TOOLS_POLICY: &str = "\
 [[rule]]
 toolName = \"*\"
