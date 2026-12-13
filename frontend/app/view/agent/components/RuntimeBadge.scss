@@ -52,15 +52,19 @@
     // `&` can only appear once, at the start of a compound selector — `&--tag&--host`
     // is invalid Sass. `#{&}` (interpolation) sidesteps that restriction while
     // compiling to the exact same compound selector: `.runtime-badge--tag.runtime-badge--host`.
+    // The composer strip's tag is one colour in every pane, theme and backdrop: NATIVE amber, CONTAINER grey, each
+    // on an opaque chip. It does not read the warning tokens or the tints: a pane's backdrop re-points those, and a
+    // 12% wash of them let the pane's own colour show through (a red pane made the amber NATIVE tag read red).
+    // colour: fixed - the same chip in every pane; amber 7.2:1 and grey 9.4:1 on their chips
     &--tag#{&}--host {
-        color: var(--warning-text-color);
-        background: var(--warning-bg);
+        color: #e0b956; /* stylelint-disable-line color-no-hex -- fixed amber */
+        background: #3a2d08; /* stylelint-disable-line color-no-hex -- fixed chip under the amber */
         border: none;
     }
 
     &--tag#{&}--container {
-        color: var(--main-text-color);
-        background: var(--tint-3);
+        color: #f2f4f8; /* stylelint-disable-line color-no-hex -- fixed near-white */
+        background: #3b404b; /* stylelint-disable-line color-no-hex -- fixed chip under the near-white */
         border: none;
     }
 
