@@ -33,8 +33,9 @@
     --vault-type-notes: var(--process-kind-shells);
     --vault-type-other: var(--secondary-text-color);
 
-    > .vault-list,
-    > :last-child {
+    // The whole pane under the title scrolls as one: the requests, the panels, the list and the dialogs share the one
+    // scrollbar, so nothing is out of reach in a narrow or zoomed pane. Nothing inside it scrolls on its own.
+    > .vault-scroll {
         flex: 1 1 auto;
         min-height: 0;
     }
@@ -43,6 +44,19 @@
     // Below it the Vaults row, the list and the dialogs cannot hold a word each, so one line says so instead.
     container-type: inline-size;
     container-name: vault-pane;
+}
+
+.vault-scroll {
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    // The filter stays at the top while the rest scrolls under it: what is scrolled to stops below it.
+    scroll-padding-top: 3rem;
+
+    > * {
+        flex: none;
+    }
 }
 
 .vault-too-narrow {
@@ -80,6 +94,12 @@
 }
 
 .vault-list__bar {
+    // The filter stays at the top of the pane while the rest scrolls under it.
+    position: sticky;
+    top: 0;
+    z-index: var(--z-pane-overlay);
+    padding-bottom: var(--space-1);
+    background: var(--main-bg-color);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -98,15 +118,11 @@
 // accent tone. It wraps at any width, so it needs no sideways scroll; nothing in it is a modal. The count's badge is a
 // wash with the main text on it (as the kit's Pill is), so it reads on every theme; the tone is also in the words.
 .vault-changes {
-    // It shrinks with the pane: at most 45% of the list's height, and the whole band scrolls (not a proposal squeezed to a sliver of its own),
-    // so a pile of proposals never leaves the entries no room and Accept and Dismiss are always reachable (a percentage of the list, not of
-    // the window: the pane may be a short split).
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: 45%;
+    // It takes the room it needs and the pane scrolls: Accept and Dismiss are always reachable, and the wheel over it
+    // scrolls the pane, as it does anywhere else.
+    flex: none;
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
     margin-top: var(--space-2);
     padding: var(--space-2);
     border: 1px solid var(--border-color);
@@ -328,22 +344,32 @@
 }
 
 .vault-list__sections {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    flex: 1 1 auto;
-    min-height: 0;
+    flex: none;
     padding-bottom: var(--space-3);
-    overflow-y: auto;
-    // Its own stacking context: the sticky heads are ordered against the rows here, not against the rest of the pane.
+    // The sections flow into as many columns as the pane has room for (about 22rem each), like the Kanban's, and
+    // each stays whole in its column. The pane's one scroll takes them all.
+    display: block;
+    column-width: 22rem;
+    column-gap: var(--space-3);
+    // Its own stacking context: the filter bar is ordered against the rows here, not against the rest of the pane.
     isolation: isolate;
 }
 
 .vault-section {
     @include color-section.box(var(--vault-type, var(--border-color)));
 
-    // In the list a section is as tall as its rows; the list scrolls, not the section.
+    // In the list a section is as tall as its rows; the pane scrolls, not the section. It stays whole in its column, and
+    // is a container of its own so its table lays out by the column's width (`@container vault`), not the whole list's.
     flex: 0 0 auto;
+    break-inside: avoid;
+    margin-bottom: var(--space-3);
+    container-type: inline-size;
+    container-name: vault;
+}
+
+// A note that fills the list (loading, nothing found) spans the columns.
+.vault-list__note {
+    column-span: all;
 }
 
 .vault-section--personal {
@@ -370,12 +396,14 @@
 .vault-section--activity,
 .vault-section--archived {
     --vault-type: var(--vault-type-other);
+
+    // Their tables are wide: they take the full width, under the columns of entries.
+    column-span: all;
 }
 
-// The head stays at the top of the list while its section's rows scroll under it.
+// The head scrolls with its section: a sticky head would stack under the filter and cover the rows.
 .vault-section__head {
     @include color-section.head;
-    @include color-section.sticky-head;
 
     align-items: center;
 }
@@ -452,13 +480,9 @@
     gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border-color);
-    // Requests taller than the pane (a long card in a narrow, zoomed pane) scroll here: the view itself never
-    // scrolls, so without this a card's buttons fell below the pane, out of the wheel's reach. They take the
-    // room they need before the list does, and never more than the pane.
+    // A long card in a narrow, zoomed pane takes the room it needs: the pane scrolls, so its buttons are always reachable.
     flex: 0 0 auto;
     box-sizing: border-box;
-    max-height: 100%;
-    overflow-y: auto;
 }
 
 .vault-request {
@@ -1116,8 +1140,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    max-height: 14em;
-    overflow-y: auto;
     margin-bottom: var(--space-3);
 }
 
@@ -1184,8 +1206,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    max-height: 22em;
-    overflow-y: auto;
 
     ul {
         margin: var(--space-1) 0 0;
@@ -1238,11 +1258,8 @@
     padding: var(--space-2);
     border: 1px solid var(--accent-color);
     border-radius: var(--radius-sm);
-    // The form keeps its own height, so the list under it can't squeeze Save out of view. A short pane keeps
-    // the list in view: there the form scrolls inside its own box.
+    // The form keeps its own height, and the pane scrolls past it: Save is never out of reach.
     flex: none;
-    max-height: 60%;
-    overflow-y: auto;
 
     p {
         margin: 0;
