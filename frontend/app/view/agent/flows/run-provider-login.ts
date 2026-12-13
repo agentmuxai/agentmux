@@ -58,7 +58,7 @@
  *      `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3.
  *      Tier numbering is left as 1/3 rather than renumbering, so existing
  *      references to "tier 3" in specs, tests, and review threads stay valid.
- *   3. `openLoginTerminal` — last resort, a real per-account dir minted up
+ *   3. `openTerminal` — last resort, a real per-account dir minted up
  *      front for EVERY oauth-class provider. **One completion strategy for
  *      all of them** (unified 2026-08-31): the config-dir env var is left
  *      pointed AT the isolated dir so the login writes there directly, then

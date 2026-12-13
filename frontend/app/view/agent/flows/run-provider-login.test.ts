@@ -41,7 +41,6 @@ vi.mock("@/app/store/global", () => ({
         checkCliAuth: hub.checkCliAuth,
         cancelCliLogin: hub.cancelCliLogin,
         getCliLoginStatus: hub.getCliLoginStatus,
-        openLoginTerminal: hub.openLoginTerminal,
         setProviderAuth: hub.setProviderAuth,
     }),
 }));
