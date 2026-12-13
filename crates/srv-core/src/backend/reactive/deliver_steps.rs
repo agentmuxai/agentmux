@@ -173,11 +173,7 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // chain, record match, signature or replay), or one from an instance
     // its owner has revoked — the key is known to be out of its owner's
     // control — is forced sensitive, like `SIG=invalid`.
-    let wan_instance_status = req.wan_instance.as_ref().map(|i| i.status);
-    let is_wan_sig_invalid = delivery_tier == "wan"
-        && (req.wan_verified == Some(false)
-            || (req.wan_verified == Some(true)
-                && wan_instance_status == Some(crate::backend::reactive::types::WanInstanceStatus::Revoked)));
+    let is_wan_sig_invalid = delivery_tier == "wan" && req.wan_check().forces_sensitive();
     // SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md rule 1: a
     // transcript_request (muxspect Phase B/C's LAN/WAN conversation-
     // visibility protocol) is forced sensitive unconditionally, on any
@@ -227,8 +223,7 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
 }
 
 /// Whether this message's sender is verified on some tier, with no failed verdict anywhere.
-fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
-    let wan_instance_status = req.wan_instance.as_ref().map(|i| i.status);
+pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
     // Whether TIER=sensitive should actually STOP the receiving agent and
     // require human confirmation, vs. just carry the tag for visual
     // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,
@@ -251,18 +246,13 @@ fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) ->
     // above, but it still blocks the relaxation. A revoked install is
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
-    let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified].contains(&Some(false));
+    let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
     !any_failed
         && (req.sig_verified == Some(true)
         || req.reagent_verified == Some(true)
         || req.lan_verified == Some(true)
         || req.channel_verified == Some(true)
-        || (delivery_tier == "wan"
-            && req.wan_verified == Some(true)
-            && matches!(
-                wan_instance_status,
-                Some(crate::backend::reactive::types::WanInstanceStatus::Approved | crate::backend::reactive::types::WanInstanceStatus::New)
-            )))
+        || (delivery_tier == "wan" && req.wan_check().proves_sender()))
 }
 
 impl Handler {

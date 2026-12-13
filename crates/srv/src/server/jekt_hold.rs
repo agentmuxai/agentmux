@@ -504,14 +504,10 @@ fn wan_json_of(req: &InjectionRequest) -> String {
 /// a LAN message whose signature checked out, or a WAN one from an approved install of this
 /// account. The LAN key alone proves nothing, and a `new` install is not enough.
 pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
-    use crate::backend::reactive::types::WanInstanceStatus;
     match req.delivery_tier.as_deref() {
         // Another person's message is never held: the person it came from is not stored with the hold.
         Some("lan") => req.lan_verified == Some(true) && req.lan_person.is_none(),
-        Some("wan") => {
-            req.wan_verified == Some(true)
-                && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved)
-        }
+        Some("wan") => req.wan_check().approved(),
         _ => false,
     }
 }
