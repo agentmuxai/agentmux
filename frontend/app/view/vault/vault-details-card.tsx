@@ -221,8 +221,8 @@ export function DetailsPanel(props: { label: string; card: DetailsCard; panelId:
                     ref={(el) => {
                         el.id = props.panelId;
                         props.card.setPanel(el);
-                        // The wheel over the panel scrolls the pane behind it: the panel has no scroll of its own.
-                        el.addEventListener("wheel", (e) => passWheelToPane(e, paneScroller(anchor())), { passive: false });
+                        // The wheel over the panel scrolls the pane behind it (a panel too tall for its room scrolls itself first).
+                        el.addEventListener("wheel", (e) => passWheelToPane(e, paneScroller(anchor()), el), { passive: false });
                         el.addEventListener("pointerenter", props.card.onPanelEnter);
                         el.addEventListener("pointerleave", props.card.onPanelLeave);
                     }}

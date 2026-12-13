@@ -274,12 +274,12 @@
     gap: var(--space-2);
 }
 
-// A row taller than the capped strip (a proposal with several warnings, or a long address at a large zoom) keeps its buttons in
-// view: they stay at the strip's bottom edge until the end of the row scrolls up to them, and never cover the warnings for good,
-// as the warnings stay above them and scroll.
+// A row taller than the pane (a proposal with several warnings, or a long address at a large zoom) keeps its buttons in view:
+// they stay at the pane's bottom edge until the end of the row scrolls up to them, and never cover the warnings for good, as the
+// warnings stay above them and scroll with the pane.
 .vault-change__actions {
     position: sticky;
-    bottom: calc(-1 * var(--space-2));
+    bottom: 0;
     padding-block: var(--space-1);
     background: var(--main-bg-color);
 }

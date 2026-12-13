@@ -41,6 +41,42 @@ describe("passWheelToPane", () => {
         expect(scroller.scrollTop).toBe(348);
     });
 
+    it("leaves a Ctrl or Cmd wheel alone: that is a zoom", () => {
+        const scroller = scrollerWith(0);
+        for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
+            const e = new WheelEvent("wheel", { deltaY: 120, cancelable: true, ...mods });
+            passWheelToPane(e, scroller);
+            expect(e.defaultPrevented).toBe(false);
+        }
+        expect(scroller.scrollTop).toBe(0);
+    });
+
+    it("lets a panel that is taller than its room scroll itself, and passes the wheel on at its ends", () => {
+        const scroller = scrollerWith(0);
+        const panel = document.createElement("div");
+        panel.style.overflowY = "auto";
+        let top = 0;
+        Object.defineProperty(panel, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
+        Object.defineProperty(panel, "scrollHeight", { get: () => 500, configurable: true });
+        Object.defineProperty(panel, "clientHeight", { get: () => 200, configurable: true });
+        document.body.append(panel);
+        const down = (): WheelEvent => {
+            const e = wheel(60);
+            Object.defineProperty(e, "target", { value: panel });
+            return e;
+        };
+        const midway = down();
+        passWheelToPane(midway, scroller, panel);
+        expect(midway.defaultPrevented).toBe(false);
+        expect(scroller.scrollTop).toBe(0);
+        top = 300;
+        const atEnd = down();
+        passWheelToPane(atEnd, scroller, panel);
+        expect(atEnd.defaultPrevented).toBe(true);
+        expect(scroller.scrollTop).toBe(60);
+        panel.remove();
+    });
+
     it("does nothing without a pane to scroll", () => {
         const e = wheel(120);
         passWheelToPane(e, null);
