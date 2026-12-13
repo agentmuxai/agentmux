@@ -87,6 +87,22 @@ describe("attentionLevel", () => {
     });
 });
 
+describe("where a page starts", () => {
+    it("is in use before any event, whether or not the document reports focus", async () => {
+        vi.resetModules();
+        focused = false;
+        const fresh = await import("./attention");
+        expect(fresh.attentionLevel()).toBe("active");
+    });
+
+    it("is away when it starts hidden", async () => {
+        vi.resetModules();
+        hidden = true;
+        const fresh = await import("./attention");
+        expect(fresh.attentionLevel()).toBe("away");
+    });
+});
+
 describe("attentionPeriod", () => {
     it("keeps the pace in use, slows it while watched and gives none while away", () => {
         expect(attentionPeriod(120, "active")).toBe(120);

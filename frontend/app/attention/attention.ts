@@ -35,7 +35,17 @@ function compute(): Attention {
     return userInThisWindow() ? "active" : "watching";
 }
 
-let level: Attention = compute();
+/**
+ * Where the page starts, before any focus or visibility event: hidden or in use. `document.hasFocus()` is not read
+ * here: a page that has not been told it lost focus is taken to have it, so a window the host never reports on only
+ * keeps running at full pace (the cost is some work, never a stale or frozen view). The first event settles it.
+ */
+function initial(): Attention {
+    if (typeof document === "undefined") return "active";
+    return document.visibilityState === "hidden" ? "away" : "active";
+}
+
+let level: Attention = initial();
 let wired = false;
 const listeners = new Set<(next: Attention, prev: Attention) => void>();
 const [signal, setSignal] = createSignal<Attention>(level);
@@ -66,7 +76,7 @@ function wire(): void {
     document.addEventListener("visibilitychange", update);
     // A browser pane taking or giving up the keyboard fires neither focus nor blur.
     onInputOwnerChange(update);
-    level = compute();
+    level = initial();
     setSignal(level);
 }
 
