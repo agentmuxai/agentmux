@@ -66,7 +66,8 @@ describe("the Shortcuts pane's stylesheet", () => {
 
     it("keeps the key hints on one line: no wrap, the Esc hint goes first, the whole row goes below 190px", () => {
         expect(rule(".shortcuts-hints")).toMatch(/white-space:\s*nowrap;/);
-        expect(css).toMatch(/@container shortcuts \(max-width:\s*270px\)\s*\{\s*\.shortcuts-hints \.shortcuts-hint-esc\s*\{\s*display:\s*none;/);
+        expect(css).toMatch(/@container shortcuts \(max-width:\s*300px\)\s*\{\s*\.shortcuts-hints \.shortcuts-hint-esc\s*\{\s*display:\s*none;/);
+        expect(rule(".shortcuts-hints .shortcuts-hint-nomatch")).toMatch(/white-space:\s*normal;/);
         expect(css).toMatch(/@container shortcuts \(max-width:\s*190px\)\s*\{\s*\.shortcuts-hints\s*\{\s*display:\s*none;/);
     });
 });

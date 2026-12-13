@@ -283,7 +283,7 @@ function ShortcutsHints(props: {
             <Show
                 when={props.filtered().length > 0}
                 fallback={
-                    <span>
+                    <span class="shortcuts-hint-nomatch">
                         {t("shortcuts.noMatch", { term: props.term() })} <Kbd>{t("shortcuts.key.esc")}</Kbd>{" "}
                         {t("shortcuts.noMatchClear")}
                     </span>
