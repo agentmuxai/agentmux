@@ -417,6 +417,7 @@ fn sync_account(
             }
             if kc_expiry >= staged_expiry {
                 stage(&dir, &file, config_dir, &kc)?;
+                note_account_at_seed(&dir, container_account);
                 moved(Moved {
                     direction: Direction::KeychainToContainer,
                     account: label,
@@ -473,9 +474,9 @@ fn refusal(host_uuid: &str, container_account: Option<&str>, kc: &str, staged: &
         None => return refuse("the container can't say which account it is signed in as, so its login stays there", false),
         // The id its `.claude.json` names is not the host's. That is a sign-in made in the container only when the id
         // changed since the copy was made: the file can keep the id of an earlier account of this container while the
-        // copy is a plain refresh of the account's own login, the only live one (2026-12-13: replacing it signed out
-        // every agent on the account). With no id noted, a sign-in can't be told from a leftover, and a login that may
-        // be the only live copy is never overwritten.
+        // copy is a plain refresh of the account's own login, which can be the only live one (the provider has already
+        // replaced the refresh token it came from). With no id noted, a sign-in can't be told from a leftover, and a
+        // login that may be the only live copy is never overwritten.
         Some(id) if id != host_uuid && account_at_seed.is_empty() => {
             return refuse("the container names another account and no earlier id was noted to tell a sign-in from a leftover, so its login stays there", false)
         }
@@ -518,6 +519,9 @@ fn write_back(copy: &Copy, (host_uuid, container_account): (&str, Option<&str>),
     if accepted {
         // The container's copy is now level with the account: note it, and give the others the same login.
         let _ = stage(copy.dir, copy.file, copy.config_dir, staged);
+        // Level again with the account, and the container's id was just accepted as this account's: note it, so the
+        // next refresh is not left without one.
+        note_account_at_seed(copy.dir, container_account);
         push_to_siblings(copy, staged, moved);
     }
 }
@@ -881,7 +885,8 @@ impl ContainerManager {
         let account = self.container_account(container_name).await;
         let config_dir = config_dir.to_string();
         let _ = tokio::task::spawn_blocking(move || {
-            let _one_at_a_time = account_lock(&config_dir).lock().unwrap_or_else(|e| e.into_inner());
+            let lock = account_lock(&config_dir);
+            let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
             note_account_at_seed(&dir, account.as_deref());
         })
         .await;

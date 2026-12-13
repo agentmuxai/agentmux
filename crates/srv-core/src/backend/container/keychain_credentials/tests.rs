@@ -254,9 +254,9 @@ fn a_login_for_another_account_or_an_unknown_one_is_not_written_back() {
     }
 }
 
-/// 2026-12-13: a container that had been bound to another account kept that account's id in its own `.claude.json`.
-/// Its CLI refreshed the account's login (the refresh token rotated), the write-back refused it as "another account",
-/// and the account's spent login was put over the container's refreshed one: no copy was left that worked.
+/// A container that had been bound to another account keeps that account's id in its own `.claude.json`. Its CLI
+/// refreshes the account's login (the refresh token rotates); that must not be refused as "another account", or the
+/// account's spent login is put over the container's refreshed one and no copy is left that works.
 #[test]
 fn a_refresh_in_a_container_whose_file_keeps_an_earlier_accounts_id_is_written_back() {
     let (tmp, config) = setup();
