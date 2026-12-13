@@ -11,13 +11,13 @@ import { replaceBlock } from "@/app/store/block-layout-actions";
 import { zoomAllPanesReset, zoomIn, zoomOut, zoomReset } from "@/app/store/zoom";
 import { requestTabRename } from "@/app/tab/tab-rename-request";
 import { requestComposerFocus } from "@/app/agent-model/composer-focus";
-import { dockFocusedToSide, resizeFocusedInDirection, swapFocusedInDirection } from "@/layout/lib/layoutKeyboard";
+import { resizeFocusedInDirection, swapFocusedInDirection } from "@/layout/lib/layoutKeyboard";
 import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
 import { modalsModel } from "./modalmodel";
 import { openCommandPalette, preloadCommandPaletteWhenIdle } from "@/app/store/open-command-palette";
 import { ReplacePaneConfirm } from "@/app/modals/replace-pane-confirm";
 import { openPaneModal, paneRequests } from "@/app/store/pane-requests";
-import { handleCmdN } from "./keymodel-blockcreate";
+import { dockFocusedPane, handleCmdN } from "./keymodel-blockcreate";
 import { type KeyHandler, keyCommands } from "./keymodel-dispatch";
 import { clearPaneTabSelection } from "@/app/element/pane-tab-selection";
 import {
@@ -95,8 +95,8 @@ function registerPaneLayoutKeys() {
         on(`pane:swap:${name}`, () => swapFocusedInDirection(getLayoutModelForStaticTab(), dir));
         on(`pane:resize:${name}`, () => resizeFocusedInDirection(getLayoutModelForStaticTab(), dir));
     }
-    on("pane:dock:left", () => dockFocusedToSide(getLayoutModelForStaticTab(), "left"));
-    on("pane:dock:right", () => dockFocusedToSide(getLayoutModelForStaticTab(), "right"));
+    on("pane:dock:left", () => dockFocusedPane("left"));
+    on("pane:dock:right", () => dockFocusedPane("right"));
     on("pane:refocus", run(() => handleCmdI()));
 }
 
