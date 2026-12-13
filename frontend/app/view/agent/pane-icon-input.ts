@@ -25,6 +25,20 @@ export interface PaneIconInput {
     modelText?: string;
 }
 
+/**
+ * The badge a harness draws when no model has told us its maker. It is not the catalog's `supportedVendors`: that names
+ * the company (`agy` → "google", which other code uses for service selection and the account brand), while the badge
+ * wants the mark of the model the harness actually runs. `agy` only runs Gemini models, so a stopped or not-yet-launched
+ * agy agent badges Gemini rather than the Google G.
+ */
+const HARNESS_BADGE_DEFAULT: Record<string, string> = { agy: "gemini" };
+
+/** The fallback badge vendor for `harness`; a custom endpoint stays "custom", as `resolveEffectiveVendor` says. */
+function badgeVendor(harness: string, baseUrl?: string): string {
+    const fallback = resolveEffectiveVendor(harness, baseUrl);
+    return fallback === "custom" ? fallback : (HARNESS_BADGE_DEFAULT[harness] ?? fallback);
+}
+
 /** The harness the pane was launched with: the live row's provider when it has one, else a definition's provider or a quick launch's agent id. */
 function paneHarness(meta: Record<string, unknown>, liveProvider?: string | null): string | null {
     const live = liveProvider?.trim();
@@ -57,7 +71,7 @@ function inputFromFacts(harness: string, facts: ModelFacts, routed: RouteModel |
     // maker answers until the switch.
     if (source === "requested") {
         if (routed) return { harness, vendor: modelMakerLogo(routed) ?? "", modelText: routeModelText(routed) };
-        return { harness, vendor: resolveEffectiveVendor(harness, baseUrl) };
+        return { harness, vendor: badgeVendor(harness, baseUrl) };
     }
     // The route is the live model's only when the pane's meta names that same model: a stale route must not shape the id.
     const routeFor = (value: string): string | undefined => (routed && routed.model === value ? routed.route : undefined);
@@ -69,7 +83,7 @@ function inputFromFacts(harness: string, facts: ModelFacts, routed: RouteModel |
     }
     // effective, observed, or a row that predates model_source: the harness's own model, whose id may still name its maker.
     // A custom endpoint is its own vendor whatever the model calls itself: the harness is not talking to the maker.
-    const fallback = resolveEffectiveVendor(harness, baseUrl);
+    const fallback = badgeVendor(harness, baseUrl);
     if (baseUrl) return { harness, vendor: fallback };
     return { harness, vendor: maker ?? fallback };
 }
@@ -88,7 +102,7 @@ export function paneIconInput(
     const definition = definitions.find((d) => d.id === meta["agentId"]);
     if (facts) return inputFromFacts(harness, facts, routed, definition?.model_vendor_base_url);
     if (routed) return { harness, vendor: modelMakerLogo(routed) ?? "", modelText: routeModelText(routed) };
-    return { harness, vendor: resolveEffectiveVendor(harness, definition?.model_vendor_base_url) };
+    return { harness, vendor: badgeVendor(harness, definition?.model_vendor_base_url) };
 }
 
 /**
@@ -126,7 +140,7 @@ export function iconInputForHarness(
 ): PaneIconInput | null {
     if (!harness) return null;
     if (facts) return inputFromFacts(harness, facts, null, baseUrl);
-    return { harness, vendor: resolveEffectiveVendor(harness, baseUrl) };
+    return { harness, vendor: badgeVendor(harness, baseUrl) };
 }
 
 /** Value equality, for the memo: a meta or runtime write that changed none of these builds no new icon. */
