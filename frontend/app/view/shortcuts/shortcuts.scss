@@ -143,8 +143,16 @@
     }
 }
 
-// Too narrow for the hints to read as one line.
+// Too narrow for the key hints to read as one line: they go, and the row with them unless it holds the "nothing matches"
+// sentence, which a person still needs.
 @container shortcuts (max-width: 190px) {
+    .shortcuts-hints:not(:has(.shortcuts-hint-nomatch)) {
+        display: none;
+    }
+}
+
+// Too narrow for even that sentence.
+@container shortcuts (max-width: 140px) {
     .shortcuts-hints {
         display: none;
     }
