@@ -310,7 +310,7 @@ pub fn no_browser_login_args(provider: &str, args: &[String]) -> Option<Vec<Stri
 }
 
 /// The provider a login program is, by its file name without the folder and the `.cmd`, `.bat` or `.exe` of Windows.
-fn provider_of_program(program: &str) -> String {
+pub(crate) fn provider_of_program(program: &str) -> String {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
     for ext in [".cmd", ".bat", ".exe"] {
         if let Some(stem) = name.strip_suffix(ext) {

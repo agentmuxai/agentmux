@@ -91,6 +91,7 @@ impl ShellController {
         if is_agent {
             crate::backend::process_tracker::registry::place_pty_spawn(&self.block_id, &mut cmd);
         }
+        let argv: Vec<String> = cmd.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let child = pair.slave.spawn_command(cmd).map_err(|e| {
             tracing::error!(block_id = %self.block_id, error = %e, cmd = %cmd_str, "spawn failed");
             let mut inner = self.inner.lock().unwrap();
@@ -101,6 +102,10 @@ impl ShellController {
             format!("failed to spawn command: {e}")
         })?;
         tracing::info!(block_id = %self.block_id, "process spawned successfully");
+        // A sign-in terminal of a server with no screen runs a CLI that opens its page through the system confined to one process.
+        if let (Some(pid), Some(program)) = (child.process_id(), argv.first()) {
+            crate::backend::login_confine::confine_login(&crate::backend::pane_env::provider_of_program(program), &argv[1..], pid);
+        }
         Ok(child)
     }
 
