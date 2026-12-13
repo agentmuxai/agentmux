@@ -25,6 +25,7 @@ function Install-AgentMux {
         [switch]$DryRun,
         [switch]$Headless,
         [switch]$NoLaunch,
+        [switch]$NoFirewall,
         [switch]$Force,
         [switch]$RequireSignature,
         [switch]$Interactive,
@@ -68,13 +69,15 @@ Usage: install.ps1 [options]
                         Run it again to update. Then run  agentmux setup
   -DryRun               print what it would do and change nothing
   -NoLaunch             do not start AgentMux when done
+  -NoFirewall           with -Headless: do not make the Windows Firewall rules that let other computers reach AgentMux
+                        (without it Windows asks for administrator permission once, and never again for a new version)
   -Force                install even if AgentMux is already installed
   -RequireSignature     fail when the release's signature cannot be checked here
-  -Interactive          accepted and ignored: this script never prompts
+  -Interactive          accepted and ignored: this script asks nothing itself (Windows asks once, for -Headless, see -NoFirewall)
   -Help                 this text
 
 Environment: AGENTMUX_INSTALL_INSTALLED, AGENTMUX_INSTALL_WINGET, AGENTMUX_INSTALL_TEST_KEYS and
-AGENTMUX_INSTALL_RELEASE_BASE, AGENTMUX_INSTALL_SSH_KEYGEN, AGENTMUX_INSTALL_SSHSIG_FLOOR, AGENTMUX_INSTALL_NO_OPENSSL, AGENTMUX_INSTALL_LATEST, AGENTMUX_INSTALL_NO_PATH and AGENTMUX_INSTALL_WINGET_EXE replace what it looks at or runs, and AGENTMUX_INSTALL_NO_RUN_SETUP stops
+AGENTMUX_INSTALL_RELEASE_BASE, AGENTMUX_INSTALL_SSH_KEYGEN, AGENTMUX_INSTALL_SSHSIG_FLOOR, AGENTMUX_INSTALL_NO_OPENSSL, AGENTMUX_INSTALL_LATEST, AGENTMUX_INSTALL_NO_PATH, AGENTMUX_INSTALL_NO_FIREWALL and AGENTMUX_INSTALL_WINGET_EXE replace what it looks at or runs, and AGENTMUX_INSTALL_NO_RUN_SETUP stops
 short of running the installer (used by its tests).
 "@
         return
@@ -493,6 +496,31 @@ short of running the installer (used by its tests).
         return $true
     }
 
+    # Other computers reach AgentMux Headless only if Windows Firewall has two rules on AgentMux's ports (TCP 29700-29799, and UDP for
+    # discovery) for private networks. They name ports and no program, so every later version, in its own folder, is let in by the same
+    # rules and nobody is asked again at an upgrade. `agentmux --configure-lan-firewall` makes them: it asks Windows for administrator
+    # permission itself, only when a rule is missing. This says so first, runs it once, and never fails the install (a "no" leaves
+    # AgentMux working on this computer; `agentmux doctor` says how to do it later). A Windows service makes them itself, elevated.
+    function Open-LanPorts([string]$Exe) {
+        if ($NoFirewall -or $env:AGENTMUX_INSTALL_NO_FIREWALL) { return }
+        if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+            Say "no one is at this console to answer Windows, so the firewall rules for other computers were not made: run  agentmux --configure-lan-firewall  later (once)"
+            return
+        }
+        Say "next: Windows asks for administrator permission once, to let other computers on your private networks reach AgentMux. A new version never asks again. Answer No and AgentMux still works on this computer."
+        $code = -1
+        try {
+            $p = Start-Process -FilePath $Exe -ArgumentList "--configure-lan-firewall" -Wait -PassThru -WindowStyle Hidden
+            $code = $p.ExitCode
+        } catch { $code = -1 }
+        switch ($code) {
+            { $_ -in 0, 4 } { Say "Windows Firewall now lets other computers on your private networks reach AgentMux" }
+            1223 { Say "the firewall rules were not made (permission was not given): AgentMux works on this computer only. Run  agentmux --configure-lan-firewall  to allow other computers" }
+            2 { Say "a policy decides this computer's firewall, so AgentMux cannot open its ports for other computers" }
+            default { Say "the firewall rules could not be made (code $code): AgentMux works on this computer. Run  agentmux --configure-lan-firewall  to try again, and  agentmux doctor  to see why" }
+        }
+    }
+
     function Install-Headless {
         if (-not $env:LOCALAPPDATA) { Die "LOCALAPPDATA is not set: there is no profile folder to install into" }
         $floor = Get-SshsigFloorVersion
@@ -515,6 +543,7 @@ short of running the installer (used by its tests).
             Show "add $binDir to your PATH (this user only)"
             Show "remove the folders of other versions under $root"
             Show "if AgentMux Headless runs as a Windows service here, say the command that updates it (the service is not changed)"
+            Show "otherwise make the two Windows Firewall rules on AgentMux's ports once (Windows asks for administrator permission; -NoFirewall skips it)"
             Say "next: open a new PowerShell window, then run  agentmux setup"
             return
         }
@@ -591,6 +620,7 @@ short of running the installer (used by its tests).
         Say "installed AgentMux Headless ${Version}: $target"
         Say "this package is not code-signed: Windows may ask before it lets the programs run the first time"
         if (Tell-ServiceUpdate (Join-Path $binDir "agentmux.exe")) { return }
+        Open-LanPorts (Join-Path $binDir "agentmux.exe")
         Say "next: open a new PowerShell window (so your PATH is read), then run  agentmux setup  to choose a port, start AgentMux Headless and open it in your browser"
     }
 

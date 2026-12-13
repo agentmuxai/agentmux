@@ -210,10 +210,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentmux-lan-firewall"
+version = "0.60.74"
+dependencies = [
+ "agentmux-common",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "agentmux-launcher"
 version = "0.60.74"
 dependencies = [
  "agentmux-common",
+ "agentmux-lan-firewall",
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
@@ -290,6 +299,7 @@ name = "agentmux-srv"
 version = "0.60.74"
 dependencies = [
  "agentmux-common",
+ "agentmux-lan-firewall",
  "agentmux-procstats",
  "agentmux-remote",
  "agentmux-srv-core",

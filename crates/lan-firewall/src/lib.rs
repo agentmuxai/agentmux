@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `agentmux.exe --configure-lan-firewall` and `--remove-lan-firewall`: the one elevated step that lets other computers
-//! reach AgentMux on Windows (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.1).
+//! reach AgentMux on Windows (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.1). Both programs that answer the
+//! flags use this crate: the desktop launcher and the headless `agentmux` command.
 //!
-//! Started by a person's first LAN enable, the installer's "Allow LAN access" task and the uninstaller. It reads the
+//! Started by a person's first LAN enable, the installer's "Allow LAN access" task, the headless install and the
+//! uninstaller. The rules are about AgentMux's ports, not about a program's path, so a new version in a new folder is
+//! covered with no question asked again. It reads the
 //! firewall without elevation, and asks Windows for administrator permission only when something has to change, so a
 //! machine that is already set up sees no prompt. What the rules are, and what to change to reach them, is
 //! `agentmux_common::lan_firewall_rules`; this module reads the machine, applies the plan and says how it went in its
@@ -17,7 +20,6 @@ mod win;
 
 /// The flag, and the exit codes the helper says how it went with, are shared with the server, which runs the helper when
 /// the person asks for the setup.
-#[cfg_attr(not(windows), allow(unused_imports))]
 pub use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_FAILED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
 /// Remove the two port rules (the uninstaller).
 pub const REMOVE_FLAG: &str = "--remove-lan-firewall";
@@ -25,6 +27,42 @@ pub const REMOVE_FLAG: &str = "--remove-lan-firewall";
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const ELEVATED_FLAG: &str = "--lan-firewall-elevated";
 
+/// Where the rules stand, read without administrator permission and without changing anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// Both port rules are there as asked and no block of ours is left.
+    Open,
+    /// A rule is missing or differs, or a block rule of a program of ours is left: other computers cannot reach AgentMux
+    /// until the helper has run.
+    NeedsSetup,
+    /// A policy decides the firewall's rules, so nothing local can change them.
+    Managed,
+    /// The firewall could not be read.
+    Unknown(String),
+    /// Not Windows: there is no Windows Defender Firewall to set up.
+    NotWindows,
+}
+
+/// Where the rules stand now. Reads only: no prompt, no change.
+pub fn status() -> Status {
+    status_here()
+}
+
+#[cfg(windows)]
+fn status_here() -> Status {
+    win::status()
+}
+
+#[cfg(not(windows))]
+fn status_here() -> Status {
+    Status::NotWindows
+}
+
+/// Make the two port rules, as `agentmux.exe --configure-lan-firewall` does, and give the exit code. Asks Windows for
+/// administrator permission only when something has to change and this process does not have it already.
+pub fn configure() -> i32 {
+    run(Mode::Configure, &[])
+}
 
 /// The mode the arguments ask for, if either flag is there. Configure wins when both are.
 fn requested_mode(args: &[String]) -> Option<Mode> {
