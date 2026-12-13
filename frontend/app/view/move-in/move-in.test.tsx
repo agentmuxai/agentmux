@@ -199,10 +199,10 @@ describe("MoveInView dry run", () => {
                       : status;
             return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
         });
-        const { getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        const { getByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
         await settle();
         await settle();
-        fireEvent.click(container.querySelector(".move-in-run") as HTMLButtonElement);
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
         await settle();
         await settle();
         fireEvent.click(getByText("Group my work"));

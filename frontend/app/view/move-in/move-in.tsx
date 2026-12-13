@@ -350,6 +350,13 @@ function ProblemsList(props: { problems: Problem[] }): JSX.Element {
     );
 }
 
+/** The tag colour for how sure a grouping is. */
+function confidenceTone(confidence: string): "ok" | "warn" | "neutral" {
+    if (confidence === "clear") return "ok";
+    if (confidence === "mixed") return "warn";
+    return "neutral";
+}
+
 /** The map's state and its two calls. */
 function useDomains(planId: () => string, setError: (value: string | null) => void) {
     const [state, setState] = createSignal<DomainState | null>(null);
@@ -538,7 +545,7 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
 
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
 function DomainsPanel(props: {
-    domains: { state: () => DomainState | null; busy: () => boolean; build: () => void; edit: (edit: DomainEdit) => Promise<boolean> };
+    domains: { state: () => DomainState | null; busy: () => boolean; build: () => void | Promise<void>; edit: (edit: DomainEdit) => Promise<boolean> };
 }): JSX.Element {
     return (
         <div class="move-in-domains">
@@ -549,9 +556,9 @@ function DomainsPanel(props: {
                     <>
                         <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
                         <div class="move-in-actions">
-                            <button type="button" class="move-in-run" disabled={props.domains.busy()} onClick={props.domains.build}>
+                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={props.domains.build}>
                                 {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
-                            </button>
+                            </Button>
                         </div>
                     </>
                 }
@@ -580,7 +587,7 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
     };
     return (
         <div class="move-in-domain">
-            <input
+            <TextInput
                 class="move-in-domain-name"
                 value={name()}
                 aria-label={t("moveIn.domains.rename")}
@@ -590,9 +597,7 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
                     if (e.key === "Enter") void save();
                 }}
             />
-            <span classList={{ "move-in-badge": true, ["is-" + props.domain.confidence]: true }}>
-                {t("moveIn.domains.confidence." + props.domain.confidence)}
-            </span>
+            <Tag tone={confidenceTone(props.domain.confidence)}>{t("moveIn.domains.confidence." + props.domain.confidence)}</Tag>
             <span class="move-in-muted">
                 {t("moveIn.domains.evidence", {
                     count: String(props.domain.sessions.length),
