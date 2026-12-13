@@ -15,7 +15,7 @@ use crate::backend::storage::wan_identity::pairings::Relation;
 const DOMAIN: &str = "agentmux-lan-pair-v1";
 
 /// How far from now a message's time may be.
-pub const MAX_SKEW_SECS: i64 = super::super::envelope::MAX_SKEW_SECS;
+use agentmux_common::jekt_windows::{within_skew, LAN_ENVELOPE_MAX_SKEW_SECS as MAX_SKEW_SECS};
 
 pub const HELLO: &str = "hello";
 pub const ACCEPT: &str = "accept";
@@ -221,7 +221,7 @@ pub fn open<T: DeserializeOwned>(msg: &Signed, kind: &str, me: &str, now: i64) -
     if head.to != me {
         return Err(WireError::WrongParty);
     }
-    if (now - head.ts).abs() > MAX_SKEW_SECS {
+    if !within_skew(head.ts, now, MAX_SKEW_SECS) {
         return Err(WireError::Stale);
     }
     let data = serde_json::from_str(&msg.body).map_err(|_| WireError::Malformed)?;
