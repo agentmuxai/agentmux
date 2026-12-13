@@ -127,6 +127,7 @@ pub fn is_conversation_zip(path: &Path) -> bool {
 }
 
 /// What a line-per-record file held.
+#[derive(Debug)]
 pub(crate) struct RecordStats {
     pub parsed: usize,
     pub bad: usize,
@@ -136,16 +137,34 @@ pub(crate) struct RecordStats {
 /// transcript never sits in memory as a list of values (§13). A file whose every line fails is not a
 /// session this build knows, and says so.
 pub(crate) fn for_each_record(path: &Path, f: &mut dyn FnMut(serde_json::Value)) -> Result<RecordStats, String> {
+    let reader = reader(path).map_err(|e| format!("could not open: {e}"))?;
+    for_each_line(reader, f)
+}
+
+/// Read lines from a stream. A line that is not UTF-8 is counted and skipped; a read error ends the loop
+/// and becomes the file's reason. `BufRead::lines` would instead report the same persistent error again
+/// on every call (a truncated or corrupt zstd block does), so a broken archive could never finish.
+fn for_each_line(mut reader: impl BufRead, f: &mut dyn FnMut(serde_json::Value)) -> Result<RecordStats, String> {
     let mut stats = RecordStats { parsed: 0, bad: 0 };
     let mut lines = 0usize;
-    let reader = reader(path).map_err(|e| format!("could not open: {e}"))?;
-    for line in reader.lines() {
-        let Ok(line) = line else { stats.bad += 1; continue };
-        if line.trim().is_empty() {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = reader
+            .read_until(b'\n', &mut line)
+            .map_err(|e| format!("read failed after {} records: {e}", stats.parsed))?;
+        if read == 0 {
+            break;
+        }
+        let Ok(text) = std::str::from_utf8(&line) else {
+            stats.bad += 1;
+            continue;
+        };
+        if text.trim().is_empty() {
             continue;
         }
         lines += 1;
-        match serde_json::from_str::<serde_json::Value>(&line) {
+        match serde_json::from_str::<serde_json::Value>(text) {
             Ok(value) => {
                 stats.parsed += 1;
                 f(value);
@@ -459,5 +478,39 @@ mod tests {
         std::fs::write(&json, b"[]").unwrap();
         assert!(looks_like_export(&json));
         assert!(!looks_like_export(&dir.path().join("nope.txt")));
+    }
+
+    /// A stream that hands over its bytes and then fails every read, like a truncated zstd archive.
+    struct BreaksAfter {
+        chunks: Vec<&'static [u8]>,
+        next: usize,
+    }
+
+    impl std::io::Read for BreaksAfter {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(chunk) = self.chunks.get(self.next) else {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "zstd: corrupt block"));
+            };
+            self.next += 1;
+            buf[..chunk.len()].copy_from_slice(chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[test]
+    fn a_broken_archive_ends_the_loop_instead_of_reading_forever() {
+        let reader = std::io::BufReader::new(BreaksAfter { chunks: vec![b"{\"a\":1}\n{\"b\":2}\n"], next: 0 });
+        let mut seen = 0;
+        let err = for_each_line(reader, &mut |_| seen += 1).unwrap_err();
+        assert_eq!(seen, 2);
+        assert!(err.contains("read failed after 2 records"), "{err}");
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_counted_and_skipped() {
+        let bytes: &[u8] = b"{\"a\":1}\n\xff\xfe\n{\"b\":2}\n";
+        let mut seen = 0;
+        let stats = for_each_line(std::io::Cursor::new(bytes), &mut |_| seen += 1).unwrap();
+        assert_eq!((stats.parsed, stats.bad, seen), (2, 1, 2));
     }
 }
