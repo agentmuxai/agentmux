@@ -120,6 +120,12 @@ struct Meta {
     /// the container holds is not a login to write back. Empty for a copy made before this was kept.
     #[serde(default)]
     seed: String,
+    /// The account id the container's own `.claude.json` named while the copy was still exactly the login it was
+    /// given (see [`note_account_at_seed`]). That file can keep the id of an earlier account of the same container,
+    /// so an id that differs from the host's means a sign-in made in the container only when it differs from this.
+    /// Empty when it was not seen.
+    #[serde(default)]
+    account: String,
 }
 
 /// How often a running container's copy of the login is looked at for a refresh.
@@ -156,13 +162,33 @@ fn refresh_digest(raw: &str) -> String {
     hex::encode(&Sha256::digest(token.as_bytes())[..8])
 }
 
+fn read_meta(dir: &Path) -> Option<Meta> {
+    serde_json::from_str::<Meta>(&std::fs::read_to_string(dir.join(META_FILE)).ok()?).ok()
+}
+
 /// The seed noted for the copy in `dir`, or empty.
 fn seed_of(dir: &Path) -> String {
-    std::fs::read_to_string(dir.join(META_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Meta>(&text).ok())
-        .map(|meta| meta.seed)
-        .unwrap_or_default()
+    read_meta(dir).map(|meta| meta.seed).unwrap_or_default()
+}
+
+/// The note of the copy in `dir` when no account is noted yet and the copy is still the very login it was given (its
+/// refresh token is the seed): no refresh and no sign-in has happened in the container since.
+fn level_copy_without_account(dir: &Path) -> Option<Meta> {
+    let meta = read_meta(dir).filter(|m| m.account.is_empty() && !m.seed.is_empty())?;
+    let held = std::fs::read_to_string(dir.join(CLAUDE_CREDENTIALS_FILE)).ok().map(Zeroizing::new)?;
+    (refresh_digest(&held) == meta.seed).then_some(meta)
+}
+
+/// Notes the account the container's `.claude.json` names, once, while the copy is still the login it was given
+/// ([`level_copy_without_account`]): what the file names then is what it named before this copy, not a sign-in made
+/// here.
+fn note_account_at_seed(dir: &Path, container_account: Option<&str>) {
+    let Some(account) = container_account.filter(|a| !a.is_empty()) else { return };
+    let Some(mut meta) = level_copy_without_account(dir) else { return };
+    meta.account = account.to_string();
+    if let Ok(text) = serde_json::to_string(&meta) {
+        let _ = put_file(&dir.join(META_FILE), &text);
+    }
 }
 
 /// The expiry of a login in the Keychain's JSON, when that JSON holds a usable one.
@@ -261,7 +287,7 @@ fn put_file(file: &Path, value: &str) -> std::io::Result<()> {
 fn stage(dir: &Path, file: &Path, config_dir: &str, raw: &str) -> Result<(), String> {
     create_private_dir(dir).map_err(|e| format!("couldn't create the staging folder: {e}"))?;
     put_file(file, raw).map_err(|e| format!("couldn't write the staged login: {e}"))?;
-    let meta = serde_json::to_string(&Meta { config_dir: config_dir.to_string(), seed: refresh_digest(raw) }).unwrap_or_default();
+    let meta = serde_json::to_string(&Meta { config_dir: config_dir.to_string(), seed: refresh_digest(raw), account: String::new() }).unwrap_or_default();
     put_file(&dir.join(META_FILE), &meta).map_err(|e| format!("couldn't write the staging note: {e}"))
 }
 
@@ -372,6 +398,7 @@ fn sync_account(
         (None, Some(_)) => Ok(dir),
         (Some(kc), None) => {
             stage(&dir, &file, config_dir, &kc)?;
+            note_account_at_seed(&dir, container_account);
             moved(Moved {
                 direction: Direction::KeychainToContainer,
                 account: label,
@@ -385,6 +412,7 @@ fn sync_account(
                 expires_at(&staged).unwrap_or(0),
             );
             if kc_expiry >= staged_expiry && kc.as_str() == staged.as_str() {
+                note_account_at_seed(&dir, container_account);
                 return Ok(dir);
             }
             if kc_expiry >= staged_expiry {
@@ -436,14 +464,24 @@ struct Refusal {
 /// Whether the login a container refreshed (`staged`) can be taken as the account's (`kc`), by the guards the
 /// account must pass: the id is known, the container is signed in as it, the expiry is a real one, and the account
 /// has not refreshed since the copy was made (a copy made from an earlier refresh token is a dead pair).
-fn refusal(host_uuid: &str, container_account: Option<&str>, kc: &str, staged: &str, seed: &str) -> Option<Refusal> {
+fn refusal(host_uuid: &str, container_account: Option<&str>, kc: &str, staged: &str, (seed, account_at_seed): (&str, &str)) -> Option<Refusal> {
     let refuse = |reason, reseed| Some(Refusal { reason, reseed });
     if host_uuid.is_empty() {
         return refuse("the host account's id isn't known, so the container's login can't be tied to it", false);
     }
     match container_account {
         None => return refuse("the container can't say which account it is signed in as, so its login stays there", false),
-        Some(id) if id != host_uuid => return refuse("the container isn't signed in as the bound account, so its login is replaced by the account's own", true),
+        // The id its `.claude.json` names is not the host's. That is a sign-in made in the container only when the id
+        // changed since the copy was made: the file can keep the id of an earlier account of this container while the
+        // copy is a plain refresh of the account's own login, the only live one (2026-12-13: replacing it signed out
+        // every agent on the account). With no id noted, a sign-in can't be told from a leftover, and a login that may
+        // be the only live copy is never overwritten.
+        Some(id) if id != host_uuid && account_at_seed.is_empty() => {
+            return refuse("the container names another account and no earlier id was noted to tell a sign-in from a leftover, so its login stays there", false)
+        }
+        Some(id) if id != host_uuid && id != account_at_seed => {
+            return refuse("the container isn't signed in as the bound account, so its login is replaced by the account's own", true)
+        }
         Some(_) => {}
     }
     if !expires_at(staged).is_some_and(plausible_expiry) {
@@ -461,7 +499,7 @@ fn refusal(host_uuid: &str, container_account: Option<&str>, kc: &str, staged: &
 /// is of no use, the container is given the account's own login at once. One audit row for each thing done.
 fn write_back(copy: &Copy, (host_uuid, container_account): (&str, Option<&str>), (kc, staged): (&str, &str), moved: &mut dyn FnMut(Moved)) {
     let row = |direction, outcome: Result<(), String>| Moved { direction, account: copy.label.to_string(), outcome };
-    if let Some(refused) = refusal(host_uuid, container_account, kc, staged, &seed_of(copy.dir)) {
+    if let Some(refused) = refusal(host_uuid, container_account, kc, staged, (&seed_of(copy.dir), &read_meta(copy.dir).map(|m| m.account).unwrap_or_default())) {
         // One row for the whole event: what was refused, and (when it was) that the account's own login went back.
         let mut reason = refused.reason.to_string();
         if refused.reseed {
@@ -823,6 +861,7 @@ impl ContainerManager {
             for config_dir in dirs {
                 let file = staging_dir(&root, container_name, &config_dir).join(CLAUDE_CREDENTIALS_FILE);
                 if !changed_since_last_look(&mut seen, &config_dir, modified(&file)) {
+                    self.note_account_while_level(&root, container_name, &config_dir).await;
                     continue;
                 }
                 let _ = self.sync_login(container_name, &config_dir, false).await;
@@ -830,6 +869,22 @@ impl ContainerManager {
                 seen.insert(config_dir, modified(&file));
             }
         }
+    }
+
+    /// While the copy is still the login it was given, notes which account the container's `.claude.json` names, so a
+    /// later refresh is not taken for another account's sign-in because of an id left from an earlier binding.
+    async fn note_account_while_level(&self, root: &Path, container_name: &str, config_dir: &str) {
+        let dir = staging_dir(root, container_name, config_dir);
+        if level_copy_without_account(&dir).is_none() {
+            return;
+        }
+        let account = self.container_account(container_name).await;
+        let config_dir = config_dir.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _one_at_a_time = account_lock(&config_dir).lock().unwrap_or_else(|e| e.into_inner());
+            note_account_at_seed(&dir, account.as_deref());
+        })
+        .await;
     }
 
     /// After a drift removal, which is followed at once by a create from the same mount spec: the folder `remove`
