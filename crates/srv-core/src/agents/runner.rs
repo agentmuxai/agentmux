@@ -32,7 +32,6 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 
 use super::failure::classify;
@@ -206,14 +205,13 @@ pub(crate) async fn run_agent_with_bin(
     // without it). `--include-partial-messages` gives us the
     // streaming text_deltas — the translator skips the resulting
     // `partial: true` snapshots when building the transcript.
-    let mut cmd = Command::new(bin);
+    // Through the one factory: `bin` may be an npm `.cmd` shim on Windows (resolved to the program it runs) or a bare
+    // name found on the PATH as it is now.
+    let mut cmd = crate::backend::pane_env::make_cli_cmd(bin);
     // The drone one-shot agent spawn — sibling of the interactive agent pane in
-    // blockcontroller. `tokio::process::Command` inherits the parent environment
-    // wholesale, so without this every drone-launched CLI (and everything it
-    // shells out to) receives this instance's channel, data dir and cache dir.
-    // Same policy as the agent pane: the CLI is one of ours and may use the
-    // in-pane helpers, so the keep-set applies. (ReAgent P0, round 3, on #3326.)
-    crate::backend::pane_env::sanitize_process_command(&mut cmd);
+    // blockcontroller. The factory applies the pane's environment policy: without it every drone-launched CLI (and
+    // everything it shells out to) would receive this instance's channel, data dir and cache dir. The CLI is one of
+    // ours and may use the in-pane helpers, so the keep-set applies. (ReAgent P0, round 3, on #3326.)
     cmd.args(task.tools.args()).arg("--print") // tool flags take lists: first, so a flag follows them and the prompt is not read as a tool
         .arg("--output-format=stream-json")
         .arg("--verbose")

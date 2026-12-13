@@ -42,6 +42,69 @@ pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     cmd
 }
 
+/// [`make_cli_cmd`] for a caller that runs the program on a thread and waits for its output
+/// (`std::process::Command`): the same shim resolution and the same `CREATE_NO_WINDOW`.
+pub fn make_cli_std_cmd(cli_path: &str) -> std::process::Command {
+    let (program, args) = resolve_cli_spawn_target(cli_path).unwrap_or_else(|| (cli_path.to_string(), Vec::new()));
+    let mut cmd = std::process::Command::new(&program);
+    cmd.args(&args);
+    #[cfg(windows)]
+    cmd.no_window();
+    cmd
+}
+
+/// Every program called `name` that a start can run, in the order `path_var` lists its folders: on Windows `name` with
+/// `.exe`, `.cmd` or `.bat` (or as given when it already ends in one; the extensionless `npm` shell script and `.ps1`
+/// files are never returned), elsewhere an executable file of that name. Empty when `name` already holds a folder. The
+/// one lookup of a tool on a PATH: `where` and `which` are not run for it.
+pub fn find_on_path(name: &str, path_var: &str) -> Vec<std::path::PathBuf> {
+    let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    find_in_dirs(name, std::env::split_paths(path_var), exts)
+}
+
+/// The first of [`find_on_path`] on the PATH as it is now ([`crate::effective_path`]).
+pub fn find_cli(name: &str) -> Option<std::path::PathBuf> {
+    find_on_path(name, &crate::effective_path()).into_iter().next()
+}
+
+fn find_in_dirs(name: &str, dirs: impl Iterator<Item = std::path::PathBuf>, exts: &[&str]) -> Vec<std::path::PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) {
+        return Vec::new();
+    }
+    let lower = name.to_ascii_lowercase();
+    let given = exts.iter().any(|e| !e.is_empty() && lower.ends_with(e));
+    let names: Vec<String> = if given { vec![name.to_string()] } else { exts.iter().map(|e| format!("{name}{e}")).collect() };
+    let mut found = Vec::new();
+    for dir in dirs.filter(|d| !d.as_os_str().is_empty()) {
+        for n in &names {
+            let candidate = dir.join(n);
+            if is_runnable_file(&candidate) {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+fn is_runnable_file(p: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_runnable_file(p: &std::path::Path) -> bool {
+    p.is_file()
+}
+
+/// A bare program name (`npx`, `node`, `agy`) as the file a Windows start runs: the first match on the effective PATH.
+/// `CreateProcess` finds only `.exe` files, so a `.cmd` shim named without its extension would not start at all.
+/// `None` for a name that holds a folder or is not found (it is then started as given, and the start says why it failed).
+#[cfg(windows)]
+fn bare_name_on_path(cli_path: &str) -> Option<String> {
+    find_cli(cli_path).map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Resolve `cli_path` to a runnable `Command` (the `.cmd`/`.bat` shim parsing
 /// on Windows). `make_cli_cmd` wraps this to apply `CREATE_NO_WINDOW`.
 fn build_cli_cmd(cli_path: &str) -> tokio::process::Command {
@@ -82,6 +145,10 @@ fn build_cli_cmd(cli_path: &str) -> tokio::process::Command {
 /// stdio fidelity but doesn't hang; `run_cli_login_pty` (real ConPTY) must
 /// fail fast instead of attempting a doomed spawn.
 pub fn resolve_cli_spawn_target(cli_path: &str) -> Option<(String, Vec<String>)> {
+    #[cfg(windows)]
+    let found = bare_name_on_path(cli_path);
+    #[cfg(windows)]
+    let cli_path = found.as_deref().unwrap_or(cli_path);
     #[cfg(windows)]
     if cli_path.ends_with(".cmd") || cli_path.ends_with(".bat") {
         return match parse_cmd_wrapper(cli_path) {
@@ -299,6 +366,31 @@ mod tests {
         assert!(args.is_empty());
     }
 
+    /// A `.cmd` shim given by path starts the program it names, for the std command the version probe uses too, and a bare
+    /// name (`npx`) on the PATH is first found as its `.cmd` file.
+    #[test]
+    fn std_command_resolves_a_cmd_shim_and_a_bare_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd_path = write_shim(dir.path(), "openclaw", NODE_SCRIPT_SHIM);
+
+        let cmd = make_cli_std_cmd(&cmd_path);
+        assert_eq!(cmd.get_program(), "node");
+        assert!(cmd.get_args().next().is_some_and(|a| a.to_string_lossy().ends_with("cli.js")));
+
+        let bin = dir.path().join("node_modules").join(".bin");
+        let found = find_on_path("openclaw", &bin.to_string_lossy());
+        assert_eq!(found.len(), 1);
+        assert!(found[0].to_string_lossy().ends_with("openclaw.cmd"));
+    }
+
+    /// A missing CLI is started as given, so the start fails with the system's own "not found" and nothing is guessed.
+    #[test]
+    fn a_missing_bare_name_is_started_as_given() {
+        let (program, args) = resolve_cli_spawn_target("agentmux-no-such-cli-xyz").expect("a bare name always resolves");
+        assert_eq!(program, "agentmux-no-such-cli-xyz");
+        assert!(args.is_empty());
+    }
+
     #[test]
     fn non_cmd_path_passes_through_unchanged() {
         let (program, args) =
@@ -323,5 +415,85 @@ mod tests {
             None,
             "must not silently fall back to the broken cmd.exe /C invocation"
         );
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn touch(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, b"x").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+
+    #[test]
+    fn finds_the_first_match_in_path_order_and_lists_the_rest() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let first = touch(a.path(), "tool.exe");
+        let second = touch(b.path(), "tool.exe");
+        let dirs = vec![a.path().to_path_buf(), b.path().to_path_buf()];
+
+        assert_eq!(find_in_dirs("tool", dirs.into_iter(), &[".exe"]), vec![first, second]);
+    }
+
+    #[test]
+    fn a_shim_beside_an_extensionless_script_is_the_one_found() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "npm"); // the Unix shell script npm also ships on Windows
+        let shim = touch(dir.path(), "npm.cmd");
+
+        let found = find_in_dirs("npm", vec![dir.path().to_path_buf()].into_iter(), &[".exe", ".cmd", ".bat"]);
+
+        assert_eq!(found, vec![shim]);
+    }
+
+    #[test]
+    fn a_missing_cli_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(find_in_dirs("no-such-cli", vec![dir.path().to_path_buf()].into_iter(), &[".exe", ".cmd"]).is_empty());
+        assert!(find_on_path("no-such-cli", &dir.path().to_string_lossy()).is_empty());
+    }
+
+    #[test]
+    fn a_name_that_already_ends_in_an_extension_is_looked_up_as_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = touch(dir.path(), "agy.cmd");
+        let found = find_in_dirs("agy.cmd", vec![dir.path().to_path_buf()].into_iter(), &[".exe", ".cmd"]);
+        assert_eq!(found, vec![shim]);
+    }
+
+    /// A container agent's CLI is named by its locked path inside the image (`/usr/local/bin/<id>`): a name that holds a
+    /// folder is never searched for on the host's PATH, and the spawn target is that path unchanged.
+    #[test]
+    fn a_path_with_a_folder_is_never_searched_for() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "claude");
+        let dirs = || vec![dir.path().to_path_buf()].into_iter();
+
+        assert!(find_in_dirs("/usr/local/bin/claude", dirs(), &[""]).is_empty());
+        assert!(find_in_dirs(r"C:\tools\claude", dirs(), &[""]).is_empty());
+        assert_eq!(resolve_cli_spawn_target("/usr/local/bin/claude"), Some(("/usr/local/bin/claude".to_string(), Vec::new())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_the_execute_bit_is_not_a_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes"), b"x").unwrap();
+        assert!(find_in_dirs("notes", vec![dir.path().to_path_buf()].into_iter(), &[""]).is_empty());
+    }
+
+    #[test]
+    fn the_std_command_starts_the_resolved_program() {
+        let cmd = make_cli_std_cmd("/usr/local/bin/claude");
+        assert_eq!(cmd.get_program(), "/usr/local/bin/claude");
     }
 }
