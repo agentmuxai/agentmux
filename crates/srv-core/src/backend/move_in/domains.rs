@@ -278,7 +278,12 @@ pub fn apply(state: &mut DomainState, edit: &Edit) -> Result<(), String> {
             if name.is_empty() || name.chars().count() > 64 {
                 return Err("a split needs a name of at most 64 characters".to_string());
             }
-            find(state, id)?;
+            // A split keeps the source's flags: the new domain holds the same work, so it is private or skipped
+            // exactly as the source was.
+            let (source_private, source_skipped) = {
+                let source = find(state, id)?;
+                (source.private, source.skipped)
+            };
             let mut taken = Vec::new();
             for wanted in sessions {
                 let index = state.domains.iter().position(|d| d.id == *id).unwrap_or(0);
@@ -298,6 +303,8 @@ pub fn apply(state: &mut DomainState, edit: &Edit) -> Result<(), String> {
             state.domains[last].id = id;
             state.domains[last].name = name.to_string();
             state.domains[last].key = "split".to_string();
+            state.domains[last].private = source_private;
+            state.domains[last].skipped = source_skipped;
         }
         Edit::Add { name } => {
             let name = name.trim();
@@ -494,6 +501,18 @@ mod tests {
         assert_eq!(ids.len(), 2, "{ids:?}");
         assert_ne!(ids[0], ids[1], "two domains with one id");
         assert!(state.domains.iter().any(|d| d.id == first));
+    }
+
+    #[test]
+    fn a_split_keeps_the_sources_private_and_skipped_flags() {
+        let mut state = build(&inventory(vec![row("claude_code", "s1", Some("/w/a"), 1)]), 1);
+        let source = state.domains[0].id.clone();
+        apply(&mut state, &Edit::Private { id: source.clone(), value: true }).unwrap();
+        apply(&mut state, &Edit::Skip { id: source.clone(), value: true }).unwrap();
+        let sessions = state.domains[0].sessions[0].clone();
+        apply(&mut state, &Edit::Split { id: source, name: "Part".into(), sessions: vec![sessions] }).unwrap();
+        let part = state.domains.iter().find(|d| d.name == "Part").unwrap();
+        assert!(part.private && part.skipped, "a split of a private, skipped domain keeps both flags");
     }
 
     #[test]
