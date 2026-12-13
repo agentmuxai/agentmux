@@ -61,7 +61,8 @@ vi.mock("./services", () => ({
 import * as configModule from "./config-signals";
 import { ObjectService } from "./services";
 import * as identityModule from "./window-identity";
-import { __resetWindowThemeForTests, applyTheme, currentWindowTheme, setThemeScopeActive, settledWindowTheme, syncWindowTheme } from "./window-appearance";
+import { __resetWindowThemeForTests, applyTheme, currentWindowTheme, settledWindowTheme, syncWindowTheme } from "./window-appearance";
+import { setThemeScopeActive } from "./theme-scope";
 
 type IdentityMock = typeof identityModule & { __setMuxWindow: (w: { meta?: Record<string, unknown> }) => void };
 type ConfigMock = typeof configModule & { __setSettings: (s: Record<string, unknown>) => void };

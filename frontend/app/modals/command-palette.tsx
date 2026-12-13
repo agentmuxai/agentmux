@@ -12,6 +12,7 @@ import { disableGlobalKeybindings, enableGlobalKeybindings } from "@/app/store/k
 import { isKeyFor } from "@/app/keybindings";
 import { SearchIcon } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { Modal } from "@/element/modal";
 import { createCommandSearch } from "./command-palette-search";
 import { usePaletteAgents } from "./palette-agents";
@@ -352,7 +353,7 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
             panelClass="command-palette-panel"
             ariaLabel={t("commandPalette.aria")}
         >
-            <div class="command-palette-container" data-theme-scope onKeyDown={handleKeyDown}>
+            <div class="command-palette-container" data-theme-scope ref={(el) => setThemeScopeActive(el, true)} onKeyDown={handleKeyDown}>
                 <div class="command-palette-input-row">
                     <SearchIcon />
                     <input

@@ -38,7 +38,7 @@ import { fadeOutCopy } from "@/app/element/exit-copy";
 import type { EnterKind } from "@/app/motion/primitives";
 import { useMotion } from "@/app/motion/solid";
 import { useHiddenTabMarker, usePaneOverlay } from "@/app/platform/pane-overlay";
-import { setThemeScopeActive } from "@/app/store/window-appearance";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { holdBottomEdge } from "@/app/util/hold-bottom-edge";
 import { computeMenuPosition } from "@/app/util/menu-position";
 import { autoUpdate, type Placement } from "@floating-ui/dom";

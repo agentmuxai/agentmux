@@ -24,6 +24,7 @@ import { getApi } from "@/util/app-api";
 import { beginThemeClick, type ThemeTiming } from "@/perf/theme-timing";
 import { afterPaint } from "@/perf/instant-path";
 import { getObjectValue, makeORef } from "./mos";
+import { applyThemeAttrs, clearRememberedTheme, clearThemeAttrs, rememberTheme, themeScopes } from "./theme-scope";
 import { ObjectService, WindowService } from "./services";
 import { activeTabId, muxWindow, windowId } from "./window-identity";
 
@@ -119,34 +120,6 @@ function displayedPaneCount(): number {
     return getObjectValue<Tab>(makeORef("tab", tabId))?.blockids?.length ?? 0;
 }
 
-/** The theme a click wrote for the next frame, until the after-paint hoist puts it on `<html>`. */
-let pendingTheme: string | undefined;
-
-/**
- * The elements the first frame is scoped to (spec §4.8): the window header, the displayed tab's
- * container, the status bar, and the window background. Setting the theme attributes here in the
- * click task restyles only what is on screen; the hidden window tabs are restyled once, after the
- * themed frame, by {@link hoistDocumentTheme}.
- */
-function themeScopes(): HTMLElement[] {
-    if (typeof document === "undefined") return [];
-    return Array.from(document.querySelectorAll<HTMLElement>("[data-theme-scope]"));
-}
-
-function applyThemeAttrs(el: Element, theme: string): void {
-    if (el.getAttribute("data-theme") !== theme) el.setAttribute("data-theme", theme);
-    if (isLightTheme(theme)) {
-        if (el.getAttribute("data-theme-polarity") !== "light") el.setAttribute("data-theme-polarity", "light");
-    } else if (el.hasAttribute("data-theme-polarity")) {
-        el.removeAttribute("data-theme-polarity");
-    }
-}
-
-function clearThemeAttrs(el: Element): void {
-    el.removeAttribute("data-theme");
-    el.removeAttribute("data-theme-polarity");
-}
-
 /**
  * Writes the theme attributes for the next frame: on the scoped elements when the shell is mounted,
  * else on `<html>`. `data-skin` stays on `<html>` (it is constant, so it restyles nothing on a click).
@@ -156,22 +129,22 @@ function writeDocumentTheme(theme: string): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
     if (!root) return;
-    pendingTheme = theme;
+    const light = isLightTheme(theme);
+    rememberTheme(theme, light);
     if (root.getAttribute("data-skin") !== "omarchy") root.setAttribute("data-skin", "omarchy");
     const scopes = themeScopes();
     if (scopes.length === 0) {
-        applyThemeAttrs(root, theme);
+        applyThemeAttrs(root, theme, light);
     } else {
-        for (const el of scopes) applyThemeAttrs(el, theme);
+        for (const el of scopes) applyThemeAttrs(el, theme, light);
     }
     appliedTheme = theme;
     // A polarity flip changes root-level variables that the light-only rules supply by inheritance
     // (color-scheme, the seat and model edge colours) and that the `[data-theme-polarity="light"] &`
     // selectors match through the <html> ancestor. Keeping <html>'s marker in step costs the root
     // restyle on that click, and only that click: a palette change within one polarity stays scoped.
-    const wantLight = isLightTheme(theme);
-    if (wantLight !== (root.getAttribute("data-theme-polarity") === "light")) {
-        if (wantLight) root.setAttribute("data-theme-polarity", "light");
+    if (light !== (root.getAttribute("data-theme-polarity") === "light")) {
+        if (light) root.setAttribute("data-theme-polarity", "light");
         else root.removeAttribute("data-theme-polarity");
     }
 }
@@ -181,27 +154,11 @@ function hoistDocumentTheme(theme: string): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
     if (!root) return;
-    applyThemeAttrs(root, theme);
+    applyThemeAttrs(root, theme, isLightTheme(theme));
     for (const el of themeScopes()) clearThemeAttrs(el);
     // A tab that stopped being the displayed one between the click and here carries no theme of its own.
     for (const el of document.querySelectorAll<HTMLElement>("[data-theme-tab]")) clearThemeAttrs(el);
-    pendingTheme = undefined;
-}
-
-/**
- * A tab's container became, or stopped being, the displayed one (spec §4.8). The theme attributes
- * follow the display: a tab shown between a click and its hoist is themed before it paints, and a
- * tab that is no longer displayed keeps none of its own.
- */
-export function setThemeScopeActive(el: HTMLElement | undefined, active: boolean): void {
-    if (!el) return;
-    if (!active) {
-        el.removeAttribute("data-theme-scope");
-        clearThemeAttrs(el);
-        return;
-    }
-    el.setAttribute("data-theme-scope", "");
-    if (pendingTheme) applyThemeAttrs(el, pendingTheme);
+    clearRememberedTheme();
 }
 
 /**

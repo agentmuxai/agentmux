@@ -49,7 +49,7 @@ import { chosenReloadOffer, WindowReloadOffer } from "./window-reload-offer";
 import { peekLayoutModelForTab } from "@/layout/index";
 import { onWindowErrorBurst } from "@/app/util/window-error-burst";
 import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab } from "./tab-focus-guard";
-import { setThemeScopeActive } from "@/app/store/window-appearance";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { Accessor, JSX } from "solid-js";
 
