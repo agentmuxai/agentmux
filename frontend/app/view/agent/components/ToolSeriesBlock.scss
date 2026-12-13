@@ -141,9 +141,9 @@
     }
 }
 
-// A narrow pane leaves no room for a series' words: the state or latest-step word would elide to a bare "·…" or
-// be cut at the pane edge, which says less than nothing. The peek lists every step, so the words give way to the
-// header and count. Measured on the pane's visual width, so it fires at a high zoom too.
+// As a pane narrows, more of the line gives way rather than overflowing: the latest-step word first, then the
+// series name (the icon still identifies it), then the count. The peek keeps every step. Measured on the pane's
+// visual width, so the rules fire at a high zoom too.
 @container agent-pane (max-width: 400px) {
     .tool-series-latest {
         display: none;
@@ -155,6 +155,27 @@
 // stopped) keeps the failure words: its glyph shows the other state, so dropping them would hide the failure.
 @container agent-pane (max-width: 360px) {
     .tool-series--repeat .tool-series-status--failed + .tool-series-failed {
+        display: none;
+    }
+}
+
+@container agent-pane (max-width: 300px) {
+    // The icon still says which harness or tool it is, so the name is the first word to go.
+    .tool-series-name {
+        display: none;
+    }
+
+    // A mixed group keeps its failure words; let them ellipsize rather than run past the pane.
+    .tool-series .tool-series-failed {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+@container agent-pane (max-width: 200px) {
+    .tool-series-count {
         display: none;
     }
 }
