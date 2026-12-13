@@ -50,7 +50,7 @@ const CHIPS: Record<AgentRuntime["state"], RuntimeChip> = {
     },
     limited: {
         get label() {
-            return t("agentRuntimeChip.limited");
+            return t("unavailable.chip.outOfQuota");
         },
         tone: "warn",
     },

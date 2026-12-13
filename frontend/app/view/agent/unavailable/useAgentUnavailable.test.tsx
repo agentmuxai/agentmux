@@ -228,13 +228,53 @@ describe("useAgentUnavailable", () => {
         expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
     });
 
-    it("counts the pane's held messages", async () => {
+    it("counts the pane's held messages and the ones AgentMux holds for the agent", async () => {
+        h.runtimeRow = { state: "idle", desired: "running", runtime: "host", held_for_you: 2 };
         const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
         c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
-        expect(c.result().view()?.waiting).toBe(1);
+        expect(c.result().view()?.waiting).toBe(3);
+    });
+
+    it("shows a failover's move until the pane completes a turn, and Undo goes back to where it came from", async () => {
+        const work = { id: "acc-1", name: "work", display_name: "Work", status: "ok" };
+        const personal = { id: "acc-2", name: "personal", display_name: "Personal", status: "ok" };
+        const switchToAccount = vi.fn();
+        h.writeMeta!(() => ({
+            "agent:account_move": {
+                from: "acc-1",
+                from_label: "Work",
+                to: "acc-2",
+                to_label: "Personal",
+                at: NOW - 1000,
+                by: "failover",
+            },
+        }));
+        const c = mount({
+            account: {
+                currentAccount: () => personal,
+                switchCandidates: () => [work, personal],
+                switchToAccount,
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("moved");
+        expect(view.descriptor.sentence).toContain("Personal");
+        // Undo picks the account the failover left, not just the first candidate.
+        view.primary.onClick();
+        expect(switchToAccount).toHaveBeenCalledWith(work);
+
+        // A completed turn after the move makes it old news.
+        h.paneSink!("b1", { type: "turn-ended", outcome: "completed" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
     });
 
     it("reads the clock, not the tick counter", async () => {

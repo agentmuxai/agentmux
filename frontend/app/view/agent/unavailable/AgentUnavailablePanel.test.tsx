@@ -66,6 +66,7 @@ function view(over: Partial<AgentUnavailableView> = {}, descriptorOver: Partial<
         primary: "add_account",
         secondaries: ["open_accounts", "upgrade_plan", "copy_details", "details", "dismiss"],
         dismissible: true,
+        waiting: 0,
         dismissKey: "out_of_quota:1800000000000",
         ...descriptorOver,
     };

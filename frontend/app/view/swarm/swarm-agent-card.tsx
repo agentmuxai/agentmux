@@ -12,7 +12,8 @@ import { tip } from "@/app/element/tip";
 import { HeldTaskChip } from "@/app/view/kanban/kanban-held";
 import { formatCompactNumber } from "@/util/format-count";
 import { awaitsBrowserAnswer, formatLineAge, isAwaitingUser, isMutedLine, lineAt, swarmLineTooltip, type SwarmLine } from "@/app/store/swarm-line";
-import { unavailableLineText, unavailableTitle, type AgentUnavailable } from "@/app/store/agent-unavailable";
+import type { AgentUnavailable } from "@/app/store/agent-unavailable";
+import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 import type { AgentDisplayStatus } from "./swarm-display-status";
 import { Highlight } from "./swarm-filter-bar";
 import { highlightWords } from "./swarm-filter-state";
@@ -237,12 +238,12 @@ export function AgentCardLines(props: AgentCardLinesProps): JSX.Element {
                     "swarm-activity-summary--flash": props.summaryFlash(),
                     "swarm-activity-summary--fallback": isMutedLine(node().line, rowNow()) || unavailable() !== null,
                 }}
-                {...tip(unavailable() ? unavailableTitle(unavailable()!) : swarmLineTooltip(node().line, rowNow()))}
+                {...tip(unavailable() ? projectUnavailable(unavailable()!, rowNow()).tooltip : swarmLineTooltip(node().line, rowNow()))}
             >
                 {/* An agent that can't start a turn says so ahead of any title. Read from the
                     row's tick, like the chip, so the words go when the reset passes. */}
                 {unavailable() ? (
-                    unavailableLineText(unavailable()!, rowNow())
+                    projectUnavailable(unavailable()!, rowNow()).line
                 ) : (
                     <LineText line={node().line} words={highlightWords(props.model, "work")} now={rowNow()} />
                 )}

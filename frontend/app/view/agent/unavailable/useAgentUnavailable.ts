@@ -133,14 +133,28 @@ function useRevokedAccounts(opts: UseAgentUnavailableOptions): Accessor<string[]
     return revoked;
 }
 
+/** The account move srv wrote on this pane (`switch.rs`), while it is still news after a failover. */
+function moveFact(meta: Record<string, unknown> | undefined, completedAt: number | null): UnavailableFacts["moved"] {
+    const m = meta?.["agent:account_move"] as
+        | { from: string; from_label: string; to: string; to_label: string; at: number; by: string }
+        | undefined;
+    if (!m || (m.by !== "failover" && m.by !== "failover:expired")) return null;
+    // A move older than the pane's last completed turn has been lived through: it is no longer news.
+    if (completedAt != null && m.at <= completedAt) return null;
+    return { to: m.to_label, from: m.from_label || undefined, fromId: m.from };
+}
+
 /** Every fact the panel reads, gathered once per reactive read. */
 function readFacts(args: {
     opts: UseAgentUnavailableOptions;
     now: number;
     dismissed: UnavailableFacts["dismissed"];
     revoked: string[];
+    /** When this pane last completed a turn, which ends a move's news value. */
+    completedAt: number | null;
 }): UnavailableFacts {
-    const { opts, dismissed, revoked } = args;
+    const { opts, dismissed, revoked, completedAt } = args;
+    const meta = opts.block()?.meta;
     const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
     const failure = opts.paneModel.state.failure;
     const data = failure?.data;
@@ -185,8 +199,8 @@ function readFacts(args: {
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
         api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
         accountRemoved: revoked,
-        moved: null,
-        waiting: opts.offline.held().length,
+        moved: moveFact(meta, completedAt),
+        waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
         disconnected: phase.kind === "Disconnected",
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
@@ -250,15 +264,21 @@ function clearDismissal(opts: UseAgentUnavailableOptions, dismissed: Accessor<Un
     void setBlockMeta(opts.blockId, { [UNAVAILABLE_DISMISSED_META_KEY]: null }).catch(() => {});
 }
 
-/** The pane's own completion and heal events, which end a dismissal's episode. */
+/**
+ * The pane's own completion and heal events, which end a dismissal's episode. The same completed
+ * turn also ends a move's news value, so the move listener is armed here rather than twice.
+ */
 function registerDismissalLifecycle(
     opts: UseAgentUnavailableOptions,
     dismissed: Accessor<UnavailableFacts["dismissed"]>,
-    rawKind: Accessor<UnavailableKind>
+    rawKind: Accessor<UnavailableKind>,
+    setCompletedAt: (at: number) => void
 ): void {
     onCleanup(
         addPaneEventListener((blockId, event) => {
-            if (blockId === opts.blockId && event.type === "turn-ended" && event.outcome === "completed") clearDismissal(opts, dismissed);
+            if (blockId !== opts.blockId || event.type !== "turn-ended" || event.outcome !== "completed") return;
+            clearDismissal(opts, dismissed);
+            setCompletedAt(Date.now());
         })
     );
     // Only a transition away from a state clears it on heal: a pane that has not read its facts yet
@@ -282,6 +302,8 @@ interface UnavailableActs {
     upgradePlan: () => void;
     toggleDetails: () => void;
     setRefused: (message: string | undefined) => void;
+    /** The account a failover moved away from, while the move is still news. */
+    movedFromId: () => string | undefined;
 }
 
 /** srv's refusal reason, in the words the panel can show. */
@@ -431,7 +453,11 @@ function actOn(
             acts.dismissedWrite(d);
             return;
         case "undo": {
-            const previous = opts.account.switchCandidates()[0];
+            // Undo goes back to the account the failover left, when it is still a switch candidate;
+            // otherwise the first candidate is the nearest way back.
+            const from = acts.movedFromId();
+            const candidates = opts.account.switchCandidates();
+            const previous = (from ? candidates.find((a) => a.id === from) : undefined) ?? candidates[0];
             if (previous) opts.account.switchToAccount(previous);
             else void openConnectors("accounts");
             return;
@@ -482,7 +508,7 @@ function buildView(
         actions,
         primary: actions[0],
         held: opts.offline.held(),
-        waiting: opts.offline.held().length,
+        waiting: d.waiting,
         expanded: state.expanded(),
         copyState: state.copyState(),
         refused: state.refused(),
@@ -508,6 +534,8 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
     const [refused, setRefused] = createSignal<string | undefined>(undefined);
     const [startBusy, setStartBusy] = createSignal(false);
+    // When this pane last completed a turn: a move older than it is no longer news (spec §4.3, §6).
+    const [completedAt, setCompletedAt] = createSignal<number | null>(null);
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     onCleanup(() => clearTimeout(copyTimer));
 
@@ -516,7 +544,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
 
     const facts = createMemo<UnavailableFacts>(() =>
-        readFacts({ opts, now: now(), dismissed: dismissed(), revoked: revoked() })
+        readFacts({ opts, now: now(), dismissed: dismissed(), revoked: revoked(), completedAt: completedAt() })
     );
     // Messages held for the API are only visible and cancellable here (the old held zone is gone), so
     // they are neither dismissed nor held back by the entry debounce: the panel is the way back to them.
@@ -529,7 +557,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     useResetTimer(facts, () => setResetTick((n) => n + 1));
     const armed = useEntryDebounce(descriptor);
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
-    registerDismissalLifecycle(opts, dismissed, rawKind);
+    registerDismissalLifecycle(opts, dismissed, rawKind, setCompletedAt);
 
     const acts: UnavailableActs = {
         dismissedWrite: (d) => writeDismissal(opts, d),
@@ -541,6 +569,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         upgradePlan: () => upgradePlan(opts),
         toggleDetails: () => setExpanded((was) => !was),
         setRefused: (message) => setRefused(message),
+        movedFromId: () => facts().moved?.fromId,
     };
 
     const view = createMemo<AgentUnavailableView | null>(() => {
