@@ -779,8 +779,8 @@ describe("DocumentRow — a hidden run's header", () => {
     });
 
     it("closes a run a member row holds open by dropping that row's pin", () => {
-        // A repeat group opens when one of its calls is pinned; clicking the header must not leave it open on
-        // an invisible synthetic pin (muxreview P1 on #9978).
+        // A repeat group opens when one of its calls is pinned; clicking the header closes it rather than
+        // leaving it open on an invisible synthetic pin (#9978).
         const onTogglePin = vi.fn();
         renderRun(true, ["a"], onTogglePin);
         fireEvent.click(screen.getByRole("button"));
