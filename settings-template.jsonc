@@ -143,15 +143,11 @@
     // Pixels between tiled panes (0 to 20).
     // "window:tilegapsize": 3,
 
-    // "window:showmenubar": false,
     // Show the status bar along the bottom of the window. Default true; set false to hide it.
     // It comes back by itself while the backend is down. The "Toggle Status Bar" palette
     // command flips it.
     // "window:showstatusbar": true,
 
-    // "window:nativetitlebar": false,
-    // "window:disablehardwareacceleration": false,
-    // "window:maxtabcachesize": 10,
     // Background opacity of a pane while it is magnified (0 to 1).
     // "window:magnifiedblockopacity": 1,
 
@@ -163,7 +159,6 @@
     // the window stays in the workspace, to reopen from the version panel.
     // "window:confirmcloseworking": true,
 
-    // "window:savelastwindow": true,
     // Keep the tabs you are not looking at laid out, so switching back is fast. Off when false,
     // which hides them with content-visibility: hidden instead.
     // "window:keepinactivetabslaidout": true,
@@ -214,8 +209,6 @@
     // Show each pane's internal block ID in its header (a debugging aid).
     // "blockheader:showblockids": false,
 
-    // "preview:showhiddenfiles": false,
-    // "tab:preset": "",
     // Ask before closing a tab. Off by default: a tab closes at once.
     // "tab:confirmclose": false,
 
@@ -304,7 +297,6 @@
 
     // -- Telemetry --
 
-    // "telemetry:enabled": true,
     // Seconds between samples of the system-info widget.
     // "telemetry:interval": 1,
 
@@ -1298,21 +1290,16 @@
     // tmux:path: Where tmux is, when a connection's login shell does not find it (a program
     // name or an absolute path). Unset: AgentMux asks the connection's login shell, then tries
     // the usual Homebrew and system directories. A connection can set its own.
-    // window:reducedmotion: Deprecated, ignored: motion follows the system
-    // (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15).
     // window:magnifiedblockblurprimarypx: Backdrop blur, in pixels, applied to the magnified
     // pane itself.
     // window:magnifiedblockblursecondarypx: Backdrop blur, in pixels, applied to the other
     // panes behind a magnified one.
-    // tab:skipcloseconfirm: No longer read; closing a tab asks only when tab:confirmclose is
-    // true.
     // widget:pinned: The widget bar's pinned icons, in order: a built-in's short name ("agent"
     // for defwidget@agent) or an installed package widget's full key ("ext@acme.board/main").
     // Absent means the fresh-install default.
     // launcher:recent: The widget keys opened last, newest first (at most 12): the Shortcuts
     // pane shows these tiles first. Kept by the app; see
     // docs/specs/SPEC_SHORTCUTS_PANE_FOR_SPLITS_2026_10_28.md.
-    // app:dismissarchitecturewarning: (no description yet)
     // app:defaultnewblock: View type opened by default for new tabs and panes (for example
     // term, agent, shortcuts). Blank or unset opens a terminal.
     // app:devmode: Show the developer-only parts of the UI: DevTools in the menu, Inspect
