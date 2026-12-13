@@ -199,6 +199,7 @@ pub(in crate::server) mod audit_query;
 mod history_usage;
 mod shells;
 pub(crate) mod kanban;
+mod kanban_audit;
 mod kanban_tokens;
 mod kanban_rollup;
 mod jobs;
