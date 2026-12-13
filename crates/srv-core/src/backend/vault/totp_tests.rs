@@ -42,7 +42,8 @@ fn a_bare_base32_seed_is_sha1_six_digits_thirty_seconds_and_reads_like_an_authen
 
 #[test]
 fn an_otpauth_link_keeps_its_algorithm_digits_and_period() {
-    let seed32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    // The 64-byte seed of the RFC's SHA-512 vectors, in base32.
+    let seed32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA=";
     let link = format!("otpauth://totp/Example:me@example.test?secret={seed32}&issuer=Example&algorithm=SHA512&digits=8&period=30");
     assert_eq!(code(&link, 59).unwrap().as_str(), "90693936");
     let t = Totp::parse("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60").unwrap();
