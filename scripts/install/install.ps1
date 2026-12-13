@@ -486,7 +486,8 @@ short of running the installer (used by its tests).
     }
 
     # A service runs from %ProgramFiles%, which only an administrator can change, so this script (a person's own) does not touch it:
-    # it says the command that does. Nothing here runs a program from the person's profile as an administrator.
+    # it says the command that does. The one program this script has run as an administrator from the person's profile is the firewall
+    # helper (Open-LanPorts), which the person approves in Windows' own prompt, once, and which only changes two firewall rules.
     function Tell-ServiceUpdate([string]$Exe) {
         $services = @(Get-HeadlessServiceNames)
         if (-not $services.Count) { return $false }
