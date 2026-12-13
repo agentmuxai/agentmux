@@ -1484,7 +1484,7 @@
     "settings.agents.group.browserWindows": "Browser windows",
     "settings.agents.group.signInTestMode": "Sign-in test mode",
     "settings.agents.signInTestMode.label": "Sign-in test mode",
-    "settings.agents.signInTestMode.description": "Off by default. Turn this on, on a computer you test on, and an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign in with nobody there. Use it with test accounts only. Where a harness offers a code-entry sign-in, that is used.",
+    "settings.agents.signInTestMode.description": "Off by default. Turn this on, on a computer you test on, and an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign in with nobody there. Use it with test accounts only.",
     "swarm.supervisor.menuTitle": "Supervisor mode",
     "swarm.supervisor.menuTitleFor": "Supervisor mode for {{who}}",
     "swarm.supervisor.offLine": "Supervisor is off.",

@@ -78,35 +78,31 @@ describe("forceProviderLogin", () => {
         expect(outcome).toBe("opened");
     });
 
-    it("in sign-in test mode, a login in a named agent's pane opens in that agent's own pane, in the harness's code-entry mode", async () => {
+    it("in sign-in test mode, a login in a named agent's pane opens in that agent's own pane, with the harness's own arguments", async () => {
         hub.testMode.on = true;
         hub.runCliLogin.mockResolvedValue(URL);
         const codex = { ...provider, id: "codex", authLoginCommand: ["login"], requiresLoginTty: false } as any;
 
         await forceProviderLogin({ provider: codex, cliPath: "x", authEnv: { AGENTMUX_AGENT_ID: "korp" }, setAuthUrl: vi.fn(), log: vi.fn() });
 
-        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login", "--device-auth"]);
+        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login"]);
         expect(hub.openPane).toHaveBeenCalledWith(URL, "korp");
     });
 
     it("in sign-in test mode, a login with no agent changes nothing", async () => {
         hub.testMode.on = true;
         hub.runCliLogin.mockResolvedValue(URL);
-        const codex = { ...provider, id: "codex", authLoginCommand: ["login"], requiresLoginTty: false } as any;
 
-        await forceProviderLogin({ provider: codex, cliPath: "x", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn() });
+        await forceProviderLogin({ provider, cliPath: "x", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn() });
 
-        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login"]);
         expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);
     });
 
     it("with test mode off, a named agent changes nothing", async () => {
         hub.runCliLogin.mockResolvedValue(URL);
-        const codex = { ...provider, id: "codex", authLoginCommand: ["login"], requiresLoginTty: false } as any;
 
-        await forceProviderLogin({ provider: codex, cliPath: "x", authEnv: { AGENTMUX_AGENT_ID: "korp" }, setAuthUrl: vi.fn(), log: vi.fn() });
+        await forceProviderLogin({ provider, cliPath: "x", authEnv: { AGENTMUX_AGENT_ID: "korp" }, setAuthUrl: vi.fn(), log: vi.fn() });
 
-        expect(hub.runCliLogin.mock.calls[0][1]).toEqual(["login"]);
         expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);
     });
 

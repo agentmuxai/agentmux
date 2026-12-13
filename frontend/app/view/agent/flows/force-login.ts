@@ -28,7 +28,7 @@
 import { openOAuthBrowserPane } from "./open-oauth-pane";
 import { loginBackend } from "./login-backend";
 import { accountLoginArgs } from "./agy-account";
-import { agentOfLogin, signInTestMode, testModeLoginArgs } from "./test-mode-login";
+import { agentOfLogin, signInTestMode } from "./test-mode-login";
 import type { ProviderDefinition } from "../providers";
 import type { LogFn } from "../../../agent-model/types";
 
@@ -68,14 +68,12 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
     const { provider, cliPath, authEnv, setAuthUrl, log, isCancelled } = p;
     log("auth", "re-login: forcing a fresh OAuth (bypassing the auth-status check)…");
 
-    // Sign-in test mode: a login for a named agent opens in that agent's own browser pane, started in the code-entry mode
-    // where the harness has one (test-mode-login.ts).
+    // Sign-in test mode: a login for a named agent opens in that agent's own browser pane (test-mode-login.ts).
     const testAgent = signInTestMode() ? agentOfLogin(authEnv) : undefined;
-    const baseArgs = accountLoginArgs(provider.id, provider.authLoginCommand, authEnv, provider.authConfigDirEnvVar);
     const started = await loginBackend().start({
         providerId: provider.id,
         cliPath,
-        loginArgs: testAgent ? testModeLoginArgs(provider.id, baseArgs) : baseArgs,
+        loginArgs: accountLoginArgs(provider.id, provider.authLoginCommand, authEnv, provider.authConfigDirEnvVar),
         checkArgs: provider.authCheckCommand,
         authEnv,
         requiresTty: provider.requiresLoginTty ?? false,

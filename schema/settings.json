@@ -1598,7 +1598,7 @@
         "browser:signintestmode": {
           "type": "boolean",
           "default": false,
-          "description": "Sign-in test mode. Off by default. On, an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign in with nobody present; where a harness has a code-entry sign-in, that is used. Meant for test accounts on a computer you test on.",
+          "description": "Sign-in test mode. Off by default. On, an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign in with nobody present. Meant for test accounts on a computer you test on.",
           "x-section": "Agents"
         },
         "desktop:enabled": {
