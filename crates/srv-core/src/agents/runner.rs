@@ -211,7 +211,7 @@ pub(crate) async fn run_agent_with_bin(
     // The drone one-shot agent spawn — sibling of the interactive agent pane in
     // blockcontroller. The factory applies the pane's environment policy: without it every drone-launched CLI (and
     // everything it shells out to) would receive this instance's channel, data dir and cache dir. The CLI is one of
-    // ours and may use the in-pane helpers, so the keep-set applies. (ReAgent P0, round 3, on #3326.)
+    // ours and may use the in-pane helpers, so the keep-set applies. (#3326)
     cmd.args(task.tools.args()).arg("--print") // tool flags take lists: first, so a flag follows them and the prompt is not read as a tool
         .arg("--output-format=stream-json")
         .arg("--verbose")
