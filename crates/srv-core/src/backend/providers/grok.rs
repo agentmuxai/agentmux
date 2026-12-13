@@ -45,7 +45,7 @@ pub(super) static GROK: ProviderConfig = ProviderConfig {
     ],
     unset_env: &[],
     npm_package: "",
-    pinned_version: "1.0.92",
+    pinned_version: "1.0.112",
     base_url_env_var: None,
     supported_vendors: &["xai"],
     // Read only in a trusted folder: srv trusts the agent's own
