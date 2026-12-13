@@ -3,7 +3,8 @@
 
 /** What a pane's frame keeps wired up for its block: the connection, and the right-click menu on its body. */
 
-import { paneMenuPinItems, pinnedMenuOmit } from "./pin-menu";
+import { floatingOnTopMenuItems } from "./floating-ontop";
+import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { createEffect, onCleanup, onMount, type Accessor } from "solid-js";
 import { openMenuAt } from "@/app/element/ui";
 import { useWidthFit } from "@/app/element/width-fit";
@@ -117,7 +118,10 @@ export function useBodyContextMenu(opts: {
         // own items: a region that leaves the view's items out (the shell drawer) leaves its layout out too.
         const layout = omit.has("viewItems") ? undefined : viewModel?.bodyMenuLayout?.();
         for (const section of layout?.omit ?? []) omit.add(section as PaneMenuSection);
+        // A floating window's own row ("Always on Top") is the menu's first, ahead of the region's and the view's rows, so a
+        // short floater that scrolls its menu shows it without scrolling.
         const menu = joinMenuGroups([
+            floatingOnTopMenuItems(blockData().oid),
             region?.items?.() ?? [],
             omit.has("viewItems") ? [] : (viewModel?.getBodyContextMenuItems?.(browserCtx) ?? []),
             buildPaneContextMenu(
@@ -127,7 +131,7 @@ export function useBodyContextMenu(opts: {
                     onMagnifyToggle: nodeModel.toggleMagnify,
                     onClose: nodeModel.onClose,
                     onMinimizeToHeader: minimizeToHeader(nodeModel),
-                    pinItems: paneMenuPinItems(blockData().oid),
+                    pinItems: pinMenuItems(blockData().oid),
                     tail: layout?.tail,
                     inspectAt: { x: e.clientX, y: e.clientY },
                     omit,

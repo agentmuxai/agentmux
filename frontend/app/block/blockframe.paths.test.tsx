@@ -50,6 +50,7 @@ vi.mock("@/app/store/window-appearance", async (orig) => ({
 vi.mock("./floating-ontop", async (orig) => ({
     ...(await orig<Record<string, unknown>>()),
     canTackFloatingPane: (label: string | null) => label != null,
+    floatingOnTopMenuItems: () => (window.location.search.includes("floating-") ? [{ label: "Always on Top", type: "checkbox" }] : []),
 }));
 vi.mock("@/app/store/pin-state", async (orig) => ({
     ...(await orig<Record<string, unknown>>()),
@@ -247,6 +248,26 @@ describe("the header", () => {
         }
         const docked = setup({ noHeader: false, meta: { view: "term" } });
         expect(q(q(docked.view.container, ".block-frame-default-header") as HTMLElement, ".block-frame-ontop")).toBeNull();
+    });
+
+    it("starts a floating window's menus with Always on Top, header and body, ahead of the view's own rows", () => {
+        window.history.replaceState({}, "", "/?windowLabel=floating-4");
+        try {
+            const t = setup({ noHeader: false, meta: { view: "term" } });
+            const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
+            menus.opened.length = 0;
+            fireEvent.contextMenu(header);
+            expect(menus.opened[0][0].label).toBe("Always on Top");
+            menus.opened.length = 0;
+            fireEvent.contextMenu(q(t.view.container, ".body-child") as HTMLElement);
+            expect(menus.opened[0][0].label).toBe("Always on Top");
+        } finally {
+            window.history.replaceState({}, "", "/");
+        }
+        const docked = setup({ noHeader: false, meta: { view: "term" } });
+        menus.opened.length = 0;
+        fireEvent.contextMenu(q(docked.view.container, ".block-frame-default-header") as HTMLElement);
+        expect(menus.opened[0].some((i) => i.label === "Always on Top")).toBe(false);
     });
 
     it("draws no pin tack on any pane: pinning is a row of the pane's menu", () => {
