@@ -283,6 +283,29 @@ fn task_json(t: &BoardTask, holder: Option<Value>, unavailable: Option<Value>, a
     v
 }
 
+/// The longest a task's long texts (what it was asked, what it answered) run in the list. The board shows a card
+/// from its other fields, and the drawer reads the whole text from `kanban.task`: sent whole for every task on every
+/// change, they made the answer megabytes that the window parsed on its UI thread.
+const LIST_TEXT_CHARS: usize = 400;
+
+/// A task as the list carries it: its long texts cut to `LIST_TEXT_CHARS`.
+fn summarized(mut v: Value) -> Value {
+    fn cut(o: &mut serde_json::Map<String, Value>, key: &str) {
+        let Some(Value::String(s)) = o.get_mut(key) else { return };
+        if let Some((at, _)) = s.char_indices().nth(LIST_TEXT_CHARS) {
+            s.truncate(at);
+        }
+    }
+    if let Some(o) = v.as_object_mut() {
+        cut(o, "payload");
+        cut(o, "result");
+        if let Some(card) = o.get_mut("card").and_then(Value::as_object_mut) {
+            cut(card, "request_text");
+        }
+    }
+    v
+}
+
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     let regs = state.reactive_handler.list_agents();
     // One board's tasks: the one named, else the default board's. `all` is every board.
@@ -334,7 +357,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             .map(|t| {
                 let held = holder_of(&regs, &t.item).and_then(|r| regs.iter().position(|x| x.block_id == r.block_id));
                 let holder = held.map(|i| agent_json(&regs[i], states[i], colors[i].clone(), &names));
-                task_json(t, holder, held.and_then(|i| unavailable[i].clone()), &accepts, &names)
+                summarized(task_json(t, holder, held.and_then(|i| unavailable[i].clone()), &accepts, &names))
             })
             .collect();
         let agents: Vec<Value> =
@@ -848,6 +871,29 @@ mod tests {
         let id = made["id"].as_str().unwrap().to_string();
         state.identity_store.work_start_for(&id, holder, "", now_ms(), LEASE_MS).unwrap().expect("claimed");
         id
+    }
+
+    #[tokio::test]
+    async fn the_list_cuts_a_tasks_long_texts_and_the_task_answer_keeps_them_whole() {
+        let state = test_state();
+        let long = "word ".repeat(2_000);
+        let made = act(&state, json!({"action": "create", "title": "A long brief", "payload": long})).await.unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let listed = task_of(&state, &id).await;
+        let cut = listed["payload"].as_str().unwrap();
+        assert_eq!(cut.chars().count(), LIST_TEXT_CHARS, "{cut}");
+        assert!(long.starts_with(cut));
+        assert_eq!(listed["title"], "A long brief", "short fields are untouched");
+        let whole = task(&state, &json!({ "id": id })).await.unwrap();
+        assert_eq!(whole["task"]["payload"].as_str().unwrap().trim(), long.trim(), "the drawer reads the whole brief");
+    }
+
+    #[test]
+    fn a_cut_never_splits_a_character() {
+        let v = summarized(json!({ "payload": "é".repeat(LIST_TEXT_CHARS + 5), "result": "short", "card": { "request_text": "ü".repeat(900) } }));
+        assert_eq!(v["payload"].as_str().unwrap().chars().count(), LIST_TEXT_CHARS);
+        assert_eq!(v["result"], "short");
+        assert_eq!(v["card"]["request_text"].as_str().unwrap().chars().count(), LIST_TEXT_CHARS);
     }
 
     async fn task_of(state: &AppState, id: &str) -> Value {
