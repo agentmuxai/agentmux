@@ -9,6 +9,7 @@
 // cluster is a self-contained subsystem with its own state fields
 // (`AppState::cli_login_*`) and its own dedicated test modules.
 
+use super::cli_login_group as group;
 use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
@@ -209,7 +210,7 @@ pub async fn run_cli_login(
         cmd.no_window(); // CREATE_NO_WINDOW
     }
 
-    let mut child = spawn_in_own_group(cmd, &cli_path)?;
+    let mut child = group::spawn_in_own_group(cmd, &cli_path)?;
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
@@ -295,11 +296,11 @@ pub async fn run_cli_login(
             }
             _ = cancel_rx => {
                 tracing::info!("run_cli_login: cancel signal received, killing child");
-                stop_login_child(&mut child).await;
+                group::stop_login_child(&mut child).await;
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS)) => {
                 tracing::warn!("run_cli_login: login timed out, killing child");
-                stop_login_child(&mut child).await;
+                group::stop_login_child(&mut child).await;
             }
         }
         // Clear the stored stdin handle once the process is done — but only if a
@@ -977,32 +978,9 @@ pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, Stri
         } else {
             tracing::info!(pid, "cancel_cli_login: PTY child killed");
         }
-        kill_group_of(Some(pid));
+        group::kill_group_of(Some(pid));
     }
     Ok(serde_json::Value::Null)
-}
-
-/// Take down what a login CLI started along with it (its process group: a PTY child leads one as a session leader, a
-/// piped one is spawned with its own): TERM, a short grace, then KILL, on a thread of its own so a cancel does not wait.
-/// Only the wrapper dies otherwise, and the real process keeps the OAuth callback port (#49968).
-fn kill_group_of(pid: Option<u32>) {
-    if let Some(pid) = pid {
-        std::thread::spawn(move || agentmux_common::process::kill_process_group(pid));
-    }
-}
-
-/// Start a piped login CLI as the leader of a process group of its own, so ending the sign-in can take what it started
-/// too (`kill_group_of`).
-fn spawn_in_own_group(mut cmd: tokio::process::Command, cli_path: &str) -> Result<tokio::process::Child, String> {
-    #[cfg(unix)]
-    cmd.process_group(0);
-    cmd.spawn().map_err(|e| format!("failed to spawn {cli_path}: {e}"))
-}
-
-/// Stop a piped login CLI and its group.
-async fn stop_login_child(child: &mut tokio::process::Child) {
-    kill_group_of(child.id());
-    let _ = child.kill().await;
 }
 
 /// Reads the provider's config-dir env var (`config_dir_env_var` — e.g.
