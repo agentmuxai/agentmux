@@ -60,7 +60,7 @@ describe("the Shortcuts pane's stylesheet", () => {
     it("makes the key hints small, and the last row of the pane's column", () => {
         const hints = rule(".shortcuts-hints");
         expect(hints).toMatch(/flex:\s*none;/);
-        expect(hints).toMatch(/font-size:\s*10px;/);
-        expect(rule(".shortcuts-hints .ui-kbd")).toMatch(/font-size:\s*9px;/);
+        expect(hints).toMatch(/font-size:\s*var\(--text-2xs\);/);
+        expect(rule(".shortcuts-hints .ui-kbd")).toMatch(/font-size:\s*var\(--text-3xs\);/);
     });
 });
