@@ -62,6 +62,7 @@ pub mod sync_store;
 pub mod sync_take;
 mod sync_take_grants;
 pub mod tidy;
+pub mod totp;
 pub mod transfer;
 pub mod uses;
 pub mod vaults;

@@ -96,6 +96,7 @@ encoding_rs = "0.8"
 chardetng = "0.1"
 flate2 = "1"
 sha2 = "0.10"
+sha1 = "0.10"
 # Compressed frames of the shared transcript store
 # (SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md §4).
 zstd = "0.13"
