@@ -133,6 +133,22 @@ describe("AgentUnavailablePanel", () => {
         expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close")).toBeTruthy();
     });
 
+    it("hands a More row the button's own position, so a row that opens a picker has an anchor", async () => {
+        visualWidth = 300;
+        const v = view();
+        v.actions.push(action("use_account", "Use an existing account…"));
+        v.descriptor = { ...v.descriptor, secondaries: [...v.descriptor.secondaries, "use_account"] };
+        render(() => <AgentUnavailablePanel view={v} />);
+        fireEvent.click(document.querySelector(".agent-unavailable-more") as HTMLElement);
+        await placed();
+        fireEvent.click(screen.getByTestId("unavailable-more-use_account"));
+        const target = v.actions.find((a) => a.id === "use_account")!;
+        expect(target.onClick).toHaveBeenCalledTimes(1);
+        const e = (target.onClick as unknown as { mock: { calls: Array<[MouseEvent]> } }).mock.calls[0][0];
+        expect(typeof e.clientX).toBe("number");
+        expect(typeof e.clientY).toBe("number");
+    });
+
     it("shows the waiting chip, expands the held list, and sends or cancels", () => {
         const held = [
             { id: "h-1", text: "u there?", heldAt: 1 },
@@ -171,7 +187,7 @@ describe("AgentUnavailablePanel", () => {
         };
         v.actions = [action("start", "Start")];
         v.primary = v.actions[0];
-        v.startRefused = "the agent could not start: no room";
+        v.refused = "the agent could not start: no room";
         render(() => <AgentUnavailablePanel view={v} />);
         expect(screen.getByRole("alert").textContent).toContain("no room");
         expect(document.querySelector(".agent-unavailable-close")).toBeNull();

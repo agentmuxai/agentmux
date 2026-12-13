@@ -185,8 +185,8 @@ export interface AgentUnavailableView {
     waiting: number;
     expanded: boolean;
     copyState: "idle" | "copied" | "failed";
-    /** A Start that srv refused, shown under the button. */
-    startRefused?: string;
+    /** A command the pane ran that srv refused (Start, Raise cap, Reset today), shown under the buttons. */
+    refused?: string;
     startBusy: boolean;
     onSendNow: () => void;
     onCancelHeld: (id: string) => void;

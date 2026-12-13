@@ -63,6 +63,15 @@ vi.mock("@/app/store/section-panes", () => ({ openConnectors: () => Promise.reso
 vi.mock("@/app/errors/CopyErrorButton", () => ({ copyErrorReport: () => Promise.resolve(true) }));
 vi.mock("@/app/view/accounts/provider-guide", () => ({ guideFor: () => undefined }));
 vi.mock("../providers", () => ({ resolveProviderAlias: (p: string) => p }));
+// The spend commands reject with srv's reason; the panel must show it instead of dropping it.
+vi.mock("../spend-stopped", async (importOriginal) => {
+    const actual = (await importOriginal()) as Record<string, unknown>;
+    return {
+        ...actual,
+        setSpendCap: () => Promise.reject(new Error("no agent runs in block b")),
+        resetSpendToday: () => Promise.reject(new Error("no agent runs in block b")),
+    };
+});
 
 import { useAgentUnavailable } from "./useAgentUnavailable";
 import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
@@ -369,5 +378,36 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("keeps held messages reachable past a dismissal and the entry debounce", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+        // Held messages are only cancellable or sent from the panel now, so they keep it on screen.
+        c.setHeld([{ id: "h1", text: "one", heldAt: NOW }]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+        expect(c.result().view()?.held).toHaveLength(1);
+        // And while one waits, a fresh blocking state is not held back by the 1500 ms entry debounce.
+        c.setFailure(quota(NOW - 500, NOW + 2 * 86_400_000));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("shows srv's refusal when a Raise cap or Reset today is refused", async () => {
+        const spend = { at: 1, scope: "agent" as const, spent: 50, cap: 50, route: "", place: "Agent" };
+        const c = mount({ spendStopped: () => spend });
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("spend_cap");
+        view.primary.onClick();
+        await vi.advanceTimersByTimeAsync(0);
+        await Promise.resolve();
+        expect(c.result().view()?.refused).toContain("no agent runs in block b");
     });
 });

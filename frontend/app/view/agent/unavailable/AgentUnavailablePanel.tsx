@@ -107,8 +107,20 @@ function PanelActions(props: {
     // "More" is the kit's own Menu, hung from its button: one anchored menu, keyboard-driven, the same as
     // every other menu in the app (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md).
     const [menuAnchor, setMenuAnchor] = createSignal<HTMLElement>();
+    // The menu closes before its row's action runs, so the button is kept for the row's own picker anchor.
+    let moreButton: HTMLElement | undefined;
+    /** The More button's own position, for a row whose action opens a picker of its own (Use an account…). */
+    const moreAnchorEvent = (): MouseEvent | undefined => {
+        if (!moreButton) return undefined;
+        const r = moreButton.getBoundingClientRect();
+        return new MouseEvent("click", { clientX: r.left, clientY: r.bottom });
+    };
     const moreItems = createMemo<MenuEntry[]>(() =>
-        props.more.map((a) => ({ label: a.label, onSelect: () => a.onClick(), testId: `unavailable-more-${a.id}` }))
+        props.more.map((a) => ({
+            label: a.label,
+            onSelect: () => a.onClick(moreAnchorEvent()),
+            testId: `unavailable-more-${a.id}`,
+        }))
     );
 
     const buttonFor = (action: UnavailableAction, primary = false): JSX.Element => (
@@ -137,7 +149,11 @@ function PanelActions(props: {
                     title={t("unavailable.action.more")}
                     aria-haspopup="menu"
                     aria-expanded={menuAnchor() != null}
-                    onClick={(e) => setMenuAnchor(e.currentTarget as HTMLElement)}
+                    onClick={(e) => {
+                        const el = (e.currentTarget as HTMLElement | null) ?? (e.target as HTMLElement);
+                        moreButton = el;
+                        setMenuAnchor(el);
+                    }}
                 >
                     <span class="agent-unavailable-action-text">{t("unavailable.action.more")}</span>
                 </Button>
@@ -253,9 +269,9 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
 
             <PanelWaitingHeld view={props.view} />
 
-            <Show when={props.view.startRefused}>
+            <Show when={props.view.refused}>
                 <div class="agent-unavailable-note" role="alert">
-                    {props.view.startRefused}
+                    {props.view.refused}
                 </div>
             </Show>
 

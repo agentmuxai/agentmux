@@ -281,6 +281,12 @@ interface UnavailableActs {
     copyDetails: (d: UnavailableDescriptor) => void;
     upgradePlan: () => void;
     toggleDetails: () => void;
+    setRefused: (message: string | undefined) => void;
+}
+
+/** srv's refusal reason, in the words the panel can show. */
+function reasonOf(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
 }
 
 function writeDismissal(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
@@ -382,11 +388,16 @@ function actOn(
             return;
         case "raise_cap": {
             const spend = opts.spendStopped();
-            if (spend) void setSpendCap(opts.blockId, raisedCap(spend.cap));
+            if (spend) {
+                // srv's refusal reason is shown under the buttons, as the deleted spend card showed it.
+                acts.setRefused(undefined);
+                void setSpendCap(opts.blockId, raisedCap(spend.cap)).catch((e) => acts.setRefused(reasonOf(e)));
+            }
             return;
         }
         case "reset_spend":
-            void resetSpendToday(opts.blockId);
+            acts.setRefused(undefined);
+            void resetSpendToday(opts.blockId).catch((e) => acts.setRefused(reasonOf(e)));
             return;
         case "retry_now": {
             // A failed turn goes again; a connectivity-only offline state has no turn to re-send,
@@ -442,7 +453,7 @@ function buildView(
         startBusy: Accessor<boolean>;
         expanded: Accessor<boolean>;
         copyState: Accessor<AgentUnavailableView["copyState"]>;
-        startRefused: Accessor<string | undefined>;
+        refused: Accessor<string | undefined>;
     },
     acts: UnavailableActs
 ): AgentUnavailableView {
@@ -466,7 +477,7 @@ function buildView(
         waiting: opts.offline.held().length,
         expanded: state.expanded(),
         copyState: state.copyState(),
-        startRefused: state.startRefused(),
+        refused: state.refused(),
         startBusy: state.startBusy(),
         onSendNow: () => void opts.offline.sendNow(),
         onCancelHeld: (id: string) => opts.offline.cancel(id),
@@ -487,7 +498,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
 
     const [expanded, setExpanded] = createSignal(false);
     const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
-    const [startRefused, setStartRefused] = createSignal<string | undefined>(undefined);
+    const [refused, setRefused] = createSignal<string | undefined>(undefined);
     const [startBusy, setStartBusy] = createSignal(false);
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     onCleanup(() => clearTimeout(copyTimer));
@@ -499,9 +510,12 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const facts = createMemo<UnavailableFacts>(() =>
         readFacts({ opts, now: now(), dismissed: dismissed(), revoked: revoked() })
     );
+    // Messages held for the API are only visible and cancellable here (the old held zone is gone), so
+    // they are neither dismissed nor held back by the entry debounce: the panel is the way back to them.
+    const heldWaiting = () => opts.offline.held().length > 0;
     const descriptor = createMemo<UnavailableDescriptor | null>(() => {
         const d = resolveUnavailable(facts());
-        return isDismissed(d, dismissed()) ? null : d;
+        return isDismissed(d, dismissed()) && !heldWaiting() ? null : d;
     });
 
     useResetTimer(facts, () => setResetTick((n) => n + 1));
@@ -511,24 +525,21 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
 
     const acts: UnavailableActs = {
         dismissedWrite: (d) => writeDismissal(opts, d),
-        startAgent: () => void startAgent(opts, startBusy, setStartBusy, setStartRefused),
+        startAgent: () => void startAgent(opts, startBusy, setStartBusy, setRefused),
         copyDetails: (d) => {
             clearTimeout(copyTimer);
             copyUnavailableDetails(opts, d, setCopyState, (timer) => (copyTimer = timer));
         },
         upgradePlan: () => upgradePlan(opts),
         toggleDetails: () => setExpanded((was) => !was),
+        setRefused: (message) => setRefused(message),
     };
 
     const view = createMemo<AgentUnavailableView | null>(() => {
         const d = descriptor();
-        if (!d || !armed()) return null;
-        return buildView(
-            opts,
-            d,
-            { startBusy, expanded, copyState, startRefused },
-            acts
-        );
+        if (!d) return null;
+        if (!armed() && !heldWaiting()) return null;
+        return buildView(opts, d, { startBusy, expanded, copyState, refused }, acts);
     });
 
     return {
