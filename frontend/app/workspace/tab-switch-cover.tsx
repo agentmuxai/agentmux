@@ -40,7 +40,7 @@ function CoverSurface(props: { fading: boolean }): JSX.Element {
             // One duration for the state machine and the fade: the store decides when the fade is over.
             style={{ "transition-duration": `${TAB_SWITCH_COVER_FADE_MS}ms` }}
         >
-            <BrainSpinner />
+            <BrainSpinner flip />
         </div>
     );
 }

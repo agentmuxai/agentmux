@@ -936,8 +936,8 @@ $browser-nav-stack-below: 388px;
 
 // The loading mark in the nav bar (browser-nav-parts.tsx's LoadMark) shown for a load after the pane has painted: the
 // four blocks alone, no background of any kind, at 90% opacity (the operator's number), over the bar's own colour. It
-// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The spinner's own loading
-// animation (the blocks flipping) runs at this size.
+// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The mark is the fixed logo: it
+// does not turn (only the splash and the window-tab switch cover do, #49953).
 .browser-load-mark {
     flex: 0 0 auto;
     width: 20px;
@@ -955,16 +955,6 @@ $browser-nav-stack-below: 388px;
         width: 18px;
         height: 18px;
         opacity: 1;
-    }
-
-    // The blocks turn only while `is-turning` (browser-nav-parts.tsx's LoadMark). Paused, no frame is drawn for them: the
-    // always-running turn cost a style recalculation and a layout every frame, whatever the tab and the opacity.
-    .brain-spinner svg rect {
-        animation-play-state: paused;
-    }
-
-    &.is-turning .brain-spinner svg rect {
-        animation-play-state: running;
     }
 }
 
