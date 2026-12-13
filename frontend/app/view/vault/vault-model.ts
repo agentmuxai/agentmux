@@ -42,6 +42,9 @@ export class VaultViewModel {
     /** The export or import dialog, opened from the header. */
     transfer: Accessor<"export" | "import" | null>;
     openTransfer: (which: "export" | "import" | null) => void;
+    /** The "Add one-time code" panel, opened from the header. */
+    codes: Accessor<boolean>;
+    openCodes: (open: boolean) => void;
     /** The pane's width as the view last saw it, for the header's fit (the header is drawn at the chrome zoom, the pane is not). */
     setWidth: (px: number) => void;
     /** The header has no room for its own buttons: they sit in the pane instead. */
@@ -82,6 +85,9 @@ export class VaultViewModel {
         const [transfer, setTransfer] = createSignal<"export" | "import" | null>(null);
         this.transfer = transfer;
         this.openTransfer = setTransfer;
+        const [codes, setCodes] = createSignal(false);
+        this.codes = codes;
+        this.openCodes = setCodes;
         // Unknown until the view has been laid out: the full header, as before.
         const [width, setWidth] = createSignal(Infinity);
         this.setWidth = setWidth;

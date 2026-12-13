@@ -541,6 +541,46 @@ export const suggestPassphrase = () => call<{ passphrase: string }>("suggest_pas
 export const createEntry = (entry: NewVaultEntry) => call<{ id: string }>("create", { ...entry });
 export const updateEntry = (change: VaultEntryChange) => call<unknown>("update", { ...change });
 export const deleteEntry = (id: string) => call<unknown>("delete", { id });
+
+/** A login an authenticator account may belong to. Never a key. */
+export interface CodeMatch {
+    entry: string;
+    label: string;
+    site: string;
+    username: string;
+    /** It holds a one-time code key already: adding replaces it. */
+    has_code: boolean;
+    /** Flagged master: it takes no code key. */
+    master: boolean;
+}
+
+/** An account found in what the person gave: the issuer and account name only, never its key. */
+export interface CodeAccount {
+    id: string;
+    issuer: string;
+    account: string;
+    /** Why it can't be added; empty when it can. */
+    skipped: string;
+    matches: CodeMatch[];
+    /** The login that clearly fits, or empty. */
+    suggested: string;
+}
+
+export interface CodeFound {
+    token: string;
+    accounts: CodeAccount[];
+}
+
+export interface CodeCommitted {
+    added: { id: string; entry: string; label: string; replaced: boolean }[];
+    refused: { id: string; why: string }[];
+}
+
+/** The person's own "Add one-time code": what the pane read (links, exports, a pasted key) goes to srv, which keeps the
+ *  keys and answers with the accounts they belong to. No agent can reach these. */
+export const inspectCodes = (texts: string[]) => call<CodeFound>("code_inspect", { texts });
+export const commitCodes = (token: string, picks: { id: string; entry: string }[]) => call<CodeCommitted>("code_commit", { token, picks });
+export const cancelCodes = (token: string) => call<unknown>("code_cancel", { token }).catch(() => {});
 /** Puts an archived entry back where it was. */
 export const restoreArchived = (id: string) => call<unknown>("restore_archived", { id });
 /** Turns a lease off: the agent is asked again from its next sign-in. */

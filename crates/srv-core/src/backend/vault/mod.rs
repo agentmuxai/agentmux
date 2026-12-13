@@ -21,6 +21,7 @@ pub mod changes;
 pub mod card;
 pub mod card_fill;
 pub mod card_target;
+pub mod code_import;
 pub mod expiry;
 pub mod files;
 pub mod generate;
