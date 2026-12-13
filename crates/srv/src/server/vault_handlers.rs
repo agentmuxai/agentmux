@@ -414,6 +414,16 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::code_import::cancel(&text_arg(&body, "token"));
             Ok((json!({}), false))
         }
+        // The person's answer to an agent's request for a lease on a real account (the card in the Vault pane).
+        "lease_allow" => {
+            let limits = (body.get("hours").and_then(Value::as_i64).unwrap_or(0), body.get("cap").and_then(Value::as_i64).unwrap_or(0));
+            let issued = vault::lease_card::allow(store, &text_arg(&body, "id"), limits, agentmux_common::time::now_ms())?;
+            Ok((json!({ "lease": issued.lease.id }), true))
+        }
+        "lease_decline" => {
+            let declined = vault::lease_card::decline(store, &text_arg(&body, "id"), agentmux_common::time::now_ms())?;
+            Ok((json!({ "declined": declined }), true))
+        }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
 }
@@ -430,6 +440,7 @@ fn op_list(store: &Store) -> OpResult {
             "uses": vault::uses::uses().list(),
             "archived": vault::tidy::list(store)?,
             "leases": vault::leases::listed(store, agentmux_common::time::now_ms()),
+            "lease_asks": vault::lease_card::waiting(agentmux_common::time::now_ms()),
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,
