@@ -4,7 +4,7 @@
 import { motionAllowed, pulse } from "@/app/motion/primitives";
 import { Button } from "@/app/element/ui";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
-import { createEffect, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import type { Summary } from "./summary";
 import { goToSummaryRow } from "./summary-go";
 import type { PartId } from "./summary-kinds";
@@ -28,27 +28,35 @@ function pulseOnNewVaultRequest(summary: Accessor<Summary>, root: () => HTMLElem
 function SummaryButtons(props: { summary: Accessor<Summary>; recent: number; hasList: boolean; click: (first?: PartId) => void }): JSX.Element {
     // The badge's label counts the Vault's requests, as the Vault part's does: it is the operator's too while one waits.
     const vaultCount = () => props.summary().parts.find((p) => p.id === "vault")?.count ?? 0;
+    const partIds = createMemo(() => props.summary().parts.map((p) => p.id), [] as PartId[], {
+        equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
+    });
     return (
         <>
-            <For each={props.summary().parts}>
-                {(p) => (
-                    <Show when={p.count > 0}>
-                        <Button
-                            variant="chrome"
-                            icon={PART_ICON[p.id]}
-                            class={p.id === "agents" ? "status-summary__part" : "status-summary__part status-summary__part--waits"}
-                            data-part={p.id}
-                            data-tip={partTip(p.id, p.count)}
-                            aria-label={partTip(p.id, p.count)}
-                            aria-haspopup={props.hasList ? "dialog" : undefined}
-                            onClick={() => props.click(p.id === "agents" ? undefined : p.id)}
-                            data-operator-only={p.id === "vault" ? "" : undefined}
-                            data-operator-item={p.id === "vault" ? "" : undefined}
-                        >
-                            <span class="status-summary__count">{p.count}</span>
-                        </Button>
-                    </Show>
-                )}
+            {/* By part id: the summary is rebuilt on every refresh (every few seconds, and with each agent change), and a button
+                drawn anew under a resting pointer left its tip behind, anchored to an element that was gone. */}
+            <For each={partIds()}>
+                {(id) => {
+                    const part = () => props.summary().parts.find((p) => p.id === id);
+                    return (
+                        <Show when={(part()?.count ?? 0) > 0}>
+                            <Button
+                                variant="chrome"
+                                icon={PART_ICON[id]}
+                                class={id === "agents" ? "status-summary__part" : "status-summary__part status-summary__part--waits"}
+                                data-part={id}
+                                data-tip={partTip(id, part()!.count)}
+                                aria-label={partTip(id, part()!.count)}
+                                aria-haspopup={props.hasList ? "dialog" : undefined}
+                                onClick={() => props.click(id === "agents" ? undefined : id)}
+                                data-operator-only={id === "vault" ? "" : undefined}
+                                data-operator-item={id === "vault" ? "" : undefined}
+                            >
+                                <span class="status-summary__count">{part()!.count}</span>
+                            </Button>
+                        </Show>
+                    );
+                }}
             </For>
             <Show when={props.recent > 0}>
                 <Button
