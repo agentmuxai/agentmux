@@ -24,6 +24,7 @@ const hub = vi.hoisted(() => ({
     getCliLoginStatus: vi.fn(),
     openPane: vi.fn(),
     openLoginTerminal: vi.fn(),
+    getObject: vi.fn(),
     setProviderAuth: vi.fn(),
     ensureAccountDir: vi.fn(),
     upsertIdentityAccount: vi.fn(),
@@ -43,6 +44,14 @@ vi.mock("@/app/store/global", () => ({
         setProviderAuth: hub.setProviderAuth,
     }),
 }));
+// A sign-in terminal is a pane (never a window of the system's terminal): `openLoginTerminal` records what it was asked to run.
+vi.mock("@/app/store/block-layout-actions", () => ({
+    createBlock: async ({ meta }: { meta: Record<string, any> }) => {
+        await hub.openLoginTerminal(meta.cmd, meta["cmd:args"], meta["cmd:env"]);
+        return "blk";
+    },
+}));
+vi.mock("@/app/store/services", () => ({ ObjectService: { GetObject: (...a: unknown[]) => hub.getObject(...a) } }));
 vi.mock("./open-oauth-pane", () => ({ openOAuthBrowserPane: hub.openPane }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -97,7 +106,8 @@ beforeEach(() => {
     hub.cancelCliLogin.mockReset().mockResolvedValue(undefined);
     hub.getCliLoginStatus.mockReset().mockResolvedValue({ active: false, credential_changed: true });
     hub.openPane.mockReset().mockResolvedValue("pane");
-    hub.openLoginTerminal.mockReset().mockResolvedValue({ opened: true });
+    hub.openLoginTerminal.mockReset().mockResolvedValue(undefined);
+    hub.getObject.mockReset().mockResolvedValue({});
     hub.setProviderAuth.mockReset().mockResolvedValue(undefined);
     hub.ensureAccountDir.mockReset().mockResolvedValue(MINTED);
     hub.upsertIdentityAccount.mockReset().mockResolvedValue({});
@@ -480,8 +490,7 @@ describe("runProviderLogin", () => {
 
     it("an OAuth provider with no check command (Grok) is still asked through its credential file, not taken as signed in when its terminal closes", async () => {
         hub.ensureAccountDir.mockResolvedValue(MINTED);
-        hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 3 });
-        hub.getCliLoginStatus.mockResolvedValue({ active: false, credential_changed: false, terminal_open: false });
+        hub.getObject.mockRejectedValue(new Error("block not found"));
         hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
         const grok = { id: "grok", authType: "oauth", authLoginCommand: ["login"], authConfigDirEnvVar: "GROK_HOME", authCheckCommand: [], requiresLoginTty: true } as any;
 
@@ -494,10 +503,7 @@ describe("runProviderLogin", () => {
 
     it("a wizard sign-in with no status command (Hermes setup) is over when its terminal closes, not at once (task #49936)", async () => {
         hub.ensureAccountDir.mockResolvedValue({ accountId: "", dir: "" });
-        hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 7 });
-        hub.getCliLoginStatus
-            .mockResolvedValueOnce({ active: false, credential_changed: false, terminal_open: true })
-            .mockResolvedValue({ active: false, credential_changed: false, terminal_open: false });
+        hub.getObject.mockResolvedValueOnce({}).mockRejectedValue(new Error("block not found"));
         const hermes = {
             id: "hermes",
             authType: "cli-managed",
@@ -604,13 +610,9 @@ describe("runProviderLogin", () => {
     it("ends the wait within seconds when the person closes the sign-in terminal, instead of running out the five minutes", async () => {
         vi.useFakeTimers();
         hub.runCliLogin.mockResolvedValue(null);
-        hub.openLoginTerminal.mockResolvedValue({ opened: true, watch: 7 });
         hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
-        // The host reports the terminal open for two looks, then closed.
-        hub.getCliLoginStatus
-            .mockResolvedValueOnce({ active: false, credential_changed: false, generation: 1, terminal_open: true })
-            .mockResolvedValueOnce({ active: false, credential_changed: false, generation: 1, terminal_open: true })
-            .mockResolvedValue({ active: false, credential_changed: false, generation: 1, terminal_open: false });
+        // srv finds the pane open for two looks, then gone.
+        hub.getObject.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockRejectedValue(new Error("block not found"));
         const onTierChange = vi.fn();
 
         const promise = runProviderLogin({
@@ -625,16 +627,16 @@ describe("runProviderLogin", () => {
 
         // Resolved long before the five-minute deadline, and not as a timeout.
         await expect(promise).resolves.toBe("terminal-closed");
-        // Each look asks about the terminal this sign-in opened, by the number the host gave it.
-        expect(hub.getCliLoginStatus).toHaveBeenCalledWith(7);
-        expect(hub.getCliLoginStatus).not.toHaveBeenCalledWith(undefined);
+        // Each look asks srv about the pane this sign-in opened.
+        expect(hub.getObject).toHaveBeenCalledWith("block:blk");
+        expect(hub.openLoginTerminal).toHaveBeenCalledTimes(1);
     });
 
-    it("a terminal the host cannot report on (null, or no field) is not taken for closed", async () => {
+    it("a pane srv cannot answer about (any failure but \"not found\") is not taken for closed", async () => {
         vi.useFakeTimers();
         hub.runCliLogin.mockResolvedValue(null);
         hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
-        hub.getCliLoginStatus.mockResolvedValue({ active: false, credential_changed: false, generation: 1, terminal_open: null });
+        hub.getObject.mockRejectedValue(new Error("rpc timed out"));
 
         const promise = runProviderLogin({
             provider: claude,

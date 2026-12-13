@@ -43,8 +43,9 @@ describe("shouldPreselectContainer", () => {
         const byTheSetting: PreselectInput = { ...ok, templateType: "host", defaultContainer: true };
         expect(shouldPreselectContainer(byTheSetting)).toBe(true);
         expect(shouldPreselectContainer({ ...byTheSetting, containerByDefault: false })).toBe(false);
-        // A person's own choice, or the template's, still gets one.
-        expect(shouldPreselectContainer({ ...byTheSetting, containerByDefault: false, lastChoice: "container" })).toBe(true);
+        // A remembered Container is shared. It does not preselect a harness the catalog keeps on the host.
+        expect(shouldPreselectContainer({ ...byTheSetting, containerByDefault: false, lastChoice: "container" })).toBe(false);
+        // The template's own container suggestion still does.
         expect(shouldPreselectContainer({ ...ok, containerByDefault: false })).toBe(true);
     });
 

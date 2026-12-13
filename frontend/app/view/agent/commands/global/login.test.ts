@@ -361,7 +361,7 @@ describe("/login on the shared login-and-confirm core", () => {
         expect(await loginCommand.handler(ctx, "")).toEqual({
             kind: "error",
             message:
-                "/login: opened a terminal window, but no login was detected within 5 minutes. " +
+                "/login: opened the Sign in pane, but no login was detected within 5 minutes. " +
                 "Complete the login there, then run /login again.",
         });
     });

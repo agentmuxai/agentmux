@@ -173,6 +173,10 @@ fn spawn_piped_child(login: &Login) -> Option<tokio::process::Child> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Its own process group, so ending the sign-in can take what the CLI started with it (a wrapper's native binary
+    // keeps the callback port open otherwise, #49968).
+    #[cfg(unix)]
+    cmd.process_group(0);
     // On a headless server the login opens no browser of its own: the person signs in from the link in their page.
     crate::backend::pane_env::apply_no_local_browser(&mut cmd);
     // CREATE_NO_WINDOW: console-flash suppression, see crates/common/src/cli.rs
@@ -188,6 +192,9 @@ fn spawn_piped_child(login: &Login) -> Option<tokio::process::Child> {
                 pid = ?c.id(),
                 "auth.spawn: child started"
             );
+            if let Some(pid) = c.id() {
+                mgr.attach_pty_pid(session_id, pid);
+            }
             c
         }
         Err(e) => {
