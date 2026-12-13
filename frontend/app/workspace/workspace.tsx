@@ -489,7 +489,7 @@ function WorkspaceElem(): JSX.Element {
                                 return (
                                 <div
                                     ref={(el) => tabEls.set(tid, el)}
-                                    class="flex flex-row h-full w-full"
+                                    class="flex flex-row h-full w-full" data-theme-scope={tid === displayTabId() ? "" : undefined}
                                     style={{
                                         // Absolutely positioned, stacked on top of each other,
                                         // filling the relative-positioned parent above — NOT a

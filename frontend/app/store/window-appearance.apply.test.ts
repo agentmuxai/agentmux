@@ -102,6 +102,28 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe("scoped first frame (section 4.8)", () => {
+    it("themes the on-screen scopes in the click, then hoists the theme to <html> after the paint", async () => {
+        const header = document.createElement("div");
+        header.setAttribute("data-theme-scope", "");
+        const tab = document.createElement("div");
+        tab.setAttribute("data-theme-scope", "");
+        document.body.append(header, tab);
+        try {
+            applyTheme("omarchy-lupine");
+            expect(header.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(tab.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(root.hasAttribute("data-theme")).toBe(false);
+            await paint();
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(header.hasAttribute("data-theme")).toBe(false);
+            expect(tab.hasAttribute("data-theme")).toBe(false);
+        } finally {
+            header.remove();
+            tab.remove();
+        }
+    });
+});
 describe("applyTheme (phase A and phase B)", () => {
     it("writes the CSS theme in the click, settles the JS theme after the paint, then writes it once", async () => {
         applyTheme("omarchy-nord");

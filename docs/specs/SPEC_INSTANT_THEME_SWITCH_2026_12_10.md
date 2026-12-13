@@ -199,3 +199,19 @@ Record before/after in this spec's "Result" section when the build lands; today'
 ## 9. Out of scope
 
 Theme colours and the theme list; the settings schema; window opacity; the settings pane's write path (`setconfig`) beyond routing it through `applyTheme`; and any change to the window tab switch, pane tab switch or the kept-laid-out tab policy.
+
+## 8. Result
+
+Measured on a Linux testbed dev build, one window, 4 tabs and 32 panes (16 transcript agents, 4 terminals, an Agent, a CPU and a Swarm pane; 3 agents streaming), 20 theme clicks plus a 24-click burst. Absolute times are inflated by the dev build and the streaming agents; read before against after.
+
+| | Before Phase A | Phase A only |
+|---|---|---|
+| Press → the theme is on screen (the swap) | 777 ms | **41 ms** |
+| Press → the second animation frame after the swap (the painted frame) | 913 ms median, 2276 p95 | 921 ms median, 1872 p95 |
+| Swap → the painted frame | 139 ms | 870 ms |
+| Forced style and layout in the click's frame | 0 | 0 |
+| Burst of 24 clicks | 35.7 s, 11 swaps seen, ended on the right theme | 42.3 s, 24 swaps seen, ended on the right theme |
+
+The click switch is instant after Phase A, but the frame that shows it still waits on the restyle of every laid-out tab (the browser restyles all four tabs' subtrees at the root attribute change). That is the case §4.8 exists for, so Phase B's first piece is the scoped first frame: Phase A writes the attributes on the window header, the displayed tab's container, the status bar and the window background, and Phase B hoists them to `<html>` after the painted frame. The palette table (§4.4) and the visibility-gated deferral (§4.5) remain the next pieces, and the measurement is repeated after each.
+
+The burst's persistence could not be read from the settings (a window's own theme is stored in the window object's meta, which the settings reader does not show); the store's own restart tests save and restore that meta, and the frontend tests cover the last click of a burst being the one written.

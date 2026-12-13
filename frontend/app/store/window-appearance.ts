@@ -119,21 +119,57 @@ function displayedPaneCount(): number {
     return getObjectValue<Tab>(makeORef("tab", tabId))?.blockids?.length ?? 0;
 }
 
-/** Writes the CSS theme on <html>, only the attributes whose value changes. No reads, no layout. */
+/**
+ * The elements the first frame is scoped to (spec §4.8): the window header, the displayed tab's
+ * container, the status bar, and the window background. Setting the theme attributes here in the
+ * click task restyles only what is on screen; the hidden window tabs are restyled once, after the
+ * themed frame, by {@link hoistDocumentTheme}.
+ */
+function themeScopes(): HTMLElement[] {
+    if (typeof document === "undefined") return [];
+    return Array.from(document.querySelectorAll<HTMLElement>("[data-theme-scope]"));
+}
+
+function applyThemeAttrs(el: Element, theme: string): void {
+    if (el.getAttribute("data-theme") !== theme) el.setAttribute("data-theme", theme);
+    if (isLightTheme(theme)) {
+        if (el.getAttribute("data-theme-polarity") !== "light") el.setAttribute("data-theme-polarity", "light");
+    } else if (el.hasAttribute("data-theme-polarity")) {
+        el.removeAttribute("data-theme-polarity");
+    }
+}
+
+function clearThemeAttrs(el: Element): void {
+    el.removeAttribute("data-theme");
+    el.removeAttribute("data-theme-polarity");
+}
+
+/**
+ * Writes the theme attributes for the next frame: on the scoped elements when the shell is mounted,
+ * else on `<html>`. `data-skin` stays on `<html>` (it is constant, so it restyles nothing on a click).
+ * No reads, no layout (spec §4.8).
+ */
 function writeDocumentTheme(theme: string): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
     if (!root) return;
-    if (root.getAttribute("data-theme") !== theme) root.setAttribute("data-theme", theme);
-    // The Omarchy skin's shape layer (themes/omarchy/_skin.scss) goes with every theme.
     if (root.getAttribute("data-skin") !== "omarchy") root.setAttribute("data-skin", "omarchy");
-    // Generic light/dark polarity marker, independent of which specific theme is active — see LIGHT_THEME_IDS.
-    if (isLightTheme(theme)) {
-        if (root.getAttribute("data-theme-polarity") !== "light") root.setAttribute("data-theme-polarity", "light");
-    } else if (root.hasAttribute("data-theme-polarity")) {
-        root.removeAttribute("data-theme-polarity");
+    const scopes = themeScopes();
+    if (scopes.length === 0) {
+        applyThemeAttrs(root, theme);
+    } else {
+        for (const el of scopes) applyThemeAttrs(el, theme);
     }
     appliedTheme = theme;
+}
+
+/** Phase B: the whole document takes the theme, so hidden window tabs restyle once, after the paint. */
+function hoistDocumentTheme(theme: string): void {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    if (!root) return;
+    applyThemeAttrs(root, theme);
+    for (const el of themeScopes()) clearThemeAttrs(el);
 }
 
 /**
@@ -172,6 +208,9 @@ function settleTheme(generation: number, theme: string, timing?: ThemeTiming): v
     }
     timing?.settleStarted();
     const began = performance.now();
+    // The themed frame is on screen: let the whole document take it now, so hidden
+    // window tabs restyle once, off the click's frame (spec §4.8).
+    hoistDocumentTheme(theme);
     markWindowThemeSettled(theme);
     const settleTaskMs = performance.now() - began;
     timing?.settled(settleTaskMs);
