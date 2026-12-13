@@ -84,6 +84,19 @@ fn one_source(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
     }
 }
 
+/// Parse one source and pick the session the score names: a file holds one, a database or an export holds
+/// many.
+pub fn parse_session(tool: Tool, path: &Path, session_id: &str) -> Result<Session, String> {
+    let sessions = parse(tool, path)?;
+    if sessions.len() == 1 {
+        return sessions.into_iter().next().ok_or_else(|| "the source holds no session".to_string());
+    }
+    sessions
+        .into_iter()
+        .find(|session| session.session_id == session_id)
+        .ok_or_else(|| format!("the source no longer holds session {session_id}"))
+}
+
 /// A session's id before its file is read, from the path the tool named it with.
 pub fn session_id_of(tool: Tool, path: &Path) -> String {
     match tool {

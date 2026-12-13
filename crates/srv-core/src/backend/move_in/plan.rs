@@ -25,6 +25,8 @@ pub const LAST_JSON: &str = "last.json";
 pub const PLAN_NDJSON: &str = "plan.ndjson";
 /// The inventory the panel showed, as it was returned.
 pub const INVENTORY_JSON: &str = "inventory.json";
+/// The report of the plan's import, when one has run.
+pub const INGEST_REPORT: &str = "ingest-report.json";
 
 /// The plan format's version. A reader that finds another one refuses it rather than guessing.
 pub const PLAN_VERSION: u32 = 1;
@@ -198,6 +200,19 @@ pub fn read_last(data_dir: &Path) -> Option<Inventory> {
 /// The inventory of one plan, read back from its folder.
 pub fn read(data_dir: &Path, plan_id: &str) -> Option<Inventory> {
     let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(INVENTORY_JSON)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Write an import's report beside its plan, so the panel can show what a finished run did.
+pub fn write_ingest_report(data_dir: &Path, plan_id: &str, report: &super::ingest::Report) -> std::io::Result<()> {
+    let dir = plan_dir(data_dir, plan_id);
+    std::fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join(INGEST_REPORT), serde_json::to_string_pretty(report)?.as_bytes())
+}
+
+/// The import report of a plan, when one ran.
+pub fn read_ingest_report(data_dir: &Path, plan_id: &str) -> Option<super::ingest::Report> {
+    let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(INGEST_REPORT)).ok()?;
     serde_json::from_str(&text).ok()
 }
 

@@ -130,6 +130,38 @@ describe("MoveInView dry run", () => {
         expect(scss).toContain("overflow-x: auto;");
     });
 
+    it("imports the sessions and shows what the run did", async () => {
+        const ingest = {
+            ok: true,
+            planId: "1-2",
+            report: {
+                planId: "1-2",
+                imported: 3,
+                skipped: 1,
+                appended: 0,
+                failed: [],
+                withheld: [{ tool: "claude_code", sessionId: "s1", path: "/p", line: 1 }],
+                bytes: 100,
+            },
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : u.endsWith("/api/v1/move-in/ingest") ? ingest : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(container.querySelector(".move-in-run") as HTMLButtonElement);
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Import these sessions"));
+        await settle();
+        await settle();
+        expect(getByText("3 imported · 1 already there · 0 updated · 0 failed")).toBeTruthy();
+        expect(getByText("1 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
+    });
+
     it("registers as a native pane tab with its label and icon", () => {
         expect(moveInPaneTab.view).toBe("move-in");
         expect(moveInPaneTab.label).toBe("Bring your history in");
