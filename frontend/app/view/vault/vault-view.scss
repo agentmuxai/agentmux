@@ -1270,10 +1270,18 @@
     gap: var(--space-1);
 }
 
+// The name and the "Test account" badge wrap in a narrow pane instead of clipping the badge (the macOS look check).
 .vault-leases__what {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
+    min-width: 0;
+}
+
+.vault-leases__name {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .vault-in-vault {
