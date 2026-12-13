@@ -140,7 +140,9 @@ async fn probe_stdio(config: &Value) -> ProbeResult {
 
     // An arbitrary command from MCP server config — third-party by definition. Through the one factory: a bare `npx` is
     // found as its `.cmd` shim on Windows, the shim is resolved, and CREATE_NO_WINDOW is set.
-    let mut cmd = crate::backend::pane_env::make_external_cli_cmd(command);
+    // The config's own PATH (a virtualenv, a tool folder) decides which `python` a bare command is, as it does when the agent starts the server.
+    let own_path = env.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH")).map(|(_, v)| v.as_str());
+    let mut cmd = crate::backend::pane_env::make_external_cli_cmd_in(command, own_path);
     cmd.args(&args)
         .envs(env)
         .stdin(Stdio::piped())

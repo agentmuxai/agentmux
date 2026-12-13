@@ -23,7 +23,13 @@ enum ResolvedShim {
 /// extract the real entry point and invoke it directly (either `node <script>`
 /// for JS shims or the target `.exe` directly for native-binary shims).
 pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
-    let cmd = build_cli_cmd(cli_path);
+    make_cli_cmd_in(cli_path, None)
+}
+
+/// [`make_cli_cmd`] for a caller that gives the program its own PATH after this call (an MCP server's config `env`): a bare
+/// name is looked for on that PATH first, then on srv's own (see [`resolve_cli_spawn_target_in`]).
+pub fn make_cli_cmd_in(cli_path: &str, path_var: Option<&str>) -> tokio::process::Command {
+    let cmd = build_cli_cmd(cli_path, path_var);
     // CREATE_NO_WINDOW: the host + launcher are GUI-subsystem and srv is
     // launched windowless, so a console-subsystem child (node, claude.exe,
     // cmd.exe) spawned without this flag forces Windows to allocate a fresh
@@ -102,17 +108,19 @@ fn is_runnable_file(p: &std::path::Path) -> bool {
     p.is_file()
 }
 
-/// A bare program name (`npx`, `node`, `agy`) as the file a Windows start runs: the first match on the effective PATH.
+/// A bare program name (`npx`, `node`, `agy`) as the file a Windows start runs: the first match on `path_var` (the PATH the
+/// program is to run with, when the caller has one), else on the effective PATH.
 /// `CreateProcess` finds only `.exe` files, so a `.cmd` shim named without its extension would not start at all.
 /// `None` for a name that holds a folder or is not found (it is then started as given, and the start says why it failed).
 #[cfg(windows)]
-fn bare_name_on_path(cli_path: &str) -> Option<String> {
-    find_cli(cli_path).map(|p| p.to_string_lossy().into_owned())
+fn bare_name_on_path(cli_path: &str, path_var: Option<&str>) -> Option<String> {
+    let own = path_var.and_then(|p| find_on_path(cli_path, p).into_iter().next());
+    own.or_else(|| find_cli(cli_path)).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Resolve `cli_path` to a runnable `Command` (the `.cmd`/`.bat` shim parsing
 /// on Windows). `make_cli_cmd` wraps this to apply `CREATE_NO_WINDOW`.
-fn build_cli_cmd(cli_path: &str) -> tokio::process::Command {
+fn build_cli_cmd(cli_path: &str, path_var: Option<&str>) -> tokio::process::Command {
     // `None` means the `.cmd` shim didn't match either known npm shape — fall
     // back to spawning the raw path directly. For a `tokio::process::Command`
     // (piped stdio, no PTY) this has the pre-existing, already-documented
@@ -122,7 +130,7 @@ fn build_cli_cmd(cli_path: &str) -> tokio::process::Command {
     // PTY-specific and why this fallback must NOT be `cmd.exe /C` (that's
     // exactly as broken here as the raw path, so there's nothing to gain by
     // routing through it explicitly).
-    let (program, args) = resolve_cli_spawn_target(cli_path)
+    let (program, args) = resolve_cli_spawn_target_in(cli_path, path_var)
         .unwrap_or_else(|| (cli_path.to_string(), Vec::new()));
     let mut cmd = tokio::process::Command::new(&program);
     cmd.args(&args);
@@ -150,8 +158,17 @@ fn build_cli_cmd(cli_path: &str) -> tokio::process::Command {
 /// stdio fidelity but doesn't hang; `run_cli_login_pty` (real ConPTY) must
 /// fail fast instead of attempting a doomed spawn.
 pub fn resolve_cli_spawn_target(cli_path: &str) -> Option<(String, Vec<String>)> {
+    resolve_cli_spawn_target_in(cli_path, None)
+}
+
+/// [`resolve_cli_spawn_target`] for a program that runs with a PATH of its own (`path_var`): on Windows a bare name is looked
+/// for on that PATH first, so an MCP server's `env.PATH` naming a virtualenv finds that `python`, not srv's. Elsewhere the
+/// start itself searches the PATH the child is given, so `path_var` changes nothing.
+pub fn resolve_cli_spawn_target_in(cli_path: &str, path_var: Option<&str>) -> Option<(String, Vec<String>)> {
+    #[cfg(not(windows))]
+    let _ = path_var;
     #[cfg(windows)]
-    let found = bare_name_on_path(cli_path);
+    let found = bare_name_on_path(cli_path, path_var);
     #[cfg(windows)]
     let cli_path = found.as_deref().unwrap_or(cli_path);
     #[cfg(windows)]
@@ -389,6 +406,20 @@ mod tests {
     }
 
     /// A missing CLI is started as given, so the start fails with the system's own "not found" and nothing is guessed.
+    #[test]
+    fn a_bare_name_is_found_on_the_programs_own_path_first() {
+        let own = tempfile::tempdir().unwrap();
+        let tool = own.path().join("agentmux-own-path-tool.exe");
+        std::fs::write(&tool, b"").unwrap();
+        let own_path = own.path().to_string_lossy().into_owned();
+        let (program, args) = resolve_cli_spawn_target_in("agentmux-own-path-tool", Some(&own_path)).expect("a bare name resolves");
+        assert_eq!(std::path::PathBuf::from(program), tool);
+        assert!(args.is_empty());
+        // Without that PATH the name is on no PATH of srv's, so it is started as given.
+        let (program, _) = resolve_cli_spawn_target_in("agentmux-own-path-tool", None).expect("a bare name resolves");
+        assert_eq!(program, "agentmux-own-path-tool");
+    }
+
     #[test]
     fn a_missing_bare_name_is_started_as_given() {
         let (program, args) = resolve_cli_spawn_target("agentmux-no-such-cli-xyz").expect("a bare name always resolves");
