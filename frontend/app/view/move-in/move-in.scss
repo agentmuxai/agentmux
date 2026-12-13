@@ -230,6 +230,38 @@
     border-top: 1px solid var(--border-color);
 }
 
+.move-in-domains {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+.move-in-domain {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-domain-name {
+    width: 18ch;
+    padding: var(--space-1);
+    color: inherit;
+    background: var(--main-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-weight: 600;
+}
+
+.move-in-domain-flag {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: baseline;
+    cursor: pointer;
+}
+
 .move-in-report {
     margin-top: var(--space-2);
 }

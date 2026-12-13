@@ -67,6 +67,55 @@ type ImportReport = {
     bytes: number;
 };
 
+/** One session in a domain, as the map names it in the store. */
+type DomainSession = {
+    tool: string;
+    sessionId: string;
+    path: string;
+    cwd: string | null;
+    startedMs: number | null;
+    endedMs: number | null;
+    messages: number;
+};
+
+/** One group of the person's work, with the evidence that decided it (§8). */
+type Domain = {
+    id: string;
+    name: string;
+    key: string;
+    folders: string[];
+    sessions: DomainSession[];
+    firstMs: number | null;
+    lastMs: number | null;
+    confidence: "clear" | "mixed" | "weak";
+    private: boolean;
+    skipped: boolean;
+};
+
+type DomainState = { version: number; planId: string; updatedMs: number; domains: Domain[] };
+
+/** An edit the person makes to the map. */
+type DomainEdit =
+    | { op: "rename"; id: string; name: string }
+    | { op: "private"; id: string; value: boolean }
+    | { op: "skip"; id: string; value: boolean }
+    | { op: "merge"; from: string; into: string }
+    | { op: "move"; tool: string; session_id: string; to: string }
+    | { op: "split"; id: string; name: string; sessions: DomainSession[] }
+    | { op: "add"; name: string };
+
+/** The plan's domains, built on first ask and then read back with the person's edits. */
+async function loadDomains(planId: string): Promise<DomainState> {
+    const answer = await post<{ ok: true; domains: DomainState }>("/api/v1/move-in/domains", { planId });
+    return answer.domains;
+}
+
+/** Apply one edit to the map and return the state it left. */
+async function editDomains(planId: string, edit: DomainEdit): Promise<DomainState> {
+    const answer = await post<{ ok: true; domains: DomainState }>("/api/v1/move-in/domains/edit", { planId, edit });
+    return answer.domains;
+}
+
 /** POST a JSON body to srv and return its answer, or the reason it refused. */
 async function post<T>(route: string, body: unknown): Promise<T> {
     const res = await fetch(`${getWebServerEndpoint()}${route}`, {
@@ -99,11 +148,19 @@ async function importPlan(planId: string): Promise<ImportReport> {
 }
 
 /** Show the last dry run and import when the pane opens after one. */
-async function restoreLast(setInventory: (value: Inventory) => void, setReport: (value: ImportReport) => void): Promise<void> {
+async function restoreLast(
+    setInventory: (value: Inventory) => void,
+    setReport: (value: ImportReport) => void,
+    setDomains: (value: DomainState) => void,
+): Promise<void> {
     try {
-        const last = await post<{ ok: true; inventory: Inventory | null; ingest: ImportReport | null }>("/api/v1/move-in/status", {});
+        const last = await post<{ ok: true; inventory: Inventory | null; ingest: ImportReport | null; domains: DomainState | null }>(
+            "/api/v1/move-in/status",
+            {},
+        );
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
+        if (last.domains) setDomains(last.domains);
     } catch {
         // No last run is not an error.
     }
@@ -217,6 +274,7 @@ function InventoryPanel(props: {
     plan: PlanPaths | null;
     report: ImportReport | null;
     ingesting: boolean;
+    domains: ReturnType<typeof useDomains>;
     onImport: () => void;
     onAgain: () => void;
 }): JSX.Element {
@@ -263,6 +321,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
+            <DomainsPanel domains={props.domains} />
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
                 <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
@@ -291,6 +350,31 @@ function ProblemsList(props: { problems: Problem[] }): JSX.Element {
     );
 }
 
+/** The map's state and its two calls. */
+function useDomains(planId: () => string, setError: (value: string | null) => void) {
+    const [state, setState] = createSignal<DomainState | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    const build = async () => {
+        setBusy(true);
+        setError(null);
+        try {
+            setState(await loadDomains(planId()));
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        } finally {
+            setBusy(false);
+        }
+    };
+    const edit = async (change: DomainEdit) => {
+        try {
+            setState(await editDomains(planId(), change));
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        }
+    };
+    return { state, setState, busy, build, edit };
+}
+
 /** The panel's state and the calls it makes: the stores, the last run, and a new one. */
 function usePanel(ctx: PaneTabHostContext) {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
@@ -304,6 +388,7 @@ function usePanel(ctx: PaneTabHostContext) {
     const [loaded, setLoaded] = createSignal(false);
     const [ingesting, setIngesting] = createSignal(false);
     const [report, setReport] = createSignal<ImportReport | null>(null);
+    const domains = useDomains(() => inventory()?.planId ?? "", setError);
 
     onMount(() => {
         void (async () => {
@@ -316,7 +401,7 @@ function usePanel(ctx: PaneTabHostContext) {
                 setError(String(e instanceof Error ? e.message : e));
             }
             // A panel opened after a dry run shows that run rather than an empty form.
-            await restoreLast(setInventory, setReport);
+            await restoreLast(setInventory, setReport, domains.setState);
             setLoaded(true);
         })();
         ctx.setMeta({ "move-in:step": 1 }).catch(() => {});
@@ -383,6 +468,7 @@ function usePanel(ctx: PaneTabHostContext) {
         canRun: () => chosen().size > 0,
         ingesting,
         report,
+        domains,
         toggle,
         addFolder,
         run,
@@ -448,6 +534,90 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
     );
 }
 
+/** The map: one row per domain, with the evidence, and the edits that need no second pick. */
+function DomainsPanel(props: {
+    domains: { state: () => DomainState | null; busy: () => boolean; build: () => void; edit: (edit: DomainEdit) => void };
+}): JSX.Element {
+    return (
+        <div class="move-in-domains">
+            <h2>{t("moveIn.domains.title")}</h2>
+            <Show
+                when={props.domains.state()}
+                fallback={
+                    <>
+                        <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
+                        <div class="move-in-actions">
+                            <button type="button" class="move-in-run" disabled={props.domains.busy()} onClick={props.domains.build}>
+                                {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
+                            </button>
+                        </div>
+                    </>
+                }
+            >
+                {(state) => (
+                    <For each={state().domains}>
+                        {(domain) => <DomainRow domain={domain} onEdit={props.domains.edit} />}
+                    </For>
+                )}
+            </Show>
+        </div>
+    );
+}
+
+/** One domain: its name (editable), the evidence, and whether it is included or private. */
+function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => void }): JSX.Element {
+    const [name, setName] = createSignal(props.domain.name);
+    const save = () => {
+        const next = name().trim();
+        if (next && next !== props.domain.name) props.onEdit({ op: "rename", id: props.domain.id, name: next });
+        else setName(props.domain.name);
+    };
+    return (
+        <div class="move-in-domain">
+            <input
+                class="move-in-domain-name"
+                value={name()}
+                aria-label={t("moveIn.domains.rename")}
+                onInput={(e) => setName(e.currentTarget.value)}
+                onBlur={save}
+                onKeyDown={(e) => {
+                    if (e.key === "Enter") save();
+                }}
+            />
+            <span classList={{ "move-in-badge": true, ["is-" + props.domain.confidence]: true }}>
+                {t("moveIn.domains.confidence." + props.domain.confidence)}
+            </span>
+            <span class="move-in-muted">
+                {t("moveIn.domains.evidence", {
+                    count: String(props.domain.sessions.length),
+                    folders: String(props.domain.folders.length),
+                    from: formatDay(props.domain.firstMs),
+                    to: formatDay(props.domain.lastMs),
+                })}
+            </span>
+            <label class="move-in-domain-flag">
+                <input
+                    type="checkbox"
+                    checked={!props.domain.skipped}
+                    onChange={(e) => props.onEdit({ op: "skip", id: props.domain.id, value: !e.currentTarget.checked })}
+                />
+                {t("moveIn.domains.include")}
+            </label>
+            <label class="move-in-domain-flag">
+                <input
+                    type="checkbox"
+                    checked={props.domain.private}
+                    onChange={(e) => props.onEdit({ op: "private", id: props.domain.id, value: e.currentTarget.checked })}
+                />
+                {t("moveIn.domains.private")}
+            </label>
+            <Show when={props.domain.folders.length > 0}>
+                <span class="move-in-path">{props.domain.folders.join(" · ")}</span>
+            </Show>
+        </div>
+    );
+}
+
 function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
     const panel = usePanel(props.ctx);
 
@@ -488,6 +658,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                         plan={panel.plan()}
                         report={panel.report()}
                         ingesting={panel.ingesting()}
+                        domains={panel.domains}
                         onImport={() => void panel.importAll()}
                         onAgain={panel.reset}
                     />

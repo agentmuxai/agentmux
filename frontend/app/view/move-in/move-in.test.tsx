@@ -162,6 +162,62 @@ describe("MoveInView dry run", () => {
         expect(getByText("1 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
     });
 
+    it("groups the work by folder and keeps an edit", async () => {
+        const domains = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        const edited = { ...domains, domains: [{ ...domains.domains[0], skipped: true }] };
+        let edited_calls = 0;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/domains/edit")
+                    ? (edited_calls += 1, { ok: true, domains: edited })
+                    : u.endsWith("/api/v1/move-in/domains")
+                      ? { ok: true, domains }
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(container.querySelector(".move-in-run") as HTMLButtonElement);
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        expect((container.querySelector(".move-in-domain-name") as HTMLInputElement).value).toBe("Site");
+        expect(getByText("1 sessions · 1 folders · 1970-01-01 to 1970-01-01")).toBeTruthy();
+        const include = container.querySelector(".move-in-domain-flag input") as HTMLInputElement;
+        expect(include.checked).toBe(true);
+        fireEvent.click(include);
+        await settle();
+        expect(edited_calls).toBe(1);
+        expect((container.querySelector(".move-in-domain-flag input") as HTMLInputElement).checked).toBe(false);
+    });
+
     it("registers as a native pane tab with its label and icon", () => {
         expect(moveInPaneTab.view).toBe("move-in");
         expect(moveInPaneTab.label).toBe("Bring your history in");

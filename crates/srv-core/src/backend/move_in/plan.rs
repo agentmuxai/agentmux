@@ -27,6 +27,8 @@ pub const PLAN_NDJSON: &str = "plan.ndjson";
 pub const INVENTORY_JSON: &str = "inventory.json";
 /// The report of the plan's import, when one has run.
 pub const INGEST_REPORT: &str = "ingest-report.json";
+/// The plan's domain map and the person's edits to it.
+pub const DOMAINS_JSON: &str = "domains.json";
 
 /// The plan format's version. A reader that finds another one refuses it rather than guessing.
 pub const PLAN_VERSION: u32 = 1;
@@ -219,6 +221,19 @@ pub fn write_ingest_report(data_dir: &Path, plan_id: &str, report: &super::inges
     let dir = plan_dir(data_dir, plan_id);
     std::fs::create_dir_all(&dir)?;
     write_atomic(&dir.join(INGEST_REPORT), serde_json::to_string_pretty(report)?.as_bytes())
+}
+
+/// Write the plan's domain map beside it.
+pub fn write_domains(data_dir: &Path, state: &super::domains::DomainState) -> std::io::Result<()> {
+    let dir = plan_dir(data_dir, &state.plan_id);
+    std::fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join(DOMAINS_JSON), serde_json::to_string_pretty(state)?.as_bytes())
+}
+
+/// The plan's domain map, when one was built.
+pub fn read_domains(data_dir: &Path, plan_id: &str) -> Option<super::domains::DomainState> {
+    let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(DOMAINS_JSON)).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// The import report of a plan, when one ran.

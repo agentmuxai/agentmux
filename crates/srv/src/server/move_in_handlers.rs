@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
-use crate::backend::move_in::{ingest, inventory, plan, stores};
+use crate::backend::move_in::{domains, ingest, inventory, plan, stores};
 use crate::server::AppState;
 
 /// What the panel sends for a dry run. Every field is optional: the panel sends what the person chose, and
@@ -46,6 +46,24 @@ pub(crate) struct DryRunBody {
 pub(crate) struct IngestBody {
     #[serde(default)]
     plan_id: String,
+}
+
+/// What the panel sends to group the work: the plan, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DomainsBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
+/// What the panel sends to change the map: the plan, and the edit.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DomainsEditBody {
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default)]
+    edit: Option<domains::Edit>,
 }
 
 fn fail(status: StatusCode, why: &str) -> Response {
@@ -160,19 +178,71 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     }
 }
 
+/// The plan's domains (§8): built once from the dry run's folders, then read back with the person's edits.
+pub(crate) async fn handle_domains(_state: State<AppState>, Json(body): Json<DomainsBody>) -> Response {
+    let data_dir = get_mux_data_dir();
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let plan_id = if body.plan_id.trim().is_empty() {
+            plan::last_plan_id(&data_dir).ok_or("there is no dry run to group; run one first")?
+        } else {
+            body.plan_id.trim().to_string()
+        };
+        if let Some(state) = plan::read_domains(&data_dir, &plan_id) {
+            return Ok(json!({ "ok": true, "planId": plan_id, "domains": state }));
+        }
+        let inventory = plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
+        let state = domains::build(&inventory, agentmux_common::time::now_ms());
+        plan::write_domains(&data_dir, &state).map_err(|e| format!("the map could not be written: {e}"))?;
+        Ok(json!({ "ok": true, "planId": plan_id, "domains": state }))
+    })
+    .await;
+    match joined {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the map failed: {e}")),
+    }
+}
+
+/// One edit to the map: rename, mark private or skipped, merge, move a session, split or add.
+pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Json<DomainsEditBody>) -> Response {
+    let data_dir = get_mux_data_dir();
+    let Some(edit) = body.edit else {
+        return fail(StatusCode::BAD_REQUEST, "an edit is needed");
+    };
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let plan_id = if body.plan_id.trim().is_empty() {
+            plan::last_plan_id(&data_dir).ok_or("there is no dry run to group")?
+        } else {
+            body.plan_id.trim().to_string()
+        };
+        let mut state = plan::read_domains(&data_dir, &plan_id).ok_or("build the map first")?;
+        domains::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
+        state.updated_ms = agentmux_common::time::now_ms();
+        plan::write_domains(&data_dir, &state).map_err(|e| format!("the map could not be written: {e}"))?;
+        Ok(json!({ "ok": true, "planId": plan_id, "domains": state }))
+    })
+    .await;
+    match joined {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the change failed: {e}")),
+    }
+}
+
 /// The last dry run's inventory, for a panel that opens after one ran.
 pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
     let data_dir = get_mux_data_dir();
     let joined = tokio::task::spawn_blocking(move || {
         plan::read_last(&data_dir).map(|inventory| {
             let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
-            (inventory, report)
+            let domains = plan::read_domains(&data_dir, &inventory.plan_id);
+            (inventory, report, domains)
         })
     })
     .await;
     match joined {
-        Ok(Some((inventory, report))) => Json(json!({ "ok": true, "inventory": inventory, "ingest": report })).into_response(),
-        Ok(None) => Json(json!({ "ok": true, "inventory": null, "ingest": null })).into_response(),
+        Ok(Some((inventory, report, domains))) => Json(json!({ "ok": true, "inventory": inventory, "ingest": report, "domains": domains })).into_response(),
+        Ok(None) => Json(json!({ "ok": true, "inventory": null, "ingest": null, "domains": null })).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
     }
 }
