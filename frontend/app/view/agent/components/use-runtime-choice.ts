@@ -116,10 +116,11 @@ export function useRuntimeChoice(
         storeLastRuntime(v);
     };
 
-    // A container is preferred (last choice, or the template's) but Docker or the image check has not answered:
-    // the host steps would flash up and then be skipped, so they wait.
+    // A container is preferred (a remembered Container on a harness that defaults to one, or the template's) but
+    // Docker or the image check has not answered: the host steps would flash up and then be skipped, so they wait.
+    // A remembered Container does not count for a harness with containerByDefault false.
     const prefersContainer = () =>
-        isContainerAgentMode(lastRuntime) ||
+        (isContainerAgentMode(lastRuntime) && containerByDefault()) ||
         (lastRuntime !== "host" && (isContainerAgentType(template.agent_type) || (lastRuntime == null && defaultContainer() && containerByDefault())));
     const deciding = () => {
         if (draft.runtimeTouched || !prefersContainer() || !containerSupported()) return false;

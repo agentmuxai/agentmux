@@ -10,7 +10,7 @@ describe("applyOutcome", () => {
     it("says so when the person closed the sign-in terminal, instead of leaving the panel with no result", () => {
         const setError = vi.fn();
         applyOutcome({ setError } as never, "terminal-closed", false);
-        expect(setError).toHaveBeenCalledWith(expect.stringMatching(/terminal was closed before a login was detected/));
+        expect(setError).toHaveBeenCalledWith(expect.stringMatching(/Sign in pane was closed before a login was detected/));
     });
 
     it("shows an error for every outcome that did not sign in", () => {

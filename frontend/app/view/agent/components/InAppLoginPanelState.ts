@@ -43,7 +43,7 @@ export function phaseText(phase: InAppLoginPhase, providerLabel: string): string
         case "fallback":
             return "No sign-in link appeared — trying your existing login, then a terminal…";
         case "terminal-polling":
-            return "A terminal window opened — finish the login there.";
+            return "The Sign in pane opened — finish the login there.";
     }
 }
 

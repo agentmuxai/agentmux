@@ -9,6 +9,7 @@
 // cluster is a self-contained subsystem with its own state fields
 // (`AppState::cli_login_*`) and its own dedicated test modules.
 
+use super::cli_login_group as group;
 use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
@@ -209,9 +210,7 @@ pub async fn run_cli_login(
         cmd.no_window(); // CREATE_NO_WINDOW
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn {cli_path}: {e}"))?;
+    let mut child = group::spawn_in_own_group(cmd, &cli_path)?;
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
@@ -297,11 +296,11 @@ pub async fn run_cli_login(
             }
             _ = cancel_rx => {
                 tracing::info!("run_cli_login: cancel signal received, killing child");
-                let _ = child.kill().await;
+                group::stop_login_child(&mut child).await;
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS)) => {
                 tracing::warn!("run_cli_login: login timed out, killing child");
-                let _ = child.kill().await;
+                group::stop_login_child(&mut child).await;
             }
         }
         // Clear the stored stdin handle once the process is done — but only if a
@@ -979,6 +978,7 @@ pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, Stri
         } else {
             tracing::info!(pid, "cancel_cli_login: PTY child killed");
         }
+        group::kill_group_of(Some(pid));
     }
     Ok(serde_json::Value::Null)
 }
