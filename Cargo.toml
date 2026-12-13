@@ -156,10 +156,15 @@ opt-level = 2       # Still optimized, but not as aggressive as "s"
 # pane's page); crates/cef/src/browser_panes/discard.rs checks the size the
 # same way.
 #
+# From CEF 160 the high-level `cef` crate is patched too: its generated
+# wrappers (cef/src/bindings) must match the fork's headers, not the stock
+# ones, so both `cef` and `cef-dll-sys` come from the same cef-rs commit.
+#
 # See: docs/specs/SPEC_CEF_148_LINUX_FORWARD_PORT_2026_06_04.md §5,
 # docs/specs/SPEC_CEF_MILESTONE_UPGRADE_148_TO_152_2026_09_07.md,
 # docs/specs/SPEC_CEF_MILESTONE_UPGRADE_152_TO_154_2026_09_27.md,
 # docs/specs/SPEC_CEF_156_UPGRADE_2026_11_10.md,
 # docs/specs/SPEC_CEF_RS_BINDING_FORK_UNDER_ORG_2026_09_22.md
 [patch.crates-io]
-cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "eed218c390efde2ff4c3681b2d8db2d82022bfab" }
+cef = { git = "https://github.com/agentmuxai/cef-rs", rev = "c5aa6acea39300b90a1156f2800c6cfaaf94adc4" }
+cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "c5aa6acea39300b90a1156f2800c6cfaaf94adc4" }
