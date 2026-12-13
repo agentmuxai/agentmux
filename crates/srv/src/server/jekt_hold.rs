@@ -442,7 +442,8 @@ fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<St
 /// The row to keep for `req`: what the recipient would be given, with the
 /// verdicts it was accepted with. `target_uid` is filled in by the caller.
 pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> crate::backend::storage::jekt_held::HeldJekt {
-    use crate::backend::storage::jekt_held::{HeldJekt, HELD_TTL_MS};
+    use crate::backend::storage::jekt_held::HeldJekt;
+    use agentmux_common::jekt_windows::HELD_TTL_MS;
     HeldJekt {
         request_id,
         target_uid: String::new(),

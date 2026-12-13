@@ -869,7 +869,7 @@ impl Store {
     /// only a file never sent (a draft, 7 days) and the housekeeping files are removed by age.
     pub fn sweep_counted(&self, retention: Duration) -> (usize, usize) {
         let now = SystemTime::now();
-        // Never before a message holding a file could expire (`jekt_held::HELD_TTL_MS`): a file sent with
+        // Never before a message holding a file could expire (`jekt_windows::HELD_TTL_MS`): a file sent with
         // a message held for an agent that can't work is delivered with it, up to a day later.
         let retention = retention.max(HELD_FILES_FLOOR);
         let unsent = UNSENT_MAX_AGE.min(retention);

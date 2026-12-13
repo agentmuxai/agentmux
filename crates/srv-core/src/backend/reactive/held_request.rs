@@ -139,7 +139,7 @@ mod tests {
             unproven: false,
             files_json: String::new(),
             sent_at_ms: 1_000,
-            expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,
+            expires_at_ms: 1_000 + agentmux_common::jekt_windows::HELD_TTL_MS,
             sender_expires_at_ms: None,
             attempts: 0,
             last_error: String::new(),

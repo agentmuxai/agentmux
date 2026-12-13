@@ -470,15 +470,6 @@ const WAN_CERT_DOMAIN: &str = "amx-wan-agent-cert-v1";
 /// Domain separator for an instance revocation record (§2.2).
 const WAN_REVOKE_DOMAIN: &str = "amx-wan-instance-revoke-v1";
 
-/// How old a carried `wan_ts_secs` may be: the relay's own 1800 s delivery
-/// TTL plus 300 s of slack (§2.4). A shorter window would reject messages
-/// the relay is still legitimately holding.
-pub const WAN_SIG_MAX_AGE_SECS: i64 = 1800 + 300;
-
-/// How far in the future a carried `wan_ts_secs` may be — desktop clock skew
-/// between sender and receiver (§2.4).
-pub const WAN_SIG_MAX_FUTURE_SKEW_SECS: i64 = 300;
-
 /// Length of an instance id: 128 bits as unpadded base32.
 pub const WAN_INSTANCE_ID_LEN: usize = 26;
 
@@ -541,14 +532,6 @@ pub fn wan_instance_display_label(host_hint: &str, verified_instance_id: &str) -
     let hint = if is_valid_wan_host_hint(host_hint) { host_hint } else { "?" };
     let id8: String = verified_instance_id.chars().take(8).collect();
     format!("{hint}~{id8}")
-}
-
-/// Whether a carried `wan_ts_secs` is inside the freshness window (§2.4).
-/// Both bounds inclusive. Outside it the verdict is `None` (stale), not
-/// `Some(false)`: a stale signature grants nothing that dropping it wouldn't.
-pub fn wan_sig_is_fresh(wan_ts_secs: i64, now_secs: i64) -> bool {
-    now_secs.saturating_sub(wan_ts_secs) <= WAN_SIG_MAX_AGE_SECS
-        && wan_ts_secs.saturating_sub(now_secs) <= WAN_SIG_MAX_FUTURE_SKEW_SECS
 }
 
 /// ASCII case-insensitive equality after trimming — the one comparison every
@@ -772,7 +755,8 @@ pub fn check_wan_envelope(
     if !wan_id_eq(carried.source_agent, row_source_agent) || !wan_id_eq(carried.target_agent, polled_agent_id) {
         return Err(WanCheckFailure::EnvelopeMismatch);
     }
-    if !wan_sig_is_fresh(carried.ts_secs, now_secs) {
+    // Outside the window the verdict is stale (`None`), not a failure: a stale signature grants nothing that dropping it wouldn't (§2.4).
+    if !crate::jekt_windows::wan_within(carried.ts_secs, now_secs) {
         return Err(WanCheckFailure::Stale);
     }
     Ok(())
@@ -1326,6 +1310,7 @@ mod tests {
 
     #[test]
     fn freshness_window_boundaries() {
+        use crate::jekt_windows::{wan_within as wan_sig_is_fresh, WAN_SIG_MAX_AGE_SECS, WAN_SIG_MAX_FUTURE_SKEW_SECS};
         let now = 1_790_000_000;
         assert!(wan_sig_is_fresh(now, now));
         assert!(wan_sig_is_fresh(now - WAN_SIG_MAX_AGE_SECS, now));

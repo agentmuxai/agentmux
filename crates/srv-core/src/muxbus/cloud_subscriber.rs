@@ -79,14 +79,7 @@ const CLIENT_PING_INTERVAL_SECS: u64 = 240;
 // short interval is fine.
 const BROKER_SWEEP_INTERVAL_SECS: u64 = 60;
 
-// Max age (seconds) a reagent-signed WAN jekt's `reagent_ts_secs` may be
-// from "now" and still verify — anti-replay, same purpose as
-// server/reactive.rs's JEKT_SIG_MAX_AGE_SECS for host-tier (reagentx P1 on
-// PR #2570). Wider than host-tier's 300s because this covers real network
-// delivery latency, not a same-machine call — matches the review
-// notifications' own delivery window.
-const REAGENT_SIG_MAX_AGE_SECS: i64 = 600;
-
+use agentmux_common::jekt_windows::{within, REAGENT_SIG_MAX_AGE_SECS};
 use agentmux_common::time::now_ms;
 use agentmux_common::time::now_secs as now_unix_secs;
 
@@ -97,7 +90,7 @@ use agentmux_common::time::now_secs as now_unix_secs;
 /// fresh — a zero/negative timestamp only happens for a malformed or
 /// missing claim, never a genuine signature.
 fn reagent_sig_is_fresh(ts_secs: i64, now: i64) -> bool {
-    ts_secs > 0 && (now - ts_secs).abs() <= REAGENT_SIG_MAX_AGE_SECS
+    within(ts_secs, now, REAGENT_SIG_MAX_AGE_SECS)
 }
 
 // ── Wire protocol ─────────────────────────────────────────────────────────────

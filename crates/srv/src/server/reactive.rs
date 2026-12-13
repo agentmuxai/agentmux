@@ -121,13 +121,9 @@ pub(super) async fn forward_inject_to_peer(
     }
 }
 
-/// Max age (seconds) of a signed jekt's `ts_secs` for it to verify
-/// (SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2, anti-replay, #2565). Without the check a
-/// captured valid signature verified forever. Wide enough for same-machine latency and clock skew,
-/// narrow enough to bound replay.
-const JEKT_SIG_MAX_AGE_SECS: i64 = 300;
-
 use agentmux_common::{time::now_secs as now_unix_secs, AUTH_KEY_HEADER};
+// The windows a signature's time is checked against (`agentmux_common::jekt_windows`).
+use agentmux_common::jekt_windows::{within, CHANNEL_SIG_MAX_AGE_SECS, JEKT_SIG_MAX_AGE_SECS, LAN_SIG_MAX_AGE_SECS, REAGENT_SIG_MAX_AGE_SECS};
 
 /// Host-tier jekt sender verification (SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2): sets
 /// `req.sig_verified` by checking `req.jekt_sig` against the claimed `source_agent`'s stored
@@ -161,8 +157,7 @@ pub(super) fn verify_jekt_signature(state: &AppState, req: &mut InjectionRequest
     crate::backend::agent_resolve::record_uid_fallback("m4d.host_hmac_by_name");
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
-    let within_freshness_window =
-        ts > 0 && (now_unix_secs() - ts).abs() <= JEKT_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts, now_unix_secs(), JEKT_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && req.jekt_sig.as_deref().map_or(false, |sig| {
             agentmux_common::jekt_sign::verify_jekt(
@@ -172,11 +167,6 @@ pub(super) fn verify_jekt_signature(state: &AppState, req: &mut InjectionRequest
     if !verified { tracing::warn!(agent_id = %claimed, fresh = within_freshness_window, "host jekt signature missing or did not verify"); }
     req.sig_verified = Some(verified);
 }
-
-/// Anti-replay window for `req.reagent_ts_secs`: WAN-scoped, so wider than host-tier's 300 s
-/// because it covers real network latency. Same value as
-/// `cloud_subscriber::REAGENT_SIG_MAX_AGE_SECS`.
-const REAGENT_SIG_MAX_AGE_SECS: i64 = 600;
 
 /// WAN-tier reagent-signature check for the HTTP `/agentmux/reactive/inject` path, mirroring
 /// `cloud_subscriber::sync_agent_reactive` for the WS path. Before it, nothing on this path read
@@ -199,7 +189,7 @@ pub(super) fn verify_reagent_signature(req: &mut InjectionRequest, now: i64) {
     else {
         return;
     };
-    let within_freshness_window = ts_secs > 0 && (now - ts_secs).abs() <= REAGENT_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts_secs, now, REAGENT_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && agentmux_common::jekt_sign::verify_trusted_reagent_jekt(
             key_id,
@@ -212,10 +202,6 @@ pub(super) fn verify_reagent_signature(req: &mut InjectionRequest, now: i64) {
         );
     req.reagent_verified = Some(verified);
 }
-
-/// Anti-replay window for `lan_sig`: the WAN value, since LAN crosses a real network hop (mDNS plus
-/// an HTTP round trip), not a same-machine call.
-const LAN_SIG_MAX_AGE_SECS: i64 = REAGENT_SIG_MAX_AGE_SECS;
 
 /// LAN-tier per-agent Ed25519 signature check (docs/specs/SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md
 /// §2.4). Async because the claimed sender's public key lives on whichever peer hosts that agent: a
@@ -250,7 +236,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
 
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
-    let within_freshness_window = ts > 0 && (now_unix_secs() - ts).abs() <= LAN_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts, now_unix_secs(), LAN_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && agentmux_common::jekt_sign::verify_lan_jekt(
             &observed_key,
@@ -286,10 +272,6 @@ mod register;
 pub(super) use register::handle_reactive_register;
 #[cfg(test)]
 use register::RegisterRequest;
-
-/// Anti-replay window for `channel_sig` (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D6):
-/// host-tier's tight one, since a cross-channel forward is a same-machine call to `127.0.0.1`.
-const CHANNEL_SIG_MAX_AGE_SECS: i64 = JEKT_SIG_MAX_AGE_SECS;
 
 /// Cross-channel (same machine, other AgentMux instance) per-agent Ed25519 signature check
 /// (docs/specs/SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D2, Phase B). Like
@@ -358,7 +340,7 @@ pub(super) fn verify_cross_channel_signature_in(
 
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
-    let within_freshness_window = ts > 0 && (now_secs - ts).abs() <= CHANNEL_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts, now_secs, CHANNEL_SIG_MAX_AGE_SECS);
     let source_channel = req.source_channel.as_deref().unwrap_or("");
     let verified = within_freshness_window
         && req.channel_sig.as_deref().is_some_and(|sig| {

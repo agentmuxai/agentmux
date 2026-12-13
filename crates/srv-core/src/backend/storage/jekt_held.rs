@@ -10,14 +10,14 @@
 
 use rusqlite::{params, OptionalExtension, Row};
 
+use agentmux_common::jekt_windows::HELD_TTL_MS;
+
 use super::error::StoreError;
 use super::store::Store;
 
 /// Held messages per target UID, and per channel (§2.2).
 pub const HELD_PER_TARGET: i64 = 64;
 pub const HELD_PER_CHANNEL: i64 = 1000;
-/// How long a message is held (§2.1).
-pub const HELD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a replay pass's claim on a row holds before the inbox (or another pass) may take it: a
 /// delivery in flight is far shorter than this, and a claim left by a crashed srv clears on its own.
 pub const CLAIM_TTL_MS: i64 = 5 * 60 * 1000;

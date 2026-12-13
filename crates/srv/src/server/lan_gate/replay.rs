@@ -8,10 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use crate::backend::lan::envelope::MAX_SKEW_SECS;
-
-/// An envelope may be up to `MAX_SKEW_SECS` ahead of this clock and is good until that long after its time: kept for both, and a little more.
-const KEEP_SECS: i64 = 2 * MAX_SKEW_SECS + 60;
+use agentmux_common::jekt_windows::{LAN_ENVELOPE_MAX_SKEW_SECS as MAX_SKEW_SECS, LAN_ENVELOPE_MEMORY_SECS as KEEP_SECS};
 const PER_INSTALL: usize = 4096;
 const MAX_INSTALLS: usize = 256;
 const PRUNE_EVERY_SECS: i64 = 30;

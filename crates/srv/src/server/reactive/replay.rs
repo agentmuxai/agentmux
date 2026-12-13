@@ -22,9 +22,7 @@ use crate::backend::storage::store::Store;
 
 use super::InjectionRequest;
 
-/// Longer than every freshness window it guards (host and channel 300 s,
-/// LAN 600 s, either way), so a signature can't outlive its entry.
-const WINDOW_SECS: i64 = 1_260;
+use agentmux_common::jekt_windows::REPLAY_MEMORY_SECS as WINDOW_SECS;
 /// Entries kept at most. Past this, with every entry still live, a new
 /// signed message fails rather than evict one a copy could then pass as.
 const MAX_ENTRIES: usize = 20_000;

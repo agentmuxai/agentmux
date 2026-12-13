@@ -491,7 +491,7 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
         target,
         key: key.as_ref().map(|k| &k[..]),
         now: now_unix_secs(),
-        window_secs: agentmux_common::jekt_sign::WAN_SIG_MAX_AGE_SECS,
+        window_secs: agentmux_common::jekt_windows::WAN_SIG_MAX_AGE_SECS,
         quote_tie,
         seal_secret: seal_secret.as_ref(),
     };
@@ -709,7 +709,7 @@ mod tests {
 
     #[test]
     fn a_notice_past_the_longest_hold_is_not_trusted_whatever_the_relay_says() {
-        let at_the_end = SIGNED_AT + reagent_age::SIG_MAX_HOLD_SECS;
+        let at_the_end = SIGNED_AT + agentmux_common::jekt_windows::SIG_MAX_HOLD_SECS;
         assert_eq!(reagent_verdict(&notice("inj-1", Some(ACCEPTED), SIG), "agentx", at_the_end), Some(true));
         assert_eq!(reagent_verdict(&notice("inj-1", Some(ACCEPTED), SIG), "agentx", at_the_end + 1), Some(false));
     }
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(reagent_verdict(&held, "agentx", late), Some(false));
         assert!(reagent_expired(&held, "agentx", late));
         // Past the longest hold, whatever the relay says.
-        assert!(reagent_expired(&notice("inj-1", Some(ACCEPTED), SIG), "agentx", SIGNED_AT + reagent_age::SIG_MAX_HOLD_SECS + 1));
+        assert!(reagent_expired(&notice("inj-1", Some(ACCEPTED), SIG), "agentx", SIGNED_AT + agentmux_common::jekt_windows::SIG_MAX_HOLD_SECS + 1));
         // Not expired: it verifies, or its signature is not genuine, or it carries none.
         assert!(!reagent_expired(&notice("inj-1", Some(ACCEPTED), SIG), "agentx", late));
         assert!(!reagent_expired(&notice("inj-1", None, "AAAA"), "agentx", late));
