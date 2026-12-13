@@ -153,7 +153,7 @@ async fn reading_a_held_urgent_resend_tells_the_senders_of_the_copies_it_replace
 
 /// The runtime row counts the messages AgentMux holds for an agent, unread only: what the pane's one
 /// "agent can't run" panel counts beside its own held messages, so a leader sees a no-pane worker's
-/// waiting messages (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10). Counts only: no body, no sender.
+/// waiting messages (the agent pane's one can't-run panel, §10). Counts only: no body, no sender.
 #[tokio::test]
 async fn the_runtime_row_counts_the_messages_held_for_an_agent() {
     let state = crate::server::tests::test_state();

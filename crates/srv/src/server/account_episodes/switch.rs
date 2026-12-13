@@ -33,7 +33,7 @@ pub const META_PENDING_ACCOUNT: &str = "agent:pending_account";
 const META_PENDING_BY: &str = "agent:pending_account_by";
 /// Where the agent moved from and to, written on the panes a switch restarted: the pane's one
 /// "agent can't run" panel reads it to say "Moved to {account}" after a failover
-/// (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10). `{from, from_label, to, to_label, at, by}`;
+/// (the agent pane's one can't-run panel, §10). `{from, from_label, to, to_label, at, by}`;
 /// overwritten by the next switch, and the panel ignores a move older than its last completed turn.
 pub const META_ACCOUNT_MOVE: &str = "agent:account_move";
 
@@ -134,7 +134,8 @@ fn stop_turn(block: &Block) {
 /// switch relinks it. `None` when no account of that provider is linked (a first bind).
 fn account_before(state: &AppState, def_id: &str, provider: &str) -> Option<(String, String)> {
     let links = state.identity_store.agent_identity_list_for_agent(def_id).ok()?;
-    let link = links.into_iter().find(|l| canonical(&l.provider) == canonical(provider))?;
+    // The agent may be linked under the API-key spelling of its provider rather than the plan's.
+    let link = links.into_iter().find(|l| super::key_account::is_link_of(provider, &l.provider))?;
     let accounts = super::fresh::identity_list(state).ok()?;
     let account = accounts.iter().find(|a| a.id == link.account_id)?;
     Some((account.id.clone(), account_label_in(account, &accounts)))

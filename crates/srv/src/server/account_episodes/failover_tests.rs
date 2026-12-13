@@ -223,7 +223,7 @@ async fn the_mark_is_set_and_shown() {
 
 /// A failover records where the agent moved on the pane it restarted: the pane's one "agent can't run"
 /// panel reads it to say "Moved to {account}" and offers Undo
-/// (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10).
+/// (the agent pane's one can't-run panel, §10).
 #[tokio::test]
 async fn a_failover_records_where_the_agent_moved_on_its_pane() {
     let state = test_state();
