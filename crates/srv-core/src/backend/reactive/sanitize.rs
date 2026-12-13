@@ -610,12 +610,7 @@ pub fn jekt_origin(
         "wan" => Some(OriginDelivery::Wan),
         _ => None,
     };
-    origin.sig = match req.reagent_verified {
-        Some(true) => Some(OriginSig::Verified),
-        Some(false) if req.reagent_expired => Some(OriginSig::Expired),
-        Some(false) => Some(OriginSig::Invalid),
-        None => None,
-    };
+    origin.sig = OriginSig::of_request(req.reagent_verified, req.reagent_expired);
     origin.msg_id = Some(msg_id.to_string());
     origin.sent_ms = req.held_sent_at_ms.filter(|ms| *ms > 0);
     origin.delivered_ms = Some(now_ms);
@@ -624,13 +619,8 @@ pub fn jekt_origin(
 }
 
 /// The marker's `SIG=` field for a review notification signed by muxreview's key.
-fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &'static str {
-    match reagent_verified {
-        Some(true) => " SIG=verified",
-        Some(false) if reagent_expired => " SIG=expired",
-        Some(false) => " SIG=invalid",
-        None => "",
-    }
+pub(super) fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &'static str {
+    crate::backend::message_origin::OriginSig::of_request(reagent_verified, reagent_expired).map_or("", |sig| sig.marker_field())
 }
 
 /// A service this machine's registry admitted has a `SERVICE=` field (and its own `TRUST=` label, from [`Marker::trust`]), from the

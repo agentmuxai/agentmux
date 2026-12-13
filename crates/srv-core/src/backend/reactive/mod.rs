@@ -34,6 +34,8 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod reagent_sig_tests;
+#[cfg(test)]
 mod newer_peer_tests;
 
 
