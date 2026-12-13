@@ -29,7 +29,7 @@ import { ContextDeliveryCard } from "../components/ContextDeliveryCard";
 import { SetupNote } from "../components/SetupNote";
 import { UserMessageBlock } from "../components/UserMessageBlock";
 import { useNodePeek } from "../hooks/useNodePeek";
-import type { ContextDeliveryNode, DocumentNode, DocumentState, ShellNode, UserMessageNode } from "../../../agent-model/types";
+import type { ContextDeliveryNode, DocumentNode, DocumentState, HiddenRunNode, ShellNode, UserMessageNode } from "../../../agent-model/types";
 import { markRowMount } from "../../../agent-model/perf-probe";
 import { useTick } from "@/app/hook/useTick";
 import { createRowHighlights } from "../search/search-highlights";
@@ -80,6 +80,21 @@ function flipRow(
     const t = rowDisclosureIn(node, state).toggle;
     if (t === "pin") on.onTogglePin(node.id);
     else if (t === "collapse") on.onToggleCollapse(node.id);
+}
+
+/**
+ * A hidden run's header click: closed, it pins the run open. Open, it closes the run by dropping the run's
+ * own pin and any pin on the rows it reveals — a repeat group is open when one of its calls is pinned
+ * (virtualization/tool-series.ts), so toggling only the synthetic id would leave it open and flip an
+ * invisible pin. A run held open by a gated call has no pin to drop and stays open, as it must.
+ */
+function toggleHiddenRun(node: HiddenRunNode, state: DocumentState, onTogglePin: (id: string) => void): void {
+    if (!node.open) {
+        onTogglePin(node.id);
+        return;
+    }
+    if (state.pinnedNodes.has(node.id)) onTogglePin(node.id);
+    for (const id of node.hiddenIds) if (state.pinnedNodes.has(id)) onTogglePin(id);
 }
 
 /** The last time each distinct row error was logged, so a row that throws on
@@ -291,7 +306,9 @@ function renderMessageRows(s: NodeBodyState): JSX.Element {
             <Show when={props.node() && props.node().type === "hidden_run"}>
                 <HiddenRunBlock
                     node={props.node() as Extract<DocumentNode, { type: "hidden_run" }>}
-                    onToggle={() => props.onTogglePin(props.node().id)}
+                    onToggle={() =>
+                        toggleHiddenRun(props.node() as HiddenRunNode, props.documentState(), props.onTogglePin)
+                    }
                 />
             </Show>
             <Show when={props.node() && props.node().type === "ambient_narration"}>

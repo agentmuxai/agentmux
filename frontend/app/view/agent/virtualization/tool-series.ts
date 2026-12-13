@@ -150,7 +150,8 @@ function builtRun(members: DocumentNode[], open: boolean, stillWaiting: boolean,
 function seriesRunNode(members: DocumentNode[], calls: ToolNode[], pinned: ReadonlySet<string>, stillWaiting: boolean): HiddenRunNode {
     const id = hiddenRunId(members[0].id);
     // A call the provider gated opens the run: its decision panel is on its row, not to be left behind a click.
-    const open = pinned.has(id) || calls.some(isGated);
+    // A call the person pinned open opens it too: its output must not disappear into a closed line.
+    const open = pinned.has(id) || calls.some(isGated) || calls.some((c) => pinned.has(c.id));
     return builtRun(members, open, stillWaiting, () => {
         const series = seriesOf(calls, stillWaiting);
         const thoughts = members.length - calls.length;
@@ -171,7 +172,9 @@ function seriesRunNode(members: DocumentNode[], calls: ToolNode[], pinned: Reado
 
 function repeatRunNode(members: DocumentNode[], calls: ToolNode[], pinned: ReadonlySet<string>): HiddenRunNode {
     const id = hiddenRunId(members[0].id);
-    const open = pinned.has(id);
+    // The run's own id, or a call pinned open while it is on screen: the pinned output must not disappear
+    // into a closed line when an identical call arrives right after it.
+    const open = pinned.has(id) || calls.some((c) => pinned.has(c.id));
     return builtRun(members, open, false, () => ({
         type: "hidden_run",
         id,
@@ -234,7 +237,7 @@ function stillWaitingAfter(nodes: DocumentNode[], end: number): boolean {
 /**
  * `nodes` with every run of two or more Browser calls, or of two or more calls that read the same,
  * folded into one line (an open run is followed by its rows). `pinned` is the pane's pinned ids: a run
- * is open when its own id is pinned.
+ * is open when its own id is pinned, or when one of its calls is (the person opened that row).
  */
 export function foldToolSeries(nodes: DocumentNode[], pinned: ReadonlySet<string>): DocumentNode[] {
     let out: DocumentNode[] | null = null;
