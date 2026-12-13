@@ -385,6 +385,21 @@ pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     cmd
 }
 
+/// [`make_cli_cmd`] for a program that is third-party to us (a provider's sign-in, an MCP server's command): the strict
+/// policy, which drops the in-pane helpers' keep-set too. Same shim resolution and `CREATE_NO_WINDOW`.
+pub fn make_external_cli_cmd(cli_path: &str) -> tokio::process::Command {
+    let mut cmd = agentmux_common::make_cli_cmd(cli_path);
+    sanitize_external_command(&mut cmd);
+    cmd
+}
+
+/// [`make_external_cli_cmd`] for a start on a thread that waits for the output (a `--version` probe).
+pub fn make_external_cli_std_cmd(cli_path: &str) -> std::process::Command {
+    let mut cmd = agentmux_common::make_cli_std_cmd(cli_path);
+    sanitize_external_std_command(&mut cmd);
+    cmd
+}
+
 #[cfg(test)]
 mod spawn_site_coverage {
     //! Invariant I7: an instance's identity must not be inheritable by the
@@ -496,8 +511,6 @@ mod spawn_site_coverage {
          "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a message's file was found is not followed"),
         ("src/backend/blockcontroller/subprocess/container_spawn.rs", "&argv[0]", 1,
          "test: Unix only; runs the container turn launcher on the host to prove an exported function reaches the provider"),
-        ("src/agents/runner.rs", "bin", 1,
-         "sanitized: agent CLI subprocess, sanitize_process_command"),
         ("src/backend/skill_import.rs", "\"git\"", 1,
          "sanitized: a shallow clone of a skill repository to import, sanitize_external_command (third-party network program, needs no instance identity)"),
         ("src/backend/attachments/extract.rs", "exe", 1,
@@ -618,8 +631,6 @@ mod spawn_site_coverage {
          "test: Windows only; a disposable `ping -n 120 127.0.0.1` stands for a running language server, to prove the last client to stop ends the process"),
         ("src/backend/lsp/supervisor.rs", "\"sleep\"", 1,
          "test: Unix only; a disposable `sleep 120` stands for a running language server, to prove the last client to stop ends the process"),
-        ("src/backend/mcp_probe.rs", "command", 1,
-         "sanitized: MCP server probe, sanitize_process_command"),
         ("src/backend/process_tracker/windows.rs", "\"cmd\"", 3,
          "test: a short-lived child placed in a Job Object, to check the below-normal priority limit applies to it, that the memory limit is reported once a process has used it, and that listing the job reads its parent, path and memory"),
         ("src/backend/container/keychain_credentials.rs", "\"/usr/bin/security\"", 1,
@@ -686,12 +697,6 @@ mod spawn_site_coverage {
          "sanitized: a downloaded Headless package's own `agentmux version --json`, run once in its staging folder to check it starts and names the version it should, sanitize_external_command, no input, output parsed then discarded"),
         ("src/backend/update/download.rs", "tar_exe(", 2,
          "sanitized: the system tar unpacks a downloaded Linux release, sanitize_external_command (a Windows release is decoded in srv, update::unpack); the other is the Linux test that builds its tarball"),
-        ("src/backend/tool_store.rs", "\"where\"", 2,
-         "probe: Windows PATH lookup for a tool; output parsed for a path, never executed"),
-        ("src/backend/tool_store.rs", "\"which\"", 2,
-         "probe: Unix PATH lookup for a tool; output parsed for a path, never executed"),
-        ("src/backend/tool_store.rs", "cmd", 1,
-         "sanitized: probe_version runs a third-party binary, strict policy (this PR)"),
         ("src/crash_monitor.rs", "&exe", 1,
          "own-exe: re-spawns OUR OWN binary as the crash monitor; it must stay this instance, so inheritance is the requirement here, not the defect"),
         ("src/crash_monitor.rs", "std::env::current_exe(", 1,
@@ -704,10 +709,6 @@ mod spawn_site_coverage {
          "sanitized: the pinned uv downloads and installs Python and wheels, sanitize_external_command"),
         ("src/backend/cli_prune.rs", "\"ps\"", 1,
          "sanitized: lists running command lines to see which installed CLI is in use, sanitize_external_std_command"),
-        ("src/server/cli_handlers.rs", "\"where\"", 2,
-         "probe: Windows availability check for npm before install; runs nothing else"),
-        ("src/server/cli_handlers.rs", "\"which\"", 2,
-         "probe: Unix availability check for npm before install; runs nothing else"),
         ("src/backend/fs_ops/git.rs", "\"git\"", 6,
          "mixed: git_command (Files pane git markers, agents' work facts) is sanitize_external_command'd, and set to fetch nothing and allow no transport; five are this file's own #[cfg(test)] module"),
         ("src/backend/work_facts/git.rs", "\"git\"", 1,

@@ -179,20 +179,24 @@ async fn locate_system_cli_finds_the_copy_on_path_without_the_global_setting() {
     assert_eq!(unknown, None);
 }
 
-/// `where` lists every match; a `.cmd` shim first must not hide the
-/// `.exe` after it, which the prompt-argument branch then picks.
+/// A `.cmd` shim first must not hide the `.exe` after it, which the prompt-argument branch then picks; the
+/// extensionless script `npm` ships beside its shim is not a candidate at all.
+#[cfg(windows)]
 #[test]
 fn every_spawnable_match_is_kept_in_path_order() {
-    let out = [r"C:\Users\u\bin\mytool", r"C:\Users\u\bin\mytool.cmd", r"D:\tools\mytool.exe", ""].join("\r\n");
-    assert_eq!(
-        super::spawnable_candidates(&out, true),
-        vec![r"C:\Users\u\bin\mytool.cmd".to_string(), r"D:\tools\mytool.exe".to_string()]
-    );
-    let first_real = super::spawnable_candidates(&out, true)
-        .into_iter()
-        .find(|p| !super::is_script_wrapper(p));
-    assert_eq!(first_real.as_deref(), Some(r"D:\tools\mytool.exe"));
-    assert_eq!(super::spawnable_candidates("/usr/bin/mytool\n", false), vec!["/usr/bin/mytool".to_string()]);
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for f in ["mytool", "mytool.cmd"] {
+        std::fs::write(a.path().join(f), b"x").unwrap();
+    }
+    std::fs::write(b.path().join("mytool.exe"), b"x").unwrap();
+    let path = std::env::join_paths([a.path(), b.path()]).unwrap().to_string_lossy().into_owned();
+
+    let found: Vec<String> = agentmux_common::find_on_path("mytool", &path).iter().map(|p| p.to_string_lossy().into_owned()).collect();
+
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].ends_with("mytool.cmd") && found[1].ends_with("mytool.exe"), "{found:?}");
+    let first_real = found.into_iter().find(|p| !super::is_script_wrapper(p));
+    assert!(first_real.is_some_and(|p| p.ends_with("mytool.exe")));
 }
 
 #[test]

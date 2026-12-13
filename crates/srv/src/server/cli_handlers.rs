@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use agentmux_common::sign_in::SignIn;
-#[cfg(windows)]
-use agentmux_common::win32::NoWindow;
 use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
@@ -288,22 +286,10 @@ fn not_installed_refusal(
     None
 }
 
-/// Whether `npm` can be found: `where` on Windows, `which` elsewhere.
+/// Whether `npm` can be found on the PATH as it is now (after a Node install the login shell's PATH has it before the
+/// process's own does).
 async fn npm_is_available() -> bool {
-    if cfg!(windows) {
-        // CREATE_NO_WINDOW (0x08000000) suppresses cmd flash —
-        // see broader fix in this file's other spawns.
-        let mut probe = tokio::process::Command::new("where");
-        probe.arg("npm");
-        #[cfg(windows)]
-        {
-            probe.no_window();
-        }
-        probe.output().await.map(|o| o.status.success()).unwrap_or(false)
-    } else {
-        tokio::process::Command::new("which").arg("npm").output().await
-            .map(|o| o.status.success()).unwrap_or(false)
-    }
+    agentmux_common::find_cli("npm").is_some()
 }
 
 /// Install the provider's pinned package with npm and report the result.
@@ -1110,20 +1096,12 @@ fn is_script_wrapper(path: &str) -> bool {
 
 /// Resolve a CLI command on the system PATH.
 ///
-/// Uses `where` on Windows and `which` on Unix. Returns the absolute path
+/// Looks the name up on the PATH ([`which_candidates`]). Returns the absolute path
 /// if the command is found and exists, otherwise `None`.
 ///
-/// On Windows we pass the bare command name (no `.cmd` suffix) so that
-/// `where` resolves the correct extension via PATHEXT. This correctly finds
-/// `docker.exe`, `git.exe`, `node.exe` AND `npm.cmd` — previously the
-/// hard-coded `.cmd` suffix caused all `.exe`-based tools (docker, git,
-/// node) to report as not installed even when present on PATH.
-///
-/// `where` can return multiple lines (e.g. Node.js ships both an extensionless
-/// `npm` Unix shell script and `npm.cmd` on Windows). We filter to the first
-/// line whose extension `make_cli_cmd` can actually spawn (.exe / .cmd / .bat).
-/// Taking the raw first line would yield the extensionless entry, which
-/// `Command::new` cannot run on Windows without a shell.
+/// On Windows the bare command name is tried with `.exe`, `.cmd` and `.bat` (never a hard-coded `.cmd`, which hid every
+/// `.exe` tool such as docker, git and node), and the extensionless `npm` shell script Node ships beside `npm.cmd` is
+/// not a match: `make_cli_cmd` can run only the three.
 async fn resolve_cli_on_path(cli_command: &str) -> Option<String> {
     resolve_cli_candidates_on_path(cli_command).await.into_iter().next()
 }
@@ -1140,45 +1118,16 @@ async fn resolve_cli_candidates_on_path(cli_command: &str) -> Vec<String> {
     which_candidates(cli_command).await
 }
 
-/// `which`/`where` on the PATH as it is now (the one kept from the last read of the login shell, else this process's).
+/// Every spawnable match for `cli_command` on the PATH as it is now (the one kept from the last read of the login shell,
+/// else this process's), by the one lookup ([`agentmux_common::find_on_path`]): on Windows the `.exe`, `.cmd` and `.bat`
+/// files, never the extensionless `npm` shell script; elsewhere the first executable. No `where` or `which` is run.
 async fn which_candidates(cli_command: &str) -> Vec<String> {
-    let path = agentmux_common::effective_path();
-    let which_result = if cfg!(windows) {
-        let mut probe = tokio::process::Command::new("where");
-        probe.arg(cli_command).env("PATH", &path);
-        #[cfg(windows)]
-        {
-            probe.no_window();
-        }
-        probe.output().await
-    } else {
-        tokio::process::Command::new("which").arg(cli_command).env("PATH", &path).output().await
-    };
-    match which_result {
-        Ok(out) if out.status.success() => spawnable_candidates(&String::from_utf8_lossy(&out.stdout), cfg!(windows))
-            .into_iter()
-            .filter(|p| std::path::Path::new(p).exists())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// The lines of `where`/`which` output a spawn can use. On Windows that is
-/// the ones `make_cli_cmd` can run (.exe / .cmd / .bat), skipping e.g. the
-/// extensionless `npm` shell script; elsewhere `which` prints one path.
-fn spawnable_candidates(stdout: &str, windows: bool) -> Vec<String> {
-    let lines = stdout.lines().map(str::trim).filter(|l| !l.is_empty());
-    if windows {
-        lines
-            .filter(|l| {
-                let lo = l.to_lowercase();
-                lo.ends_with(".exe") || lo.ends_with(".cmd") || lo.ends_with(".bat")
-            })
-            .map(str::to_string)
-            .collect()
-    } else {
-        lines.take(1).map(str::to_string).collect()
-    }
+    let keep = if cfg!(windows) { usize::MAX } else { 1 };
+    agentmux_common::find_on_path(cli_command, &agentmux_common::effective_path())
+        .into_iter()
+        .take(keep)
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// The CLI notices one `ResolveCli` call can put in its pane
