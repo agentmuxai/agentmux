@@ -357,6 +357,24 @@ function confidenceTone(confidence: string): "ok" | "warn" | "neutral" {
     return "neutral";
 }
 
+/** Run a call with the panel's busy flag and error line around it: the same shape for every action. */
+async function settling<T>(
+    setBusy: (value: boolean) => void,
+    setError: (value: string | null) => void,
+    work: () => Promise<T>,
+): Promise<T | undefined> {
+    setBusy(true);
+    setError(null);
+    try {
+        return await work();
+    } catch (e) {
+        setError(String(e instanceof Error ? e.message : e));
+        return undefined;
+    } finally {
+        setBusy(false);
+    }
+}
+
 /** The map's state and its two calls. */
 function useDomains(planId: () => string, setError: (value: string | null) => void) {
     const [state, setState] = createSignal<DomainState | null>(null);
@@ -418,8 +436,7 @@ function usePanel(ctx: PaneTabHostContext) {
 
     const toggle = (id: string) => {
         const next = new Set(chosen());
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+        next.has(id) ? next.delete(id) : next.add(id);
         setChosen(next);
     };
 
@@ -431,31 +448,17 @@ function usePanel(ctx: PaneTabHostContext) {
     };
 
     const run = async () => {
-        setBusy(true);
-        setError(null);
-        try {
-            const answer = await startDryRun([...chosen()], folders());
-            setInventory(answer.inventory);
-            setPlan(answer.plan);
-            // A new plan has its own map; the old plan's ids are not this run's.
-            domains.setState(null);
-        } catch (e) {
-            setError(String(e instanceof Error ? e.message : e));
-        } finally {
-            setBusy(false);
-        }
+        const answer = await settling(setBusy, setError, () => startDryRun([...chosen()], folders()));
+        if (!answer) return;
+        setInventory(answer.inventory);
+        setPlan(answer.plan);
+        // A new plan has its own map; the old plan's ids are not this run's.
+        domains.setState(null);
     };
 
     const importAll = async () => {
-        setIngesting(true);
-        setError(null);
-        try {
-            setReport(await importPlan(inventory()?.planId ?? ""));
-        } catch (e) {
-            setError(String(e instanceof Error ? e.message : e));
-        } finally {
-            setIngesting(false);
-        }
+        const report = await settling(setIngesting, setError, () => importPlan(inventory()?.planId ?? ""));
+        if (report) setReport(report);
     };
 
     const reset = () => {
