@@ -3,7 +3,7 @@
 
 use super::*;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use tower::ServiceExt;
 use crate::server::lan_gate::test_support::LanSigned as _;
 
@@ -8155,6 +8155,42 @@ async fn the_lan_router_never_serves_the_frontend() {
         let (status, body) = get_body(lan.clone(), uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert!(body.contains("\"status\":\"ok\""), "{uri}: {body}");
+    }
+}
+
+/// The web UI's tab icon: the current app icon, served from the server's own bytes with an image
+/// type and its cache rule. No frontend directory is needed: the icon is embedded
+/// (`crates/srv/src/server/favicon.rs`), so a browser's own `/favicon.ico` request is answered even
+/// when the served folder predates the icon set.
+#[tokio::test]
+async fn the_web_ui_serves_the_app_icon_as_its_favicon() {
+    let full = build_router(test_state());
+    for (uri, ty, magic) in [
+        ("/favicon.ico", "image/x-icon", &[0x00u8, 0x00, 0x01, 0x00][..]),
+        ("/favicon.svg", "image/svg+xml", b"<svg" as &[u8]),
+        ("/favicon-32.png", "image/png", &[0x89u8, 0x50, 0x4e, 0x47][..]),
+        ("/favicon-32-dark-mode.png", "image/png", &[0x89u8, 0x50, 0x4e, 0x47][..]),
+        ("/apple-touch-icon-180.png", "image/png", &[0x89u8, 0x50, 0x4e, 0x47][..]),
+    ] {
+        let resp = full
+            .clone()
+            .oneshot(Request::builder().uri(uri).header("host", "127.0.0.1:7777").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+            Some(ty),
+            "{uri}: content type"
+        );
+        assert_eq!(
+            resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400"),
+            "{uri}: cache"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        assert!(bytes.as_ref().starts_with(magic), "{uri}: not {ty}");
+        assert!(bytes.len() > 50, "{uri}: {} bytes", bytes.len());
     }
 }
 

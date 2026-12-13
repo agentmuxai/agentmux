@@ -133,6 +133,37 @@ function stripKatexLegacyFonts(): Plugin {
     };
 }
 
+/**
+ * The browser-tab icon of the served page, from the one web set in `assets/icon/web/` (the same
+ * mark the desktop uses; see `assets/icon/README.md`). Emitted into both bundles so the
+ * `<link rel="icon">` tags in `index.html` resolve, and so a build served from a static host
+ * (AgentMux Web) has them beside `index.html`. The headless server also serves them itself
+ * (`crates/srv/src/server/favicon.rs`), so a `--frontend-dir` without them still gets an icon.
+ */
+function iconAssets(): Plugin {
+    const dir = path.resolve(__dirname, "assets/icon/web");
+    const files = [
+        "favicon.ico",
+        "favicon.svg",
+        "favicon-32.png",
+        "favicon-32-dark-mode.png",
+        "apple-touch-icon-180.png",
+    ];
+    return {
+        name: "agentmux-icon-assets",
+        apply: "build",
+        generateBundle() {
+            for (const name of files) {
+                this.emitFile({
+                    type: "asset",
+                    fileName: name,
+                    source: fs.readFileSync(path.join(dir, name)),
+                });
+            }
+        },
+    };
+}
+
 // The UI's own version, compared with the backend's on every connect (app/store/srv-info.ts).
 const APP_VERSION: string = JSON.parse(fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8")).version;
 
@@ -296,6 +327,8 @@ export default defineConfig({
         solid({ hot: !process.env.VITEST }),
         tailwindcss(),
         stripKatexLegacyFonts(),
+        // The tab icon set, copied from assets/icon/web (see iconAssets).
+        iconAssets(),
         // Licence texts for everything the build ships, in dist/frontend/licenses/.
         thirdPartyNotices({ repoRoot: __dirname }),
     ],
