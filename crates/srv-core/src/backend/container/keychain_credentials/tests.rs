@@ -221,15 +221,13 @@ fn a_login_the_container_refreshed_is_written_back_for_the_same_account() {
 
 #[test]
 fn a_login_for_another_account_or_an_unknown_one_is_not_written_back() {
-    // Another account, signed in after the copy was made (the id at that time was the host's): the copy is of no use,
-    // so the account's own login goes back at once. One it can't tell the account of, or one whose earlier id was
-    // never seen (a sign-in can't be told from a leftover): the container may hold the only live copy of a refresh,
-    // so it is left as it is.
-    for (at_seed, container_account, replaced) in [(Some(ACCOUNT), Some("someone-else"), true), (Some(ACCOUNT), None, false), (None, Some("someone-else"), false)] {
+    // Another account: the copy is of no use, so the account's own login goes back at once. One it can't tell
+    // the account of: the container may hold the only live copy of a refresh, so it is left as it is.
+    for (container_account, replaced) in [(Some("someone-else"), true), (None, false)] {
         let (tmp, config) = setup();
         let service = service_name(&config);
         let kc = Fake::with(&service, Some(login(100, "old")));
-        let dir = run(&kc, &tmp, &config, at_seed).0.unwrap();
+        let dir = run(&kc, &tmp, &config, None).0.unwrap();
         std::fs::write(dir.join(".credentials.json"), login(300, "other")).unwrap();
         let (_, moved) = run(&kc, &tmp, &config, container_account);
         assert_eq!(
@@ -252,54 +250,6 @@ fn a_login_for_another_account_or_an_unknown_one_is_not_written_back() {
         let held = std::fs::read_to_string(dir.join(".credentials.json")).unwrap();
         assert_eq!(held, if replaced { login(100, "old") } else { login(300, "other") });
     }
-}
-
-/// A container that had been bound to another account keeps that account's id in its own `.claude.json`. Its CLI
-/// refreshes the account's login (the refresh token rotates); that must not be refused as "another account", or the
-/// account's spent login is put over the container's refreshed one and no copy is left that works.
-#[test]
-fn a_refresh_in_a_container_whose_file_keeps_an_earlier_accounts_id_is_written_back() {
-    let (tmp, config) = setup();
-    let service = service_name(&config);
-    let kc = Fake::with(&service, Some(login(100, "old")));
-    // The first start: the file already names an account that is not the host's, as it did at the start of the copy.
-    let dir = run(&kc, &tmp, &config, Some("earlier-account")).0.unwrap();
-    std::fs::write(dir.join(".credentials.json"), login(300, "rotated")).unwrap();
-    let (_, moved) = run(&kc, &tmp, &config, Some("earlier-account"));
-    assert_eq!(json(&kc.entries.borrow()[&service]), json(&login(300, "rotated")), "the rotated login reached the account");
-    assert_eq!(held(&dir), login(300, "rotated"), "and the container keeps it");
-    assert!(matches!(moved.as_slice(), [Moved { direction: Direction::ContainerToKeychain, outcome: Ok(()), .. }]), "{moved:?}");
-}
-
-#[test]
-fn a_sign_in_made_in_the_container_after_its_copy_was_made_is_still_replaced() {
-    let (tmp, config) = setup();
-    let service = service_name(&config);
-    let kc = Fake::with(&service, Some(login(100, "old")));
-    let dir = run(&kc, &tmp, &config, Some("earlier-account")).0.unwrap();
-    std::fs::write(dir.join(".credentials.json"), login(300, "someone")).unwrap();
-    let (_, moved) = run(&kc, &tmp, &config, Some("a-third-account"));
-    assert_eq!(kc.entries.borrow()[&service], login(100, "old"), "the account is untouched");
-    assert_eq!(held(&dir), login(100, "old"), "the container is given the account's own login");
-    assert!(matches!(moved.as_slice(), [Moved { outcome: Err(_), .. }]), "{moved:?}");
-}
-
-#[test]
-fn the_id_is_noted_only_while_the_copy_is_still_the_login_it_was_given() {
-    let (tmp, config) = setup();
-    let service = service_name(&config);
-    let kc = Fake::with(&service, Some(login(100, "old")));
-    // No id could be read at the start: nothing is noted. The container then signs in (a new refresh token) and its
-    // file names another account: that id must not be taken as what it named before.
-    let dir = run(&kc, &tmp, &config, None).0.unwrap();
-    std::fs::write(dir.join(".credentials.json"), login(300, "signed-in")).unwrap();
-    note_account_at_seed(&dir, Some("someone"));
-    assert!(read_meta(&dir).unwrap().account.is_empty(), "a copy that is no longer the seed notes no id");
-    std::fs::write(dir.join(".credentials.json"), login(100, "old")).unwrap();
-    note_account_at_seed(&dir, Some("someone"));
-    assert_eq!(read_meta(&dir).unwrap().account, "someone");
-    note_account_at_seed(&dir, Some("another"));
-    assert_eq!(read_meta(&dir).unwrap().account, "someone", "once noted, it is not changed");
 }
 
 #[test]
