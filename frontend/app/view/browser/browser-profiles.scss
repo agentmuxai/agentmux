@@ -166,6 +166,18 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     font-size: var(--text-2xs);
+    // A long unbroken name wraps inside the chip: the remove button stays on screen, so the chip can always be removed.
+    max-width: 100%;
+    min-width: 0;
+
+    > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    > :not(span) {
+        flex: none;
+    }
 }
 
 // The card over the toolbar's Profile button (browser-profile-card.tsx): a few short lines, never a wide panel.

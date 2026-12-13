@@ -1488,7 +1488,7 @@
     "settings.agents.group.signInTestMode": "Sign-in test mode",
     "settings.agents.signInTestMode.label": "Sign-in test mode",
     "settings.agents.signInTestDrivers.label": "Agents that may drive test sign-in panes",
-    "settings.agents.signInTestDrivers.description": "Empty by default. An agent listed here can take control of a sign-in pane that test mode opened without asking you; every other pane still asks, and the pane keeps the profile of the agent that opened it.",
+    "settings.agents.signInTestDrivers.description": "An agent listed here can take control of a sign-in pane that test mode opened without asking you; every other pane still asks, and the pane keeps the profile of the agent that opened it.",
     "settings.agents.signInTestDrivers.input": "Agent id",
     "settings.agents.signInTestDrivers.add": "Add",
     "settings.agents.signInTestDrivers.remove": "Remove {{agent}}",
