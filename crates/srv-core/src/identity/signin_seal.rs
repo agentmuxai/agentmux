@@ -216,11 +216,24 @@ pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) 
             store.sealed_signin_put(provider, account_id, f.role, &sealed).map_err(|e| e.to_string())?;
         }
     }
+    // A file another agent of the account already has open is left as the CLI wrote it: rewriting it
+    // would truncate a file the CLI may be reading, and could put an older value over a fresh refresh.
+    let already_materialized: std::collections::HashSet<String> = store
+        .signin_materialized_list()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|(p, a, _, _, _)| p == provider && a == account_id)
+        .map(|(_, _, role, _, _)| role)
+        .collect();
     let mut any = false;
     for f in FILES.iter().filter(|f| f.provider == provider) {
         let Some(sealed) = store.sealed_signin_get(provider, account_id, f.role).map_err(|e| e.to_string())? else { continue };
-        let text = open_text(provider, account_id, f.role, &sealed)?;
         let path = dir.join(f.file);
+        if already_materialized.contains(f.role) && read_text(&path).is_some() {
+            any = true;
+            continue;
+        }
+        let text = open_text(provider, account_id, f.role, &sealed)?;
         if !write_secret(&path, text.as_bytes()) {
             return Err("the sign-in could not be written to its account home".to_string());
         }
@@ -285,11 +298,13 @@ pub fn release(store: &Store, provider: &str, account_id: &str, dir: &Path) -> R
             }
             Sealed::Failed => return Err("the sign-in could not be sealed; the file and its journal row are kept".to_string()),
             Sealed::NoFile => {
-                // The CLI signed out (its file is gone) or a previous run already removed it.
-                // Either way there is nothing to seal: drop the record rather than restore it.
-                let _ = store.sealed_signin_delete(provider, account_id, f.role);
+                // The CLI signed out, or a release wrote the marker and stopped before clearing this
+                // row. With a marker the record is the only copy: keep it.
+                if !marker(&path).is_file() {
+                    let _ = store.sealed_signin_delete(provider, account_id, f.role);
+                    let _ = std::fs::remove_file(marker(&path));
+                }
                 let _ = store.signin_materialized_delete(provider, account_id, f.role);
-                let _ = std::fs::remove_file(marker(&path));
             }
         }
     }
@@ -320,7 +335,10 @@ pub fn sweep_startup(store: &Store) -> usize {
                 done += 1;
             }
             Sealed::NoFile => {
-                let _ = store.sealed_signin_delete(&provider, &account_id, &role);
+                // See `release`: a marker means the sealed copy is the only one.
+                if !marker(&path).is_file() {
+                    let _ = store.sealed_signin_delete(&provider, &account_id, &role);
+                }
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::Failed => {
@@ -356,7 +374,10 @@ fn release_unused_after(store: &Store, in_use: &HashSet<String>, grace_ms: i64) 
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::NoFile => {
-                let _ = store.sealed_signin_delete(&provider, &account_id, &role);
+                // See `release`: a marker means the sealed copy is the only one.
+                if !marker(&path).is_file() {
+                    let _ = store.sealed_signin_delete(&provider, &account_id, &role);
+                }
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::Failed => {

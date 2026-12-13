@@ -180,3 +180,28 @@ fn a_store_without_the_sealed_tables_is_an_error_not_a_silent_pass() {
     let dir = dir_with_auth("{\"tokens\":{}}");
     assert!(materialize(&store, "codex", "acct-1", dir.path()).is_err(), "a store without the tables must not look like a sealed sign-in");
 }
+
+#[test]
+fn a_second_materialize_leaves_a_file_another_run_has_open_alone() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{\"v\":1}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    std::fs::write(dir.path().join("auth.json"), "{\"tokens\":{\"v\":2}}").unwrap();
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    let on_disk = std::fs::read_to_string(dir.path().join("auth.json")).unwrap();
+    assert!(on_disk.contains("\"v\":2"), "the open file keeps what the CLI wrote: {on_disk}");
+}
+
+#[test]
+fn a_journal_row_left_after_a_release_does_not_drop_the_only_sealed_copy() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    release(&store, "codex", "acct-1", dir.path()).unwrap();
+    assert!(has_sealed_marker(dir.path()));
+    // A crash after the delete but before the journal clear leaves exactly this row.
+    store.signin_materialized_put("codex", "acct-1", "codex-auth", dir.path().to_str().unwrap()).unwrap();
+    sweep_startup(&store);
+    assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some(), "the marker says the sealed copy is the only one");
+    assert!(store.signin_materialized_list().unwrap().is_empty());
+}
