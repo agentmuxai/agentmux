@@ -74,7 +74,7 @@ vi.mock("../spend-stopped", async (importOriginal) => {
 });
 
 import { useAgentUnavailable } from "./useAgentUnavailable";
-import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
+import { PANEL_DEBOUNCE_MS, TURN_COMPLETED_META_KEY, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
 
 const NOW = 1_700_000_000_000;
 
@@ -271,10 +271,26 @@ describe("useAgentUnavailable", () => {
         view.primary.onClick();
         expect(switchToAccount).toHaveBeenCalledWith(work);
 
-        // A completed turn after the move makes it old news.
+        // A completed turn after the move makes it old news, and it is recorded in block meta...
         h.paneSink!("b1", { type: "turn-ended", outcome: "completed" });
         await vi.advanceTimersByTimeAsync(0);
+        expect(typeof h.readMeta!()[TURN_COMPLETED_META_KEY]).toBe("number");
         expect(c.result().view()).toBeNull();
+        // ...so a reload (a fresh hook on the same pane) does not revive the move.
+        cleanup();
+        const reloaded = mount({
+            account: {
+                currentAccount: () => personal,
+                switchCandidates: () => [work, personal],
+                switchToAccount,
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(reloaded.result().view()).toBeNull();
     });
 
     it("reads the clock, not the tick counter", async () => {

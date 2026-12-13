@@ -1215,7 +1215,6 @@
     "agentCreate.model.harnessDefault": "Harness default",
     "agentRuntimeChip.starting": "starting",
     "agentRuntimeChip.waitingOnYou": "waiting on you",
-    "agentRuntimeChip.limited": "limited",
     "agentRuntimeChip.error": "error",
     "agentRuntimeChip.detail.usageLimit": "Out of usage until it resets",
     "agentRuntimeChip.detail.needsLogin": "Signed out: sign in to continue",

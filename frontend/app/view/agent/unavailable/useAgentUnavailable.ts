@@ -44,6 +44,7 @@ import {
     ACTION_LABEL_KEY,
     DESIRED_META_KEY,
     PANEL_DEBOUNCE_MS,
+    TURN_COMPLETED_META_KEY,
     UNAVAILABLE_DISMISSED_META_KEY,
     isAbsorbedFailure,
     isBlockingKind,
@@ -265,20 +266,19 @@ function clearDismissal(opts: UseAgentUnavailableOptions, dismissed: Accessor<Un
 }
 
 /**
- * The pane's own completion and heal events, which end a dismissal's episode. The same completed
- * turn also ends a move's news value, so the move listener is armed here rather than twice.
+ * The pane's own completion and heal events, which end a dismissal's episode. The completed turn is
+ * recorded in block meta, not in memory: a reload must not make an old move news again.
  */
 function registerDismissalLifecycle(
     opts: UseAgentUnavailableOptions,
     dismissed: Accessor<UnavailableFacts["dismissed"]>,
-    rawKind: Accessor<UnavailableKind>,
-    setCompletedAt: (at: number) => void
+    rawKind: Accessor<UnavailableKind>
 ): void {
     onCleanup(
         addPaneEventListener((blockId, event) => {
             if (blockId !== opts.blockId || event.type !== "turn-ended" || event.outcome !== "completed") return;
+            void setBlockMeta(opts.blockId, { [TURN_COMPLETED_META_KEY]: Date.now() }).catch(() => {});
             clearDismissal(opts, dismissed);
-            setCompletedAt(Date.now());
         })
     );
     // Only a transition away from a state clears it on heal: a pane that has not read its facts yet
@@ -534,17 +534,23 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
     const [refused, setRefused] = createSignal<string | undefined>(undefined);
     const [startBusy, setStartBusy] = createSignal(false);
-    // When this pane last completed a turn: a move older than it is no longer news (spec §4.3, §6).
-    const [completedAt, setCompletedAt] = createSignal<number | null>(null);
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     onCleanup(() => clearTimeout(copyTimer));
 
     const revoked = useRevokedAccounts(opts);
     const dismissed = () =>
         getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
+    // Persisted, so a move the pane has already lived through stays old news after a reload (spec §4.3).
+    const lastCompletedTurn = () => getBlockMetaKeyAtom(opts.blockId, TURN_COMPLETED_META_KEY)() as number | undefined;
 
     const facts = createMemo<UnavailableFacts>(() =>
-        readFacts({ opts, now: now(), dismissed: dismissed(), revoked: revoked(), completedAt: completedAt() })
+        readFacts({
+            opts,
+            now: now(),
+            dismissed: dismissed(),
+            revoked: revoked(),
+            completedAt: lastCompletedTurn() ?? null,
+        })
     );
     // Messages held for the API are only visible and cancellable here (the old held zone is gone), so
     // they are neither dismissed nor held back by the entry debounce: the panel is the way back to them.
@@ -557,7 +563,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     useResetTimer(facts, () => setResetTick((n) => n + 1));
     const armed = useEntryDebounce(descriptor);
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
-    registerDismissalLifecycle(opts, dismissed, rawKind, setCompletedAt);
+    registerDismissalLifecycle(opts, dismissed, rawKind);
 
     const acts: UnavailableActs = {
         dismissedWrite: (d) => writeDismissal(opts, d),
