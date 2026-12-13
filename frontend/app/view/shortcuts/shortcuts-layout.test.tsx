@@ -57,12 +57,9 @@ function mountPane(meta: Record<string, unknown> = {}) {
     return { ...result, root: result.container.querySelector(".shortcuts-view") as HTMLElement };
 }
 
-const scrollIntoView = vi.fn();
-
 beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    Element.prototype.scrollIntoView = scrollIntoView;
 });
 afterEach(() => {
     cleanup();
@@ -71,18 +68,17 @@ afterEach(() => {
 });
 
 describe("Shortcuts pane: layout", () => {
-    it("is one centered square, the background logo's square, holding the filter, the tiles and the hints", () => {
+    it("is one column over the whole pane: the filter, the tiles' room, and the hints last (the bottom edge), with the logo behind", () => {
         const { root } = mountPane();
-        // The view holds only the square; the logo and the three rows live inside it, so the logo and
-        // the buttons are one square (and shortcuts.scss sizes both from the same value).
-        expect(Array.from(root.children).map((c) => c.className.split(" ")[0])).toEqual(["shortcuts-square"]);
-        const square = root.querySelector(".shortcuts-square") as HTMLElement;
-        expect(square.querySelector(":scope > .empty-pane-logo")).not.toBeNull();
-        const rows = Array.from(square.children)
+        // The view holds only the body; the logo and the three rows live in it, and the hints are its last row.
+        expect(Array.from(root.children).map((c) => c.className.split(" ")[0])).toEqual(["shortcuts-body"]);
+        const body = root.querySelector(".shortcuts-body") as HTMLElement;
+        expect(body.querySelector(":scope > .empty-pane-logo")).not.toBeNull();
+        const rows = Array.from(body.children)
             .map((c) => c.className.split(" ")[0])
-            .filter((c) => c.startsWith("shortcuts-") && c !== "shortcuts-square");
+            .filter((c) => c.startsWith("shortcuts-"));
         expect(rows).toEqual(["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"]);
-        const [top, scroll, hints] = ["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"].map((c) => square.querySelector(`.${c}`)!);
+        const [top, scroll, hints] = ["shortcuts-top", "shortcuts-scroll", "shortcuts-hints"].map((c) => body.querySelector(`.${c}`)!);
         expect(top.contains(screen.getByTestId("shortcuts-filter-input"))).toBe(true);
         expect(scroll.contains(screen.getByTestId("shortcuts-grid"))).toBe(true);
         expect(hints.contains(screen.getByTestId("shortcuts-grid"))).toBe(false);
@@ -108,7 +104,15 @@ describe("Shortcuts pane: layout", () => {
         expect(container.querySelector(".shortcuts-scroll")!.contains(crumb)).toBe(false);
     });
 
-    it("moves down a row by the columns the grid actually has, and scrolls the chosen tile into view", () => {
+    it("gives the grid the columns, tile size and gap that fit its tiles (custom properties the stylesheet reads)", () => {
+        mountPane();
+        const grid = screen.getByTestId("shortcuts-grid");
+        expect(grid.style.getPropertyValue("--shortcuts-cols")).not.toBe("");
+        expect(grid.style.getPropertyValue("--shortcuts-tile")).toMatch(/^\d+px$/);
+        expect(grid.style.getPropertyValue("--shortcuts-gap")).toMatch(/^\d+px$/);
+    });
+
+    it("moves down a row by the columns the grid actually has", () => {
         const real = window.getComputedStyle.bind(window);
         vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element, pseudo?: string | null) =>
             el.classList?.contains("shortcuts-grid")
@@ -120,8 +124,8 @@ describe("Shortcuts pane: layout", () => {
         fireEvent.keyDown(filter, { key: "ArrowDown", code: "ArrowDown" });
         // Four tiles in rows of three: down from the first lands on the fourth.
         const tiles = document.querySelectorAll(".shortcuts-tile");
-        expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
-        expect(scrollIntoView.mock.contexts.at(-1)).toBe(tiles[3]);
+        expect(tiles[3].className.split(" ")).toContain("bg-highlightbg");
+        expect(tiles[0].className.split(" ")).not.toContain("bg-highlightbg");
     });
 });
 
