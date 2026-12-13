@@ -58,7 +58,7 @@ fn base32(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 /// A link's query value with its `%XX` escapes decoded (an escape that is not two hex digits stays as written).
-fn unescaped(value: &str) -> Zeroizing<String> {
+pub(super) fn unescaped(value: &str) -> Zeroizing<String> {
     let bytes = value.as_bytes();
     let mut out = Zeroizing::new(Vec::with_capacity(bytes.len()));
     let mut i = 0;
