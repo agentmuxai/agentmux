@@ -59,19 +59,40 @@ fn wanted(accounts: &Store) -> HashMap<PathBuf, (String, String, String)> {
     out
 }
 
-/// Follows the files in `wanted` and lets go of the ones no longer in it.
-fn reconcile(pool: &Arc<FsWatchPool>, wanted: HashMap<PathBuf, (String, String, String)>, followed: &mut HashMap<PathBuf, Followed>) {
+/// Follows the files in `wanted` and lets go of the ones no longer in it. Returns the files it
+/// started following, so the caller can seal one that is already there: a fresh login is written
+/// before the account row is persisted, and a pre-upgrade plaintext file has no journal row, so
+/// neither would see a later event (and both would stay readable at rest until a launch).
+fn reconcile(pool: &Arc<FsWatchPool>, wanted: HashMap<PathBuf, (String, String, String)>, followed: &mut HashMap<PathBuf, Followed>) -> Vec<(String, String, String)> {
     let gone: Vec<PathBuf> = followed.keys().filter(|file| !wanted.contains_key(*file)).cloned().collect();
     for file in gone {
         if let Some(f) = followed.remove(&file) {
             pool.unsubscribe(f.subscription);
         }
     }
+    let mut added = Vec::new();
     for (file, (provider, dir, account_id)) in wanted {
+        if !followed.contains_key(&file) {
+            added.push((provider.clone(), dir.clone(), account_id.clone()));
+        }
         followed
             .entry(file.clone())
             .or_insert_with(|| Followed { subscription: pool.subscribe_file(&file), provider, dir, account_id });
     }
+    added
+}
+
+/// Seals files that were already present when they were first followed (see `reconcile`).
+async fn seal_new(files: Vec<(String, String, String)>, secrets: Arc<Store>) {
+    if files.is_empty() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        for (provider, dir, account_id) in files {
+            let _ = crate::identity::signin_seal::resync(&secrets, &provider, &account_id, Path::new(&dir));
+        }
+    })
+    .await;
 }
 
 /// Reads each of `files` once, which withholds what is in it, and re-seals a
@@ -117,7 +138,8 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, secrets: Arc<Store>, 
     // events() before the first subscription, or a change landing between them is missed.
     let mut events = pool.events();
     let mut followed: HashMap<PathBuf, Followed> = HashMap::new();
-    reconcile(&pool, wanted(&accounts), &mut followed);
+    let added = reconcile(&pool, wanted(&accounts), &mut followed);
+    seal_new(added, secrets.clone()).await;
     let mut tick = tokio::time::interval(RECONCILE);
     tick.tick().await;
     loop {
@@ -126,14 +148,15 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, secrets: Arc<Store>, 
         tokio::select! {
             _ = tick.tick() => {
                 let accounts = accounts.clone();
-                let secrets = secrets.clone();
+                let tick_secrets = secrets.clone();
                 let in_use = in_use.clone();
                 if let Ok(now_wanted) = tokio::task::spawn_blocking(move || {
                     let wanted = wanted(&accounts);
-                    crate::identity::signin_seal::release_unused(&secrets, &in_use());
+                    crate::identity::signin_seal::release_unused(&tick_secrets, &in_use());
                     wanted
                 }).await {
-                    reconcile(&pool, now_wanted, &mut followed);
+                    let added = reconcile(&pool, now_wanted, &mut followed);
+                    seal_new(added, secrets.clone()).await;
                 }
                 continue;
             }
