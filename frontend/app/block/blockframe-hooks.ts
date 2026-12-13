@@ -118,7 +118,10 @@ export function useBodyContextMenu(opts: {
         // own items: a region that leaves the view's items out (the shell drawer) leaves its layout out too.
         const layout = omit.has("viewItems") ? undefined : viewModel?.bodyMenuLayout?.();
         for (const section of layout?.omit ?? []) omit.add(section as PaneMenuSection);
+        // A floating window's own row ("Always on Top") is the menu's first, ahead of the region's and the view's rows, so a
+        // short floater that scrolls its menu shows it without scrolling.
         const menu = joinMenuGroups([
+            floatingOnTopMenuItems(blockData().oid),
             region?.items?.() ?? [],
             omit.has("viewItems") ? [] : (viewModel?.getBodyContextMenuItems?.(browserCtx) ?? []),
             buildPaneContextMenu(
@@ -129,7 +132,6 @@ export function useBodyContextMenu(opts: {
                     onClose: nodeModel.onClose,
                     onMinimizeToHeader: minimizeToHeader(nodeModel),
                     pinItems: pinMenuItems(blockData().oid),
-                    windowItems: floatingOnTopMenuItems(blockData().oid),
                     tail: layout?.tail,
                     inspectAt: { x: e.clientX, y: e.clientY },
                     omit,

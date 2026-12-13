@@ -49,7 +49,7 @@ import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
-import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
@@ -243,7 +243,8 @@ function handleHeaderContextMenu(
     // The pane type's own actions first (an agent's Find and Messages, a terminal's Restart): they are not buttons in the
     // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, magnify,
     // close). No Copy: a right-click on the header never has a selection to copy.
-    const menu: ContextMenuItem[] = paneActionMenuItems(viewModel, e);
+    // A floating window's own row ("Always on Top") comes before all of them, so a short floater shows it unscrolled.
+    const menu: ContextMenuItem[] = joinMenuGroups([floatingOnTopMenuItems(blockData.oid), paneActionMenuItems(viewModel, e)]);
     menu.push(...buildPaneContextMenu(
         blockData,
         {
@@ -252,7 +253,6 @@ function handleHeaderContextMenu(
             onClose,
             onMinimizeToHeader,
             pinItems: pinMenuItems(blockData.oid),
-            windowItems: floatingOnTopMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
             omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
         },
