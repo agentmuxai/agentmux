@@ -120,6 +120,7 @@ export const RUST_PACKAGES = [
     "agentmux-srv-core",
     "agentmux-srv",
     "agentmux-launcher",
+    "agentmux-lan-firewall",
     "agentmux-bashwrap",
     "agentmux-mcp",
     "agentmux-remote",

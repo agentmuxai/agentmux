@@ -318,7 +318,7 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     }
     open_lan_ports(report);
     report.say("Starting the service.");
-    let started =win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
+    let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
     let Some(previous) = previous else { return started.map(|()| after_install_lines(channel, layout, report)) };
     let held = started.and_then(|()| watch(service, channel, layout, &version, report));
