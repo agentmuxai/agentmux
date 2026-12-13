@@ -27,8 +27,11 @@
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { splitTip } from "@/app/element/tip-text";
-import { createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import "./StatusBarTip.scss";
+
+/** How often a showing tip checks that its item is still on the page and still says the same. */
+const ANCHOR_CHECK_MS = 250;
 
 interface TipBalloonProps {
     target: HTMLElement;
@@ -63,8 +66,55 @@ const TipBalloon = (props: TipBalloonProps): JSX.Element => (
 
 TipBalloon.displayName = "TipBalloon";
 
+/**
+ * The item under the pointer can be redrawn or removed while its tip shows, and a removed element gets no mouseout: the
+ * balloon stayed, measured against an element that is no longer on the page, in the window's top-left corner. While a tip
+ * shows, it goes with its item, and says what the item says now. Call inside the component.
+ */
+function followShowingTip(activeEl: () => HTMLElement | null, text: () => string, setText: (t: string) => void, hide: () => void): void {
+    createEffect(() => {
+        const el = activeEl();
+        if (!el) return;
+        const watch = setInterval(() => {
+            const now = el.getAttribute("data-tip") ?? "";
+            if (!el.isConnected || !now) return hide();
+            if (now !== text()) setText(now);
+        }, ANCHOR_CHECK_MS);
+        onCleanup(() => clearInterval(watch));
+    });
+}
+
+/**
+ * Nothing else delivers a mouseout when the pointer goes out of the window (over a browser pane's own window, or to
+ * another application), the window loses focus, the page is hidden or Escape is pressed. Call inside the component.
+ */
+function hideOnLeavingTheWindow(hide: () => void): void {
+    const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") hide();
+    };
+    const onVisibility = () => {
+        if (document.visibilityState === "hidden") hide();
+    };
+    window.addEventListener("blur", hide);
+    document.documentElement.addEventListener("mouseleave", hide);
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("visibilitychange", onVisibility);
+    onCleanup(() => {
+        window.removeEventListener("blur", hide);
+        document.documentElement.removeEventListener("mouseleave", hide);
+        document.removeEventListener("keydown", onKeyDown, true);
+        document.removeEventListener("visibilitychange", onVisibility);
+    });
+}
+
 export const StatusBarTip = (): JSX.Element => {
     const [activeEl, setActiveEl] = createSignal<HTMLElement | null>(null);
+    const [text, setText] = createSignal("");
+    const show = (el: HTMLElement) => {
+        setText(el.getAttribute("data-tip") ?? "");
+        setActiveEl(el);
+    };
+    const hide = () => setActiveEl(null);
 
     const findTipEl = (t: EventTarget | null): HTMLElement | null => {
         if (!(t instanceof Element)) return null;
@@ -85,7 +135,7 @@ export const StatusBarTip = (): JSX.Element => {
 
     const onMouseOver = (e: MouseEvent) => {
         const el = findTipEl(e.target);
-        if (el && el !== activeEl() && hoverPanelMayOpen()) setActiveEl(el);
+        if (el && el !== activeEl() && hoverPanelMayOpen()) show(el);
     };
     const onMouseOut = (e: MouseEvent) => {
         const el = findTipEl(e.target);
@@ -95,27 +145,30 @@ export const StatusBarTip = (): JSX.Element => {
         // crossing too (they bubble, unlike mouseenter/mouseleave).
         const related = e.relatedTarget;
         if (related instanceof Node && el.contains(related)) return;
-        setActiveEl(null);
+        hide();
     };
     // A click on the item ends its tip: the popover the click opens (the agent list, the token breakdown) opens
     // where the balloon is, and the pointer stays on the item, so no mouseout would take it away.
     const onClick = (e: MouseEvent) => {
         const el = findTipEl(e.target);
-        if (el && el === activeEl()) setActiveEl(null);
+        if (el && el === activeEl()) hide();
     };
     // `:focus-visible` parity with the CSS this replaces — keyboard-tabbing
     // onto a status-bar control shows its tip too, not just hover.
     const onFocusIn = (e: FocusEvent) => {
         const el = findTipEl(e.target);
-        if (el && el.matches(":focus-visible") && hoverPanelMayOpen()) setActiveEl(el);
+        if (el && el.matches(":focus-visible") && hoverPanelMayOpen()) show(el);
     };
     const onFocusOut = (e: FocusEvent) => {
         const el = findTipEl(e.target);
-        if (el && el === activeEl()) setActiveEl(null);
+        if (el && el === activeEl()) hide();
     };
 
     // A pane or a tab is dragged (drag-session.ts): the balloon goes now (a drag delivers no mouseout).
-    onCleanup(onHoverPanelsBlocked(() => setActiveEl(null)));
+    onCleanup(onHoverPanelsBlocked(hide));
+
+    followShowingTip(activeEl, text, setText, hide);
+    hideOnLeavingTheWindow(hide);
 
     document.addEventListener("mouseover", onMouseOver);
     document.addEventListener("mouseout", onMouseOut);
@@ -140,7 +193,7 @@ export const StatusBarTip = (): JSX.Element => {
     // new anchor needs its own `autoUpdate`, not a mutated reference.
     return (
         <Show when={activeEl()} keyed>
-            {(el) => <TipBalloon target={el} text={el.getAttribute("data-tip") ?? ""} />}
+            {(el) => <TipBalloon target={el} text={text()} />}
         </Show>
     );
 };

@@ -90,6 +90,21 @@ describe("SummaryStatus", () => {
         expect(container.querySelector(".status-summary")).toBeNull();
     });
 
+    // The summary is rebuilt on every refresh. A button drawn anew each time left a tip anchored to an element that was gone.
+    it("keeps the same button for a part while its count changes", () => {
+        const [rows, setRows] = createSignal([agent("a", "working"), agent("b", "working")]);
+        const { container } = render(() => <SummaryStatus {...base} rows={rows} />);
+        const before = part(container, "agents")!;
+        expect(before.textContent).toBe("2");
+        setRows([agent("a", "working"), agent("b", "working"), agent("c", "working")]);
+        expect(part(container, "agents")).toBe(before);
+        expect(before.textContent).toBe("3");
+        expect(before.getAttribute("data-tip")).toBe("3 agents are running");
+        // Same count, rebuilt inputs: still the one button.
+        setRows([agent("a", "working"), agent("b", "working"), agent("c", "working")]);
+        expect(part(container, "agents")).toBe(before);
+    });
+
     it("counts an agent held by a sign-in or a limit as running, and shows each in a part of its own", () => {
         const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("a", "signed_out"), agent("b", "limited"), agent("c", "limited")]} />);
         expect(part(container, "agents")?.textContent).toBe("3");
