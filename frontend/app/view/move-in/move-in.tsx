@@ -293,16 +293,6 @@ function usePanel(ctx: PaneTabHostContext) {
         setChosen(next);
     };
 
-    /** The tools a run reads: the checked ones, plus the repository stores when a folder was added. */
-    const chosenTools = (): string[] => {
-        const tools = new Set(chosen());
-        if (folders().length > 0) {
-            tools.add("aider");
-            tools.add("exports");
-        }
-        return [...tools];
-    };
-
     const addFolder = () => {
         const path = folderDraft().trim();
         if (!path) return;
@@ -315,7 +305,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setError(null);
         try {
             const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
-                tools: chosenTools(),
+                tools: [...chosen()],
                 extraFolders: folders(),
                 exclusions: [],
                 model: false,
