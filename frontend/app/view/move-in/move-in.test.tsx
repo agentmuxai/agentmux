@@ -1,0 +1,143 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The Move in pane's dry run: the stores it offers, the inventory a run shows, and the totals' formatting.
+
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { formatBytes, formatDay, moveInPaneTab, MoveInView } from "./move-in";
+
+vi.mock("@/app/store/auth-headers", () => ({ authHeaders: () => ({}) }));
+vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
+
+const STORES = {
+    ok: true,
+    os: "linux",
+    stores: [
+        { id: "claude_code", label: "Claude Code", capability: "full", limitNote: "", found: true, repoLevel: false, paths: ["/home/u/.claude/projects"] },
+        { id: "windsurf", label: "Windsurf", capability: "binary", limitNote: "protobuf with no public schema", found: false, repoLevel: false, paths: ["/home/u/.codeium/windsurf/cascade"] },
+        { id: "aider", label: "Aider", capability: "full", limitNote: "", found: false, repoLevel: true, paths: [] },
+    ],
+};
+
+const INVENTORY = {
+    planId: "1-2",
+    createdMs: 1_700_000_000_000,
+    os: "linux",
+    tools: [
+        {
+            tool: "claude_code",
+            label: "Claude Code",
+            capability: "full",
+            limitNote: "",
+            found: true,
+            paths: ["/home/u/.claude/projects"],
+            sessions: 3,
+            parsed: 2,
+            skipped: 1,
+            bytes: 1536,
+            startedMs: 1_765_000_000_000,
+            endedMs: 1_765_100_000_000,
+            projects: ["/work/site"],
+        },
+    ],
+    sessions: [],
+    problems: [{ tool: "codex", path: "/home/u/.codex/x.jsonl.zst", reason: "truncated" }],
+    summary: { sessions: 3, parsed: 2, duplicates: 1, failed: 1, bytes: 1536, projects: 1 },
+};
+
+const ctx = (): PaneTabHostContext =>
+    ({
+        blockId: "move-in-1",
+        meta: () => ({}),
+        setMeta: () => Promise.resolve(undefined),
+        isFocused: () => true,
+        visibility: () => "active",
+    }) as unknown as PaneTabHostContext;
+
+const DRY_RUN = { ok: true, inventory: INVENTORY, plan: { dir: "/d/p", plan: "/d/p/plan.ndjson", inventory: "/d/p/inventory.json" } };
+
+let status: unknown = { ok: true, inventory: null };
+
+beforeEach(() => {
+    status = { ok: true, inventory: null };
+    vi.stubGlobal("fetch", (url: string) => {
+        const u = String(url);
+        const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : status;
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+    });
+});
+
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("MoveInView dry run", () => {
+    it("lists the stores with their paths and what each can give", async () => {
+        const { getByText, getAllByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Claude Code")).toBeTruthy();
+        expect(getByText("Windsurf")).toBeTruthy();
+        expect(getAllByText("not found on this computer")).toHaveLength(2);
+        expect(container.textContent).toContain("/home/u/.claude/projects");
+        expect(container.textContent).toContain("protobuf with no public schema");
+        expect(container.querySelector(".move-in-badge.is-binary")).not.toBeNull();
+        // The one store found here starts checked, so the run can go.
+        const run = container.querySelector(".move-in-run") as HTMLButtonElement;
+        expect(run).not.toBeNull();
+        expect(run.disabled).toBe(false);
+    });
+
+    it("runs the dry run and shows the inventory it answers", async () => {
+        const { getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        const run = container.querySelector(".move-in-run") as HTMLButtonElement;
+        fireEvent.click(run);
+        await settle();
+        await settle();
+        expect(getByText("Inventory")).toBeTruthy();
+        expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+        expect(container.textContent).toContain("1 duplicates, each stored once");
+        expect(container.textContent).toContain("1 could not be read");
+        expect(container.querySelector(".move-in-table")).not.toBeNull();
+    });
+
+    it("shows a run from before when the pane opens after one", async () => {
+        status = { ok: true, inventory: INVENTORY };
+        const { getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Inventory")).toBeTruthy();
+        expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+    });
+
+    it("registers as a native pane tab with its label and icon", () => {
+        expect(moveInPaneTab.view).toBe("move-in");
+        expect(moveInPaneTab.label).toBe("Bring your history in");
+        expect(moveInPaneTab.icon).toBe("truck-ramp-box");
+        expect(moveInPaneTab.capabilities?.paneZoom).toEqual({});
+        expect(moveInPaneTab.create).toBeTypeOf("function");
+    });
+});
+
+describe("formatting", () => {
+    it("reads bytes as a person does", () => {
+        expect(formatBytes(0)).toBe("0 B");
+        expect(formatBytes(999)).toBe("999 B");
+        expect(formatBytes(1536)).toBe("1.5 KB");
+        expect(formatBytes(4.4 * 1024 * 1024 * 1024)).toBe("4.4 GB");
+    });
+
+    it("reads a stamp as its day, and nothing as a dash", () => {
+        expect(formatDay(null)).toBe("—");
+        expect(formatDay(0)).toBe("1970-01-01");
+        expect(formatDay(1_765_000_000_000)).toBe("2025-12-06");
+    });
+});

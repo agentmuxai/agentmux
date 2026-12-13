@@ -271,6 +271,9 @@
 /api/v1/message-flow	everyone	open
 /api/v1/message-stats	everyone	open
 /api/v1/model/x/x	everyone	open
+/api/v1/move-in/inventory	everyone	open
+/api/v1/move-in/status	everyone	open
+/api/v1/move-in/stores	everyone	open
 /api/v1/muxspect/background-tasks	everyone	open
 /api/v1/muxspect/browsers	everyone	open
 /api/v1/muxspect/conversations	everyone	open

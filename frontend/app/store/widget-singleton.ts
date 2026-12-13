@@ -30,6 +30,7 @@ export const BUILTIN_SINGLETON_VIEWS: ReadonlySet<string> = new Set([
     "toolchain",
     "tower",
     "vault",
+    "move-in",
 ]);
 
 /** Whether opening `view` brings back the pane already open: a widget entry for it says so, it is a built-in management pane, or its extension pane says so. */

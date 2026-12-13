@@ -115,6 +115,8 @@ pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
+/// Move in: discovery and the read-only inventory of a person's other agent tools.
+pub mod move_in;
 pub mod agent_context_usage;
 pub mod agent_api_retry;
 pub mod provider_sessions;

@@ -36,6 +36,7 @@ export const OPEN_COMMAND_FOR_VIEW: Readonly<Record<string, string>> = {
     editor: "open:editor",
     browser: "open:browser",
     drone: "open:drone",
+    "move-in": "open:move-in",
 };
 
 interface OpenSpec {
