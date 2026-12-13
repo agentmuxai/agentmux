@@ -541,7 +541,7 @@ describe("the latest versions", () => {
     });
 
     it("does not give a tool without a package a latest version", async () => {
-        h.installed.grok = { installed: true, version: "1.0.92" };
+        h.installed.grok = { installed: true, version: "1.0.112" };
         h.installed.claude = { installed: true, version: CLAUDE_PIN };
         h.versions = { grok: "9.9.9", claude: "3.0.0" };
         await mount();

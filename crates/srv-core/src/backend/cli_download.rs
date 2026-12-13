@@ -65,67 +65,67 @@ pub struct DownloadSpec {
 
 /// Grok and Muse Code are pinned below: each asset carries the hash taken for it.
 pub static SPECS: &[DownloadSpec] = &[
-// xAI publishes no checksum for Grok, so these were taken once on 2026-11-25
-// from x.ai itself and are the pin: a changed file fails the install. The Windows
+// xAI publishes no checksum for Grok, so these were taken once on 2026-12-13
+// (1.0.112; 2026-11-25 for 1.0.92) from x.ai itself and are the pin: a changed file fails the install. The Windows
 // builds are Authenticode-signed (X.AI LLC). The installer's extras
 // (`grove*` and a MinGit on Windows) are not fetched: grove falls back to the
 // git on PATH.
 DownloadSpec {
     provider_id: "grok",
-    version: "1.0.92",
-    url_prefix: "https://x.ai/cli/grok-1.0.92-",
+    version: "1.0.112",
+    url_prefix: "https://x.ai/cli/grok-1.0.112-",
     assets: &[
         Asset {
             os: "windows",
             arch: "x86_64",
-            url: "https://x.ai/cli/grok-1.0.92-windows-x86_64.exe",
-            sha256: "060e51f93743b540e59c5cf9c81c0ce7b48b61c263f09235d981a6ababb1c9d7",
-            size: 187_417_232,
+            url: "https://x.ai/cli/grok-1.0.112-windows-x86_64.exe",
+            sha256: "9cd389579967435c9275ce39557fdd8d90bb297cc80e994468b01b5b3f0acb3f",
+            size: 191_944_336,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "windows",
             arch: "aarch64",
-            url: "https://x.ai/cli/grok-1.0.92-windows-aarch64.exe",
-            sha256: "5fe563f7edb357a81d7f42022f5a23a471f43efbc62c5d595c592e0fe1c0b2f4",
-            size: 159_494_800,
+            url: "https://x.ai/cli/grok-1.0.112-windows-aarch64.exe",
+            sha256: "5fc439b9422fc204349e21acd1374923e5c9798d5e06cae0ce238dbb8bbdddaf",
+            size: 163_416_720,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "macos",
             arch: "aarch64",
-            url: "https://x.ai/cli/grok-1.0.92-macos-aarch64",
-            sha256: "8b5f67b24f2cc9a4341d8e2eb7f67e3228d7d647ed04752a4f932f7133e5ab08",
-            size: 190_640_272,
+            url: "https://x.ai/cli/grok-1.0.112-macos-aarch64",
+            sha256: "ac589c5944722f099731e54e6e8ed13964c87a84440efc97fe7a73105c04dbd0",
+            size: 193_596_768,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "macos",
             arch: "x86_64",
-            url: "https://x.ai/cli/grok-1.0.92-macos-x86_64",
-            sha256: "66b7a3ef1d647280ac649b68d89b5a3d4800b1ae9df76707c011e2d400858ea9",
-            size: 205_385_984,
+            url: "https://x.ai/cli/grok-1.0.112-macos-x86_64",
+            sha256: "7216ae4fbdde3ed0aac383c7857e672d4b2e1e2425b1b41038967cfe5b45d75b",
+            size: 205_465_472,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "linux",
             arch: "x86_64",
-            url: "https://x.ai/cli/grok-1.0.92-linux-x86_64",
-            sha256: "add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb",
-            size: 208_487_936,
+            url: "https://x.ai/cli/grok-1.0.112-linux-x86_64",
+            sha256: "ceafd11e39f97a608b7ff467bc7830a4f2102ae5ca2465445f032c12e2233145",
+            size: 213_046_504,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "linux",
             arch: "aarch64",
-            url: "https://x.ai/cli/grok-1.0.92-linux-aarch64",
-            sha256: "8c74f1dc6cdc1befff6b9faada06bec4cf6759d04f2a60cdc28ece5ff696b44f",
-            size: 178_160_184,
+            url: "https://x.ai/cli/grok-1.0.112-linux-aarch64",
+            sha256: "9c6df4f65f27989298260b52bc206404472b2b878b803cf094115fbac07b9d27",
+            size: 181_980_320,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
