@@ -1,5 +1,31 @@
 # AgentMux Version History
 
+## 0.60.74 — 2026-12-12
+
+- A right-click menu taller than the room either side of the pointer slides up to show whole instead of scrolling
+- A pinned pane shows a small pin mark in its header (the pin itself stays in the pane menu)
+- Muse Log in shows the Meta sign-in link and its code in the app's panel and opens the page, instead of asking for Enter in a terminal
+- Pi's Log in offers Claude, ChatGPT and GitHub Copilot and signs in through the app's panel with its link and code; a harness that says Authentication required now shows the sign-in row
+- A Hermes setup wizard that is closed with nothing configured no longer says Login successful, and the five-minute sign-in message no longer names a button or window that isn't there
+- The New Agent form says a harness with no container build is not available as a container, instead of blaming Docker
+- Headless: the DeepSeek key can be added from the card in the agent pane, through the person confirmed browser session
+- On a headless server a harness sign-in opens no browser on the server's own desktop: the login child and the page's Sign in terminal get a no-op BROWSER and no display, and the person signs in from the link in their own browser
+- Headless: every DeepSeek agent waiting for a key gets its own card, not just the first
+- A floating pane's control bar has its pin (Always on top) tack again; docked panes keep the pin in the right-click menu
+- chore(deps): bump cookie to 0.18.3 (security advisory)
+- A floating window's right-click menu starts with Always on Top, so a short floater shows it without scrolling
+- On Windows, a command wrapper that names its program by a variable (the Antigravity CLI's agy.cmd) is now read, so signing in with another Antigravity account starts and shows its link
+- The four-block logo turns only on the startup splash and the window-tab switch cover; every other mark, a single pane's cover and the browser's load mark included, is the fixed logo
+- Log in on a Hermes agent is the Nous Portal sign-in in a browser page, not the full setup wizard
+- While dragging a pane, two new drop targets dock it as a full-height column down the left or the right of the whole layout, beside the full-width bands. Spec: docs/specs/SPEC_PANE_DROP_FULL_HEIGHT_SIDE_DOCKS_2026_12_07.md
+- Security: rustls 0.23.49 (a lock-file bump from 0.23.48; no dependency changes)
+- Node 24.24.0 (the pinned version in .nvmrc and the install hints in the toolchain check)
+- DeepSeek agents in a container start again: their harness is given the image absolute path of agentmux-mcp instead of a bare name it refuses
+- Math in a Mermaid diagram is drawn by KaTeX 0.19.1 (was 0.18.10)
+- A container agent of a harness with no container build is refused before any sign-in prompt, so a signed-out container Codex says why
+- Rust 1.100.1 (the pinned toolchain in rust-toolchain.toml, every workflow and the developer image)
+- The server's SQLite library is rusqlite 0.44 with SQLite 3.55.0 (was 0.43 with 3.54.1)
+
 ## 0.60.73 — 2026-12-12
 
 - A new Hermes Agent with no model provider shows the sign-in panel (Log in and Login via terminal) instead of a raw internal error
