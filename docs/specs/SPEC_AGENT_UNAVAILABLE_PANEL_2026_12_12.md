@@ -1,6 +1,7 @@
 # Spec: one "agent can't run" panel in the agent pane
 
-**Status:** **approved** 2026-12-13 — the operator's words, relayed by AgentY: "green light agent cant run". The §6 wording table stands as written and the six decisions in §13 are answered as recommended there. Kanban #49885 is the spec; the build is #49886. This file ships in the build's first PR, named in its commit message.
+**Status:** active — approved by the operator on 2026-12-13 (the go-ahead relayed by AgentY). The §6 wording table stands as written and the six decisions in §13 are answered as recommended there. Kanban #49885 is the spec; the build is #49886. This file ships in the build's first PR, named in its commit message.
+
 **Date:** 2026-12-12
 **Author:** brann@narko
 **Verified against:** `agentmux` `origin/main` @ `b287cbd169` (2026-12-12), by reading the code named in §2 and §10.
