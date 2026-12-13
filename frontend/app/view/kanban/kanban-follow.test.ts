@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One follower of the task queue for every view (SPEC_KANBAN_PERFORMANCE_2026_12_13.md, section 1, step 2): a burst of
- * changes is one read, however many views follow; nothing is subscribed or polled while nobody does.
+ * One follower of the task queue for every view (SPEC_KANBAN_PERFORMANCE_2026_12_13.md, section 1, steps 2 and 4): a burst
+ * of changes is one read, however many views follow; nothing is subscribed or polled while nobody does; and nothing is
+ * read while the window is away.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,17 @@ const h = vi.hoisted(() => ({
     list: vi.fn(),
     handlers: new Set<() => void>(),
     publish: vi.fn(),
+    level: "active" as "active" | "watching" | "away",
+    watchers: new Set<(next: string, prev: string) => void>(),
+}));
+
+vi.mock("@/app/attention/attention", () => ({
+    attentionLevel: () => h.level,
+    attentionPeriod: (ms: number) => (h.level === "away" ? null : h.level === "watching" ? ms * 4 : ms),
+    onAttention: (fn: (next: string, prev: string) => void) => {
+        h.watchers.add(fn);
+        return () => h.watchers.delete(fn);
+    },
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { KanbanListCommand: h.list } }));
@@ -30,6 +42,11 @@ const board = (n: number) => ({ tasks: [], agents: [], marker: n }) as unknown a
 const change = () => h.handlers.forEach((fn) => fn());
 /** Let the awaited read settle. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
+const look = (next: "active" | "watching" | "away") => {
+    const prev = h.level;
+    h.level = next;
+    h.watchers.forEach((fn) => fn(next, prev));
+};
 
 describe("the one follower of the board", () => {
     beforeEach(() => {
@@ -37,6 +54,8 @@ describe("the one follower of the board", () => {
         h.list.mockReset();
         h.publish.mockReset();
         h.handlers.clear();
+        h.watchers.clear();
+        h.level = "active";
         let n = 0;
         h.list.mockImplementation(() => Promise.resolve(board(++n)));
     });
@@ -138,6 +157,91 @@ describe("the one follower of the board", () => {
         change();
         await vi.advanceTimersByTimeAsync(60_000);
         expect(h.list).not.toHaveBeenCalled();
+    });
+
+    it("keeps a second between the start of reads even when changes arrive while a slow read runs", async () => {
+        const starts: number[] = [];
+        h.list.mockImplementation(async () => {
+            starts.push(Date.now());
+            await new Promise((r) => setTimeout(r, 500));
+            return board(starts.length);
+        });
+        const stop = followBoard({ onBoard: () => {} });
+        await vi.advanceTimersByTimeAsync(1_000);
+        starts.length = 0;
+        for (let i = 0; i < 40; i++) {
+            change();
+            await vi.advanceTimersByTimeAsync(250);
+        }
+        expect(starts.length).toBeGreaterThan(2);
+        starts.slice(1).forEach((t, i) => expect(t - starts[i]).toBeGreaterThanOrEqual(MIN_GAP_MS));
+        stop();
+    });
+
+    it("reads nothing while the window is away, and once when it comes back", async () => {
+        const stop = followBoard({ onBoard: () => {}, pollMs: 15_000 });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        h.list.mockClear();
+        look("away");
+        for (let i = 0; i < 10; i++) {
+            change();
+            await vi.advanceTimersByTimeAsync(5_000);
+        }
+        expect(h.list).not.toHaveBeenCalled();
+        look("active");
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(1);
+        look("watching");
+        look("active");
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it("drops a read already waiting when the window goes away, and reads it on the way back", async () => {
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        h.list.mockClear();
+        change();
+        look("away");
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(h.list).not.toHaveBeenCalled();
+        look("watching");
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it("reads a quarter as often while the window is only watched", async () => {
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        look("watching");
+        h.list.mockClear();
+        for (let i = 0; i < 30; i++) {
+            change();
+            await vi.advanceTimersByTimeAsync(400);
+        }
+        // Twelve seconds of changes: a read every four seconds at most.
+        expect(h.list.mock.calls.length).toBeGreaterThan(0);
+        expect(h.list.mock.calls.length).toBeLessThanOrEqual(3);
+        stop();
+    });
+
+    it("hands a view that joins an away window the board it has, and does not read for it", async () => {
+        const first = followBoard({ onBoard: () => {} });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        h.list.mockClear();
+        look("away");
+        const joined: KanbanBoard[] = [];
+        const second = followBoard({ onBoard: (b) => joined.push(b) });
+        await settle();
+        expect(joined).toHaveLength(1);
+        expect(h.list).not.toHaveBeenCalled();
+        [first, second].forEach((stop) => stop());
+        expect(h.watchers.size).toBe(0);
     });
 
     it("tells every view when a read fails, and reads again at the next change", async () => {
