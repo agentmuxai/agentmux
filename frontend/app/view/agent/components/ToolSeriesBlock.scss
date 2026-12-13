@@ -150,10 +150,11 @@
     }
 }
 
-// A repeat group's "N failed" is cut mid-word at a narrow width too; the status glyph beside the count already
-// carries the failure, so the words give way to it.
+// A repeat group's "N failed" is cut mid-word at a narrow width. When the status glyph is the failure glyph (✗),
+// it already carries the failure, so the words give way to it. A mixed group (failed with running, denied or
+// stopped) keeps the failure words: its glyph shows the other state, so dropping them would hide the failure.
 @container agent-pane (max-width: 360px) {
-    .tool-series--repeat .tool-series-status + .tool-series-failed {
+    .tool-series--repeat .tool-series-status--failed + .tool-series-failed {
         display: none;
     }
 }
