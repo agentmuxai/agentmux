@@ -9,6 +9,7 @@
 import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { authHeaders } from "@/app/store/auth-headers";
 import { t } from "@/app/i18n/i18n";
+import { Button, Tag, TextInput } from "@/app/element/ui";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import { formatBytes } from "@/util/format-bytes";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
@@ -75,6 +76,13 @@ export function formatDay(ms: number | null): string {
     return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** The tag colour for a store's capability: a full store is fine, a partial or binary one needs a look. */
+function capabilityTone(capability: string): "ok" | "warn" | "neutral" {
+    if (capability === "full") return "ok";
+    if (capability === "partial" || capability === "binary") return "warn";
+    return "neutral";
+}
+
 /** The consent panel: what may be read, the folders added, and the run. */
 function ConsentPanel(props: {
     stores: StoreRow[];
@@ -88,7 +96,7 @@ function ConsentPanel(props: {
     onDraft: (value: string) => void;
     onAddFolder: () => void;
     onRemoveFolder: (folder: string) => void;
-    onRun: () => void;
+    onRun: () => void | Promise<void>;
 }): JSX.Element {
     return (
         <section class="move-in-panel" aria-labelledby="move-in-consent-title">
@@ -110,7 +118,7 @@ function ConsentPanel(props: {
                                 />
                                 <span class="move-in-store-label">{store.label}</span>
                             </label>
-                            <span classList={{ "move-in-badge": true, [`is-${store.capability}`]: true }}>{store.capability}</span>
+                            <Tag tone={capabilityTone(store.capability)}>{store.capability}</Tag>
                             <Show when={store.limitNote}>
                                 <span class="move-in-muted">{store.limitNote}</span>
                             </Show>
@@ -131,8 +139,7 @@ function ConsentPanel(props: {
             <h2>{t("moveIn.extra")}</h2>
             <p class="move-in-muted">{t("moveIn.extraHint")}</p>
             <div class="move-in-add">
-                <input
-                    type="text"
+                <TextInput
                     value={props.folderDraft}
                     placeholder={t("moveIn.extraPlaceholder")}
                     onInput={(e) => props.onDraft(e.currentTarget.value)}
@@ -141,27 +148,25 @@ function ConsentPanel(props: {
                     }}
                     aria-label={t("moveIn.extra")}
                 />
-                <button type="button" onClick={props.onAddFolder}>
-                    {t("moveIn.add")}
-                </button>
+                <Button onClick={props.onAddFolder}>{t("moveIn.add")}</Button>
             </div>
             <ul class="move-in-folders">
                 <For each={props.folders}>
                     {(folder) => (
                         <li>
                             <span class="move-in-path">{folder}</span>
-                            <button type="button" onClick={() => props.onRemoveFolder(folder)} aria-label={t("moveIn.remove", { path: folder })}>
+                            <Button variant="link" onClick={() => props.onRemoveFolder(folder)} aria-label={t("moveIn.remove", { path: folder })}>
                                 {t("moveIn.removeLabel")}
-                            </button>
+                            </Button>
                         </li>
                     )}
                 </For>
             </ul>
 
             <div class="move-in-actions">
-                <button type="button" class="move-in-run" disabled={props.busy || !props.canRun} onClick={props.onRun}>
+                <Button tone="accent" pending="lock" disabled={props.busy || !props.canRun} onClick={props.onRun}>
                     {props.busy ? t("moveIn.reading") : t("moveIn.run")}
-                </button>
+                </Button>
             </div>
             <p class="move-in-muted">{t("moveIn.footnote")}</p>
         </section>
@@ -169,7 +174,7 @@ function ConsentPanel(props: {
 }
 
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
-function InventoryPanel(props: { inventory: Inventory; plan: PlanPaths | null; onAgain: () => void }): JSX.Element {
+function InventoryPanel(props: { inventory: Inventory; plan: PlanPaths | null; onAgain: () => void | Promise<void> }): JSX.Element {
     const summary = () => props.inventory.summary;
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title">
@@ -212,9 +217,7 @@ function InventoryPanel(props: { inventory: Inventory; plan: PlanPaths | null; o
             <ProblemsList problems={props.inventory.problems} />
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
-                <button type="button" onClick={props.onAgain}>
-                    {t("moveIn.again")}
-                </button>
+                <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
             </div>
         </section>
     );
@@ -361,7 +364,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     onDraft={panel.setFolderDraft}
                     onAddFolder={panel.addFolder}
                     onRemoveFolder={(folder) => panel.setFolders(panel.folders().filter((f) => f !== folder))}
-                    onRun={() => void panel.run()}
+                    onRun={panel.run}
                 />
             </Show>
 

@@ -80,7 +80,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("MoveInView dry run", () => {
     it("lists the stores with their paths and what each can give", async () => {
-        const { getByText, getAllByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        const { getByText, getAllByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
         await settle();
         await settle();
         expect(getByText("Claude Code")).toBeTruthy();
@@ -88,19 +88,17 @@ describe("MoveInView dry run", () => {
         expect(getAllByText("not found on this computer")).toHaveLength(2);
         expect(container.textContent).toContain("/home/u/.claude/projects");
         expect(container.textContent).toContain("protobuf with no public schema");
-        expect(container.querySelector(".move-in-badge.is-binary")).not.toBeNull();
+        expect(container.textContent).toContain("binary");
         // The one store found here starts checked, so the run can go.
-        const run = container.querySelector(".move-in-run") as HTMLButtonElement;
-        expect(run).not.toBeNull();
+        const run = getByRole("button", { name: "Run the dry run" }) as HTMLButtonElement;
         expect(run.disabled).toBe(false);
     });
 
     it("runs the dry run and shows the inventory it answers", async () => {
-        const { getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        const { getByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
         await settle();
         await settle();
-        const run = container.querySelector(".move-in-run") as HTMLButtonElement;
-        fireEvent.click(run);
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
         await settle();
         await settle();
         expect(getByText("Inventory")).toBeTruthy();

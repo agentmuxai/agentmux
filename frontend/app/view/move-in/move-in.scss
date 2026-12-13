@@ -8,7 +8,7 @@
     height: 100%;
     overflow: auto;
     padding: var(--space-3) var(--space-4);
-    color: var(--main-text-color, inherit);
+    color: var(--main-text-color);
     background: var(--main-bg-color);
     font-size: var(--text-sm);
 
@@ -58,7 +58,7 @@
     border: 1px solid var(--accent-line);
     border-radius: var(--radius-sm);
     background: var(--accent-bg-subtle);
-    color: var(--main-text-color, inherit);
+    color: var(--main-text-color);
 }
 
 .move-in-stores,
@@ -92,21 +92,6 @@
 
 .move-in-store-missing .move-in-store-label {
     color: var(--secondary-text-color);
-}
-
-.move-in-badge {
-    padding: 0 var(--space-1);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-xs);
-    color: var(--secondary-text-color);
-    text-transform: lowercase;
-}
-
-.move-in-badge.is-partial,
-.move-in-badge.is-binary {
-    border-color: var(--accent-line);
-    color: var(--accent-fg-color);
 }
 
 .move-in-path {
