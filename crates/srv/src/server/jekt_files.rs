@@ -15,7 +15,7 @@ use agentmux_common::jekt_files;
 
 use crate::backend::attachments::{self, prompt};
 use crate::backend::reactive::sanitize::quote_in_jekt;
-use crate::backend::reactive::types::{FilesDelivery, InjectionRequest, WanInstanceStatus};
+use crate::backend::reactive::types::{FilesDelivery, InjectionRequest};
 use super::agent_handlers::turn_steps::rehome_for_container;
 use std::sync::Arc;
 
@@ -54,9 +54,8 @@ fn check_manifest(req: &InjectionRequest) -> Result<(), String> {
 
 /// Why trust rules out delivering a jekt's files (§6.4), or `None`.
 pub(crate) fn withheld_reason(req: &InjectionRequest) -> Option<&'static str> {
-    let failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified]
-        .contains(&Some(false))
-        || req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Revoked);
+    let wan = req.wan_check();
+    let failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || wan.failed() || wan.revoked();
     if failed {
         return Some("the sender's signature failed verification");
     }
@@ -330,15 +329,15 @@ pub(crate) fn settle(req: &InjectionRequest, delivered: bool) {
 /// that relaxes `ESCALATE` (`Handler::deliver_audited`): one check verified
 /// and none failed.
 fn sender_verified(req: &InjectionRequest) -> bool {
-    let verdicts = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified];
-    let wan_ok = req.wan_verified == Some(true)
-        && req.wan_instance.as_ref().is_some_and(|i| matches!(i.status, WanInstanceStatus::Approved | WanInstanceStatus::New));
+    let verdicts = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified];
+    let wan = req.wan_check();
     !verdicts.contains(&Some(false))
+        && !wan.failed()
         && (req.sig_verified == Some(true)
             || req.reagent_verified == Some(true)
             || req.lan_verified == Some(true)
             || req.channel_verified == Some(true)
-            || wan_ok)
+            || wan.proves_sender())
 }
 
 /// Whether a file received with this jekt may be read for a type, preview or
@@ -349,9 +348,7 @@ fn sender_verified(req: &InjectionRequest) -> bool {
 pub(crate) fn derives_on_receipt(req: &InjectionRequest) -> bool {
     use crate::backend::message_origin::OriginTrust;
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let wan_pinned = tier == "wan"
-        && req.wan_verified == Some(true)
-        && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved);
+    let wan_pinned = tier == "wan" && req.wan_check().approved();
     matches!(
         crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true), req.person_other()),
         OriginTrust::HostVerified | OriginTrust::ChannelVerified | OriginTrust::LanVerified | OriginTrust::WanVerified
@@ -916,8 +913,13 @@ pub(crate) fn with_count(mut answer: serde_json::Value, req: &InjectionRequest) 
 }
 
 #[cfg(test)]
+#[path = "jekt_wan_check_tests.rs"]
+mod wan_check_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::reactive::types::WanInstanceStatus;
     use agentmux_common::jekt_files::JektFile;
 
     fn files() -> Vec<JektFile> {
