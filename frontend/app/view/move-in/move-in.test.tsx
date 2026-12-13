@@ -108,6 +108,7 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("1 duplicates, each stored once");
         expect(container.textContent).toContain("1 could not be read");
         expect(container.querySelector(".move-in-table")).not.toBeNull();
+        expect(container.querySelector(".move-in-table-wrap")).not.toBeNull();
     });
 
     it("shows a run from before when the pane opens after one", async () => {
@@ -124,6 +125,9 @@ describe("MoveInView dry run", () => {
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");
         expect(scss).toContain("flex: 1 1 auto;");
         expect(scss).toContain("white-space: nowrap;");
+        // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
+        expect(scss).toContain("white-space: normal;");
+        expect(scss).toContain("overflow-x: auto;");
     });
 
     it("registers as a native pane tab with its label and icon", () => {

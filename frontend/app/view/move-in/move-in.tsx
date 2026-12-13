@@ -189,31 +189,33 @@ function InventoryPanel(props: { inventory: Inventory; plan: PlanPaths | null; o
             <Show when={summary().duplicates > 0}>
                 <p class="move-in-muted">{t("moveIn.duplicates", { count: String(summary().duplicates) })}</p>
             </Show>
-            <table class="move-in-table">
-                <thead>
-                    <tr>
-                        <th scope="col">{t("moveIn.colTool")}</th>
-                        <th scope="col">{t("moveIn.colSessions")}</th>
-                        <th scope="col">{t("moveIn.colRange")}</th>
-                        <th scope="col">{t("moveIn.colSize")}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <For each={props.inventory.tools.filter((line) => line.sessions > 0 || line.found)}>
-                        {(line) => (
-                            <tr>
-                                <th scope="row">
-                                    {line.label}
-                                    <Show when={line.limitNote}> <span class="move-in-muted">{line.limitNote}</span></Show>
-                                </th>
-                                <td>{line.sessions > 0 ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
-                                <td>{line.sessions > 0 ? `${formatDay(line.startedMs)} – ${formatDay(line.endedMs)}` : "—"}</td>
-                                <td>{line.sessions > 0 ? formatBytes(line.bytes) : "—"}</td>
-                            </tr>
-                        )}
-                    </For>
-                </tbody>
-            </table>
+            <div class="move-in-table-wrap">
+                <table class="move-in-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">{t("moveIn.colTool")}</th>
+                            <th scope="col">{t("moveIn.colSessions")}</th>
+                            <th scope="col">{t("moveIn.colRange")}</th>
+                            <th scope="col">{t("moveIn.colSize")}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <For each={props.inventory.tools.filter((line) => line.sessions > 0 || line.found)}>
+                            {(line) => (
+                                <tr>
+                                    <th scope="row">
+                                        {line.label}
+                                        <Show when={line.limitNote}> <span class="move-in-muted">{line.limitNote}</span></Show>
+                                    </th>
+                                    <td>{line.sessions > 0 ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
+                                    <td>{line.sessions > 0 ? `${formatDay(line.startedMs)} – ${formatDay(line.endedMs)}` : "—"}</td>
+                                    <td>{line.sessions > 0 ? formatBytes(line.bytes) : "—"}</td>
+                                </tr>
+                            )}
+                        </For>
+                    </tbody>
+                </table>
+            </div>
             <ProblemsList problems={props.inventory.problems} />
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
