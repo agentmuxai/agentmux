@@ -153,6 +153,18 @@ fn may_create_vault_key(vault: &Store) -> bool {
     vault.vault_count().map(|n| n == 0).unwrap_or(false)
 }
 
+/// Whether a Vault key may be made at startup, which must never wait on a
+/// person. The file store is a file write. The OS stores on Windows and macOS
+/// create a new item without asking. A Linux Secret Service can be locked and
+/// block the write on an unlock prompt, so there the key is left to a Vault
+/// operation and the tokens are sealed at the next start after it exists.
+fn may_make_key_at_boot() -> bool {
+    if crate::identity::secret_store::backend_name() == "file" {
+        return true;
+    }
+    !cfg!(target_os = "linux")
+}
+
 /// When the rewrite that scrubs what SQLite held of a sealed token last
 /// finished (0 = not yet). A later start retries while it is 0.
 fn compaction_marker(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
@@ -307,8 +319,9 @@ impl Store {
                 Ok(key) => Some(key),
                 Err(missing) => {
                     // A new key can't open a sealed row and is only made to
-                    // seal a plaintext one, and only while the Vault is empty.
-                    if plaintext_rows > 0 && may_create_vault_key(vault) {
+                    // seal a plaintext one, only while the Vault is empty, and
+                    // only where that cannot wait on a person at startup.
+                    if plaintext_rows > 0 && may_create_vault_key(vault) && may_make_key_at_boot() {
                         match seal::key(true) {
                             Ok(key) => Some(key),
                             Err(e) => {
@@ -316,6 +329,12 @@ impl Store {
                                 None
                             }
                         }
+                    } else if plaintext_rows > 0 && may_create_vault_key(vault) {
+                        // A Linux keychain may be locked: making the key would
+                        // wait on a person at startup. A Vault operation makes
+                        // it, and the next start seals what is here.
+                        tracing::info!("identity: the Vault key is not made at startup here; agent tokens stay plaintext until a Vault operation makes it");
+                        None
                     } else {
                         tracing::warn!(error = %missing, "identity: the Vault key is unavailable; agent tokens stay as they are");
                         None

@@ -44,7 +44,11 @@ fresh nonce and associated data (`backend/vault/seal.rs`).
    exists and the Vault has no entries and there is a plaintext row to seal, one is made (the same
    rule every other seal caller follows); if the Vault has entries (a new key could not open them),
    or the count cannot be read, no key is made, a warning is logged, and the tokens stay plaintext.
-   A start that holds only sealed rows reads the key to open them; it never makes one.
+   A start that holds only sealed rows reads the key to open them; it never makes one. Making the
+   key must never wait on a person at startup: the file store is a file write, and the Windows and
+   macOS OS stores create a new item without asking, but a Linux Secret Service can be locked and
+   block the write on an unlock prompt. There the key is left to a Vault operation, and the tokens
+   are sealed at the next start after it exists.
 6. **The plaintext does not survive in the file.** The pass turns `secure_delete` on, clears the
    plaintext cells, then runs `VACUUM` and `PRAGMA wal_checkpoint(TRUNCATE)`, so the free pages and
    WAL frames that held the value are overwritten; the previous `secure_delete` setting is put back
@@ -62,7 +66,9 @@ fresh nonce and associated data (`backend/vault/seal.rs`).
 - A process running as the person can read the Vault key and the database, exactly as it can reach
   the Vault; that limit is stated on the security page.
 - While a row is one the migration could not seal (the key was unavailable), the token is plaintext
-  until the next start that can seal it.
+  until the next start that can seal it. On Linux with a keychain and no Vault key yet, that is the
+  first start after a Vault operation makes the key: making it at startup could block on a keyring
+  unlock prompt.
 - The OS, a backup, or the disk's own free space may still hold a copy written before this change;
   the migration removes the database's copy, not every historical one.
 - A token held in an agent's process environment is readable by that process and by anything it
