@@ -543,6 +543,18 @@ describe("the runtime row while Docker has not answered", () => {
     });
 });
 
+describe("the runtime row for a harness with no container build", () => {
+    it("blames the harness, not Docker, even when Docker is there", async () => {
+        const opt = () => Array.from(runtimeSelect().options).find((o) => o.value === "container")!;
+        const { runtime } = fakeRuntime({ containerSupported: () => false, canPickContainer: () => false, dockerChecking: () => false });
+        renderForm({ runtime });
+        await settle();
+        expect(opt().disabled).toBe(true);
+        expect(opt().textContent).toContain("not available for");
+        expect(opt().textContent).not.toContain("Docker not detected");
+    });
+});
+
 describe("the container image choice", () => {
     it("describes the image chosen", async () => {
         await containerOn();

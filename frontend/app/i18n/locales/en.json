@@ -172,6 +172,7 @@
     "agentCreate.runtime.container": "Container (runs in Docker)",
     "agentCreate.runtime.containerChecking": "Container (runs in Docker) — checking Docker…",
     "agentCreate.runtime.containerNoDocker": "Container (runs in Docker) — Docker not detected",
+    "agentCreate.runtime.containerNotForHarness": "Container (runs in Docker) — not available for {{name}}",
     "agentCreate.runtime.note": "Container: runs in Docker, sandboxed. Native: runs on this computer with your files and tools.",
     "agentCreate.runtime.nativeOnly": "{{name}} can only run as a Native agent.",
     "agentCreate.image.label": "Container image",

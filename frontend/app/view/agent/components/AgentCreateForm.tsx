@@ -381,12 +381,16 @@ const NameField = (props: FieldProps & { onKeyDown: (e: KeyboardEvent) => void }
 
 const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: RuntimeChoice }): JSX.Element => {
     const { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime } = props.runtime;
+    // Why the option is off is the first reason that holds: the harness has no container build (whatever Docker says), then
+    // Docker not answered yet, then Docker not there.
     const containerLabel = () =>
         canPickContainer()
             ? t("agentCreate.runtime.container")
-            : dockerChecking?.()
-              ? t("agentCreate.runtime.containerChecking")
-              : t("agentCreate.runtime.containerNoDocker");
+            : !containerSupported()
+              ? t("agentCreate.runtime.containerNotForHarness", { name: props.template.name })
+              : dockerChecking?.()
+                ? t("agentCreate.runtime.containerChecking")
+                : t("agentCreate.runtime.containerNoDocker");
     return (
         <label class="agent-create-form-field">
             <span class="agent-create-form-label">{t("agentCreate.runtime.label")}</span>
