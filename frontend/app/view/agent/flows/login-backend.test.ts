@@ -14,6 +14,18 @@ vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
 }));
 
 const openPanes = vi.hoisted(() => new Set<string>());
+const closeNode = vi.hoisted(() => vi.fn(async (_id: string) => {}));
+const closeBlockInStack = vi.hoisted(() => vi.fn(async (_layout: unknown, _node: string, _block: string) => {}));
+vi.mock("@/layout/lib/layoutStack", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/layout/lib/layoutStack")>()),
+    closeBlockInStack,
+}));
+const deleteBlock = vi.hoisted(() => vi.fn(async (_id: string) => {}));
+const layoutNodes = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/layout/index", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/layout/index")>()),
+    getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => (layoutNodes.has(id) ? { id: layoutNodes.get(id) } : undefined), closeNode }),
+}));
 const getObject = vi.hoisted(() =>
     vi.fn(async (oref: string) => {
         if (openPanes.has(oref.replace(/^block:/, ""))) return { oid: oref };
@@ -22,7 +34,7 @@ const getObject = vi.hoisted(() =>
 );
 vi.mock("@/app/store/services", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/services")>()),
-    ObjectService: { GetObject: getObject },
+    ObjectService: { GetObject: getObject, DeleteBlock: deleteBlock },
 }));
 
 import { __test, loginBackend, type LoginStart } from "./login-backend";
@@ -160,7 +172,7 @@ describe("srv login backend", () => {
             () => new Promise((resolve) => (release = () => resolve({ sessionId: "late", authUrl: "https://late" }))),
         );
         const started = backend.start(START);
-        await backend.cancel();
+        await backend.cancel({ closeTerminal: true });
         release();
         await expect(started).resolves.toEqual({ superseded: true });
         expect(rpc.AuthCancelCommand).toHaveBeenCalledWith(expect.anything(), { sessionId: "late" });
@@ -208,8 +220,8 @@ describe("srv login backend", () => {
     it("cancel stops the session once; status is idle after", async () => {
         const { rpc, backend } = fakeRpc([], "https://u");
         await backend.start(START);
-        await backend.cancel();
-        await backend.cancel();
+        await backend.cancel({ closeTerminal: true });
+        await backend.cancel({ closeTerminal: true });
         expect(rpc.AuthCancelCommand).toHaveBeenCalledTimes(1);
         expect(await backend.status()).toMatchObject({ active: false });
     });
@@ -297,11 +309,79 @@ describe("the desktop host's sign-in terminal", () => {
         createBlock.mockReset().mockResolvedValue("block-1");
     });
 
+    it("closes the Sign in panes it opened when the person cancels, and leaves them for any other cancel", async () => {
+        const cancelCliLogin = vi.fn(async () => undefined);
+        window.api = { cancelCliLogin } as any;
+        createBlock.mockReset().mockResolvedValue("block-1");
+        closeBlockInStack.mockClear();
+        deleteBlock.mockClear();
+        layoutNodes.clear();
+        openPanes.clear();
+        openPanes.add("block-1");
+        await __test.hostBackend.openTerminal("/bin/codex", ["login"], {});
+
+        await __test.hostBackend.cancel();
+        expect(deleteBlock).not.toHaveBeenCalled();
+        await __test.hostBackend.cancel({ closeTerminal: true });
+        expect(deleteBlock).toHaveBeenCalledWith("block-1");
+        expect(cancelCliLogin).toHaveBeenCalledTimes(2);
+    });
+
     it("asks the host about a login of its own (no pane), as before", async () => {
         const getCliLoginStatus = vi.fn(async () => ({ active: true, credential_changed: false, generation: 2 }));
         window.api = { getCliLoginStatus } as any;
         expect(await __test.hostBackend.status()).toEqual({ active: true, credential_changed: false, generation: 2 });
         expect(getCliLoginStatus).toHaveBeenCalledWith(undefined);
+    });
+});
+
+describe("srv login terminal: Cancel", () => {
+    beforeEach(() => {
+        closeBlockInStack.mockClear();
+        deleteBlock.mockClear();
+        layoutNodes.clear();
+        openPanes.clear();
+    });
+
+    it("closes only the sign-in block of the pane when it is in the tab on screen (a pane it was stacked with keeps its other members)", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        layoutNodes.set("block-1", "node-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        await backend.cancel({ closeTerminal: true });
+        expect(closeBlockInStack).toHaveBeenCalledWith(expect.anything(), "node-1", "block-1");
+        expect(deleteBlock).not.toHaveBeenCalled();
+    });
+
+    it("leaves the panes alone for a cancel that is not the person's (a pane closing, a fallback)", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        layoutNodes.set("block-1", "node-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        await backend.cancel();
+        expect(closeBlockInStack).not.toHaveBeenCalled();
+        expect(deleteBlock).not.toHaveBeenCalled();
+    });
+
+    it("deletes the block of one that is not in the tab on screen, and leaves a pane that is already gone alone", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        await backend.cancel({ closeTerminal: true });
+        expect(deleteBlock).toHaveBeenCalledWith("block-1");
+        deleteBlock.mockClear();
+        openPanes.clear();
+        await backend.cancel({ closeTerminal: true });
+        expect(deleteBlock).not.toHaveBeenCalled();
+        expect(closeBlockInStack).not.toHaveBeenCalled();
+    });
+
+    it("is not stopped by a pane that can't be closed", async () => {
+        const { backend } = fakeRpc();
+        openPanes.add("block-1");
+        await backend.openTerminal("/bin/hermes", ["setup"], { HERMES_HOME: "/h" });
+        deleteBlock.mockRejectedValueOnce(new Error("srv down"));
+        await expect(backend.cancel({ closeTerminal: true })).resolves.toBeUndefined();
     });
 });
 

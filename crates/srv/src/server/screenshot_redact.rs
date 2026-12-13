@@ -8,6 +8,8 @@
 
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 
+pub(crate) mod audit_shot;
+
 /// Why a capture the host could not check for secret fields is not given out.
 const UNCHECKED_REFUSAL: &str = "AgentMux couldn't check this page for password, card or tax-ID fields, so the screenshot \
                     isn't returned: take a snapshot instead, or try again once the page has loaded";

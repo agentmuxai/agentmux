@@ -634,7 +634,7 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
 
 function cancelLogin(c: ControllerCtx) {
     c.dispatch({ type: "CancelRequested" }, "user");
-    loginBackend().cancel().catch(() => {});
+    loginBackend().cancel({ closeTerminal: true }).catch(() => {});
     c.opts.log("auth", "login cancelled", "warn");
 }
 

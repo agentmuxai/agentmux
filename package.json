@@ -144,6 +144,9 @@
         },
         "tsconfck": {
             "typescript": "$typescript"
+        },
+        "mermaid": {
+            "katex": "^0.19.1"
         }
     }
 }
