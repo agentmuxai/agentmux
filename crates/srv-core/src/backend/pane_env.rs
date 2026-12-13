@@ -251,20 +251,43 @@ const NO_SCREEN: [&str; 6] = [
 
 /// What a login child is given so that it opens no browser on a headless server's own desktop, where nobody sees it and a sign-in
 /// page is left open in the server user's default profile. The person signs in from the link AgentMux shows in their own browser.
-/// `(set, remove)`: `BROWSER` is a command that does nothing (`xdg-open` and most CLIs run it instead of a browser), and the
-/// display variables are gone, so a CLI that looks for a screen finds none. The desktop-session variables are gone too: with one set,
+/// `(set, remove)`: `BROWSER` is a command that does nothing and succeeds (`opener`: `true` where there is one, a program of
+/// AgentMux's own on Windows, which has no `true`), so a CLI that runs `BROWSER` instead of a browser starts nothing. On Linux the
+/// display variables are gone too, so a CLI that looks for a screen finds none, and the desktop-session variables: with one set,
 /// `xdg-open` takes the desktop's own route (a D-Bus call that starts the default browser on the server's screen) and never reads
-/// `BROWSER`; without them it falls back to `BROWSER`. (`DBUS_SESSION_BUS_ADDRESS` stays: a CLI stores its sign-in through it.) Nothing for a desktop AgentMux, whose person is at the
-/// screen, and nothing on Windows, where neither variable decides.
-pub fn no_local_browser(hostless: bool, windows: bool) -> (Vec<(&'static str, &'static str)>, Vec<&'static str>) {
-    if !hostless || windows {
+/// `BROWSER`; without them it falls back to `BROWSER`. (`DBUS_SESSION_BUS_ADDRESS` stays: a CLI stores its sign-in through it.)
+/// Nothing for a desktop AgentMux, whose person is at the screen; on Windows, with no `opener` (no such program beside the server),
+/// nothing.
+pub fn no_local_browser(hostless: bool, windows: bool, opener: Option<&str>) -> (Vec<(&'static str, String)>, Vec<&'static str>) {
+    if !hostless {
         return (Vec::new(), Vec::new());
     }
-    (vec![("BROWSER", "true")], NO_SCREEN.to_vec())
+    if windows {
+        return (opener.map(|o| vec![("BROWSER", o.to_string())]).unwrap_or_default(), Vec::new());
+    }
+    (vec![("BROWSER", opener.unwrap_or("true").to_string())], NO_SCREEN.to_vec())
 }
 
-fn local_browser_kept() -> (Vec<(&'static str, &'static str)>, Vec<&'static str>) {
-    no_local_browser(agentmux_common::server_kind::server_kind().is_hostless(), cfg!(windows))
+/// The program `BROWSER` names on Windows: `agentmuxw.exe` in this server's own folder, which exits 0 at once when it is given a web
+/// address (a batch file would hand the address to `cmd`, where `&` in a sign-in link starts another command). `None` where there
+/// is no such program beside the server.
+#[cfg(windows)]
+fn windows_no_op_opener() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let opener = exe.parent()?.join("agentmuxw.exe");
+    opener.is_file().then(|| opener.to_string_lossy().into_owned())
+}
+
+#[cfg(not(windows))]
+fn windows_no_op_opener() -> Option<String> {
+    None
+}
+
+fn local_browser_kept() -> (Vec<(&'static str, String)>, Vec<&'static str>) {
+    let windows = cfg!(windows);
+    let hostless = agentmux_common::server_kind::server_kind().is_hostless();
+    let opener = if windows && hostless { windows_no_op_opener() } else { None };
+    no_local_browser(hostless, windows, opener.as_deref())
 }
 
 /// [`no_local_browser`] for a login child run with tokio.
@@ -1143,12 +1166,20 @@ mod no_local_browser_tests {
 
     #[test]
     fn a_headless_server_gives_a_login_no_browser_and_no_screen_and_a_desktop_gives_it_nothing() {
-        let (set, remove) = no_local_browser(true, false);
-        assert_eq!(set, vec![("BROWSER", "true")]);
+        let (set, remove) = no_local_browser(true, false, None);
+        assert_eq!(set, vec![("BROWSER", "true".to_string())]);
         assert!(remove.contains(&"DISPLAY") && remove.contains(&"WAYLAND_DISPLAY"));
         assert!(remove.contains(&"XDG_CURRENT_DESKTOP"), "xdg-open's desktop route ignores BROWSER");
         assert!(!remove.contains(&"DBUS_SESSION_BUS_ADDRESS"), "a CLI stores its sign-in through the session bus");
-        assert_eq!(no_local_browser(false, false), (Vec::new(), Vec::new()), "the person at a desktop sees its browser");
-        assert_eq!(no_local_browser(true, true), (Vec::new(), Vec::new()), "neither variable decides on Windows");
+        assert_eq!(no_local_browser(false, false, None), (Vec::new(), Vec::new()), "the person at a desktop sees its browser");
+        assert_eq!(no_local_browser(false, true, Some("C:\\x.cmd")), (Vec::new(), Vec::new()), "a Windows desktop likewise");
+    }
+
+    #[test]
+    fn a_headless_windows_server_names_a_program_that_does_nothing_and_nothing_else() {
+        let (set, remove) = no_local_browser(true, true, Some("C:\\data\\agentmuxw.exe"));
+        assert_eq!(set, vec![("BROWSER", "C:\\data\\agentmuxw.exe".to_string())]);
+        assert!(remove.is_empty(), "Windows has no display variable to remove");
+        assert_eq!(no_local_browser(true, true, None), (Vec::new(), Vec::new()), "no program, no change");
     }
 }
