@@ -44,6 +44,8 @@ let pollEvery = 0;
 let inflight = false;
 let again = false;
 let lastDone = 0;
+/** When the last read began: a poll's turn is measured from it, so a slow read does not make the next turn look too soon. */
+let lastStart = 0;
 let burstStart = 0;
 let latest: KanbanBoard | null = null;
 let unwatch: (() => void) | null = null;
@@ -56,6 +58,7 @@ async function read(): Promise<void> {
         return;
     }
     inflight = true;
+    lastStart = Date.now();
     try {
         const board = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
         latest = board;
@@ -120,7 +123,7 @@ function pollTurn(): void {
         stale = true;
         return;
     }
-    if (Date.now() - lastDone >= period - 50) void read();
+    if (Date.now() - lastStart >= period - 50) void read();
 }
 
 function setPoll(): void {
@@ -184,6 +187,6 @@ export function resetBoardFollowing(): void {
     timer = poll = null;
     pollEvery = 0;
     inflight = again = stale = false;
-    lastDone = burstStart = 0;
+    lastDone = lastStart = burstStart = 0;
     latest = null;
 }

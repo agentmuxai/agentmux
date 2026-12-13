@@ -178,6 +178,33 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("polls on every turn while active, however long a read takes", async () => {
+        h.list.mockImplementation(async () => {
+            await new Promise((r) => setTimeout(r, 300));
+            return board(1);
+        });
+        const stop = followBoard({ onBoard: () => {}, pollMs: 15_000 });
+        await vi.advanceTimersByTimeAsync(1_000);
+        h.list.mockClear();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(h.list).toHaveBeenCalledTimes(4);
+        stop();
+    });
+
+    it("polls every fourth turn while only watched, however long a read takes", async () => {
+        h.list.mockImplementation(async () => {
+            await new Promise((r) => setTimeout(r, 300));
+            return board(1);
+        });
+        const stop = followBoard({ onBoard: () => {}, pollMs: 15_000 });
+        await vi.advanceTimersByTimeAsync(1_000);
+        look("watching");
+        h.list.mockClear();
+        await vi.advanceTimersByTimeAsync(180_000);
+        expect(h.list).toHaveBeenCalledTimes(3);
+        stop();
+    });
+
     it("reads nothing while the window is away, and once when it comes back", async () => {
         const stop = followBoard({ onBoard: () => {}, pollMs: 15_000 });
         await settle();
