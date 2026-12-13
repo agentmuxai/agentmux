@@ -11,6 +11,9 @@
 use hmac::{Hmac, Mac};
 use zeroize::Zeroizing;
 
+/// The history action of a code typed into a page.
+pub const TYPED: &str = "typed a one-time code";
+
 /// The hash a code is made with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algo {
@@ -54,6 +57,27 @@ fn base32(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     Ok(out)
 }
 
+/// A link's query value with its `%XX` escapes decoded (an escape that is not two hex digits stays as written).
+fn unescaped(value: &str) -> Zeroizing<String> {
+    let bytes = value.as_bytes();
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len()));
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    Zeroizing::new(String::from_utf8_lossy(&out).into_owned())
+}
+
 impl Totp {
     /// The seed and settings in `part`: a bare base32 seed, or an `otpauth://totp/` link.
     pub fn parse(part: &str) -> Result<Totp, String> {
@@ -69,6 +93,7 @@ impl Totp {
         let (mut secret, mut algo, mut digits, mut period) = (None, Algo::Sha1, DEFAULT_DIGITS, DEFAULT_PERIOD);
         for pair in query.split('&') {
             let Some((key, value)) = pair.split_once('=') else { continue };
+            let value = unescaped(value);
             match key.to_ascii_lowercase().as_str() {
                 "secret" => secret = Some(value),
                 "algorithm" => {
@@ -84,8 +109,8 @@ impl Totp {
                 _ => {}
             }
         }
-        let secret = base32(secret.ok_or("the totp link has no secret")?)?;
-        Ok(Totp { secret, algo, digits, period })
+        let secret = secret.ok_or("the totp link has no secret")?;
+        Ok(Totp { secret: base32(&secret)?, algo, digits, period })
     }
 
     /// Seed bytes and settings given directly (the RFC's test vectors).
@@ -120,6 +145,11 @@ impl Totp {
         let bin = (u32::from(chunk[0] & 0x7f) << 24) | (u32::from(chunk[1]) << 16) | (u32::from(chunk[2]) << 8) | u32::from(chunk[3]);
         let code = bin % 10u32.pow(self.digits);
         Ok(Zeroizing::new(format!("{code:0width$}", width = self.digits as usize)))
+    }
+
+    /// The length of a time step, in seconds.
+    pub fn period(&self) -> u64 {
+        self.period
     }
 
     /// Seconds left in the time step that holds `unix_secs`.

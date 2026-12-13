@@ -77,6 +77,11 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub shared: bool,
+    /// A use that never goes ahead when nobody answers, whatever its kind: a one-time code (a second factor) is typed only
+    /// on the person's yes or under a lease. Only srv reads it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub silence_is_no: bool,
     /// An agent asks the person to share a login with it (`Vault` `share`): `origin` is the login's site and `field`
     /// its user name as the card shows it. Never goes ahead on silence, and offers "Always" only with `prompt`.
     pub share: bool,
@@ -197,6 +202,7 @@ pub fn goes_ahead(req: &UseRequest) -> bool {
         && !req.account
         && !req.share
         && req.set_by.is_empty()
+        && !req.silence_is_no
         && !req.agent.starts_with(DRONE_ACTOR)
         && goes_ahead_on_silence(&req.kind, req.needs_value)
 }

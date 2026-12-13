@@ -239,3 +239,19 @@ fn a_login_saved_as_its_login_page_is_leased_for_its_origin() {
     assert_eq!(sites_of(&lease), vec![SITE.to_string()]);
     assert!(matches!(use_one(&s, &id, "u-1", SITE, now_ms()), Use::Counted(_)));
 }
+
+#[test]
+fn holds_says_whether_a_lease_covers_the_login_on_the_site_and_counts_nothing() {
+    let s = store();
+    let id = test_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (24, 1), T0).unwrap().lease;
+    for _ in 0..3 {
+        assert_eq!(holds(&s, &id, "u-1", SITE, T0 + 1), Some(lease.id.clone()), "a code is part of a sign-in already counted");
+    }
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 2), Use::Counted(lease.id.clone()), "the one sign-in the cap allows is still there");
+    assert_eq!(holds(&s, &id, "u-1", SITE, T0 + 3), Some(lease.id), "a day's cap used up does not end the lease");
+    assert_eq!(holds(&s, &id, "u-2", SITE, T0 + 1), None, "another agent");
+    assert_eq!(holds(&s, &id, "u-1", "https://evil.example.test", T0 + 1), None, "another site");
+    assert_eq!(holds(&s, &id, "u-1", SITE, T0 + 25 * 60 * 60 * 1000), None, "after its time");
+}

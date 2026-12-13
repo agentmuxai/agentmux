@@ -61,6 +61,9 @@ pub(crate) struct SigninRequest {
     /// Why the agent signs in: one line of 8 to 300 characters, required.
     #[serde(default)]
     reason: Option<String>,
+    /// What to type: the login's `password` (the default), or its one-time code, `totp`.
+    #[serde(default)]
+    part: Option<String>,
 }
 
 /// The key "Always for <agent> on this site" is kept under, in the grants table
@@ -95,7 +98,7 @@ pub(crate) fn choose(found: Vec<(String, String, String)>, entry: Option<&str>) 
     }
 }
 
-fn noted(state: &AppState, block_id: &str, agent: &str, how: How) {
+pub(crate) fn noted(state: &AppState, block_id: &str, agent: &str, how: How) {
     note(block_id, agent, Kind::Fill).detail("a saved sign-in from the Vault").how(how).record(state);
 }
 
@@ -403,6 +406,24 @@ pub(crate) async fn handle_signin(
     if profile == PERSONAL && super::browser_identity::in_container(&state, &agent_pane) {
         noted(&state, &block_id, &agent, How::Refused(NO_PERSONAL.to_string()));
         return err_response(StatusCode::FORBIDDEN, NO_PERSONAL.to_string());
+    }
+    match req.part.as_deref().map(|p| p.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("password") => {}
+        Some("totp") => {
+            let ask = super::browser_signin_code::Ask {
+                block_id: &block_id,
+                agent: &agent,
+                agent_id: &req.auth.agent_id,
+                pane: req.pane.as_deref(),
+                agent_pane,
+                profile: &profile,
+                incognito,
+                entry: req.entry.as_deref(),
+                reason: &reason,
+            };
+            return super::browser_signin_code::handle(&state, ask).await;
+        }
+        Some(other) => return err_response(StatusCode::BAD_REQUEST, format!("part is password (the default) or totp, not {other:?}")),
     }
     let c = match chosen(&state, &block_id, &agent, &profile, req.entry.as_deref()).await {
         Ok(c) => c,
