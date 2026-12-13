@@ -165,6 +165,11 @@
         display: none;
     }
 
+    // With the name gone the site's own separator would hang off the icon.
+    .tool-series .tool-series-site::before {
+        content: none;
+    }
+
     // A mixed group keeps its failure words; let them ellipsize rather than run past the pane.
     .tool-series .tool-series-failed {
         flex: 0 1 auto;
