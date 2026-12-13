@@ -148,13 +148,20 @@ pub fn commit(store: &Store, token: &str, picks: &[Pick]) -> Result<Committed, S
         return Err("these keys were forgotten (they are kept for 15 minutes): add them again".to_string());
     }
     let mut done = Committed { added: Vec::new(), refused: Vec::new() };
+    // A login holds one key: a second account sent to the same login is left for the person to sort out.
+    let mut taken: Vec<&str> = Vec::new();
     for pick in picks {
+        if taken.contains(&pick.entry.as_str()) {
+            done.refused.push(Refused { id: pick.id.clone(), why: "another account of this batch goes to the same login, which holds one key: pick a different login".to_string() });
+            continue;
+        }
         let Some(at) = held.iter().position(|h| h.id == pick.id) else {
             done.refused.push(Refused { id: pick.id.clone(), why: "that account was added already, or was never in this batch".to_string() });
             continue;
         };
         match attach(store, &pick.entry, &held[at].link) {
             Ok(added) => {
+                taken.push(pick.entry.as_str());
                 held.remove(at);
                 done.added.push(Added { id: pick.id.clone(), ..added });
             }

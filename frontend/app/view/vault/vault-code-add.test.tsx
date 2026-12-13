@@ -15,11 +15,11 @@ const commitCodes = vi.fn<(token: string, picks: { id: string; entry: string }[]
 const cancelCodes = vi.fn<(token: string) => Promise<unknown>>();
 const readQrCodes = vi.fn<(image: Blob) => Promise<string[]>>();
 
-const login = (id: string, label: string, username: string, tags: string[] = []): VaultEntryInfo =>
-    ({ id, kind: "login", section: "logins", label, vault_id: "personal", fields: { username, site: "https://example.com" }, tags, parts_set: ["password"], grants: [], tail: "", versions: 0, created_at: 1, updated_at: 1, last_used_at: 0 }) as VaultEntryInfo;
+const login = (id: string, label: string, username: string, tags: string[] = [], parts: string[] = ["password"]): VaultEntryInfo =>
+    ({ id, kind: "login", section: "logins", label, vault_id: "personal", fields: { username, site: "https://example.com" }, tags, parts_set: parts, grants: [], tail: "", versions: 0, created_at: 1, updated_at: 1, last_used_at: 0 }) as VaultEntryInfo;
 
 vi.mock("./vault-store", () => ({
-    vaultEntries: () => [login("github", "GitHub", "alex"), login("bank", "Bank", "alex", ["master"]), login("other", "Other", "bo")],
+    vaultEntries: () => [login("github", "GitHub", "alex"), login("bank", "Bank", "alex", ["master"]), login("other", "Other", "bo"), login("coded", "Has a code", "cy", [], ["password", "totp"])],
     inspectCodes: (texts: string[]) => inspectCodes(texts),
     commitCodes: (token: string, picks: { id: string; entry: string }[]) => commitCodes(token, picks),
     cancelCodes: (token: string) => cancelCodes(token),
@@ -81,6 +81,17 @@ describe("Add one-time code", () => {
         const choices = [...document.querySelectorAll('[data-account="a1"] option')].map((o) => o.textContent);
         expect(choices).toContain("Other · bo");
         expect(choices.join(" ")).not.toContain("Bank");
+    });
+
+    it("says a chosen login that holds a code already will have it replaced, suggested or not", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        typeKey("some link");
+        press(/Continue/);
+        await waitFor(() => expect(row("a1")).toBeTruthy());
+        const pick = row("a1").querySelector("select") as HTMLSelectElement;
+        expect(row("a1").textContent).not.toContain("replaced");
+        fireEvent.change(pick, { target: { value: "coded" } });
+        await waitFor(() => expect(row("a1").textContent).toContain("replaced"));
     });
 
     it("reads images in the pane and sends only the text of their codes", async () => {

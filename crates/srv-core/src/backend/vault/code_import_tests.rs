@@ -135,6 +135,18 @@ fn a_master_login_a_note_and_a_missing_login_take_no_key_and_the_rest_stay_for_a
 }
 
 #[test]
+fn two_accounts_sent_to_one_login_keep_the_first_and_the_second_is_refused() {
+    let s = store();
+    let id = login(&s, "Example", &[], "https://example.com", "me");
+    let link = export(&[account(SEED, "me", "Example", 1, 1, 2), account(b"abcdefghijklmnopqrst", "me", "Example", 1, 1, 2)]);
+    let found = inspect(&s, &[link]).unwrap();
+    let done = commit(&s, &found.token, &[Pick { id: "a0".into(), entry: id.clone() }, Pick { id: "a1".into(), entry: id.clone() }]).unwrap();
+    assert_eq!((done.added.len(), done.refused.len()), (1, 1));
+    assert!(done.refused[0].why.contains("same login"));
+    assert_eq!(code_of(&s, &id), "287082", "the first key stays");
+}
+
+#[test]
 fn a_login_that_held_a_key_says_it_was_replaced() {
     let s = store();
     let id = login(&s, "Example", &[], "https://example.com", "me");

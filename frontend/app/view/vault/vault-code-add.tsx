@@ -38,7 +38,8 @@ function AccountRow(props: {
 }): JSX.Element {
     const a = () => props.account;
     const who = () => nameOf(a()) || t("vault.code.unnamed");
-    const replaces = () => a().matches.some((m) => m.entry === props.target && m.has_code);
+    // Read from the login the person chose, whether or not it was a suggestion.
+    const replaces = () => !!props.target && (vaultEntries() ?? []).some((e) => e.id === props.target && e.parts_set.includes("totp"));
     return (
         <li class="vault-code__row" data-account={a().id}>
             <Show
