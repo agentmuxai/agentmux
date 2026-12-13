@@ -37,7 +37,7 @@ function LeaseRow(props: { lease: VaultLease }): JSX.Element {
                 {t("vault.leases.who", { agent: l().agent, sites: l().sites.join(", ") })} {timeLeft(l().expires_at, Date.now())}.{" "}
                 {t("vault.leases.used", { used: l().used_today, cap: l().cap_per_day })}
             </div>
-            <Button density="compact" busy={off.busy()} aria-label={t("vault.leases.offLabel", { label: l().label, agent: l().agent })} onClick={() => void off.run(() => endLease(l().id))}>
+            <Button density="compact" busy={off.busy()} aria-label={t("vault.leases.offLabel", { label: l().label, agent: l().agent })} onClick={() => off.run(() => endLease(l().id))}>
                 {t("vault.leases.off")}
             </Button>
             <Show when={off.error()}>
