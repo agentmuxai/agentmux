@@ -111,7 +111,7 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
             s.setError("Opened the Sign in pane, but no login was detected within 5 minutes.");
             break;
         case "terminal-closed":
-            s.setError("The login terminal was closed before a login was detected. Try again.");
+            s.setError("The Sign in pane was closed before a login was detected. Try again.");
             break;
         case "terminal-unavailable":
             s.setError(

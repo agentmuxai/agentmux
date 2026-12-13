@@ -28,7 +28,7 @@ const SAVE_FAILED_NOTICE =
     "Your login succeeded, but AgentMux couldn't save the account record. Try again in a moment.";
 
 const TERMINAL_CLOSED_NOTICE =
-    "The login terminal was closed before a login was detected. Click “Login Again” to start over.";
+    "The Sign in pane was closed before a login was detected. Click “Login Again” to start over.";
 
 /** The notice each failed pane login leaves, and whether a cancel hides it
  *  (the user left the flow; there is nothing wrong to report). */
