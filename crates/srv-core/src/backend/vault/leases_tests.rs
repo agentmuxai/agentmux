@@ -109,7 +109,7 @@ fn the_list_shows_who_may_sign_in_with_what_and_how_much_of_today_is_used_and_ne
     let s = store();
     let id = test_login(&s);
     let row = s.vault_get(&id).unwrap().unwrap();
-    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (24, 5), T0).unwrap().lease;
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (72, 5), T0).unwrap().lease;
     assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(lease.id.clone()));
     let listed = listed(&s, T0 + 2);
     assert_eq!(listed.len(), 1);
