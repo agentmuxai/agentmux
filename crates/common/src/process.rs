@@ -130,11 +130,14 @@ pub fn kill_pid(pid: u32) -> io::Result<()> {
 #[cfg(unix)]
 const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// The one process-tree kill for a caller that has only a PID: the process and everything it started.
+/// The one process-tree kill for a caller that owns the PID it passes (a child it spawned and has not reaped, or a
+/// group it leads): the process and everything it started.
 ///
 /// - **Unix:** `SIGTERM`, [`KILL_GRACE`], then `SIGKILL`. To the whole process group when `pid` leads one (or led
 ///   one that still has members: a leader that exited and was reaped), otherwise to `pid` alone, and the forced
-///   signal only while the pid still has the start time it had at the first (a reused pid is left alone).
+///   signal only while the pid still has the start time it had at the first. That guard protects the forced signal
+///   only: the first `SIGTERM` goes to whatever holds the pid now, so a caller with a recorded pid that may be stale
+///   uses [`kill_process_group`], which never signals a lone pid.
 /// - **Windows:** `taskkill /F /T /PID`, which takes the tree at once.
 ///
 /// Blocks for the grace period on Unix: from async code run it on a thread of its own. Best-effort and silent,
@@ -152,10 +155,7 @@ pub fn kill_tree(pid: u32) {
     }
     #[cfg(unix)]
     {
-        if leads_own_group(pid) || orphaned_group_alive(pid) {
-            let _ = signal_process_group(pid, libc::SIGTERM);
-            std::thread::sleep(KILL_GRACE);
-            let _ = signal_process_group(pid, libc::SIGKILL);
+        if kill_group_with_escalation(pid) {
             return;
         }
         let started = process_start_time(pid);
@@ -171,12 +171,34 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
-/// Terminate a process **group** led by `pid`, with escalation. The same as [`kill_tree`], which it now calls:
-/// kept for the callers that spawned the child as a group leader and say so.
+/// `SIGTERM`, [`KILL_GRACE`], `SIGKILL` to the process group `pid` leads, or led and still has members. Returns
+/// whether there was such a group; a pid that leads none is not signalled at all.
+#[cfg(unix)]
+fn kill_group_with_escalation(pid: u32) -> bool {
+    if !(leads_own_group(pid) || orphaned_group_alive(pid)) {
+        return false;
+    }
+    let _ = signal_process_group(pid, libc::SIGTERM);
+    std::thread::sleep(KILL_GRACE);
+    let _ = signal_process_group(pid, libc::SIGKILL);
+    true
+}
+
+/// Terminate a process **group** led by `pid`, with escalation: `SIGTERM`, a short grace, then `SIGKILL`, to the
+/// group. Group only: a pid that leads no group (and no orphaned one) is not signalled, so a recorded pid that has
+/// since been reused is left alone. On Windows it is [`kill_tree`] (`taskkill /T`).
 ///
 /// A PID of `0`, `1`, or anything out of range for `pid_t` is a **no-op**.
 pub fn kill_process_group(pid: u32) {
+    #[cfg(windows)]
     kill_tree(pid);
+    #[cfg(unix)]
+    {
+        let Ok(checked) = checked_pid(pid) else { return };
+        if checked >= 2 {
+            kill_group_with_escalation(pid);
+        }
+    }
 }
 
 /// Send one `signal` to the process group led by `pid`, with no grace and
@@ -713,6 +735,18 @@ mod tests {
         tokio::task::spawn_blocking(move || kill_tree(pid)).await.unwrap();
         let status = child.wait().await.expect("reap");
         assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
+
+    /// `kill_process_group` is group-only: a recorded pid that leads no group (it may have been reused) is not signalled.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn kill_process_group_leaves_a_pid_that_leads_no_group_alone() {
+        let mut child = tokio::process::Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+        let pid = child.id().unwrap();
+        assert!(!leads_own_group(pid));
+        tokio::task::spawn_blocking(move || kill_process_group(pid)).await.unwrap();
+        assert!(child.try_wait().unwrap().is_none(), "a pid outside any group of its own was signalled");
+        child.kill().await.unwrap();
     }
 
     /// `kill_pid` on a group leader reaches what the leader started, not only the leader.
