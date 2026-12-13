@@ -824,7 +824,7 @@ mod tests {
             color: None,
             blocked: None,
             runtime: Default::default(),
-            held_for_you: 0,
+            held_for_you: None,
             model_id: None,
             model_label: None,
             model_source: None,

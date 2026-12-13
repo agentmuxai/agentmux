@@ -48,10 +48,10 @@ runtime: RuntimeKind,
 /**
  * Messages AgentMux holds for this agent (jekt held and not yet read): what the pane's one
  * "agent can't run" panel counts beside its own held messages, so a leader sees a no-pane worker's
- * waiting messages before it has a pane. Counts only, never a body or a sender
- * (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10).
+ * waiting messages before it has a pane. Counts only, never a body or a sender; absent when none
+ * are held (`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` §10).
  */
-held_for_you: number, 
+held_for_you?: number, 
 /**
  * The model it runs, as its harness names it, when anything says (live facts spec §4.1).
  */

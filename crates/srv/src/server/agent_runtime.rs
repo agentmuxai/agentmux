@@ -251,7 +251,7 @@ pub(crate) fn list(state: &AppState, now_ms: u64) -> Vec<AgentRuntime> {
             );
             AgentRuntime {
                 runtime,
-                held_for_you: held_for_you.get(&d.id).copied().unwrap_or(0),
+                held_for_you: held_for_you.get(&d.id).copied().filter(|n| *n > 0),
                 model_id: model.id,
                 model_label: model.label,
                 model_source: serde_json::to_value(model.source).ok().and_then(|v| v.as_str().map(str::to_string)),
@@ -503,7 +503,7 @@ mod tests {
             color: None,
             blocked: None,
             runtime: RuntimeKind::Host,
-            held_for_you: 0,
+            held_for_you: None,
             model_id: None,
             model_label: None,
             model_source: None,
