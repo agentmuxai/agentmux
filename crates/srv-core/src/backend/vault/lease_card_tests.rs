@@ -17,12 +17,16 @@ fn store() -> Store {
 }
 
 fn real_login(s: &Store, label: &str) -> String {
+    real_login_with(s, label, &[("site", SITE), ("username", "me")])
+}
+
+fn real_login_with(s: &Store, label: &str, fields: &[(&str, &str)]) -> String {
     create(
         s,
         NewEntry {
             kind: "login".into(),
             label: label.into(),
-            fields: [("site", SITE), ("username", "me")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             tags: vec![],
             parts: Parts([("password".to_string(), "correct horse battery".to_string())].into()),
         },
@@ -124,4 +128,27 @@ fn a_login_changed_flagged_master_or_unseen_since_the_ask_is_not_leased_on_the_o
     agent_set::mark_site(&s, &id3, "Pulp");
     assert!(allow(&s, &request, (8, 10), now_ms()).unwrap_err().contains("not looked"));
     assert!(s.vault_leases_live(now_ms()).unwrap().is_empty());
+}
+
+#[test]
+fn a_yes_for_more_sites_keeps_the_limits_the_person_chose_now_and_the_sites_it_had() {
+    let s = store();
+    let other = "https://other.example.test";
+    let id = real_login_with(&s, "Two site login", &[("site", SITE), ("username", "me"), ("also_sites", other)]);
+    let first = match ask(&s, &id, "Pulp", "card-u-10", &[SITE.to_string()], Some(WHY)) {
+        Err(Refusal::Pending(request)) => request,
+        other => panic!("{other:?}"),
+    };
+    let long = allow(&s, &first, (24 * 7, 200), now_ms()).unwrap().lease;
+    assert_eq!(sites_of(&long), vec![SITE.to_string()]);
+    let more = match ask(&s, &id, "Pulp", "card-u-10", &[other.to_string()], Some(WHY)) {
+        Err(Refusal::Pending(request)) => request,
+        other => panic!("a second site waits for the person: {other:?}"),
+    };
+    let narrow = allow(&s, &more, (1, 1), now_ms()).unwrap().lease;
+    assert_ne!(narrow.id, long.id, "the older lease was replaced, not widened");
+    assert_eq!(((narrow.expires_at - narrow.granted_at) / HOUR_MS, narrow.cap_per_day), (1, 1));
+    let kept = sites_of(&narrow);
+    assert!(kept.iter().any(|k| k.contains("bank.example")) && kept.iter().any(|k| k.contains("other.example")), "{kept:?}");
+    assert_eq!(s.vault_leases_live(now_ms()).unwrap().len(), 1, "one live lease per agent and login");
 }

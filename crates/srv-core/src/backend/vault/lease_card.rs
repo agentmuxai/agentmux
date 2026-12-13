@@ -7,7 +7,7 @@
 
 use super::lease_asks::{self, Asked};
 use super::leases::{covers, issue, note, sites_of, tier_of, Issued, Refusal, ALLOWED, ASKED, DAY_MS, DECLINED, MAX_CAP, MAX_DAYS, REAL_CAP, REAL_HOURS, REFUSED, TIER_LEASED};
-use super::{agent_set, PERSON};
+use super::{agent_set, signins, PERSON};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 
@@ -62,7 +62,19 @@ pub fn allow(store: &Store, id: &str, (hours, cap): (i64, i64), now: i64) -> Res
         Err(refusal) => return refuse(&refusal.text()),
     }
     let limits = (hours.clamp(1, MAX_DAYS * 24), cap.clamp(1, MAX_CAP));
-    let issued = issue(store, &row, TIER_LEASED, (&ask.uid, &ask.agent), ask.sites.clone(), &ask.reason, limits, now).map_err(|r| r.text())?;
+    // The agent already holds a lease on this login and asked for more sites: the person's yes, with the limits they chose now,
+    // replaces it (the sites it had and the new ones), so a wider ask never inherits the older, possibly broader, limits.
+    let mut sites = ask.sites.clone();
+    let failed = |e: crate::backend::storage::StoreError| e.to_string();
+    if let Some(held) = store.vault_leases_of(&row.id, &ask.uid, now).map_err(failed)?.into_iter().find(|l| l.tier == TIER_LEASED) {
+        for site in sites_of(&held) {
+            if !sites.iter().any(|s| signins::same_site(s, &site)) {
+                sites.push(site);
+            }
+        }
+        store.vault_lease_end(&held.id, now, "replaced").map_err(failed)?;
+    }
+    let issued = issue(store, &row, TIER_LEASED, (&ask.uid, &ask.agent), sites, &ask.reason, limits, now).map_err(|r| r.text())?;
     let lease = &issued.lease;
     let outcome = format!("done, {} hours, {} a day, for {}", (lease.expires_at - lease.granted_at) / HOUR_MS, lease.cap_per_day, ask.agent);
     note(store, &row, PERSON, ALLOWED, &sites_of(lease).join(", "), &outcome, "", Some(&lease.id));

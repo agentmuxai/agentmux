@@ -5,7 +5,7 @@
 // login without being asked each time. The person allows it with limits they may shorten, or declines. A panel in the
 // pane, not a modal (docs/specs/SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md §5.1). Never a value.
 
-import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 
 import { ConfirmPanel, Field, NumberInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -63,7 +63,20 @@ export function VaultLeaseAsks(): JSX.Element {
     const [now, setNow] = createSignal(Date.now());
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
     onCleanup(() => clearInterval(timer));
-    const waiting = () => vaultLeaseAsks().filter((a) => a.asked_at + KEEP_MS > now());
+    // Each request keeps the one object it first arrived as: a refresh that brings the same request again must not rebuild its card,
+    // which would put the limits the person typed back to the defaults and move focus.
+    const seen = new Map<string, VaultLeaseAsk>();
+    const waiting = createMemo(() => {
+        const live = vaultLeaseAsks().filter((a) => a.asked_at + KEEP_MS > now());
+        const ids = new Set(live.map((a) => a.id));
+        for (const id of [...seen.keys()]) if (!ids.has(id)) seen.delete(id);
+        return live.map((a) => {
+            const first = seen.get(a.id);
+            if (first) return first;
+            seen.set(a.id, a);
+            return a;
+        });
+    });
     return (
         <Show when={waiting().length > 0}>
             <section class="vault-manage vault-lease-asks" data-section="lease-asks">

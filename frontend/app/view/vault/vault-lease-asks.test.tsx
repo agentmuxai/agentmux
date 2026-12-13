@@ -72,6 +72,19 @@ describe("the person's card for a real account's lease", () => {
         await waitFor(() => expect(allowLease).toHaveBeenCalledWith("leasereq-1", 2, 10));
     });
 
+    it("keeps the limits the person typed when a refresh brings the same request again", async () => {
+        setAsks([ask()]);
+        render(() => <VaultLeaseAsks />);
+        const hours = screen.getByLabelText("Hours") as HTMLInputElement;
+        fireEvent.input(hours, { target: { value: "2" } });
+        fireEvent.blur(hours);
+        // An unrelated Vault event refreshes the list: the same request arrives as a new object.
+        setAsks([ask()]);
+        expect((screen.getByLabelText("Hours") as HTMLInputElement).value).toBe("2");
+        fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+        await waitFor(() => expect(allowLease).toHaveBeenCalledWith("leasereq-1", 2, 10));
+    });
+
     it("declines", async () => {
         setAsks([ask()]);
         render(() => <VaultLeaseAsks />);
