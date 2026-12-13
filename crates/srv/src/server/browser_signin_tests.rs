@@ -707,11 +707,11 @@ async fn a_login_saved_for_one_origin_is_refused_on_another_unless_the_person_ac
 }
 
 /// A saved login that also holds a one-time code seed (a 300 second step, so a test never straddles one).
-fn save_with_code(s: &Setup, user: &str) -> String {
+fn save_with_code(s: &Setup, user: &str, tags: &[&str]) -> String {
     let entry = save(s, user);
     let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
     let parts = seal::Parts([("totp".to_string(), "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=300".to_string())].into());
-    let change = crate::backend::vault::EntryChange { id: entry.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags: serde_json::from_str(&row.tags).unwrap_or_default(), parts, clear: Vec::new() };
+    let change = crate::backend::vault::EntryChange { id: entry.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags: tags.iter().map(|t| t.to_string()).collect(), parts, clear: Vec::new() };
     crate::backend::vault::update(&s.state.identity_store, change).unwrap();
     entry
 }
@@ -731,7 +731,7 @@ fn code_typed(s: &Setup) -> Vec<Value> {
 #[tokio::test]
 async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() {
     let s = setup(None).await;
-    let entry = save_with_code(&s, "alex@example.com");
+    let entry = save_with_code(&s, "alex@example.com", &[]);
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     let (status, body) = signin_code(&s, Some(&entry)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -750,7 +750,7 @@ async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() 
 #[tokio::test]
 async fn a_no_types_no_code_and_a_second_code_in_the_same_step_is_refused() {
     let s = setup(None).await;
-    let entry = save_with_code(&s, "alex@example.com");
+    let entry = save_with_code(&s, "alex@example.com", &[]);
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
     let (status, _) = signin_code(&s, Some(&entry)).await;
     ask.await.unwrap();
@@ -778,7 +778,7 @@ async fn a_code_needs_the_entry_and_a_seed_and_asks_nobody_without_them() {
 #[tokio::test]
 async fn under_a_lease_a_code_is_typed_without_a_question() {
     let s = setup(None).await;
-    let entry = save_with_code(&s, "alex@example.com");
+    let entry = save_with_code(&s, "alex@example.com", &[crate::backend::vault::leases::TEST_TAG]);
     let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
     let now = agentmux_common::time::now_ms();
     crate::backend::vault::leases::issue(&s.state.identity_store, &row, crate::backend::vault::leases::TIER_TEST, (&s.uid, &s.auth.agent_id), vec![s.site.clone()], "the intranet test", (24, 50), now).ok().unwrap();
@@ -791,7 +791,7 @@ async fn under_a_lease_a_code_is_typed_without_a_question() {
 #[tokio::test]
 async fn a_login_edited_while_the_person_is_asked_gets_no_code() {
     let s = setup(None).await;
-    let entry = save_with_code(&s, "alex@example.com");
+    let entry = save_with_code(&s, "alex@example.com", &[]);
     let (store, agent, id) = (s.state.identity_store.clone(), s.auth.agent_id.clone(), entry.clone());
     let edit_then_yes = tokio::spawn(async move {
         for _ in 0..200 {
