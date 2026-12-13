@@ -57,6 +57,20 @@ const LAUNCHD_DEFAULT_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/sbin", "/sbin"
 /// and the provider CLIs). Additive over the inherited PATH; never removes an
 /// inherited entry. On Windows this returns the inherited PATH unchanged.
 pub fn resolve_login_path() -> EnrichedPath {
+    let resolved = resolve_login_path_now();
+    *LAST_RESOLVED.lock().unwrap_or_else(|p| p.into_inner()) = Some(resolved.clone());
+    resolved
+}
+
+/// The PATH the last [`resolve_login_path`] built, or None before any. The host builds one when it starts srv, so a
+/// sign-in started later can use it at once instead of waiting for a login shell (a second or two).
+pub fn last_resolved_login_path() -> Option<EnrichedPath> {
+    LAST_RESOLVED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+static LAST_RESOLVED: std::sync::Mutex<Option<EnrichedPath>> = std::sync::Mutex::new(None);
+
+fn resolve_login_path_now() -> EnrichedPath {
     let inherited = std::env::var("PATH").unwrap_or_default();
 
     #[cfg(not(unix))]
@@ -544,6 +558,13 @@ fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resolved_login_path_is_remembered_for_the_next_caller() {
+        let built = resolve_login_path();
+        let known = last_resolved_login_path().expect("remembered once one was built");
+        assert!(!known.path.is_empty() || built.path.is_empty());
+    }
 
     #[test]
     fn parse_sentinel_ignores_rc_noise() {

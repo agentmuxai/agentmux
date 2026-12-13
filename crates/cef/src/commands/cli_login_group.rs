@@ -49,11 +49,19 @@ pub(super) async fn login_env(args: &serde_json::Value) -> std::collections::Has
 /// No other platform has a bare PATH, so nothing changes there.
 async fn with_login_path(mut env: std::collections::HashMap<String, String>) -> std::collections::HashMap<String, String> {
     if wants_login_path(&env, &std::env::var("PATH").unwrap_or_default()) {
-        // A login shell can take a second or two: not on the async worker.
-        if let Ok(found) = tokio::task::spawn_blocking(agentmux_common::resolve_login_path).await {
-            if found.source != agentmux_common::PathSource::Inherited {
-                env.insert("PATH".to_string(), found.path);
+        // The one the host built when it started srv is used at once: a login shell takes a second or two, and the
+        // sign-in's first keystrokes (Pi's Enter) are timed from its start. It is read again behind the sign-in, so a
+        // toolchain installed since is found by the next one. Only when there is none yet is the shell waited for (off
+        // the async worker).
+        let found = match agentmux_common::last_resolved_login_path() {
+            Some(known) => {
+                drop(tokio::task::spawn_blocking(agentmux_common::resolve_login_path));
+                Some(known)
             }
+            None => tokio::task::spawn_blocking(agentmux_common::resolve_login_path).await.ok(),
+        };
+        if let Some(found) = found.filter(|f| f.source != agentmux_common::PathSource::Inherited) {
+            env.insert("PATH".to_string(), found.path);
         }
     }
     env
