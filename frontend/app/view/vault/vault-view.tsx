@@ -208,6 +208,7 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     when={vaultAvailable()}
                     fallback={<div class="warden-section-stub vault-unavailable">{t("vaultView.needsDesktop")}</div>}
                 >
+                    <div class="vault-scroll">
                     <Show when={model.promptsOpen()}>
                         <VaultPromptsNote onClose={() => model.setMeta({ "vault:prompts-read": true })} />
                     </Show>
@@ -234,6 +235,7 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     <Show when={model.transfer() === "import"}>
                         <VaultImportDialog into={vault() || undefined} onClose={() => model.openTransfer(null)} />
                     </Show>
+                    </div>
                 </Show>
             </div>
         </div>
