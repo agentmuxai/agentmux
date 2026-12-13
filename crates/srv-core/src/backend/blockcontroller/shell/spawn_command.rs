@@ -98,6 +98,9 @@ impl ShellController {
         interactive: bool,
         block_meta: &MetaMapType,
     ) -> Result<CommandBuilder, String> {
+        // A sign-in terminal of a server with no screen runs the harness's no-browser sign-in (`pane_env::NO_BROWSER_LOGINS`).
+        let no_browser = crate::backend::pane_env::no_browser_login_args_for_block(cmd_str, cmd_args, block_meta);
+        let cmd_args = no_browser.as_deref().unwrap_or(cmd_args);
         let mut c = if !cmd_args.is_empty() || interactive {
             // Spawned directly (no shell wrapper), so args pass through intact.
             let (program, prefix) = agentmux_common::resolve_cli_spawn_target(cmd_str).ok_or_else(|| {
