@@ -47,6 +47,9 @@ function update(): void {
     const prev = level;
     level = next;
     setSignal(next);
+    // One line a change, so a perf log says when the window was in use, watched or hidden, and what the page itself
+    // reported (visibility and focus): whether a covered window is ever reported hidden is read from these.
+    console.info(`[perf] attention ${prev}>${next} visibility=${document.visibilityState} focus=${document.hasFocus()}`);
     for (const listener of [...listeners]) {
         try {
             listener(next, prev);
