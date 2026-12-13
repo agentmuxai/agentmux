@@ -1317,6 +1317,36 @@
     flex-direction: column;
 }
 
+.vault-leases__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-leases__row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+}
+
+// The name and the "Test account" badge wrap in a narrow pane instead of clipping the badge (the macOS look check).
+.vault-leases__what {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.vault-leases__name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .vault-in-vault {
     opacity: 0.8;
 }

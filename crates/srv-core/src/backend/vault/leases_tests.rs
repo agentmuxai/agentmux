@@ -105,6 +105,30 @@ fn a_sign_in_is_counted_against_the_lease_up_to_its_cap_and_the_count_starts_ove
 }
 
 #[test]
+fn the_list_shows_who_may_sign_in_with_what_and_how_much_of_today_is_used_and_never_a_value() {
+    let s = store();
+    let id = test_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (72, 5), T0).unwrap().lease;
+    assert_eq!(use_one(&s, &id, "u-1", SITE, T0 + 1), Use::Counted(lease.id.clone()));
+    let listed = listed(&s, T0 + 2);
+    assert_eq!(listed.len(), 1);
+    let l = &listed[0];
+    assert_eq!((l.label.as_str(), l.agent.as_str(), l.used_today, l.cap_per_day, l.test), ("Test account", "Pulp", 1, 5, true));
+    assert_eq!(l.sites, vec![SITE.to_string()]);
+    let shown = serde_json::to_string(&listed).unwrap();
+    assert!(!shown.contains("tester") && !shown.contains("correct horse"), "{shown}");
+    assert_eq!(super::listed(&s, T0 + DAY_MS)[0].used_today, 0, "the next day starts at none");
+    assert_eq!(l.used_until, (T0 / DAY_MS + 1) * DAY_MS, "and the pane knows when the count stops");
+    s.vault_run_sql_for_tests(&format!("UPDATE db_vault_entries SET tags = '[]' WHERE id = '{id}'"));
+    assert!(super::listed(&s, T0 + 2).is_empty(), "a test account's lease is not listed once the person takes the tag off");
+    s.vault_run_sql_for_tests(&format!("UPDATE db_vault_entries SET tags = '[\"{TEST_TAG}\"]' WHERE id = '{id}'"));
+    assert_eq!(super::listed(&s, T0 + 2).len(), 1);
+    end(&s, &lease.id, "person").unwrap();
+    assert!(super::listed(&s, T0 + 3).is_empty(), "a lease turned off is not listed");
+}
+
+#[test]
 fn two_widenings_that_read_the_same_sites_both_keep_their_site() {
     let s = store();
     let id = login(&s, "Two sites", &[TEST_TAG], &[("site", SITE), ("username", "t")]);

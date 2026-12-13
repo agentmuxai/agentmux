@@ -48,6 +48,23 @@ export interface ArchivedEntry {
     reason: string;
 }
 
+/** A lease: an agent may sign in with a login on these sites without being asked, until `expires_at`. Never a value. */
+export interface VaultLease {
+    id: string;
+    entry: string;
+    label: string;
+    agent: string;
+    /** A test account's lease, given at once. */
+    test: boolean;
+    sites: string[];
+    granted_at: number;
+    expires_at: number;
+    cap_per_day: number;
+    used_today: number;
+    /** `used_today` is for the day that ends then; after it, none is used. */
+    used_until: number;
+}
+
 export interface NewVaultEntry {
     kind: string;
     label: string;
@@ -96,6 +113,7 @@ const store = createRoot(() => {
     const [uses, setUses] = createSignal<UseRequest[]>([]);
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
     const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
+    const [leases, setLeases] = createSignal<VaultLease[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -104,7 +122,7 @@ const store = createRoot(() => {
     const [listAsOf, setListAsOf] = createSignal(-1);
     // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
     const [answerable, setAnswerable] = createSignal<string[]>([]);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, leases, setLeases, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -119,6 +137,8 @@ export const deepSeekKeyRequestIds = store.answerable;
 export const vaultChanges = store.changes;
 /** The entries archived in the last 30 days, the latest first. */
 export const vaultArchived = store.archived;
+/** The leases that hold now: the agents that may sign in without asking. */
+export const vaultLeases = store.leases;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
 /** Why the values couldn't be opened, when they couldn't. */
@@ -181,6 +201,7 @@ export async function refreshVault(): Promise<void> {
             requests: VaultRequest[];
             uses: UseRequest[];
             archived?: ArchivedEntry[];
+            leases?: VaultLease[];
         }>("list");
         store.setEntries(data.entries);
         store.setVaults(data.vaults ?? []);
@@ -190,6 +211,7 @@ export async function refreshVault(): Promise<void> {
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
         store.setArchived(data.archived ?? []);
+        store.setLeases(data.leases ?? []);
         store.setError(null);
         await refreshChanges();
     } catch (e) {
@@ -541,6 +563,8 @@ export const commitCodes = (token: string, picks: { id: string; entry: string }[
 export const cancelCodes = (token: string) => call<unknown>("code_cancel", { token }).catch(() => {});
 /** Puts an archived entry back where it was. */
 export const restoreArchived = (id: string) => call<unknown>("restore_archived", { id });
+/** Turns a lease off: the agent is asked again from its next sign-in. */
+export const endLease = (id: string) => call<unknown>("lease_end", { id });
 
 /** The wire form of a Vault's agents setting (`VaultAgents` is the form srv sends back). */
 const agentsBody = (agents: VaultAgents) =>

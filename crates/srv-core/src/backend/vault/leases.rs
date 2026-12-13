@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use agentmux_common::time::now_ms;
+use serde::Serialize;
 
 use super::{agent_set, history, inspect, signins, Line};
 use crate::backend::storage::store::Store;
@@ -284,7 +285,12 @@ fn covering(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) ->
     let Ok(held) = store.vault_leases_of(entry_id, uid, now) else { return Vec::new() };
     let Ok(Some(row)) = store.vault_get(entry_id) else { return Vec::new() };
     let Ok(tier) = tier_of(&row) else { return Vec::new() };
-    held.into_iter().filter(|l| covers(l, origin) && (l.tier != TIER_TEST || tier == TIER_TEST)).collect()
+    held.into_iter().filter(|l| covers(l, origin) && tier_holds(l, tier)).collect()
+}
+
+/// A test account's lease holds only while the login is still tagged a test account (its `tier` now).
+fn tier_holds(lease: &LeaseRow, tier_now: &str) -> bool {
+    lease.tier != TIER_TEST || tier_now == TIER_TEST
 }
 
 /// Looks for a lease of agent `uid` on entry `entry_id` for `origin` at `now`, and counts one sign-in against it.
@@ -303,6 +309,55 @@ pub fn use_one(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64)
 /// a sign-in is part of that sign-in, which was counted when it began.
 pub fn holds(store: &Store, entry_id: &str, uid: &str, origin: &str, now: i64) -> Option<String> {
     covering(store, entry_id, uid, origin, now).into_iter().next().map(|l| l.id)
+}
+
+/// A lease as the Vault pane lists it: who may sign in with which login, where, until when and how much of today is used.
+/// Never a user name, a password or a code.
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    pub id: String,
+    pub entry: String,
+    pub label: String,
+    pub agent: String,
+    /// A test account's lease (given at once), not a real account's.
+    pub test: bool,
+    pub sites: Vec<String>,
+    pub granted_at: i64,
+    pub expires_at: i64,
+    pub cap_per_day: i64,
+    pub used_today: i64,
+    /// The count of `used_today` is for the day that ends then; after it, none is used.
+    pub used_until: i64,
+}
+
+/// The leases that hold at `now`, oldest first, and that a sign-in would still go ahead under: a test account's lease
+/// stops being listed when the person takes the tag off, and none is listed for a master login or one whose value or site an
+/// agent set and the person has not seen.
+pub fn listed(store: &Store, now: i64) -> Vec<Listed> {
+    let Ok(live) = store.vault_leases_live(now) else { return Vec::new() };
+    live.into_iter()
+        .filter_map(|l| {
+            let row = store.vault_get(&l.entry_id).ok().flatten()?;
+            let tier = tier_of(&row).ok()?;
+            if !tier_holds(&l, tier) || agent_set::is_unseen(store, &l.entry_id) {
+                return None;
+            }
+            let label = row.label;
+            Some(Listed {
+                sites: sites_of(&l),
+                used_today: if l.use_day == now / DAY_MS { l.use_count } else { 0 },
+                used_until: (l.use_day + 1) * DAY_MS,
+                test: l.tier == TIER_TEST,
+                id: l.id,
+                entry: l.entry_id,
+                label,
+                agent: l.agent,
+                granted_at: l.granted_at,
+                expires_at: l.expires_at,
+                cap_per_day: l.cap_per_day,
+            })
+        })
+        .collect()
 }
 
 /// Ends lease `id` now, by `by` (the person, or `srv` when it runs out of its own): the lease as it was, or `None` when it
