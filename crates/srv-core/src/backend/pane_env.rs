@@ -290,6 +290,45 @@ fn local_browser_kept() -> (Vec<(&'static str, String)>, Vec<&'static str>) {
     no_local_browser(hostless, windows, opener.as_deref())
 }
 
+/// The sign-in commands that print their link (and code) and open no browser: `(provider, the command the catalog gives, the
+/// command to run in its place)`. One row per harness. A server with no screen of its own, and sign-in test mode, run the second
+/// command, so the page opens only where the person sees it.
+const NO_BROWSER_LOGINS: [(&str, &[&str], &[&str]); 1] = [("codex", &["login"], &["login", "--device-auth"])];
+
+/// Whether this server has no screen of its own (a headless or web server).
+pub fn is_headless_server() -> bool {
+    agentmux_common::server_kind::server_kind().is_hostless()
+}
+
+/// The login command to run in place of `args` for `provider`, when the table has one and `args` is the command the catalog
+/// gives; `None` when `args` is to run as it is.
+pub fn no_browser_login_args(provider: &str, args: &[String]) -> Option<Vec<String>> {
+    NO_BROWSER_LOGINS
+        .iter()
+        .find(|(p, from, _)| *p == provider && args.iter().map(String::as_str).eq(from.iter().copied()))
+        .map(|(_, _, to)| to.iter().map(|a| a.to_string()).collect())
+}
+
+/// The provider a login program is, by its file name without the folder and the `.cmd`, `.bat` or `.exe` of Windows.
+fn provider_of_program(program: &str) -> String {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    for ext in [".cmd", ".bat", ".exe"] {
+        if let Some(stem) = name.strip_suffix(ext) {
+            return stem.to_string();
+        }
+    }
+    name
+}
+
+/// [`no_browser_login_args`] for a sign-in terminal (a block whose meta asks for `META_KEY_NO_LOCAL_BROWSER`) on a server with no
+/// screen of its own: the program is `cmd`, the args `cmd:args`.
+pub fn no_browser_login_args_for_block(program: &str, args: &[String], block_meta: &crate::backend::obj::MetaMapType) -> Option<Vec<String>> {
+    if !is_headless_server() || !crate::backend::obj::meta_get_bool(block_meta, META_KEY_NO_LOCAL_BROWSER, false) {
+        return None;
+    }
+    no_browser_login_args(&provider_of_program(program), args)
+}
+
 /// [`no_local_browser`] for a login child run with tokio.
 pub fn apply_no_local_browser(cmd: &mut tokio::process::Command) {
     let (set, remove) = local_browser_kept();
@@ -1157,6 +1196,34 @@ mod tests {
         std::env::set_var("AGENTMUX_TEST_ONLY_LEAK", "1");
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
+    }
+}
+
+#[cfg(test)]
+mod no_browser_login_tests {
+    use super::{no_browser_login_args, provider_of_program};
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn codex_runs_its_device_code_sign_in_and_nothing_else_changes() {
+        assert_eq!(no_browser_login_args("codex", &args(&["login"])), Some(args(&["login", "--device-auth"])));
+        assert_eq!(no_browser_login_args("codex", &args(&["login", "--device-auth"])), None, "already the command to run");
+        assert_eq!(no_browser_login_args("codex", &args(&["login", "status"])), None, "another command of the CLI");
+        assert_eq!(no_browser_login_args("codex", &args(&[])), None);
+        for other in ["claude", "grok", "copilot", "gemini", "hermes", "agy"] {
+            assert_eq!(no_browser_login_args(other, &args(&["login"])), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_the_provider_by_its_name() {
+        for program in ["codex", "codex.cmd", "C:\\Users\\a\\AppData\\Roaming\\npm\\Codex.CMD", "/usr/local/bin/codex", "C:\\x\\codex.exe"] {
+            assert_eq!(provider_of_program(program), "codex", "{program}");
+        }
+        assert_eq!(provider_of_program("claude"), "claude");
     }
 }
 
