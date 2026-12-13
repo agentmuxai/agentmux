@@ -59,3 +59,21 @@ fn reagent_p1_on_pr_2410_uses_the_providers_own_env_var_not_a_hardcoded_claude_o
     assert!(capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").is_none());
     assert!(capture_cred_baseline(&auth_env, "OPENCLAW_HOME").is_some());
 }
+
+#[test]
+fn a_sealed_credential_is_stamped_by_its_marker_so_a_relogin_counts_as_changed() {
+    // While a Codex sign-in is sealed the file is gone and the marker is all there is; a login written
+    // through it is re-sealed into the marker, so the file's mtime alone would never move.
+    let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-sealed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = dir.join("auth.json.sealed");
+    std::fs::write(&marker, "{}").unwrap();
+    let env = HashMap::from([("CODEX_HOME".to_string(), dir.to_string_lossy().to_string())]);
+    let (_, first) = capture_cred_baseline(&env, "CODEX_HOME").expect("config dir was set");
+    assert!(first.is_some(), "the sealed marker is the credential's timestamp");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&marker, "{}").unwrap();
+    let (_, second) = capture_cred_baseline(&env, "CODEX_HOME").expect("config dir was set");
+    assert!(second > first, "a re-seal moves the stamp: {first:?} -> {second:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
