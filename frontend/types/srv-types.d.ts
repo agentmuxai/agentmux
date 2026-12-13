@@ -1386,6 +1386,7 @@ declare global {
         "agent:outdatedidsnotice"?: boolean;
         "agent:maystartagents"?: boolean;
         "agent:floatbrowsers"?: boolean;
+        "browser:signintestmode"?: boolean;
         "desktop:enabled"?: boolean;
         "desktop:blocklist"?: string[];
         "desktop:allowlist"?: string[];

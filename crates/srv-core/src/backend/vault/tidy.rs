@@ -238,13 +238,17 @@ pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<Str
     Ok(Merged { kept: kept.id, kept_label: kept.label, archived, message })
 }
 
-/// The tags and the shares of every row, the kept row's first.
+/// The tags and the shares of every row, the kept row's first. The test-account tag is the one an agent may not carry
+/// from one login to another: it lets a lease go ahead without the person, so only the kept login's own copy stays.
 fn union_of(rows: &[VaultRow], keep: usize) -> Result<(Vec<String>, Vec<String>), String> {
     let mut order: Vec<&VaultRow> = vec![&rows[keep]];
     order.extend(rows.iter().enumerate().filter(|(i, _)| *i != keep).map(|(_, r)| r));
     let (mut tags, mut shared): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    for row in order {
+    for (n, row) in order.into_iter().enumerate() {
         for t in tags_of(row) {
+            if n > 0 && t.trim().eq_ignore_ascii_case(super::leases::TEST_TAG) {
+                continue;
+            }
             if !tags.contains(&t) {
                 tags.push(t);
             }

@@ -377,6 +377,7 @@
 /api/v1/vault/history	everyone	open
 /api/v1/vault/import	everyone	open
 /api/v1/vault/import_batch	everyone	open
+/api/v1/vault/lease	everyone	open
 /api/v1/vault/list	everyone	open
 /api/v1/vault/merge	everyone	open
 /api/v1/vault/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
@@ -400,6 +401,7 @@
 /api/v1/work-facts/who	everyone	open
 /api/v1/workspace/name	everyone	open
 /api/v1/workspaces	everyone	open
+/apple-touch-icon-180.png	everyone	open
 /assets/index-abc.js	no entry	open
 /auth/enter	no entry	open
 /auth/enter.js	no entry	open
@@ -407,7 +409,10 @@
 /auth/sessions	no entry	open
 /docsite/	no entry	open
 /docsite/x	everyone	open
-/favicon.ico	no entry	open
+/favicon-32-dark-mode.png	everyone	open
+/favicon-32.png	everyone	open
+/favicon.ico	everyone	open
+/favicon.svg	everyone	open
 /health	everyone	open
 /index.html	no entry	open
 /nope	no entry	open

@@ -98,7 +98,6 @@ pub fn held_requires_stop(row: &HeldJekt) -> bool {
 pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
     let (req, sanitized, effective_tier, requires_stop) = decision(row);
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let priority = req.priority.as_deref().unwrap_or("normal");
     let body = if requires_stop {
         WITHHELD_BODY.to_string()
     } else {
@@ -107,30 +106,9 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
     // A withheld body takes no file list either: `files.text` is built from sender-chosen names and
     // local attachment-store paths, which is part of what the person has not released yet.
     let files = if requires_stop { None } else { files };
-    let marker = crate::backend::reactive::sanitize::wrap_jekt_message_full(
-        &body,
-        req.source_agent.as_deref(),
-        req.marker_target.as_deref().unwrap_or(&req.target_agent),
-        effective_tier,
-        delivery_tier,
-        req.sig_verified,
-        req.reagent_verified,
-        req.reagent_expired,
-        req.lan_verified,
-        req.channel_verified,
-        req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
-        req.wan_verified == Some(false),
-        requires_stop,
-        &row.request_id,
-        priority,
-        req.held_sent_at_ms,
-        files,
-        req.reply.as_deref() == Some("none"),
-        req.scheduler_fire.as_ref(),
-        req.unproven,
-        None, // a message from another person is never held
-        req.chat.as_ref(),
-    );
+    // The request a held row comes back as has no other person's agent (such a message is never held) and no v2 envelope,
+    // so this is the marker the replay's delivery renders, from the same function.
+    let marker = crate::backend::reactive::sanitize::Marker { files, ..crate::backend::reactive::sanitize::Marker::from_request(&req, &body, effective_tier, requires_stop, &row.request_id) }.wrap();
     HeldMarker { marker, requires_stop, effective_tier }
 }
 
@@ -213,6 +191,21 @@ mod tests {
         assert!(!m.requires_stop);
         assert!(m.marker.contains("FILES=1"), "{}", m.marker);
         assert!(m.marker.contains("shot.png"), "{}", m.marker);
+    }
+
+    /// The inbox's preview of a held message and the delivery of the request it comes back as are one tag, field for field (the
+    /// clock's fields aside), whether the body is released or withheld: they are made by the same function.
+    #[test]
+    fn the_inbox_tag_is_the_tag_of_a_delivery_of_the_same_request() {
+        let tag = |marker: &str| marker.lines().next().unwrap_or_default().split(' ').filter(|f| !f.starts_with("HELD_FOR=") && !f.starts_with("TS=")).collect::<Vec<_>>().join(" ");
+        for (tier, sig, text) in [("", Some(true), "the build is green"), ("sensitive", None, "a plan"), ("sensitive", Some(true), "a plan"), ("", None, "fyi"), ("", Some(false), "fyi")] {
+            let held = row(tier, sig, text);
+            let req = request_from_held(&held);
+            let sanitized = crate::backend::reactive::sanitize::sanitize_message(&req.message);
+            let decided = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, &sanitized);
+            let delivery = crate::backend::reactive::sanitize::Marker::from_request(&req, &sanitized, decided.effective_tier, decided.requires_stop, &held.request_id).wrap();
+            assert_eq!(tag(&held_marker(&held, None).marker), tag(&delivery), "tier={tier:?} sig={sig:?}");
+        }
     }
 
     /// A verified sender's sensitive message is tagged but not stopped (the existing delivery rule),

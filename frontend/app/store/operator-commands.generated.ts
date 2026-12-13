@@ -109,6 +109,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "attachments.ingest",
     "audit.query",
     "auth.cancel",
+    "auth.openpane",
     "auth.poll",
     "auth.start",
     "auth.submitcallback",

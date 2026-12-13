@@ -88,6 +88,7 @@ pub mod vault;
 mod vault_account_key;
 pub mod vault_archive;
 pub mod vault_changes;
+pub mod vault_leases;
 pub mod vault_sync;
 pub mod vault_versions;
 pub mod viewer_devices;
