@@ -4,6 +4,8 @@
 // The Move in pane's dry run: the stores it offers, the inventory a run shows, and the totals' formatting.
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
@@ -115,6 +117,12 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(getByText("Inventory")).toBeTruthy();
         expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+    });
+
+    it("applies the level the pane's zoom gives it", () => {
+        const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
+        expect(scss).toContain("zoom: var(--pane-zoom, 1);");
+        expect(scss).toContain("flex: 1 1 auto;");
     });
 
     it("registers as a native pane tab with its label and icon", () => {

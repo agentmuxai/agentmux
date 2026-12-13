@@ -5,6 +5,12 @@
 // and the pane's zoom.
 
 .move-in {
+    // The pane's zoom (block.tsx publishes --pane-zoom), and the room the flex host gives a pane: without the
+    // growth a wide pane is a narrow block on the pane surface.
+    zoom: var(--pane-zoom, 1);
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    width: 100%;
     height: 100%;
     overflow: auto;
     padding: var(--space-3) var(--space-4);
