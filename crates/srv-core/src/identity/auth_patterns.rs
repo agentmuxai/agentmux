@@ -156,26 +156,15 @@ fn match_grok_url(line: &str) -> Option<AuthPatternMatch> {
 
 /// Grok prints one of these, then the device code on a later line (`grok login --device-auth`).
 pub(crate) fn grok_device_prompt(line: &str) -> bool {
-    let clean = agentmux_common::login_pty::strip_terminal_codes(line).text;
-    clean.contains("Confirm this code in your browser:") || clean.contains("Then enter this code:")
+    agentmux_common::login_pty::is_device_code_prompt(line)
 }
 
 /// The code on `line`: capitals, digits and hyphens, 4 to 32 of them. The whole line, not a token inside prose.
 pub(crate) fn grok_device_code(line: &str) -> Option<String> {
-    let clean = agentmux_common::login_pty::strip_terminal_codes(line).text;
-    let code = clean.trim();
-    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
-    shaped.then(|| code.to_string())
+    agentmux_common::login_pty::device_code_line(line)
 }
 
-/// `url` with the code in the query when the URL does not already carry it, so the page opens with the code filled in.
-pub(crate) fn url_with_user_code(url: &str, code: &str) -> String {
-    if url.contains("user_code=") || url.contains(code) {
-        return url.to_string();
-    }
-    let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{sep}user_code={code}")
-}
+pub(crate) use agentmux_common::login_pty::url_with_user_code;
 
 fn match_copilot_device_code(line: &str) -> Option<AuthPatternMatch> {
     // GitHub device flow output:
@@ -246,25 +235,7 @@ fn match_logged_in_as(line: &str) -> Option<AuthPatternMatch> {
 // ────────────────────────────────────────────────────────────────────
 
 fn extract_first_https_url(line: &str) -> Option<String> {
-    let start = line.find("https://")?;
-    let tail = &line[start..];
-    // URL ends at whitespace, quote, backtick, or closing bracket.
-    // Keeps ports, paths, query strings, fragments.
-    let end = tail
-        .find(|c: char| c.is_whitespace() || c == '\'' || c == '"' || c == '`' || c == ')')
-        .unwrap_or(tail.len());
-    let url = &tail[..end];
-    // Trim trailing sentence punctuation that a CLI message might
-    // append (e.g. "Authorize at https://...?state=xyz."). The
-    // browser would otherwise see an invalid URL. Be conservative —
-    // only strip end-of-sentence chars, not anything that could be
-    // part of a legitimate URL token. (reagent P1 on PR #840.)
-    let trimmed = url.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | '!' | '?'));
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(agentmux_common::login_pty::tidy_user_code(trimmed))
-    }
+    agentmux_common::login_pty::first_https_url(line)
 }
 
 fn looks_like_oauth_url(url: &str) -> bool {
