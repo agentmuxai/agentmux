@@ -19,6 +19,7 @@ import { VaultRequestsList } from "./vault-requests-list";
 import { VaultShown } from "./vault-reveal";
 import { VaultExportDialog } from "./vault-export";
 import { VaultImportDialog } from "./vault-import";
+import { VaultLeaseAsks } from "./vault-lease-asks";
 import { VaultLeases } from "./vault-leases";
 import { VaultEntryForm, type VaultFormTarget } from "./vault-entry-form";
 import { vaultKind, type VaultPaneSection } from "./vault-kinds";
@@ -221,6 +222,7 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                             ⚠ {vaultError() ?? vaultProblem()}
                         </div>
                     </Show>
+                    <VaultLeaseAsks />
                     <VaultLeases />
                     <VaultList model={model} vault={vault()} onShowVault={(id) => model.setMeta({ "vault:vault": id || null })} />
                     <Show when={form()}>{(target) => <VaultEntryForm target={target()} onClose={() => setForm(null)} />}</Show>

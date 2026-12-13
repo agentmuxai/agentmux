@@ -65,6 +65,21 @@ export interface VaultLease {
     used_until: number;
 }
 
+/** An agent's request for a lease on a real account, waiting for the person's yes. Never a value. */
+export interface VaultLeaseAsk {
+    id: string;
+    entry: string;
+    label: string;
+    agent: string;
+    sites: string[];
+    /** The agent's own words: shown as what it says, never trusted. */
+    reason: string;
+    asked_at: number;
+    /** The limits the card starts with: hours, and sign-ins a day. */
+    hours: number;
+    cap: number;
+}
+
 export interface NewVaultEntry {
     kind: string;
     label: string;
@@ -114,6 +129,7 @@ const store = createRoot(() => {
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
     const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
     const [leases, setLeases] = createSignal<VaultLease[]>([]);
+    const [leaseAsks, setLeaseAsks] = createSignal<VaultLeaseAsk[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -122,7 +138,7 @@ const store = createRoot(() => {
     const [listAsOf, setListAsOf] = createSignal(-1);
     // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
     const [answerable, setAnswerable] = createSignal<string[]>([]);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, leases, setLeases, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, leases, setLeases, leaseAsks, setLeaseAsks, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -139,6 +155,8 @@ export const vaultChanges = store.changes;
 export const vaultArchived = store.archived;
 /** The leases that hold now: the agents that may sign in without asking. */
 export const vaultLeases = store.leases;
+/** The requests for a lease on a real account that wait for the person. */
+export const vaultLeaseAsks = store.leaseAsks;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
 /** Why the values couldn't be opened, when they couldn't. */
@@ -202,6 +220,7 @@ export async function refreshVault(): Promise<void> {
             uses: UseRequest[];
             archived?: ArchivedEntry[];
             leases?: VaultLease[];
+            lease_asks?: VaultLeaseAsk[];
         }>("list");
         store.setEntries(data.entries);
         store.setVaults(data.vaults ?? []);
@@ -212,6 +231,7 @@ export async function refreshVault(): Promise<void> {
         store.setUses(data.uses ?? []);
         store.setArchived(data.archived ?? []);
         store.setLeases(data.leases ?? []);
+        store.setLeaseAsks(data.lease_asks ?? []);
         store.setError(null);
         await refreshChanges();
     } catch (e) {
@@ -525,6 +545,12 @@ export const deleteEntry = (id: string) => call<unknown>("delete", { id });
 export const restoreArchived = (id: string) => call<unknown>("restore_archived", { id });
 /** Turns a lease off: the agent is asked again from its next sign-in. */
 export const endLease = (id: string) => call<unknown>("lease_end", { id });
+
+/** The person's yes to an agent's request for a lease, with the limits they chose. */
+export const allowLease = (id: string, hours: number, cap: number) => call<unknown>("lease_allow", { id, hours, cap });
+
+/** The person's no to an agent's request for a lease. */
+export const declineLease = (id: string) => call<unknown>("lease_decline", { id });
 
 /** The wire form of a Vault's agents setting (`VaultAgents` is the form srv sends back). */
 const agentsBody = (agents: VaultAgents) =>
