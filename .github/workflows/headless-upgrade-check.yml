@@ -129,7 +129,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         continue-on-error: ${{ inputs.report-only == true }}
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         continue-on-error: ${{ inputs.report-only == true }}
         with:
           components: clippy, rustfmt
