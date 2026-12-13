@@ -11,6 +11,8 @@
 
 use std::collections::HashMap;
 use std::process::Stdio;
+
+use agentmux_common::sign_in::SignIn;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -30,18 +32,18 @@ pub(crate) fn is_acp_check(auth_check_args: &[String]) -> bool {
 /// What the answer to `session/new` says about the sign-in: a session means signed in, and so does an error that is not about
 /// the sign-in (Copilot says "Authentication required" before it asks the service anything, so an error from the service, such
 /// as an account without Copilot access or a request that failed, came after it accepted the stored credential). Only the
-/// harness's own sign-in refusal means not signed in. Reading the other errors as "not signed in" left a finished login for
-/// ever unconfirmed.
-pub(super) fn verdict(answer: &Value) -> bool {
+/// harness's own sign-in refusal means signed out, and an answer with neither a session nor an error says nothing. Reading the
+/// other errors as "not signed in" left a finished login for ever unconfirmed.
+pub(super) fn verdict(answer: &Value) -> SignIn {
     let Some(error) = answer.get("error") else {
-        return answer.get("result").is_some();
+        return if answer.get("result").is_some() { SignIn::SignedIn } else { SignIn::Unknown };
     };
     if refuses_sign_in(error) {
-        return false;
+        return SignIn::SignedOut;
     }
     let reason = error.get("message").and_then(Value::as_str).unwrap_or_default();
     tracing::info!(reason, "acp sign-in check: the harness has a sign-in but refused a session for another reason");
-    true
+    SignIn::SignedIn
 }
 
 /// Whether an error from `session/new` is the harness saying there is no (valid) sign-in.
@@ -71,8 +73,16 @@ async fn answer_to<R: tokio::io::AsyncBufRead + Unpin>(lines: &mut tokio::io::Li
     }
 }
 
-/// Whether the `--acp` harness at `program` is signed in under `env`. `Err` when it could not be asked.
-pub(crate) async fn signed_in(program: &str, env: &HashMap<String, String>) -> Result<bool, String> {
+/// Whether the `--acp` harness at `program` is signed in under `env`. A harness that could not be asked (it did not start, or
+/// did not answer in time) is `Unknown`, never signed out.
+pub(crate) async fn signed_in(program: &str, env: &HashMap<String, String>) -> SignIn {
+    ask(program, env).await.unwrap_or_else(|why| {
+        tracing::info!(why = %why, "acp sign-in check: no answer");
+        SignIn::Unknown
+    })
+}
+
+async fn ask(program: &str, env: &HashMap<String, String>) -> Result<SignIn, String> {
     let mut cmd = super::make_cli_cmd(program);
     crate::backend::pane_env::sanitize_external_command(&mut cmd);
     cmd.arg(CHECK_ARG);
@@ -115,22 +125,22 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_signed_out_answer_is_not_signed_in() {
-        assert!(!verdict(&fixture_answer(2)));
+    fn the_recorded_signed_out_answer_is_signed_out() {
+        assert_eq!(verdict(&fixture_answer(2)), SignIn::SignedOut);
     }
 
     #[test]
     fn a_session_is_signed_in() {
-        assert!(verdict(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "s1" } })));
+        assert_eq!(verdict(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "s1" } })), SignIn::SignedIn);
     }
 
     /// What Copilot 1.0.125 answers once a sign-in is stored and the service does not give a session (here a 404 from it).
     #[test]
     fn an_error_from_the_service_after_a_sign_in_is_still_a_sign_in() {
         let refused = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "404 Not Found", "data": { "category": "connection", "message": "404 Not Found", "status": 404 } } });
-        assert!(verdict(&refused));
+        assert_eq!(verdict(&refused), SignIn::SignedIn);
         let no_access = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Internal error" } });
-        assert!(verdict(&no_access));
+        assert_eq!(verdict(&no_access), SignIn::SignedIn);
     }
 
     /// An account the service refuses (403, "not authorized to use this Copilot feature") is signed in: the sign-in worked.
@@ -139,29 +149,29 @@ mod tests {
         let message = "403 \"unauthorized: not authorized to use this Copilot feature\\n\"";
         for data in [json!(null), json!({ "category": "authorization", "status": 403 }), json!({ "category": "connection", "status": 403 })] {
             let refused = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": message, "data": data } });
-            assert!(verdict(&refused), "{refused}");
+            assert_eq!(verdict(&refused), SignIn::SignedIn, "{refused}");
         }
     }
 
     #[test]
-    fn a_refused_credential_is_not_a_sign_in() {
+    fn a_refused_credential_is_signed_out() {
         let unauthorized = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "401 Unauthorized", "data": { "category": "connection", "status": 401 } } });
-        assert!(!verdict(&unauthorized));
+        assert_eq!(verdict(&unauthorized), SignIn::SignedOut);
         let by_category = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Bad credentials", "data": { "category": "authentication" } } });
-        assert!(!verdict(&by_category));
+        assert_eq!(verdict(&by_category), SignIn::SignedOut);
         let by_words = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32603, "message": "Authentication required" } });
-        assert!(!verdict(&by_words));
+        assert_eq!(verdict(&by_words), SignIn::SignedOut);
     }
 
     #[test]
-    fn an_answer_with_neither_a_session_nor_an_error_is_not_a_sign_in() {
-        assert!(!verdict(&json!({ "jsonrpc": "2.0", "id": 2 })));
+    fn an_answer_with_neither_a_session_nor_an_error_says_nothing() {
+        assert_eq!(verdict(&json!({ "jsonrpc": "2.0", "id": 2 })), SignIn::Unknown);
     }
 
     #[tokio::test]
     async fn a_harness_that_cannot_be_started_is_an_error_not_a_sign_in() {
-        // `confirm_authenticated` reads this as "not signed in" (`unwrap_or(false)`).
-        assert!(signed_in("agentmux-no-such-harness-binary", &HashMap::new()).await.is_err());
+        // A harness that cannot be asked is not signed out.
+        assert_eq!(signed_in("agentmux-no-such-harness-binary", &HashMap::new()).await, SignIn::Unknown);
     }
 
     #[test]

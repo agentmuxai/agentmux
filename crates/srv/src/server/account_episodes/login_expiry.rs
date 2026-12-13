@@ -41,7 +41,7 @@ pub(super) static TOLD: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(De
 
 /// Whether a sign-in status means the login can't run an agent.
 pub(super) fn expired(status: &str) -> bool {
-    matches!(status, "expired" | "needs_reauth" | "invalid")
+    agentmux_common::sign_in::status_blocks_agent(status)
 }
 
 /// Whether the login is lost, not merely out of date. `needs_reauth` and `invalid` say the provider
