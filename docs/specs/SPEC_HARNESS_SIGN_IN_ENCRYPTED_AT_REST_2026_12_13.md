@@ -79,8 +79,8 @@ Option 1 may be applied later as a per-platform optimisation only where a CLI's 
 ## 7. Guarantees
 
 - No AgentMux-managed harness sign-in is readable at rest: only the sealed record exists outside a run; the plaintext file exists only while an agent of that account runs.
-- No new prompt on any platform: no UAC/admin, no macOS keychain consent dialog for a harness binary, no Linux keyring unlock. On headless Linux the Vault key is the file store (or `systemd-creds`), not a keyring; containers reach the credential only through the host.
-- **On a headless host the protection equals the Vault's own:** the key is a file readable only by that user, so it guards against other users and copied files, not a stolen disk (where `systemd-creds` is usable, the stored key is sealed by it). This is stated as a limit, not a prompt: the design adds no dialog to improve on it.
+- No new prompt on any platform: no UAC/admin, no macOS keychain consent dialog for a harness binary, no Linux keyring unlock. On headless Linux the Vault key is held by the Vault's own mechanism there, not a keyring; the Vault's security page states what that is. Containers reach the credential only through the host.
+- **On a headless host the protection equals the Vault's own:** the Vault's security page states what that protection is, including its limit. This design adds no dialog to improve on it, and states the limit rather than hiding it.
 - A crash leaves plaintext only until the next srv start; the sweep re-seals it and deletes it.
 - A refresh the harness writes is sealed within the watcher's settle (150 ms); a two-agent account shares one file and one lock, as today.
 - Signing out or deleting the account removes both the file and the record.
