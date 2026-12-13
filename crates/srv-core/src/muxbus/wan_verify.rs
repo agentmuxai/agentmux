@@ -666,7 +666,7 @@ pub(crate) fn record_delivered(wan: &WanIdentityStore, verdict: &WanVerdict, row
     if verdict.verified != Some(true) {
         return;
     }
-    if let Err(e) = wan.seen_sig_record(&instance.id, agent, msg_id, ts.saturating_add(jekt_sign::WAN_SIG_MAX_AGE_SECS), now) {
+    if let Err(e) = wan.seen_sig_record(&instance.id, agent, msg_id, ts.saturating_add(agentmux_common::jekt_windows::WAN_SIG_MAX_AGE_SECS), now) {
         tracing::warn!(error = %e, "wan verify: could not record a delivered signature — a replay of it would verify");
     }
 }

@@ -442,7 +442,8 @@ fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<St
 /// The row to keep for `req`: what the recipient would be given, with the
 /// verdicts it was accepted with. `target_uid` is filled in by the caller.
 pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> crate::backend::storage::jekt_held::HeldJekt {
-    use crate::backend::storage::jekt_held::{HeldJekt, HELD_TTL_MS};
+    use crate::backend::storage::jekt_held::HeldJekt;
+    use agentmux_common::jekt_windows::HELD_TTL_MS;
     HeldJekt {
         request_id,
         target_uid: String::new(),
@@ -504,14 +505,10 @@ fn wan_json_of(req: &InjectionRequest) -> String {
 /// a LAN message whose signature checked out, or a WAN one from an approved install of this
 /// account. The LAN key alone proves nothing, and a `new` install is not enough.
 pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
-    use crate::backend::reactive::types::WanInstanceStatus;
     match req.delivery_tier.as_deref() {
         // Another person's message is never held: the person it came from is not stored with the hold.
         Some("lan") => req.lan_verified == Some(true) && req.lan_person.is_none(),
-        Some("wan") => {
-            req.wan_verified == Some(true)
-                && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved)
-        }
+        Some("wan") => req.wan_check().approved(),
         _ => false,
     }
 }

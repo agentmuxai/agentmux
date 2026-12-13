@@ -28,8 +28,7 @@ pub const SIG_HEADER: &str = "X-AgentMux-Install-Sig";
 /// A value used once, signed with the rest: a receiver that has seen it from that install refuses the request.
 pub const NONCE_HEADER: &str = "X-AgentMux-Install-Nonce";
 
-/// How far from now an envelope's time may be: a machine with a wrong clock is refused, with the reason.
-pub const MAX_SKEW_SECS: i64 = 300;
+use agentmux_common::jekt_windows::{within_skew, LAN_ENVELOPE_MAX_SKEW_SECS as MAX_SKEW_SECS};
 
 const DOMAIN: &str = "agentmux-lan-envelope-v2";
 
@@ -120,7 +119,7 @@ pub fn verify(header: impl Fn(&str) -> Option<String>, method: &str, path_and_qu
     if verifying.verify(material(method, path_and_query, &body_hex, ts, &nonce, &to, &from).as_bytes(), &Signature::from_bytes(&sig)).is_err() {
         return Err(Refusal::BadSignature);
     }
-    if (now - ts).abs() > MAX_SKEW_SECS {
+    if !within_skew(ts, now, MAX_SKEW_SECS) {
         return Err(Refusal::Stale);
     }
     if to != me {

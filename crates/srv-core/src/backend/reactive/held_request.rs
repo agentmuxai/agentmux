@@ -30,8 +30,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     };
     if row.delivery_tier == "wan" {
         let wan: serde_json::Value = serde_json::from_str(&row.wan_json).unwrap_or_default();
-        req.wan_instance = serde_json::from_value(wan["instance"].clone()).ok();
-        req.wan_verified = (wan["verified"] == true && req.wan_instance.is_some()).then_some(true);
+        req.restore_wan(wan["verified"] == true, serde_json::from_value(wan["instance"].clone()).ok());
     }
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
@@ -140,7 +139,7 @@ mod tests {
             unproven: false,
             files_json: String::new(),
             sent_at_ms: 1_000,
-            expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,
+            expires_at_ms: 1_000 + agentmux_common::jekt_windows::HELD_TTL_MS,
             sender_expires_at_ms: None,
             attempts: 0,
             last_error: String::new(),

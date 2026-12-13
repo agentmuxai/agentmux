@@ -52,6 +52,8 @@ uuid = { version = "1", features = ["v4"] }
 # wire types live in agentmux-common::ipc so launcher (server) and
 # host (client) share one definition; serde_json is the format.
 agentmux-common = { path = "../common" }
+# The LAN firewall helper (`agentmux.exe --configure-lan-firewall`), shared with the headless `agentmux` command.
+agentmux-lan-firewall = { path = "../lan-firewall" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # LSD-1: `#[derive(thiserror::Error)]` on the saga log's `LogError`
@@ -117,8 +119,7 @@ windows = { version = "0.61", features = [
     # SHQueryUserNotificationState: whether Windows will draw a toast banner now.
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
-    # The LAN firewall helper (src/lan_firewall): the firewall's rules over COM, whether this process is elevated,
-    # and the program started again with Windows' own administrator prompt.
+    # Also needed by the LAN firewall helper (crates/lan-firewall), which declares its own copy of these:
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Com",

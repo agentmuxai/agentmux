@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use super::auth_patterns::{grok_device_code, grok_device_prompt, match_line, url_with_user_code, AuthPatternMatch};
 
+/// The path of Codex's device-code page (`codex login --device-auth`).
+const CODEX_DEVICE_PAGE: &str = "/codex/device";
+
 /// Wall-clock cap on a single auth session. Past this, the session
 /// transitions to `Failed` and its CLI is killed, whether or not anyone is
 /// polling it (`sweep`).
@@ -304,6 +307,12 @@ impl AuthSessionManager {
             AuthPatternMatch::OAuthUrl(url) => {
                 if session.provider_id == "grok" && !url.contains("user_code=") {
                     session.hold_bare_grok_url(url);
+                } else if session.provider_id == "codex" && url.contains(CODEX_DEVICE_PAGE) {
+                    // Codex's device page asks for the one-time code printed on the line after it: the link is held until the code
+                    // arrives, so the sign-in panel is given both and never the link alone.
+                    if session.captured_url.is_none() {
+                        session.captured_url = Some(url.clone());
+                    }
                 } else if session.captured_url.is_none() {
                     session.captured_url = Some(url.clone());
                     if matches!(session.status, AuthSessionStatus::Pending) {
@@ -968,12 +977,21 @@ mod tests {
         m.record_line(&id, "RC63-52E85");
         assert_eq!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending);
         m.record_line(&id, "   https://auth.openai.com/codex/device");
-        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::UrlAvailable { .. }));
+        assert_eq!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending, "the link waits for its code");
         m.record_line(&id, "   RC63-52E85");
         assert_eq!(
             m.poll_session(&id).unwrap().status,
             AuthSessionStatus::CodeEmitted { device_code: "RC63-52E85".into(), verification_url: "https://auth.openai.com/codex/device".into() }
         );
+    }
+
+    /// A Codex sign-in that is not the device-code page (the browser flow) is offered as soon as its link is printed.
+    #[test]
+    fn a_codex_browser_link_is_offered_at_once() {
+        let m = AuthSessionManager::new();
+        let id = m.start_session("codex".into(), None).session_id;
+        m.record_line(&id, "   https://auth.openai.com/oauth/authorize?client_id=x&state=y");
+        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::UrlAvailable { .. }));
     }
 
     /// Grok prints the URL, a prompt, then the code. The poll must not open the URL until the code is in it.

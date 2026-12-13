@@ -110,7 +110,10 @@ pub async fn run_cli_login(
         })
         .unwrap_or_default();
 
-    let auth_env = group::login_env(args).await;
+    // Claimed before the login PATH is waited for: a cancel, or a newer attempt, during that wait is then seen below.
+    let Some((generation, auth_env)) = group::begin_attempt(&state, args).await else {
+        return Err("the sign-in was cancelled or replaced before its CLI started".to_string());
+    };
 
     // `requires_tty` (passed by the frontend from the provider config)
     // selects the PTY-spawn branch below. Providers like OpenClaw
@@ -169,16 +172,9 @@ pub async fn run_cli_login(
         );
     }
 
-    // Supersede any in-progress login so we never accumulate orphaned
-    // `auth login` children (one per attempt — the confirmed leak). cancel_cli_login
-    // kills both transports (pipe oneshot + PTY kill-by-PID) and is idempotent —
-    // a no-op when nothing is in flight. We then bump the generation so this
-    // attempt's reaper can tell itself apart from the one we just superseded.
-    let _ = cancel_cli_login(&state);
-    let generation = state
-        .cli_login_generation
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        + 1;
+    // `begin_attempt` already superseded any in-progress login (cancel_cli_login kills both transports and is
+    // idempotent, so no `auth login` child is orphaned) and bumped the generation, which lets this attempt's reaper
+    // tell itself apart from the one it superseded.
 
     // Capture the credential-freshness baseline BEFORE either spawn path
     // launches its child — see cli_login_cred_baseline's own doc comment.
@@ -949,6 +945,14 @@ fn redact_url_query(url: &str) -> String {
 /// kill-by-PID because the `portable_pty::Child` lives inside a
 /// `spawn_blocking` task that doesn't react to outer-task abort.
 pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+    let _claim = group::claim_lock();
+    cancel_cli_login_locked(state)
+}
+
+/// The cancel itself, for a caller that holds the claim lock (`group::claim_lock`).
+pub(super) fn cancel_cli_login_locked(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+    // An attempt still waiting to start its CLI is not wanted any more.
+    group::cancel_starting();
     // Pipe path.
     let sender = {
         let mut stored = state.cli_login_cancel.lock();

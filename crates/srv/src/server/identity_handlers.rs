@@ -140,7 +140,13 @@ pub struct EnsureAccountDirResp {
 
 /// Start a provider login: the body of `auth.start`, also what a remote `identity.signin.start` runs.
 /// Spawns the CLI and returns at once; the caller polls the session.
-pub(crate) fn start_provider_auth(state: &AppState, req: StartProviderAuthReq) -> crate::identity::auth_session::StartSessionResult {
+pub(crate) fn start_provider_auth(state: &AppState, mut req: StartProviderAuthReq) -> crate::identity::auth_session::StartSessionResult {
+    // A server with no screen of its own, and sign-in test mode, run the harness's no-browser sign-in (`pane_env::NO_BROWSER_LOGINS`).
+    if crate::backend::pane_env::is_headless_server() || signin_pane::test_mode_on(state) {
+        if let Some(args) = crate::backend::pane_env::no_browser_login_args(&req.provider_id, &req.auth_login_args) {
+            req.auth_login_args = args;
+        }
+    }
     let mgr = state.auth_session_manager.clone();
     let mstore = state.id_store.clone();
     let identity_store = state.identity_store.clone();

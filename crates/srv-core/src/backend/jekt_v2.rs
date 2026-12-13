@@ -298,7 +298,7 @@ fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>
         .quote_tie
         .filter(|tie| keys::instance_id(&tie.key) == env.from.instance && tie.person.is_none_or(|p| p == parsed.person))
         .and_then(|tie| VerifyingKey::from_bytes(&tie.key).ok());
-    let ctx = QuoteContext { msg_id: &env.id, to_agent: &env.to.agent, now: expect.now, skew_secs: 300 };
+    let ctx = QuoteContext { msg_id: &env.id, to_agent: &env.to.agent, now: expect.now, skew_secs: agentmux_common::jekt_windows::QUOTE_SKEW_SECS };
     let status = check_quote(quote, key.as_ref(), &ctx);
     if status == QuoteStatus::Invalid {
         return invalid();

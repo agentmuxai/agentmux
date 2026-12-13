@@ -93,6 +93,7 @@ foreach ($sh in $shells) {
     Expect "-Headless dry run puts one entry on the PATH, for this user only" 0 "to your PATH (this user only)" $sh $headlessEnv $hl
     Expect "-Headless dry run points to agentmux setup" 0 "agentmux setup" $sh $headlessEnv $hl
     Expect "-Headless dry run says it tells how to update a Windows service, and does not change one" 0 "if AgentMux Headless runs as a Windows service here" $sh $headlessEnv $hl
+    Expect "-Headless dry run says it makes the two firewall rules once, and -NoFirewall skips them" 0 "two Windows Firewall rules" $sh $headlessEnv $hl
     Expect-Absent "-Headless never uses winget" "winget install" $sh $headlessEnv $hl
     Expect "-Headless has no package-manager method" 1 "has no package-manager method" $sh $headlessEnv @("-Headless", "-Method", "package-manager", "-DryRun")
     $withDesktop = @{ AGENTMUX_INSTALL_INSTALLED = "setup"; AGENTMUX_INSTALL_WINGET = "ai"; LOCALAPPDATA = $lad.LOCALAPPDATA }
@@ -272,6 +273,7 @@ if (-not $canSign) {
             $e = Run-Release $sh $Dir $testKeys
             $e["LOCALAPPDATA"] = $Local
             $e["AGENTMUX_INSTALL_NO_PATH"] = "1"
+            $e["AGENTMUX_INSTALL_NO_FIREWALL"] = "1"
             return $e
         }
         $hargs = @("-Headless", "-Version", $hver)

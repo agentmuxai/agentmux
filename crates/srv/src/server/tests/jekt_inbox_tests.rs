@@ -30,7 +30,7 @@ fn held(id: &str, uid: &str, message: &str, tier: &str, sig: Option<bool>) -> He
         unproven: false,
         files_json: String::new(),
         sent_at_ms: agentmux_common::time::now_ms() - 1_000,
-        expires_at_ms: agentmux_common::time::now_ms() + crate::backend::storage::jekt_held::HELD_TTL_MS,
+        expires_at_ms: agentmux_common::time::now_ms() + agentmux_common::jekt_windows::HELD_TTL_MS,
         sender_expires_at_ms: None,
         attempts: 0,
         last_error: String::new(),

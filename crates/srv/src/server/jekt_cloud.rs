@@ -251,7 +251,7 @@ pub(crate) async fn fetch(
         return Ok(());
     }
     // A verified sender's signature covers the manifest through its msgid.
-    if req.wan_verified == Some(true) && !wan_msg_id.is_some_and(|m| jekt_files::cloud_msgid_binds(m, &files)) {
+    if req.wan_check().held() && !wan_msg_id.is_some_and(|m| jekt_files::cloud_msgid_binds(m, &files)) {
         note(req, "The files sent with this message don't match its signature, so none were delivered.");
         return Ok(());
     }

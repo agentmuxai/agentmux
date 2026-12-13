@@ -71,6 +71,27 @@ fn run_inner(mode: Mode, already_elevated_copy: bool) -> Result<i32, String> {
     finish(&rules::plan(mode, &after.existing()), after.unreadable)
 }
 
+/// Where the rules stand, read without elevation. Nothing is changed.
+pub fn status() -> super::Status {
+    use super::Status;
+    let state = match State::read() {
+        Ok(s) => s,
+        Err(e) => return Status::Unknown(e),
+    };
+    if state.managed {
+        return Status::Managed;
+    }
+    if !rules::plan(Mode::Configure, &state.existing()).is_empty() {
+        return Status::NeedsSetup;
+    }
+    // A rule that could not be read might be the block that overrides ours: not "open", as the helper's own exit says
+    // (`finish`, `EXIT_UNVERIFIED`).
+    if state.unreadable != 0 {
+        return Status::Unknown(format!("{} firewall rule(s) could not be read, so it cannot be said that none of them blocks AgentMux", state.unreadable));
+    }
+    Status::Open
+}
+
 /// The exit code for a run that has looked at the firewall: success only when nothing is left to change and every rule
 /// could be read. A rule that could not be read might be the block that overrides ours, or one of ours that was to go.
 fn finish(left: &[Op], unreadable: u32) -> Result<i32, String> {

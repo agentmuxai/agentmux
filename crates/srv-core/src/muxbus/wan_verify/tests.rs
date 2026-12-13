@@ -383,7 +383,7 @@ async fn a_delivered_signature_replayed_is_an_active_failure() {
 
     // The replay row outlives the freshness window, not the other way round:
     // at the last second the message could still verify, it's still seen.
-    let last = NOW + jekt_sign::WAN_SIG_MAX_AGE_SECS;
+    let last = NOW + agentmux_common::jekt_windows::WAN_SIG_MAX_AGE_SECS;
     record_delivered(&w.receiver, &first, &w.row("other", "x"), last);
     assert_eq!(w.verify(&s, &row, "agent2", "hello", last).await, WanVerdict::failed("wan_sig_replay"));
 }
