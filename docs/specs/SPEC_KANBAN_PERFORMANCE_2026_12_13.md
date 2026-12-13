@@ -1,6 +1,6 @@
 # Spec: Kanban performance, very snappy, efficient, and no slowdown anywhere else
 
-**Status:** active. Approved; the first slice is being built.
+**Status:** active — slice 1 step 1 (the list sends an excerpt of the long texts) is in PR #9993; one shared follower, no per-task stringify, the hidden-window gate and sections 2 to 7 remain. Verified 2026-12-13.
 **Date:** 2026-12-13. Repository: agentmux.
 
 ## 0. Why
