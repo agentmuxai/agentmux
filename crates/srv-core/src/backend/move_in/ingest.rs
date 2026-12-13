@@ -23,7 +23,7 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::transcript::provider_end::{FsZone, Zone};
 
 use super::canonical;
-use super::inventory::{Inventory, RowState};
+use super::inventory::{Inventory, RowState, SessionRow};
 use super::parsers;
 use super::plan;
 use super::session::Session;
@@ -154,8 +154,8 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
     let mut checkpoint = load(&dir)?;
     checkpoint.plan_id = inventory.plan_id.clone();
     let mut report = Report { plan_id: inventory.plan_id.clone(), ..Default::default() };
-    let parsed: Vec<_> = inventory.sessions.iter().filter(|r| r.state == RowState::Parsed).collect();
-    let needed: u64 = parsed.iter().map(|r| r.bytes).sum();
+    let parsed: Vec<&SessionRow> = inventory.sessions.iter().filter(|r| r.state == RowState::Parsed).collect();
+    let needed = needed_bytes(&parsed);
     if let Some((free, _)) = agentmux_common::disk_space::volume_free_total_bytes(data_dir) {
         if free < needed.saturating_add(FREE_MARGIN_BYTES) {
             return Err(format!(
@@ -164,40 +164,105 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
             ));
         }
     }
+    let mut withheld = std::mem::take(&mut report.withheld);
     let mut since_save = 0usize;
-    for row in parsed {
-        match ingest_one(fs, row, &mut checkpoint, &mut report.withheld) {
-            Ok(Outcome::Imported(bytes)) => {
-                report.imported += 1;
-                report.bytes += bytes;
+    for path in source_order(&parsed) {
+        let rows: Vec<&SessionRow> = parsed.iter().copied().filter(|row| row.path == path).collect();
+        let Some(tool) = Tool::of_id(&rows[0].tool) else {
+            for row in rows {
+                report.failed.push(Failed {
+                    tool: row.tool.clone(),
+                    session_id: row.session_id.clone(),
+                    path: row.path.clone(),
+                    reason: format!("unknown tool {}", row.tool),
+                });
             }
-            Ok(Outcome::Appended(bytes)) => {
-                report.appended += 1;
-                report.bytes += bytes;
+            continue;
+        };
+        // One source is read once: a database or an export holds many sessions, and reading it per row would
+        // read the whole file once for each session in it.
+        let mut wanted: std::collections::HashMap<String, &SessionRow> =
+            rows.iter().map(|row| (row.session_id.clone(), *row)).collect();
+        let mut outcomes: Vec<(&SessionRow, Result<Outcome, String>)> = Vec::new();
+        let mut parse_error = None;
+        {
+            let mut sink = |session: Session| {
+                if let Some(row) = wanted.remove(&session.session_id) {
+                    outcomes.push((row, ingest_session(fs, row, session, &mut checkpoint, &mut withheld)));
+                }
+            };
+            if let Err(reason) = parsers::parse_into(tool, Path::new(path), &mut sink) {
+                parse_error = Some(reason);
             }
-            Ok(Outcome::Skipped) => report.skipped += 1,
-            Err(reason) => report.failed.push(Failed {
-                tool: row.tool.clone(),
-                session_id: row.session_id.clone(),
-                path: row.path.clone(),
-                reason,
-            }),
         }
-        // A crash resumes from the last save, not from the plan's start; saving every session would rewrite
-        // the whole book thousands of times.
-        since_save += 1;
-        if since_save >= 25 {
-            save(&dir, &checkpoint)?;
-            since_save = 0;
+        let mut missing: Vec<(&SessionRow, String)> = wanted
+            .into_values()
+            .map(|row| {
+                let reason =
+                    parse_error.clone().unwrap_or_else(|| format!("the source no longer holds session {}", row.session_id));
+                (row, reason)
+            })
+            .collect();
+        missing.sort_by(|a, b| a.0.session_id.cmp(&b.0.session_id));
+        outcomes.extend(missing.into_iter().map(|(row, reason)| (row, Err(reason))));
+        for (row, outcome) in outcomes {
+            match outcome {
+                Ok(Outcome::Imported(bytes)) => {
+                    report.imported += 1;
+                    report.bytes += bytes;
+                }
+                Ok(Outcome::Appended(bytes)) => {
+                    report.appended += 1;
+                    report.bytes += bytes;
+                }
+                Ok(Outcome::Skipped) => report.skipped += 1,
+                Err(reason) => report.failed.push(Failed {
+                    tool: row.tool.clone(),
+                    session_id: row.session_id.clone(),
+                    path: row.path.clone(),
+                    reason,
+                }),
+            }
+            // A crash resumes from the last save, not from the plan's start; saving every session would
+            // rewrite the whole book thousands of times.
+            since_save += 1;
+            if since_save >= 25 {
+                save(&dir, &checkpoint)?;
+                since_save = 0;
+            }
         }
     }
     save(&dir, &checkpoint)?;
+    report.withheld = withheld;
     Ok(report)
 }
 
-fn ingest_one(fs: &FileStore, row: &super::inventory::SessionRow, checkpoint: &mut CheckpointBook, withheld: &mut Vec<Withheld>) -> Result<Outcome, String> {
-    let tool = Tool::of_id(&row.tool).ok_or_else(|| format!("unknown tool {}", row.tool))?;
-    let session = parsers::parse_session(tool, Path::new(&row.path), &row.session_id)?;
+/// The bytes this run would write, counting each source once: a multi-session row carries the size of the
+/// whole source file, not the size of its session.
+fn needed_bytes(rows: &[&SessionRow]) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().filter(|row| seen.insert(row.path.as_str())).map(|row| row.bytes).sum()
+}
+
+/// The distinct source paths of these rows, in the order the inventory lists them.
+fn source_order<'a>(rows: &[&'a SessionRow]) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        if seen.insert(row.path.as_str()) {
+            out.push(row.path.as_str());
+        }
+    }
+    out
+}
+
+fn ingest_session(
+    fs: &FileStore,
+    row: &SessionRow,
+    session: Session,
+    checkpoint: &mut CheckpointBook,
+    withheld: &mut Vec<Withheld>,
+) -> Result<Outcome, String> {
     let (bytes, secret_lines) = canonical_bytes(&session);
     for line in secret_lines {
         withheld.push(Withheld {
@@ -551,5 +616,27 @@ mod tests {
         assert_eq!(safe_sid("session/one:two", "abcdef0123456789"), "sessiononetwo");
         assert_eq!(safe_sid("///", "abcdef0123456789"), "abcdef0123456789");
         assert_eq!(safe_sid("", "abcdef0123456789"), "abcdef0123456789");
+    }
+
+    #[test]
+    fn the_free_space_check_counts_one_source_once() {
+        let row = |id: &str, path: &str, bytes: u64| SessionRow {
+            tool: "cursor".to_string(),
+            session_id: id.to_string(),
+            path: path.to_string(),
+            cwd: None,
+            started_ms: None,
+            ended_ms: None,
+            messages: 1,
+            bytes,
+            state: RowState::Parsed,
+            content_hash: None,
+            reason: None,
+        };
+        let first = row("s1", "state.vscdb", 1000);
+        let second = row("s2", "state.vscdb", 1000);
+        let other = row("s3", "other.jsonl", 50);
+        let rows: Vec<&SessionRow> = vec![&first, &second, &other];
+        assert_eq!(needed_bytes(&rows), 1050, "one source's bytes are counted once");
     }
 }
