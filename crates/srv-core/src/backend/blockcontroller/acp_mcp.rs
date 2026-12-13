@@ -163,7 +163,9 @@ pub(super) fn resolve_command(cmd: &str, path: Option<&str>) -> Option<String> {
 /// image's own are what a container agent's servers get. `None` for a name the image is not known to ship: it keeps
 /// its name, as one this computer cannot find does.
 pub(super) fn resolve_container_command(cmd: &str) -> Option<String> {
-    if std::path::Path::new(cmd).is_absolute() {
+    // A container's paths are Linux, whatever this computer runs: an absolute one starts at `/` (the host's own
+    // path rules would call `/usr/local/bin/x` set but not absolute on Windows).
+    if cmd.starts_with('/') {
         return Some(cmd.to_string());
     }
     // Only a bare name: a relative path is the folder's own file, not the image's tool of that name.
@@ -372,7 +374,8 @@ mod tests {
         // image's own at /usr/local/bin (tools.lock.json). dsh refuses the whole session when one is a bare name.
         assert_eq!(resolve_container_command("agentmux-mcp").as_deref(), Some("/usr/local/bin/agentmux-mcp"));
         assert_eq!(resolve_container_command("agentmux-bashwrap").as_deref(), Some("/usr/local/bin/agentmux-bashwrap"));
-        // As on this computer: an absolute command is kept as given.
+        // A container path is Linux even when this computer is Windows: it is kept as given by its `/`, not by the
+        // host's own path rules (a '/'-rooted path has no drive prefix there).
         assert_eq!(resolve_container_command("/usr/local/bin/other-mcp").as_deref(), Some("/usr/local/bin/other-mcp"));
         // A name the image is not known to ship keeps its name; a relative path is the folder's own file, not a tool.
         assert_eq!(resolve_container_command("user-tool"), None);
