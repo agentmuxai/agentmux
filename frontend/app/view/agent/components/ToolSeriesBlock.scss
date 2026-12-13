@@ -37,7 +37,6 @@
         color: var(--main-text-color);
     }
 
-    .tool-series-site,
     .tool-series-count,
     .tool-series-failed {
         flex-shrink: 0;
@@ -48,8 +47,42 @@
         }
     }
 
+    // The site (or a repeat group's argument) may be long: let it shrink and cut, so the count and state stay in
+    // view and the line never overflows the pane.
+    .tool-series-site {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+
+        &::before {
+            content: "·";
+            margin-right: var(--space-1);
+        }
+    }
+
     .tool-series-failed {
         color: var(--error-text-color);
+    }
+
+    // A repeat group's state as a font glyph: unlike the tool's colour emoji, it takes the theme colour.
+    .tool-series-status {
+        flex-shrink: 0;
+        font-size: var(--text-xs);
+
+        &.tool-series-status--failed {
+            color: var(--error-text-color);
+        }
+
+        &.tool-series-status--running,
+        &.tool-series-status--waiting {
+            color: var(--warning-text-color);
+        }
+
+        &.tool-series-status--denied,
+        &.tool-series-status--canceled {
+            color: var(--secondary-text-color);
+        }
     }
 
     // The latest step takes the rest of the line and is cut from the right.
@@ -94,14 +127,6 @@
             font-size: var(--text-sm);
         }
 
-        // The argument is the part that repeats, and it may be long: let it shrink and cut, the count stays in view.
-        .tool-series-site {
-            flex: 0 1 auto;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
         .tool-series-count {
             padding: 0 var(--space-2);
             border-radius: var(--radius-full);
@@ -113,6 +138,50 @@
                 content: none;
             }
         }
+    }
+}
+
+// As a pane narrows, more of the line gives way rather than overflowing: the latest-step word first, then the
+// series name (the icon still identifies it), then the count. The peek keeps every step. Measured on the pane's
+// visual width, so the rules fire at a high zoom too.
+@container agent-pane (max-width: 400px) {
+    .tool-series-latest {
+        display: none;
+    }
+}
+
+// A repeat group's "N failed" is cut mid-word at a narrow width. When the status glyph is the failure glyph (✗),
+// it already carries the failure, so the words give way to it. A mixed group (failed with running, denied or
+// stopped) keeps the failure words: its glyph shows the other state, so dropping them would hide the failure.
+@container agent-pane (max-width: 360px) {
+    .tool-series--repeat .tool-series-status--failed + .tool-series-failed {
+        display: none;
+    }
+}
+
+@container agent-pane (max-width: 300px) {
+    // The icon still says which harness or tool it is, so the name is the first word to go.
+    .tool-series-name {
+        display: none;
+    }
+
+    // With the name gone the site's own separator would hang off the icon.
+    .tool-series .tool-series-site::before {
+        content: none;
+    }
+
+    // A mixed group keeps its failure words; let them ellipsize rather than run past the pane.
+    .tool-series .tool-series-failed {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+@container agent-pane (max-width: 200px) {
+    .tool-series-count {
+        display: none;
     }
 }
 
