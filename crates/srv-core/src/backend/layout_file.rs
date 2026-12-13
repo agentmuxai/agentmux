@@ -684,6 +684,7 @@ const MAX_TREE_DEPTH: usize = 32;
 /// Views that need no config to open, beyond their type.
 const PLAIN_VIEWS: &[&str] = &[
     "swarm", "kanban", "help", "drone", "workflows", "toolchain", "launcher", "shortcuts", "identity", "tower", "atlas",
+    "move-in",
 ];
 
 /// The sections of the Audit pane, as `frontend/app/view/audit/audit-sections.ts` has them.

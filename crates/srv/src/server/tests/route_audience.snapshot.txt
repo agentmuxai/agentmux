@@ -271,6 +271,11 @@
 /api/v1/message-flow	everyone	open
 /api/v1/message-stats	everyone	open
 /api/v1/model/x/x	everyone	open
+/api/v1/move-in/	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
+/api/v1/move-in/inventory	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
+/api/v1/move-in/more	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
+/api/v1/move-in/status	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
+/api/v1/move-in/stores	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
 /api/v1/muxspect/background-tasks	everyone	open
 /api/v1/muxspect/browsers	everyone	open
 /api/v1/muxspect/conversations	everyone	open

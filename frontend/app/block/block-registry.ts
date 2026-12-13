@@ -28,6 +28,7 @@ import { towerPaneTab } from "@/app/view/tower/tower";
 import { wardenPaneTab } from "@/app/view/warden/warden";
 import { vaultPaneTab } from "@/app/view/vault/vault";
 import { auditPaneTab } from "@/app/view/audit/audit";
+import { moveInPaneTab } from "@/app/view/move-in/move-in";
 import { helpPaneTab } from "@/view/helpview/helpview";
 import { terminalPaneTab } from "@/view/term/term";
 import { agentPaneTabManifest } from "@/app/view/agent/agent-manifest";
@@ -66,6 +67,7 @@ const builtins = [
     connectorsPaneTab, // native: Accounts, MCP servers, Remotes
     memoryPaneTab, // native: Global, Personal, Skills, Bundles
     settingsPaneTab, // native — Phase 2c
+    moveInPaneTab, // native: the Move in dry run over the person's other agent tools
 ];
 const unregisterBuiltins = builtins.map(registerPaneTab);
 // A hot reload re-runs this module but not the registry; without this the

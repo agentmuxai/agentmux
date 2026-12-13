@@ -138,6 +138,14 @@ Agents: yes. Surfaces: desktop, web.
 |---|---|
 | `agentmux://shortcuts` | Shortcuts |
 
+## Bring your history in (`move-in`)
+
+Agents: yes. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://move-in` | Bring your history in |
+
 ## System Info (`sysinfo`)
 
 Agents: yes. Surfaces: desktop, web.

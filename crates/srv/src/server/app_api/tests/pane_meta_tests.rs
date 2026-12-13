@@ -123,7 +123,7 @@ fn a_browser_needs_an_address() {
 
 #[test]
 fn the_views_with_nothing_to_set_write_only_their_name() {
-    for view in ["sysinfo", "help", "tower"] {
+    for view in ["sysinfo", "help", "tower", "move-in"] {
         let mut c = cmd(view);
         // What other views read is no part of these.
         c.file = Some("/ignored".into());
@@ -152,7 +152,7 @@ fn media_opens_as_an_editor_that_follows_the_folder() {
 fn an_unknown_view_is_refused_naming_the_supported_ones() {
     assert_eq!(
         build_pane_meta(&cmd("nope")).unwrap_err(),
-        "INVALID_VIEW: unsupported view 'nope' (expected editor/term/browser/sysinfo/help/media/files/tower)"
+        "INVALID_VIEW: unsupported view 'nope' (expected editor/term/browser/sysinfo/help/media/files/tower/move-in)"
     );
 }
 
@@ -193,7 +193,7 @@ fn local_or_no_connection_records_nothing_and_the_other_views_have_none() {
         c.connection = conn.map(str::to_string);
         assert!(!build_pane_meta(&c).unwrap().contains_key("connection"), "{conn:?}");
     }
-    for view in ["sysinfo", "help", "tower"] {
+    for view in ["sysinfo", "help", "tower", "move-in"] {
         let mut c = cmd(view);
         c.connection = Some("dev@host.example".into());
         assert!(!build_pane_meta(&c).unwrap().contains_key("connection"), "{view}");

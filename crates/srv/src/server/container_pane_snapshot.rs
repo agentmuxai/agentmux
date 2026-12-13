@@ -118,12 +118,12 @@ pub(crate) fn prepare(workspace: &Path, root: Option<&Path>, req: CommandPaneOpe
         "editor" if req.follow_folder == Some(true) => MEDIA_LIMIT,
         "editor" => EDITOR_LIMIT,
         "media" => MEDIA_LIMIT,
-        "sysinfo" | "help" | "tower" => 0,
+        "sysinfo" | "help" | "tower" | "move-in" => 0,
         "term" => return Err("a terminal pane runs on the host, so a container agent can't open one. Use your own shell in the container, or ask a native agent or your leader.".into()),
         "browser" => return Err("use the Browser tool to open a page: it opens a browser pane in the agent's own Incognito jar.".into()),
         v if v.starts_with("ext:") => return Err("a widget opens from the user's widget bar once they approve it; the Widget tool's open isn't available to a container agent yet.".into()),
         "files" => return folder_pane(workspace, req),
-        other => return Err(format!("INVALID_VIEW: a container agent can open editor, media, sysinfo, help and tower panes, not '{other}'")),
+        other => return Err(format!("INVALID_VIEW: a container agent can open editor, media, sysinfo, help, tower and move-in panes, not '{other}'")),
     };
     if req.connection.as_deref().map(str::trim).is_some_and(|c| !c.is_empty() && c != "local") {
         return Err("a pane on another machine reaches it as the user, so a container agent can't open one.".into());
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn the_views_that_cannot_be_snapshots_say_why() {
         let (_tmp, ws, root) = setup();
-        for view in ["sysinfo", "help", "tower"] {
+        for view in ["sysinfo", "help", "tower", "move-in"] {
             let (_, snap) = prepare(&ws, Some(&root), open(view, None)).unwrap();
             assert!(snap.is_none(), "{view} shows no file");
         }
