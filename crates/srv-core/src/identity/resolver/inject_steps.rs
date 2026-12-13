@@ -334,7 +334,7 @@ impl BindingInjector<'_> {
             // The sign-in is sealed at rest; unseal it for this run (and migrate a
             // plaintext file from before this change). A failure never blocks the
             // spawn: the CLI runs signed out and says so.
-            if let Err(e) = crate::identity::signin_seal::materialize(self.id_store, "codex", &account.id, std::path::Path::new(&dir)) {
+            if let Err(e) = crate::identity::signin_seal::materialize(self.identity_store, "codex", &account.id, std::path::Path::new(&dir)) {
                 tracing::warn!(target: "identity", account = %account.id, error = %e, "sign-in: the sealed Codex sign-in could not be materialized");
             }
         }

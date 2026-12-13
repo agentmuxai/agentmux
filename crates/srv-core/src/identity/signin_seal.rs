@@ -78,16 +78,21 @@ fn open_text(provider: &str, account_id: &str, role: &str, sealed: &[u8]) -> Res
     opened.get("file").map(str::to_string).ok_or_else(|| "the sealed sign-in holds no file".to_string())
 }
 
-fn write_secret(path: &Path, bytes: &[u8]) {
+fn write_secret(path: &Path, bytes: &[u8]) -> bool {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(path, bytes).ok();
+    if std::fs::write(path, bytes).is_err() {
+        return false;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        if std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).is_err() {
+            return false;
+        }
     }
+    true
 }
 
 fn read_text(path: &Path) -> Option<String> {
@@ -160,7 +165,9 @@ pub fn ensure_file_store(dir: &Path) {
         text.push('\n');
     }
     if text != existing {
-        write_secret(&path, text.as_bytes());
+        if !write_secret(&path, text.as_bytes()) {
+            tracing::warn!(target: "identity", dir = %dir.display(), "sign-in: could not write the Codex file-store setting");
+        }
     }
 }
 
@@ -173,16 +180,20 @@ fn clear_record(store: &Store, provider: &str, account_id: &str, dir: &Path) {
     for f in FILES.iter().filter(|f| f.provider == provider) {
         let _ = store.sealed_signin_delete(provider, account_id, f.role);
         let _ = store.signin_materialized_delete(provider, account_id, f.role);
-        let path = dir.join(f.file);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(marker(&path));
+        // The file is not touched here: this is the CLI's own sign-out, and a file that is back
+        // (remove-and-create, a rename-over) is checked by the caller before it gets here.
+        let _ = std::fs::remove_file(marker(&dir.join(f.file)));
     }
 }
 
-fn mark_sealed(store: &Store, provider: &str, account_id: &str, role: &str, path: &Path) {
+/// Writes the marker that says a sealed record exists while the file does not. `false` when the
+/// marker could not be written: the caller then keeps the file, since without the marker a later
+/// removal would look like a sign-out.
+fn mark_sealed(store: &Store, provider: &str, account_id: &str, role: &str, path: &Path) -> bool {
     if store.sealed_signin_get(provider, account_id, role).ok().flatten().is_some() {
-        write_secret(&marker(path), b"{\"sealed\":true}");
+        return write_secret(&marker(path), b"{\"sealed\":true}");
     }
+    false
 }
 
 /// Unseals a sealed sign-in into the account home for a run. Also migrates a
@@ -210,7 +221,9 @@ pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) 
         let Some(sealed) = store.sealed_signin_get(provider, account_id, f.role).map_err(|e| e.to_string())? else { continue };
         let text = open_text(provider, account_id, f.role, &sealed)?;
         let path = dir.join(f.file);
-        write_secret(&path, text.as_bytes());
+        if !write_secret(&path, text.as_bytes()) {
+            return Err("the sign-in could not be written to its account home".to_string());
+        }
         let _ = std::fs::remove_file(marker(&path));
         store
             .signin_materialized_put(provider, account_id, f.role, &dir.to_string_lossy())
@@ -240,8 +253,11 @@ pub fn resync(store: &Store, provider: &str, account_id: &str, dir: &Path) -> Re
                     store.signin_materialized_put(provider, account_id, f.role, &dir.to_string_lossy()).map_err(|e| e.to_string())?;
                     let _ = std::fs::remove_file(marker(&path));
                 } else {
+                    // The marker goes in before the file comes out (see `release`).
+                    if !mark_sealed(store, provider, account_id, f.role, &path) {
+                        return Err("the sealed sign-in marker could not be written; keeping the file".to_string());
+                    }
                     let _ = std::fs::remove_file(&path);
-                    mark_sealed(store, provider, account_id, f.role, &path);
                 }
             }
             Sealed::Failed => return Err("a sign-in write could not be sealed; keeping the file".to_string()),
@@ -259,8 +275,12 @@ pub fn release(store: &Store, provider: &str, account_id: &str, dir: &Path) -> R
         let path = dir.join(f.file);
         match seal_path(store, provider, account_id, f.role, &path) {
             Sealed::Stored => {
+                // The marker goes in before the file comes out: without it, a later removal would
+                // look like the CLI's sign-out and drop the record.
+                if !mark_sealed(store, provider, account_id, f.role, &path) {
+                    return Err("the sealed sign-in marker could not be written; the file and its journal row are kept".to_string());
+                }
                 let _ = std::fs::remove_file(&path);
-                mark_sealed(store, provider, account_id, f.role, &path);
                 store.signin_materialized_delete(provider, account_id, f.role).map_err(|e| e.to_string())?;
             }
             Sealed::Failed => return Err("the sign-in could not be sealed; the file and its journal row are kept".to_string()),
@@ -291,8 +311,11 @@ pub fn sweep_startup(store: &Store) -> usize {
         let path = dir.join(file);
         match seal_path(store, &provider, &account_id, &role, &path) {
             Sealed::Stored => {
+                if !mark_sealed(store, &provider, &account_id, &role, &path) {
+                    tracing::warn!(target: "identity", provider, account_id, "sign-in: startup sweep could not write the marker; keeping the file for the next start");
+                    continue;
+                }
                 let _ = std::fs::remove_file(&path);
-                mark_sealed(store, &provider, &account_id, &role, &path);
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
                 done += 1;
             }
@@ -325,8 +348,11 @@ fn release_unused_after(store: &Store, in_use: &HashSet<String>, grace_ms: i64) 
         let path = Path::new(&dir).join(file);
         match seal_path(store, &provider, &account_id, &role, &path) {
             Sealed::Stored => {
+                if !mark_sealed(store, &provider, &account_id, &role, &path) {
+                    tracing::warn!(target: "identity", provider, account_id, "sign-in: could not write the marker for an idle file; keeping it for the next pass");
+                    continue;
+                }
                 let _ = std::fs::remove_file(&path);
-                mark_sealed(store, &provider, &account_id, &role, &path);
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::NoFile => {
@@ -341,10 +367,13 @@ fn release_unused_after(store: &Store, in_use: &HashSet<String>, grace_ms: i64) 
 }
 
 /// The CLI deleted its file: a sign-out. Drop the sealed record and the journal
-/// row so the next run starts signed out (a release writes the marker first, so
-/// that is not this path).
+/// row so the next run starts signed out. A file that exists again (the CLI's
+/// remove-and-create, or a rename-over) is not a sign-out: nothing is touched.
 pub fn forget_if_signed_out(store: &Store, provider: &str, account_id: &str, dir: &Path) {
     if has_sealed_marker(dir) {
+        return;
+    }
+    if dir.join("auth.json").exists() {
         return;
     }
     clear_record(store, provider, account_id, dir);

@@ -76,7 +76,7 @@ fn reconcile(pool: &Arc<FsWatchPool>, wanted: HashMap<PathBuf, (String, String, 
 
 /// Reads each of `files` once, which withholds what is in it, and re-seals a
 /// harness file the CLI just rewrote (the sealed-sign-in design).
-async fn look(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, accounts: Arc<Store>) {
+async fn look(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, secrets: Arc<Store>) {
     let looks: Vec<(String, String, String)> = files
         .iter()
         .filter_map(|f| followed.get(f))
@@ -86,7 +86,7 @@ async fn look(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, ac
         let now = agentmux_common::time::now_ms();
         for (provider, dir, account_id) in looks {
             probe_oauth_status(&provider, &dir, now);
-            let _ = crate::identity::signin_seal::resync(&accounts, &provider, &account_id, Path::new(&dir));
+            let _ = crate::identity::signin_seal::resync(&secrets, &provider, &account_id, Path::new(&dir));
         }
     })
     .await;
@@ -96,7 +96,7 @@ async fn look(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, ac
 /// reconcile can release a file whose last run ended.
 pub type InUse = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
 
-async fn look_removed(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, accounts: Arc<Store>) {
+async fn look_removed(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Followed>, secrets: Arc<Store>) {
     let looks: Vec<(String, String, String)> = files
         .iter()
         .filter_map(|f| followed.get(f))
@@ -104,13 +104,16 @@ async fn look_removed(files: HashSet<PathBuf>, followed: &HashMap<PathBuf, Follo
         .collect();
     let _ = tokio::task::spawn_blocking(move || {
         for (provider, dir, account_id) in looks {
-            crate::identity::signin_seal::forget_if_signed_out(&accounts, &provider, &account_id, Path::new(&dir));
+            crate::identity::signin_seal::forget_if_signed_out(&secrets, &provider, &account_id, Path::new(&dir));
         }
     })
     .await;
 }
 
-async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, in_use: InUse) {
+/// `accounts` is where the account rows live; `secrets` is the identity store, which holds the sealed sign-ins
+/// and the Vault key's tables. They are different stores in production (`state.id_store` and
+/// `state.identity_store`), and only the identity store has the tables this module writes.
+async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, secrets: Arc<Store>, in_use: InUse) {
     // events() before the first subscription, or a change landing between them is missed.
     let mut events = pool.events();
     let mut followed: HashMap<PathBuf, Followed> = HashMap::new();
@@ -123,10 +126,11 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, in_use: InUse) {
         tokio::select! {
             _ = tick.tick() => {
                 let accounts = accounts.clone();
+                let secrets = secrets.clone();
                 let in_use = in_use.clone();
                 if let Ok(now_wanted) = tokio::task::spawn_blocking(move || {
                     let wanted = wanted(&accounts);
-                    crate::identity::signin_seal::release_unused(&accounts, &in_use());
+                    crate::identity::signin_seal::release_unused(&secrets, &in_use());
                     wanted
                 }).await {
                     reconcile(&pool, now_wanted, &mut followed);
@@ -164,17 +168,18 @@ async fn run(pool: Arc<FsWatchPool>, accounts: Arc<Store>, in_use: InUse) {
         changed.retain(|file| followed.contains_key(file));
         removed.retain(|file| followed.contains_key(file) && !changed.contains(file));
         if !removed.is_empty() {
-            look_removed(removed, &followed, accounts.clone()).await;
+            look_removed(removed, &followed, secrets.clone()).await;
         }
         if !changed.is_empty() {
-            look(changed, &followed, accounts.clone()).await;
+            look(changed, &followed, secrets.clone()).await;
         }
     }
 }
 
-/// Starts following the sign-in files of the accounts in `accounts`. Needs a running tokio runtime.
-pub fn start(pool: Arc<FsWatchPool>, accounts: Arc<Store>, in_use: InUse) {
-    tokio::spawn(run(pool, accounts, in_use));
+/// Starts following the sign-in files of the accounts in `accounts`; `secrets` is the identity store.
+/// Needs a running tokio runtime.
+pub fn start(pool: Arc<FsWatchPool>, accounts: Arc<Store>, secrets: Arc<Store>, in_use: InUse) {
+    tokio::spawn(run(pool, accounts, secrets, in_use));
 }
 
 #[cfg(test)]

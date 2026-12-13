@@ -161,3 +161,22 @@ fn a_fresh_journal_row_is_not_released_before_the_controller_is_running() {
     release_unused(&store, &HashSet::new());
     assert!(dir.path().join("auth.json").exists(), "the grace period keeps a just-materialized file");
 }
+
+#[test]
+fn a_file_that_is_back_after_a_removal_event_is_not_a_sign_out() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    // The CLI replaced the file by remove-and-create, so its removal is not a sign-out.
+    forget_if_signed_out(&store, "codex", "acct-1", dir.path());
+    assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some());
+}
+
+#[test]
+fn a_store_without_the_sealed_tables_is_an_error_not_a_silent_pass() {
+    // The objects store has neither the sealed tables nor the Vault tables; production passes the
+    // identity store (state.identity_store), and this pins the difference.
+    let store = Store::open_in_memory().unwrap();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    assert!(materialize(&store, "codex", "acct-1", dir.path()).is_err(), "a store without the tables must not look like a sealed sign-in");
+}

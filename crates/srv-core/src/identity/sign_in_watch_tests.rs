@@ -47,7 +47,7 @@ fn start_on(accounts: &[IdentityAccount]) -> Arc<Store> {
     for a in accounts {
         store.identity_upsert(a).unwrap();
     }
-    start(FsWatchPool::new(), store.clone(), Arc::new(|| HashSet::new()));
+    start(FsWatchPool::new(), store.clone(), store.clone(), Arc::new(|| HashSet::new()));
     store
 }
 
