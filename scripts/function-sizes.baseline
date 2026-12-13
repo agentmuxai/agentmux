@@ -237,12 +237,12 @@
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
 110 frontend/app/element/ProviderLogo.tsx::ProviderLogo
-111 frontend/app/element/anchored-popover.tsx::AnchoredPopover
+112 frontend/app/element/anchored-popover.tsx::AnchoredPopover
 126 frontend/app/element/flyoutmenu.tsx::FlyoutMenu
 160 frontend/app/element/install/install-session.ts::createInstallSession
 118 frontend/app/element/markdown-incremental.ts::findSafeSplitPoint
 113 frontend/app/element/markdown-util.ts::transformBlocks
-223 frontend/app/element/modal.tsx::Modal
+225 frontend/app/element/modal.tsx::Modal
 109 frontend/app/element/ui/CardGrid.tsx::CardGrid
 116 frontend/app/hook/useVoiceInput.ts::createWebSpeechVoiceSession
 109 frontend/app/hook/useWindowDrag.win32.ts::installJsDragListener
@@ -337,7 +337,7 @@
 102 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
-458 frontend/app/workspace/workspace.tsx::WorkspaceElem
+461 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 167 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 138 frontend/layout/lib/layoutNodeModels.ts::getNodeModel

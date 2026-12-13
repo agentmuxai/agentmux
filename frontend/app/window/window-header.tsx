@@ -41,6 +41,7 @@ const WindowHeader = (props: WindowHeaderProps): JSX.Element => {
         <div
             ref={windowHeaderRef}
             class="window-header"
+            data-theme-scope
             data-testid="window-header"
             {...dragProps}
             onContextMenu={handleContextMenu}

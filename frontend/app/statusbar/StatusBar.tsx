@@ -196,7 +196,7 @@ const StatusBar = (): JSX.Element => {
         </span>
     );
     return (
-        <div class="status-bar" data-toast-avoid ref={barRef}>
+        <div class="status-bar" data-toast-avoid data-theme-scope ref={barRef}>
             <div class="status-bar-flow">
                 <div class="status-bar-left">
                     <For each={statusBarItems("left")}>{(item, i) => slot(item, i() > 0)}</For>
