@@ -110,16 +110,7 @@ pub async fn run_cli_login(
         })
         .unwrap_or_default();
 
-    let auth_env: std::collections::HashMap<String, String> = args
-        .get("auth_env")
-        .or_else(|| args.get("authEnv"))
-        .and_then(|v| v.as_object())
-        .map(|obj| {
-            obj.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
+    let auth_env = group::login_env(args).await;
 
     // `requires_tty` (passed by the frontend from the provider config)
     // selects the PTY-spawn branch below. Providers like OpenClaw

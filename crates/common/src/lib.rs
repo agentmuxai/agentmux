@@ -127,7 +127,7 @@ pub use fresh_path::{effective_path, refresh_path, refreshed_path, Refreshed};
 #[cfg(unix)]
 pub use toolchain_path::refresh_login_path_cache;
 pub use toolchain_path::{
-    enrich_current_process_path, enrich_current_process_path_cached, looks_like_launchd_default,
+    enrich_current_process_path, enrich_current_process_path_cached, last_resolved_login_path, looks_like_launchd_default,
     resolve_login_path, EnrichOutcome, EnrichedPath, PathSource,
 };
 
