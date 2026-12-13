@@ -780,7 +780,7 @@ async fn verify_gone(before: &[agent_resources::ProcessEntry]) -> Vec<agent_reso
     for p in &left {
         tracing::warn!(pid = p.pid, command = %p.command, "agent_teardown: forcing a survivor");
         let (pid, started) = (p.pid, p.started_at_ms);
-        let _ = tokio::task::spawn_blocking(move || agent_resources::force_kill_tree(pid, started)).await;
+        let _ = tokio::task::spawn_blocking(move || agent_resources::kill_tree_if_same_process(pid, started)).await;
     }
     left = wait_gone(left).await;
     left
