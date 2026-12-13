@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::session::{Message, Role, Session};
+use super::session::{Message, Role, Session, MAX_SESSION_MESSAGES};
 use super::stores::Tool;
 
 pub mod aider;
@@ -118,7 +118,7 @@ pub fn is_conversation_zip(path: &Path) -> bool {
     for index in 0..archive.len() {
         let Ok(entry) = archive.by_index(index) else { continue };
         if let Ok(name) = entry.name() {
-            if name.ends_with("conversations.json") {
+            if name.rsplit('/').next() == Some("conversations.json") {
                 return true;
             }
         }
@@ -391,6 +391,9 @@ pub(crate) fn push(session: &mut Session, role: Role, text: String, tool: Option
     if let Some(t) = at_ms {
         session.started_ms = Some(session.started_ms.map_or(t, |s| s.min(t)));
         session.ended_ms = Some(session.ended_ms.map_or(t, |s| s.max(t)));
+    }
+    if session.messages.len() >= MAX_SESSION_MESSAGES {
+        return;
     }
     session.messages.push(Message { role, text, tool, at_ms });
 }

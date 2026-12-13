@@ -170,7 +170,7 @@ impl Tool {
     /// The tool whose sessions ran in a repository folder, or `None` for one that is only per tool
     /// (Aider keeps its transcript in the repository itself).
     pub fn repo_level(self) -> bool {
-        matches!(self, Tool::Aider)
+        matches!(self, Tool::Aider | Tool::Exports)
     }
 }
 

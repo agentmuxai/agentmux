@@ -1,6 +1,6 @@
 # Spec: Move in — bring a person's scattered agent history into AgentMux
 
-**Status:** approved 2026-12-13; the twelve questions in §20 are decided as written. The build comes after the
+**Status:** active 2026-12-13; the twelve questions in §20 are decided as written. The build comes after the
 January 2027 beta, with the read-only inventory shipped with the beta (§3, §20 item 1).
 **Date:** 2026-12-11
 **Working name:** "Move in". Not cleared: no trademark or name search has been run; treat it as a working name

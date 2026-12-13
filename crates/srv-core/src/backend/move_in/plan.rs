@@ -203,7 +203,15 @@ pub fn read(data_dir: &Path, plan_id: &str) -> Option<Inventory> {
 
 /// Write `bytes` to `path` through `<path>.part`, renamed the moment it is complete.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let part = path.with_extension(format!("{}.part", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    // One temporary per call: two runs finishing together must not write the same part file.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let part = path.with_extension(format!(
+        "{}.{}.{}.part",
+        path.extension().and_then(|e| e.to_str()).unwrap_or(""),
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     {
         let mut f = std::fs::File::create(&part)?;
         f.write_all(bytes)?;

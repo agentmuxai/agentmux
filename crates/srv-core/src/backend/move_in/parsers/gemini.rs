@@ -42,6 +42,9 @@ pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
             }
             // The newer file is a header plus deltas: each `$set` carries the messages written so far.
             if let Some(messages) = value.pointer("/$set/messages").and_then(Value::as_array) {
+                // A `$set` replaces the list with the messages written so far, so the newest one is the whole
+                // session; appending each delta would repeat every earlier message.
+                session.messages.clear();
                 for message in messages {
                     read_message(&mut session, message);
                 }

@@ -346,7 +346,7 @@ function usePanel(ctx: PaneTabHostContext) {
         busy,
         error,
         loaded,
-        canRun: () => chosen().size > 0 || folders().length > 0,
+        canRun: () => chosen().size > 0,
         toggle,
         addFolder,
         run,

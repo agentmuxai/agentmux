@@ -163,7 +163,7 @@ fn source(path: &Path) -> Result<String, String> {
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|e| format!("a zip entry is unreadable: {e}"))?;
         if let Ok(name) = entry.name() {
-            if name.ends_with("conversations.json") {
+            if name.rsplit('/').next() == Some("conversations.json") {
                 found = Some(name.to_string());
                 break;
             }
