@@ -113,3 +113,90 @@ describe("the Browser series line", () => {
         expect(container.querySelector(".tool-series")).toBeNull();
     });
 });
+
+const rstep = (id: string, over: Partial<ToolSeriesStep> = {}): ToolSeriesStep => ({
+    id,
+    label: "",
+    status: "success",
+    waiting: false,
+    ...over,
+});
+
+const repeatRun = (steps: ToolSeriesStep[] = [rstep("a"), rstep("b"), rstep("c")], over: Partial<HiddenRunNode> = {}): HiddenRunNode => ({
+    type: "hidden_run",
+    id: "hidden-run:t",
+    counts: [{ kind: "tool", count: steps.length }],
+    failed: steps.filter((s) => s.status === "failed").length,
+    open: false,
+    hiddenIds: steps.map((s) => s.id),
+    series: {
+        site: null,
+        header: { icon: "🛠️", label: "agentmux · Tasks", detail: "enqueue", detailIsPath: false, range: null },
+        attention: steps.some((s) => s.status === "failed") ? "failed" : null,
+        steps,
+    },
+    ...over,
+});
+
+describe("a repeat group's line", () => {
+    it("shows the repeated call's own header, its number and the state of the group", () => {
+        const { container } = render(() => <HiddenRunBlock node={repeatRun()} onToggle={() => {}} />);
+        const line = container.querySelector(".tool-series-line")!;
+        expect(container.querySelector(".tool-series--repeat")).not.toBeNull();
+        expect(container.querySelector(".tool-series-name")?.textContent).toBe("agentmux · Tasks");
+        expect(container.querySelector(".tool-series-target")?.textContent).toBe("enqueue");
+        expect(container.querySelector(".tool-series-count")?.textContent).toBe("3");
+        expect(container.querySelector(".tool-series-latest")?.textContent).toBe("done");
+        expect(line.getAttribute("aria-label")).toBe("agentmux · Tasks, enqueue, 3 calls, done");
+    });
+
+    it("bumps its number live when a matching row arrives while it is collapsed", () => {
+        const [node, setNode] = createSignal(repeatRun([rstep("a"), rstep("b")]));
+        const { container } = render(() => <HiddenRunBlock node={node()} onToggle={() => {}} />);
+        const count = () => container.querySelector(".tool-series-count")?.textContent;
+        expect(count()).toBe("2");
+        setNode(repeatRun([rstep("a"), rstep("b"), rstep("c")]));
+        expect(count()).toBe("3");
+        expect(container.querySelector("button")!.getAttribute("aria-label")).toContain("3 calls");
+    });
+
+    it("shows a failed call on the line, and marks which step failed in the list", () => {
+        const steps = [rstep("a"), rstep("b", { status: "failed" }), rstep("c")];
+        const { container } = render(() => <HiddenRunBlock node={repeatRun(steps)} onToggle={() => {}} />);
+        expect(container.querySelector(".tool-series")?.classList.contains("tool-series--failed")).toBe(true);
+        expect(container.querySelector(".tool-series-failed")?.textContent).toBe("1 failed");
+        // The count already says the group failed; the line does not say it twice.
+        expect(container.querySelector(".tool-series-latest")).toBeNull();
+        expect(container.querySelector("button")!.getAttribute("aria-label")).toContain("1 failed");
+        fireEvent.focus(container.querySelector("button")!);
+        const items = [...document.querySelectorAll(".tool-series-step")].map((li) => ({
+            state: li.querySelector(".tool-series-step-state")?.textContent,
+            failed: li.classList.contains("tool-series-step--failed"),
+        }));
+        expect(items).toEqual([
+            { state: "done", failed: false },
+            { state: "failed", failed: true },
+            { state: "done", failed: false },
+        ]);
+        // The calls read the same, so the list says their state rather than repeating the header.
+        expect([...document.querySelectorAll(".tool-series-step-label")].map((el) => el.textContent)).toEqual(["", "", ""]);
+    });
+
+    it("says the group is running while any call runs, and still shows a failure", () => {
+        const steps = [rstep("a"), rstep("b", { status: "running" }), rstep("c", { status: "failed" })];
+        const { container } = render(() => <HiddenRunBlock node={repeatRun(steps)} onToggle={() => {}} />);
+        const latest = container.querySelector(".tool-series-latest")!;
+        expect(latest.textContent).toBe("running…");
+        expect(latest.classList.contains("tool-series-latest--running")).toBe(true);
+        expect(container.querySelector(".tool-series-failed")?.textContent).toBe("1 failed");
+    });
+
+    it("opens on a click and reports its state to assistive tech", () => {
+        const onToggle = vi.fn();
+        const { container } = render(() => <HiddenRunBlock node={repeatRun([rstep("a"), rstep("b")], { open: true })} onToggle={onToggle} />);
+        const button = container.querySelector("button")!;
+        expect(button.getAttribute("aria-expanded")).toBe("true");
+        fireEvent.click(button);
+        expect(onToggle).toHaveBeenCalledTimes(1);
+    });
+});

@@ -86,6 +86,34 @@
     &.tool-series--waiting .tool-series-name {
         color: var(--warning-text-color);
     }
+
+    // A repeat group (virtualization/tool-series.ts): the repeated call's own header, and the run's number as a
+    // console repeat counter does: its own pill, no dot before it.
+    &.tool-series--repeat {
+        .tool-series-icon {
+            font-size: var(--text-sm);
+        }
+
+        // The argument is the part that repeats, and it may be long: let it shrink and cut, the count stays in view.
+        .tool-series-site {
+            flex: 0 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .tool-series-count {
+            padding: 0 var(--space-2);
+            border-radius: 999px;
+            background: var(--hover-bg-color);
+            color: var(--main-text-color);
+            font-variant-numeric: tabular-nums;
+
+            &::before {
+                content: none;
+            }
+        }
+    }
 }
 
 // The hover list, in the peek panel (a portal: outside .tool-series).
