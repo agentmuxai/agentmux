@@ -102,15 +102,12 @@ $browser-nav-stack-below: 388px;
 @container browser-nav (max-width: #{$browser-nav-stack-below - 0.02px}) {
     .browser-nav-bar-grid {
         grid-template-columns: auto minmax(0, 1fr) auto auto;
+        // Profile spans the last two columns, so the last one is only as wide as
+        // Bookmarks, which sits under Profile's right edge; the address bar reaches it.
         grid-template-areas:
-            "nav     .       .       profile"
+            "nav     .       profile profile"
             "break   break   break   break"
             "address address address bookmarks";
-    }
-
-    // The last column is as wide as the Profile group above it; Bookmarks sits at its right edge, under Profile.
-    .browser-nav-group--bookmarks {
-        justify-self: end;
     }
 
     // Full width, the bar's own border colour and weight: the rows read as two
@@ -202,6 +199,10 @@ $browser-nav-stack-below: 388px;
     position: relative;
     display: flex;
     min-width: 0;
+    // Flush against the Bookmarks button at its right, in both layouts: the grid's
+    // gap is taken back, so the field ends where the button begins. The gaps to the
+    // navigation buttons and to Profile stay.
+    margin-inline-end: calc(-1 * var(--space-1));
 }
 
 .browser-address-suggestions {

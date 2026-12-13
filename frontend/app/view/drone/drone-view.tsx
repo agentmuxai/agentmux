@@ -291,8 +291,7 @@ function fitView(s: CanvasState) {
         m.setViewport({ x: 0, y: 0, zoom: 1 });
         return;
     }
-    const NW = NODE_W,
-        NH = 76,
+    const NH = 76,
         pad = 80;
     let minX = Infinity,
         minY = Infinity,
@@ -301,7 +300,7 @@ function fitView(s: CanvasState) {
     for (const n of nodes) {
         minX = Math.min(minX, n.position.x);
         minY = Math.min(minY, n.position.y);
-        maxX = Math.max(maxX, n.position.x + NW);
+        maxX = Math.max(maxX, n.position.x + nodeWidth(m, n.id));
         maxY = Math.max(maxY, n.position.y + NH);
     }
     const w = maxX - minX || 1,
@@ -484,7 +483,7 @@ function startConn(s: CanvasState, e: PointerEvent, nodeId: string, handleId: st
     e.stopPropagation(); // don't start a node drag
     const node = s.m.draftAtom().graph.nodes.find((n) => n.id === nodeId);
     if (!node) return;
-    const sp = portFlowPos(node, "out", handleId);
+    const sp = portFlowPos(s.m, node, "out", handleId);
     s.setConn({ sourceId: nodeId, sourceHandle: handleId, x1: sp.x, y1: sp.y, x2: sp.x, y2: sp.y });
     window.addEventListener("pointermove", s.connMove);
     window.addEventListener("pointerup", s.connUp, { once: true });
@@ -572,8 +571,8 @@ const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge }): JSX.Element =>
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
     const dst = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.target);
     const d = () => {
-        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out");
-        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in");
+        const a = portFlowPos(m, src()!, "out", edge.sourceHandle ?? "out");
+        const b = portFlowPos(m, dst()!, "in", edge.targetHandle ?? "in");
         return bezierPath(a.x, a.y, b.x, b.y);
     };
     return (
@@ -602,9 +601,22 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     const m = s.m;
     const meta = blockMeta(n.data.kind as BlockKind);
     const selected = () => m.selectedAtom() === n.id;
+    // The node is as wide as its content, so its right-hand wire end follows the
+    // measured width (offsetWidth ignores the viewport's scale, so it is flow pixels).
+    const measure = (el: HTMLElement) => {
+        const sync = () => m.setNodeWidth(n.id, el.offsetWidth);
+        sync();
+        const ro = new ResizeObserver(sync);
+        ro.observe(el);
+        onCleanup(() => {
+            ro.disconnect();
+            m.setNodeWidth(n.id, 0);
+        });
+    };
     return (
         <div
             class="drone-node"
+            ref={measure}
             classList={{
                 "drone-node--selected": selected(),
             }}
@@ -764,6 +776,9 @@ export function runCopyEntries(r: { id: string; output: string; error?: string |
 // helpers are the single source of truth for where a wire attaches, used
 // by both the rendered ports and the edge paths so they always line up.
 
+// A node is as wide as its content (see `.drone-node`), up to this width; NODE_W is
+// also the width a selected node has, and what a wire assumes for a node that has
+// not been measured yet.
 const NODE_W = 248;
 
 /** Vertical offset (px, node-relative) of port `idx` of `count`. */
@@ -771,13 +786,23 @@ function portOffsetY(count: number, idx: number): number {
     return 26 + (idx - (count - 1) / 2) * 20;
 }
 
+/** A node's measured width, or the default before it is measured. */
+function nodeWidth(m: DroneViewModel, id: string): number {
+    return m.nodeWidthsAtom()[id] ?? NODE_W;
+}
+
 /** Flow-space center of a node's port. */
-function portFlowPos(node: FlowNode, side: "in" | "out", handleId: string): { x: number; y: number } {
+function portFlowPos(
+    m: DroneViewModel,
+    node: FlowNode,
+    side: "in" | "out",
+    handleId: string,
+): { x: number; y: number } {
     const meta = blockMeta(node.data.kind as BlockKind);
     const list = side === "out" ? meta.outputs : meta.inputs;
     const idx = Math.max(0, list.findIndex((h) => h.id === handleId));
     return {
-        x: side === "out" ? node.position.x + NODE_W : node.position.x,
+        x: side === "out" ? node.position.x + nodeWidth(m, node.id) : node.position.x,
         y: node.position.y + portOffsetY(list.length, idx),
     };
 }

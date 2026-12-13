@@ -187,6 +187,7 @@ fn send_message_outcome_names_the_state_and_the_id() {
     // Relay: no block_id; the id is the relay's own.
     let t = ok(json!({ "success": true, "request_id": "inj-42" }));
     assert!(t.starts_with("QUEUED for Camper via the cloud relay (unconfirmed, expires in 30 min)"), "{t}");
+    assert!(t.contains("may already have arrived") && t.contains("do not send it again now") && !t.contains("NOT yet delivered"), "{t}");
     assert!(t.contains("Agents list") && t.ends_with(" id=inj-42"), "{t}");
     assert!(!t.contains("signed in from your account"), "no hint unless the relay says so: {t}");
     // The relay says the target is not one of the sender's agents

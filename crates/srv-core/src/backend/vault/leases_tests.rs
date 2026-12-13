@@ -129,6 +129,21 @@ fn the_list_shows_who_may_sign_in_with_what_and_how_much_of_today_is_used_and_ne
 }
 
 #[test]
+fn two_widenings_that_read_the_same_sites_both_keep_their_site() {
+    let s = store();
+    let id = login(&s, "Two sites", &[TEST_TAG], &[("site", SITE), ("username", "t")]);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let lease = issue(&s, &row, TIER_TEST, ("u-1", "Pulp"), vec![SITE.to_string()], WHY, (24, 5), T0).unwrap().lease;
+    // Two asks read the lease as it is now; the first adds A, then the second, still holding the old read, adds B.
+    let stale = lease.clone();
+    widen(&s, &row, "Pulp", lease, &["https://a.example.test".to_string()], WHY).unwrap();
+    let second = widen(&s, &row, "Pulp", stale, &["https://b.example.test".to_string()], WHY).unwrap();
+    let kept = sites_of(&second.lease);
+    assert!(kept.iter().any(|k| k.contains("a.example")) && kept.iter().any(|k| k.contains("b.example")), "{kept:?}");
+    assert_eq!(sites_of(&s.vault_lease_get(&second.lease.id).unwrap().unwrap()), kept, "and so is the stored lease");
+}
+
+#[test]
 fn giving_a_count_back_touches_only_the_day_it_was_counted_on() {
     let s = store();
     let id = test_login(&s);
