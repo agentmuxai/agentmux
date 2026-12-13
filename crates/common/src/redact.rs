@@ -55,6 +55,19 @@ pub fn redact_token_shapes(text: &str) -> String {
     redact_private_keys(&redact_prefixed_tokens_at_word_start(text))
 }
 
+/// The whole pipeline of [`redact_secrets`], except that a credential prefix counts only at the start of a
+/// word: page text such as `disk-usage-report-weekly` comes back whole, while a token after a space, quote or
+/// bracket is still redacted. The choice for text a person will read again, such as an imported conversation.
+pub fn redact_secrets_at_word_starts(text: &str) -> String {
+    let out = redact_prefixed_tokens_at_word_start(text);
+    let out = redact_private_keys(&out);
+    let out = redact_headers(&out);
+    let out = redact_key_value_pairs(&out);
+    let out = redact_url_userinfo(&out);
+    let out = redact_jwts(&out);
+    redact_aws_secret_key(&out)
+}
+
 fn redact_prefixed_tokens_at_word_start(text: &str) -> String {
     let word_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     let mut out = String::with_capacity(text.len());
@@ -397,6 +410,14 @@ mod tests {
             let token = format!("{prefix}1234567890-abcdefghijklmnop");
             assert_eq!(redact_secrets(&format!("t {token} t")), "t [redacted secret] t", "{prefix}");
         }
+    }
+
+    #[test]
+    fn a_long_slug_with_a_prefix_inside_it_is_not_a_token() {
+        let text = "pushed disk-usage-report-weekly and used sk-abcdefghijklmnopqrstuvwxyz012345";
+        let out = redact_secrets_at_word_starts(text);
+        assert!(out.contains("disk-usage-report-weekly"), "{out}");
+        assert!(!out.contains("sk-abcdefghijklmnopqrstuvwxyz012345"), "{out}");
     }
 
     #[test]

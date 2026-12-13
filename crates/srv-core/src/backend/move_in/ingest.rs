@@ -164,6 +164,7 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
             ));
         }
     }
+    let mut since_save = 0usize;
     for row in parsed {
         match ingest_one(fs, row, &mut checkpoint, &mut report.withheld) {
             Ok(Outcome::Imported(bytes)) => {
@@ -182,8 +183,13 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
                 reason,
             }),
         }
-        // A crash resumes from the last session written, not from the plan's start.
-        save(&dir, &checkpoint)?;
+        // A crash resumes from the last save, not from the plan's start; saving every session would rewrite
+        // the whole book thousands of times.
+        since_save += 1;
+        if since_save >= 25 {
+            save(&dir, &checkpoint)?;
+            since_save = 0;
+        }
     }
     save(&dir, &checkpoint)?;
     Ok(report)

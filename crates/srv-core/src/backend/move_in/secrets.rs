@@ -11,10 +11,27 @@
 //! keys. It is deliberately best-effort, and the store's own withhold (srv-held values) runs on top of it when
 //! the store is read.
 
-/// `line` with any secret-shaped value withheld, and whether one was found.
-pub fn scrub(line: &str) -> (String, bool) {
-    let clean = agentmux_common::redact::redact_secrets(line);
-    (clean.clone(), clean != line)
+/// `text` with any secret-shaped value withheld, and whether one was found.
+///
+/// The scan matches credential prefixes only at a word start (a branch or slug such as
+/// `disk-usage-report-weekly` is not a token), and a text the redactor rewrote only by normalizing line
+/// endings comes back exactly as it was and is not counted: nothing in it was a secret.
+pub fn scrub(text: &str) -> (String, bool) {
+    let clean = agentmux_common::redact::redact_secrets_at_word_starts(text);
+    if same_content(text, &clean) {
+        return (text.to_string(), false);
+    }
+    (clean, true)
+}
+
+/// Whether two texts hold the same content: the redactor rebuilds a text through `lines()`, so a CRLF
+/// message (or one ending in several blank lines) can differ only in its line endings.
+fn same_content(before: &str, after: &str) -> bool {
+    normalize(before) == normalize(after)
+}
+
+fn normalize(text: &str) -> String {
+    text.replace("\r\n", "\n").trim_end_matches('\n').to_string()
 }
 
 #[cfg(test)]
@@ -40,6 +57,22 @@ mod tests {
         let (clean, found) = scrub(&line);
         assert!(found);
         assert!(!clean.contains("AAAA"), "{clean}");
+    }
+
+    #[test]
+    fn a_crlf_message_is_not_rewritten_when_nothing_is_secret() {
+        let text = "line one\r\nline two\r\n\r\n";
+        let (clean, found) = scrub(text);
+        assert!(!found);
+        assert_eq!(clean, text, "the message keeps its own line endings");
+    }
+
+    #[test]
+    fn a_long_slug_that_holds_a_prefix_is_not_a_token() {
+        let text = "pushed disk-usage-report-weekly to the branch";
+        let (clean, found) = scrub(text);
+        assert!(!found);
+        assert_eq!(clean, text);
     }
 
     #[test]
