@@ -110,7 +110,22 @@ enum Sealed {
 }
 
 fn seal_path(store: &Store, provider: &str, account_id: &str, role: &str, path: &Path) -> Sealed {
-    let Some(text) = read_text(path) else { return Sealed::NoFile };
+    // Only a file that is really not there is NoFile: a read error (a truncation, a sharing or permission
+    // error) must keep the sealed record and the journal row for recovery, not delete the last copy.
+    let text = match std::fs::read(path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) if !text.trim().is_empty() => text,
+            _ => {
+                tracing::warn!(target: "identity", provider, account_id, role, "sign-in: the file is empty or not text; keeping the sealed record");
+                return Sealed::Failed;
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Sealed::NoFile,
+        Err(e) => {
+            tracing::warn!(target: "identity", provider, account_id, role, error = %e, "sign-in: could not read the file; keeping the sealed record");
+            return Sealed::Failed;
+        }
+    };
     let sealed = match seal_text(store, provider, account_id, role, &text) {
         Ok(sealed) => sealed,
         Err(e) => {
@@ -239,13 +254,15 @@ pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) 
             continue;
         }
         let text = open_text(provider, account_id, f.role, &sealed)?;
+        // The journal row goes in before the plaintext exists: a crash between the two would otherwise
+        // leave a readable file no sweep knows about.
+        store
+            .signin_materialized_put(provider, account_id, f.role, &dir.to_string_lossy())
+            .map_err(|e| e.to_string())?;
         if !write_secret(&path, text.as_bytes()) {
             return Err("the sign-in could not be written to its account home".to_string());
         }
         let _ = std::fs::remove_file(marker(&path));
-        store
-            .signin_materialized_put(provider, account_id, f.role, &dir.to_string_lossy())
-            .map_err(|e| e.to_string())?;
         any = true;
     }
     if any && provider == "codex" {
@@ -340,10 +357,9 @@ pub fn sweep_startup(store: &Store) -> usize {
                 done += 1;
             }
             Sealed::NoFile => {
-                // See `release`: a marker means the sealed copy is the only one.
-                if !marker(&path).is_file() {
-                    let _ = store.sealed_signin_delete(&provider, &account_id, &role);
-                }
+                // A row with no file is a materialize that stopped before writing (the row goes in
+                // first) or a sign-out the watcher did not see; the sealed record is the only copy
+                // either way, so keep it and drop the row.
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::Failed => {
@@ -379,10 +395,9 @@ fn release_unused_after(store: &Store, in_use: &HashSet<String>, grace_ms: i64) 
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::NoFile => {
-                // See `release`: a marker means the sealed copy is the only one.
-                if !marker(&path).is_file() {
-                    let _ = store.sealed_signin_delete(&provider, &account_id, &role);
-                }
+                // A row with no file is a materialize that stopped before writing (the row goes in
+                // first) or a sign-out the watcher did not see; the sealed record is the only copy
+                // either way, so keep it and drop the row.
                 let _ = store.signin_materialized_delete(&provider, &account_id, &role);
             }
             Sealed::Failed => {

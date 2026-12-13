@@ -219,3 +219,28 @@ fn a_second_materialize_restarts_the_release_grace() {
     release_unused(&store, &HashSet::new());
     assert!(dir.path().join("auth.json").exists(), "the new run keeps its grace window");
 }
+
+#[test]
+fn a_row_with_no_file_keeps_the_sealed_record() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    // A crash after the journal row was written and before the file existed: no file, no marker.
+    std::fs::remove_file(dir.path().join("auth.json")).unwrap();
+    std::fs::remove_file(dir.path().join("auth.json.sealed")).ok();
+    store.signin_materialized_put("codex", "acct-1", "codex-auth", dir.path().to_str().unwrap()).unwrap();
+    sweep_startup(&store);
+    assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some(), "the sealed record is the only copy");
+    assert!(store.signin_materialized_list().unwrap().is_empty(), "the row is cleared");
+}
+
+#[test]
+fn an_empty_or_unreadable_file_keeps_the_sealed_record_and_the_row() {
+    let store = store();
+    let dir = dir_with_auth("{\"tokens\":{}}");
+    materialize(&store, "codex", "acct-1", dir.path()).unwrap();
+    std::fs::write(dir.path().join("auth.json"), "").unwrap();
+    sweep_startup(&store);
+    assert!(store.sealed_signin_get("codex", "acct-1", "codex-auth").unwrap().is_some(), "an empty file is not a sign-out");
+    assert_eq!(store.signin_materialized_list().unwrap().len(), 1, "the row is kept for the next pass");
+}
