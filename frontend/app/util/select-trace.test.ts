@@ -158,6 +158,21 @@ describe("pressed rows whose click never arrives", () => {
         expect(logs[1]).toMatch(/ marks=6 frozen=2 tick=480$/);
     });
 
+    it("the minute line says paused when the clock is off on purpose (a hidden window), so it is not read as a hung one", () => {
+        const logs: string[] = [];
+        const timers: Array<() => void> = [];
+        const trace = createSelectTrace({
+            now: () => 1,
+            log: (l) => logs.push(l),
+            setTimer: (fn) => timers.push(fn),
+            clearTimer: () => {},
+            marks: () => ({ marks: 3, frozen: 0, tick: 480, paused: true }),
+        });
+        trace.rebuilt();
+        timers.shift()!();
+        expect(logs[0]).toMatch(/ marks=3 frozen=0 tick=480 paused$/);
+    });
+
     it("a cancelled pointer sequence is not a lost click", () => {
         const { trace, advance } = harness();
         trace.pressed("block-aaaaaaaa", { isConnected: true });
