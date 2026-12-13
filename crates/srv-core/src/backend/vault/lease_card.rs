@@ -6,7 +6,7 @@
 //! functions turn a request into a lease on a real account, and both are the person's: no agent path reaches them.
 
 use super::lease_asks::{self, Asked};
-use super::leases::{self, covers, issue, note, sites_of, tier_of, Issued, Refusal, ALLOWED, ASKED, DAY_MS, DECLINED, MAX_CAP, MAX_DAYS, REAL_CAP, REAL_HOURS, REFUSED, TIER_LEASED};
+use super::leases::{covers, issue, note, sites_of, tier_of, Issued, Refusal, ALLOWED, ASKED, DAY_MS, DECLINED, MAX_CAP, MAX_DAYS, REAL_CAP, REAL_HOURS, REFUSED, TIER_LEASED};
 use super::{agent_set, PERSON};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
