@@ -599,6 +599,8 @@ import type { OAuthClientReq } from "@/types/rpc/OAuthClientReq";
 import type { OAuthSessionReq } from "@/types/rpc/OAuthSessionReq";
 import type { OmarchyDetectResult } from "@/types/rpc/OmarchyDetectResult";
 import type { OpenInShellReq } from "@/types/rpc/OpenInShellReq";
+import type { OpenSignInPaneReq } from "@/types/rpc/OpenSignInPaneReq";
+import type { OpenSignInPaneResp } from "@/types/rpc/OpenSignInPaneResp";
 import type { OperatorChallengeResult } from "@/types/rpc/OperatorChallengeResult";
 import type { OtherBuildLayoutsResult } from "@/types/rpc/OtherBuildLayoutsResult";
 import type { PaneConfirmDecideResult } from "@/types/rpc/PaneConfirmDecideResult";
@@ -1238,6 +1240,10 @@ export const GeneratedApi = {
   // command "auth.cancel"
   AuthCancelCommand(client: RpcClient, data: CancelProviderAuthReq, opts?: RpcOpts): Promise<AckResp> {
     return client.rpcCall("auth.cancel", data, opts);
+  },
+  // command "auth.openpane"
+  AuthOpenPaneCommand(client: RpcClient, data: OpenSignInPaneReq, opts?: RpcOpts): Promise<OpenSignInPaneResp> {
+    return client.rpcCall("auth.openpane", data, opts);
   },
   // command "auth.poll"
   AuthPollCommand(client: RpcClient, data: PollProviderAuthReq, opts?: RpcOpts): Promise<PollSessionResult> {

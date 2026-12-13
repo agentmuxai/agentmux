@@ -328,6 +328,10 @@
             "method": "AuthCancelCommand"
         },
         {
+            "command": "auth.openpane",
+            "method": "AuthOpenPaneCommand"
+        },
+        {
             "command": "auth.poll",
             "method": "AuthPollCommand"
         },

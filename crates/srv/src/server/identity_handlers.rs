@@ -41,10 +41,14 @@ use super::identity_auth_dirs::{caller_auth_dir, compute_and_ensure_account_dir,
 use super::identity_auth_spawn::spawn_auth_cli;
 use super::AppState;
 
+pub(crate) mod signin_pane;
+
 pub const COMMAND_AUTH_START: &str = "auth.start";
 pub const COMMAND_AUTH_POLL: &str = "auth.poll";
 pub const COMMAND_AUTH_SUBMIT_CALLBACK: &str = "auth.submitcallback";
 pub const COMMAND_AUTH_CANCEL: &str = "auth.cancel";
+/// Sign-in test mode: open a sign-in page in a browser pane the agent owns (`signin_pane`).
+pub const COMMAND_AUTH_OPEN_PANE: &str = "auth.openpane";
 /// Mints (or reuses) a per-account isolated config dir without spawning any
 /// CLI — a standalone entry point onto `compute_and_ensure_account_dir` for
 /// callers that need the dir BEFORE a credential exists in it — today the
@@ -81,6 +85,23 @@ pub struct SubmitAuthCallbackReq {
 #[serde(rename_all = "camelCase")]
 pub struct CancelProviderAuthReq {
     pub session_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct OpenSignInPaneReq {
+    pub agent_id: String,
+    pub url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct OpenSignInPaneResp {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pane: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -216,6 +237,16 @@ pub fn register_identity_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) 
             }
         },
     );
+
+    let state_for_pane = state.clone();
+    engine.register_typed(COMMAND_AUTH_OPEN_PANE, move |req: OpenSignInPaneReq, ctx| {
+        let state = state_for_pane.clone();
+        async move {
+            // It signs for the agent it names, so only the AgentMux window (never an agent's own connection) may ask.
+            ctx.operator_only("only the AgentMux window opens a sign-in pane")?;
+            signin_pane::open(&state, req).await
+        }
+    });
 
     let mgr = state.auth_session_manager.clone();
     engine.register_typed(

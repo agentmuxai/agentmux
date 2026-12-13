@@ -15,8 +15,8 @@
  * OAuth instead of trusting the check.
  *
  * Opens the OAuth in the system browser (with an in-app browser pane as a
- * fallback) and surfaces the URL via `setAuthUrl` so the auth box appears above
- * the composer with the URL + paste-the-code input. The running persistent
+ * fallback; in sign-in test mode, in a browser pane the agent owns) and surfaces
+ * the URL via `setAuthUrl` so the auth box appears above the composer with the URL + paste-the-code input. The running persistent
  * agent re-reads its credential per request, so it picks up the fresh token on
  * the next message — no controller restart required.
  *
@@ -28,6 +28,7 @@
 import { openOAuthBrowserPane } from "./open-oauth-pane";
 import { loginBackend } from "./login-backend";
 import { accountLoginArgs } from "./agy-account";
+import { agentOfLogin, signInTestMode } from "./test-mode-login";
 import type { ProviderDefinition } from "../providers";
 import type { LogFn } from "../../../agent-model/types";
 
@@ -67,6 +68,8 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
     const { provider, cliPath, authEnv, setAuthUrl, log, isCancelled } = p;
     log("auth", "re-login: forcing a fresh OAuth (bypassing the auth-status check)…");
 
+    // Sign-in test mode: a login for a named agent opens in that agent's own browser pane (test-mode-login.ts).
+    const testAgent = signInTestMode() ? agentOfLogin(authEnv) : undefined;
     const started = await loginBackend().start({
         providerId: provider.id,
         cliPath,
@@ -103,7 +106,7 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
             log("auth", `enter the code ${signIn.deviceCode} on the sign-in page`);
         }
         setAuthUrl(url);
-        const opened = await openOAuthBrowserPane(url);
+        const opened = await openOAuthBrowserPane(url, testAgent);
         if (opened === "pane") {
             log("auth", "opened login in an in-app browser pane — complete login there");
         } else if (opened === "external") {

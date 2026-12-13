@@ -79,6 +79,7 @@ pub const ALWAYS: &[&str] = &[
     "attachments.copy-to-workdir",
     "attachments.ingest",
     "auth.cancel",
+    "auth.openpane",
     "auth.start",
     "auth.submitcallback",
     "browser.signin_fill",
