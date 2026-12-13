@@ -11,7 +11,9 @@
  * proxy or an offline check does not take away a working default. What the person
  * last chose themselves comes before the template's suggestion: an explicit Native
  * wins over a container default, and an explicit Container is kept for a template
- * that suggests Native, as long as it can run.
+ * that suggests Native, as long as it can run. That remembered Container is one
+ * choice for every harness, so it does not apply to a harness the catalog keeps
+ * on the host (`containerByDefault: false`).
  *
  * Spec: docs/specs/SPEC_CONTAINER_AGENTS_WORK_FOR_EVERYONE_2026_10_07.md section 3.4.
  */
@@ -60,8 +62,11 @@ export function defaultsToContainer(setting: unknown): boolean {
  */
 export function shouldPreselectContainer(input: PreselectInput): boolean {
     if (input.lastChoice === "host") return false;
-    // What the person chose, or the template suggests, or, with neither, what the setting says.
-    const asked = isContainerAgentMode(input.lastChoice) || isContainerAgentType(input.templateType);
+    // The remembered choice is one value for every harness. It applies here only when this harness is put in a
+    // container by default. A harness with `containerByDefault: false` (its sign-in is not carried into a container)
+    // keeps the host, even after Container was picked for another harness. Its own template can still ask for one.
+    const rememberedContainer = isContainerAgentMode(input.lastChoice) && input.containerByDefault !== false;
+    const asked = rememberedContainer || isContainerAgentType(input.templateType);
     if (!asked && !(input.lastChoice == null && input.defaultContainer === true && input.containerByDefault !== false)) return false;
     if (!input.containerSupported || !input.dockerAvailable) return false;
     if (input.image === undefined) return false;
