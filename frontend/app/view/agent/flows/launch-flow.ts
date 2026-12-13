@@ -283,7 +283,6 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const agentMode = blockData?.meta?.agentMode ?? "host";
     const agentDefinitionId = blockData?.meta?.agentId as string | undefined;
     if (refusedForContainer(provider, agentMode, log, setPhase, notify)) return "fatal";
-
     // Resolve this agent's ALREADY-BOUND account dir (if any) up front, and
     // use it in place of `authEnv`'s generic provider-default dir for both
     // the meta env below and the auth check in Phase 2. Without this, the
