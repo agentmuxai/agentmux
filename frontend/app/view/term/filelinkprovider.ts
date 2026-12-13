@@ -50,7 +50,7 @@ export class FilePathLinkProvider implements ILinkProvider {
         }
 
         // A web address wraps over several rows in a narrow pane, so the row is read with the rows it wraps into.
-        const { text, offset } = this.getLogicalLine(lineNumber, line);
+        const { text, offset } = this.getLogicalLine(lineNumber);
         const urls = webUrlRanges(text);
         const links: ILink[] = [];
         for (const match of this.findPaths(line)) {
@@ -76,14 +76,15 @@ export class FilePathLinkProvider implements ILinkProvider {
         return line?.translateToString(true);
     }
 
-    /** The row with the rows it wraps from and into, and where the row starts in that text. */
-    private getLogicalLine(lineNumber: number, line: string): { text: string; offset: number } {
+    /** The row with the rows it wraps from and into, and where the row starts in that text. Rows keep their trailing
+     *  spaces: a space at the right edge is what separates an address from a path that starts the next row. */
+    private getLogicalLine(lineNumber: number): { text: string; offset: number } {
         const buffer = this.terminal.buffer.active;
         let top = lineNumber - 1;
         const above: string[] = [];
         let length = 0;
         while (buffer.getLine(top)?.isWrapped && length < MAX_LOGICAL_LINE) {
-            const row = buffer.getLine(--top)?.translateToString(true);
+            const row = buffer.getLine(--top)?.translateToString(false);
             if (row === undefined) break;
             above.unshift(row);
             length += row.length;
@@ -92,13 +93,14 @@ export class FilePathLinkProvider implements ILinkProvider {
         length = 0;
         let bottom = lineNumber;
         while (buffer.getLine(bottom)?.isWrapped && length < MAX_LOGICAL_LINE) {
-            const row = buffer.getLine(bottom++)?.translateToString(true);
+            const row = buffer.getLine(bottom++)?.translateToString(false);
             if (row === undefined) break;
             below.push(row);
             length += row.length;
         }
         const before = above.join("");
-        return { text: before + line + below.join(""), offset: before.length };
+        const own = buffer.getLine(lineNumber - 1)?.translateToString(false) ?? "";
+        return { text: before + own + below.join(""), offset: before.length };
     }
 
     private findPaths(text: string): Array<{ start: number; end: number; text: string }> {

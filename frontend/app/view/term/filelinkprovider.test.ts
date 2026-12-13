@@ -10,7 +10,7 @@ import { FilePathLinkProvider, webUrlRanges } from "./filelinkprovider";
 function wrapped(text: string, cols: number): Terminal {
     const rows: string[] = [];
     for (let i = 0; i < text.length; i += cols) rows.push(text.slice(i, i + cols));
-    const lines = rows.map((row, i) => ({ isWrapped: i > 0, translateToString: () => row }));
+    const lines = rows.map((row, i) => ({ isWrapped: i > 0, translateToString: (trim?: boolean) => (trim ? row.trimEnd() : row) }));
     return { buffer: { active: { getLine: (y: number) => lines[y] } } } as unknown as Terminal;
 }
 
@@ -45,6 +45,11 @@ describe("the file path links never cover a web address", () => {
         const links = linksOnRow(term, 1);
         expect(links.map((l) => l.text)).toEqual(["/usr/local/bin/node"]);
         expect(linksOnRow(wrapped("edit /srv/app/main.ts now", 200), 1).map((l) => l.text)).toEqual(["/srv/app/main.ts"]);
+    });
+
+    it("links a path that starts the row after an address ended by a space at the right edge", () => {
+        const term = wrapped("https://example.com /tmp/file.ts", 20);
+        expect(linksOnRow(term, 2).map((l) => l.text)).toEqual(["/tmp/file.ts"]);
     });
 
     it("keeps a path that wraps no web address alone, whatever the width", () => {
