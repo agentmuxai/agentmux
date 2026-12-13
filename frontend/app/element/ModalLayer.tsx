@@ -12,7 +12,6 @@
 
 import { createMemo, createSignal, Show, type Component, type JSX } from "solid-js";
 
-import { setThemeScopeActive } from "@/app/store/window-appearance";
 import { focusManager } from "@/app/store/focusManager";
 import { Modal, PaneModalScope, TabModalScope } from "@/element/modal";
 import { initialFocusTarget, paneToWaitFor } from "./modal-focus-trap";
@@ -135,9 +134,8 @@ export const ModalLayer: Component<ModalLayerProps> = (props) => {
                     layout. Phase 2 of MODAL_COMPACT_VARIANT_
                     ARCHITECTURE_2026_05_26. */}
                 <div
-                    data-theme-scope
                     class={props.fill ? "modal-layer-mount modal-layer-mount--fill" : "modal-layer-mount"}
-                    ref={(el) => { setMountEl(el); setThemeScopeActive(el, true); }} style={props.style}
+                    ref={setMountEl} style={props.style}
                 >
                     {props.children}
                     <Modal
