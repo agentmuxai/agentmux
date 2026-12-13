@@ -220,3 +220,24 @@ async fn the_mark_is_set_and_shown() {
     let e = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "nope", "allow": false })).await.unwrap_err();
     assert!(e.contains("no account"), "{e}");
 }
+
+/// A failover records where the agent moved on the pane it restarted: the pane's one "agent can't run"
+/// panel reads it to say "Moved to {account}" and offers Undo
+/// (the agent pane's one can't-run panel, §10).
+#[tokio::test]
+async fn a_failover_records_where_the_agent_moved_on_its_pane() {
+    let state = test_state();
+    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com")]).await;
+
+    failover::run(&state, &scan(&state, now()));
+
+    let meta = state.mstore.get::<Block>(&block).unwrap().unwrap().meta;
+    let moved = meta.get(super::switch::META_ACCOUNT_MOVE).expect("the pane carries the move notice");
+    assert_eq!(moved["from"], "a");
+    assert_eq!(moved["from_label"], "a@x.com");
+    assert_eq!(moved["to"], "b");
+    assert_eq!(moved["to_label"], "b@x.com");
+    assert_eq!(moved["by"], "failover");
+    assert!(moved["at"].as_u64().is_some(), "when, in ms");
+    cleanup(&[&block]);
+}

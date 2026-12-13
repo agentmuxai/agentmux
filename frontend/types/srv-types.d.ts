@@ -958,6 +958,11 @@ declare global {
         /** The window an agent has to reach a safe point and leave a handoff before a switch restarts its session
          *  (srv `prep`): its id, when it ends (epoch ms), whether the agent asked for the longer one and why. Null when none. */
         "agent:prep"?: { id: string; action: string; until_ms: number; extended: boolean; why?: string | null } | null;
+        /** Where the agent moved from and to on its last account switch (`switch.rs`): written on the panes the
+         *  switch restarted, overwritten by the next move. The pane's one "agent can't run" panel reads it to say
+         *  "Moved to {to_label}" for the failover actors (`by` is `failover` or `failover:expired`); an operator's
+         *  own switch is already shown by the composer chip. */
+        "agent:account_move"?: { from: string; from_label: string; to: string; to_label: string; at: number; by: string } | null;
         /** Where this pane's model API is when its CLI was started pointed at an address other than the
          *  default (a proxy or gateway): the connectivity service id, and the address. Written by srv at
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
