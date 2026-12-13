@@ -133,7 +133,9 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
         return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
     }
     let data_dir = get_mux_data_dir();
-    let fs = state.filestore.clone();
+    // The shared transcript store is the one agent history is read from; the per-channel store is only a
+    // fallback for a build that has no shared one.
+    let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         // One import at a time: two panels writing the same tool's zone together would each see a partial
         // view of what the other wrote.

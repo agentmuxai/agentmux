@@ -5,10 +5,10 @@
 //! message, `type` and `message.content` as the store's own provider copy uses them, so the history view,
 //! its searches, its kinds counter and the framer work on an imported session without a second reader.
 //!
-//! The raw source file stays the source of truth and is kept beside this (see [`super::ingest`]); this is the
-//! derived index the person reads, and its hash is the session's identity for dedupe. `amx.source` stamps
-//! which tool, file and session it came from, so an imported line can never be taken for one of the agent's
-//! own turns.
+//! This is the derived, text-only record; the source file is not copied and stays where the tool kept it, so
+//! provider-specific fields that the canonical form does not carry (for example a tool call's arguments) are
+//! not in the store. The hash is the session's identity for dedupe, and `amx.source` stamps which tool, file
+//! and session it came from, so an imported line can never be taken for one of the agent's own turns.
 
 use serde_json::{json, Value};
 
