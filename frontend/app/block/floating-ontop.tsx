@@ -1,25 +1,28 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// "Always on top" for floating panes — a row of the pane's right-click menu.
+// "Always on top" for floating panes — the header tack, and a row of the pane's right-click menu.
 // docs/specs/SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27.md
 //
 // While tacked, a floating pane stays above every window of this AgentMux
 // instance (not above other apps). The host applies the z-order and records
-// `pane:floating_ontop` on the block; the menu reads that meta, so the block
-// is the single source of truth, and a reloaded floater re-applies it.
+// `pane:floating_ontop` on the block; the tack and the menu read that meta, so
+// the block is the single source of truth, and a reloaded floater re-applies it.
 //
-// The tack is not a header control: as the operator asked for the pin (2026-12-11), the pane header's
-// control area carries no thumbtack, and the action lives only in the menu.
+// A docked pane has no tack in its header (its pin is a menu row only, 2026-12-11), but a floating pane keeps one:
+// pinning a floater is the control the person reaches for, and the control bar is where they look (2026-12-12).
 
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
 import { atoms } from "@/app/store/global";
 import * as MOS from "@/app/store/mos";
+import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
+import type { SignalAtom } from "@/util/util";
+import type { JSX } from "solid-js";
 import { isWindows } from "@/util/platformutil";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
-import { createEffect } from "solid-js";
+import { createEffect, createMemo } from "solid-js";
 
 import { isFloatingOnTop } from "./floating-ontop-meta";
 
@@ -61,6 +64,25 @@ export function useReapplyFloatingOnTop(label: () => string, blockId: () => stri
             setFloatingOnTop(lbl, id, true);
         }
     });
+}
+
+/** Header tack for a floating pane: a `toggleiconbutton`, highlighted in the theme accent color while on (a pressed
+ *  chrome button, ui.scss), placed with the window controls before Redock and Maximize. */
+export function FloatingAlwaysOnTopButton(props: { label: string; blockId: string }): JSX.Element {
+    const onTop = createMemo(() => isFloatingOnTop(MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", props.blockId))()?.meta));
+    // A fake SignalAtom: the read tracks the block meta; the write asks the host, whose meta write-through flips the read.
+    const active = (() => onTop()) as SignalAtom<boolean>;
+    active._set = (next: boolean | ((prev: boolean) => boolean)) => {
+        const on = typeof next === "function" ? next(onTop()) : next;
+        setFloatingOnTop(props.label, props.blockId, on);
+    };
+    const decl: ToggleIconButtonDecl = {
+        elemtype: "toggleiconbutton",
+        icon: "thumbtack",
+        title: t("floatingOnTop.alwaysOnTop"),
+        active,
+    };
+    return <DeclIconButton decl={decl} className="block-frame-ontop" />;
 }
 
 /** The menu's "Always on Top" row for a floating window: a check while the window is tacked. Nothing on a docked pane,

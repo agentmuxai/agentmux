@@ -10,6 +10,7 @@
  * a stored `true`.
  */
 
+import { cleanup, render } from "@solidjs/testing-library";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,6 +25,7 @@ import { makeTestHostApi } from "@/app/host/test-host";
 import * as MOS from "@/app/store/mos";
 import {
     canTackFloatingPane,
+    FloatingAlwaysOnTopButton,
     floatingOnTopMenuItems,
     isFloatingOnTop,
     useReapplyFloatingOnTop,
@@ -61,6 +63,7 @@ beforeEach(() => {
     );
 });
 afterEach(() => {
+    cleanup();
     window.api = realApi;
     setWindowLabel(null);
 });
@@ -84,6 +87,39 @@ describe("canTackFloatingPane", () => {
         h.windows = true;
         window.api = makeTestHostApi({}, { ...CEF_HOST_CAPS, floatingAlwaysOnTop: false });
         expect(canTackFloatingPane("floating-1")).toBe(false);
+    });
+});
+
+describe("FloatingAlwaysOnTopButton", () => {
+    it("shows the tacked state in the theme color and asks the host to untack", () => {
+        const blockId = seedBlock({ view: "term", "pane:floating_ontop": true });
+        const { container } = render(() => <FloatingAlwaysOnTopButton label="floating-7" blockId={blockId} />);
+        const btn = container.querySelector("button")!;
+
+        expect(btn.classList.contains("ui-button--toggle")).toBe(true);
+        expect(btn.getAttribute("aria-pressed")).toBe("true");
+        expect(btn.classList.contains("block-frame-ontop")).toBe(true);
+        expect(btn.querySelector("i")!.className).toContain("fa-thumbtack");
+
+        btn.click();
+        expect(setOnTop).toHaveBeenCalledWith("floating-7", blockId, false);
+    });
+
+    it("is off when the meta is absent, tacks on click, and follows the meta when the host's write-through lands", () => {
+        const blockId = seedBlock({ view: "term" });
+        const { container } = render(() => <FloatingAlwaysOnTopButton label="floating-8" blockId={blockId} />);
+        const btn = container.querySelector("button")!;
+        expect(btn.getAttribute("aria-pressed")).toBe("false");
+        btn.click();
+        expect(setOnTop).toHaveBeenCalledWith("floating-8", blockId, true);
+
+        MOS.updateMuxObject({
+            updatetype: "update",
+            otype: "block",
+            oid: blockId,
+            obj: { otype: "block", oid: blockId, version: 2, meta: { view: "term", "pane:floating_ontop": true } },
+        } as unknown as MuxObjUpdate);
+        expect(btn.getAttribute("aria-pressed")).toBe("true");
     });
 });
 
