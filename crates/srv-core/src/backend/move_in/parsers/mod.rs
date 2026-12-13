@@ -535,7 +535,9 @@ mod tests {
         )
         .unwrap();
         let err = parse_session(Tool::ClaudeCode, &path, "s2").unwrap_err();
-        assert!(err.contains("no longer holds session s2"), "{err}");
+        // The reason names the session the caller asked for; it is not echoed into a log or a panic message
+        // (CodeQL reads a session id written out as sensitive).
+        assert!(err.contains("no longer holds session s2"));
         assert_eq!(parse_session(Tool::ClaudeCode, &path, "s1").unwrap().session_id, "s1");
     }
 }
