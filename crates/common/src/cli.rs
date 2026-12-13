@@ -55,9 +55,14 @@ pub fn make_cli_std_cmd(cli_path: &str) -> std::process::Command {
 
 /// Every program called `name` that a start can run, in the order `path_var` lists its folders: on Windows `name` with
 /// `.exe`, `.cmd` or `.bat` (or as given when it already ends in one; the extensionless `npm` shell script and `.ps1`
-/// files are never returned), elsewhere an executable file of that name. Empty when `name` already holds a folder. The
+/// files are never returned), elsewhere an executable file of that name. An absolute `name` is itself when it is a runnable file; any other `name` holding a folder gives nothing. The
 /// one lookup of a tool on a PATH: `where` and `which` are not run for it.
 pub fn find_on_path(name: &str, path_var: &str) -> Vec<std::path::PathBuf> {
+    // An absolute path (a custom harness's command) is not searched for: it is that file when it runs, as `which` and `where` answer.
+    let given = std::path::Path::new(name);
+    if given.is_absolute() {
+        return if is_runnable_file(given) { vec![given.to_path_buf()] } else { Vec::new() };
+    }
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
     find_in_dirs(name, std::env::split_paths(path_var), exts)
 }
@@ -481,6 +486,16 @@ mod lookup_tests {
         assert!(find_in_dirs("/usr/local/bin/claude", dirs(), &[""]).is_empty());
         assert!(find_in_dirs(r"C:\tools\claude", dirs(), &[""]).is_empty());
         assert_eq!(resolve_cli_spawn_target("/usr/local/bin/claude"), Some(("/usr/local/bin/claude".to_string(), Vec::new())));
+    }
+
+    #[test]
+    fn an_absolute_path_is_itself_when_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = touch(dir.path(), if cfg!(windows) { "tool.exe" } else { "tool" });
+        let elsewhere = tempfile::tempdir().unwrap();
+        let path = elsewhere.path().to_string_lossy().into_owned();
+        assert_eq!(find_on_path(&tool.to_string_lossy(), &path), vec![tool.clone()]);
+        assert!(find_on_path(&dir.path().join("gone").to_string_lossy(), &path).is_empty());
     }
 
     #[cfg(unix)]
