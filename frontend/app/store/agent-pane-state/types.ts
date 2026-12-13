@@ -676,6 +676,12 @@ export type AgentPaneCommand =
      */
     | { type: "PendingMessageFlushStarted"; id: string }
     /**
+     * `AgentInputCommand` for a held message came back ok at `at`: srv has taken it (it publishes the acceptance before
+     * it answers). The entry keeps waiting for the `agent-message-accepted` event, which normally arrived already;
+     * this stamp is what lets the pane settle it when that event never reaches the pane.
+     */
+    | { type: "PendingMessageDelivered"; id: string; at: number }
+    /**
      * srv has the message but queued it behind the agent's live process (`agent-message-queued`): `ahead` messages
      * are in front of it. The panel says what it waits for.
      */
@@ -993,6 +999,7 @@ export type AgentPaneEvent =
      */
     | { type: "submit-timed-out"; at: number }
     | { type: "pending-flush-started"; id: string }
+    | { type: "pending-delivered"; id: string }
     | { type: "pending-waiting"; id: string; ahead: number }
     | { type: "pending-queued"; id: string }
     | { type: "pending-accepted"; id: string; wasPresent: boolean }

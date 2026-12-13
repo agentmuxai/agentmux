@@ -37,7 +37,7 @@ vi.mock("@/app/store/agent-pane-state-store", () => ({
 }));
 vi.mock("@/log/render-trail", () => ({ trail: vi.fn() }));
 
-import { usePendingMessageAcceptance } from "./usePendingMessageAcceptance";
+import { SETTLE_WITHOUT_EVENT_MS, usePendingMessageAcceptance } from "./usePendingMessageAcceptance";
 import type { PendingMessage } from "../../../agent-model/state";
 
 const BLOCK_ID = "b";
@@ -172,6 +172,96 @@ describe("usePendingMessageAcceptance — onTurnStartFromQueue", () => {
 
         expect(dispatched).toEqual([]);
         expect(onTurnStartFromQueue).not.toHaveBeenCalled();
+        dispose();
+    });
+});
+
+describe("usePendingMessageAcceptance — a delivered message whose acceptance event never came", () => {
+    // srv publishes the acceptance before it answers the send; the pane stamps `delivered` on that answer. A held
+    // message has no expiry, so without this the "Sending" row stays for good when the event is lost.
+    beforeEach(() => {
+        vi.useFakeTimers();
+        hub.turnPhase = { kind: "Streaming", toolsActive: 0, bufferSize: 0, lastEventMs: 0 };
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    /** `setup`, with a pane that takes an accepted entry off its list as the real reducer does. */
+    function setupLive(pending: PendingMessage[]) {
+        const dispatched: any[] = [];
+        const pushedNodes: unknown[] = [];
+        let dispose: () => void = () => {};
+        createRoot((d) => {
+            dispose = d;
+            usePendingMessageAcceptance({
+                blockId: BLOCK_ID,
+                model: {
+                    dispatchPane: (cmd: any) => {
+                        dispatched.push(cmd);
+                        if (cmd.type === "PendingMessageAccepted") {
+                            const at = pending.findIndex((m) => m.id === cmd.id);
+                            if (at >= 0) pending.splice(at, 1);
+                        }
+                    },
+                } as any,
+                pendingMessages: () => pending,
+                queue: { pushNewNode: (n: unknown) => pushedNodes.push(n), scheduleFlush: vi.fn() } as any,
+                hasNodeId: () => false,
+                addNodeId: () => {},
+            });
+        });
+        return { dispatched, pushedNodes, dispose };
+    }
+
+    it("settles it as the event would have, once the wait is over", () => {
+        const pending = [{ id: "m1", text: "what overhead is there?", delivered: Date.now(), flushing: true } as PendingMessage];
+        const { dispatched, pushedNodes, dispose } = setupLive(pending);
+        vi.advanceTimersByTime(SETTLE_WITHOUT_EVENT_MS - 1);
+        expect(dispatched).toEqual([]);
+        vi.advanceTimersByTime(1);
+        expect(dispatched).toEqual([{ type: "PendingMessageAccepted", id: "m1" }]);
+        expect(pushedNodes).toHaveLength(1);
+        dispose();
+    });
+
+    it("settles each delivered message from its own delivery time", () => {
+        const now = Date.now();
+        const pending = [
+            { id: "a", text: "first", delivered: now - 10_000 } as PendingMessage,
+            { id: "b", text: "second", delivered: now } as PendingMessage,
+        ];
+        const { dispatched, dispose } = setupLive(pending);
+        vi.advanceTimersByTime(5_000);
+        expect(dispatched.map((c) => c.id)).toEqual(["a"]);
+        vi.advanceTimersByTime(10_000);
+        expect(dispatched.map((c) => c.id)).toEqual(["a", "b"]);
+        dispose();
+    });
+
+    it("leaves a message that srv holds behind the agent's process", () => {
+        const pending = [{ id: "m1", text: "hello", delivered: Date.now(), waiting: { ahead: 0 } } as PendingMessage];
+        const { dispatched, dispose } = setupLive(pending);
+        vi.advanceTimersByTime(SETTLE_WITHOUT_EVENT_MS * 4);
+        expect(dispatched).toEqual([]);
+        dispose();
+    });
+
+    it("leaves a message srv has not answered yet", () => {
+        const pending = [{ id: "m1", text: "hello", flushing: true } as PendingMessage];
+        const { dispatched, dispose } = setupLive(pending);
+        vi.advanceTimersByTime(SETTLE_WITHOUT_EVENT_MS * 4);
+        expect(dispatched).toEqual([]);
+        dispose();
+    });
+
+    it("does nothing more when the event came first", () => {
+        const pending = [{ id: "m1", text: "hello", delivered: Date.now() } as PendingMessage];
+        const { dispatched, pushedNodes, dispose } = setupLive(pending);
+        fire({ message_id: "m1" });
+        vi.advanceTimersByTime(SETTLE_WITHOUT_EVENT_MS * 2);
+        expect(dispatched.filter((c) => c.type === "PendingMessageAccepted")).toHaveLength(1);
+        expect(pushedNodes).toHaveLength(1);
         dispose();
     });
 });
