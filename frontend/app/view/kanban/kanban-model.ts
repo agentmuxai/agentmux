@@ -1,25 +1,22 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Kanban section's state: the board from srv (`kanban.list`), refreshed when the task queue
-// changes (`workqueue:changed`) and every 15 s while the section is visible, because a task an agent
-// of another AgentMux on this computer moves raises no event here (SPEC_WARDEN_KANBAN_2026_10_20.md
-// §7.3). Nothing is fetched or subscribed while the section is hidden: the Swarm keeps the section
-// mounted.
+// The Kanban section's state: the board from srv (`kanban.list`), which the window's one follower of the queue
+// (`kanban-follow.ts`) reads when the queue changes (`workqueue:changed`) and every 15 s while the section is visible,
+// because a task an agent of another AgentMux on this computer moves raises no event here
+// (SPEC_WARDEN_KANBAN_2026_10_20.md §7.3). Nothing is followed while the section is hidden: the Swarm keeps the
+// section mounted.
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 
-import { onMuxEvent } from "@/app/store/mps";
-import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 import { viewOfBoard } from "./kanban-boards";
-import { publishBoardTasks } from "./kanban-links";
+import { followBoard, readBoardNow } from "./kanban-follow";
 import type { KanbanActRequest, KanbanActResult, KanbanBoard, KanbanTask, KanbanTaskDetail } from "./kanban-types";
 
 const POLL_MS = 15_000;
-const DEBOUNCE_MS = 150;
 
 /** The task a request to open one names: its id, or its number as the operator sees it ("12", from the
  *  link agentmux://task/12). Exported for its test. */
@@ -56,11 +53,7 @@ export class KanbanModel {
     readonly error: Accessor<string | null>;
     private readonly setBoard: (b: KanbanBoard | null) => void;
     private readonly setError: (e: string | null) => void;
-    private unsub: (() => void) | null = null;
-    private poll: ReturnType<typeof setInterval> | null = null;
-    private debounce: ReturnType<typeof setTimeout> | null = null;
-    private inflight = false;
-    private again = false;
+    private unfollow: (() => void) | null = null;
 
     /** `selected` is the board the pane shows, by slug (none: the default board). */
     constructor(selected: Accessor<string | null | undefined> = () => null) {
@@ -75,54 +68,29 @@ export class KanbanModel {
 
     /** Follow the queue while the section is shown; stop when it isn't. */
     setVisible(visible: boolean): void {
-        if (visible && !this.unsub) {
-            this.unsub = onMuxEvent(WpsEvent.WorkQueueChanged, () => this.scheduleRefresh());
-            this.poll = setInterval(() => void this.refresh(), POLL_MS);
-            void this.refresh();
-        } else if (!visible && this.unsub) {
+        if (visible && !this.unfollow) {
+            // Every board's tasks in one answer: the pane shows one, and counts what needs the operator on each.
+            this.unfollow = followBoard({
+                onBoard: (board) => {
+                    this.setBoard(keepUnchanged(this.everything(), board));
+                    this.setError(null);
+                },
+                onError: (e) => this.setError(`Couldn't load the Kanban: ${String((e as Error)?.message ?? e)}`),
+                pollMs: POLL_MS,
+            });
+        } else if (!visible && this.unfollow) {
             this.stop();
         }
     }
 
     private stop(): void {
-        this.unsub?.();
-        this.unsub = null;
-        if (this.poll) clearInterval(this.poll);
-        this.poll = null;
-        if (this.debounce) clearTimeout(this.debounce);
-        this.debounce = null;
+        this.unfollow?.();
+        this.unfollow = null;
     }
 
-    private scheduleRefresh(): void {
-        if (this.debounce) clearTimeout(this.debounce);
-        this.debounce = setTimeout(() => {
-            this.debounce = null;
-            void this.refresh();
-        }, DEBOUNCE_MS);
-    }
-
-    /** Fetch the board; a call while one is running runs once more after it. */
-    async refresh(): Promise<void> {
-        if (this.inflight) {
-            this.again = true;
-            return;
-        }
-        this.inflight = true;
-        try {
-            // Every board's tasks in one answer: the pane shows one, and counts what needs the operator on each.
-            const board = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
-            this.setBoard(keepUnchanged(this.everything(), board));
-            publishBoardTasks(board);
-            this.setError(null);
-        } catch (e) {
-            this.setError(`Couldn't load the Kanban: ${String((e as Error)?.message ?? e)}`);
-        } finally {
-            this.inflight = false;
-            if (this.again) {
-                this.again = false;
-                void this.refresh();
-            }
-        }
+    /** Read the board now (a call while a read is running reads once more after it). */
+    refresh(): Promise<void> {
+        return readBoardNow();
     }
 
     /** One of the operator's moves. Returns srv's answer, or null after showing why it failed. */

@@ -122,6 +122,7 @@ vi.mock("./kanban-new-task", () => ({
 }));
 
 import { KANBAN_NARROW_PX } from "./kanban-columns";
+import { resetBoardFollowing } from "./kanban-follow";
 import { KanbanSection } from "./kanban-section";
 
 function task(num: number, state: string, over: Record<string, unknown> = {}, card: Record<string, unknown> = {}) {
@@ -165,6 +166,7 @@ function task(num: number, state: string, over: Record<string, unknown> = {}, ca
 const agent = (name: string, state: string) => ({ name, uid: `u-${name.toLowerCase()}`, block_id: `blk-${name.toLowerCase()}`, state });
 
 beforeEach(() => {
+    resetBoardFollowing();
     class FakeResizeObserver {
         constructor(cb: (e: { contentRect: { width: number } }[]) => void) {
             h.resize = (width) => cb([{ contentRect: { width } }]);
