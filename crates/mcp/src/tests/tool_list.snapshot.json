@@ -1500,7 +1500,8 @@
             "tower",
             "help",
             "shortcuts",
-            "sysinfo"
+            "sysinfo",
+            "move-in"
           ],
           "type": "string"
         },
