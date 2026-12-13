@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The card for an agent at or near its daily spend cap (components/AgentSpendCard.tsx).
+// The 80% warning line for an agent near its daily spend cap (`agent-view-layout.tsx`); the card at
+// the cap itself is the panel's `spend_cap` state, so only this quiet line reuses the class.
 .agent-view {
     .agent-spend-card {
         display: flex;
