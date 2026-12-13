@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
-use crate::backend::move_in::{inventory, plan, stores};
+use crate::backend::move_in::{ingest, inventory, plan, stores};
 use crate::server::AppState;
 
 /// What the panel sends for a dry run. Every field is optional: the panel sends what the person chose, and
@@ -38,6 +38,14 @@ pub(crate) struct DryRunBody {
     /// Whether a later step may use a model. The dry run itself never does.
     #[serde(default)]
     model: bool,
+}
+
+/// What the panel sends to import: the plan to import, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IngestBody {
+    #[serde(default)]
+    plan_id: String,
 }
 
 fn fail(status: StatusCode, why: &str) -> Response {
@@ -116,13 +124,55 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
     }
 }
 
+/// The import: every parsed session of a plan into its tool's zone in the history store (§7). Off the async
+/// runtime, so a long import does not stall the server; a session that fails is named in the report and the
+/// rest carry on.
+pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<IngestBody>) -> Response {
+    let asked = body.plan_id.trim();
+    if !asked.is_empty() && !plan::valid_plan_id(asked) {
+        return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
+    }
+    let data_dir = get_mux_data_dir();
+    // The shared transcript store is the one agent history is read from; the per-channel store is only a
+    // fallback for a build that has no shared one.
+    let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // One import at a time: two panels writing the same tool's zone together would each see a partial
+        // view of what the other wrote.
+        static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _import = IMPORT.lock().map_err(|_| "an import is already running; try again".to_string())?;
+        let plan_id = if body.plan_id.trim().is_empty() {
+            plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
+        } else {
+            body.plan_id.trim().to_string()
+        };
+        let inventory = plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
+        let report = ingest::run(&fs, &inventory, &data_dir)?;
+        plan::write_ingest_report(&data_dir, &plan_id, &report)
+            .map_err(|e| format!("the import report could not be written: {e}"))?;
+        Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
+    })
+    .await;
+    match joined {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the import failed: {e}")),
+    }
+}
+
 /// The last dry run's inventory, for a panel that opens after one ran.
 pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
     let data_dir = get_mux_data_dir();
-    let joined = tokio::task::spawn_blocking(move || plan::read_last(&data_dir)).await;
+    let joined = tokio::task::spawn_blocking(move || {
+        plan::read_last(&data_dir).map(|inventory| {
+            let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
+            (inventory, report)
+        })
+    })
+    .await;
     match joined {
-        Ok(Some(inventory)) => Json(json!({ "ok": true, "inventory": inventory })).into_response(),
-        Ok(None) => Json(json!({ "ok": true, "inventory": null })).into_response(),
+        Ok(Some((inventory, report))) => Json(json!({ "ok": true, "inventory": inventory, "ingest": report })).into_response(),
+        Ok(None) => Json(json!({ "ok": true, "inventory": null, "ingest": null })).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
     }
 }

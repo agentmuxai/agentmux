@@ -13,5 +13,6 @@ declared_routes! {
     pub(super) fn move_in_routes, MOVE_IN_ROUTES;
     POST "/api/v1/move-in/stores", Never => move_in_handlers::handle_stores;
     POST "/api/v1/move-in/inventory", Always => move_in_handlers::handle_inventory;
+    POST "/api/v1/move-in/ingest", Always => move_in_handlers::handle_ingest;
     POST "/api/v1/move-in/status", Never => move_in_handlers::handle_status;
 }

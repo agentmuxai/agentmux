@@ -172,6 +172,11 @@ impl Tool {
     pub fn repo_level(self) -> bool {
         matches!(self, Tool::Aider | Tool::Exports)
     }
+
+    /// The tool a stored id names (`claude_code`, ...), or `None` for one this build does not know.
+    pub fn of_id(id: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|tool| tool.id() == id)
+    }
 }
 
 /// The folders a person's stores hang from, resolved once and passed to the table.

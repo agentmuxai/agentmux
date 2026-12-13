@@ -56,6 +56,17 @@ type Inventory = {
 
 type PlanPaths = { dir: string; plan: string; inventory: string };
 
+/** What an import run did (§7): counts only, never a value. */
+type ImportReport = {
+    planId: string;
+    imported: number;
+    skipped: number;
+    appended: number;
+    failed: { tool: string; sessionId: string; path: string; reason: string }[];
+    withheld: { tool: string; sessionId: string; path: string; line: number }[];
+    bytes: number;
+};
+
 /** POST a JSON body to srv and return its answer, or the reason it refused. */
 async function post<T>(route: string, body: unknown): Promise<T> {
     const res = await fetch(`${getWebServerEndpoint()}${route}`, {
@@ -70,6 +81,33 @@ async function post<T>(route: string, body: unknown): Promise<T> {
     return json as T;
 }
 
+/** A dry run over the chosen stores and folders. */
+async function startDryRun(tools: string[], folders: string[]): Promise<{ inventory: Inventory; plan: PlanPaths }> {
+    const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
+        tools,
+        extraFolders: folders,
+        exclusions: [],
+        model: false,
+    });
+    return { inventory: answer.inventory, plan: answer.plan };
+}
+
+/** The import of a plan's sessions. */
+async function importPlan(planId: string): Promise<ImportReport> {
+    const answer = await post<{ ok: true; planId: string; report: ImportReport }>("/api/v1/move-in/ingest", { planId });
+    return answer.report;
+}
+
+/** Show the last dry run and import when the pane opens after one. */
+async function restoreLast(setInventory: (value: Inventory) => void, setReport: (value: ImportReport) => void): Promise<void> {
+    try {
+        const last = await post<{ ok: true; inventory: Inventory | null; ingest: ImportReport | null }>("/api/v1/move-in/status", {});
+        if (last.inventory) setInventory(last.inventory);
+        if (last.ingest) setReport(last.ingest);
+    } catch {
+        // No last run is not an error.
+    }
+}
 /** A stamp as the date only: the inventory's ranges are day precision. */
 export function formatDay(ms: number | null): string {
     if (ms == null || !Number.isFinite(ms)) return "—";
@@ -174,7 +212,14 @@ function ConsentPanel(props: {
 }
 
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
-function InventoryPanel(props: { inventory: Inventory; plan: PlanPaths | null; onAgain: () => void | Promise<void> }): JSX.Element {
+function InventoryPanel(props: {
+    inventory: Inventory;
+    plan: PlanPaths | null;
+    report: ImportReport | null;
+    ingesting: boolean;
+    onImport: () => void;
+    onAgain: () => void;
+}): JSX.Element {
     const summary = () => props.inventory.summary;
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title">
@@ -217,6 +262,7 @@ function InventoryPanel(props: { inventory: Inventory; plan: PlanPaths | null; o
                 </table>
             </div>
             <ProblemsList problems={props.inventory.problems} />
+            <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
                 <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
@@ -256,6 +302,8 @@ function usePanel(ctx: PaneTabHostContext) {
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [loaded, setLoaded] = createSignal(false);
+    const [ingesting, setIngesting] = createSignal(false);
+    const [report, setReport] = createSignal<ImportReport | null>(null);
 
     onMount(() => {
         void (async () => {
@@ -268,12 +316,7 @@ function usePanel(ctx: PaneTabHostContext) {
                 setError(String(e instanceof Error ? e.message : e));
             }
             // A panel opened after a dry run shows that run rather than an empty form.
-            try {
-                const last = await post<{ ok: true; inventory: Inventory | null }>("/api/v1/move-in/status", {});
-                if (last.inventory) setInventory(last.inventory);
-            } catch {
-                // No last run is not an error.
-            }
+            await restoreLast(setInventory, setReport);
             setLoaded(true);
         })();
         ctx.setMeta({ "move-in:step": 1 }).catch(() => {});
@@ -297,12 +340,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setBusy(true);
         setError(null);
         try {
-            const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
-                tools: [...chosen()],
-                extraFolders: folders(),
-                exclusions: [],
-                model: false,
-            });
+            const answer = await startDryRun([...chosen()], folders());
             setInventory(answer.inventory);
             setPlan(answer.plan);
         } catch (e) {
@@ -312,9 +350,22 @@ function usePanel(ctx: PaneTabHostContext) {
         }
     };
 
+    const importAll = async () => {
+        setIngesting(true);
+        setError(null);
+        try {
+            setReport(await importPlan(inventory()?.planId ?? ""));
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        } finally {
+            setIngesting(false);
+        }
+    };
+
     const reset = () => {
         setInventory(null);
         setPlan(null);
+        setReport(null);
     };
 
     return {
@@ -330,11 +381,71 @@ function usePanel(ctx: PaneTabHostContext) {
         error,
         loaded,
         canRun: () => chosen().size > 0,
+        ingesting,
+        report,
         toggle,
         addFolder,
         run,
+        importAll,
         reset,
     };
+}
+
+/** The import: the one action that writes into AgentMux's own history store, and what it did. */
+function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; onImport: () => void }): JSX.Element {
+    return (
+        <div class="move-in-import">
+            <h2>{t("moveIn.import.title")}</h2>
+            <Show
+                when={props.report}
+                fallback={
+                    <>
+                        <p class="move-in-muted">{t("moveIn.import.hint")}</p>
+                        <div class="move-in-actions">
+                            <Button tone="accent" pending="lock" disabled={props.ingesting} onClick={props.onImport}>
+                                {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.run")}
+                            </Button>
+                        </div>
+                    </>
+                }
+            >
+                {(report) => (
+                    <>
+                        <p class="move-in-total">
+                            {t("moveIn.import.result", {
+                                imported: String(report().imported),
+                                skipped: String(report().skipped),
+                                appended: String(report().appended),
+                                failed: String(report().failed.length),
+                            })}
+                        </p>
+                        <div class="move-in-actions">
+                            <Button pending="lock" disabled={props.ingesting} onClick={props.onImport}>
+                                {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.again")}
+                            </Button>
+                        </div>
+                        <Show when={report().withheld.length > 0}>
+                            <p class="move-in-muted">{t("moveIn.import.withheld", { count: String(report().withheld.length) })}</p>
+                        </Show>
+                        <Show when={report().failed.length > 0}>
+                            <details class="move-in-problems">
+                                <summary>{t("moveIn.problems", { count: String(report().failed.length) })}</summary>
+                                <ul>
+                                    <For each={report().failed.slice(0, 200)}>
+                                        {(failed) => (
+                                            <li>
+                                                <span class="move-in-path">{failed.path}</span> — {failed.reason}
+                                            </li>
+                                        )}
+                                    </For>
+                                </ul>
+                            </details>
+                        </Show>
+                    </>
+                )}
+            </Show>
+        </div>
+    );
 }
 
 function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
@@ -371,7 +482,16 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
             </Show>
 
             <Show when={panel.inventory()}>
-                {(found) => <InventoryPanel inventory={found()} plan={panel.plan()} onAgain={panel.reset} />}
+                {(found) => (
+                    <InventoryPanel
+                        inventory={found()}
+                        plan={panel.plan()}
+                        report={panel.report()}
+                        ingesting={panel.ingesting()}
+                        onImport={() => void panel.importAll()}
+                        onAgain={panel.reset}
+                    />
+                )}
             </Show>
         </div>
     );

@@ -84,6 +84,17 @@ fn one_source(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
     }
 }
 
+/// Parse one source and pick the session the score names: a file holds one, a database or an export holds
+/// many. The requested id is always checked, even when the source parses to a single session, so a source
+/// that changed or shrank since the dry run reports the missing session instead of handing back another.
+pub fn parse_session(tool: Tool, path: &Path, session_id: &str) -> Result<Session, String> {
+    let sessions = parse(tool, path)?;
+    sessions
+        .into_iter()
+        .find(|session| session.session_id == session_id)
+        .ok_or_else(|| format!("the source no longer holds session {session_id}"))
+}
+
 /// A session's id before its file is read, from the path the tool named it with.
 pub fn session_id_of(tool: Tool, path: &Path) -> String {
     match tool {
@@ -512,5 +523,21 @@ mod tests {
         let mut seen = 0;
         let stats = for_each_line(std::io::Cursor::new(bytes), &mut |_| seen += 1).unwrap();
         assert_eq!((stats.parsed, stats.bad, seen), (2, 1, 2));
+    }
+
+    #[test]
+    fn asking_for_another_session_in_a_one_session_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s1.jsonl");
+        std::fs::write(
+            &path,
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":"hi"}}"#,
+        )
+        .unwrap();
+        let err = parse_session(Tool::ClaudeCode, &path, "s2").unwrap_err();
+        // The reason names the session the caller asked for; it is not echoed into a log or a panic message
+        // (CodeQL reads a session id written out as sensitive).
+        assert!(err.contains("no longer holds session s2"));
+        assert_eq!(parse_session(Tool::ClaudeCode, &path, "s1").unwrap().session_id, "s1");
     }
 }
