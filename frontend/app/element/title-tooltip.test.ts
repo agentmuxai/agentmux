@@ -379,6 +379,19 @@ describe("an instant tip (tip(text, { instant: true }))", () => {
         expect(vi.mocked(computePosition)).toHaveBeenCalled();
     });
 
+    it("an element taken off the page takes its tip with it, when the tip is next placed", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        over(el);
+        await settle(20);
+        expect(panel()).not.toBeNull();
+        const replace = vi.mocked(autoUpdate).mock.calls.at(-1)![2] as () => void;
+        el.remove();
+        replace();
+        await settle(20);
+        expect(panel()).toBeNull();
+    });
+
     it("focus that leaves before the frame cancels the placement", async () => {
         const el = add(INSTANT);
         vi.mocked(autoUpdate).mockClear();

@@ -188,6 +188,8 @@ export function tipTarget(el: HTMLElement): { reference: Element | VirtualElemen
 async function place(t: TipState): Promise<void> {
     const reference = t.current;
     if (!reference || !t.shell) return;
+    // An element taken off the page gets no pointer event to end its tip, and it measures as the window's corner.
+    if (!reference.isConnected) return closeNow(t);
     const target = tipTarget(reference);
     const placement = target.placement;
     const pos = await computePosition(target.reference, t.shell, {

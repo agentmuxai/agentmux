@@ -28,7 +28,7 @@ const SAVE_FAILED_NOTICE =
     "Your login succeeded, but AgentMux couldn't save the account record. Try again in a moment.";
 
 const TERMINAL_CLOSED_NOTICE =
-    "The login terminal was closed before a login was detected. Click “Login Again” to start over.";
+    "The Sign in pane was closed before a login was detected. Click “Login Again” to start over.";
 
 /** The notice each failed pane login leaves, and whether a cancel hides it
  *  (the user left the flow; there is nothing wrong to report). */
@@ -57,12 +57,12 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
         case "unavailable":
             return via === "relogin"
                 ? view(
-                      "Couldn't start a browser login or open a terminal window. " +
+                      "Couldn't start a browser login or open the Sign in pane. " +
                           "The provider's CLI may also not be installed correctly (see the host log). " +
                           "Sign in to this provider from Connectors → Accounts, then try again.",
                       false,
                   )
-                : view("Couldn't open a terminal window for login on this platform.", false);
+                : view("Couldn't open the Sign in pane for login.", false);
         case "not-detected":
             if (via === "terminal") {
                 // A terminal login has no link stages.

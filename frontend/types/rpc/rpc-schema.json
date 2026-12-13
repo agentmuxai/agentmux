@@ -1962,6 +1962,25 @@
     }
   },
   {
+    "command": "auth.openpane",
+    "request": "agentmux_srv::server::identity_handlers::OpenSignInPaneReq",
+    "requestName": "OpenSignInPaneReq",
+    "requestTs": {
+      "imports": [
+        "OpenSignInPaneReq"
+      ],
+      "name": "OpenSignInPaneReq"
+    },
+    "response": "agentmux_srv::server::identity_handlers::OpenSignInPaneResp",
+    "responseName": "OpenSignInPaneResp",
+    "responseTs": {
+      "imports": [
+        "OpenSignInPaneResp"
+      ],
+      "name": "OpenSignInPaneResp"
+    }
+  },
+  {
     "command": "auth.poll",
     "request": "agentmux_srv::server::identity_handlers::PollProviderAuthReq",
     "requestName": "PollProviderAuthReq",

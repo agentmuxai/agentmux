@@ -108,6 +108,7 @@ pub(crate) fn build_routers_with(state: AppState, frontend_dir: Option<&std::pat
 
     let full = Router::new()
         .merge(full_health)
+        .merge(favicon_routes())
         .merge(local_hook)
         .merge(sign_in)
         .merge(widget_files)
@@ -137,6 +138,16 @@ declared_routes! {
     /// The health check at `/`, where no frontend is served there.
     fn root_health_route, ROOT_HEALTH_ROUTE;
     GET "/" => health_handler;
+}
+
+declared_routes! {
+    /// The web UI's tab icon: the current app icon, embedded in the server (see `favicon.rs`).
+    pub(super) fn favicon_routes, FAVICON_ROUTES;
+    GET "/favicon.ico" => super::favicon::favicon_ico;
+    GET "/favicon.svg" => super::favicon::favicon_svg;
+    GET "/favicon-32.png" => super::favicon::favicon_32;
+    GET "/favicon-32-dark-mode.png" => super::favicon::favicon_32_dark;
+    GET "/apple-touch-icon-180.png" => super::favicon::apple_touch_180;
 }
 
 declared_routes! {

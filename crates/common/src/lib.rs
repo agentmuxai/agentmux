@@ -68,6 +68,7 @@ pub mod pii_mask;
 pub mod quit_question;
 pub mod record_events;
 pub mod redact;
+pub mod sign_in;
 pub mod runtime_mode;
 pub mod test_offscreen;
 #[cfg(target_os = "macos")]

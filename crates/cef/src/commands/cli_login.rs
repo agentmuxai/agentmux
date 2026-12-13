@@ -9,6 +9,7 @@
 // cluster is a self-contained subsystem with its own state fields
 // (`AppState::cli_login_*`) and its own dedicated test modules.
 
+use super::cli_login_group as group;
 use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
@@ -209,9 +210,7 @@ pub async fn run_cli_login(
         cmd.no_window(); // CREATE_NO_WINDOW
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn {cli_path}: {e}"))?;
+    let mut child = group::spawn_in_own_group(cmd, &cli_path)?;
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
@@ -297,11 +296,11 @@ pub async fn run_cli_login(
             }
             _ = cancel_rx => {
                 tracing::info!("run_cli_login: cancel signal received, killing child");
-                let _ = child.kill().await;
+                group::stop_login_child(&mut child).await;
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS)) => {
                 tracing::warn!("run_cli_login: login timed out, killing child");
-                let _ = child.kill().await;
+                group::stop_login_child(&mut child).await;
             }
         }
         // Clear the stored stdin handle once the process is done — but only if a
@@ -979,6 +978,7 @@ pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, Stri
         } else {
             tracing::info!(pid, "cancel_cli_login: PTY child killed");
         }
+        group::kill_group_of(Some(pid));
     }
     Ok(serde_json::Value::Null)
 }
@@ -1004,8 +1004,9 @@ fn capture_cred_baseline(
     config_dir_env_var: &str,
 ) -> Option<(std::path::PathBuf, Option<std::time::SystemTime>)> {
     let dir = auth_env.get(config_dir_env_var)?;
-    let file = if matches!(config_dir_env_var, "CODEX_HOME" | "GROK_HOME") { "auth.json" } else { ".credentials.json" };
-    let path = std::path::Path::new(dir).join(file);
+    // The one table of where each harness keeps its sign-in; a harness it does not list keeps the Claude file name.
+    let dir = std::path::Path::new(dir);
+    let path = agentmux_common::sign_in::credential_file_for_env_var(config_dir_env_var, dir).unwrap_or_else(|| dir.join(".credentials.json"));
     let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     Some((path, mtime))
 }
@@ -1340,56 +1341,8 @@ mod redact_url_queries_in_line_tests {
 }
 
 #[cfg(test)]
-mod capture_cred_baseline_tests {
-    use super::capture_cred_baseline;
-    use std::collections::HashMap;
-
-    #[test]
-    fn returns_none_when_no_config_dir_env_var_is_present() {
-        let auth_env = HashMap::new();
-        assert!(capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").is_none());
-    }
-
-    #[test]
-    fn reports_none_mtime_for_a_credential_file_that_does_not_exist_yet() {
-        let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-{}", std::process::id()));
-        for (var, file) in [("CLAUDE_CONFIG_DIR", ".credentials.json"), ("CODEX_HOME", "auth.json"), ("GROK_HOME", "auth.json")] {
-            let env = HashMap::from([(var.to_string(), dir.to_string_lossy().to_string())]);
-            let (path, mtime) = capture_cred_baseline(&env, var).expect("config dir was set");
-            assert!(path == dir.join(file) && mtime.is_none(), "{var}: {path:?}; fresh mint: no file yet");
-        }
-    }
-
-    #[test]
-    fn reports_a_real_mtime_for_an_existing_credential_file() {
-        let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-existing-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let cred_path = dir.join(".credentials.json");
-        std::fs::write(&cred_path, "{}").unwrap();
-
-        let mut auth_env = HashMap::new();
-        auth_env.insert("CLAUDE_CONFIG_DIR".to_string(), dir.to_string_lossy().to_string());
-
-        let (_, mtime) = capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").expect("config dir was set");
-        assert!(mtime.is_some(), "reconnect: the stale credential's baseline mtime must be captured");
-
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn reagent_p1_on_pr_2410_uses_the_providers_own_env_var_not_a_hardcoded_claude_one() {
-        // OpenClaw uses OPENCLAW_HOME, not CLAUDE_CONFIG_DIR — before this
-        // fix, capture_cred_baseline hardcoded the latter, so this exact
-        // auth_env (a real OpenClaw spawn's) always returned None,
-        // silently disabling the freshness guard for OpenClaw entirely.
-        let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-openclaw-{}", std::process::id()));
-        let mut auth_env = HashMap::new();
-        auth_env.insert("OPENCLAW_HOME".to_string(), dir.to_string_lossy().to_string());
-
-        assert!(capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").is_none());
-        assert!(capture_cred_baseline(&auth_env, "OPENCLAW_HOME").is_some());
-    }
-}
+#[path = "cli_login_baseline_tests.rs"]
+mod capture_cred_baseline_tests;
 
 #[cfg(all(test, unix))]
 mod spawn_login_pty_tests {

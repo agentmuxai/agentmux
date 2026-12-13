@@ -377,6 +377,7 @@
 /api/v1/vault/history	open
 /api/v1/vault/import	open
 /api/v1/vault/import_batch	open
+/api/v1/vault/lease	open
 /api/v1/vault/list	open
 /api/v1/vault/merge	open
 /api/v1/vault/more	open
@@ -400,6 +401,7 @@
 /api/v1/work-facts/who	open
 /api/v1/workspace/name	open
 /api/v1/workspaces	open
+/apple-touch-icon-180.png	open
 /assets/index-abc.js	open
 /auth/enter	open
 /auth/enter.js	open
@@ -407,7 +409,10 @@
 /auth/sessions	open
 /docsite/	open
 /docsite/x	open
+/favicon-32-dark-mode.png	open
+/favicon-32.png	open
 /favicon.ico	open
+/favicon.svg	open
 /health	open
 /index.html	open
 /nope	open

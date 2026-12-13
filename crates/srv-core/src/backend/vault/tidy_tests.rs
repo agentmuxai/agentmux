@@ -193,6 +193,22 @@ fn duplicate_logins_merge_into_the_one_kept_with_their_tags_and_shares() {
 }
 
 #[test]
+fn a_merge_does_not_carry_the_test_account_tag_to_the_login_that_stays() {
+    let s = store();
+    let site = "https://staging.example.com";
+    let real = login_in(&s, "Real", site, "alexander", &["ci"], &[], "personal");
+    let test = login_in(&s, "Test", site, "alexander", &["Test-Account ", "old"], &[], "personal");
+    let done = merge(&s, &merge_req(&[&real, &test], Some(&real), false), "builder", &none()).unwrap();
+    assert_eq!(done.kept, real);
+    let tags: Vec<String> = serde_json::from_str(&s.vault_get(&real).unwrap().unwrap().tags).unwrap();
+    assert_eq!(tags, ["ci", "old"], "the other tags come over, the test-account tag does not");
+    let (kept_test, gone) = (login_in(&s, "Test keeps", site, "bo", &["test-account"], &[], "personal"), login_in(&s, "Plain", site, "bo", &["x"], &[], "personal"));
+    merge(&s, &merge_req(&[&kept_test, &gone], Some(&kept_test), false), "builder", &none()).unwrap();
+    let tags: Vec<String> = serde_json::from_str(&s.vault_get(&kept_test).unwrap().unwrap().tags).unwrap();
+    assert_eq!(tags, ["test-account", "x"], "a login that has the tag keeps it");
+}
+
+#[test]
 fn keep_names_the_login_that_stays_and_other_user_names_never_merge() {
     let s = store();
     let (a, b) = (login(&s, "A", "alexander"), login(&s, "B", "alexander"));

@@ -31,6 +31,7 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { moveOpenPaneHere } from "./move-singleton-here";
+import { fitGrid } from "./shortcuts-fit";
 import "./shortcuts.scss";
 
 function sortByDisplayOrder(
@@ -268,7 +269,7 @@ function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: b
     return openedBySplit ? t("shortcuts.hint.close") : null;
 }
 
-/** The keys row at the bottom of the square: what the arrows and Enter do, or how to clear a filter that matched nothing. */
+/** The keys row at the bottom edge of the pane: what the arrows and Enter do, or how to clear a filter that matched nothing. */
 function ShortcutsHints(props: {
     filtered: () => WidgetConfigType[];
     term: () => string;
@@ -276,7 +277,7 @@ function ShortcutsHints(props: {
 }): JSX.Element {
     return (
         <div
-            class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-foreground"
+            class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-foreground"
             data-testid="shortcuts-hints"
         >
             <Show
@@ -310,6 +311,32 @@ function ShortcutsHints(props: {
     );
 }
 
+/** One tile of the grid: the widget's icon and label; a click (Shift-click: a new pane) opens it or drills into its group. */
+function ShortcutsTile(props: { model: ShortcutsViewModel; widget: WidgetConfigType; selected: () => boolean }): JSX.Element {
+    const widget = props.widget;
+    return (
+        <div
+            onClick={(e) => void props.model.handleWidgetSelect(widget, { forceNew: e.shiftKey })}
+            {...tip(widget.description || widget.label)}
+            class={clsx(
+                "shortcuts-tile rounded-md text-center",
+                "transition-colors duration-150",
+                props.selected() ? "bg-highlightbg text-foreground" : "bg-hover hover:bg-highlightbg text-secondary hover:text-foreground"
+            )}
+        >
+            <div class="shortcuts-tile-icon relative" style={{ color: widgetEntryColor(widget, "identity") }}>
+                <i class={makeIconClass(widget.icon, true, { defaultIcon: "window-maximize" })} />
+                <Show when={props.model.isParentWidget(widget)}>
+                    <i class="fa-solid fa-chevron-right absolute -right-2.5 top-1/2 -translate-y-1/2 text-[8px] opacity-60" />
+                </Show>
+            </div>
+            <Show when={!isBlank(widget.label)}>
+                <div class="shortcuts-tile-label">{widget.label}</div>
+            </Show>
+        </div>
+    );
+}
+
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
  *  labels, the filter and the hints all scale with it; 1 when not given. */
 function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }): JSX.Element {
@@ -320,9 +347,14 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     const filteredWidgets = createMemo(() => model.filteredWidgets());
 
     let gridRef!: HTMLDivElement;
+    let areaRef!: HTMLDivElement;
+    // The room the tiles have (the area between the filter and the hints), in the grid's own px (not the pane's zoom).
+    const [area, setArea] = createSignal({ w: 0, h: 0 });
+    const measureArea = () => setArea({ w: areaRef.clientWidth, h: areaRef.clientHeight });
+    // The columns, tile and gap that put every tile in that room: they shrink with the pane, never a scrollbar.
+    const fit = createMemo(() => fitGrid(filteredWidgets().length, area().w, area().h));
 
-    // The tiles are a fixed size and wrap (`.shortcuts-grid`), so how many sit in a row is the
-    // browser's to work out. The arrow keys read it back from the grid's resolved tracks.
+    // The columns are the fit's (`.shortcuts-grid` has that many tracks). The arrow keys read them back from the grid's tracks.
     const measureColumns = () => {
         const tracks = getComputedStyle(gridRef).gridTemplateColumns.split(/\s+/).filter((t) => t.endsWith("px")).length;
         model.gridLayout = { columns: Math.max(1, tracks) };
@@ -331,10 +363,20 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     onMount(() => {
         // The filter is the pane's keyboard: it has the focus as soon as the pane opens.
         queueMicrotask(() => model.giveFocus());
+        measureArea();
         measureColumns();
-        const resizeObserver = new ResizeObserver(measureColumns);
-        resizeObserver.observe(gridRef);
+        const resizeObserver = new ResizeObserver(() => {
+            measureArea();
+            measureColumns();
+        });
+        resizeObserver.observe(areaRef);
         return () => resizeObserver.disconnect();
+    });
+
+    // A new fit (a resize, a filter that drops tiles) has new tracks: the arrows read them again.
+    createEffect(() => {
+        fit();
+        if (gridRef) measureColumns();
     });
 
     // Reset selection when search term changes
@@ -343,22 +385,15 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
         selectedIndex._set(0);
     });
 
-    // The grid scrolls, so the tile the arrows land on may be out of sight.
-    createEffect(() => {
-        const tile = gridRef?.children[selectedIndex()] as HTMLElement | undefined;
-        tile?.scrollIntoView?.({ block: "nearest" });
-    });
-
     // What Escape does now, for the hint line (the stages are in keyDownHandler).
     const escapeHint = () => escapeHintText(searchTerm() !== "", !!model.activeParent(), model.openedBySplit());
 
-    // A centered square, the same square as the faded logo behind it: the filter on top, the tiles
-    // scrolling in the middle, the hints below. It grows and shrinks with the pane (and with the logo)
-    // and the tiles are fractions of it, so they scale with it (shortcuts.scss).
+    // The whole pane, top to bottom: the filter, the tiles in the room between, the hints on the bottom edge. The tiles are
+    // sized to fit that room (`fitGrid`), so they scale with the pane and never scroll. The faded logo behind is its own size.
     return (
         <div class="shortcuts-view" style={{ zoom: zoom() }}>
-            <div class="shortcuts-square" data-testid="shortcuts-square">
-                {/* Faded logo behind the tiles, as in an empty Editor; it fills the square */}
+            <div class="shortcuts-body" data-testid="shortcuts-body">
+                {/* Faded logo behind the tiles, as in an empty Editor */}
                 <EmptyPaneLogo />
                 <div class="shortcuts-top">
                     <div class="w-full max-w-[420px] flex">
@@ -386,33 +421,16 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
                         )}
                     </Show>
                 </div>
-                <div class="shortcuts-scroll">
+                <div ref={areaRef!} class="shortcuts-scroll">
                     {/* Grid of widgets */}
-                    <div ref={gridRef!} class="shortcuts-grid" data-testid="shortcuts-grid">
+                    <div
+                        ref={gridRef!}
+                        class="shortcuts-grid"
+                        data-testid="shortcuts-grid"
+                        style={{ "--shortcuts-cols": fit().cols, "--shortcuts-tile": `${fit().tile}px`, "--shortcuts-gap": `${fit().gap}px` }}
+                    >
                         <For each={filteredWidgets()}>
-                            {(widget, index) => (
-                                <div
-                                    onClick={(e) => void model.handleWidgetSelect(widget, { forceNew: e.shiftKey })}
-                                    {...tip(widget.description || widget.label)}
-                                    class={clsx(
-                                        "shortcuts-tile rounded-md text-center",
-                                        "transition-colors duration-150",
-                                        index() === selectedIndex()
-                                            ? "bg-highlightbg text-foreground"
-                                            : "bg-hover hover:bg-highlightbg text-secondary hover:text-foreground"
-                                    )}
-                                >
-                                    <div class="shortcuts-tile-icon relative" style={{ color: widgetEntryColor(widget, "identity") }}>
-                                        <i class={makeIconClass(widget.icon, true, { defaultIcon: "window-maximize" })} />
-                                        <Show when={model.isParentWidget(widget)}>
-                                            <i class="fa-solid fa-chevron-right absolute -right-2.5 top-1/2 -translate-y-1/2 text-[8px] opacity-60" />
-                                        </Show>
-                                    </div>
-                                    <Show when={!isBlank(widget.label)}>
-                                        <div class="shortcuts-tile-label">{widget.label}</div>
-                                    </Show>
-                                </div>
-                            )}
+                            {(widget, index) => <ShortcutsTile model={model} widget={widget} selected={() => index() === selectedIndex()} />}
                         </For>
                     </div>
                 </div>

@@ -10,24 +10,17 @@
  * only what it reads from the item changes.
  */
 
-import { createMemo, For, type Accessor, type JSX } from "solid-js";
-
-const sameKeys = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((key, i) => key === b[i]);
+import { ByKeyOf } from "@/app/util/by-key";
+import type { Accessor, JSX } from "solid-js";
 
 export function ByKey<T extends { key: string }>(props: {
     each: readonly T[];
     /** One item's node: `item()` is the item now, which changes while the node stays. */
     children: (item: Accessor<T>, key: string) => JSX.Element;
 }): JSX.Element {
-    const keys = createMemo(() => props.each.map((item) => item.key), [], { equals: sameKeys });
-    const byKey = createMemo(() => new Map(props.each.map((item) => [item.key, item] as const)));
     return (
-        <For each={keys()}>
-            {(key) => {
-                // An item that has just gone is read once more before its node does: the last one stands in.
-                const item = createMemo<T>((last) => byKey().get(key) ?? last!);
-                return props.children(item, key);
-            }}
-        </For>
+        <ByKeyOf each={props.each} keyOf={(item) => item.key}>
+            {props.children}
+        </ByKeyOf>
     );
 }

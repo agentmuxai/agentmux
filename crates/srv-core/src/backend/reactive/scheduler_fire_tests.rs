@@ -180,10 +180,11 @@ fn a_long_job_name_is_cut_in_the_marker() {
     let long = "n".repeat(500);
     let mut req = cron_request("hello", fire(&long, "operator"));
     req.prove_scheduler_fire();
-    let marker = super::super::sanitize::wrap_jekt_message_full(
-        "hello", Some("cron"), "agent1", "coord", "host", req.sig_verified, None, false, None, None, None, false, false, "m1", "normal", None, None,
-        false, req.scheduler_fire.as_ref(), false, None, None,
-    );
+    let marker = super::super::sanitize::Marker {
+        msg: "hello", source_agent: Some("cron"), target_agent: "agent1", effective_tier: "coord", delivery_tier: "host",
+        sig_verified: req.sig_verified, msg_id: "m1", priority: "normal", scheduler: req.scheduler_fire.as_ref(), ..Default::default()
+    }
+    .wrap();
     let job = marker.split(' ').find_map(|f| f.strip_prefix("JOB=")).expect("a JOB field");
     assert!(job.len() <= 64, "{}: {job}", job.len());
 }
