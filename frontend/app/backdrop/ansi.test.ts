@@ -6,6 +6,7 @@
 
 import { createRoot, createEffect } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
 import { ANSI_TOKENS, readAnsi, resetThemeAnsi, themeAnsi } from "./ansi";
 
 const root = document.documentElement;
@@ -16,6 +17,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 afterEach(() => {
     for (const t of ANSI_TOKENS) root.style.removeProperty(t);
     root.removeAttribute("data-theme");
+    markWindowThemeSettled("test-reset");
     resetThemeAnsi();
     vi.restoreAllMocks();
 });
@@ -56,7 +58,7 @@ describe("themeAnsi", () => {
         });
         const spy = vi.spyOn(window, "getComputedStyle");
         setAll((_, i) => hexOf(i + 40));
-        root.setAttribute("data-theme", "midnight");
+        markWindowThemeSettled("midnight");
         await tick();
         expect(seen).toEqual([hexOf(ANSI_TOKENS.indexOf("--term-green")), hexOf(ANSI_TOKENS.indexOf("--term-green") + 40)]);
         expect(spy).toHaveBeenCalledTimes(1);

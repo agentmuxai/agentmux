@@ -18,7 +18,7 @@ import { flashElement, onActivityFlash } from "@/app/notification/activity-flash
 import { isLightThemeActive } from "../block/pane-identity";
 import { tabPaint, tabSample, type TabInk } from "../theme/paint";
 import { currentTabInk } from "./tab-ink";
-import { appliedWindowTheme } from "../store/window-appearance";
+import { settledWindowTheme } from "../store/window-appearance";
 import { slotOf } from "../theme/palette";
 import { ObjectService } from "../store/services";
 import { makeORef, useMuxObjectValue } from "../store/mos";
@@ -51,7 +51,7 @@ export function windowTabToneVars(hex: string, isLightTheme: boolean, ink?: TabI
 // theme's attribute is on the document.
 function windowTabToneNow(hex: string | null | undefined): Record<string, string> | undefined {
     if (!hex) return undefined;
-    appliedWindowTheme();
+    settledWindowTheme();
     return windowTabToneVars(hex, isLightThemeActive(), currentTabInk());
 }
 

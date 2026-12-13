@@ -5,12 +5,12 @@ import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/store/global";
 import { hostHas } from "@/util/host-caps";
 import { OPACITY_MENUS_NOTE, pageCarriesWindowFade } from "@/util/window-fade";
-import { fireAndForget } from "@/util/util";
+import { fireAndForget } from "@/util/util"; // instant-path: allow the Workspaces actions use it, never the theme click
 import {
+    applyTheme,
     currentWindowLabel,
     currentWindowOpacity,
     currentWindowTheme,
-    setCurrentWindowTheme,
 } from "@/app/store/window-appearance";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
 import { windowId } from "@/app/store/window-identity";
@@ -41,6 +41,7 @@ export function closeLogoMenu(): void {
 
 /** Run one of ☰ → Workspaces' actions (workspaces.ts, loaded when used). */
 function workspaceAction(run: (m: typeof import("./workspaces")) => Promise<void> | void): () => void {
+    // instant-path: allow the Workspaces items load their module lazily, never the theme click
     return () => fireAndForget(async () => run(await import("./workspaces")));
 }
 
@@ -55,7 +56,9 @@ function buildThemeItems(): MenuItem[] {
             return currentWindowTheme() === opt.id;
         },
         keepOpen: true,
-        onClick: () => fireAndForget(() => setCurrentWindowTheme(opt.id)),
+        // The click paints this window in the new theme in its own task; the JS theme and the write follow the frame
+        // (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.2). No fire-and-forget: there is nothing to wait for here.
+        onClick: () => applyTheme(opt.id),
     }));
 }
 
@@ -185,9 +188,9 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
             icon: "right-from-bracket",
             // Warns first when an agent in this window is working.
             onClick: () =>
-                fireAndForget(async () => {
-                    const { requestCloseWindow } = await import("./window-close");
-                    await requestCloseWindow();
+                fireAndForget(async () => { // instant-path: allow the Exit action closes the window; the theme click is above
+                    const { requestCloseWindow } = await import("./window-close"); // instant-path: allow the Exit action closes the window; the theme click is above
+                    await requestCloseWindow(); // instant-path: allow the Exit action closes the window; the theme click is above
                 }),
         },
     ];

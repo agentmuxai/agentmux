@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, u
 import { throttle } from "throttle-debounce";
 import uPlot from "uplot";
 
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 
 import "uplot/dist/uPlot.min.css";
 import "./sysinfo-plot.scss";
@@ -393,7 +393,7 @@ function drawOnChange(c: ChartState) {
                 () => props.timeAxis,
                 () => props.yLabels,
                 zoom,
-                appliedWindowTheme,
+                settledWindowTheme,
             ],
             (deps) => {
                 const before = drawn;

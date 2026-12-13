@@ -136,8 +136,7 @@ refreshWorkspaceList
     <div data-item="10" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
     <div data-item="11" data-label="Exit" data-icon="right-from-bracket" data-checked="undefined" data-keepopen="undefined" data-divider="false">
 press 4.1 Tokyo Night
-fireAndForget
-setCurrentWindowTheme omarchy-tokyo-night
+applyTheme omarchy-tokyo-night
 press 5.2 90%
 setWindowOpacityFor {"label":"win-a","windowId":"w-1"} 0.9 commit
 press 5.0 100%

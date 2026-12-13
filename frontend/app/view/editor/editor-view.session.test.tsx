@@ -22,6 +22,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPaneTab, type PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { registerBlockComponentModel, unregisterBlockComponentModel } from "@/app/store/block-component-registry";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
 import { EDITOR_ZOOM } from "./editor-zoom-parts";
 
 // Each test mounts a real CodeMirror and settles for a while; a loaded machine runs past the 5 s default.
@@ -693,12 +694,12 @@ describe("live reconfiguration", () => {
         await open(v.model, "/home/u/a.ts");
         const view = cm(v.model)!;
         const spy = vi.spyOn(view, "dispatch");
-        document.documentElement.setAttribute("data-theme-polarity", "light");
+        markWindowThemeSettled("omarchy-white");
         await sleep(10);
         h.log.push(`dispatches after a polarity change: ${spy.mock.calls.length}`);
         v.unmount();
         const after = spy.mock.calls.length;
-        document.documentElement.setAttribute("data-theme-polarity", "dark");
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         await sleep(10);
         h.log.push(`dispatches after unmount: ${spy.mock.calls.length - after}`);
         await expect(out()).toMatchFileSnapshot(snap("live-theme"));

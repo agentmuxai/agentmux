@@ -87,7 +87,7 @@ vi.mock("@/app/store/window-appearance", () => ({
     currentWindowLabel: () => "win-a",
     currentWindowTheme: () => h.win.theme(),
     currentWindowOpacity: () => h.win.opacity(),
-    setCurrentWindowTheme: h.win.setTheme,
+    applyTheme: h.win.setTheme,
     openNewWindowFromHere: () => h.openNewWindow(),
 }));
 vi.mock("@/app/store/window-opacity-store", () => ({
