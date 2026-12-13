@@ -153,7 +153,11 @@ const hostBackend: LoginBackend = {
         return getApi().cancelCliLogin();
     },
     // Never a window of the system's terminal: the same "Sign in" pane a browser page gets.
-    openTerminal: async (cliPath, loginArgs, env) => hostPanes.set(hostPanes.size + 1, await openSignInPane(cliPath, loginArgs, env)).size,
+    openTerminal: async (cliPath, loginArgs, env) => {
+        // The number is taken after the pane exists: two sign-ins opening at once each get their own.
+        const blockId = await openSignInPane(cliPath, loginArgs, env);
+        return hostPanes.set(hostPanes.size + 1, blockId).size;
+    },
 };
 
 /** How long `start` waits for a URL, as the host's capture does. */

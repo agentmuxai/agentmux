@@ -279,6 +279,24 @@ describe("the desktop host's sign-in terminal", () => {
         expect(await __test.hostBackend.status(watch)).toMatchObject({ terminal_open: false });
     });
 
+    it("gives two sign-ins that open at once a number each, so closing one pane is not taken for the other's", async () => {
+        window.api = { getCliLoginStatus: vi.fn(async () => ({ active: false, credential_changed: false, generation: 1 })) } as any;
+        createBlock.mockReset();
+        createBlock.mockResolvedValueOnce("pane-a").mockResolvedValueOnce("pane-b");
+        openPanes.clear();
+        openPanes.add("pane-a");
+        openPanes.add("pane-b");
+        const [a, b] = await Promise.all([
+            __test.hostBackend.openTerminal("/bin/codex", ["login"], {}),
+            __test.hostBackend.openTerminal("/bin/grok", ["login"], {}),
+        ]);
+        expect(a).not.toBe(b);
+        openPanes.delete("pane-a");
+        expect(await __test.hostBackend.status(a)).toMatchObject({ terminal_open: false });
+        expect(await __test.hostBackend.status(b)).toMatchObject({ terminal_open: true });
+        createBlock.mockReset().mockResolvedValue("block-1");
+    });
+
     it("asks the host about a login of its own (no pane), as before", async () => {
         const getCliLoginStatus = vi.fn(async () => ({ active: true, credential_changed: false, generation: 2 }));
         window.api = { getCliLoginStatus } as any;
