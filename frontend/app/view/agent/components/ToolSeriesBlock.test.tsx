@@ -44,6 +44,8 @@ describe("the Browser series line", () => {
         expect(container.querySelector(".tool-series-site")?.textContent).toBe("github.com");
         expect(container.querySelector(".tool-series-count")?.textContent).toBe("3 steps");
         expect(container.querySelector(".tool-series-latest")?.textContent).toBe("click · e12 · done");
+        // A Browser series leads with its own icon and carries no repeat-group status glyph.
+        expect(container.querySelector(".tool-series-status")).toBeNull();
         expect(line.getAttribute("aria-label")).toBe("Browser, github.com, 3 steps, click · e12 · done");
     });
 
@@ -165,6 +167,10 @@ describe("a repeat group's line", () => {
         const { container } = render(() => <HiddenRunBlock node={repeatRun(steps)} onToggle={() => {}} />);
         expect(container.querySelector(".tool-series")?.classList.contains("tool-series--failed")).toBe(true);
         expect(container.querySelector(".tool-series-failed")?.textContent).toBe("1 failed");
+        // The status glyph takes the error colour; the tool's emoji icon cannot.
+        const status = container.querySelector(".tool-series-status")!;
+        expect(status.textContent).toBe("✗");
+        expect(status.classList.contains("tool-series-status--failed")).toBe(true);
         // The count already says the group failed; the line does not say it twice.
         expect(container.querySelector(".tool-series-latest")).toBeNull();
         expect(container.querySelector("button")!.getAttribute("aria-label")).toContain("1 failed");
@@ -180,6 +186,26 @@ describe("a repeat group's line", () => {
         ]);
         // The calls read the same, so the list says their state rather than repeating the header.
         expect([...document.querySelectorAll(".tool-series-step-label")].map((el) => el.textContent)).toEqual(["", "", ""]);
+    });
+
+    it("shows no status glyph on a done group, and one for each state that is not done", () => {
+        const done = render(() => <HiddenRunBlock node={repeatRun()} onToggle={() => {}} />);
+        expect(done.container.querySelector(".tool-series-status")).toBeNull();
+        cleanup();
+        const cases: [Partial<ToolSeriesStep>, string, string][] = [
+            [{ status: "running" }, "⏳", "tool-series-status--running"],
+            [{ status: "denied" }, "⊘", "tool-series-status--denied"],
+            [{ status: "canceled" }, "⏹", "tool-series-status--canceled"],
+        ];
+        for (const [over, glyph, cls] of cases) {
+            const { container } = render(() => (
+                <HiddenRunBlock node={repeatRun([rstep("a", over), rstep("b")])} onToggle={() => {}} />
+            ));
+            const status = container.querySelector(".tool-series-status")!;
+            expect(status.textContent).toBe(glyph);
+            expect(status.classList.contains(cls)).toBe(true);
+            cleanup();
+        }
     });
 
     it("says the group is running while any call runs, and still shows a failure", () => {

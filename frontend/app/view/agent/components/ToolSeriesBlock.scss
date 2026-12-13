@@ -52,6 +52,26 @@
         color: var(--error-text-color);
     }
 
+    // A repeat group's state as a font glyph: unlike the tool's colour emoji, it takes the theme colour.
+    .tool-series-status {
+        flex-shrink: 0;
+        font-size: var(--text-xs);
+
+        &.tool-series-status--failed {
+            color: var(--error-text-color);
+        }
+
+        &.tool-series-status--running,
+        &.tool-series-status--waiting {
+            color: var(--warning-text-color);
+        }
+
+        &.tool-series-status--denied,
+        &.tool-series-status--canceled {
+            color: var(--secondary-text-color);
+        }
+    }
+
     // The latest step takes the rest of the line and is cut from the right.
     .tool-series-latest {
         flex: 1 1 0;
@@ -113,6 +133,16 @@
                 content: none;
             }
         }
+    }
+}
+
+// A narrow pane leaves no room for a repeat group's state word: it would elide to a bare "·…", which says
+// less than nothing. The status glyph still carries the state at that width, and the peek lists every step,
+// so drop the word there. Scoped to repeat groups: a Browser series' latest step (and a wait on the person)
+// is worth its room. Measured on the pane's visual width, so it fires at a high zoom too.
+@container agent-pane (max-width: 320px) {
+    .tool-series--repeat .tool-series-latest {
+        display: none;
     }
 }
 

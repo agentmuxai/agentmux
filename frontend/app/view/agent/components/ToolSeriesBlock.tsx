@@ -17,6 +17,7 @@ import { UiIcon } from "@/app/element/ui/shared";
 import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { For, Show, createSignal, type Accessor, type JSX } from "solid-js";
+import { TOOL_STATUS } from "../../../agent-model/tool-status";
 import type { HiddenRunNode, ToolSeries, ToolSeriesStep } from "../../../agent-model/types";
 import { useNodePeek } from "../hooks/useNodePeek";
 import { stepStateText } from "../virtualization/tool-series";
@@ -50,8 +51,28 @@ interface SeriesLine {
     /** The group's state, or the latest Browser step with its state; "" where a failure already says it. */
     state: string;
     stateClass: string;
+    /** A repeat group's status as a font glyph, so it takes the theme colour; null when done or a Browser series. */
+    statusIcon: string | null;
     /** The row's accessible label. */
     label: string;
+}
+
+/** The status glyph of a repeat group in its state, as the tool rows draw it (agent-model/tool-status.ts). */
+function repeatStatusIcon(stateClass: string): string | null {
+    switch (stateClass) {
+        case "running":
+            return TOOL_STATUS.running.icon;
+        case "waiting":
+            return TOOL_STATUS.pending_approval.icon;
+        case "failed":
+            return TOOL_STATUS.failed.icon;
+        case "denied":
+            return TOOL_STATUS.denied.icon;
+        case "canceled":
+            return TOOL_STATUS.canceled.icon;
+        default:
+            return null;
+    }
 }
 
 /** The state of a repeat group: what happened to its calls, not just whether the last one finished. */
@@ -89,10 +110,11 @@ function seriesLine(series: ToolSeries): SeriesLine {
     const group = repeat ? repeatState(series.steps) : null;
     const state = group ? group.state : stepText(latest);
     const stateClass = group ? group.stateClass : stepClass(latest);
+    const statusIcon = group ? repeatStatusIcon(group.stateClass) : null;
     const label = [heading, target, countLabel, failedText, state]
         .filter((part): part is string => !!part)
         .join(", ");
-    return { repeat, heading, target, count, countLabel, failed: failedText, state, stateClass, label };
+    return { repeat, heading, target, count, countLabel, failed: failedText, state, stateClass, statusIcon, label };
 }
 
 /** The hover/focus list: every step in order with its state; a repeat group's calls all read the same, so their labels are left out. */
@@ -166,6 +188,15 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
                 </Show>
                 {/* A repeat group shows the run's number, as a console repeat counter does; a Browser series names its steps. */}
                 <span class="tool-series-count">{line().count}</span>
+                {/* The group's status as a glyph, not the tool's emoji: an emoji ignores the theme's error colour. */}
+                <Show when={line().statusIcon}>
+                    <span
+                        class={clsx("tool-series-status", `tool-series-status--${line().stateClass}`)}
+                        aria-hidden="true"
+                    >
+                        {line().statusIcon}
+                    </span>
+                </Show>
                 <Show when={line().failed}>
                     <span class="tool-series-failed">{line().failed}</span>
                 </Show>
