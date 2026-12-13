@@ -82,7 +82,7 @@ export function renderAliases(defaults, mapped) {
         "// A light theme's own override of an alias does not reach a pane: the pane's ink already carries its polarity.",
         "",
         "/* stylelint-disable color-no-hex -- the values are theme.scss's own, copied */",
-        "[data-backdrop] {",
+        "[data-backdrop]:not([data-backdrop=\"none\"]) {",
         ...names.map((name) => `    ${name}: ${defaults.get(name)};`),
         "}",
         "// A theme scope re-resolves the same aliases from its own tokens; :where() gives the rule no specificity,",

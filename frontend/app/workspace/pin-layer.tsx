@@ -9,6 +9,7 @@
 import { resolveEffectiveViewType } from "@/app/block/block";
 import { MOS } from "@/app/store/global";
 import { pinnedPane } from "@/app/store/pin-state";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
@@ -95,6 +96,8 @@ export function PinLayer(props: { tabShown: (tabId: string) => boolean }): JSX.E
     // pin would take the pane's node out of the document with it for a moment.
     return (
         <div
+            ref={(el) => setThemeScopeActive(el, true)}
+            data-theme-scope
             class="tile-layout pin-layer"
             style={{ position: "absolute", inset: "0", "z-index": "2", "pointer-events": "none", "--gap-size-px": `${model()?.gapSizePx() ?? 0}px` }}
         >

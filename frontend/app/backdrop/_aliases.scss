@@ -9,7 +9,7 @@
 // A light theme's own override of an alias does not reach a pane: the pane's ink already carries its polarity.
 
 /* stylelint-disable color-no-hex -- the values are theme.scss's own, copied */
-[data-backdrop] {
+[data-backdrop]:not([data-backdrop="none"]) {
     --tab-separator-color: var(--border-color);
     --widget-icon-color: var(--secondary-text-color);
     --widget-icon-hover-color: var(--main-text-color);
