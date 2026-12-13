@@ -223,4 +223,26 @@ describe("a failed write", () => {
         expect(calls).toBe(2);
         error.mockRestore();
     });
+
+    it("does not let a stale choice mask a theme written elsewhere after the retries ran out", async () => {
+        vi.useFakeTimers();
+        update.mockImplementation(async () => {
+            throw new Error("nope");
+        });
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-anduril-bluechip" } });
+
+        applyTheme("omarchy-nord");
+        h.paint.shift()!();
+        await vi.advanceTimersByTimeAsync(2000); // every retry ran out
+        expect(currentWindowTheme()).toBe("omarchy-nord"); // still the theme on screen
+
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-lupine" } });
+        expect(currentWindowTheme()).toBe("omarchy-lupine");
+        syncWindowTheme();
+        expect(document.documentElement.getAttribute("data-theme")).toBe("omarchy-lupine");
+        h.paint.shift()!();
+        await vi.advanceTimersByTimeAsync(0);
+        error.mockRestore();
+    });
 });

@@ -16,7 +16,7 @@
  * `settledWindowTheme()`, never `currentWindowTheme()`: the former flips after the paint, the latter flips in the click.
  */
 
-import { createMemo, createRoot, createSignal } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
 
 import { settingsAtom } from "./config-signals";
 import { DEFAULT_THEME_ID, isKnownTheme, isLightTheme } from "@/app/menu/base-menus";
@@ -60,14 +60,30 @@ export function opacityFor(windowMeta: Meta, settings: Meta): number {
 // The choice the person just made in the logo menu. It wins over the meta until its own write comes back, so the
 // checkmark and the window change in the click and nothing can snap the theme back in between (spec §4.1, §4.6).
 const [themeChoice, setThemeChoice] = createSignal<string | undefined>(undefined);
+// The window meta's theme when the choice was made: an echo of a different theme is a writer that won, and drops the
+// choice (a choice whose own write failed must not mask every later change for ever).
+let choiceBasis: string | undefined;
 
 // Built on first use, not at import, so importing this module reads nothing.
 let memos: { theme: () => string; opacity: () => number } | undefined;
 function getMemos(): { theme: () => string; opacity: () => number } {
-    memos ??= createRoot(() => ({
-        theme: createMemo(() => themeChoice() ?? themeFor(muxWindow()?.meta, settingsAtom())),
-        opacity: createMemo(() => opacityFor(muxWindow()?.meta, settingsAtom())),
-    }));
+    memos ??= createRoot(() => {
+        // An echo carrying a theme that is neither the choice nor what it replaced means another writer won (or the
+        // choice's write failed and the theme was then changed elsewhere): drop the choice so that theme is shown.
+        createEffect(() => {
+            const own = muxWindow()?.meta?.["window:theme"];
+            const choice = themeChoice();
+            if (!choice || !isKnownTheme(own as string | undefined)) return;
+            if (own !== choice && own !== choiceBasis) {
+                choiceBasis = undefined;
+                setThemeChoice(undefined);
+            }
+        });
+        return {
+            theme: createMemo(() => themeChoice() ?? themeFor(muxWindow()?.meta, settingsAtom())),
+            opacity: createMemo(() => opacityFor(muxWindow()?.meta, settingsAtom())),
+        };
+    });
     return memos;
 }
 
@@ -126,6 +142,7 @@ export function applyTheme(themeId: string): void {
     if (!isKnownTheme(themeId) || typeof document === "undefined") return;
     const timing = beginThemeClick(themeId, displayedPaneCount);
     const began = performance.now();
+    choiceBasis = muxWindow()?.meta?.["window:theme"] as string | undefined;
     writeDocumentTheme(themeId);
     const generation = ++themeGeneration;
     setThemeChoice(themeId);
@@ -232,6 +249,7 @@ export function __resetWindowThemeForTests(): void {
     queuedWrite = undefined;
     writing = false;
     appliedTheme = undefined;
+    choiceBasis = undefined;
     setThemeChoice(undefined);
     markWindowThemeSettled(DEFAULT_THEME_ID);
 }

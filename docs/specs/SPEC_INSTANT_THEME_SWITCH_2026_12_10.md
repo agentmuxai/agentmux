@@ -28,7 +28,7 @@ Changing the theme from the logo menu should change the visible window at once. 
 
 ### 2.2 The cost, from the operator's log
 
-No line measures a theme click today: the `[perf]` set has `slow-interaction`, `long-frame`, `long-task`, `slow-mux-update-slice`, `slow-ws-handler`, `ipc` and the palette/control click-to-paint lines, and none of them is emitted on this path. The pieces below are from the operator's own host log, window `window-0faf…` (35 blocks, 28 panes), during a run through the logo menu's Theme list on 2026-12-10 around 17:07 (one window-meta update per click, eight clicks in about nine seconds; opacity would not restyle the document, a theme change does):
+No line measures a theme click today: the `[perf]` set has `slow-interaction`, `long-frame`, `long-task`, `slow-mux-update-slice`, `slow-ws-handler`, `ipc` and the palette/control click-to-paint lines, and none of them is emitted on this path. The pieces below are from a large real window (tens of panes across several tabs), during a run through the logo menu's Theme list on 2026-12-10 (one window-meta update per click; opacity would not restyle the document, a theme change does):
 
 | Piece | Value in that run |
 |---|---|
