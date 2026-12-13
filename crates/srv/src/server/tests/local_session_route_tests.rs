@@ -689,6 +689,7 @@ const PERSON_ONLY_BODIES: &[(&str, &str)] = &[
     ("/api/v1/person/app_update", r#"{"action":"cancel"}"#),
     ("/api/v1/person/upgrade_request", r#"{"id":"none","version":"0.0.0","accept":false}"#),
     ("/api/v1/person/lan_pairing", r#"{"action":"list"}"#),
+    ("/api/v1/person/vault_key", r#"{"key":"only-in-a-test-0123456789"}"#),
 ];
 
 #[test]

@@ -74,6 +74,13 @@ export function vaultAvailable(): boolean {
     return typeof getApi()?.approvals?.vault === "function";
 }
 
+/** Whether an agent's request for a new entry can be answered on this page: through the host (the desktop app), or —
+ *  on a Headless page, which has no host — through the person's own key-only route (`vaultKey`, the DeepSeek key's one
+ *  entry). The Vault's other operations still need the desktop app, so this is narrower than `vaultAvailable()`. */
+export function vaultRequestAnswerable(): boolean {
+    return vaultAvailable() || typeof getApi()?.approvals?.vaultKey === "function";
+}
+
 async function call<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
     const relay = getApi()?.approvals?.vault;
     if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
@@ -95,7 +102,9 @@ const store = createRoot(() => {
     const [changedMs, setChangedMs] = createSignal(0);
     // The `changedMs` the list in `vaults` was read at; -1 until it is read.
     const [listAsOf, setListAsOf] = createSignal(-1);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf };
+    // On a page with no host, the one request it may answer (the DeepSeek key's): empty when none waits.
+    const [answerable, setAnswerable] = createSignal("");
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -104,6 +113,8 @@ export const vaultList = store.vaults;
 /** The Vault each browser profile (`personal` or `profile:<id>`) keeps its sign-ins in, when not Personal. */
 export const signinVaultOf = store.signinVaults;
 export const vaultRequests = store.requests;
+/** The one request a page with no host may answer (the DeepSeek key's); empty when none waits. */
+export const deepSeekKeyRequestId = store.answerable;
 /** What agents changed that the person has not looked at, proposals and replaced values first. */
 export const vaultChanges = store.changes;
 /** The entries archived in the last 30 days, the latest first. */
@@ -215,6 +226,14 @@ export const loadEntryChanges = (id: string) => call<{ changes: AgentChange[] }>
 
 /** Only the agents' requests: needs no keychain read. */
 export async function refreshVaultRequests(): Promise<void> {
+    if (!vaultAvailable()) {
+        // A page with no host cannot read the whole list, and would not be able to answer most of it: it reads back the
+        // one request it may answer, so a request already waiting when the page loads still gets its card.
+        const request = await readDeepSeekKeyRequest().catch(() => null);
+        store.setRequests(request ? [request] : []);
+        store.setAnswerable(request?.id ?? "");
+        return;
+    }
     try {
         const data = await call<{ requests: VaultRequest[]; uses: UseRequest[] }>("requests");
         store.setRequests(data.requests);
@@ -237,6 +256,12 @@ export function followVault(): void {
     // An account signing in or out changes what the Kept list names, and sends no `vault` event of its own.
     onMuxEvent(WpsEvent.IdentityAccountsChanged, () => dropVaultReads());
     onMuxEvent(WpsEvent.Vault, (data) => {
+        if (!vaultAvailable()) {
+            // A page with no host: the event carries every agent's requests, and only the DeepSeek key's can be answered
+            // here. Read back that one, so a request that arrives live gets its card without the rest.
+            void refreshVaultRequests();
+            return;
+        }
         store.setRequests(data.requests);
         store.setUses(data.uses);
         store.setChangedMs(data.changed_ms);
@@ -528,7 +553,34 @@ export const setSigninVault = (profile: string, vaultId: string) => call<unknown
 export const loadVersions = (id: string) => call<{ versions: VaultVersionInfo[] }>("versions", { id }).then((r) => r.versions);
 /** Puts an earlier value back; the current one is kept in its place. */
 export const restoreVersion = (id: string, seq: number) => call<unknown>("restore", { id, seq });
-export const declineRequest = (requestId: string) => call<unknown>("decline_request", { request_id: requestId });
+/** The DeepSeek key, typed in a page with no host: the one entry such a page may make (`POST /api/v1/person/vault_key`,
+ *  srv's `vault_person_key`). It goes to srv and stays there; it is never returned, logged or put in a transcript. */
+export async function saveDeepSeekKey(key: string, requestId: string): Promise<void> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    noteSwitchActivity("vault_op");
+    await relay({ op: "save", key, request_id: requestId });
+}
+
+/** The person's Not now on a request, from a page with no host: only the DeepSeek key's request can be declined there. */
+export async function declineDeepSeekRequest(requestId: string): Promise<void> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    noteSwitchActivity("vault_op");
+    await relay({ op: "decline", request_id: requestId });
+}
+
+/** The DeepSeek key's request while it waits, read from a page with no host: its record only (agent, kind, label, why,
+ *  id), never an entry or a value. `null` when none waits. */
+async function readDeepSeekKeyRequest(): Promise<VaultRequest | null> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) return null;
+    const answer = await relay({ op: "request" });
+    return (answer?.request as VaultRequest | undefined) ?? null;
+}
+
+export const declineRequest = (requestId: string) =>
+    vaultAvailable() ? call<unknown>("decline_request", { request_id: requestId }) : declineDeepSeekRequest(requestId);
 
 /** Whether two requests come from the same agent: ids and names compare without case. */
 export const sameAgent = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
