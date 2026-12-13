@@ -60,22 +60,23 @@ export function opacityFor(windowMeta: Meta, settings: Meta): number {
 // The choice the person just made in the logo menu. It wins over the meta until its own write comes back, so the
 // checkmark and the window change in the click and nothing can snap the theme back in between (spec §4.1, §4.6).
 const [themeChoice, setThemeChoice] = createSignal<string | undefined>(undefined);
-// The window meta's theme when the choice was made: an echo of a different theme is a writer that won, and drops the
-// choice (a choice whose own write failed must not mask every later change for ever).
-let choiceBasis: string | undefined;
+// What the window resolved to (its meta, else the setting) when the choice was made: a resolved theme that is neither
+// the choice nor this means the choice's write did not land and settings or another writer then changed the theme. The
+// stale choice is then dropped, so a failed save cannot mask every later change for ever.
+let choiceBaseTheme: string | undefined;
 
 // Built on first use, not at import, so importing this module reads nothing.
 let memos: { theme: () => string; opacity: () => number } | undefined;
 function getMemos(): { theme: () => string; opacity: () => number } {
     memos ??= createRoot(() => {
-        // An echo carrying a theme that is neither the choice nor what it replaced means another writer won (or the
-        // choice's write failed and the theme was then changed elsewhere): drop the choice so that theme is shown.
+        // A resolution that is neither the choice nor what it replaced means another writer, or a settings change,
+        // changed the theme after a choice that did not land: drop the stale choice so that theme is shown.
         createEffect(() => {
-            const own = muxWindow()?.meta?.["window:theme"];
             const choice = themeChoice();
-            if (!choice || !isKnownTheme(own as string | undefined)) return;
-            if (own !== choice && own !== choiceBasis) {
-                choiceBasis = undefined;
+            if (!choice) return;
+            const resolved = themeFor(muxWindow()?.meta, settingsAtom());
+            if (resolved !== choice && resolved !== choiceBaseTheme) {
+                choiceBaseTheme = undefined;
                 setThemeChoice(undefined);
             }
         });
@@ -142,7 +143,7 @@ export function applyTheme(themeId: string): void {
     if (!isKnownTheme(themeId) || typeof document === "undefined") return;
     const timing = beginThemeClick(themeId, displayedPaneCount);
     const began = performance.now();
-    choiceBasis = muxWindow()?.meta?.["window:theme"] as string | undefined;
+    choiceBaseTheme = themeFor(muxWindow()?.meta, settingsAtom());
     writeDocumentTheme(themeId);
     const generation = ++themeGeneration;
     setThemeChoice(themeId);
@@ -209,7 +210,11 @@ function drainWrites(): void {
         }
         setCurrentWindowTheme(item.theme).then(
             () => {
-                if (
+                if (!windowId()) {
+                    // Nothing was written (this window is not addressable): there is no echo to wait for.
+                    choiceBaseTheme = undefined;
+                    setThemeChoice(undefined);
+                } else if (
                     item.generation === themeGeneration &&
                     themeChoice() === item.theme &&
                     muxWindow()?.meta?.["window:theme"] === item.theme
@@ -249,7 +254,7 @@ export function __resetWindowThemeForTests(): void {
     queuedWrite = undefined;
     writing = false;
     appliedTheme = undefined;
-    choiceBasis = undefined;
+    choiceBaseTheme = undefined;
     setThemeChoice(undefined);
     markWindowThemeSettled(DEFAULT_THEME_ID);
 }

@@ -88,6 +88,89 @@ function safePanes(panes: () => number): number {
     }
 }
 
+/** One click being timed: the press, the phases as they report, and the frames the paint is read from. */
+interface ClickRun {
+    theme: string;
+    panes: () => number;
+    pressedAt: number;
+    began: number;
+    reports: boolean;
+    frames: LongFrame[];
+    unsubscribe: () => void;
+    applyMs: number;
+    settleStart: number;
+    settleTaskMs: number;
+    painted: number;
+    settledAt: number;
+    settleDone: boolean;
+    finished: boolean;
+    giveUp?: ReturnType<typeof setTimeout>;
+}
+
+function stopWatching(run: ClickRun): void {
+    run.unsubscribe();
+    if (run.giveUp !== undefined) clearTimeout(run.giveUp);
+    run.giveUp = undefined;
+}
+
+/** The forced style/layout the browser reported for the frames from the press to the paint, in ms. */
+function forcedLayoutOf(run: ClickRun): number {
+    let forced = 0;
+    for (const f of run.frames) {
+        if (f.startTime < run.pressedAt || f.startTime > run.painted) continue;
+        for (const s of f.scripts ?? []) forced += s.forcedStyleAndLayoutDuration ?? 0;
+    }
+    return forced;
+}
+
+/** Builds and logs the line, once both the paint and the settle are known. */
+function publish(run: ClickRun): void {
+    const ms = run.painted - run.pressedAt;
+    const over = ms > THEME_FIRST_PAINT_MS;
+    const r = (n: number) => Math.round(Math.max(0, n));
+    const count = safePanes(run.panes);
+    const text =
+        `[perf] theme click-to-paint theme=${run.theme} ms=${r(ms)} input-delay-ms=${r(run.began - run.pressedAt)} apply-ms=${r(run.applyMs)} ` +
+        `settle-ms=${r(run.settledAt - run.pressedAt)} settle-task-ms=${r(run.settleTaskMs)} ` +
+        `forced-layout-ms=${run.reports ? r(forcedLayoutOf(run)) : "n/a"} panes=${count}`;
+    ring.push({
+        theme: run.theme,
+        ms,
+        inputDelayMs: run.began - run.pressedAt,
+        applyMs: run.applyMs,
+        settleMs: run.settledAt - run.pressedAt,
+        settleTaskMs: run.settleTaskMs,
+        forcedLayoutMs: run.reports ? forcedLayoutOf(run) : null,
+        panes: count,
+        over,
+        text,
+    });
+    if (ring.length > RING_SIZE) ring.shift();
+    (over ? console.warn : console.info)(text);
+}
+
+function finish(run: ClickRun): void {
+    if (run.finished || run.painted === 0 || !run.settleDone) return;
+    run.finished = true;
+    stopWatching(run);
+    publish(run);
+}
+
+/** Waits for the frame after the next one: the next draws the new theme, the one after starts once it is on screen. */
+function readPaint(run: ClickRun): void {
+    if (typeof requestAnimationFrame === "undefined") {
+        run.painted = performance.now();
+        finish(run);
+        return;
+    }
+    requestAnimationFrame(() => {
+        requestAnimationFrame((t) => {
+            run.painted = typeof t === "number" && t > 0 ? t : performance.now();
+            finish(run);
+        });
+    });
+}
+
 /**
  * Times one theme click. Call where the gesture begins (the handler's first line), then `applied` once the theme's
  * attributes are on the document, `settleStarted`/`settled` around the JS theme flush that follows the paint.
@@ -95,103 +178,51 @@ function safePanes(panes: () => number): number {
 export function beginThemeClick(theme: string, panes: () => number): ThemeTiming {
     const now = () => performance.now();
     const began = now();
-    const pressedAt = eventTime(began) ?? began;
     const reports = longFramesReported();
-    const frames: LongFrame[] = [];
-    const unsubscribe = reports ? subscribeLongFrames((f) => frames.push(f)) : () => {};
-
-    let applyMs = 0;
-    let settleStart = 0;
-    let settleTaskMs = 0;
-    let painted = 0;
-    let settledAt = 0;
-    let settleDone = false;
-    let finished = false;
-    let giveUp: ReturnType<typeof setTimeout> | undefined;
-
-    const cleanup = (): void => {
-        unsubscribe();
-        if (giveUp !== undefined) clearTimeout(giveUp);
-        giveUp = undefined;
+    const run: ClickRun = {
+        theme,
+        panes,
+        pressedAt: eventTime(began) ?? began,
+        began,
+        reports,
+        frames: [],
+        unsubscribe: () => {},
+        applyMs: 0,
+        settleStart: 0,
+        settleTaskMs: 0,
+        painted: 0,
+        settledAt: 0,
+        settleDone: false,
+        finished: false,
     };
-
-    const finish = (): void => {
-        if (finished || painted === 0 || !settleDone) return;
-        finished = true;
-        cleanup();
-        const ms = painted - pressedAt;
-        let forced = 0;
-        if (reports) {
-            for (const f of frames) {
-                if (f.startTime >= pressedAt && f.startTime <= painted) {
-                    for (const s of f.scripts ?? []) forced += s.forcedStyleAndLayoutDuration ?? 0;
-                }
-            }
-        }
-        const over = ms > THEME_FIRST_PAINT_MS;
-        const r = (n: number) => Math.round(Math.max(0, n));
-        const count = safePanes(panes);
-        const text =
-            `[perf] theme click-to-paint theme=${theme} ms=${r(ms)} input-delay-ms=${r(began - pressedAt)} apply-ms=${r(applyMs)} ` +
-            `settle-ms=${r(settledAt - pressedAt)} settle-task-ms=${r(settleTaskMs)} ` +
-            `forced-layout-ms=${reports ? r(forced) : "n/a"} panes=${count}`;
-        ring.push({
-            theme,
-            ms,
-            inputDelayMs: began - pressedAt,
-            applyMs,
-            settleMs: settledAt - pressedAt,
-            settleTaskMs,
-            forcedLayoutMs: reports ? forced : null,
-            panes: count,
-            over,
-            text,
-        });
-        if (ring.length > RING_SIZE) ring.shift();
-        (over ? console.warn : console.info)(text);
-    };
-
-    // The frame after the next one starts once the frame that drew the new theme is on screen.
-    const readPaint = (): void => {
-        if (typeof requestAnimationFrame === "undefined") {
-            painted = now();
-            finish();
-            return;
-        }
-        requestAnimationFrame(() => {
-            requestAnimationFrame((t) => {
-                painted = typeof t === "number" && t > 0 ? t : now();
-                finish();
-            });
-        });
-    };
+    if (reports) run.unsubscribe = subscribeLongFrames((f) => run.frames.push(f));
 
     return {
         applied: (ms) => {
-            if (finished) return;
-            applyMs = ms;
-            readPaint();
-            giveUp ??= setTimeout(() => {
-                if (finished) return;
-                finished = true;
-                cleanup();
+            if (run.finished) return;
+            run.applyMs = ms;
+            readPaint(run);
+            run.giveUp ??= setTimeout(() => {
+                if (run.finished) return;
+                run.finished = true;
+                stopWatching(run);
             }, THEME_GIVE_UP_MS);
         },
         settleStarted: () => {
-            if (finished) return;
-            settleStart = now();
+            if (run.finished) return;
+            run.settleStart = now();
         },
         settled: (taskMs) => {
-            if (finished) return;
-            settleDone = true;
-            settleTaskMs = taskMs;
-            settledAt = settleStart + taskMs;
-            finish();
+            if (run.finished) return;
+            run.settleDone = true;
+            run.settleTaskMs = taskMs;
+            run.settledAt = run.settleStart + taskMs;
+            finish(run);
         },
         cancel: () => {
-            if (finished) return;
-            finished = true;
-            cleanup();
+            if (run.finished) return;
+            run.finished = true;
+            stopWatching(run);
         },
     };
 }
