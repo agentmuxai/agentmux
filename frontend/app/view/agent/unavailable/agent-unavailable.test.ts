@@ -158,7 +158,7 @@ describe("resolveUnavailable: precedence", () => {
 
     it("spend, the API, a removed account and a move come in that order", () => {
         const spend = resolveUnavailable(
-            facts({ spend: { scope: "agent", spent: 12.5, cap: 50 }, api: { offline: true, degraded: false, retrying: false } })
+            facts({ spend: { at: NOW, scope: "agent", spent: 12.5, cap: 50 }, api: { offline: true, degraded: false, retrying: false } })
         );
         expect(spend?.kind).toBe("spend_cap");
         const api = resolveUnavailable(facts({ api: { offline: true, degraded: false, retrying: false } }));
@@ -169,10 +169,13 @@ describe("resolveUnavailable: precedence", () => {
         expect(moved?.kind).toBe("moved");
     });
 
-    it("offers Retry now only for a turn that failed, not for a connectivity-only outage", () => {
+    it("makes Retry now the one action of an outage, never a second Dismiss", () => {
         const outage = resolveUnavailable(facts({ api: { offline: true, degraded: false, retrying: false } }))!;
         expect(outage.kind).toBe("api_offline");
-        expect(outage.primary).toBe("dismiss");
+        // Retry now is the primary for both sources (spec §7, row 10); the hook decides whether it
+        // re-sends a failed turn or lifts the hold, and Dismiss stays a secondary (the ✕ as well).
+        expect(outage.primary).toBe("retry_now");
+        expect(outage.secondaries).toContain("dismiss");
         const failed = resolveUnavailable(
             facts({
                 api: { offline: true, degraded: false, retrying: false },
@@ -180,6 +183,13 @@ describe("resolveUnavailable: precedence", () => {
             })
         )!;
         expect(failed.primary).toBe("retry_now");
+    });
+
+    it("gives a new spend stop its own dismissal key", () => {
+        const first = resolveUnavailable(facts({ spend: { at: NOW - 86_400_000, scope: "agent", spent: 12.5, cap: 50 } }))!;
+        const next = resolveUnavailable(facts({ spend: { at: NOW, scope: "agent", spent: 12.5, cap: 50 } }))!;
+        expect(first.kind).toBe("spend_cap");
+        expect(first.dismissKey).not.toBe(next.dismissKey);
     });
 
     it("yields to the sign-in flow and to a dropped stream", () => {
@@ -229,13 +239,13 @@ describe("resolveUnavailable: wording", () => {
     });
 
     it("shows the spend figures, and the route's cap in its own words", () => {
-        const agent = resolveUnavailable(facts({ spend: { scope: "agent", spent: 12.5, cap: 50 } }))!;
+        const agent = resolveUnavailable(facts({ spend: { at: NOW, scope: "agent", spent: 12.5, cap: 50 } }))!;
         expect(agent.title).toBe("Daily spend cap reached");
         expect(agent.sentence).toContain("$12.50 of its $50 daily cap");
         expect(agent.primary).toBe("raise_cap");
         expect(agent.secondaries).toContain("reset_spend");
         const route = resolveUnavailable(
-            facts({ spend: { scope: "route", spent: 100, cap: 100, route: "OpenRouter" } })
+            facts({ spend: { at: NOW, scope: "route", spent: 100, cap: 100, route: "OpenRouter" } })
         )!;
         expect(route.title).toBe("The route's daily cap is reached");
         expect(route.primary).toBe("open_settings");

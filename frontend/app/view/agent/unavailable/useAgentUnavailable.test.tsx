@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
     runtimeRow: null as Record<string, unknown> | null,
     bumpTick: null as (() => void) | null,
     onMux: null as ((e: { provider?: string }) => void) | null,
+    setServices: null as ((next: Array<{ service: string; state: string }>) => void) | null,
+    paneSink: null as ((blockId: string, event: { type: string; outcome?: string }) => void) | null,
 }));
 
 vi.mock("@/app/store/global", async () => {
@@ -32,17 +34,24 @@ vi.mock("@/app/store/block-meta", () => ({
 vi.mock("@/app/store/agent-runtime-live", () => ({
     sharedAgentRuntime: () => ({ rowOfBlock: () => h.runtimeRow }),
 }));
-vi.mock("@/app/store/connectivity", () => ({
-    connectivity: () => ({ services: [] }),
-    loadConnectivity: () => Promise.resolve(),
-}));
+vi.mock("@/app/store/connectivity", async () => {
+    const { createSignal } = await import("solid-js");
+    const [services, setServices] = createSignal<Array<{ service: string; state: string }>>([]);
+    h.setServices = (next) => setServices(next);
+    return { connectivity: () => ({ services: services() }), loadConnectivity: () => Promise.resolve() };
+});
 vi.mock("@/app/store/mps", () => ({
     onMuxEvent: (_event: string, cb: (e: { provider?: string }) => void) => {
         h.onMux = cb;
         return () => {};
     },
 }));
-vi.mock("@/app/store/agent-pane-state-store", () => ({ addEventListener: () => () => {} }));
+vi.mock("@/app/store/agent-pane-state-store", () => ({
+    addEventListener: (sink: (blockId: string, event: { type: string; outcome?: string }) => void) => {
+        h.paneSink = sink;
+        return () => {};
+    },
+}));
 vi.mock("@/app/hook/useTick", async () => {
     const { createSignal } = await import("solid-js");
     const [tick, setTick] = createSignal(0);
@@ -135,6 +144,7 @@ const quota = (at: number, resetsAtMs: number) => ({
 beforeEach(() => {
     h.writeMeta!(() => ({}));
     h.runtimeRow = null;
+    h.setServices!([]);
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
 });
@@ -278,5 +288,86 @@ describe("useAgentUnavailable", () => {
         c.setAuthUrl(null);
         await vi.advanceTimersByTimeAsync(0);
         expect(c.result().view()).toBeNull();
+    });
+
+    it("Retry now lifts the hold for an outage with no failed turn, and re-sends only a failed turn", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const retryLastTurn = vi.fn();
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const offline = { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] };
+        const c = mount({ offline, retryLastTurn });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const outage = c.result().view()!;
+        expect(outage.descriptor.kind).toBe("api_offline");
+        expect(outage.primary.id).toBe("retry_now");
+        outage.primary.onClick();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+
+        // With a failed turn behind it, the same action sends that turn again.
+        const failed = mount({
+            offline,
+            retryLastTurn,
+            paneModel: {
+                state: {
+                    failure: {
+                        at: NOW - 1000,
+                        turnAttempted: true,
+                        data: { code: "network", title: "Can't reach the API", detail: "", retryable: true },
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(failed.result().view()?.descriptor.kind).toBe("api_offline");
+        failed.result().view()!.primary.onClick();
+        expect(retryLastTurn).toHaveBeenCalledTimes(1);
+        expect(sendNow).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears a dismissal on the pane's next completed turn", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        view.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).not.toBeNull();
+        expect(c.result().view()).toBeNull();
+        // A stopped or interrupted turn is not a completed one.
+        h.paneSink!("b1", { type: "turn-ended", outcome: "interrupted" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).not.toBeNull();
+        h.paneSink!("b1", { type: "turn-ended", outcome: "completed" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).toBeNull();
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("clears a dismissal when the state heals, so the same state can show again", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+        // The limit lifts, then the very same limit is reported again: it is a new episode.
+        c.setVerdict("healed");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).toBeNull();
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
     });
 });

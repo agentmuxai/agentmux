@@ -18,6 +18,7 @@ import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
+import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -146,6 +147,17 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const dismissed = () =>
         getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
 
+    /** A dismissal covers one episode: the next completed turn, or the state healing, clears it (§4.4). */
+    function clearDismissal() {
+        if (!dismissed()) return;
+        void setBlockMeta(opts.blockId, { [UNAVAILABLE_DISMISSED_META_KEY]: null }).catch(() => {});
+    }
+    onCleanup(
+        addPaneEventListener((blockId, event) => {
+            if (blockId === opts.blockId && event.type === "turn-ended" && event.outcome === "completed") clearDismissal();
+        })
+    );
+
     const facts = createMemo<UnavailableFacts>(() => {
         const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
         const failure = opts.paneModel.state.failure;
@@ -190,7 +202,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
             signedOut: opts.signedOut(),
             candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
             canAddAccount: canSignInAnother(),
-            spend: spend ? { scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
+            spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
             api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
             accountRemoved: revoked(),
             moved: null,
@@ -261,6 +273,18 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     });
 
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
+
+    // Only a transition away from a state clears it on heal: a pane that has not read its facts yet
+    // must not wipe the dismissal another window wrote (it holds in every window, §4.5).
+    createEffect(
+        on(
+            rawKind,
+            (kind, was) => {
+                if (kind === "none" && was && was !== "none") clearDismissal();
+            },
+            { defer: true }
+        )
+    );
 
     function dismissedWrite(d: UnavailableDescriptor) {
         void setBlockMeta(opts.blockId, {
@@ -351,9 +375,14 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
             case "reset_spend":
                 void resetSpendToday(opts.blockId);
                 return;
-            case "retry_now":
-                opts.retryLastTurn();
+            case "retry_now": {
+                // A failed turn goes again; a connectivity-only offline state has no turn to re-send,
+                // so Retry now lifts the hold and lets what waits go out (never an answered message).
+                const failure = opts.paneModel.state.failure;
+                if (d.kind === "api_offline" && (failure == null || failure.turnAttempted === false)) void opts.offline.sendNow();
+                else opts.retryLastTurn();
                 return;
+            }
             case "stop_retrying":
                 opts.onStop();
                 return;

@@ -111,7 +111,7 @@ export interface UnavailableFacts {
     /** The in-app sign-in can add an account for this provider. */
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
-    spend: { scope: "agent" | "route"; spent: number; cap: number; route?: string } | null;
+    spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string } | null;
     /** The model API: down, degraded, or the CLI is retrying. */
     api: { offline: boolean; degraded: boolean; retrying: boolean };
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
@@ -314,7 +314,7 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         }
         case "spend_cap": {
-            const spend = f.spend ?? { scope: "agent" as const, spent: 0, cap: 0 };
+            const spend = f.spend ?? { at: 0, scope: "agent" as const, spent: 0, cap: 0 };
             if (spend.scope === "route") {
                 return { sentence: t("unavailable.sentence.spendCapRoute", { route: spend.route ?? t("unavailable.sentence.thisRoute") }) };
             }
@@ -478,7 +478,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
             };
         }
         case "spend_cap": {
-            const spend = f.spend ?? { scope: "agent" as const, spent: 0, cap: 0 };
+            const spend = f.spend ?? { at: 0, scope: "agent" as const, spent: 0, cap: 0 };
             const agentScope = spend.scope === "agent";
             return {
                 ...base,
@@ -488,7 +488,7 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 primary: agentScope ? "raise_cap" : "open_settings",
                 secondaries: [...(agentScope ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
                 dismissible: true,
-                dismissKey: `spend_cap:${spend.scope}:${spend.cap}`,
+                dismissKey: `spend_cap:${spend.scope}:${spend.cap}:${spend.at}`,
             };
         }
         case "api_offline":
@@ -497,9 +497,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                 tone: "warning",
                 sigil: "☁",
                 title: t("unavailable.title.apiOffline", { provider: f.provider }),
-                // Retry only a turn that failed: a connectivity-only offline state has nothing to retry,
-                // and re-sending an answered message would run it again.
-                primary: f.api.retrying ? "stop_retrying" : f.failure && f.failure.turnAttempted !== false ? "retry_now" : "dismiss",
+                // Retry now is the state's one action (spec §7, row 10); what it does depends on the
+                // source: a failed turn is sent again, a connectivity-only outage lifts the hold.
+                primary: f.api.retrying ? "stop_retrying" : "retry_now",
                 secondaries: ["copy_details", "details", "dismiss"],
                 dismissible: true,
                 dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
