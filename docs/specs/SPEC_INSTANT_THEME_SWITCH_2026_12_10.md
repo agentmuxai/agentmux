@@ -200,7 +200,7 @@ Record before/after in this spec's "Result" section when the build lands; today'
 
 Theme colours and the theme list; the settings schema; window opacity; the settings pane's write path (`setconfig`) beyond routing it through `applyTheme`; and any change to the window tab switch, pane tab switch or the kept-laid-out tab policy.
 
-## 8. Result
+## 10. Result
 
 Measured on a Linux testbed dev build, one window, 4 tabs and 32 panes (16 transcript agents, 4 terminals, an Agent, a CPU and a Swarm pane; 3 agents streaming), 20 theme clicks plus a 24-click burst. Absolute times are inflated by the dev build and the streaming agents; read before against after.
 

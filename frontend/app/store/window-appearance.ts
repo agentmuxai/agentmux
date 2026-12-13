@@ -119,6 +119,9 @@ function displayedPaneCount(): number {
     return getObjectValue<Tab>(makeORef("tab", tabId))?.blockids?.length ?? 0;
 }
 
+/** The theme a click wrote for the next frame, until the after-paint hoist puts it on `<html>`. */
+let pendingTheme: string | undefined;
+
 /**
  * The elements the first frame is scoped to (spec §4.8): the window header, the displayed tab's
  * container, the status bar, and the window background. Setting the theme attributes here in the
@@ -153,6 +156,7 @@ function writeDocumentTheme(theme: string): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
     if (!root) return;
+    pendingTheme = theme;
     if (root.getAttribute("data-skin") !== "omarchy") root.setAttribute("data-skin", "omarchy");
     const scopes = themeScopes();
     if (scopes.length === 0) {
@@ -170,6 +174,25 @@ function hoistDocumentTheme(theme: string): void {
     if (!root) return;
     applyThemeAttrs(root, theme);
     for (const el of themeScopes()) clearThemeAttrs(el);
+    // A tab that stopped being the displayed one between the click and here carries no theme of its own.
+    for (const el of document.querySelectorAll<HTMLElement>("[data-theme-tab]")) clearThemeAttrs(el);
+    pendingTheme = undefined;
+}
+
+/**
+ * A tab's container became, or stopped being, the displayed one (spec §4.8). The theme attributes
+ * follow the display: a tab shown between a click and its hoist is themed before it paints, and a
+ * tab that is no longer displayed keeps none of its own.
+ */
+export function setThemeScopeActive(el: HTMLElement | undefined, active: boolean): void {
+    if (!el) return;
+    if (!active) {
+        el.removeAttribute("data-theme-scope");
+        clearThemeAttrs(el);
+        return;
+    }
+    el.setAttribute("data-theme-scope", "");
+    if (pendingTheme) applyThemeAttrs(el, pendingTheme);
 }
 
 /**

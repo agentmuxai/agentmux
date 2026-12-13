@@ -49,6 +49,7 @@ import { chosenReloadOffer, WindowReloadOffer } from "./window-reload-offer";
 import { peekLayoutModelForTab } from "@/layout/index";
 import { onWindowErrorBurst } from "@/app/util/window-error-burst";
 import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab } from "./tab-focus-guard";
+import { setThemeScopeActive } from "@/app/store/window-appearance";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { Accessor, JSX } from "solid-js";
 
@@ -486,10 +487,13 @@ function WorkspaceElem(): JSX.Element {
                                         relayoutPending().has(tid) && !holdsPinnedPane(tid)
                                     ),
                                 );
+                                // A tab switch carries the theme onto the tab becoming displayed, and takes it
+                                // off the one being left, before either paints (spec §4.8).
+                                createEffect(() => setThemeScopeActive(tabEls.get(tid), tid === displayTabId()));
                                 return (
                                 <div
-                                    ref={(el) => tabEls.set(tid, el)}
-                                    class="flex flex-row h-full w-full" data-theme-scope={tid === displayTabId() ? "" : undefined}
+                                    ref={(el) => { tabEls.set(tid, el); el.setAttribute("data-theme-tab", ""); setThemeScopeActive(el, tid === displayTabId()); }}
+                                    class="flex flex-row h-full w-full"
                                     style={{
                                         // Absolutely positioned, stacked on top of each other,
                                         // filling the relative-positioned parent above — NOT a

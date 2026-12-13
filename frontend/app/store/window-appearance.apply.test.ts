@@ -61,7 +61,7 @@ vi.mock("./services", () => ({
 import * as configModule from "./config-signals";
 import { ObjectService } from "./services";
 import * as identityModule from "./window-identity";
-import { __resetWindowThemeForTests, applyTheme, currentWindowTheme, settledWindowTheme, syncWindowTheme } from "./window-appearance";
+import { __resetWindowThemeForTests, applyTheme, currentWindowTheme, setThemeScopeActive, settledWindowTheme, syncWindowTheme } from "./window-appearance";
 
 type IdentityMock = typeof identityModule & { __setMuxWindow: (w: { meta?: Record<string, unknown> }) => void };
 type ConfigMock = typeof configModule & { __setSettings: (s: Record<string, unknown>) => void };
@@ -123,7 +123,29 @@ describe("scoped first frame (section 4.8)", () => {
             tab.remove();
         }
     });
+
+    it("a tab shown between the click and the hoist is themed before it paints, and the one left keeps none", async () => {
+        const first = document.createElement("div");
+        const second = document.createElement("div");
+        document.body.append(first, second);
+        try {
+            setThemeScopeActive(first, true);
+            applyTheme("omarchy-lupine");
+            expect(first.getAttribute("data-theme")).toBe("omarchy-lupine");
+            setThemeScopeActive(first, false);
+            setThemeScopeActive(second, true);
+            expect(second.getAttribute("data-theme")).toBe("omarchy-lupine");
+            expect(first.hasAttribute("data-theme")).toBe(false);
+            await paint();
+            expect(second.hasAttribute("data-theme")).toBe(false);
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+        } finally {
+            first.remove();
+            second.remove();
+        }
+    });
 });
+
 describe("applyTheme (phase A and phase B)", () => {
     it("writes the CSS theme in the click, settles the JS theme after the paint, then writes it once", async () => {
         applyTheme("omarchy-nord");
