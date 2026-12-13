@@ -15,6 +15,8 @@
 // SPEC_AGENT_TURN_MODEL_AND_LIVE_STATUS_2026_10_08.md §6.10,
 // SPEC_LONG_RUNNING_ACTIVITY_ANIMATIONS_2026_11_02.md §3.
 
+import { attentionPeriod, onAttention } from "@/app/attention/attention";
+
 export const TICKER_MS = 120;
 
 interface Subscriber {
@@ -26,6 +28,7 @@ interface Subscriber {
 const subscribers = new Set<Subscriber>();
 let ticks = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
+let stopAttention: (() => void) | undefined;
 let failures = 0;
 
 /** A mark more than this many ticks behind the clock has stopped following it (about a second). */
@@ -48,28 +51,48 @@ function advance(): void {
     }
 }
 
+/** (Re)start the timer at the pace the window's attention allows: TICKER_MS while the window is in use, slower
+ *  while it is only watched, none while it is hidden (attention.ts). */
+function restartTimer(): void {
+    if (timer !== undefined) clearInterval(timer);
+    timer = undefined;
+    if (subscribers.size === 0) return;
+    const period = attentionPeriod(TICKER_MS);
+    if (period != null) timer = setInterval(advance, period);
+}
+
 /**
  * Call `draw(tick)` on every tick until the returned function is called. The first subscriber starts the timer;
- * the last one stops it and resets the tick, so the next animation starts from its first frame.
+ * the last one stops it and resets the tick, so the next animation starts from its first frame. While the window
+ * is hidden the timer is off, and coming back draws one frame at once, so no mark waits a period to catch up.
  */
 export function subscribeFrames(draw: (tick: number) => void): () => void {
     const sub: Subscriber = { draw, drawn: ticks };
     subscribers.add(sub);
-    if (subscribers.size === 1) timer = setInterval(advance, TICKER_MS);
+    if (subscribers.size === 1) {
+        stopAttention = onAttention((next, prev) => {
+            restartTimer();
+            if (prev === "away" && next !== "away") advance();
+        });
+        restartTimer();
+    }
     return () => {
         if (!subscribers.delete(sub)) return;
         if (subscribers.size === 0) {
-            clearInterval(timer);
+            if (timer !== undefined) clearInterval(timer);
             timer = undefined;
+            stopAttention?.();
+            stopAttention = undefined;
             ticks = 0;
         }
     };
 }
 
 /** The marks animating now, how many of them are behind the clock, and the clock's tick: two readings a minute
- *  apart with the same tick and marks above zero mean the timer itself stopped. */
-export function markHealth(): { marks: number; frozen: number; tick: number } {
+ *  apart with the same tick and marks above zero mean the timer itself stopped (unless the window is hidden, when
+ *  it is stopped on purpose: `paused`). */
+export function markHealth(): { marks: number; frozen: number; tick: number; paused: boolean } {
     let frozen = 0;
     for (const sub of subscribers) if (sub.drawn < ticks - FROZEN_AFTER_TICKS) frozen++;
-    return { marks: subscribers.size, frozen, tick: ticks };
+    return { marks: subscribers.size, frozen, tick: ticks, paused: subscribers.size > 0 && timer === undefined };
 }

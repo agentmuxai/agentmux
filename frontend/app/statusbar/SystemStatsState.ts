@@ -4,6 +4,7 @@
 // The status bar's system readouts, the state: the latest system-info reading, the drives in it, and whether the
 // per-core CPU and per-drive Disk panels are open.
 
+import { attentionLevel, onAttention } from "@/app/attention/attention";
 import { onMuxEvent } from "@/app/store/mps";
 import { flightRecorder } from "@/perf/flight-recorder";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -57,34 +58,52 @@ export function createSystemStats() {
     const dismissLowDisk = () => setLowDiskOpen(false);
 
     onMount(() => {
+        // The readouts are drawn for a person looking: while the window is hidden a reading is kept, not drawn
+        // (a status bar redraw each second is style and layout for nobody), and the newest one is drawn the moment
+        // the window is back. The low-disk watch below still sees every reading.
+        let held: Record<string, number> | null = null;
+        const show = (vals: Record<string, number>, volumes: DiskVolume[]) => {
+            setStats({
+                cpu: vals["cpu"] ?? 0,
+                gpu: vals["gpu"] != null ? vals["gpu"] : null,
+                gpuMem: vals["gpu:mem"] != null ? vals["gpu:mem"] : null,
+                memUsed: vals["mem:used"] ?? 0,
+                memTotal: vals["mem:total"] ?? 0,
+                commitUsed: vals["mem:commit:used"] ?? 0,
+                commitTotal: vals["mem:commit:total"] ?? 0,
+                diskRead: vals["disk:read"] ?? 0,
+                diskWrite: vals["disk:write"] ?? 0,
+                netSent: vals["net:bytessent"] ?? 0,
+                netRecv: vals["net:bytesrecv"] ?? 0,
+                watchVolumeFreeGb: vals["disk:watch:free_gb"] ?? null,
+                watchVolumeFreePct: vals["disk:watch:free_pct"] ?? null,
+                // Presence, not truthiness: an ABSENT key means "not
+                // Windows", which is a different state from an explicit
+                // false (fixed-size page file). Collapsing them mutes the
+                // pill everywhere off Windows.
+                pagefileSystemManaged:
+                    vals["disk:pagefile_system_managed"] != null ? vals["disk:pagefile_system_managed"] > 0 : null,
+            });
+            setDiskVolumes(volumes);
+        };
+        const stopAttention = onAttention((next, prev) => {
+            if (prev === "away" && next !== "away" && held) {
+                const vals = held;
+                held = null;
+                show(vals, parseDiskVolumes(vals));
+            }
+        });
         const unsub = onMuxEvent(
             WpsEvent.SysInfo,
             (data) => {
                 const vals = data.values;
                 flightRecorder()?.host(vals["cpu"] ?? 0, { srv: vals["proc:srv:cpu"], cef: vals["proc:cef:cpu"] });
-                setStats({
-                    cpu: vals["cpu"] ?? 0,
-                    gpu: vals["gpu"] != null ? vals["gpu"] : null,
-                    gpuMem: vals["gpu:mem"] != null ? vals["gpu:mem"] : null,
-                    memUsed: vals["mem:used"] ?? 0,
-                    memTotal: vals["mem:total"] ?? 0,
-                    commitUsed: vals["mem:commit:used"] ?? 0,
-                    commitTotal: vals["mem:commit:total"] ?? 0,
-                    diskRead: vals["disk:read"] ?? 0,
-                    diskWrite: vals["disk:write"] ?? 0,
-                    netSent: vals["net:bytessent"] ?? 0,
-                    netRecv: vals["net:bytesrecv"] ?? 0,
-                    watchVolumeFreeGb: vals["disk:watch:free_gb"] ?? null,
-                    watchVolumeFreePct: vals["disk:watch:free_pct"] ?? null,
-                    // Presence, not truthiness: an ABSENT key means "not
-                    // Windows", which is a different state from an explicit
-                    // false (fixed-size page file). Collapsing them mutes the
-                    // pill everywhere off Windows.
-                    pagefileSystemManaged:
-                        vals["disk:pagefile_system_managed"] != null ? vals["disk:pagefile_system_managed"] > 0 : null,
-                });
                 const volumes = parseDiskVolumes(vals);
-                setDiskVolumes(volumes);
+                if (attentionLevel() === "away") held = vals;
+                else {
+                    held = null;
+                    show(vals, volumes);
+                }
                 if (!hostHas("hostHealthSignals")) {
                     const reading = readingFromSysinfo(vals);
                     if (reading) {
@@ -101,6 +120,9 @@ export function createSystemStats() {
             },
             "local"
         );
+        onCleanup(() => {
+            stopAttention();
+        });
         onCleanup(() => unsub?.());
     });
 

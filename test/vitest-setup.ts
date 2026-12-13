@@ -42,3 +42,10 @@ if (typeof window.matchMedia !== "function") {
             dispatchEvent: () => false,
         }) as MediaQueryList;
 }
+
+// jsdom's page never has focus, and the app reads that as a window that is only watched, not in use: its spinners and
+// one-second counters then run slower (attention.ts). A test of a clock or a counter means the window in use, so the
+// page has focus here; a test of focus or of a window that is not in use sets it itself (`vi.spyOn(document, "hasFocus")`).
+if (typeof document !== "undefined") {
+    Object.defineProperty(document, "hasFocus", { configurable: true, writable: true, value: () => true });
+}
