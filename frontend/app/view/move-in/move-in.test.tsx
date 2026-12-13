@@ -123,6 +123,7 @@ describe("MoveInView dry run", () => {
         const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");
         expect(scss).toContain("flex: 1 1 auto;");
+        expect(scss).toContain("white-space: nowrap;");
     });
 
     it("registers as a native pane tab with its label and icon", () => {

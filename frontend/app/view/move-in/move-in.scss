@@ -179,6 +179,8 @@
     text-align: left;
     vertical-align: top;
     border-bottom: 1px solid var(--border-color);
+    // The count, the date range and the size are one value each: they never wrap inside a cell.
+    white-space: nowrap;
 }
 
 .move-in-table thead th {
