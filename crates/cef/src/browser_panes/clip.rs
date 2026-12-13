@@ -9,9 +9,9 @@
 //! — see that module's doc comment. What a Views pane shows under an overlay
 //! on Windows and Linux is `views_clip`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
-#[cfg(target_os = "windows")]
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 
 use cef::*;
 
@@ -26,6 +26,11 @@ use super::overlay_holes;
 /// never the one built for the size it had.
 #[cfg(target_os = "windows")]
 static HWND_OVERLAYS: LazyLock<parking_lot::Mutex<HashMap<String, Vec<(i32, i32, i32, i32)>>>> = LazyLock::new(Default::default);
+
+/// The passive flag of each rect last published for a window (`AppState::pane_overlay_rects`). macOS reads it to know
+/// which overlays take the keyboard (`overlay_holes::takes_keys`), and a pane that becomes live under an overlay is cut
+/// again from the rects last published for its window (`apply_published_overlays`, task #50045).
+static OVERLAY_PASSIVE: LazyLock<parking_lot::Mutex<HashMap<String, Vec<bool>>>> = LazyLock::new(Default::default);
 
 /// The args of `browser_panes_set_overlay_clip`: the window the rects belong to, the rects themselves (in that
 /// window's client pixels), and which of them are passive (a toast). Shared by the HTTP handler (`ipc.rs`) and the
@@ -457,9 +462,7 @@ impl BrowserPaneManager {
             .pane_overlay_rects
             .lock()
             .insert(window_label.to_string(), overlay_rects.to_vec());
-        state
-            .pane_overlay_passive
-            .lock()
+        OVERLAY_PASSIVE.lock()
             .insert(window_label.to_string(), passive.to_vec());
 
         let mut task = SetPaneOverlayClipViewsTask::new(
@@ -806,9 +809,7 @@ pub(crate) fn apply_overlay_clip_on_ui_thread(
         .pane_overlay_rects
         .lock()
         .insert(window_label.to_string(), overlay_rects.to_vec());
-    state
-        .pane_overlay_passive
-        .lock()
+    OVERLAY_PASSIVE.lock()
         .insert(window_label.to_string(), passive.to_vec());
     apply_overlay_clip_views(state, window_label, overlay_rects, passive);
     true
@@ -830,6 +831,6 @@ pub(crate) fn apply_published_overlays(state: &Arc<AppState>, window_label: &str
     if rects.is_empty() {
         return;
     }
-    let passive = state.pane_overlay_passive.lock().get(window_label).cloned().unwrap_or_default();
+    let passive = OVERLAY_PASSIVE.lock().get(window_label).cloned().unwrap_or_default();
     apply_overlay_clip_views(state, window_label, &rects, &passive);
 }

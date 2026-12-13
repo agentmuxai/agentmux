@@ -473,12 +473,6 @@ pub struct AppState {
     pub pane_overlay_rects:
         Mutex<std::collections::HashMap<String, Vec<(i32, i32, i32, i32)>>>,
 
-    /// The passive flag of each rect in `pane_overlay_rects`, by the same window key. macOS reads it to know which
-    /// overlays take the keyboard (`overlay_holes::takes_keys`), and a pane that becomes live under an overlay is cut
-    /// again from the rects last published for its window (`clip::apply_published_overlays`).
-    pub pane_overlay_passive:
-        Mutex<std::collections::HashMap<String, Vec<bool>>>,
-
     /// Windows only — last-applied clip signature per pane *label*, so
     /// `BrowserPaneManager::set_pane_overlay_clip` can skip a redundant
     /// `SetWindowRgn` + `InvalidateRect` when a pane's computed region is
@@ -768,7 +762,6 @@ impl Default for AppState {
             browser_pane_overlays: Mutex::new(HashMap::new()),
             browser_pane_physical_rects: Mutex::new(HashMap::new()),
             pane_overlay_rects: Mutex::new(HashMap::new()),
-            pane_overlay_passive: Mutex::new(HashMap::new()),
             pending_overlay_destroy: Mutex::new(HashMap::new()),
             #[cfg(target_os = "macos")]
             browser_pane_overlay_wnums: Mutex::new(HashMap::new()),
