@@ -13,7 +13,8 @@ import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { openLink } from "@/app/store/misc-utils";
-import { For, Show, type JSX } from "solid-js";
+import { ByKeyOf, shallowEqual } from "@/app/util/by-key";
+import { Show, type JSX } from "solid-js";
 import type { AtlasTask, NodeTasks } from "./atlas-work";
 
 /** How many tasks the agent has, in the node's name line. */
@@ -79,7 +80,10 @@ function TaskLine(props: { task: AtlasTask }): JSX.Element {
 export function NodeTasksList(props: { tasks: NodeTasks }): JSX.Element {
     return (
         <ul class="atlas-node__tasks" data-testid="atlas-node-tasks">
-            <For each={props.tasks.shown}>{(task) => <TaskLine task={task} />}</For>
+            {/* By task number: a refetch makes every task a new object, and a line that is made again loses its hover and focus. */}
+            <ByKeyOf each={props.tasks.shown} keyOf={(task) => String(task.num)} same={shallowEqual}>
+                {(task) => <TaskLine task={task()} />}
+            </ByKeyOf>
             <Show when={props.tasks.more > 0}>
                 <li class="atlas-node__task-line atlas-node__more" data-testid="atlas-node-more">
                     {t("atlas.node.moreTasks", { n: props.tasks.more })}
