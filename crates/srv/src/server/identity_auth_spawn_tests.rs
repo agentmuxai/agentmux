@@ -157,11 +157,9 @@ async fn a_sign_in_url_is_surfaced_while_the_cli_runs_and_cancelling_stops_it() 
     }
 }
 
-/// Whether `pid` is a live process (a zombie, not yet reaped, is gone).
+/// Whether `pid` is a live process.
 fn alive(pid: &str) -> bool {
-    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
-    let stat = String::from_utf8_lossy(&out.stdout);
-    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    crate::backend::reactive::registry::pid_alive(pid.parse().unwrap())
 }
 
 /// #49968: a harness that starts its sign-in through a wrapper leaves the real process, which holds the callback port,
