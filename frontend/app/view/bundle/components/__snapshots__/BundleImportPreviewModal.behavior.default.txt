@@ -11,10 +11,10 @@
   <div class="modal-panel-body bundle-import-preview-body">
     <label class="bundle-import-field">
       <span class="bundle-import-field-label">
-        "Bundle name"
+        "Instruction set name"
       <input type="text" class="bundle-import-input" value="Release kit">
       <div class="bundle-import-hint">
-        "A bundle named this already exists."
+        "An instruction set named this already exists."
         <button type="button" class="ui-button ui-tone-accent ui-button--link">
           "Use "Release kit (2)" instead"
     <section class="bundle-import-section">
@@ -162,7 +162,7 @@
       <h3 class="bundle-import-section-title">
         "Not imported: MCP servers"
       <div class="bundle-import-hint">
-        "Bundles don't carry MCP servers. Add these in Connectors and bind them to the agents that need them."
+        "Instruction sets don't carry MCP servers. Add these in Connectors and bind them to the agents that need them."
       <div class="bundle-import-checkbox-row">
         <span class="bundle-import-item-name">
           "github"

@@ -12,7 +12,7 @@
  *  - a duplicate-name refusal is shown in words; any other error as is
  *  - there's no account field: the provider's first account is sent
  *    (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6)
- *  - the Bundles field starts empty and sends the picks in order
+ *  - there is no instruction sets (bundles) field: a new agent is created with an empty list
  *  - the Create button is disabled while creating, and until the accounts
  *    and the provider have loaded
  *  - onBusyChange follows the create
@@ -181,13 +181,11 @@ describe("AgentCreateForm", () => {
         const form = container.querySelector(".agent-create-form")!;
         const footer = container.querySelector('[data-testid="form-footer"]') as HTMLElement;
         const actions = container.querySelector(".agent-create-actions") as HTMLElement;
-        const bundles = container.querySelector('[data-testid="create-from-template-bundles"]') as HTMLElement;
         const order = [...form.children];
         expect(footer).toBeTruthy();
         expect(actions).toBeTruthy();
         expect(order[order.length - 1]).toBe(actions);
         expect(order[order.length - 2]).toBe(footer);
-        expect(order.indexOf(footer)).toBeGreaterThan(order.indexOf(bundles));
     });
 
     it("Enter does not submit an empty name", async () => {
@@ -227,7 +225,7 @@ describe("AgentCreateForm", () => {
             name: "Mary",
             // The first account for the template's provider.
             identity_id: "id-work",
-            // No bundle is picked for the user.
+            // A new agent starts with no instruction sets.
             memory_id: "",
             bundle_ids: [],
             // No Docker → runtime defaults to host (never a mode that can't
@@ -720,47 +718,17 @@ describe("AgentCreateForm", () => {
             expect((await submitAndGetPayload()).identity_id).toBe("");
         });
 
-        it("has no account field, and a Bundles field", async () => {
+        it("has no account field and no field for instruction sets (bundles)", async () => {
             renderForm();
             await flush();
             expect(screen.queryByTestId("create-from-template-identity-select")).toBeNull();
             expect(screen.queryByText("Identity")).toBeNull();
-            expect(screen.getByRole("group", { name: "Bundles" })).toBeTruthy();
+            expect(screen.queryByRole("group", { name: /Bundles|Instruction sets/ })).toBeNull();
+            expect(screen.queryByTestId("create-from-template-bundles")).toBeNull();
+            // The list is not even fetched: the form never offers one.
+            expect(RpcApi.ListBundlesCommand).not.toHaveBeenCalled();
         });
 
-        it("offers only real bundles: no blank or system ones", async () => {
-            vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([
-                { id: "mem-notes", name: "Notes", is_blank: false } as any,
-                { id: "mem-blank", name: "Blank", is_blank: true } as any,
-                { id: "mem-system", name: "Workspace policy", is_system: true } as any,
-            ]);
-            renderForm();
-            await settle();
-            const add = screen.getByTestId("bundle-list-editor-add") as HTMLSelectElement;
-            expect(Array.from(add.options).filter((o) => o.value).map((o) => o.value)).toEqual(["mem-notes"]);
-        });
-
-        it("sends the bundles picked, in order", async () => {
-            vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([
-                { id: "mem-notes", name: "Notes", is_blank: false } as any,
-                { id: "mem-style", name: "Style", is_blank: false } as any,
-            ]);
-            renderForm();
-            await settle();
-            const add = () => screen.getByTestId("bundle-list-editor-add") as HTMLSelectElement;
-            const real = Array.from(add().options).filter((o) => o.value).map((o) => o.value);
-            expect(real).toEqual(["mem-notes", "mem-style"]);
-            // Pick every bundle, then move the last to the front.
-            for (const value of real) fireEvent.change(add(), { target: { value } });
-            const ups = screen.getAllByRole("button", { name: "Move up" });
-            fireEvent.click(ups[ups.length - 1]);
-
-            fireEvent.input(nameInput(), { target: { value: "Mary" } });
-            const payload = await submitAndGetPayload();
-            expect(payload.bundle_ids).toEqual(["mem-style", "mem-notes"]);
-            // The first pick is echoed back for the launch's record.
-            expect(payload.memory_id).toBe("mem-style");
-        });
     });
 
     // The model list reads through getProvider(), so a label refreshed from

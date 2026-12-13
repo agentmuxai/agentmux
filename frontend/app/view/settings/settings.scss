@@ -911,6 +911,18 @@
     color: var(--secondary-text-color);
 }
 
+// Instruction sets (sections/instruction-sets.tsx): the list-and-detail manager, in a box of its own height so the
+// list scrolls inside the section instead of stretching it (the manager fills its parent).
+.settings-instruction-sets {
+    height: 32rem;
+    max-height: 70vh;
+    min-height: 16rem;
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
 // Outdated agent ids (sections/fork-slug-migration.tsx): the status line and
 // "Update them", the plan's list, what blocks it, and the report.
 .setting-fork-slugs-description,

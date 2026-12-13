@@ -141,7 +141,7 @@ pub(crate) fn resolve_bundle_components(
 ) -> Result<ResolvedComponents, String> {
     let skills: Vec<crate::backend::storage::Skill> = mstore
         .bundle_skill_list(identity_store, bundle_id)
-        .map_err(|e| format!("failed to resolve bundle skills: {e}"))?
+        .map_err(|e| format!("failed to resolve instruction set skills: {e}"))?
         .into_iter()
         .filter(|item| item.bound_to_bundle)
         .map(|item| item.skill)

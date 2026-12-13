@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
     dev: true,
     keyCommands: new Map<string, (e: unknown) => boolean>(),
     openBackdropMenu: vi.fn(),
-    openMemory: vi.fn(() => Promise.resolve()),
+    openInstructionSets: vi.fn(() => Promise.resolve()),
 }));
 vi.mock("@/app/store/block-component-registry", () => ({
     getFocusedBlockId: () => (h.view ? "b1" : undefined),
@@ -18,7 +18,7 @@ vi.mock("@/app/store/block-component-registry", () => ({
 vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => h.dev }));
 vi.mock("@/app/store/keymodel-dispatch", () => ({ keyCommands: h.keyCommands }));
 vi.mock("@/app/backdrop/backdrop-menu", () => ({ openBackdropMenu: h.openBackdropMenu }));
-vi.mock("@/app/store/section-panes", () => ({ openMemory: h.openMemory }));
+vi.mock("@/app/store/section-panes", () => ({ openInstructionSets: h.openInstructionSets }));
 
 import { isCommandAvailable } from "./command-registry";
 import { keyCommandEntries } from "./palette-key-commands";
@@ -102,11 +102,11 @@ describe("the pane-scoped commands", () => {
     });
 });
 
-describe("Backdrop… and Bundles", () => {
+describe("Backdrop… and Instruction sets", () => {
     beforeEach(() => {
         h.view = undefined;
         h.openBackdropMenu.mockClear();
-        h.openMemory.mockClear();
+        h.openInstructionSets.mockClear();
     });
 
     it("offers Backdrop… only for a pane that takes one, and opens its backdrop menu", () => {
@@ -118,8 +118,11 @@ describe("Backdrop… and Bundles", () => {
         expect(h.openBackdropMenu).toHaveBeenCalledWith("b1");
     });
 
-    it("opens Memory on its Bundles section", () => {
-        void entry("open:bundles").execute();
-        expect(h.openMemory).toHaveBeenCalledWith("bundles");
+    it("opens the instruction sets in Settings, and is found by the old name too", () => {
+        const e = entry("open:bundles");
+        expect(e.label).toBe("Open Instruction sets");
+        expect(e.keywords).toContain("bundles");
+        void e.execute();
+        expect(h.openInstructionSets).toHaveBeenCalledTimes(1);
     });
 });

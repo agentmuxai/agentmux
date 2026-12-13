@@ -19,7 +19,7 @@ export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 export const MEMORY_AGENT_KEY = "memory:agent";
 
 export type ConnectorsSection = "accounts" | "mcp" | "remotes";
-export type MemorySection = "global" | "personal" | "dreams" | "skills" | "bundles";
+export type MemorySection = "global" | "personal" | "dreams" | "skills";
 
 /** Connectors' sections, as its manifest declares them; the instance adds each one's component. */
 export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
@@ -39,12 +39,6 @@ export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
         { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "brain", get tooltip() { return t("sections.memory.personalTip"); } },
         { id: "dreams", get label() { return t("deeplinks.places.memory.dreams"); }, icon: "moon", get tooltip() { return t("sections.memory.dreamsTip"); } },
         { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "wand-magic-sparkles" },
-        {
-            id: "bundles",
-            get label() { return t("deeplinks.places.memory.bundles"); },
-            icon: "layer-group",
-            get tooltip() { return t("sections.memory.bundlesTip"); },
-        },
     ],
 };
 
@@ -60,6 +54,14 @@ export async function openConnectors(section: ConnectorsSection = "accounts"): P
 export async function openMemory(section: MemorySection = "global", opts?: { agentId?: string }): Promise<void> {
     const params = opts?.agentId ? { agent: opts.agentId } : undefined;
     await openDestination({ view: MEMORY_VIEW, place: "section", values: { section }, params }, PERSON);
+}
+
+/** The Settings row that holds the instruction sets (agents.instruction_sets in instruction-sets.tsx). */
+export const INSTRUCTION_SETS_ANCHOR = "agents.instruction_sets";
+
+/** Opens Settings > Agents at its Advanced group, where the instruction sets (the stored "bundles") are made, ordered, imported and exported. */
+export async function openInstructionSets(): Promise<void> {
+    await openDestination({ view: "settings", place: "section", values: { section: "agents" }, anchor: INSTRUCTION_SETS_ANCHOR }, PERSON);
 }
 
 const PERSON = { source: { kind: "person", via: "click" } } as const;

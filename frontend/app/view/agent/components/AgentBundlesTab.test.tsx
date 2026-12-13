@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const listBundles = vi.fn();
 const getAgentBundles = vi.fn();
 const setAgentBundles = vi.fn();
-const openMemory = vi.fn();
+const openInstructionSets = vi.fn();
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -23,7 +23,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/section-panes", () => ({
-    openMemory: (...args: unknown[]) => openMemory(...args),
+    openInstructionSets: (...args: unknown[]) => openInstructionSets(...args),
 }));
 
 import { AgentBundlesTab } from "./AgentBundlesTab";
@@ -65,7 +65,7 @@ describe("AgentBundlesTab", () => {
             .mockImplementation(async (_c: unknown, d: { bundle_ids: string[] }) => ({
                 bundle_ids: d.bundle_ids,
             }));
-        openMemory.mockReset();
+        openInstructionSets.mockReset();
     });
 
     afterEach(() => cleanup());
@@ -114,28 +114,28 @@ describe("AgentBundlesTab", () => {
     it("names a listed bundle that was deleted, so it can be removed", async () => {
         getAgentBundles.mockResolvedValue({ bundle_ids: ["gone"] });
         render(() => <AgentBundlesTab agentId="agent-1" />);
-        await waitFor(() => expect(names()).toEqual(["Deleted bundle"]));
+        await waitFor(() => expect(names()).toEqual(["Deleted instruction set"]));
     });
 
-    it("closes the modal it is hosted in, and before opening Memory → Bundles", async () => {
+    it("closes the modal it is hosted in, and before opening the instruction sets in Settings", async () => {
         const onClose = vi.fn();
         render(() => <AgentBundlesTab agentId="agent-1" onClose={onClose} />);
-        fireEvent.click(await screen.findByText("Memory → Bundles"));
+        fireEvent.click(await screen.findByText("Settings → Agents → Advanced → Instruction sets"));
         expect(onClose).toHaveBeenCalledTimes(1);
-        expect(openMemory).toHaveBeenCalledWith("bundles");
+        expect(openInstructionSets).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getByRole("button", { name: "Close" }));
         expect(onClose).toHaveBeenCalledTimes(2);
     });
 
     it("has no Close button outside a modal", async () => {
         render(() => <AgentBundlesTab agentId="agent-1" />);
-        await screen.findByText("Memory → Bundles");
+        await screen.findByText("Settings → Agents → Advanced → Instruction sets");
         expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     });
 
-    it("links to Memory → Bundles for editing", async () => {
+    it("links to the instruction sets in Settings for editing", async () => {
         render(() => <AgentBundlesTab agentId="agent-1" />);
-        fireEvent.click(await screen.findByText("Memory → Bundles"));
-        expect(openMemory).toHaveBeenCalledWith("bundles");
+        fireEvent.click(await screen.findByText("Settings → Agents → Advanced → Instruction sets"));
+        expect(openInstructionSets).toHaveBeenCalledTimes(1);
     });
 });

@@ -15,6 +15,8 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
 
 import { VIEW_PRESETS } from "@/app/view/agent/virtualization/verbosity";
+// The instruction sets manager needs the pane's modal layer; this test is about the rows around it.
+vi.mock("@/app/view/bundle/bundle-manager", () => ({ BundleManager: () => null }));
 import { AGENTS_SETTINGS, AgentsSection } from "./agents-section";
 
 const group = (name: string) => screen.getByRole("radiogroup", { name });

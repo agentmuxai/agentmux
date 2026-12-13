@@ -17,7 +17,7 @@ import { Button, CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { openMemory } from "@/app/store/section-panes";
+import { openInstructionSets } from "@/app/store/section-panes";
 import { BundleListEditor } from "./BundleListEditor";
 import "./AgentPrimitiveModal.scss";
 
@@ -86,7 +86,7 @@ export const AgentBundlesTab = (props: AgentBundlesTabProps): JSX.Element => {
                         density="compact"
                         onClick={() => {
                             props.onClose?.();
-                            void openMemory("bundles");
+                            void openInstructionSets();
                         }}
                     >
                         {t("agentBundlesTab.memoryBundles")}

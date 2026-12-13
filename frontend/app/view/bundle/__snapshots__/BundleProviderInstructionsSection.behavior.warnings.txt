@@ -8,8 +8,8 @@
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key has no usable path segment."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="../up">
@@ -17,8 +17,8 @@
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot contain a ".." segment."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="/abs">
@@ -26,14 +26,14 @@
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot start with a path separator."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="a/b">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="first">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="first">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="a\\b">
@@ -41,13 +41,13 @@
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Two keys resolve to the same export path — only one of them survives export."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="second">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="second">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="b-claude">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="be brief">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="be brief">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="has:colon">
@@ -55,14 +55,14 @@
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot contain a colon."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="plain">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="fine">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="fine">
     <datalist id="abf-known-providers">
       <option value="alpha">
       <option value="mid">
@@ -82,8 +82,8 @@ focusWhenRendered input ""
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key has no usable path segment."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="../up">
@@ -91,8 +91,8 @@ focusWhenRendered input ""
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot contain a ".." segment."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="/abs">
@@ -100,14 +100,14 @@ focusWhenRendered input ""
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot start with a path separator."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="a/b">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="first">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="first">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="a\\b">
@@ -115,13 +115,13 @@ focusWhenRendered input ""
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Two keys resolve to the same export path — only one of them survives export."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="second">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="second">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="b-claude">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="be brief">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="be brief">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="has:colon">
@@ -129,14 +129,14 @@ focusWhenRendered input ""
           "Remove"
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot contain a colon."
-        "It will still be saved, but skipped when this bundle is exported."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="x">
+        "It will still be saved, but skipped when this instruction set is exported."
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="x">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="plain">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="fine">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="fine">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="">
@@ -145,7 +145,7 @@ focusWhenRendered input ""
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot be empty."
         "This row will not be saved until you name it."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="">
     <datalist id="abf-known-providers">
       <option value="alpha">
       <option value="mid">

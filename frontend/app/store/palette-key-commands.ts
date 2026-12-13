@@ -22,7 +22,7 @@ import { openBackdropMenu } from "@/app/backdrop/backdrop-menu";
 import { getBlockComponentModel, getFocusedBlockId } from "@/app/store/block-component-registry";
 import type { CommandEntry } from "@/app/store/command-registry";
 import { devModeOn } from "@/app/store/dev-mode";
-import { openMemory } from "@/app/store/section-panes";
+import { openInstructionSets } from "@/app/store/section-panes";
 
 /** The view type of the focused pane, if one has focus. */
 function focusedView(): string | undefined {
@@ -148,7 +148,7 @@ function paneRowEntry(row: KeyBindingRow, pane: KeyPane | "term"): CommandEntry 
     };
 }
 
-/** Backdrop… and Bundles: entries the pane menu and the Memory pane had alone. */
+/** Backdrop… and Instruction sets: entries the pane menu and the Settings pane had alone. */
 function placeEntries(): CommandEntry[] {
     return [
         {
@@ -165,13 +165,13 @@ function placeEntries(): CommandEntry[] {
             get label() { return t("cmd.open.bundles"); },
             category: "Open",
             icon: "box-archive",
-            keywords: "bundle agents import export abf memory",
-            execute: () => void openMemory("bundles"),
+            keywords: "instruction sets bundle bundles agents import export abf agentmux file",
+            execute: () => void openInstructionSets(),
         },
     ];
 }
 
-/** Every entry this file adds: the global key commands, the pane-scoped rows, Backdrop… and Bundles. */
+/** Every entry this file adds: the global key commands, the pane-scoped rows, Backdrop… and Instruction sets. */
 export function keyCommandEntries(): CommandEntry[] {
     return [...KEY_COMMANDS.map(specEntry), ...paneRowEntries(), ...placeEntries()];
 }
