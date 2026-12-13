@@ -26,6 +26,13 @@ const MAX_EXPORT_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_DEPTH: usize = 10_000;
 
 pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
+    let mut out = Vec::new();
+    parse_into(path, &mut |session| out.push(session))?;
+    Ok(out)
+}
+
+/// One conversation at a time, so a large export is never held as a list of sessions.
+pub fn parse_into(path: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
     let text = source(path)?;
     let value: Value = serde_json::from_str(&text).map_err(|e| format!("not readable as JSON: {e}"))?;
     let conversations: Vec<Value> = match value {
@@ -39,7 +46,7 @@ pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
     if conversations.is_empty() {
         return Err("the export holds no conversations".to_string());
     }
-    let mut out = Vec::new();
+    let mut any = false;
     for (index, conversation) in conversations.iter().enumerate() {
         let id = conversation
             .get("id")
@@ -57,12 +64,13 @@ pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
             continue;
         }
         session.started_ms = session.started_ms.or_else(|| ms_of(conversation.get("create_time")));
-        out.push(session);
+        f(session);
+        any = true;
     }
-    if out.is_empty() {
+    if !any {
         return Err("no conversation in this export could be read".to_string());
     }
-    Ok(out)
+    Ok(())
 }
 
 /// ChatGPT's tree: walk from the root through each node's `children`, so the messages come out in the order

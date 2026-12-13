@@ -22,6 +22,13 @@ pub fn session_sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 pub fn parse(db: &Path) -> Result<Vec<Session>, String> {
+    let mut out = Vec::new();
+    parse_into(db, &mut |session| out.push(session))?;
+    Ok(out)
+}
+
+/// One session at a time, so a database with many sessions is never held whole.
+pub fn parse_into(db: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
     let sqlite = open_sqlite(db)?;
     let conn = &sqlite.conn;
     if !has_table(conn, "session")? || !has_table(conn, "message")? {
@@ -44,7 +51,6 @@ pub fn parse(db: &Path) -> Result<Vec<Session>, String> {
             ))
         })
         .map_err(|e| format!("the session table could not be read: {e}"))?;
-    let mut out = Vec::new();
     for row in rows {
         let (id, directory, created, updated, worktree) = row.map_err(|e| format!("a session row is unreadable: {e}"))?;
         let mut session = blank(Tool::OpenCode, db, id);
@@ -53,10 +59,10 @@ pub fn parse(db: &Path) -> Result<Vec<Session>, String> {
         session.ended_ms = updated;
         read_messages(conn, &mut session)?;
         if !session.messages.is_empty() {
-            out.push(session);
+            f(session);
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// A session's messages in order, each with the text its parts carry.
@@ -181,6 +187,13 @@ mod tests {
         assert_eq!((s.messages[0].role, s.messages[0].text.as_str()), (Role::User, "fix this"));
         assert_eq!(s.messages[1].text, "done");
         assert_eq!((s.messages[2].role, s.messages[2].tool.as_deref()), (Role::Tool, Some("bash")));
+        // Read from a copy: no -wal or -shm is written beside the source.
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["opencode.db"], "{names:?}");
     }
 
     #[test]

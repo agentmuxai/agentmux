@@ -9,65 +9,65 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{blank, ms_of, push, records, session_id_of, text_of};
+use super::{blank, for_each_record, ms_of, push, session_id_of, text_of};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
 pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
     let mut session = blank(Tool::Codex, path, session_id_of(Tool::Codex, path));
-    for (_, record) in records(path)? {
-        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
-        let payload = record.get("payload").unwrap_or(&Value::Null);
-        let at = ms_of(record.get("timestamp"));
-        match kind {
-            "session_meta" => {
-                // Newer builds name the session twice; `session_id` is the one the tool keeps.
-                let id = payload
-                    .get("session_id")
-                    .or_else(|| payload.get("id"))
-                    .and_then(Value::as_str);
-                if let Some(id) = id {
-                    session.session_id = id.to_string();
-                }
-                if session.cwd.is_none() {
-                    session.cwd = payload.get("cwd").and_then(Value::as_str).map(str::to_string);
-                }
-            }
-            "turn_context" => {
-                if session.cwd.is_none() {
-                    session.cwd = payload.get("cwd").and_then(Value::as_str).map(str::to_string);
-                }
-            }
-            "response_item" => match payload.get("type").and_then(Value::as_str) {
-                Some("message") => {
-                    let role = match payload.get("role").and_then(Value::as_str) {
-                        Some("assistant") => Role::Assistant,
-                        Some("user") => Role::User,
-                        Some("system" | "developer") => Role::System,
-                        _ => continue,
-                    };
-                    push(&mut session, role, text_of(payload.get("content").unwrap_or(&Value::Null)), None, at);
-                }
-                Some("function_call" | "custom_tool_call" | "local_shell_call") => {
-                    let name = payload
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .or_else(|| payload.get("action").and_then(|a| a.get("type")).and_then(Value::as_str))
-                        .map(str::to_string);
-                    push(&mut session, Role::Assistant, String::new(), name, at);
-                }
-                Some("function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
-                    push(&mut session, Role::Tool, text_of(payload.get("output").unwrap_or(&Value::Null)), None, at);
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
+    for_each_record(path, &mut |record| read(&mut session, &record))?;
     if session.messages.is_empty() {
         return Err("no messages in this rollout".to_string());
     }
     Ok(vec![session])
+}
+
+/// One record: the session's identity and folder, a message, or a tool call or result.
+fn read(session: &mut Session, record: &Value) {
+    let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+    let payload = record.get("payload").unwrap_or(&Value::Null);
+    let at = ms_of(record.get("timestamp"));
+    match kind {
+        "session_meta" => {
+            // Newer builds name the session twice; `session_id` is the one the tool keeps.
+            let id = payload.get("session_id").or_else(|| payload.get("id")).and_then(Value::as_str);
+            if let Some(id) = id {
+                session.session_id = id.to_string();
+            }
+            if session.cwd.is_none() {
+                session.cwd = payload.get("cwd").and_then(Value::as_str).map(str::to_string);
+            }
+        }
+        "turn_context" => {
+            if session.cwd.is_none() {
+                session.cwd = payload.get("cwd").and_then(Value::as_str).map(str::to_string);
+            }
+        }
+        "response_item" => match payload.get("type").and_then(Value::as_str) {
+            Some("message") => {
+                let role = match payload.get("role").and_then(Value::as_str) {
+                    Some("assistant") => Role::Assistant,
+                    Some("user") => Role::User,
+                    Some("system" | "developer") => Role::System,
+                    _ => return,
+                };
+                push(session, role, text_of(payload.get("content").unwrap_or(&Value::Null)), None, at);
+            }
+            Some("function_call" | "custom_tool_call" | "local_shell_call") => {
+                let name = payload
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| payload.get("action").and_then(|a| a.get("type")).and_then(Value::as_str))
+                    .map(str::to_string);
+                push(session, Role::Assistant, String::new(), name, at);
+            }
+            Some("function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
+                push(session, Role::Tool, text_of(payload.get("output").unwrap_or(&Value::Null)), None, at);
+            }
+            _ => {}
+        },
+        _ => {}
+    }
 }
 
 #[cfg(test)]

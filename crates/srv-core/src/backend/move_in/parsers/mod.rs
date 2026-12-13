@@ -47,19 +47,40 @@ pub fn session_files(tool: Tool, paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Parse one source into the canonical sessions it holds — one, but an export zip holds a conversation
-/// per session — or say why this build cannot read it.
+/// per session — or say why this build cannot read it. For a source that holds many sessions, prefer
+/// [`parse_into`]: it hands each one over as it is read, so a large database or export is never held whole.
 pub fn parse(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
+    let mut out = Vec::new();
+    parse_into(tool, path, &mut |session| out.push(session))?;
+    Ok(out)
+}
+
+/// Parse one source and hand each session to `f` as it is read.
+pub fn parse_into(tool: Tool, path: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
+    match tool {
+        Tool::Exports => exports::parse_into(path, f),
+        Tool::OpenCode => opencode::parse_into(path, f),
+        Tool::Cursor => cursor::parse_into(path, f),
+        Tool::Windsurf => Err(WRITTEN_AS_BINARY.to_string()),
+        other => {
+            for session in one_source(other, path)? {
+                f(session);
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The parsers whose file holds one session.
+fn one_source(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
     match tool {
         Tool::ClaudeCode => claude::parse(path),
         Tool::Codex => codex::parse(path),
         Tool::Gemini => gemini::parse(path),
         Tool::Copilot => copilot::parse(path),
-        Tool::OpenCode => opencode::parse(path),
-        Tool::Cursor => cursor::parse(path),
-        Tool::Windsurf => Err(WRITTEN_AS_BINARY.to_string()),
         Tool::Aider => aider::parse(path),
         Tool::Antigravity => antigravity::parse(path),
-        Tool::Exports => exports::parse(path),
+        _ => Err("this source holds many sessions".to_string()),
     }
 }
 
@@ -76,14 +97,66 @@ pub fn session_id_of(tool: Tool, path: &Path) -> String {
     }
 }
 
-/// Whether a path is an export this build can open: a zip the person downloaded, or its
-/// `conversations.json` picked directly.
+/// Whether a path names an export this build can open: the `conversations.json` itself, or a zip that
+/// holds one. Another zip in the person's folder is not an export, and is not reported as a failure.
 pub fn looks_like_export(path: &Path) -> bool {
     if !path.is_file() {
         return false;
     }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-    name.ends_with(".zip") || name == "conversations.json"
+    if name == "conversations.json" {
+        return true;
+    }
+    name.ends_with(".zip") && is_conversation_zip(path)
+}
+
+/// Whether a zip holds a `conversations.json` (a ChatGPT or Claude.ai export), read from its entry names
+/// only: the archive's contents are not decoded.
+pub fn is_conversation_zip(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else { return false };
+    for index in 0..archive.len() {
+        let Ok(entry) = archive.by_index(index) else { continue };
+        if let Ok(name) = entry.name() {
+            if name.ends_with("conversations.json") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// What a line-per-record file held.
+pub(crate) struct RecordStats {
+    pub parsed: usize,
+    pub bad: usize,
+}
+
+/// Read a line-per-record file one record at a time, handing each to `f` and dropping it, so a large
+/// transcript never sits in memory as a list of values (§13). A file whose every line fails is not a
+/// session this build knows, and says so.
+pub(crate) fn for_each_record(path: &Path, f: &mut dyn FnMut(serde_json::Value)) -> Result<RecordStats, String> {
+    let mut stats = RecordStats { parsed: 0, bad: 0 };
+    let mut lines = 0usize;
+    let reader = reader(path).map_err(|e| format!("could not open: {e}"))?;
+    for line in reader.lines() {
+        let Ok(line) = line else { stats.bad += 1; continue };
+        if line.trim().is_empty() {
+            continue;
+        }
+        lines += 1;
+        match serde_json::from_str::<serde_json::Value>(&line) {
+            Ok(value) => {
+                stats.parsed += 1;
+                f(value);
+            }
+            Err(_) => stats.bad += 1,
+        }
+    }
+    if stats.parsed == 0 && lines > 0 {
+        return Err(format!("not readable as JSON lines ({} of {lines} lines did not parse)", stats.bad));
+    }
+    Ok(stats)
 }
 
 /// The reason a binary store gives: its bytes are not text, so they are never stored or scanned (§7.5).
@@ -166,30 +239,6 @@ pub(crate) fn reader(path: &Path) -> std::io::Result<Box<dyn BufRead>> {
         return Ok(Box::new(BufReader::new(zstd::stream::read::Decoder::new(file)?)));
     }
     Ok(Box::new(BufReader::new(file)))
-}
-
-/// The JSON records of a line-per-record file, with the line number of anything that did not parse.
-/// A file whose every line fails is not a JSONL session: the caller turns that into a reason.
-pub(crate) fn records(path: &Path) -> Result<Vec<(usize, Value)>, String> {
-    let mut out = Vec::new();
-    let mut bad = 0usize;
-    let mut lines = 0usize;
-    let reader = reader(path).map_err(|e| format!("could not open: {e}"))?;
-    for (index, line) in reader.lines().enumerate() {
-        let Ok(line) = line else { bad += 1; continue };
-        if line.trim().is_empty() {
-            continue;
-        }
-        lines += 1;
-        match serde_json::from_str::<Value>(&line) {
-            Ok(v) => out.push((index + 1, v)),
-            Err(_) => bad += 1,
-        }
-    }
-    if out.is_empty() && lines > 0 {
-        return Err(format!("not readable as JSON lines ({bad} of {lines} lines did not parse)"));
-    }
-    Ok(out)
 }
 
 /// A timestamp as Unix milliseconds: RFC 3339, or a naive form the tools also write. `None` when it is
@@ -281,24 +330,18 @@ pub(crate) fn digest(text: &str) -> String {
     format!("{:x}", h.finalize())
 }
 
-/// A SQLite database opened for reading, with the copy it was opened from when the tool held the original.
+/// A SQLite database opened for reading from a copy, so the source is never touched.
 pub(crate) struct Sqlite {
     pub conn: rusqlite::Connection,
     /// The folder of the copy, kept alive while the connection is open; deleted with it.
     _copy: Option<tempfile::TempDir>,
 }
 
-/// Open a tool's SQLite database read-only, never locking the tool out. A database the running app holds
-/// (its WAL is live) is copied, with its `-wal` and `-shm`, into a temporary folder and the copy is read.
+/// Read a tool's SQLite database from a copy: the original is only ever opened for reading (and not
+/// even that), so a WAL-mode store never gets a `-wal` or `-shm` written beside it and a running editor
+/// is never locked out. The copy goes when this value drops.
 pub(crate) fn open_sqlite(path: &Path) -> Result<Sqlite, String> {
     use rusqlite::OpenFlags;
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if let Ok(conn) = rusqlite::Connection::open_with_flags(path, flags) {
-        // A read-only open succeeds on a locked database; asking it something is what fails.
-        if conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_ok() {
-            return Ok(Sqlite { conn, _copy: None });
-        }
-    }
     let dir = tempfile::tempdir().map_err(|e| format!("could not make a copy to read: {e}"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("store.db");
     for suffix in ["", "-wal", "-shm"] {
@@ -308,6 +351,7 @@ pub(crate) fn open_sqlite(path: &Path) -> Result<Sqlite, String> {
             std::fs::copy(&from, &to).map_err(|e| format!("could not copy the database to read it: {e}"))?;
         }
     }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = rusqlite::Connection::open_with_flags(dir.path().join(name), flags)
         .map_err(|e| format!("the database copy could not be opened: {e}"))?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
@@ -388,11 +432,26 @@ mod tests {
     }
 
     #[test]
-    fn an_export_is_a_zip_or_its_conversations_file() {
+    fn an_export_is_a_zip_with_a_conversations_file_or_that_file_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let zip = dir.path().join("chatgpt-export.zip");
-        std::fs::write(&zip, b"PK").unwrap();
-        assert!(looks_like_export(&zip));
+        let zip_path = dir.path().join("chatgpt-export.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("conversations.json", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, b"[]").unwrap();
+            zip.finish().unwrap();
+        }
+        assert!(looks_like_export(&zip_path));
+        // Another zip is not an export: it is skipped, not reported as one that failed.
+        let other = dir.path().join("photos.zip");
+        {
+            let file = std::fs::File::create(&other).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.finish().unwrap();
+        }
+        assert!(!looks_like_export(&other));
         let json = dir.path().join("conversations.json");
         std::fs::write(&json, b"[]").unwrap();
         assert!(looks_like_export(&json));

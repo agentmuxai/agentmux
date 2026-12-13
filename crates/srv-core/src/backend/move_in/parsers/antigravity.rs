@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{blank, ms_of, push, records, text_of};
+use super::{blank, for_each_record, ms_of, push, text_of};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
@@ -38,9 +38,7 @@ fn transcripts(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 
 pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
     let mut session = blank(Tool::Antigravity, path, conversation_id(path));
-    for (_, record) in records(path)? {
-        read_record(&mut session, &record);
-    }
+    for_each_record(path, &mut |record| read_record(&mut session, &record))?;
     if session.messages.is_empty() {
         return Err("the transcript holds no messages this build can read".to_string());
     }

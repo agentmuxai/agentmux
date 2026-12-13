@@ -159,12 +159,17 @@ pub fn scan(request: &Request) -> Inventory {
         inventory.summary.parsed += scanned.line.parsed;
         inventory.summary.duplicates += scanned.line.skipped;
         inventory.summary.bytes += scanned.line.bytes;
-        inventory.summary.projects += scanned.line.projects.len();
         inventory.sessions.append(&mut scanned.rows);
         inventory.problems.append(&mut scanned.problems);
         inventory.tools.push(scanned.line);
     }
     inventory.summary.failed = inventory.sessions.iter().filter(|r| r.state == RowState::Failed).count();
+    inventory.summary.projects = inventory
+        .sessions
+        .iter()
+        .filter_map(|r| r.cwd.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     inventory
 }
 
@@ -201,12 +206,11 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
             rows.push(row(tool, &source, bytes, RowState::Failed, None, Some("larger than the import cap")));
             continue;
         }
-        match parsers::parse(tool, &source) {
-            Ok(sessions) => {
-                for session in sessions {
-                    rows.push(session_row(tool, &source, &session, seen));
-                }
-            }
+        let parsed = parsers::parse_into(tool, &source, &mut |session| {
+            rows.push(session_row(tool, &source, &session, seen));
+        });
+        match parsed {
+            Ok(()) => {}
             Err(reason) => {
                 problems.push(Problem {
                     tool: tool.id().to_string(),
@@ -306,6 +310,7 @@ fn sources_in_extra_folders(tool: Tool, request: &Request) -> Vec<PathBuf> {
                 if let Ok(entries) = std::fs::read_dir(folder) {
                     for entry in entries.flatten() {
                         let path = entry.path();
+                        // Only a zip that holds a conversations.json: another zip is not an export.
                         if parsers::looks_like_export(&path) {
                             out.push(path);
                         }
@@ -487,6 +492,53 @@ mod tests {
         assert_eq!(inv.sessions.len(), 1);
         assert!(inv.sessions[0].path.ends_with("site/.aider.chat.history.md") || inv.sessions[0].path.contains("site"));
         assert_eq!(inv.tools[0].projects.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_two_tools_used_is_one_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::write(
+            projects.join("s1.jsonl"),
+            r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"hi"}}"#,
+        )
+        .unwrap();
+        let sessions = dir.path().join(".codex").join("sessions").join("2026").join("12").join("01");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join("rollout-x.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"c1","cwd":"/work/site"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-01T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let inv = scan(&request(dir.path(), 1));
+        assert_eq!(inv.summary.projects, 1, "{:?}", inv.tools.iter().map(|t| (t.tool, &t.projects)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn another_zip_in_a_folder_is_not_an_export_and_not_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("downloads");
+        std::fs::create_dir_all(&docs).unwrap();
+        let other = docs.join("photos.zip");
+        {
+            let file = std::fs::File::create(&other).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, b"not a conversation").unwrap();
+            zip.finish().unwrap();
+        }
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Exports];
+        req.extra_folders = vec![docs];
+        let inv = scan(&req);
+        assert!(inv.sessions.is_empty(), "{:?}", inv.sessions);
+        assert!(inv.problems.is_empty(), "{:?}", inv.problems);
     }
 
     const AIDER: &str = "# aider chat started at 2026-05-20 10:00:00\n\n#### add a test\n\n> Tokens: 1k sent\n\n#### now the fix\n";

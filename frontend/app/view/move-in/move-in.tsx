@@ -95,6 +95,7 @@ function ConsentPanel(props: {
     folderDraft: string;
     busy: boolean;
     loaded: boolean;
+    canRun: boolean;
     onToggle: (id: string) => void;
     onDraft: (value: string) => void;
     onAddFolder: () => void;
@@ -170,7 +171,7 @@ function ConsentPanel(props: {
             </ul>
 
             <div class="move-in-actions">
-                <button type="button" class="move-in-run" disabled={props.busy || props.chosen.size === 0} onClick={props.onRun}>
+                <button type="button" class="move-in-run" disabled={props.busy || !props.canRun} onClick={props.onRun}>
                     {props.busy ? t("moveIn.reading") : t("moveIn.run")}
                 </button>
             </div>
@@ -269,7 +270,7 @@ function usePanel(ctx: PaneTabHostContext) {
                 const answer = await post<{ ok: true; stores: StoreRow[] }>("/api/v1/move-in/stores", {});
                 setStores(answer.stores);
                 // Every store this computer has is checked to start; a missing one is listed unchecked.
-                setChosen(new Set(answer.stores.filter((s) => s.found).map((s) => s.id)));
+                setChosen(new Set(answer.stores.filter((s) => s.found || s.repoLevel).map((s) => s.id)));
             } catch (e) {
                 setError(String(e instanceof Error ? e.message : e));
             }
@@ -292,6 +293,16 @@ function usePanel(ctx: PaneTabHostContext) {
         setChosen(next);
     };
 
+    /** The tools a run reads: the checked ones, plus the repository stores when a folder was added. */
+    const chosenTools = (): string[] => {
+        const tools = new Set(chosen());
+        if (folders().length > 0) {
+            tools.add("aider");
+            tools.add("exports");
+        }
+        return [...tools];
+    };
+
     const addFolder = () => {
         const path = folderDraft().trim();
         if (!path) return;
@@ -304,7 +315,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setError(null);
         try {
             const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
-                tools: [...chosen()],
+                tools: chosenTools(),
                 extraFolders: folders(),
                 exclusions: [],
                 model: false,
@@ -323,7 +334,24 @@ function usePanel(ctx: PaneTabHostContext) {
         setPlan(null);
     };
 
-    return { stores, chosen, folders, setFolders, folderDraft, setFolderDraft, inventory, plan, busy, error, loaded, toggle, addFolder, run, reset };
+    return {
+        stores,
+        chosen,
+        folders,
+        setFolders,
+        folderDraft,
+        setFolderDraft,
+        inventory,
+        plan,
+        busy,
+        error,
+        loaded,
+        canRun: () => chosen().size > 0 || folders().length > 0,
+        toggle,
+        addFolder,
+        run,
+        reset,
+    };
 }
 
 function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
@@ -350,6 +378,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     folderDraft={panel.folderDraft()}
                     busy={panel.busy()}
                     loaded={panel.loaded()}
+                    canRun={panel.canRun()}
                     onToggle={panel.toggle}
                     onDraft={panel.setFolderDraft}
                     onAddFolder={panel.addFolder}

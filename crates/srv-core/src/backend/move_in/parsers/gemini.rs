@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{blank, ms_of, push, read_text, records, session_id_of, text_of};
+use super::{blank, for_each_record, ms_of, push, read_text, session_id_of, text_of};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
@@ -31,8 +31,11 @@ pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
             }
         }
     } else {
-        for (index, (_, value)) in records(path)?.into_iter().enumerate() {
-            if index == 0 {
+        let mut index = 0usize;
+        for_each_record(path, &mut |value| {
+            let first = index == 0;
+            index += 1;
+            if first {
                 if let Some(id) = value.get("sessionId").and_then(Value::as_str) {
                     session.session_id = id.to_string();
                 }
@@ -42,13 +45,13 @@ pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
                 for message in messages {
                     read_message(&mut session, message);
                 }
-                continue;
+                return;
             }
             if value.get("$set").is_some() {
-                continue;
+                return;
             }
             read_message(&mut session, &value);
-        }
+        })?;
     }
     if session.messages.is_empty() {
         return Err("no messages in this chat".to_string());

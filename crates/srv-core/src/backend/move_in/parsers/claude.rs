@@ -9,42 +9,45 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{blank, ms_of, push, records, session_id_of, text_of, tool_of};
+use super::{blank, for_each_record, ms_of, push, session_id_of, text_of, tool_of};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
 pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
     let mut session = blank(Tool::ClaudeCode, path, session_id_of(Tool::ClaudeCode, path));
-    for (_, record) in records(path)? {
-        if let Some(id) = record.get("sessionId").and_then(Value::as_str) {
-            session.session_id = id.to_string();
-        }
-        if session.cwd.is_none() {
-            session.cwd = record.get("cwd").and_then(Value::as_str).map(str::to_string);
-        }
-        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
-        let at = ms_of(record.get("timestamp"));
-        match kind {
-            "user" | "assistant" => {
-                // The tool's own injected notes are marked: they are not the person's words.
-                if record.get("isMeta").and_then(Value::as_bool) == Some(true) {
-                    continue;
-                }
-                let role = if kind == "user" { Role::User } else { Role::Assistant };
-                let content = record.pointer("/message/content").unwrap_or(&Value::Null);
-                push(&mut session, role, text_of(content), tool_of(content), at);
-            }
-            "system" => {
-                let text = text_of(record.get("content").unwrap_or(&Value::Null));
-                push(&mut session, Role::System, text, None, at);
-            }
-            _ => {}
-        }
-    }
+    for_each_record(path, &mut |record| read(&mut session, &record))?;
     if session.messages.is_empty() {
         return Err("no messages in this session file".to_string());
     }
     Ok(vec![session])
+}
+
+/// One record: its ids and folder, and the message it contributes.
+fn read(session: &mut Session, record: &Value) {
+    if let Some(id) = record.get("sessionId").and_then(Value::as_str) {
+        session.session_id = id.to_string();
+    }
+    if session.cwd.is_none() {
+        session.cwd = record.get("cwd").and_then(Value::as_str).map(str::to_string);
+    }
+    let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+    let at = ms_of(record.get("timestamp"));
+    match kind {
+        "user" | "assistant" => {
+            // The tool's own injected notes are marked: they are not the person's words.
+            if record.get("isMeta").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            let role = if kind == "user" { Role::User } else { Role::Assistant };
+            let content = record.pointer("/message/content").unwrap_or(&Value::Null);
+            push(session, role, text_of(content), tool_of(content), at);
+        }
+        "system" => {
+            let text = text_of(record.get("content").unwrap_or(&Value::Null));
+            push(session, Role::System, text, None, at);
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]

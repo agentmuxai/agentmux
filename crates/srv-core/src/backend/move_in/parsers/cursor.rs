@@ -24,15 +24,22 @@ pub fn session_sources(global_storage: &Path, out: &mut Vec<PathBuf>) {
 }
 
 pub fn parse(db: &Path) -> Result<Vec<Session>, String> {
+    let mut out = Vec::new();
+    parse_into(db, &mut |session| out.push(session))?;
+    Ok(out)
+}
+
+/// One session at a time.
+pub fn parse_into(db: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
     if db.file_name().and_then(|n| n.to_str()) == Some("state.vscdb") {
-        composers(db)
+        composers(db, f)
     } else {
-        search_index(db)
+        search_index(db, f)
     }
 }
 
 /// One session per composer, from the JSON kept in `cursorDiskKV`.
-fn composers(db: &Path) -> Result<Vec<Session>, String> {
+fn composers(db: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
     let sqlite = open_sqlite(db)?;
     let conn = &sqlite.conn;
     if !has_table(conn, "cursorDiskKV")? {
@@ -44,7 +51,7 @@ fn composers(db: &Path) -> Result<Vec<Session>, String> {
     let rows = statement
         .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, rusqlite::types::Value>(1)?)))
         .map_err(|e| format!("the composer table could not be read: {e}"))?;
-    let mut out = Vec::new();
+    let mut any = false;
     for row in rows {
         let (key, raw) = row.map_err(|e| format!("a composer row is unreadable: {e}"))?;
         // Cursor stores the JSON as TEXT on some versions and as a BLOB on others.
@@ -64,13 +71,14 @@ fn composers(db: &Path) -> Result<Vec<Session>, String> {
         session.ended_ms = ms_of(composer.get("lastUpdatedAt"));
         read_composer_messages(&mut session, &composer);
         if !session.messages.is_empty() {
-            out.push(session);
+            f(session);
+            any = true;
         }
     }
-    if out.is_empty() {
+    if !any {
         return Err("no composer in this file holds message text this build can read".to_string());
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The bubbles of a composer, in the order its header list gives; a composer with no header list keeps the
@@ -105,7 +113,7 @@ fn read_composer_messages(session: &mut Session, composer: &Value) {
 }
 
 /// One session per indexed conversation, from the FTS index that holds the readable text.
-fn search_index(db: &Path) -> Result<Vec<Session>, String> {
+fn search_index(db: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
     let sqlite = open_sqlite(db)?;
     let conn = &sqlite.conn;
     if !has_table(conn, "conversations")? || !has_table(conn, "conversation_fts")? {
@@ -148,7 +156,6 @@ fn search_index(db: &Path) -> Result<Vec<Session>, String> {
                 .map_err(|e| format!("a search row is unreadable: {e}"))?
         }
     };
-    let mut out = Vec::new();
     for (id, title, updated, body) in rows {
         let mut session = blank(Tool::Cursor, db, id);
         session.started_ms = updated;
@@ -158,9 +165,9 @@ fn search_index(db: &Path) -> Result<Vec<Session>, String> {
         if let Some(body) = body.filter(|b| !b.trim().is_empty()) {
             push(&mut session, Role::Assistant, body, None, updated);
         }
-        out.push(session);
+        f(session);
     }
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]
