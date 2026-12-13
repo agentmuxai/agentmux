@@ -46,14 +46,14 @@
     min-width: 0;
 }
 
-// The first view: what the agent's state says, then what to do with it (open, switch, fork), then the
-// row's other actions under a hairline.
-// How many instruction sets the agent has picked, after the Advanced view's button label.
+// How many instruction sets the agent has picked, beside the Advanced view's button (it wraps under it in a narrow pane).
 .agent-row-panel-count {
-    margin-left: var(--space-2);
+    align-self: center;
     color: var(--secondary-text-color);
 }
 
+// The first view: what the agent's state says, then what to do with it (open, switch, fork), then the
+// row's other actions under a hairline.
 .agent-row-panel-actions-view {
     display: flex;
     flex-direction: column;

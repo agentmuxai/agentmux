@@ -42,12 +42,12 @@ export const MyAgentsAdvancedView = (props: AdvancedViewProps): JSX.Element => {
                     onClick={() => props.panels.openSubView(props.row, "bundles")}
                 >
                     {t("myAgentsRow.bundles")}
-                    <Show when={(picked() ?? 0) > 0}>
-                        <span class="agent-row-panel-count" data-testid="agent-my-agents-bundles-count">
-                            {t("myAgentsRow.bundlesPicked", { count: picked() ?? 0 })}
-                        </span>
-                    </Show>
                 </Button>
+                <Show when={(picked() ?? 0) > 0}>
+                    <span class="agent-row-panel-count" data-testid="agent-my-agents-bundles-count">
+                        {t("myAgentsRow.bundlesPicked", { count: picked() ?? 0 })}
+                    </span>
+                </Show>
             </div>
         </div>
     );
