@@ -70,7 +70,9 @@ fn every_file_that_starts_a_process_in_an_agents_folder_asks_the_folder_rule_or_
         );
         seen.push(file);
     }
-    assert!(seen.iter().any(|f| f == "crates/srv-core/src/agents/runner.rs"), "the workflow Agent block's start is found: {seen:?}");
+    // The workflow Agent block starts its harness through the one factory (no literal start in the file), and asks the rule first.
+    let runner = std::fs::read_to_string(srv_core.join("src").join("agents").join("runner.rs")).expect("runner.rs");
+    assert!(runner.contains("make_cli_cmd(") && runner.contains(THE_RULE), "the workflow Agent block starts its harness through the factory and asks the folder rule");
     for (listed, why) in NOT_A_HARNESS {
         assert!(seen.iter().any(|f| f == listed), "{listed} ({why}) no longer starts a process in a folder: take it out of NOT_A_HARNESS");
     }
