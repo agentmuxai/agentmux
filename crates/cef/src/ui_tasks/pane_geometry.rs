@@ -13,6 +13,41 @@ use crate::state::AppState;
 #[cfg(target_os = "macos")]
 use super::ORIG_RWHVC_SHOULD_IGNORE;
 
+/// macOS: the NSWindow of the pane's own window `window_label`, in place of `scanned`, the window the
+/// bounds task's scan picked (AppKit's main window, which is the one in front). With two windows
+/// open, a pane re-measured while the other window is in front was registered under that other
+/// window in `PANE_WIN_TO_HOST`, so a click on it focused this window's browser and took the keys
+/// back; the frame and the make-key at the end of the task used the wrong window too. Returns
+/// `scanned` when the pane's window isn't known. A divergence is logged. The second value is the window
+/// to make key at the end of the task: the pane's own only when it is also the scanned one (making a
+/// window key raises it, which must never take the keys from the window in front).
+#[cfg(target_os = "macos")]
+fn pane_own_window(
+    state: &Arc<AppState>,
+    label: &str,
+    window_label: &str,
+    scanned: *mut std::ffi::c_void,
+) -> (*mut std::ffi::c_void, *mut std::ffi::c_void) {
+    let own = state
+        .windows
+        .lock()
+        .get(window_label)
+        .map(|w| w.window_handle() as *mut std::ffi::c_void)
+        .map(crate::ui_tasks::ns_window_of_view)
+        .unwrap_or(std::ptr::null_mut());
+    if own.is_null() {
+        return (scanned, scanned);
+    }
+    if own == scanned {
+        return (own, own);
+    }
+    tracing::info!(
+        label, window_label, scanned = scanned as usize, own = own as usize,
+        "[browser-pane] the window the scan picked is not the pane's own; using the pane's own"
+    );
+    (own, std::ptr::null_mut())
+}
+
 // ── Deferred overlay bounds + show (non-Windows / CEF Views panes) ──────────
 //
 // On macOS, add_overlay_view creates the overlay's native NSView asynchronously.
@@ -122,6 +157,8 @@ wrap_task! {
             let (task_dip_x, task_dip_y, task_dip_w, task_dip_h): (i32, i32, i32, i32);
             #[cfg(target_os = "macos")]
             let task_main_win:    *mut std::ffi::c_void;
+            #[cfg(target_os = "macos")]
+            let task_key_win:     *mut std::ffi::c_void; // made key at the end; see `pane_own_window`
             #[cfg(target_os = "macos")]
             let task_overlay_win: *mut std::ffi::c_void;
             #[cfg(target_os = "macos")]
@@ -237,6 +274,8 @@ wrap_task! {
                         }
                     }
                 }
+
+                (main_win, task_key_win) = pane_own_window(&self.state, &self.label, &self.window_label, main_win);
 
                 // Fallback: if wnum-based lookup missed (e.g. overlay_wnum==0 because
                 // the pre-hide scan ran before the NSWindow existed), use the newest
@@ -417,10 +456,10 @@ wrap_task! {
                     // every bounds change (resize, split animation, tab switch),
                     // so re-keying main here took the keyboard away from the
                     // page mid-typing.
-                    if !task_main_win.is_null() && !task_sel_make_key_front.is_null()
+                    if !task_key_win.is_null() && !task_sel_make_key_front.is_null()
                         && !crate::ui_tasks::key_window_is_pane_overlay()
                     {
-                        make_key(task_main_win, task_sel_make_key_front, std::ptr::null_mut());
+                        make_key(task_key_win, task_sel_make_key_front, std::ptr::null_mut());
                     }
                     // Keep overlay frontmost.
                     if !task_sel_order_front.is_null() {
