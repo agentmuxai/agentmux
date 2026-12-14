@@ -39,7 +39,8 @@ impl Thresholds {
     pub fn from_settings(s: &SupervisorSettings) -> Self {
         Thresholds {
             silent_ms: u64::from(s.stuck_minutes) * MINUTE_MS,
-            silent_tool_ms: u64::from(s.stuck_tool_minutes) * MINUTE_MS,
+            // A tool in flight is never flagged sooner than a quiet turn is.
+            silent_tool_ms: (u64::from(s.stuck_tool_minutes) * MINUTE_MS).max(u64::from(s.stuck_minutes) * MINUTE_MS),
             overlong_ms: u64::from(s.stuck_overlong_minutes) * MINUTE_MS,
         }
     }
@@ -260,6 +261,15 @@ mod tests {
         assert_eq!(th().assess(&r, 2), None, "four times 20 is 80");
         assert!(th().assess(&reading(100, 81), 2).is_some());
         assert_eq!(th().assess(&reading(100, 81), 3), None);
+    }
+
+    #[test]
+    fn a_tool_in_flight_is_never_flagged_sooner_than_a_quiet_turn() {
+        let s = SupervisorSettings { stuck_minutes: 20, stuck_tool_minutes: 0, ..SupervisorSettings::default() };
+        let th = Thresholds::from_settings(&s);
+        assert_eq!(th.silent_tool_ms, 20 * MIN);
+        let build = Reading { tool: Some("Bash".into()), ..reading(5, 5) };
+        assert_eq!(th.assess(&build, 0), None, "a tool setting of 0 does not flag every turn");
     }
 
     #[test]

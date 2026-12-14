@@ -1549,7 +1549,7 @@
         "supervisor:stuck:toolminutes": {
           "type": "integer",
           "default": 60,
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 1440,
           "description": "The same, while a tool the agent started has not returned (a build or a long test run).",
           "x-section": "Swarm supervisor"
@@ -1557,7 +1557,7 @@
         "supervisor:stuck:overlong": {
           "type": "integer",
           "default": 45,
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 1440,
           "description": "The fewest minutes a turn runs to be called overlong: it also has to run over three times the median of the agent's last turns, even if it keeps writing.",
           "x-section": "Swarm supervisor"

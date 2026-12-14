@@ -98,6 +98,8 @@ const COOLDOWN_RANGE: (u32, u32) = (0, 600);
 const HOURLY_RANGE: (u32, u32) = (0, 1000);
 const DAILY_RANGE: (u32, u32) = (0, 100_000);
 const STUCK_RANGE: (u32, u32) = (0, 1440);
+/// The two that have no "off": a threshold of 0 would flag every turn.
+const STUCK_LONG_RANGE: (u32, u32) = (1, 1440);
 
 static CONFIG: OnceLock<Arc<ConfigState>> = OnceLock::new();
 
@@ -216,8 +218,8 @@ impl SupervisorSettings {
             daily_agent: number(config, KEY_DAILY_AGENT, DEFAULT_DAILY_AGENT, DAILY_RANGE),
             autoworkers: config.extra_bool(KEY_AUTOWORKERS).unwrap_or(DEFAULT_AUTOWORKERS),
             stuck_minutes: number(config, KEY_STUCK_MINUTES, DEFAULT_STUCK_MINUTES, STUCK_RANGE),
-            stuck_tool_minutes: number(config, KEY_STUCK_TOOL_MINUTES, DEFAULT_STUCK_TOOL_MINUTES, STUCK_RANGE),
-            stuck_overlong_minutes: number(config, KEY_STUCK_OVERLONG_MINUTES, DEFAULT_STUCK_OVERLONG_MINUTES, STUCK_RANGE),
+            stuck_tool_minutes: number(config, KEY_STUCK_TOOL_MINUTES, DEFAULT_STUCK_TOOL_MINUTES, STUCK_LONG_RANGE),
+            stuck_overlong_minutes: number(config, KEY_STUCK_OVERLONG_MINUTES, DEFAULT_STUCK_OVERLONG_MINUTES, STUCK_LONG_RANGE),
             notify_needs_you: config.extra_bool(KEY_NOTIFY_NEEDS_YOU).unwrap_or(DEFAULT_NOTIFY),
             notify_limit: config.extra_bool(KEY_NOTIFY_LIMIT).unwrap_or(DEFAULT_NOTIFY),
             notify_failed: config.extra_bool(KEY_NOTIFY_FAILED).unwrap_or(DEFAULT_NOTIFY),

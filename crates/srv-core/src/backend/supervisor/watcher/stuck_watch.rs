@@ -51,8 +51,9 @@ impl Monitor {
     /// A turn ended: it no longer runs, and a completed one adds its length to the agent's recent ones.
     pub(super) fn ended(&self, end: &TurnEnded) {
         locked(&self.running).remove(&end.block_id);
-        locked(&self.ladders).remove(&end.block_id);
-        if end.completed && end.started_at_ms > 0 && end.ended_at_ms > end.started_at_ms {
+        // A turn the Supervisor cancelled can end as completed (the harness's own answer), but its length says nothing of what is usual.
+        let cancelled = locked(&self.ladders).remove(&end.block_id).is_some_and(|ladder| ladder.cancelled_at.is_some());
+        if end.completed && !cancelled && end.started_at_ms > 0 && end.ended_at_ms > end.started_at_ms {
             let mut times = locked(&self.turn_times);
             let kept = times.entry(end.block_id.clone()).or_default();
             kept.push_back(end.ended_at_ms - end.started_at_ms);
@@ -302,6 +303,17 @@ mod tests {
         assert_eq!(m.median_of("b"), Some(3_500), "six turns of 1 to 6 seconds: the middle two are 3 and 4");
         m.ended(&ended("c", 1, 5, false));
         assert_eq!(m.median_of("c"), None, "a cancelled turn says nothing of what is usual");
+    }
+
+    #[test]
+    fn a_turn_the_supervisor_cancelled_does_not_count_toward_what_is_usual() {
+        let m = Monitor::default();
+        locked(&m.ladders).insert("b".into(), Ladder { turn: 1, ..Ladder::default() });
+        m.cancelled("b", 500, "note".into());
+        m.ended(&ended("b", 1, 90_000, true));
+        assert!(locked(&m.turn_times).get("b").is_none());
+        m.ended(&ended("b", 1, 90_000, true));
+        assert_eq!(locked(&m.turn_times).get("b").map(|t| t.len()), Some(1), "the next turn counts again");
     }
 
     #[test]
