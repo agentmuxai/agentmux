@@ -209,6 +209,7 @@ pub(crate) async fn inject_identity(
     guard(&mut env_vars, &own, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::vault_refs::resolve(&mut env_vars, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::run_account::note_run_account(&mstore_after, &identity_store, block_id);
+    super::run_account::note_run_route(&mstore_after, block_id, &own);
     Ok(env_vars)
 }
 

@@ -37,6 +37,11 @@ pub const META_AWAITING_USER: &str = "term:awaiting_user";
 /// ([`run_accounts_of_block`]).
 pub const RUN_ACCOUNT_META_KEY: &str = "agent:run_account";
 
+/// The sign-in route an Antigravity pane's run was launched on when the person chose it by hand (`key`, or
+/// `cloud:<project>`); absent for the agent's own Google account. A launch on another route drops the last route's
+/// limit (`spawn_env::run_account::note_run_route`).
+pub const RUN_ROUTE_META_KEY: &str = "agent:run_route";
+
 /// Written by the agent pane's launch when it stops at "needs sign-in", and
 /// cleared once the pane registers its controller. Such a pane has no
 /// controller, so nothing else says why: a message to it failed with "no
