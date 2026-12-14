@@ -194,8 +194,16 @@ fn the_thread_prunes_after_its_delay() {
 fn a_real_process_started_from_the_file_is_in_use() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("AgentMux_0.60.1_amd64.AppImage");
-    std::fs::copy("/bin/sleep", &file).unwrap();
-    let mut child = std::process::Command::new(&file).arg("30").spawn().unwrap();
+    // A copy of the shell, not of `sleep`: where coreutils is one multi-call program, a copy of `sleep`
+    // under another name doesn't know what to run and exits at once. The trailing `:` keeps the shell
+    // from exec'ing `sleep` in its own place, so the process stays this file.
+    std::fs::copy("/bin/sh", &file).unwrap();
+    let mut child = std::process::Command::new(&file).args(["-c", "sleep 30; :"]).spawn().unwrap();
+    // Wait (bounded) for the process to show in /proc.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !in_use(Path::new("/proc"), &file) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(in_use(Path::new("/proc"), &file));
     assert!(!in_use(Path::new("/proc"), &root.path().join("AgentMux_0.60.2_amd64.AppImage")));
     child.kill().unwrap();
