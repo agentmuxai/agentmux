@@ -290,6 +290,7 @@ impl Store {
     /// Returns how many rows it sealed: 0 when there was nothing to do or the
     /// key is unavailable, which leaves every row as it was.
     pub fn seal_agent_tokens(&self, vault: &Store) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let (plaintext_rows, sealed_rows) = self.token_row_counts()?;
         if plaintext_rows == 0 && sealed_rows == 0 {
             return Ok(0);
@@ -444,6 +445,7 @@ impl Store {
     /// agent spawns without a token (attribution only), and the row survives
     /// for a later start.
     pub fn agent_token_ensure(&self, uid: &str) -> Result<String, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         if uid.trim().is_empty() {
             return Err(StoreError::Other(
                 "agent_token_ensure: refusing to mint a token for an empty uid".to_string(),
@@ -488,6 +490,7 @@ impl Store {
     /// spawn environment (`agent_token_ensure`), and nothing else needs it. An empty `uid` is refused, as in
     /// `agent_token_ensure`.
     pub fn agent_token_rotate(&self, uid: &str) -> Result<(), StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         if uid.trim().is_empty() {
             return Err(StoreError::Other("agent_token_rotate: refusing to rotate the token of an empty uid".to_string()));
         }

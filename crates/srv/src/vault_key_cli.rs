@@ -22,6 +22,7 @@ pub(crate) fn run(
     shared_dir: PathBuf,
     data_dir: PathBuf,
     instance_dir: PathBuf,
+    home_dir: PathBuf,
     passphrase_file: Option<PathBuf>,
 ) -> i32 {
     if secret_store == SecretStoreKind::File {
@@ -33,10 +34,13 @@ pub(crate) fn run(
     }
     let identity_path = shared_dir.join("identity-store.db");
     let paths = crate::backend::storage::seal_probe::ProbePaths {
-        identity_store: identity_path.clone(),
-        objects: data_dir.join("db").join("objects.db"),
-        wan: instance_dir.join("wan-identity").join("wan.db"),
-        definitions: shared_dir.join("agents").join("definitions"),
+        home_dir: Some(home_dir),
+        shared_dir: Some(shared_dir.clone()),
+        extra: vec![
+            identity_path.clone(),
+            data_dir.join("db").join("objects.db"),
+            instance_dir.join("wan-identity").join("wan.db"),
+        ],
     };
     let file_name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let backup = action == "backup";

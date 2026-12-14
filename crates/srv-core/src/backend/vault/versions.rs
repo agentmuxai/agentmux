@@ -128,6 +128,7 @@ pub fn list(store: &Store, id: &str) -> Result<Vec<VaultVersionInfo>, String> {
 /// Puts version `seq` back as the entry's value, for the person; the value it
 /// replaces is kept like any other.
 pub fn restore(store: &Store, id: &str, seq: i64) -> Result<(), String> {
+    let _writing = super::write_lock();
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     let chosen = store.vault_version_get(seq).map_err(|e| e.to_string())?;
     let kept_since = now_ms() - KEEP_MS;
@@ -214,6 +215,7 @@ pub(super) fn start_pending(store: &Store, id: &str, value: &str, agent: &str, h
 /// failed. An entry changed meanwhile is never overwritten: the pending value is
 /// kept, marked, and the rotation fails.
 pub fn finish_rotation(store: &Store, id: &str, r: &Rotation, outcome: Result<(), u8>, agent: &str) -> Result<(), String> {
+    let _writing = super::write_lock();
     if let Err(step) = outcome {
         store.vault_version_mark(r.seq, &failed_at(step)).map_err(|e| e.to_string())?;
         return Ok(());

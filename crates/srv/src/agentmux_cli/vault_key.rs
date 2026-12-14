@@ -82,6 +82,7 @@ pub(super) fn cmd_vault_key(paths: &DataPaths, args: &VaultKeyArgs) -> i32 {
     command.args(["--secret-store", store.flag(), "--shared-dir"]).arg(&paths.shared_dir);
     command.arg("--data-dir").arg(&paths.data_dir);
     command.arg("--instance-dir").arg(&paths.instance_dir);
+    command.arg("--home-dir").arg(&paths.home_dir);
     if let Some(pf) = passphrase_file {
         command.arg("--passphrase-file").arg(pf);
     }

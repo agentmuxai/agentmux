@@ -235,6 +235,9 @@ pub enum SrvCommand {
         /// The channel's instance folder (wan-identity/wan.db).
         #[arg(long, value_name = "DIR")]
         instance_dir: PathBuf,
+        /// The AgentMux home folder (every channel and version's stores are under it).
+        #[arg(long, value_name = "DIR")]
+        home_dir: PathBuf,
         /// A file holding the passphrase (its first line), instead of typing it at the terminal.
         #[arg(long, value_name = "FILE")]
         passphrase_file: Option<PathBuf>,

@@ -148,6 +148,7 @@ impl Store {
     }
 
     fn agent_uid_keys_ensure_unwithheld(&self, uid: &str) -> Result<Option<(AgentUidKeys, [UidKeyOrigin; 2])>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let uid = uid.trim();
         if uid.is_empty() {
             return Ok(None);
@@ -199,6 +200,7 @@ impl Store {
     /// The UID's LAN public key, if it has one; never creates one. The host's key when it has one for a
     /// UID this channel knows (a channel row that lags it is brought level by `agent_uid_keys_ensure`).
     pub fn agent_uid_lan_public_key_load(&self, uid: &str) -> Result<Option<String>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let uid = uid.trim();
         let host = self.host_lan_keys();
         let conn = self.conn.lock().unwrap();

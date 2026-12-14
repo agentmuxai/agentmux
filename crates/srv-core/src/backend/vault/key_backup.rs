@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use super::seal::{self, Key};
 use super::transfer::MIN_PASSPHRASE;
-use crate::backend::storage::seal_probe::SealedProbe;
+use crate::backend::storage::seal_probe::{self, SealedProbe};
 use crate::identity::secret_store;
 
 /// The backup's format name, in its encrypted JSON.
@@ -280,7 +280,10 @@ fn install_key(key: &Key) -> Result<(), String> {
 }
 
 /// Checks `key` against the sealed rows of the running server's stores (the identity store and the
-/// channel object store, with the host key table, `wan.db`, shared definitions and file store).
+/// channel object store, with the host key table, `wan.db`, shared definitions and file store) and
+/// against **every channel and installed version's stores** under this machine's AgentMux home: the
+/// Vault key is one secret shared by all of them, so restoring a key that opens only this channel's
+/// rows would lock the others' sealed data out.
 pub fn probe_live(
     identity: &crate::backend::storage::store::Store,
     mstore: &crate::backend::storage::store::Store,
@@ -288,7 +291,16 @@ pub fn probe_live(
 ) -> Result<SealedProbe, String> {
     let mut probe = identity.probe_sealed_rows(key).map_err(|e| e.to_string())?;
     probe.merge(mstore.probe_sealed_rows(key).map_err(|e| e.to_string())?);
-    probe.merge(crate::backend::storage::seal_probe::probe_vault_sealed_entries(key)?);
+    let extra: Vec<std::path::PathBuf> = [seal_probe::store_db_path(identity), seal_probe::store_db_path(mstore)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let db_home = extra.first().and_then(|p| seal_probe::agentmux_home_from_db_path(p));
+    let env_paths = agentmux_common::DataPaths::from_env();
+    let home = db_home.or_else(|| env_paths.as_ref().map(|p| p.home_dir.clone()));
+    let shared = env_paths.as_ref().map(|p| p.shared_dir.clone()).or_else(|| home.as_ref().map(|h| h.join("shared")));
+    let scope = seal_probe::ProbePaths { home_dir: home, shared_dir: shared, extra };
+    probe.merge(seal_probe::probe_paths(&scope, key)?);
     Ok(probe)
 }
 

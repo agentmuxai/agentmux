@@ -97,6 +97,7 @@ impl Store {
     /// An existing row is opened first: a sealed key that does not open refuses the rotation, it is
     /// never silently replaced.
     pub fn agent_jekt_key_rotate(&self, agent_id: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         let aad = signing_key_seal::aad(&JEKT, &key);
         let conn = self.conn.lock().unwrap();
@@ -138,6 +139,7 @@ impl Store {
     }
 
     fn agent_jekt_key_ensure_unwithheld(&self, agent_id: &str) -> Result<Vec<u8>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         if let Some((existing, created_at)) = self.agent_jekt_key_load_with_created_at(&key)? {
             if now_secs() - created_at < JEKT_KEY_TTL_SECS {

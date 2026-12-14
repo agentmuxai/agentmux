@@ -195,6 +195,7 @@ impl HostLanKeys {
         subject: &str,
         candidate: Option<&HostKey>,
     ) -> Result<Option<HostKey>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let raw = self.with_store(|conn| {
             // Read first: the table is shared with the other stores' writes, and a read of a key that is
             // already there must not take its write lock.
@@ -215,6 +216,7 @@ impl HostLanKeys {
 
     /// Make `key` the host's key for `subject`, replacing any: a rotation.
     pub fn replace(&self, kind: HostKeyKind, subject: &str, key: &HostKey) -> Result<(), StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         self.with_store(|conn| {
             let aad = host_aad(kind, subject);
             let (private_key, sealed) =
@@ -245,6 +247,7 @@ impl HostLanKeys {
         old_public: &str,
         new: Option<&HostKey>,
     ) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         self.with_store(|conn| {
             let changed = match new {
                 Some(k) => {
@@ -328,6 +331,7 @@ impl HostLanKeys {
     /// it replaces, and rewrites the file so the plaintext does not survive in a free page or a WAL frame.
     /// Returns how many rows it sealed.
     pub fn seal_signing_keys(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         self.with_store(|conn| {
             let prior = signing_key_seal::begin_seal(conn)?;
             let outcome = (|| -> Result<usize, StoreError> {

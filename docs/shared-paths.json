@@ -323,6 +323,8 @@
       "gate": "Restore checks the candidate key against every sealed row in the channel's stores, the shared identity store, shared definition environments and the file store before writing the key; an unknown format version or a key fingerprint mismatch is refused.",
       "lock": "Restore runs only with the channel's server stopped (the CLI checks its process record and refuses while it runs); a desktop restore takes the in-process Vault write lock across check and write; the key file is written via temp file and rename, owner-only.",
       "users": [
+        "crates/srv-core/src/backend/storage/seal_probe.rs",
+        "crates/srv-core/src/backend/vault/key_backup.rs",
         "crates/srv/src/agentmux_cli/vault_key.rs",
         "crates/srv/src/config.rs",
         "crates/srv/src/open_cli.rs",

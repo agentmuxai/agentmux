@@ -448,6 +448,7 @@ impl WanIdentityStore {
     /// This install's instance, minted on first call. `hostname` is read
     /// only at mint time and becomes the permanent host hint.
     pub fn instance_ensure(&self, hostname: &str) -> Result<WanInstance, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = Self::instance_load(&conn)? {
             return Ok(existing);
@@ -640,6 +641,7 @@ impl WanIdentityStore {
     /// agent keeps one key across upgrades. Case-insensitive, like every key
     /// table.
     pub fn agent_key_ensure(&self, agent_id: &str, import: Option<(&str, &str)>) -> Result<WanAgentKey, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = Self::agent_key_load_locked(&conn, &key)? {
@@ -830,6 +832,7 @@ impl WanIdentityStore {
     /// value it replaces, and rewrites the file so the plaintext does not survive in a free page or a WAL
     /// frame. Returns how many rows it sealed.
     pub fn seal_signing_keys(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         signing_key_seal::seal_tables(&conn, &WAN_TABLES, key, signing_key_seal::WAN_MARKER)
     }

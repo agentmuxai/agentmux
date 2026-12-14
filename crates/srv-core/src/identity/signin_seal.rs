@@ -115,6 +115,7 @@ enum Sealed {
 }
 
 fn seal_path(store: &Store, provider: &str, account_id: &str, role: &str, path: &Path) -> Sealed {
+    let _writing = crate::backend::vault::write_lock();
     // Only a file that is really not there is NoFile: a read error (a truncation, a sharing or permission
     // error) must keep the sealed record and the journal row for recovery, not delete the last copy.
     let text = match std::fs::read(path) {
@@ -220,6 +221,7 @@ fn mark_sealed(store: &Store, provider: &str, account_id: &str, role: &str, path
 /// plaintext file that has no record yet (seal, verify, then write it back).
 /// `Ok(false)` when there is nothing sealed and nothing to migrate.
 pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) -> Result<bool, String> {
+    let _writing = crate::backend::vault::write_lock();
     if !FILES.iter().any(|f| f.provider == provider) {
         return Ok(false);
     }
@@ -280,6 +282,7 @@ pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) 
 /// A file with no record and no journal row is a fresh login: seal it, then take
 /// the plaintext away.
 pub fn resync(store: &Store, provider: &str, account_id: &str, dir: &Path) -> Result<(), String> {
+    let _writing = crate::backend::vault::write_lock();
     let materialized = store
         .signin_materialized_list()
         .map_err(|e| e.to_string())?
@@ -311,6 +314,7 @@ pub fn resync(store: &Store, provider: &str, account_id: &str, dir: &Path) -> Re
 /// last run of the account ended. A file that is gone with no marker is the
 /// CLI's own sign-out, so the record goes too.
 pub fn release(store: &Store, provider: &str, account_id: &str, dir: &Path) -> Result<(), String> {
+    let _writing = crate::backend::vault::write_lock();
     for f in FILES.iter().filter(|f| f.provider == provider) {
         let path = dir.join(f.file);
         match seal_path(store, provider, account_id, f.role, &path) {

@@ -154,6 +154,7 @@ impl Store {
     /// readable (or the sealed value did not open back), in which case the caller keeps the value in
     /// `secret_store` and a later read or the boot pass seals it.
     fn sealed_row_save(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
         let written = conn.execute(
@@ -173,6 +174,7 @@ impl Store {
     /// `true` when this call wrote the row; `false` when a row already exists or nothing could be
     /// sealed.
     fn sealed_row_insert(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
         let written = conn.execute(

@@ -563,6 +563,7 @@ impl super::store::Store {
     /// A sealed row that cannot be opened is never re-minted: [`unavailable`] is set with what the person can do, and
     /// every signing-key read refuses with it. Returns how many rows this pass sealed.
     pub fn seal_signing_keys(&self, vault: &super::store::Store) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let host = self.host_lan_keys();
         let wan = self.wan_identity();
         let mut plaintext = 0i64;

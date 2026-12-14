@@ -193,6 +193,7 @@ impl Store {
     /// before anything reads an environment. Returns how many it sealed: 0 when there was nothing to
     /// do or the key is unavailable, which leaves every row as it was. See the module doc.
     pub fn seal_agent_envs(&self, vault: &Store) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let rows = self.env_cells()?;
         // Panes' environment values count with the agent environments: one key, one pass.
         let plaintext = rows.iter().filter(|(_, c)| needs_seal(c)).count() as i64 + self.block_env_counts().0;
