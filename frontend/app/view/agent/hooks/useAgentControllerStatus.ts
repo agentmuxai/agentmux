@@ -609,11 +609,12 @@ function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
     if (c.store.snapshot().login) return Promise.resolve();
     const prov = c.opts.provider();
     // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
-    if (prov?.loginChoices && !reloginOpts.choice && reloginOpts.event) {
+    if (prov?.loginChoices && prov.loginChoices.length > 1 && !reloginOpts.choice && reloginOpts.event) {
         chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);
         return Promise.resolve();
     }
-    const { choice } = reloginOpts;
+    // A harness with one in-app sign-in (Hermes: the Nous Portal) has nothing to ask: "Log in" runs it.
+    const choice = reloginOpts.choice ?? (prov?.loginChoices?.length === 1 ? prov.loginChoices[0] : undefined);
     // A pick is a link-capturing sign-in, so it holds a window as any other does.
     return withLoginWindow(choice ? {} : prov, () => runPaneLogin(c, "relogin", reloginOpts.retryAfterLogin ?? true, choice));
 }

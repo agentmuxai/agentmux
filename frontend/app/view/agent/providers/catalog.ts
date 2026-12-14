@@ -490,13 +490,26 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         outputFormat: "acp",
         styledOutputFormat: "acp",
         // The person's own Nous Portal sign-in or a provider key, kept by Hermes under HERMES_HOME (a folder of
-        // AgentMux's per agent). No status command, so no check. "Log in" is the Nous Portal sign-in (`hermes setup --portal`: a
-        // browser page and a device code, then it exits); a provider key or another provider is `hermes model` / `hermes setup`.
+        // AgentMux's per agent). It has no status command that fits every route (a provider key needs no sign-in), so the launch
+        // runs no check. "Log in" is the Nous Portal sign-in in the app: `hermes auth add nous --type oauth --no-browser` prints
+        // the page and the code and waits (the panel shows them and opens the page), and `hermes auth status nous` says when it
+        // landed. `hermes setup --portal` has no such flag (its sign-in opens a browser and asks for a model in a terminal), so it
+        // is only "Login via terminal"; a provider key or another provider is `hermes model` / `hermes setup`.
         authType: "cli-managed",
         authCheckCommand: [],
         authLoginCommand: ["setup", "--portal"],
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
+        pasteLoginCode: false,
+        get loginChoices() {
+            return [{
+                id: "nous",
+                label: t("providerCatalog.hermesChoice.nous"),
+                program: "hermes",
+                loginArgs: ["auth", "add", "nous", "--type", "oauth", "--no-browser"],
+                checkArgs: ["auth", "status", "nous"],
+            }];
+        },
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "0.19.0",
