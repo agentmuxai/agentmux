@@ -100,7 +100,7 @@ impl Store {
         let key = agent_id.to_lowercase();
         let aad = signing_key_seal::aad(&JEKT, &key);
         let (hmac_key, sealed) =
-            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(random_seed_bytes()));
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
         let conn = self.conn.lock().unwrap();
         let existing = {
             let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
@@ -145,7 +145,7 @@ impl Store {
             let conn = self.conn.lock().unwrap();
             let aad = signing_key_seal::aad(&JEKT, &key);
             let (hmac_key, sealed) =
-                signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(random_seed_bytes()));
+                signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
             // Guarded on the stale created_at we just read so two
             // concurrent rotators for the same overdue agent_id agree on
             // one winner instead of each minting a different key — same
@@ -164,7 +164,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let aad = signing_key_seal::aad(&JEKT, &key);
         let (hmac_key, sealed) =
-            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(random_seed_bytes()));
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
         conn.execute(
             "INSERT OR IGNORE INTO db_agent_jekt_keys (agent_id, hmac_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![key, hmac_key, sealed, now_secs()],

@@ -256,7 +256,7 @@ fn write_uid_key(
 ) -> Result<(), StoreError> {
     let spec = tier.uid_spec();
     let aad = signing_key_seal::aad(spec, uid);
-    let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &pair.private_key);
+    let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &pair.private_key)?;
     conn.execute(
         &format!(
             "INSERT OR REPLACE INTO {} (uid, public_key, private_key, sealed, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5, '')",
@@ -333,7 +333,7 @@ fn ensure_tier(
     };
     let spec = tier.uid_spec();
     let aad = signing_key_seal::aad(spec, uid);
-    let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &pair.private_key);
+    let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &pair.private_key)?;
     conn.execute(
         &format!(
             "INSERT OR IGNORE INTO {} (uid, public_key, private_key, sealed, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

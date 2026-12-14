@@ -180,7 +180,7 @@ impl HostLanKeys {
             let Some(c) = candidate.filter(|_| found.is_none()) else { return Ok(found) };
             let aad = host_aad(kind, subject);
             let (private_key, sealed) =
-                signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &c.pair.private_key);
+                signing_key_seal::mint_columns(&aad, &c.pair.private_key)?;
             conn.execute(
                 "INSERT OR IGNORE INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -196,7 +196,7 @@ impl HostLanKeys {
         self.with_store(|conn| {
             let aad = host_aad(kind, subject);
             let (private_key, sealed) =
-                signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &key.pair.private_key);
+                signing_key_seal::mint_columns(&aad, &key.pair.private_key)?;
             conn.execute(
                 "INSERT INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
@@ -228,7 +228,7 @@ impl HostLanKeys {
                 Some(k) => {
                     let aad = host_aad(kind, subject);
                     let (private_key, sealed) =
-                        signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &k.pair.private_key);
+                        signing_key_seal::mint_columns(&aad, &k.pair.private_key)?;
                     conn.execute(
                         "UPDATE db_host_lan_keys SET public_key = ?4, private_key = ?5, sealed = ?6, created_at = ?7 \
                          WHERE kind = ?1 AND subject = ?2 AND public_key = ?3",

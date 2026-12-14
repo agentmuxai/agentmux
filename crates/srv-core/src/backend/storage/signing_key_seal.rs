@@ -16,18 +16,21 @@
 //! is gone too, and a new one is a person-initiated reset, never a silent re-mint: every peer
 //! pins the old key, and a fresh one would look like a different machine. So an unopenable
 //! sealed row is fail-closed ([`unavailable`] says why, in the person's terms), and a plaintext
-//! row is sealed at the next start that has the key.
+//! row (only an older build leaves one) is sealed at the next start that has the key. A mint never
+//! writes plaintext: it uses the Vault key already read, loads the stored one, or makes one under
+//! the Vault's own rule (an empty Vault, no sealed data), and refuses otherwise.
 //!
 //! The one-time pass per database seals every plaintext row, opens it back and compares it
 //! before clearing the plaintext, and then rewrites the file (`secure_delete`, `VACUUM`, a
 //! truncating WAL checkpoint) so the plaintext does not survive in a free page or a WAL frame.
 //! A marker row records the rewrite so one that could not run is retried at the next start.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rusqlite::params;
 
 use super::error::StoreError;
+use super::store::Store;
 
 use crate::backend::vault::seal;
 
@@ -110,6 +113,17 @@ pub(super) const WAN_MARKER: &str = "wan_signing_key_seal";
 /// then refuses with it instead of touching the keychain again.
 static UNAVAILABLE: Mutex<Option<String>> = Mutex::new(None);
 
+/// The shared identity store (the Vault), attached once at boot. A new signing key needs the Vault
+/// key, and only the identity store can say whether the Vault is empty (the one case in which a
+/// missing key may be made). `None` in a test that never attaches it: a mint then needs a key that
+/// is already cached.
+static VAULT_STORE: OnceLock<Arc<Store>> = OnceLock::new();
+
+/// Attach the identity store the Vault lives in, before any signing key can be minted.
+pub fn attach_vault_store(store: Arc<Store>) {
+    let _ = VAULT_STORE.set(store);
+}
+
 /// Why this process cannot read the sealed signing keys, if it cannot.
 pub fn unavailable() -> Option<String> {
     UNAVAILABLE.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -177,27 +191,60 @@ pub(super) fn opens_with_key(key: &seal::Key, aad: &str, sealed: &[u8], value: &
     }
 }
 
-/// The two column values to write for `value`: sealed alone when a key is available and the sealed
-/// value opens back to the same bytes, else the plaintext column, which the boot pass seals at the
-/// next start. A key that can't be sealed must never cost an agent its identity.
-pub(super) fn columns_for(key: Option<&seal::Key>, aad: &str, value: &str) -> (String, Vec<u8>) {
-    let Some(key) = key else {
-        return (value.to_string(), Vec::new());
-    };
-    match seal_value(key, aad, value) {
-        Ok(sealed) => {
-            if opens_with_key(key, aad, &sealed, value) {
-                (String::new(), sealed)
-            } else {
-                tracing::warn!(aad, "signing keys: a sealed value did not open back; keeping it plaintext for the next start");
-                (value.to_string(), Vec::new())
-            }
+/// The Vault key for a newly minted secret: the key already read this process, else the stored key;
+/// when no key is stored yet, one is made under the Vault's own rule (the Vault has no entries and
+/// no sealed data exists). A newly minted secret is never written in plaintext: when the key can be
+/// neither read nor made, this is an error.
+pub(super) fn key_for_mint() -> Result<seal::Key, StoreError> {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        // A test has no Vault keychain: mint under the in-memory test key, so no test reads or writes
+        // the machine's real keychain and none depends on a key another test cached.
+        if let Some(key) = seal::cached() {
+            return Ok(key);
         }
-        Err(e) => {
-            tracing::warn!(aad, error = %e, "signing keys: a private key could not be sealed; keeping it plaintext for the next start");
-            (value.to_string(), Vec::new())
+        seal::use_test_key();
+        return seal::cached().ok_or_else(|| StoreError::Other("the test key is unavailable".to_string()));
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        if let Some(key) = seal::cached() {
+            return Ok(key);
+        }
+        match seal::stored_key() {
+            Ok(Some(key)) => return Ok(key),
+            Ok(None) => {}
+            Err(e) => return Err(StoreError::Other(format!("{e}; a new key is not stored in plaintext ({RESTORE})"))),
+        }
+        let Some(vault) = VAULT_STORE.get() else {
+            return Err(StoreError::Other(format!(
+                "the Vault key is not loaded and this process has no Vault store to check before making one; a new key is not stored in plaintext ({RESTORE})"
+            )));
+        };
+        if !super::seal_boot::may_create_vault_key(vault) {
+            return Err(StoreError::Other(format!(
+                "the Vault key is missing while the Vault has entries or sealed data exists: a new key is not made, and a new signing key is not stored in plaintext ({RESTORE})"
+            )));
+        }
+        match seal::key(true) {
+            Ok(key) => Ok(key),
+            Err(e) => Err(StoreError::Other(format!("{e}; a new key is not stored in plaintext ({RESTORE})"))),
         }
     }
+}
+
+/// The two column values for a newly minted signing key: sealed under the Vault key and read back,
+/// never plaintext.
+pub(super) fn mint_columns(aad: &str, value: &str) -> Result<(String, Vec<u8>), StoreError> {
+    let key = key_for_mint()?;
+    let sealed = seal_value(&key, aad, value)
+        .map_err(|e| StoreError::Other(format!("the new signing key could not be sealed: {e}")))?;
+    if !opens_with_key(&key, aad, &sealed, value) {
+        return Err(StoreError::Other(format!(
+            "the new signing key did not open back after sealing; {RESTORE}"
+        )));
+    }
+    Ok((String::new(), sealed))
 }
 
 /// A row's secret columns, unopened. Only tests read a row without opening it.
@@ -675,6 +722,17 @@ mod tests {
         let conn = store.conn.lock().unwrap();
         let said = first_unopenable(&conn, &[LAN]).unwrap().expect("a failure");
         assert!(said.contains("can't be opened") || said.contains("not open"), "{said}");
+    }
+
+    #[test]
+    fn a_mint_never_writes_plaintext() {
+        seal::use_test_key();
+        clear_unavailable();
+        let aad = aad(&LAN, "minted");
+        let (plain, sealed) = mint_columns(&aad, "a-minted-key").unwrap();
+        assert_eq!(plain, "", "a minted signing key is sealed, never plaintext");
+        assert!(!sealed.is_empty());
+        assert_eq!(open_value(&aad, &plain, &sealed).unwrap(), "a-minted-key");
     }
 
     #[test]

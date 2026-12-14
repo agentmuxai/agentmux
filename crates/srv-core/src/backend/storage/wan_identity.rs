@@ -455,7 +455,7 @@ impl WanIdentityStore {
         let (public_key, private_key) = agentmux_common::jekt_sign::generate_wan_keypair(random_seed_bytes());
         let aad = signing_key_seal::aad(&signing_key_seal::WAN_INSTANCE, "1");
         let (private_key, sealed) =
-            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(private_key));
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(private_key))?;
         conn.execute(
             "INSERT OR IGNORE INTO wan_instance \
              (singleton, public_key, private_key, sealed, instance_id, host_hint, created_at) \
@@ -660,7 +660,7 @@ impl WanIdentityStore {
             }
         };
         let aad = signing_key_seal::aad(&signing_key_seal::WAN_AGENT, &key);
-        let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &private_key);
+        let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &private_key)?;
         conn.execute(
             "INSERT OR IGNORE INTO wan_agent_keys (agent_id, public_key, private_key, sealed, created_at, imported) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

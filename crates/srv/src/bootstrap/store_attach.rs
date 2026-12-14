@@ -135,7 +135,10 @@ pub(super) fn reconcile_registries(mstore_raw: &Store) {
 /// Seals the agent identity tokens and agent environments still held in plaintext, then attaches the token index
 /// the tokens are read through. Runs after the identity store is open: the first seals with the Vault key, which
 /// may be made only while that store's Vault has no entries.
-pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &Store) {
+pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &std::sync::Arc<Store>) {
+    // A minted signing key or agent token needs the Vault key and, when none exists yet, the empty Vault it
+    // may be made for: the identity store is how a mint sees whether the Vault has entries.
+    crate::backend::storage::signing_key_seal::attach_vault_store(identity_store.clone());
     // First, before anything can make a Vault key: sealed agent data exists, so no new key is made over it.
     if mstore_raw.note_sealed_agent_data() {
         tracing::info!("identity: agent data sealed with the Vault key exists; no new Vault key is made while it does");

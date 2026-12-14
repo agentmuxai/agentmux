@@ -74,7 +74,7 @@ fn read_local(conn: &rusqlite::Connection, key: &str) -> Result<Option<(AgentLan
 
 fn write_local(conn: &rusqlite::Connection, key: &str, pair: &AgentLanKeypair, created_at: i64) -> Result<(), StoreError> {
     let aad = signing_key_seal::aad(&LAN, key);
-    let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &pair.private_key);
+    let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &pair.private_key)?;
     conn.execute(
         "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (agent_id) DO UPDATE SET public_key = ?2, private_key = ?3, sealed = ?4, created_at = ?5",
         params![key, pair.public_key, private_key, sealed, created_at],
@@ -161,7 +161,7 @@ impl Store {
             host.replace(HostKeyKind::Name, &key, &HostKey { pair: fresh.clone(), created_at: now })?;
         }
         let aad = signing_key_seal::aad(&LAN, &key);
-        let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &fresh.private_key);
+        let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &fresh.private_key)?;
         let changed = conn.execute(
             "UPDATE db_agent_lan_keys SET public_key = ?1, private_key = ?2, sealed = ?3, created_at = ?4 WHERE agent_id = ?5",
             params![fresh.public_key, private_key, sealed, now, key],
@@ -190,7 +190,7 @@ impl Store {
         let (public_bytes, private_bytes) = agentmux_common::jekt_sign::generate_lan_keypair(seed);
         let aad = signing_key_seal::aad(&LAN, &key);
         let (private_key, sealed) =
-            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(private_bytes));
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(private_bytes))?;
         conn.execute(
             "INSERT OR IGNORE INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![key, BASE64.encode(public_bytes), private_key, sealed, now_secs()],

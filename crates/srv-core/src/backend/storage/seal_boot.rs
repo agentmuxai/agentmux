@@ -24,7 +24,13 @@ use agentmux_common::time::now_secs;
 /// to create one. [`seal::key`] refuses to make a key by the same rule once [`seal::note_sealed_data`]
 /// has been called, so the Vault's own paths are held to it too.
 pub(super) fn may_create_vault_key(vault: &Store) -> bool {
-    !seal::sealed_data_exists() && vault.vault_count().map(|n| n == 0).unwrap_or(false)
+    may_create_vault_key_for(vault, seal::sealed_data_exists())
+}
+
+/// The same rule with the process's sealed-data flag passed in, so a test can check the Vault-emptiness
+/// half without depending on whichever other test in the binary set the flag.
+pub(super) fn may_create_vault_key_for(vault: &Store, sealed_data: bool) -> bool {
+    !sealed_data && vault.vault_count().map(|n| n == 0).unwrap_or(false)
 }
 
 /// Whether a Vault key may be made at startup, which must never wait on a

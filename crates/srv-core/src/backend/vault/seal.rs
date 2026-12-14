@@ -113,11 +113,28 @@ pub fn key(create: bool) -> Result<Key, String> {
     Ok(key)
 }
 
-/// The key if it has already been read this process, without touching the keychain. A caller that
+/// The Vault key if it has already been read this process, without touching the keychain. A caller that
 /// must not ask (a spawn, a store read) seals only when this answers; the boot pass through
 /// [`key`] is what makes it answer.
 pub fn cached() -> Option<Key> {
     CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// The stored Vault key, if there is one: read from the secret store and cached, never created.
+/// `Ok(None)` when no key is stored yet. An unreadable key (the wrong build's, damaged) is an error.
+pub fn stored_key() -> Result<Option<Key>, String> {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(k) = cached.as_ref() {
+        return Ok(Some(k.clone()));
+    }
+    let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key)?,
+        None => return Ok(None),
+    };
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+    Ok(Some(key))
 }
 
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item

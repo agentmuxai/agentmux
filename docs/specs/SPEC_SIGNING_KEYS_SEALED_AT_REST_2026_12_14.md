@@ -39,11 +39,15 @@ ChaCha20-Poly1305, a fresh nonce and associated data (`backend/vault/seal.rs`).
    and the row (`lan:<agent_id>`, `lan-uid:<uid>`, `jekt:<agent_id>`, `wan-legacy:<agent_id>`,
    `wan-uid:<uid>`, `wan-agent:<agent_id>`, `wan-instance:1`, `host-lan:<kind>:<subject>`), so a
    sealed value copied to another row does not open.
-3. **Mint, rotate and adopt write the sealed column only.** The plaintext column is written `''` when
-   the Vault key is already in hand; a mint before the key is read keeps the plaintext fallback, which
-   the boot pass seals at the next start. No mint ever reads the keychain on its own. A non-empty
-   plaintext column wins over a sealed value on read: only a later write (an older build running beside
-   this one) leaves one, and the boot pass re-seals it over the stale sealed value.
+3. **Mint, rotate and adopt write the sealed column only, and never plaintext.** A mint resolves the
+   Vault key itself: the key already read this process, else the stored key, else — when no key exists
+   at all — one made under the Vault's own rule (the Vault has no entries and no sealed data exists),
+   with the identity store attached at boot so a mint can check the Vault is empty. If the key can be
+   neither read nor made (for example a damaged key, or the key missing while the Vault has entries)
+   the mint is an error; it is never written in the clear. The same holds for a minted or rotated agent
+   identity token (`agent_tokens.rs`). A non-empty plaintext column wins over a sealed value on read:
+   only a later write (an older build running beside this one) leaves one, and the boot pass re-seals
+   it over the stale sealed value.
 4. **Boot pass, before anything signs.** `Store::seal_signing_keys` runs once in
    `open_stores_and_migrate` (`bootstrap/store_attach.rs::seal_and_attach_token_index`), which is
    before agents spawn, before `bind_listeners_and_network` and therefore before LAN discovery, the
@@ -75,8 +79,9 @@ These keys cannot be re-derived. If the Vault key is lost, the LAN and WAN ident
 lost with it; agent identity tokens only re-mint. This change has **no backup UI**: a key backup (or
 the Vault's export) and the person-initiated identity reset are separate tasks, filed from this one.
 Until the backup ships, the release docs state plainly that the Vault key is what keeps these keys
-readable. On Linux and a non-release macOS build the key is not made at startup (it could wait on a
-person), so the keys stay plaintext until a Vault operation makes the key; the next start seals them.
+readable. The key is made at the first mint when it does not exist yet and the Vault is empty (the
+same rule as the Vault's own first write), so a fresh install's first agent gets a sealed key on every
+platform; where the key cannot be read or made, the mint is an error rather than a plaintext key.
 
 ## 5. Limits
 

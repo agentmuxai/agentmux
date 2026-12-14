@@ -142,7 +142,7 @@ impl Store {
         let public_key = BASE64.encode(public_bytes);
         let aad = signing_key_seal::aad(&WAN_LEGACY, &key);
         let (private_key, sealed) =
-            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(private_bytes));
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(private_bytes))?;
         conn.execute(
             "INSERT OR IGNORE INTO db_agent_wan_keys (agent_id, public_key, private_key, sealed, key_version, created_at) \
              VALUES (?1, ?2, ?3, ?4, 1, ?5)",
