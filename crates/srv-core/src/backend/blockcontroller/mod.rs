@@ -16,6 +16,7 @@ pub mod acp_prelaunch;
 mod acp_auth;
 mod agy_home;
 mod grok_route;
+mod hermes_default_model;
 mod hermes_home;
 mod hermes_model_block;
 mod pi_route;
