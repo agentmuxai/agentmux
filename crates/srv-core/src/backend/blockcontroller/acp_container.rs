@@ -249,8 +249,8 @@ pub(super) fn hermes_container_env(env: &mut HashMap<String, String>) -> HomeCon
     env.insert("HERMES_HOME".to_string(), acp_start::provider_home("hermes"));
     // Hermes with no provider chosen takes the first one it finds a credential for, and any of these makes it pick AWS
     // Bedrock, which its container install cannot run (no boto3): the first prompt then fails with a pip hint. The AWS
-    // broker's default grant sets `AWS_PROFILE` on every container exec, so an agent that never chose Bedrock got it. A
-    // Hermes with none of them says "No LLM provider configured", which the pane answers with its sign-in.
+    // broker sets none of them (`aws_broker::container::env_for`), but an agent's own environment may. A Hermes with
+    // none of them says "No LLM provider configured", which the pane answers with its sign-in.
     for name in BEDROCK_SIGNALS {
         env.remove(name);
     }
@@ -286,9 +286,8 @@ pub(super) fn opencode_container_env(env: &mut HashMap<String, String>) {
 /// not on a route has Pi's own folder, which holds no route file, and runs on the keys its environment carries; one that was on a
 /// route and left it never reads the route folder again.
 ///
-/// The brokered AWS profile (`AWS_PROFILE`, a grant's name for the agent's own AWS reads) is not in Pi's environment: Pi offers
-/// Amazon Bedrock and starts on it whenever that variable is set, and the grant is not for models. It reaches the agent's tool
-/// commands as a prefix in Pi's `settings.json` instead.
+/// The container's environment holds no `AWS_PROFILE` (`aws_broker::container::env_for`): Pi offers Amazon Bedrock and starts
+/// on it whenever that variable is set, and a grant is not for models.
 pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeConfig> {
     use crate::backend::model_gateway::launch::{ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
     let home = acp_start::provider_home("pi");
@@ -297,9 +296,7 @@ pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeCon
     let own = if on_route { format!("{home}/route") } else { home.clone() };
     env.insert("PI_CODING_AGENT_DIR".to_string(), own);
     super::super::pi_route::skip_version_check(env);
-    let profile = env.remove("AWS_PROFILE").map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    let route_profile = profile.clone();
-    let mut files = vec![
+    vec![
         HomeConfig { file: "route/models.json".to_string(), edit: Box::new(move |_, env| named(env, ROUTE_FILE_VAR)) },
         HomeConfig {
             file: "route/settings.json".to_string(),
@@ -312,15 +309,10 @@ pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeCon
                 if let Some(dir) = settings["sessionDir"].as_str().map(|d| d.replace('\\', "/")) {
                     settings["sessionDir"] = serde_json::json!(dir);
                 }
-                let text = settings.to_string();
-                Some(route_profile.as_deref().map_or(text.clone(), |p| super::super::pi_route::with_aws_profile(Some(&text), p)))
+                Some(settings.to_string())
             }),
         },
-    ];
-    if let (false, Some(profile)) = (on_route, profile) {
-        files.push(HomeConfig { file: "settings.json".to_string(), edit: Box::new(move |existing, _| Some(super::super::pi_route::with_aws_profile(existing, &profile))) });
-    }
-    files
+    ]
 }
 
 /// Grok in a container (`pub(super)` for its tests): its home is a folder of the agent's own volume, which holds the folder
