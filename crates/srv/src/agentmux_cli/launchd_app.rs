@@ -8,8 +8,14 @@
 //! agent that runs `agentmux-srv` from a new version folder after every upgrade is a new program each time, and every upgrade
 //! would ask again, with nobody at the screen. The note says the answer is recorded for the *responsible code*, and that a
 //! launchd agent that is not an app of its own names the app it belongs to in `AssociatedBundleIdentifiers`. This is that app:
-//! "AgentMux Headless.app", a stub with its own identifier and no behaviour, shipped in the package, copied once to the install
-//! folder and never replaced by an ordinary upgrade, named by the service's file.
+//! "AgentMux Headless.app", shipped in the package, copied once to the install folder and never replaced by an ordinary
+//! upgrade, named by the service's file.
+//!
+//! The same app gives the service its name. The system lists a background item under the name of the app its program lives in,
+//! and under the program's own file name (`agentmux`) when the program is not in an app. So the service's file runs the app's
+//! own executable, a launcher that only starts `<install>/current/bin/agentmux` with the arguments it was given (the sign-macos
+//! job of build-server-package.yml builds it). The launcher is the job's program only until that start: what runs after it is
+//! the server of whichever version `current` leads to, so an upgrade changes nothing in the service's file.
 //!
 //! The service's file is changed by [`swap_file`], which never leaves the service down: it waits for the job to be gone before
 //! it loads the new file, loads it again when the manager is slow to take it, and when the new file will not load puts the one
@@ -26,6 +32,11 @@ pub const BUNDLE_ID: &str = "ai.agentmux.headless";
 /// The stub's folder name, in the package (beside `bin`) and in the install folder (beside the version folders and `current`).
 pub const APP_NAME: &str = "AgentMux Headless.app";
 const KEY: &str = "AssociatedBundleIdentifiers";
+/// The app's executable: the launcher the service runs.
+pub const LAUNCHER: &str = "agentmux-headless";
+/// The first `CFBundleVersion` whose executable is the launcher. Before it the executable did nothing and returned, so a service
+/// file that ran it would be a service that is down: no file is pointed at an app older than this.
+pub const LAUNCHER_FROM: u32 = 3;
 
 /// Where the install keeps the stub: in the install folder, beside the version folders, so an upgrade never replaces it.
 pub fn installed_app(base: &Path) -> PathBuf {
@@ -42,17 +53,48 @@ pub fn names_app(plist: &str) -> bool {
     plist.contains(&format!("<key>{KEY}</key>")) && plist.contains(&format!("<string>{BUNDLE_ID}</string>"))
 }
 
-/// The service file with the stub named as its responsible app: the text as it is when it already is, else the key added to
-/// the top-level dictionary.
-pub fn with_app(plist: &str) -> String {
-    if names_app(plist) {
-        return plist.to_string();
+/// The app's executable, the program the service runs.
+pub fn launcher_of(app: &Path) -> PathBuf {
+    app.join("Contents").join("MacOS").join(LAUNCHER)
+}
+
+/// The launcher of an app that has one: a version from [`LAUNCHER_FROM`] on, with the executable there.
+pub fn launcher_in(app: &Path) -> Option<PathBuf> {
+    let version: u32 = app_version(app)?.parse().ok()?;
+    let exe = launcher_of(app);
+    (version >= LAUNCHER_FROM && exe.is_file()).then_some(exe)
+}
+
+/// Where in a service file the program is: the first string of `ProgramArguments`.
+fn program_span(plist: &str) -> Option<std::ops::Range<usize>> {
+    let key = plist.find("<key>ProgramArguments</key>")?;
+    let array = key + plist[key..].find("<array>")?;
+    let start = array + plist[array..].find("<string>")? + "<string>".len();
+    let end = start + plist[start..].find("</string>")?;
+    Some(start..end)
+}
+
+/// Does this service file run that program?
+pub fn runs_program(plist: &str, program: &Path) -> bool {
+    program_span(plist).is_some_and(|at| plist[at] == *crate::service::xml_escape(&program.to_string_lossy()))
+}
+
+/// The service file with the app named as its responsible app, and with the launcher as its program when there is one: the
+/// text as it is when it is that already, else the key added to the top-level dictionary and the program put in its place.
+pub fn with_app(plist: &str, launcher: Option<&Path>) -> String {
+    let mut text = plist.to_string();
+    if !names_app(&text) {
+        let entry = format!("\t<key>{KEY}</key>\n\t<array><string>{BUNDLE_ID}</string></array>\n");
+        if let Some(at) = text.rfind("</dict>") {
+            text.insert_str(at, &entry);
+        }
     }
-    let entry = format!("\t<key>{KEY}</key>\n\t<array><string>{BUNDLE_ID}</string></array>\n");
-    match plist.rfind("</dict>") {
-        Some(at) => format!("{}{entry}{}", &plist[..at], &plist[at..]),
-        None => plist.to_string(),
+    if let (Some(launcher), Some(at)) = (launcher, program_span(&text)) {
+        if !runs_program(&text, launcher) {
+            text.replace_range(at, &crate::service::xml_escape(&launcher.to_string_lossy()));
+        }
     }
+    text
 }
 
 /// `CFBundleVersion` of an app, read from its `Info.plist`.
@@ -250,11 +292,13 @@ pub fn name_app_in_service(ctl: &dyn Launchctl, waits: &Waits, uid: u32, label: 
         return Ok("this package has no AgentMux Headless app: nothing to name");
     }
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    if names_app(&text) {
+    let launcher = launcher_in(installed);
+    let wanted = with_app(&text, launcher.as_deref());
+    if wanted == text {
         return Ok("the service already names the app");
     }
-    swap_file(ctl, waits, &format!("gui/{uid}"), label, file, &with_app(&text))?;
-    Ok("the service now names the app")
+    swap_file(ctl, waits, &format!("gui/{uid}"), label, file, &wanted)?;
+    Ok(if launcher.is_some() { "the service now names the app and runs it" } else { "the service now names the app" })
 }
 
 // --- An install made before the app existed: the new version names it once -----------------------------------------
@@ -313,7 +357,10 @@ fn schedule(paths: &agentmux_common::DataPaths, exe: &Path, data_home: Option<&P
     let home = crate::user_home()?;
     let file = crate::service::file_path(crate::service::Manager::Launchd, &home, &paths.channel);
     let text = std::fs::read_to_string(&file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    if names_app(&text) || !crate::service::file_names_exe(&text, exe) || !shipped_app(&base).is_dir() {
+    let shipped = shipped_app(&base);
+    // Done when the file names the app and, with a package whose app has the launcher, runs it.
+    let done = names_app(&text) && (launcher_in(&shipped).is_none() || runs_program(&text, &launcher_of(&installed_app(&base))));
+    if done || !crate::service::file_names_exe(&text, exe) || !shipped.is_dir() {
         return Ok(());
     }
     let dir = base.join(agentmux_common::headless_upgrade::UPGRADE_DIR);
