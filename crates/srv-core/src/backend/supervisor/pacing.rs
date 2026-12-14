@@ -62,6 +62,18 @@ pub fn budget_reached(sent: usize, cap: u32, wait_ms: u64) -> String {
     )
 }
 
+/// The longest the wait before a continuation grows to, in seconds (a cooldown set higher is left as it is).
+pub const BACKOFF_MAX_SECS: u32 = 600;
+
+/// The wait before the next continuation of a run that has sent `sent` of them: the cooldown, doubled for each one sent
+/// (30 s, 60 s, 120 s ...), up to ten minutes. A cooldown of 0 sends at once, always. Spec §8.
+pub fn backed_off(cooldown_secs: u32, sent: u32) -> u32 {
+    if cooldown_secs == 0 {
+        return 0;
+    }
+    cooldown_secs.saturating_mul(1 << sent.min(10)).min(BACKOFF_MAX_SECS.max(cooldown_secs))
+}
+
 /// The start of a pane's reason while its continuation waits ("Continuing after a 30 s wait: ...").
 /// It names the wait, not the time left, so it is true for as long as the pane shows it.
 pub const WAIT_PREFIX: &str = "Continuing after a ";
@@ -197,6 +209,16 @@ mod tests {
         b.spend(1_000, 0).unwrap();
         assert_eq!(b.sent_in_hour(2_000), 2);
         assert_eq!(b.sent_in_hour(HOUR_MS + 500), 1);
+    }
+
+    #[test]
+    fn the_wait_doubles_with_each_continuation_up_to_ten_minutes() {
+        let waits: Vec<u32> = (0..7).map(|sent| backed_off(30, sent)).collect();
+        assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
+        assert_eq!(backed_off(30, u32::MAX), 600, "a long run does not overflow");
+        assert_eq!(backed_off(0, 5), 0, "no cooldown is no wait, however long the run");
+        assert_eq!(backed_off(900, 0), 900, "a cooldown set above the cap is left as it is");
+        assert_eq!(backed_off(900, 3), 900);
     }
 
     #[test]

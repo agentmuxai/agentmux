@@ -1532,6 +1532,12 @@
           "x-section": "Swarm supervisor",
           "x-nodefault": "unset: no server named"
         },
+        "supervisor:autoworkers": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone set its mode. Leaders, the super agent, analysts, testers and your own agents are never put in a mode this way. Needs the Supervisor switched on. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.",
+          "x-section": "Swarm supervisor"
+        },
         "supervisor:notify:needsyou": {
           "type": "boolean",
           "default": true,

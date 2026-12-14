@@ -417,6 +417,7 @@ const BACKEND_CONSTANTS: Record<string, [string, RegExp]> = {
     "supervisor:notify:needsyou": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
     "supervisor:notify:limit": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
     "supervisor:notify:failed": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
+    "supervisor:autoworkers": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_AUTOWORKERS: bool = (true|false);/],
     "supervisor:notify:done": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
     "agent:usagenoticeat": ["crates/srv-core/src/backend/account_usage.rs", /const DEFAULT_NOTICE_AT: u64 = (\d+);/],
     "agent:usagenoticehighat": ["crates/srv-core/src/backend/account_usage.rs", /const DEFAULT_NOTICE_HIGH_AT: u64 = (\d+);/],

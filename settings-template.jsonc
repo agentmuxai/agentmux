@@ -978,6 +978,12 @@
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
     // "supervisor:judge": "auto",
 
+    // Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone
+    // set its mode. Leaders, the super agent, analysts, testers and your own agents are never
+    // put in a mode this way. Needs the Supervisor switched on. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.
+    // "supervisor:autoworkers": true,
+
     // Send an OS notice when the Supervisor stops because the agent needs you (a question,
     // needs you, blocked). See
     // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.

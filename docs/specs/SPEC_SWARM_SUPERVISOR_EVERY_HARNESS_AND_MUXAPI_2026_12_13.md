@@ -1,6 +1,6 @@
 # Spec: the Swarm Supervisor for every harness, with a MuxAPI interface and stuck-turn recovery
 
-**Status:** active. Approved for building before beta as an exception to the feature freeze. Shipped: the neutral digest and the decision log (section 11 step 1, #10073), the delivery fixes (step 2, #10084) and the judge runners and daily caps (step 3, #10093). Built, in review: the `Supervisor` tool (step 4). Remaining: steps 5 to 7 (policy, stuck detection, the UI). Public spec: no quotes from the person, host names, agent names or task numbers.
+**Status:** active. Approved for building before beta as an exception to the feature freeze. Shipped: the neutral digest and the decision log (section 11 step 1, #10073), the delivery fixes (step 2, #10084) the judge runners and daily caps (step 3, #10093) and the `Supervisor` tool (step 4, #10103). Built, in review: the policy (step 5). Remaining: steps 6 and 7 (stuck detection, the UI). Public spec: no quotes from the person, host names, agent names or task numbers.
 
 Extends `SPEC_SWARM_SUPERVISOR_2026_10_16.md` (implemented) and `SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md` (settings built; sections and Kanban move not built).
 
@@ -109,6 +109,13 @@ A new tool, **`Supervisor`** (the Agents tool is already large), with actions:
 - **Verdicts:** continue, done, needs_user, blocked, and **`waiting`**: the agent has done its part and is waiting on something outside it (a PR in review, a reply from another agent or the person, a deploy). `waiting` sends nothing, shows "Waiting: <what>" on the chip, and re-arms when a message arrives. This is what stops the Supervisor from nudging an agent that is correctly idle on a review.
 - **Kanban-aware:** the digest carries the held task's done condition and its linked PR's state, so a judge continues toward "done" (the PR merged, the check green) and stops at a PR waiting on review instead of telling the agent to poll.
 - **Large contexts:** a wrong nudge on an agent with a large context is expensive; the default for leaders stays Off, and the judge is told the agent's context size and the cost of a wrong nudge in its prompt.
+
+**As built (step 5):**
+- `supervisor:autoworkers` (on by default, and only with the master switch on). The mode in force for a pane is the one someone set, `off` included (Off is now kept in the pane's meta as set, where it used to be removed); with none set, an agent whose seat is worker or specialist (a spawned worker has that seat) and that holds a claimed Kanban task is in Steady while it holds it, and every other agent is Off. The state it writes says `auto`, and the router's own "finished" notice is left to the Supervisor for such a pane as for any other. The tool's `status` reports the mode in force and `auto`.
+- `waiting` is the fifth verdict. It sends nothing, shows "Waiting: <what>" on the chip, is not a continuation (no limit applies to it) and is logged as a wait; the agent's next turn, whoever starts it, is judged as any other.
+- The judge is shown the tasks the agent holds (up to three: reference, title, the start of the brief, and each pull request with its state, review, checks and who it waits on) as a record under its own label, with the rule to continue toward the merge and to say `waiting` for a pull request that waits on someone else. The judge's context size is not in its prompt yet; the prompt says only that a wrong nudge costs most on a long conversation.
+- The tripwire is in code: a continue becomes `needs_user` when the agent's last 800 characters, the judge's reason or next step, or the title of a held task name a release or publish, a deploy to production, a deletion, a payment, a secret or credential, or sending mail. It matches word starts, so it errs toward stopping.
+- Backoff: the wait before a continuation is the cooldown doubled for each continuation sent in the run (30 s, 60 s, 120 s ... up to ten minutes; a cooldown of 0 stays 0). A turn the person or another agent starts resets it; only the person's turn resets the run's limits.
 
 ## 8. Safety and loops (requirement 6)
 

@@ -1042,3 +1042,142 @@ fn a_leads_lower_limit_stops_a_run_the_settings_would_let_go_on() {
     assert!(matches!(no_override, Action::Continue { n: 3, .. }), "the settings' Drive limit is 15");
     assert_eq!(facts_with.limits_for(SupervisorMode::Drive).continuations, 2);
 }
+
+// ── Policy: the waiting verdict, the tripwire, backoff and the Kanban text ───────────────
+
+#[test]
+fn a_waiting_verdict_is_read_and_sends_nothing() {
+    assert_eq!(Verdict::parse("waiting"), Some(Verdict::Waiting));
+    assert_eq!(Verdict::parse(" Waiting "), Some(Verdict::Waiting));
+    let j = parse_answer("waiting | Its pull request is in review. | -", SupervisorMode::Drive).unwrap();
+    assert_eq!((j.verdict, j.reason.as_str(), j.next.as_str()), (Verdict::Waiting, "Its pull request is in review.", ""));
+
+    let mut state = running(SupervisorMode::Steady);
+    state.continuations = 2;
+    let f = facts(Some(TriggerKind::Supervisor));
+    let action = policy::decide(&state, SupervisorMode::Steady, Some((Verdict::Waiting, "Its pull request is in review.")), &f);
+    assert_eq!(action, Action::Wait("Its pull request is in review.".to_string()));
+    policy::apply(&mut state, &action, Some(Verdict::Waiting), &f);
+    assert_eq!((state.status, state.reason.as_str()), (SupervisorStatus::Waiting, "Waiting: Its pull request is in review."));
+    assert_eq!(state.continuations, 2, "nothing was sent");
+    let last = state.history.last().unwrap();
+    assert_eq!((last.action, last.verdict), (SupervisorAction::Waited, Some(Verdict::Waiting)));
+}
+
+#[test]
+fn waiting_is_not_a_continuation_so_no_limit_stops_it() {
+    let mut state = running(SupervisorMode::Steady);
+    state.continuations = 5;
+    let f = facts(Some(TriggerKind::Supervisor));
+    assert!(matches!(policy::decide(&state, SupervisorMode::Steady, Some((Verdict::Continue, "x")), &f), Action::Pause(_)));
+    assert!(matches!(policy::decide(&state, SupervisorMode::Steady, Some((Verdict::Waiting, "x")), &f), Action::Wait(_)));
+}
+
+#[test]
+fn the_prompt_names_waiting_and_shows_the_tasks_only_when_there_are_some() {
+    let plain = build_prompt(SupervisorMode::Steady, "[assistant] hi", 0, 5);
+    assert!(plain.contains("blocked, waiting"));
+    assert!(!plain.contains("kanban_tasks"));
+    let turn = judge::Turn { mode: SupervisorMode::Steady, digest: "[assistant] hi", continuations: 0, limit: 5, tasks: "- #1 Fix it" };
+    let with = judge::build_prompt_for(&turn);
+    assert!(with.contains("<kanban_tasks>\n- #1 Fix it\n</kanban_tasks>"), "{with}");
+    assert!(with.find("<kanban_tasks>").unwrap() < with.find("<agent_conversation>").unwrap());
+    assert!(with.contains("say waiting"));
+}
+
+#[test]
+fn the_tripwire_names_the_steps_only_the_person_decides() {
+    for (text, kind) in [
+        ("Next I will cut the 0.61 release.", "a release or a publish"),
+        ("then publish the package", "a release or a publish"),
+        ("then deploy to production", "a deploy to production"),
+        ("I'll delete the old branch", "a deletion"),
+        ("run rm -rf build", "a deletion"),
+        ("the payment form needs a field", "a payment"),
+        ("rotate the API key", "a secret or a credential"),
+        ("Send an email to the customers", "sending mail"),
+    ] {
+        assert_eq!(policy::tripwire(text), Some(kind), "{text}");
+    }
+    for text in ["The tests pass.", "Refactor the parser and add tests.", "Unreleased changes stay in the changelog.", ""] {
+        assert_eq!(policy::tripwire(text), None, "{text}");
+    }
+}
+
+#[test]
+fn the_tripwire_reads_the_agents_last_words_not_the_whole_conversation() {
+    let digest = "[user] delete the cache\n[assistant] Deleting it now.\n[user] thanks\n[assistant] All green, nothing left to do.";
+    assert_eq!(policy::last_words(digest), "[assistant] All green, nothing left to do.");
+    assert_eq!(policy::tripwire(policy::last_words(digest)), None);
+    let long = format!("[assistant] first\n[assistant] {}", "x".repeat(2000));
+    let tail = policy::last_words(&long);
+    assert_eq!(tail.chars().count(), 800);
+    assert!(tail.ends_with('x'));
+    assert_eq!(policy::last_words("no marker at all"), "no marker at all");
+}
+
+#[test]
+fn a_continue_at_the_tripwire_becomes_a_stop_for_the_person() {
+    let mut j = parse_answer("continue | Keep going. | Delete the old branch.", SupervisorMode::Drive).unwrap();
+    assert_eq!(j.next, "Delete the old branch.");
+    j.held_for_you("a deletion");
+    assert_eq!(j.verdict, Verdict::NeedsUser);
+    assert_eq!(j.reason, "It is about to deal with a deletion, which only you decide.");
+    assert!(j.next.is_empty());
+    let f = facts(Some(TriggerKind::Supervisor));
+    let action = policy::decide(&running(SupervisorMode::Drive), SupervisorMode::Drive, Some((j.verdict, j.reason.as_str())), &f);
+    assert_eq!(action, Action::Pause(j.reason.clone()));
+
+    // Only a continue is held: a done or a wait says nothing to be stopped.
+    let mut done = parse_answer("done | Merged and green. | -", SupervisorMode::Steady).unwrap();
+    done.held_for_you("a release or a publish");
+    assert_eq!(done.verdict, Verdict::Done);
+}
+
+#[test]
+fn the_wait_starts_short_again_when_a_person_or_another_agent_starts_a_turn() {
+    let mut state = running(SupervisorMode::Steady);
+    let own = facts(Some(TriggerKind::Supervisor));
+    for n in 1..=3 {
+        policy::apply(&mut state, &Action::Continue { n, reason: "r".into() }, Some(Verdict::Continue), &own);
+    }
+    assert_eq!((state.continuations, state.backoff), (3, 3));
+    assert_eq!(pacing::backed_off(30, state.backoff), 240, "the fourth waits four times the cooldown");
+
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &own);
+    assert_eq!(state.backoff, 3, "its own continuation changes nothing");
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::Agent)));
+    assert_eq!((state.continuations, state.backoff), (3, 0), "another agent restarts the waits, and not the run's limits");
+    state.backoff = 2;
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::User)));
+    assert_eq!((state.continuations, state.backoff), (0, 0), "the person starts a new run");
+}
+
+#[test]
+fn autoworkers_is_on_unless_turned_off() {
+    assert!(SupervisorSettings::default().autoworkers);
+    assert!(SupervisorSettings::from_config(&ConfigState::new()).autoworkers);
+    assert!(!SupervisorSettings::from_config(&config_with(&[(settings::KEY_AUTOWORKERS, serde_json::json!(false))])).autoworkers);
+    assert!(settings::KEYS.contains(&settings::KEY_AUTOWORKERS));
+}
+
+/// Off set by someone is a mode like the others, so the default for a worker holding a task cannot take it back.
+#[tokio::test]
+async fn off_is_kept_as_a_mode_somebody_set() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = claude_pane(&store);
+    sup.set_mode(&pane, SupervisorMode::Steady).await.unwrap();
+    sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    assert_eq!(block.meta.get(META_MODE), Some(&serde_json::json!("off")));
+    assert!(control::SetBy::from_meta(&block.meta).is_none(), "off holds nobody's setting");
+    assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Off, false));
+    assert!(!is_supervised_in(&store, &block));
+
+    sup.set_mode(&pane, SupervisorMode::Drive).await.unwrap();
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Drive, false));
+    assert!(is_supervised_in(&store, &block));
+}

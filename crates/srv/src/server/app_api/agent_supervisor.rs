@@ -17,10 +17,10 @@ use axum::{Extension, Json};
 use serde_json::{json, Value};
 
 use super::agent_lifecycle::{actor_of, audit, refuse, target_of, Actor, Refusal};
-use crate::backend::obj::{Block, MetaMapType};
+use crate::backend::obj::Block;
 use crate::backend::quiet_watch;
 use crate::backend::supervisor::control::{self, AgentLimits, Rank, SetBy};
-use crate::backend::supervisor::{caps, settings, watcher, SupervisorMode};
+use crate::backend::supervisor::{caps, settings, task_facts, watcher, SupervisorMode};
 use crate::server::agent_runtime::AgentRuntime;
 use crate::server::caller::Caller;
 use crate::server::state::AppState;
@@ -77,17 +77,21 @@ fn set_by(actor: &Actor, rank: Rank) -> SetBy {
 
 /// `status`: the agent's mode, who set it, the run so far, its last decisions, a mute and its limits, and what the fleet's
 /// settings and today's judge calls leave.
-fn status(state: &AppState, target: &AgentRuntime, meta: Option<&MetaMapType>) -> Value {
+fn status(state: &AppState, target: &AgentRuntime, block: Option<&Block>) -> Value {
     let now = agentmux_common::time::now_ms_u64();
     let current = settings::SupervisorSettings::current();
-    let (agent, mode) = match meta {
-        Some(meta) => (control::status_of(meta, now, SupervisorMode::from_meta(meta).limits()), SupervisorMode::from_meta(meta)),
-        None => (Value::Null, SupervisorMode::Off),
-    };
-    let key = meta.map(|m| crate::backend::obj::meta_get_string(m, "agentId", "")).filter(|k| !k.is_empty()).unwrap_or_else(|| target.block_id.clone().unwrap_or_default());
+    // The mode in force: one nobody set is the default of a worker holding a Kanban task (`auto`).
+    let (mode, auto) = block.map_or((SupervisorMode::Off, false), |b| task_facts::mode_in_force(&state.mstore, b));
+    let agent = block.map_or(Value::Null, |b| {
+        let mut agent = control::status_of(&b.meta, now, mode.limits());
+        agent["mode"] = json!(mode.as_str());
+        agent["auto"] = json!(auto);
+        agent
+    });
+    let key = block.map(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", "")).filter(|k| !k.is_empty()).unwrap_or_else(|| target.block_id.clone().unwrap_or_default());
     let used = state.mstore.supervisor_judge_day(caps::day_of(now), &key).unwrap_or_default();
     json!({
-        "agent": target.name, "agent_id": target.agent_id, "running": meta.is_some(),
+        "agent": target.name, "agent_id": target.agent_id, "running": block.is_some(),
         "supervisor": agent,
         "fleet": {
             "enabled": settings::enabled(), "mode": mode.as_str(),
@@ -192,7 +196,7 @@ async fn run(state: &AppState, caller: Option<&Caller>, body: Value) -> Result<V
     match action.as_str() {
         "status" => {
             let block = pane_of(state, &target).ok();
-            Ok(status(state, &target, block.as_ref().map(|b| &b.meta)))
+            Ok(status(state, &target, block.as_ref()))
         }
         "set_mode" => set_mode(state, &actor, &target, rank, &body).await,
         "decisions" => decisions(state, &target, &body),

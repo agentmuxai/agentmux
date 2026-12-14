@@ -1387,6 +1387,7 @@ declare global {
         "supervisor:judge:route"?: string;
         "supervisor:judge:model"?: string;
         "supervisor:judge:local"?: string;
+        "supervisor:autoworkers"?: boolean;
         "supervisor:notify:needsyou"?: boolean;
         "supervisor:notify:limit"?: boolean;
         "supervisor:notify:failed"?: boolean;

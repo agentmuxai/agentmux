@@ -3,4 +3,4 @@
 /**
  * What the judge said about a turn.
  */
-export type SupervisorVerdict = "continue" | "done" | "needs_user" | "blocked";
+export type SupervisorVerdict = "continue" | "done" | "needs_user" | "blocked" | "waiting";
