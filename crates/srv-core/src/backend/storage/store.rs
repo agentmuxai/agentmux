@@ -580,6 +580,7 @@ impl Store {
             Ok((version, data)) => {
                 let mut val: serde_json::Value = serde_json::from_slice(&data)
                     .map_err(|e| StoreError::Json(e))?;
+                super::block_env_seal::open_value(otype, &mut val);
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("version".to_string(), serde_json::json!(version));
                     obj.insert("otype".to_string(), serde_json::json!(otype));
@@ -660,6 +661,15 @@ impl Store {
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
         }
+        // A pane's environment is stored sealed (`block_env_seal`).
+        let mut sealed_copy;
+        let value = if otype == crate::backend::obj::OTYPE_BLOCK {
+            sealed_copy = value.clone();
+            super::block_env_seal::seal_value(otype, &mut sealed_copy);
+            &sealed_copy
+        } else {
+            value
+        };
         let data = serde_json::to_vec(value)?;
         let conn = self.conn.lock().unwrap();
         let table = format!("db_{}", otype);
