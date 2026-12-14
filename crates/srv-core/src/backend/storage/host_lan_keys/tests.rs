@@ -230,6 +230,8 @@ fn insert_unopenable_host_row(host: &HostLanKeys, kind: HostKeyKind, subject: &s
     host.conn
         .lock()
         .unwrap()
+        .as_ref()
+        .unwrap()
         .execute(
             "INSERT INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) VALUES (?1, ?2, 'pub', '', ?3, 1)",
             params![kind.as_str(), subject, sealed],
