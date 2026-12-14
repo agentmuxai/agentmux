@@ -89,22 +89,28 @@ impl Store {
         Ok(Some(value))
     }
 
+    /// Seal `value` for `aad`, opened back under the same key. `None` when no Vault key is readable
+    /// or the value did not seal and open back to itself.
+    fn sealed_for(aad: &str, value: &str, row_id: &str) -> Option<Vec<u8>> {
+        let key = seal::cached()?;
+        match signing_key_seal::seal_value(&key, aad, value) {
+            Ok(sealed) if signing_key_seal::opens_with_key(&key, aad, &sealed, value) => Some(sealed),
+            Ok(_) => {
+                tracing::warn!(row_id, "connector secrets: a sealed value did not open back; it stays in the secret store");
+                None
+            }
+            Err(e) => {
+                tracing::warn!(row_id, error = %e, "connector secrets: a value could not be sealed; it stays in the secret store");
+                None
+            }
+        }
+    }
+
     /// Seal `value` under `row_id`. `true` when it is sealed at rest; `false` when no Vault key is
     /// readable (or the sealed value did not open back), in which case the caller keeps the value in
     /// `secret_store` and a later read or the boot pass seals it.
     fn sealed_row_save(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
-        let Some(key) = seal::cached() else { return Ok(false) };
-        let sealed = match signing_key_seal::seal_value(&key, aad, value) {
-            Ok(sealed) if signing_key_seal::opens_with_key(&key, aad, &sealed, value) => sealed,
-            Ok(_) => {
-                tracing::warn!(row_id, "connector secrets: a sealed value did not open back; it stays in the secret store");
-                return Ok(false);
-            }
-            Err(e) => {
-                tracing::warn!(row_id, error = %e, "connector secrets: a value could not be sealed; it stays in the secret store");
-                return Ok(false);
-            }
-        };
+        let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO db_connector_tokens (account_id, sealed, updated_at) VALUES (?1, ?2, ?3)
@@ -112,6 +118,20 @@ impl Store {
             params![row_id, sealed, agentmux_common::time::now_secs()],
         )?;
         Ok(true)
+    }
+
+    /// Seal `value` under `row_id` only when no row exists there yet (the first-read migration and
+    /// the boot pass): a delayed migration must never overwrite a newer pair another reader wrote.
+    /// `true` when this call wrote the row; `false` when a row already exists or nothing could be
+    /// sealed.
+    fn sealed_row_insert(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
+        let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "INSERT OR IGNORE INTO db_connector_tokens (account_id, sealed, updated_at) VALUES (?1, ?2, ?3)",
+            params![row_id, sealed, agentmux_common::time::now_secs()],
+        )?;
+        Ok(changed > 0)
     }
 
     fn sealed_row_delete(&self, row_id: &str) -> Result<(), StoreError> {
@@ -147,6 +167,13 @@ impl Store {
         self.sealed_row_save(account_id, &token_aad(account_id), value)
     }
 
+    /// Seal `value` as `account_id`'s token blob only if no row exists yet (the first-read migration):
+    /// `true` when this call wrote the row; `false` when a row already exists or nothing could be
+    /// sealed. Two readers that both saw no row must not let the slower one overwrite a newer pair.
+    pub fn connector_token_insert(&self, account_id: &str, value: &str) -> Result<bool, StoreError> {
+        self.sealed_row_insert(account_id, &token_aad(account_id), value)
+    }
+
     pub fn connector_token_delete(&self, account_id: &str) -> Result<(), StoreError> {
         self.sealed_row_delete(account_id)
     }
@@ -160,6 +187,11 @@ impl Store {
     /// Seal `value` as `provider`'s saved BYO client.
     pub fn connector_client_save(&self, provider: &str, value: &str) -> Result<bool, StoreError> {
         self.sealed_row_save(&client_row(provider), &client_aad(provider), value)
+    }
+
+    /// Seal `value` as `provider`'s saved BYO client only if no row exists yet (the boot migration).
+    pub fn connector_client_insert(&self, provider: &str, value: &str) -> Result<bool, StoreError> {
+        self.sealed_row_insert(&client_row(provider), &client_aad(provider), value)
     }
 
     pub fn connector_client_delete(&self, provider: &str) -> Result<(), StoreError> {
@@ -259,5 +291,17 @@ mod tests {
         store.connector_token_delete("acct-1").unwrap();
         assert!(store.connector_token_load("acct-1").unwrap().is_none());
         assert_eq!(store.sealed_connector_secret_count(), 0);
+    }
+
+    #[test]
+    fn an_insert_if_absent_never_overwrites_a_newer_row() {
+        seal::use_test_key();
+        let store = store();
+        assert!(store.connector_token_insert("acct-1", r#"{"access_token":"old"}"#).unwrap());
+        assert!(
+            !store.connector_token_insert("acct-1", r#"{"access_token":"newer"}"#).unwrap(),
+            "an existing row is left alone"
+        );
+        assert_eq!(store.connector_token_load("acct-1").unwrap().as_deref(), Some(r#"{"access_token":"old"}"#));
     }
 }

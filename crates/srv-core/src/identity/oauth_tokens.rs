@@ -348,6 +348,13 @@ async fn os_delete(account_id: String) {
     let _ = tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&account_id)).await;
 }
 
+async fn os_put(account_id: &str, value: &str) -> Result<(), String> {
+    let (id, secret) = (account_id.to_string(), Zeroizing::new(value.to_string()));
+    tokio::task::spawn_blocking(move || crate::identity::secret_store::put(&id, &secret))
+        .await
+        .map_err(|e| format!("keychain task: {e}"))?
+}
+
 async fn sealed_token_load(store: Arc<Store>, account_id: String) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || store.connector_token_load(&account_id))
         .await
@@ -364,6 +371,13 @@ async fn sealed_token_save(store: Arc<Store>, account_id: String, value: String)
 
 async fn sealed_token_exists(store: Arc<Store>, account_id: String) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || store.connector_token_exists(&account_id))
+        .await
+        .map_err(|e| format!("connector secret task: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+async fn sealed_token_insert(store: Arc<Store>, account_id: String, value: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || store.connector_token_insert(&account_id, &value))
         .await
         .map_err(|e| format!("connector secret task: {e}"))?
         .map_err(|e| e.to_string())
@@ -452,15 +466,27 @@ pub fn migrate_legacy_connector_tokens(identity_store: &Store) -> usize {
     let _ = crate::backend::storage::boot_key(identity_store, pending, identity_store.sealed_connector_secret_count(), "connector secrets");
     let mut moved = 0usize;
     for (id, value) in account_values {
-        if identity_store.connector_token_save(&id, &value).unwrap_or(false) {
-            let _ = crate::identity::secret_store::delete(&id);
-            moved += 1;
+        match identity_store.connector_token_insert(&id, &value) {
+            Ok(true) => {
+                let _ = crate::identity::secret_store::delete(&id);
+                moved += 1;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(account_id = %id, error = %e, "connector secrets: the boot migration write failed; the OS entry stays")
+            }
         }
     }
     for (provider, value) in client_values {
-        if identity_store.connector_client_save(provider, &value).unwrap_or(false) {
-            let _ = crate::identity::secret_store::delete(&saved_client_key(provider));
-            moved += 1;
+        match identity_store.connector_client_insert(provider, &value) {
+            Ok(true) => {
+                let _ = crate::identity::secret_store::delete(&saved_client_key(provider));
+                moved += 1;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(provider, error = %e, "connector clients: the boot migration write failed; the OS entry stays")
+            }
         }
     }
     moved
@@ -526,21 +552,15 @@ async fn save_token(account_id: &str, value: &str) -> SaveOutcome {
             }
         }
     }
-    let (id, secret) = (account_id.to_string(), Zeroizing::new(value.to_string()));
-    let outcome = tokio::task::spawn_blocking(move || crate::identity::secret_store::put(&id, &secret)).await;
+    let outcome = os_put(account_id, value).await;
     match outcome {
-        Ok(Ok(())) => {
+        Ok(()) => {
             PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
             SaveOutcome::Persisted
         }
-        Ok(Err(e)) => {
-            keep_pending(account_id, value);
-            tracing::warn!(account_id, error = %e, "connector secrets: the new token could not be persisted; kept in memory for a retry");
-            SaveOutcome::Pending
-        }
         Err(e) => {
             keep_pending(account_id, value);
-            tracing::warn!(account_id, error = %e, "connector secrets: the save task failed; kept the new token in memory for a retry");
+            tracing::warn!(account_id, error = %e, "connector secrets: the new token could not be persisted; kept in memory for a retry");
             SaveOutcome::Pending
         }
     }
@@ -552,11 +572,22 @@ impl TokenSecrets for ConnectorTokens {
         // A pair that could not be persisted is the newest: answer with it and retry the write first.
         let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).get(account_id).cloned();
         if let Some(pending) = pending {
+            let mut persisted = false;
             if let Some(store) = store.clone() {
-                if sealed_token_save(store, account_id.to_string(), pending.to_string()).await.unwrap_or(false) {
+                if sealed_token_save(store.clone(), account_id.to_string(), pending.to_string()).await.unwrap_or(false) {
                     os_delete(account_id.to_string()).await;
-                    PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+                    persisted = true;
+                } else if sealed_token_exists(store, account_id.to_string()).await == Ok(false)
+                    && os_put(account_id, &pending).await.is_ok()
+                {
+                    // No Vault key is readable and there is no sealed row to shadow: retry the OS store.
+                    persisted = true;
                 }
+            } else if os_put(account_id, &pending).await.is_ok() {
+                persisted = true;
+            }
+            if persisted {
+                PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
             }
             withhold_blob(&pending);
             return Ok(Some(pending));
@@ -575,11 +606,29 @@ impl TokenSecrets for ConnectorTokens {
                 Err(e) => return Err(e),
             }
         }
-        // No sealed row: an OS entry is the older copy, moved into the sealed store on this read.
+        // No sealed row: an OS entry is the older copy, moved into the sealed store on this read. The
+        // write is insert-if-absent: two concurrent first reads must not let the slower one overwrite
+        // a newer pair the other wrote (and maybe refreshed) in between.
         if let Some(value) = os_get(account_id.to_string()).await? {
             if let Some(store) = connector_store() {
-                if sealed_token_save(store.clone(), account_id.to_string(), value.to_string()).await.unwrap_or(false) {
-                    os_delete(account_id.to_string()).await;
+                match sealed_token_insert(store.clone(), account_id.to_string(), value.to_string()).await {
+                    Ok(true) => os_delete(account_id.to_string()).await,
+                    Ok(false) => match sealed_token_load(store.clone(), account_id.to_string()).await {
+                        // Another reader wrote the sealed row first: it is the authority, never this
+                        // older OS copy.
+                        Ok(Some(sealed)) => {
+                            os_delete(account_id.to_string()).await;
+                            withhold_blob(&sealed);
+                            return Ok(Some(Zeroizing::new(sealed)));
+                        }
+                        // No key was readable and nothing was written: still unmigrated.
+                        Ok(None) => {}
+                        // A row exists and does not open: fail-closed.
+                        Err(e) => return Err(e),
+                    },
+                    Err(e) => {
+                        tracing::warn!(account_id, error = %e, "connector secrets: the migration write failed; the OS entry stays")
+                    }
                 }
             }
             withhold_blob(&value);

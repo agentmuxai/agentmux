@@ -68,14 +68,17 @@ said: never sync them.
    default calling `put`), so the callers change one type name.
 4. **Migration on read, and a boot pass where the store may be read at boot.** A row does not exist
    for an account yet: read the `secret_store` entry, seal it into the row, read it back (the same
-   `opens_with_key` check the signing-key pass uses), and only then delete the OS entry. The boot
-   pass walks every OAuth account and the four providers' saved clients, so a secret nobody reads
-   still moves. It runs only where `may_run_boot_pass()` says (`may_make_key_at_boot_for`'s shape):
-   always for the file store, release only on macOS, never on Linux with the Secret Service (a
-   locked service can block on an unlock prompt); there it is migrate-on-read only. The Vault key is
-   requested through `boot_key`, with the pending OS entries counted as plaintext rows, so a
-   tokens-only machine gets the key under the same rule (Vault empty, platform allowed). Per-account
-   failure leaves that OS entry untouched and does not stop the pass.
+   `opens_with_key` check the signing-key pass uses), and only then delete the OS entry. The write is
+   insert-if-absent (`connector_token_insert`), so two concurrent first reads (or a boot pass in
+   another srv process) cannot let the slower writer overwrite a newer pair the other wrote; the
+   loser reads the sealed row and answers with it. The boot pass walks every OAuth account and the
+   four providers' saved clients, so a secret nobody reads still moves. It runs only where
+   `may_run_boot_pass()` says (`may_make_key_at_boot_for`'s shape): always for the file store,
+   release only on macOS, never on Linux with the Secret Service (a locked service can block on an
+   unlock prompt); there it is migrate-on-read only. The Vault key is requested through `boot_key`,
+   with the pending OS entries counted as plaintext rows, so a tokens-only machine gets the key under
+   the same rule (Vault empty, platform allowed). Per-account failure leaves that OS entry untouched
+   and does not stop the pass.
 5. **A sealed row wins over an OS entry beside it.** After the migration an OS entry is only
    left behind by a delete that failed (or written by an older build running beside this one). The
    sealed row is the authority: a read of an account with a sealed row removes the OS entry (best
@@ -92,6 +95,9 @@ said: never sync them.
    the OS write fails), the pair is kept in a process-global pending map (`Zeroizing`), its access
    token is used, the write is retried on the next read (a pending pair is newer than both stores and
    is checked first), and a warning is logged; it never falls back to the previous refresh token. The
+   retry from the pending map tries the sealed store first and, when no sealed row exists and no Vault
+   key is readable, retries the OS store too (a transient OS failure on a key-deferred platform such
+   as Linux Secret Service must not keep the pair memory-only forever). The
    connect flow's first write uses the strict `put`: when only memory took the pair it reports the
    failure instead of a connected account that would be lost at restart. A saved BYO client follows
    the same rule: a failed sealed save with a sealed client row present is an error, never an OS
@@ -116,7 +122,9 @@ said: never sync them.
 ## 4. What changed
 
 - `backend/storage/connector_tokens.rs` (new): the table, seal/open, token and client rows,
-  load/save/delete, the count, `connector_token_exists` (for the fallback rule), and its tests.
+  load/save/delete, insert-if-absent for the migration (`connector_token_insert`,
+  `connector_client_insert`), `connector_token_exists` (for the fallback rule), the count, and its
+  tests.
 - `backend/storage/migrations.rs`: the table in `run_identity_store_schema`.
 - `backend/storage/seal_boot.rs` + `storage/mod.rs`: `boot_key` and `may_run_boot_pass` shared.
 - `srv/bootstrap/store_attach.rs`: a sealed connector secret sets `seal::note_sealed_data()` before
