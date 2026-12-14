@@ -268,7 +268,7 @@ pub fn restore_key(
 /// opened under the old key or pending from before the restore.
 fn install_key(key: &Key) -> Result<(), String> {
     let hex_key = Zeroizing::new(hex::encode(&key[..]));
-    secret_store::put_plain(seal::KEY_ID, &hex_key)?;
+    secret_store::put_plain(seal::KEY_ID, hex_key.as_str())?;
     seal::install_key(key.clone());
     super::code_import::clear_pending();
     super::transfer::clear_staged();

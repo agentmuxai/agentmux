@@ -2729,7 +2729,7 @@
     "vault.key.managedIn": "Here",
     "vault.key.backupTitle": "Back up the Vault key",
     "vault.key.backupAbout": "Saves the Vault key, kept in the {{home}}, to a password-protected file. Restoring it opens the Vault's entries and this machine's sealed keys again, while their data is still here.",
-    "vault.key.noKey": "AgentMux has no Vault key on this machine yet, so there is nothing to back up yet. A key is made when the Vault first holds something.",
+    "vault.key.noKey": "AgentMux cannot read a Vault key on this machine yet, so there is nothing to back up here. A key is made when the Vault first holds something; if one already exists, this build of AgentMux may not be allowed to read it.",
     "vault.key.choosePlace": "Choose where to save the file…",
     "vault.key.willSave": "It will be saved as {{file}} in {{folder}}.",
     "vault.key.backupButton": "Back up the key",

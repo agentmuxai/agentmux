@@ -400,6 +400,28 @@ mod tests {
     }
 
     #[test]
+    fn key_backup_needs_the_place_the_host_chose_and_a_long_enough_passphrase() {
+        let state = Arc::new(crate::state::AppState::default());
+        let run = |args: Value| tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(key_backup(&state, &args));
+        *KEY_BACKUP_PLACE.lock().unwrap() = Some(("kb-1".to_string(), PathBuf::from("x.vaultkey")));
+        assert!(run(json!({ "pick_id": "someone-elses", "passphrase": "correct horse battery" })).unwrap_err().contains("again"));
+        assert!(run(json!({ "pick_id": "kb-1", "passphrase": "short" })).unwrap_err().contains("at least 8"));
+        assert!(KEY_BACKUP_PLACE.lock().unwrap().is_some(), "kept until the backup is written");
+        assert_eq!(run(json!({ "cancel": true })).unwrap(), json!({ "cancelled": true }));
+        assert!(KEY_BACKUP_PLACE.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn key_restore_needs_the_file_the_host_picked_and_forgets_it_on_cancel() {
+        let state = Arc::new(crate::state::AppState::default());
+        let run = |args: Value| tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(key_restore(&state, &args));
+        *KEY_RESTORE_PICKED.lock().unwrap() = Some(("kr-1".to_string(), PathBuf::from("x.vaultkey")));
+        assert!(run(json!({ "pick_id": "someone-elses", "passphrase": "x" })).unwrap_err().contains("again"));
+        assert_eq!(run(json!({ "cancel": true })).unwrap(), json!({ "cancelled": true }));
+        assert!(KEY_RESTORE_PICKED.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn a_suggested_file_name_is_plain_and_ends_in_vault() {
         assert_eq!(suggested_name("agentmux-2026-10-20", "vault"), "agentmux-2026-10-20.vault");
         assert_eq!(suggested_name("../../evil name.vault", "vault"), "evilname.vault");
@@ -408,6 +430,9 @@ mod tests {
         // A KeePass database takes `.kdbx`, and drops either extension it was already given.
         assert_eq!(suggested_name("agentmux-2026-10-20", "kdbx"), "agentmux-2026-10-20.kdbx");
         assert_eq!(suggested_name("backup.vault", "kdbx"), "backup.kdbx");
+        // A Vault key backup ends in `.vaultkey`, and an existing one is not doubled.
+        assert_eq!(suggested_name("agentmux-vault-key-2026-12-14", "vaultkey"), "agentmux-vault-key-2026-12-14.vaultkey");
+        assert_eq!(suggested_name("backup.vaultkey", "vaultkey"), "backup.vaultkey");
         assert!(suggested_name(&"x".repeat(500), "vault").len() <= 86);
     }
 }
