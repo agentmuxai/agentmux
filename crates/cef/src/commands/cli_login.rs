@@ -274,13 +274,14 @@ pub async fn run_cli_login(
 
     let state_for_cleanup = state.clone();
     tokio::spawn(async move {
+        let mut clean_exit = false;
         tokio::select! {
             result = child.wait() => {
                 match result {
-                    Ok(status) => tracing::info!(
-                        exit_code = ?status.code(),
-                        "run_cli_login: child exited"
-                    ),
+                    Ok(status) => {
+                        clean_exit = status.success();
+                        tracing::info!(exit_code = ?status.code(), "run_cli_login: child exited");
+                    }
                     Err(e) => tracing::warn!(
                         error = %e,
                         "run_cli_login: child wait error"
@@ -304,6 +305,7 @@ pub async fn run_cli_login(
             == generation
         {
             *state_for_cleanup.cli_login_stdin.lock() = None;
+            super::cli_login_marker::record_clean_exit(clean_exit, &state_for_cleanup.cli_login_cred_baseline.lock());
             state_for_cleanup
                 .cli_login_active
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -815,9 +817,11 @@ async fn run_cli_login_pty(
         // forever — the confirmed process leak.
         let deadline =
             std::time::Instant::now() + std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS);
+        let mut clean_exit = false;
         loop {
             match child.try_exit_code() {
                 Ok(Some(exit_code)) => {
+                    clean_exit = exit_code == 0;
                     tracing::info!(
                         exit_code,
                         "run_cli_login_pty: child exited"
@@ -862,6 +866,7 @@ async fn run_cli_login_pty(
             .load(std::sync::atomic::Ordering::SeqCst)
             == generation
         {
+            super::cli_login_marker::record_clean_exit(clean_exit, &state_for_cleanup.cli_login_cred_baseline.lock());
             state_for_cleanup
                 .cli_login_active
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1007,7 +1012,9 @@ fn capture_cred_baseline(
     let dir = auth_env.get(config_dir_env_var)?;
     // The one table of where each harness keeps its sign-in; a harness it does not list keeps the Claude file name.
     let dir = std::path::Path::new(dir);
-    let path = agentmux_common::sign_in::credential_file_for_env_var(config_dir_env_var, dir).unwrap_or_else(|| dir.join(".credentials.json"));
+    let path = super::cli_login_marker::marker_for_env_var(config_dir_env_var, dir)
+        .or_else(|| agentmux_common::sign_in::credential_file_for_env_var(config_dir_env_var, dir))
+        .unwrap_or_else(|| dir.join(".credentials.json"));
     let mtime = cred_stamp(&path);
     Some((path, mtime))
 }
