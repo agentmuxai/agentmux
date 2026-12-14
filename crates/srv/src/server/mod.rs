@@ -20,6 +20,7 @@ pub(crate) mod prep;
 pub mod agent_resources;
 pub mod agent_handlers;
 mod agent_acting_guard;
+mod agent_intro_start;
 mod agent_only;
 mod api_error;
 pub(crate) mod dispatch_guard;
