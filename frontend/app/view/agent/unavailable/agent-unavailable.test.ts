@@ -120,7 +120,7 @@ describe("resolveUnavailable: precedence", () => {
             })
         );
         expect(noLicense?.kind).toBe("account_refused");
-        expect(noLicense?.title).toBe("No Antigravity license for this account");
+        expect(noLicense?.title).toBe("No Antigravity license");
         expect(noLicense?.sentence).toContain("Gemini Enterprise license");
         expect(noLicense?.primary).toBe("add_account");
         expect(noLicense?.primary).not.toBe("sign_in_again");
@@ -129,7 +129,7 @@ describe("resolveUnavailable: precedence", () => {
         const notEligible = resolveUnavailable(
             facts({ failure: { code: "account_refused", title: "This account is not eligible for Antigravity", turnAttempted: true, at: NOW }, verdict: "active", canAddAccount: false })
         );
-        expect(notEligible?.title).toBe("This account is not eligible for Antigravity");
+        expect(notEligible?.title).toBe("Account not eligible");
         expect(notEligible?.primary).toBe("open_accounts");
     });
 
