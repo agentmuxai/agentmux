@@ -130,13 +130,40 @@ fn the_ticket_is_read_from_the_websocket_route_only() {
 #[test]
 fn the_service_issues_a_ticket_and_refuses_any_other_method_by_name() {
     let call = |method: &str| WebCallType { service: "window_credential".into(), method: method.into(), uicontext: None, args: vec![] };
-    let answer = handle_service(&call("IssueWsTicket"));
+    let answer = handle_service(&call("IssueWsTicket"), Some(Credential::Window));
     assert!(answer.success);
     let data = answer.data.unwrap();
     assert!(data["ticket"].as_str().is_some_and(|t| t.len() >= 64));
     assert_eq!(data["lifetime_ms"], 10_000);
-    let refused = handle_service(&call("Nope"));
+    let refused = handle_service(&call("Nope"), Some(Credential::Window));
     assert_eq!(refused.error.as_deref(), Some("unknown window_credential method: Nope"));
+}
+
+#[test]
+fn a_ticket_is_given_to_the_window_credential_and_to_nothing_else() {
+    let call = WebCallType { service: "window_credential".into(), method: "IssueWsTicket".into(), uicontext: None, args: vec![] };
+    for admitted_by in [None, Some(Credential::Client)] {
+        let answer = handle_service(&call, admitted_by);
+        assert!(!answer.success);
+        assert!(answer.data.is_none());
+    }
+}
+
+#[tokio::test]
+async fn the_service_route_gives_no_ticket_to_the_instance_key() {
+    let issue = r#"{"service":"window_credential","method":"IssueWsTicket"}"#;
+    let req = Request::builder()
+        .uri("/agentmux/service")
+        .method("POST")
+        .header("X-AuthKey", "test-secret-key")
+        .header("Content-Type", "application/json")
+        .body(Body::from(issue))
+        .unwrap();
+    let resp = build_router(test_state()).oneshot(req).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(answer["success"], false);
+    assert!(answer["data"].is_null());
 }
 
 #[tokio::test]

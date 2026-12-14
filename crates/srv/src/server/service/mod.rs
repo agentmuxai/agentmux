@@ -83,12 +83,17 @@ pub(crate) use tear_off::{handle_redock_floating_pane, handle_tear_off_block};
 pub(super) async fn handle_service(
     State(state): State<AppState>,
     caller: Option<Extension<super::caller::Caller>>,
+    credential: Option<Extension<super::window_credential::Credential>>,
     body: axum::body::Bytes,
 ) -> Json<WebReturnType> {
     let call: WebCallType = match serde_json::from_slice(&body) {
         Ok(c) => c,
         Err(e) => return Json(WebReturnType::error(format!("invalid request body: {e}"))),
     };
+    // A ticket to open the app's socket is given to the window's own credential and to nothing else.
+    if call.service == "window_credential" {
+        return Json(super::window_credential::handle_service(&call, credential.map(|Extension(c)| c)));
+    }
     let uid = caller.as_ref().and_then(|Extension(caller)| caller.uid());
     Json(run_service_call_as(&state, &call, uid).await)
 }
@@ -151,7 +156,6 @@ async fn dispatch_service(state: &AppState, call: &WebCallType, caller_uid: Opti
         "window" => window::handle_window_service(state, call).await,
         "workspace" => workspace::handle_workspace_service(state, call).await,
         "host_ipc" => host_ipc::handle_host_ipc_service(state, call).await,
-        "window_credential" => super::window_credential::handle_service(call),
         _ => misc::handle_misc_service(state, call).await,
     }
 }

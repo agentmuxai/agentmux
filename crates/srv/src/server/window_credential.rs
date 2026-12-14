@@ -112,8 +112,12 @@ fn tickets() -> std::sync::MutexGuard<'static, Tickets> {
     TICKETS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The `window_credential` service: the window's one call, for a ticket to open its socket with.
-pub(crate) fn handle_service(call: &WebCallType) -> WebReturnType {
+/// The `window_credential` service: the window's one call, for a ticket to open its socket with. `admitted_by` is the credential the
+/// request was admitted with; only the window's gets a ticket.
+pub(crate) fn handle_service(call: &WebCallType, admitted_by: Option<Credential>) -> WebReturnType {
+    if admitted_by != Some(Credential::Window) {
+        return WebReturnType::error("window_credential: a ticket is given to the window's own credential only");
+    }
     match call.method.as_str() {
         "IssueWsTicket" => WebReturnType::success(serde_json::json!({
             "ticket": tickets().issue(Instant::now()),
