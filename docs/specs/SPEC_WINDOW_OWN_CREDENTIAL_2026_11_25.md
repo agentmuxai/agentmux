@@ -1,6 +1,6 @@
 # Spec: the window's channel has its own credential
 
-Status: approved 2026-12-14. Task #48637 (spec), build #48638. Author: Fenn@narko, 2026-11-25 (revised after the security read; re-read against main `a329a5205e` on 2026-12-07 and its file names checked again on 2026-12-14, with the dispatch guard merged). Built in the order of section 4, one pull request per step.
+**Status:** active, approved 2026-12-14; step 1 (issue and accept) is being built. Task #48637 (spec), build #48638. Author: Fenn@narko, 2026-11-25 (revised after the security read; re-read against main `a329a5205e` on 2026-12-07 and its file names checked again on 2026-12-14, with the dispatch guard merged). Built in the order of section 4, one pull request per step.
 
 ## 1. Requirement
 
