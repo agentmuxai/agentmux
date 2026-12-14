@@ -222,6 +222,10 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         }
     }
 
+    // Cursor keeps one chat in two of its stores with different text (composer and search index), so the
+    // content hash cannot see the pair. Every other tool's duplicates are caught by the hash, and two
+    // versions whose content differs are two versions the import keeps (§7.2).
+    dedupe_same_session(tool, &mut rows);
     let paths = store
         .map(|s| s.paths.clone())
         .unwrap_or_default()
@@ -250,6 +254,35 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         projects: projects.keys().cloned().collect(),
     };
     ToolScan { line, rows, problems }
+}
+
+/// The same conversation can live in two of Cursor's stores: a chat in its composer database and again in
+/// its search index, with different text, so the content hash cannot see it. The session id can, and the
+/// composer copy (the one with real messages) is the copy kept. Other tools are not deduped this way: for
+/// them two versions that differ are two versions, and the import keeps both (§7.2).
+fn dedupe_same_session(tool: Tool, rows: &mut [SessionRow]) {
+    if tool != Tool::Cursor {
+        return;
+    }
+    let mut first: HashMap<String, usize> = HashMap::new();
+    for index in 0..rows.len() {
+        if rows[index].state != RowState::Parsed {
+            continue;
+        }
+        let Some(&held) = first.get(&rows[index].session_id) else {
+            first.insert(rows[index].session_id.clone(), index);
+            continue;
+        };
+        let keep_new = rows[index].tool == "cursor"
+            && rows[index].path.ends_with("state.vscdb")
+            && !rows[held].path.ends_with("state.vscdb");
+        let (keeper, dropped) = if keep_new { (index, held) } else { (held, index) };
+        let reason = format!("the same session is in {}", rows[keeper].path);
+        rows[dropped].state = RowState::Skipped;
+        rows[dropped].reason = Some(reason);
+        rows[dropped].content_hash = None;
+        first.insert(rows[index].session_id.clone(), keeper);
+    }
 }
 
 /// A parsed session's row: its hash decides whether it is the first copy or a duplicate.
@@ -492,6 +525,45 @@ mod tests {
         assert_eq!(inv.sessions.len(), 1);
         assert!(inv.sessions[0].path.ends_with("site/.aider.chat.history.md") || inv.sessions[0].path.contains("site"));
         assert_eq!(inv.tools[0].projects.len(), 1);
+    }
+
+    #[test]
+    fn one_chat_in_two_cursor_stores_is_one_session() {
+        let mut rows = vec![
+            row(Tool::Cursor, Path::new("/h/conversation-search.db"), 10, RowState::Parsed, Some("idx".into()), None),
+            row(Tool::Cursor, Path::new("/h/state.vscdb"), 10, RowState::Parsed, Some("composer".into()), None),
+        ];
+        rows[0].session_id = "c1".into();
+        rows[1].session_id = "c1".into();
+        dedupe_same_session(Tool::Cursor, &mut rows);
+        // The composer copy (real messages) is kept even though the index was read first.
+        assert_eq!(rows[1].state, RowState::Parsed);
+        assert_eq!(rows[0].state, RowState::Skipped);
+        assert_eq!(rows[0].reason.as_deref(), Some("the same session is in /h/state.vscdb"));
+        assert_eq!(rows[1].reason, None);
+        // Two different chats are two sessions.
+        let mut rows = vec![
+            row(Tool::Cursor, Path::new("/h/state.vscdb"), 10, RowState::Parsed, Some("a".into()), None),
+            row(Tool::Cursor, Path::new("/h/state.vscdb"), 10, RowState::Parsed, Some("b".into()), None),
+        ];
+        rows[0].session_id = "c1".into();
+        rows[1].session_id = "c2".into();
+        dedupe_same_session(Tool::Cursor, &mut rows);
+        assert!(rows.iter().all(|r| r.state == RowState::Parsed));
+    }
+
+    #[test]
+    fn two_versions_of_one_conversation_elsewhere_are_both_kept() {
+        // Export snapshots can carry the same conversation id with different content: that is a newer
+        // version of the conversation, which the import keeps, not Cursor's duplicated chat.
+        let mut rows = vec![
+            row(Tool::Exports, Path::new("/h/export-1.zip"), 10, RowState::Parsed, Some("old".into()), None),
+            row(Tool::Exports, Path::new("/h/export-2.zip"), 10, RowState::Parsed, Some("new".into()), None),
+        ];
+        rows[0].session_id = "c1".into();
+        rows[1].session_id = "c1".into();
+        dedupe_same_session(Tool::Exports, &mut rows);
+        assert!(rows.iter().all(|r| r.state == RowState::Parsed), "both versions stay importable");
     }
 
     #[test]
