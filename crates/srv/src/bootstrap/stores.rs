@@ -134,8 +134,12 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     // signing off until a restart) and make no Vault key on a fresh install.
     crate::backend::storage::signing_key_seal::attach_vault_store(identity_store.clone());
     // Before anything in boot can mint a key: sealed agent data (tokens, environments, signing rows)
-    // means no new Vault key is made over it, and the WAN instance mint below consults this flag.
+    // means no new Vault key is made over it, and the WAN instance mint below consults this flag. A sealed
+    // connector secret is sealed data too.
     mstore.note_sealed_agent_data();
+    if identity_store.sealed_connector_secret_count() > 0 {
+        crate::backend::vault::seal::note_sealed_data();
+    }
     attach_wan_identity(&mstore);
     // Identity M1/M4a: the agent tokens are sealed with the Vault key before the index that reads
     // them is built, so no row is left plaintext behind an attached index.
@@ -155,6 +159,19 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     );
     // Which agents get GitHub tokens from AgentMux Cloud's broker is decided by the accounts here.
     crate::identity::github_tokens::attach_store(id_store.clone());
+    // Connector OAuth tokens are sealed in the identity store; move an older account's blob out of the
+    // secret store now, before a connector can read one. The fallback store (the per-channel mstore,
+    // when the identity store could not be opened) has no connector table: attaching it would fail every
+    // connector read with "no such table", so the OS path stays in use there.
+    if !Arc::ptr_eq(&identity_store, &mstore) {
+        crate::identity::oauth_tokens::attach_store(identity_store.clone());
+        let moved = crate::boot_timing::time("migrate_connector_tokens", || {
+            crate::identity::oauth_tokens::migrate_legacy_connector_tokens(&id_store, &identity_store)
+        });
+        if moved > 0 {
+            tracing::info!(moved, "identity: connector tokens moved into the sealed store");
+        }
+    }
     let global_memory_recorder =
         attach_global_memory(&id_store, &global_transcript_store, &backfill_def_ids);
     // A fork made before its mark said where the copied history came from gets that fact, signed (idempotent).
