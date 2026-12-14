@@ -305,12 +305,15 @@ its WebSocket connect; srv watches that connection for client pings (the fronten
 `frontend_stalled` POST to the paired host's localhost IPC server
 (`/agentmux/browser/frontend_stalled`), authenticated with the host's registered IPC token — a
 channel that exists on Windows, Linux and macOS, without widening the Windows-only srv pipe. The
-host keeps the app-UI filter (TopLevel/Floater only; never panes, popups or DevTools) and gives
-that renderer one benign input event so CEF's own hang monitor measures it: a healthy renderer
-acknowledges the event and is left alone, and a hung one takes the same two-report terminate path
-above, landing in the crash budget and recovery page. A dev-only host command
-`debug_freeze_renderer` (enabled by `AGENTMUX_DEBUG_FREEZE_RENDERER=1`) freezes an app-UI
-renderer's main thread to exercise recovery with no input.
+host keeps the app-UI filter (TopLevel/Floater only; never panes, popups or DevTools) and sends a
+liveness probe process message to that renderer's main thread. A healthy renderer acknowledges it
+(even when its JS timers are throttled, and it does not need a DevTools client attached); two
+signals — the srv report and an unanswered host probe plus a second still-silent report — terminate
+only that renderer process, so the termination lands in `on_render_process_terminated`, the crash
+budget and the recovery page with the reason "renderer stopped responding". A dev-only host
+command `debug_freeze_renderer` (enabled by `AGENTMUX_DEBUG_FREEZE_RENDERER=1`) freezes an app-UI
+renderer's main thread through `frame.execute_java_script` (no DevTools attachment, which would
+make Chromium ignore unresponsive renderers) to exercise recovery with no input.
 
 ---
 
