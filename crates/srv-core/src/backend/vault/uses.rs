@@ -279,8 +279,8 @@ pub enum Ended {
     NoAnswer,
     /// An agent's use that goes ahead with no card needs the agent's reason, and had none (`no_card`).
     NeedsReason,
-    /// An agent's use that goes ahead with no card was over the agent's pace for uses (`use_pace`).
-    OverPace,
+    /// An agent's use that goes ahead with no card was over the agent's pace for uses (`use_pace`): the minutes until it has room.
+    OverPace(u32),
 }
 
 impl Ended {
@@ -300,7 +300,7 @@ impl Ended {
     /// Whether the caller writes a line for this ending: a refusal for a missing reason or the pace is written at most a
     /// few times an hour per agent, so an agent that keeps asking cannot fill an entry's history with its refusals.
     pub fn is_noted(self, agent: &str, now: i64) -> bool {
-        !matches!(self, Self::NeedsReason | Self::OverPace) || super::pace::pace().may_note_refusal(agent, now)
+        !matches!(self, Self::NeedsReason | Self::OverPace(_)) || super::pace::pace().may_note_refusal(agent, now)
     }
 
     pub fn allowed(self) -> bool {
@@ -315,7 +315,7 @@ impl Ended {
             Self::Expired => "expired",
             Self::Crowded => "dropped",
             Self::NoAnswer => "timed out",
-            Self::NeedsReason | Self::OverPace => "refused",
+            Self::NeedsReason | Self::OverPace(_) => "refused",
         }
     }
 
@@ -327,7 +327,7 @@ impl Ended {
             Self::Crowded => format!("too many of your Vault requests were waiting, and this was the oldest: {nothing}; ask again"),
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
             Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),
-            Self::OverPace => format!("this agent has used the Vault more than its pace allows for now: {nothing}; try again later"),
+            Self::OverPace(minutes) => format!("this agent has used the Vault more than its pace allows for now: {nothing}; there is room again in about {minutes} minute(s)"),
             _ => format!("the person said no: {nothing}"),
         }
     }

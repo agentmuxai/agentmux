@@ -50,8 +50,8 @@ pub enum Verdict {
     Go,
     /// It would go ahead, but the agent gave no reason.
     NeedsReason,
-    /// It would go ahead, but the agent is over its pace; the text says when there is room.
-    OverPace(String),
+    /// It would go ahead, but the agent is over its pace: why, and in how many minutes there is room.
+    OverPace(String, u32),
 }
 
 /// The part of the rule that reads only the request: an agent's plain use of a secret that exists.
@@ -92,6 +92,6 @@ pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     }
     match use_pace().admit(&req.agent, &req.entry_id, now) {
         Ok(()) => Verdict::Go,
-        Err(why) => Verdict::OverPace(why),
+        Err((why, minutes)) => Verdict::OverPace(why, minutes),
     }
 }

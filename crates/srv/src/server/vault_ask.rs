@@ -84,7 +84,7 @@ fn without_card(state: &AppState, request: &UseRequest) -> Option<Ended> {
     match no_card::decide(&state.identity_store, request, agentmux_common::time::now_ms()) {
         Verdict::Card => None,
         Verdict::NeedsReason => Some(Ended::NeedsReason),
-        Verdict::OverPace(_) => Some(Ended::OverPace),
+        Verdict::OverPace(_, minutes) => Some(Ended::OverPace(minutes)),
         Verdict::Go => {
             let target = target_of(request);
             let line = crate::backend::vault::Line { entry_id: &request.entry_id, label: &request.entry_label, actor: &request.agent, action: ASKED, target: &target, outcome: no_card::NO_CARD_OUTCOME, reason: &request.agent_reason };

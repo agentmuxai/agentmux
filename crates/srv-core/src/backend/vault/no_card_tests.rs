@@ -117,7 +117,10 @@ fn an_agent_over_its_pace_is_refused_with_when_it_has_room_and_another_agent_is_
         assert_eq!(decide(&s, &command_use("nc-g", &id), NOW), Verdict::Go);
     }
     match decide(&s, &command_use("nc-g", &id), NOW + 1000) {
-        Verdict::OverPace(why) => assert!(why.contains("gives it room again"), "{why}"),
+        Verdict::OverPace(why, minutes) => {
+            assert!(why.contains("gives it room again"), "{why}");
+            assert!((1..=60).contains(&minutes), "{minutes}");
+        }
         other => panic!("{other:?}"),
     }
     assert_eq!(decide(&s, &command_use("nc-h", &id), NOW), Verdict::Go, "the budget is the agent's own");
@@ -132,13 +135,19 @@ fn an_agent_using_many_different_entries_is_slowed() {
         assert_eq!(decide(&s, &command_use("nc-i", &id), NOW), Verdict::Go);
     }
     let one_more = entry(&s, "api-key", &[], &[]);
-    assert!(matches!(decide(&s, &command_use("nc-i", &one_more), NOW), Verdict::OverPace(_)));
+    assert!(matches!(decide(&s, &command_use("nc-i", &one_more), NOW), Verdict::OverPace(..)));
 }
 
 #[test]
 fn a_refusal_of_a_use_is_noted_only_a_few_times_an_hour_per_agent() {
     use super::uses::Ended;
-    let noted = (0..10).filter(|_| Ended::OverPace.is_noted("nc-j", NOW)).count();
+    let noted = (0..10).filter(|_| Ended::OverPace(5).is_noted("nc-j", NOW)).count();
     assert_eq!(noted, super::pace::REFUSAL_LINES);
     assert!(Ended::Denied.is_noted("nc-j", NOW), "the person's own answer is always noted");
+}
+
+#[test]
+fn an_agent_over_its_pace_is_told_in_how_many_minutes_there_is_room() {
+    use super::uses::Ended;
+    assert!(Ended::OverPace(7).refusal("nothing was typed").contains("about 7 minute"));
 }

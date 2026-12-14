@@ -18,6 +18,11 @@ pub const USES_PER_ENTRY: usize = 60;
 /// Different entries one agent uses in the window.
 pub const ENTRIES: usize = 20;
 
+/// Whole minutes from `now` to `at` (ms), at least one.
+fn minutes_until(now: i64, at: i64) -> u32 {
+    u32::try_from(((at - now).max(0) + 59_999) / 60_000).unwrap_or(u32::MAX).max(1)
+}
+
 #[derive(Default)]
 pub struct UsePace {
     log: Mutex<HashMap<String, Vec<(i64, String)>>>,
@@ -25,12 +30,12 @@ pub struct UsePace {
 
 impl UsePace {
     /// Counts one use of `entry` by `agent` at `now` (ms), or refuses it, saying when there is room.
-    pub fn admit(&self, agent: &str, entry: &str, now: i64) -> Result<(), String> {
+    pub fn admit(&self, agent: &str, entry: &str, now: i64) -> Result<(), (String, u32)> {
         let mut log = self.log.lock().unwrap_or_else(|p| p.into_inner());
         let mine = log.entry(agent.to_string()).or_default();
         mine.retain(|(at, _)| now - at < WINDOW_MS);
         let of_entry: Vec<i64> = mine.iter().filter(|(_, e)| e == entry).map(|(t, _)| *t).collect();
-        let refuse = |what: String, at: i64| Err(format!("this agent has {what}; the Vault's pace for uses gives it room again {}", when(now, at)));
+        let refuse = |what: String, at: i64| Err((format!("this agent has {what}; the Vault's pace for uses gives it room again {}", when(now, at)), minutes_until(now, at)));
         if mine.len() >= USES {
             return refuse(format!("used the Vault {} times in the last hour (at most {USES})", mine.len()), room_at(mine.iter().map(|(t, _)| *t).collect(), USES, 1));
         }
