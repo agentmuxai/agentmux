@@ -160,13 +160,17 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     // Which agents get GitHub tokens from AgentMux Cloud's broker is decided by the accounts here.
     crate::identity::github_tokens::attach_store(id_store.clone());
     // Connector OAuth tokens are sealed in the identity store; move an older account's blob out of the
-    // secret store now, before a connector can read one.
-    crate::identity::oauth_tokens::attach_store(identity_store.clone());
-    let moved = crate::boot_timing::time("migrate_connector_tokens", || {
-        crate::identity::oauth_tokens::migrate_legacy_connector_tokens(&identity_store)
-    });
-    if moved > 0 {
-        tracing::info!(moved, "identity: connector tokens moved into the sealed store");
+    // secret store now, before a connector can read one. The fallback store (the per-channel mstore,
+    // when the identity store could not be opened) has no connector table: attaching it would fail every
+    // connector read with "no such table", so the OS path stays in use there.
+    if !Arc::ptr_eq(&identity_store, &mstore) {
+        crate::identity::oauth_tokens::attach_store(identity_store.clone());
+        let moved = crate::boot_timing::time("migrate_connector_tokens", || {
+            crate::identity::oauth_tokens::migrate_legacy_connector_tokens(&id_store, &identity_store)
+        });
+        if moved > 0 {
+            tracing::info!(moved, "identity: connector tokens moved into the sealed store");
+        }
     }
     let global_memory_recorder =
         attach_global_memory(&id_store, &global_transcript_store, &backfill_def_ids);

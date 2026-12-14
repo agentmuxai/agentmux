@@ -52,6 +52,13 @@ pub(super) fn client_aad(provider: &str) -> String {
     format!("connector-client-v1:{provider}")
 }
 
+/// A store without the connector schema (the per-channel fallback, or an older file) has no
+/// `db_connector_tokens` table. That is "no sealed row", not an error: the OS store stays in use.
+fn is_missing_table(e: &StoreError) -> bool {
+    matches!(e, StoreError::Sqlite(rusqlite::Error::SqliteFailure(_, Some(msg))) if msg.contains("no such table"))
+        || e.to_string().contains("no such table")
+}
+
 fn open_row(row_id: &str, aad: &str, sealed: &[u8]) -> Result<String, StoreError> {
     // A sealed row exists: no new Vault key may be made from here on, whatever this process could
     // count at startup.
@@ -77,11 +84,19 @@ impl Store {
     fn sealed_row_load(&self, row_id: &str, aad: &str) -> Result<Option<String>, StoreError> {
         let sealed = {
             let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1")?;
-            match stmt.query_row(params![row_id], |r| r.get::<_, Vec<u8>>(0)) {
-                Ok(sealed) => sealed,
-                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
-                Err(e) => return Err(e.into()),
+            let result = (|| -> Result<Option<Vec<u8>>, StoreError> {
+                let mut stmt = conn.prepare("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1")?;
+                match stmt.query_row(params![row_id], |r| r.get::<_, Vec<u8>>(0)) {
+                    Ok(sealed) => Ok(Some(sealed)),
+                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            })();
+            match result {
+                Ok(Some(sealed)) => sealed,
+                Ok(None) => return Ok(None),
+                Err(e) if is_missing_table(&e) => return Ok(None),
+                Err(e) => return Err(e),
             }
         };
         let value = open_row(row_id, aad, &sealed)?;
@@ -112,12 +127,16 @@ impl Store {
     fn sealed_row_save(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
         let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
-        conn.execute(
+        let written = conn.execute(
             "INSERT INTO db_connector_tokens (account_id, sealed, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(account_id) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at",
             params![row_id, sealed, agentmux_common::time::now_secs()],
-        )?;
-        Ok(true)
+        );
+        match written {
+            Ok(_) => Ok(true),
+            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Seal `value` under `row_id` only when no row exists there yet (the first-read migration and
@@ -127,27 +146,38 @@ impl Store {
     fn sealed_row_insert(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
         let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
-        let changed = conn.execute(
+        let written = conn.execute(
             "INSERT OR IGNORE INTO db_connector_tokens (account_id, sealed, updated_at) VALUES (?1, ?2, ?3)",
             params![row_id, sealed, agentmux_common::time::now_secs()],
-        )?;
-        Ok(changed > 0)
+        );
+        match written {
+            Ok(changed) => Ok(changed > 0),
+            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     fn sealed_row_delete(&self, row_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM db_connector_tokens WHERE account_id = ?1", params![row_id])?;
-        Ok(())
+        match conn.execute("DELETE FROM db_connector_tokens WHERE account_id = ?1", params![row_id]) {
+            Ok(_) => Ok(()),
+            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     fn sealed_row_exists(&self, row_id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let n: i64 = conn.query_row(
+        let counted: Result<i64, rusqlite::Error> = conn.query_row(
             "SELECT COUNT(*) FROM db_connector_tokens WHERE account_id = ?1",
             params![row_id],
             |r| r.get(0),
-        )?;
-        Ok(n > 0)
+        );
+        match counted {
+            Ok(n) => Ok(n > 0),
+            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Whether a sealed row exists for `account_id` (it may not open in this process). A save that

@@ -421,11 +421,13 @@ pub fn delete_sealed_connector_token(account_id: &str) {
 /// Vault key is asked for by the boot rule the other passes use, with the pending OS entries counted
 /// as plaintext. Best effort: a failure leaves that OS entry where it was and the next read tries
 /// again. Returns how many moved.
-pub fn migrate_legacy_connector_tokens(identity_store: &Store) -> usize {
+pub fn migrate_legacy_connector_tokens(id_store: &Store, identity_store: &Store) -> usize {
     if !crate::backend::storage::may_run_boot_pass() {
         return 0;
     }
-    let Ok(accounts) = identity_store.identity_list(None) else { return 0 };
+    // The account list is read from the primary store: the identity store's mirror is not guaranteed
+    // complete. The sealed rows themselves live in the identity store.
+    let Ok(accounts) = id_store.identity_list(None) else { return 0 };
     let mut account_values: Vec<(String, Zeroizing<String>)> = Vec::new();
     for account in accounts {
         if account.kind != "oauth" || !matches!(account.secret_ref, SecretRef::Keychain { .. }) {
@@ -735,7 +737,7 @@ pub fn saved_client_key(provider: &str) -> String {
 
 /// The client saved for `provider`, if any. Blocking (keychain or the sealed store). A sealed row
 /// wins; a leftover OS entry beside it is removed, and with no sealed row an OS entry is moved into
-/// the sealed store on the read.
+/// the sealed store on the read (insert-if-absent, so a concurrent save is never overwritten).
 pub fn load_saved_client(provider: &str) -> Result<Option<SavedClient>, String> {
     if let Some(store) = connector_store() {
         if let Some(raw) = store.connector_client_load(provider).map_err(|e| e.to_string())? {
@@ -749,8 +751,21 @@ pub fn load_saved_client(provider: &str) -> Result<Option<SavedClient>, String> 
         return Ok(None);
     };
     if let Some(store) = connector_store() {
-        if store.connector_client_save(provider, &raw).unwrap_or(false) {
-            let _ = crate::identity::secret_store::delete(&saved_client_key(provider));
+        match store.connector_client_insert(provider, &raw) {
+            Ok(true) => {
+                let _ = crate::identity::secret_store::delete(&saved_client_key(provider));
+            }
+            Ok(false) => {
+                // Another writer saved a sealed row first: it is the authority, never this older OS
+                // copy. A row that does not open is an error.
+                if let Some(sealed) = store.connector_client_load(provider).map_err(|e| e.to_string())? {
+                    let _ = crate::identity::secret_store::delete(&saved_client_key(provider));
+                    let client = parse_saved_client(&sealed);
+                    withhold_client(&client);
+                    return Ok(client);
+                }
+            }
+            Err(e) => tracing::warn!(provider, error = %e, "connector clients: the migration write failed; the OS entry stays"),
         }
     }
     let client = parse_saved_client(&raw);
