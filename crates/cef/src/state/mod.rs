@@ -79,9 +79,7 @@ pub struct AppState {
     /// mode — the launcher mints it once and gives the same value to both
     /// host and srv, so it survives host-only crash-restarts).
     pub host_reg_secret: Mutex<String>,
-
-    /// The window credential srv answered this host's registration with (`host_ipc.Register`), for the app's own window to read
-    /// (`ipc_query.rs`). None until srv has answered, and again after a registration that failed: a new srv start makes a new one.
+    /// The window credential srv answered this host's registration with; None until it has, and after a registration that failed.
     pub window_key: Mutex<Option<String>>,
 
     /// Backend (agentmux-srv) connection endpoints
