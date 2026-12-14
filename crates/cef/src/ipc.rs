@@ -823,9 +823,10 @@ async fn route_command(
                 return Err("that is only done by Reveal and Copy, after the person has been confirmed".to_string());
             }
             // A file path is only ever one the person chose in the host's own
-            // dialog (vault_export, vault_import), never one the page names.
-            if matches!(op.as_str(), "export" | "import_inspect") {
-                return Err("export and import choose their file in a window of their own".to_string());
+            // dialog (vault_export, vault_import, vault_key_backup, vault_key_restore),
+            // never one the page names.
+            if matches!(op.as_str(), "export" | "import_inspect" | "key_backup" | "key_restore") {
+                return Err("export, import and Vault key backup choose their file in a window of their own".to_string());
             }
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();

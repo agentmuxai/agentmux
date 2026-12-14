@@ -254,7 +254,7 @@ pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, S
 /// The database file an open `Store` reads (None for an in-memory store).
 pub(crate) fn store_db_path(store: &Store) -> Option<PathBuf> {
     let conn = store.conn.lock().unwrap_or_else(|e| e.into_inner());
-    conn.path().filter(|p| !p.is_empty()).map(Path::to_path_buf)
+    conn.path().filter(|p| !p.is_empty()).map(PathBuf::from)
 }
 
 impl Store {
