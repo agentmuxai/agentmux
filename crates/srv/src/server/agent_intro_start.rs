@@ -30,7 +30,7 @@ const LOOKS: u32 = 60;
 /// What to do at one look.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Step {
-    /// The agent has been introduced (or is not on the list): nothing more to do.
+    /// The agent has been introduced (or is not on the list, and nothing is held for it): nothing more to do.
     Done,
     /// A turn is running, or the grace has not passed: look again later.
     Wait,
@@ -38,10 +38,10 @@ pub(super) enum Step {
     Start,
 }
 
-/// The decision at one look: `pending` the agent is still on the list, `turn_active` a turn is running, `waited` the time since
-/// the pane registered the agent.
-pub(super) fn step(pending: bool, turn_active: bool, waited: Duration) -> Step {
-    if !pending {
+/// The decision at one look: `owed` the agent has not been introduced (it is still on the list, or its introduction is held
+/// after a turn that did not go), `turn_active` a turn is running, `waited` the time since the pane registered the agent.
+pub(super) fn step(owed: bool, turn_active: bool, waited: Duration) -> Step {
+    if !owed {
         Step::Done
     } else if turn_active || waited < GRACE {
         Step::Wait
@@ -96,9 +96,11 @@ async fn run(state: &AppState, block_id: &str, agent_id: &str) {
     let deps = AgentTurnDeps::from_state(state);
     let started = tokio::time::Instant::now();
     for _ in 0..LOOKS {
-        let pending = state.mstore.agent_intro_is_pending(agent_id).unwrap_or(false);
+        // Owed: still on the list, or taken off it by a turn that did not go (its introduction is held again).
+        let owed = state.mstore.agent_intro_is_pending(agent_id).unwrap_or(false)
+            || crate::backend::reactive::held_notes::holds(block_id, crate::backend::agent_intro::NOTE_KEY);
         let turn_active = crate::backend::blockcontroller::get_block_controller_status(block_id).is_some_and(|s| s.turn_active);
-        match step(pending, turn_active, started.elapsed()) {
+        match step(owed, turn_active, started.elapsed()) {
             Step::Done => return,
             Step::Wait => {}
             Step::Start => {
