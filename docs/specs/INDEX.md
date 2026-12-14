@@ -280,6 +280,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14`](SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14.md) | SPEC: Connector OAuth tokens are sealed at rest with the Vault key | active | 2026-12-14 |  |
 | [`SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14`](SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14.md) | SPEC: The headless Vault key is protected by the machine where it can be | active | 2026-12-14 |  |
 | [`SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14`](SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14.md) | SPEC: The machine's signing keys are sealed at rest | active | 2026-12-14 |  |
 | [`SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14`](SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14.md) | SPEC: The Vault key against other programs of the same user | active | 2026-12-14 |  |

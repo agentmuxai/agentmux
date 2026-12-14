@@ -448,8 +448,9 @@ fn op_list(store: &Store) -> OpResult {
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
             "archived": vault::tidy::list(store)?,
-            "leases": vault::leases::listed(store, agentmux_common::time::now_ms()),
-            "lease_asks": vault::lease_card::waiting(agentmux_common::time::now_ms()),
+            // Leases are retired (no new one is made and none is read): the lists stay, empty, for the pane that reads them.
+            "leases": Vec::<Value>::new(),
+            "lease_asks": Vec::<Value>::new(),
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,

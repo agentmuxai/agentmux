@@ -279,6 +279,7 @@ pub fn run_identity_store_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(super::vault_sync::SCHEMA)?; // What a shared Vault keeps besides: storage/vault_sync.rs.
     conn.execute_batch(super::vault_changes::SCHEMA)?; // What agents changed that the person has not seen: storage/vault_changes.rs.
     conn.execute_batch(super::vault_leases::SCHEMA)?; // The leases agents hold on entries: storage/vault_leases.rs.
+    conn.execute_batch(super::connector_tokens::SCHEMA)?; // Connector OAuth tokens, sealed: storage/connector_tokens.rs.
     apply_additive_columns(conn, super::vault_changes::COLUMNS)?;
     store_schema::seed_identity_blank_bundle(conn)?;
     store_schema::add_identity_store_columns(conn)?;

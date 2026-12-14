@@ -67,8 +67,8 @@ async fn share(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String
     post_waiting(cx, &format!("{base}/api/v1/vault/share"), &body, "Vault share", wait).await
 }
 
-/// `lease`: ask to be able to sign in with a login without being asked each time. A test account gives its lease at once;
-/// any other login waits for the person's card in the Vault pane (the answer is `pending`). The answer names the lease and its limits, never a user name or a password.
+/// `lease`: retired. No lease is made or needed: a sign-in with `Browser` `signin` goes ahead on the agent's reason and is recorded in the login's
+/// History. The server answers `not_needed` and says so; the action stays so that an agent following older instructions is told what to do.
 async fn lease(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
     let id = arguments.get("id").and_then(Value::as_str).unwrap_or("").trim();
     if id.is_empty() {

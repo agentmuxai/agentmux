@@ -42,36 +42,63 @@ pub fn resolve_secret(secret_ref: &SecretRef) -> Result<String, ResolverError> {
 }
 
 /// An account connected with OAuth (GitHub's tokens last hours) is refreshed before its token goes
-/// into an agent's environment, so a launch after the expiry doesn't hand out a dead token. Best
-/// effort: if it can't be refreshed, the stored token is used as it was, and a grant the provider
-/// no longer accepts marks the account as needing to be connected again (`oauth_tokens`). Runs on
-/// the blocking thread the injection already uses; with no runtime (a test), nothing happens.
-fn refresh_oauth_token_if_due(account: &crate::backend::storage::store::IdentityAccount, id_store: &std::sync::Arc<Store>, identity_store: &std::sync::Arc<Store>) {
+/// into an agent's environment, so a launch after the expiry doesn't hand out a dead token. The
+/// token itself comes from the sealed connector store (or the OS store an older account still
+/// uses), never from a second read of a blob: `access_token_for` owns the refresh, the cache and
+/// the needs-reconnect status. Best effort, as before: a refresh that fails for a reason other than
+/// a refused grant (offline, a provider outage) logs and the stored access token is used; a refused
+/// grant marks the account as needing to be reconnected and is an error. Runs on the blocking thread
+/// the injection already uses; with no runtime (a test), `None` and the caller reads what it
+/// otherwise would.
+fn oauth_access_token(
+    account: &crate::backend::storage::store::IdentityAccount,
+    id_store: &std::sync::Arc<Store>,
+    identity_store: &std::sync::Arc<Store>,
+) -> Option<Result<String, ResolverError>> {
     if account.kind != "oauth" || !matches!(account.secret_ref, SecretRef::Keychain { .. }) {
-        return;
+        return None;
     }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
-    let result = runtime.block_on(crate::identity::oauth_tokens::access_token_for(
-        &crate::identity::oauth_tokens::LiveHttp,
-        &crate::identity::oauth_tokens::KeychainSecrets,
-        id_store,
-        identity_store,
-        account,
-        Some(id_store),
-    ));
-    if let Err(e) = result {
-        tracing::info!(target: "identity", account_id = %account.id, error = %e, "identity.oauth: the token couldn't be refreshed before launch; using the stored one");
-    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return None };
+    let result = runtime.block_on(async {
+        let refreshed = crate::identity::oauth_tokens::access_token_for(
+            &crate::identity::oauth_tokens::LiveHttp,
+            &crate::identity::oauth_tokens::ConnectorTokens,
+            id_store,
+            identity_store,
+            account,
+            Some(id_store),
+        )
+        .await;
+        match refreshed {
+            Ok(token) => Ok(token.to_string()),
+            // The grant is gone: the account has to be reconnected, so the launch is refused with it.
+            Err(e) if e.starts_with(crate::identity::oauth_tokens::RECONNECT_NEEDED) => Err(e),
+            Err(e) => {
+                use crate::identity::oauth_tokens::{ConnectorTokens, TokenSecrets};
+                match ConnectorTokens.get(&account.id).await {
+                    Ok(Some(raw)) => {
+                        tracing::info!(target: "identity", account_id = %account.id, error = %e, "identity.oauth: the token couldn't be refreshed before launch; using the stored one");
+                        Ok(crate::identity::oauth_tokens::bearer_value(raw.to_string()))
+                    }
+                    Ok(None) => Err(e),
+                    Err(store_err) => Err(format!("{e}; the stored token could not be read: {store_err}")),
+                }
+            }
+        }
+    });
+    Some(result.map_err(ResolverError::KeychainError))
 }
 
-/// [`resolve_secret`] for an account about to go into an agent's environment: an OAuth token that is
-/// due is refreshed first.
+/// [`resolve_secret`] for an account about to go into an agent's environment: an OAuth token is
+/// refreshed (or read from the sealed store) first.
 pub fn resolve_account_secret(
     account: &crate::backend::storage::store::IdentityAccount,
     id_store: &std::sync::Arc<Store>,
     identity_store: &std::sync::Arc<Store>,
 ) -> Result<String, ResolverError> {
-    refresh_oauth_token_if_due(account, id_store, identity_store);
+    if let Some(token) = oauth_access_token(account, id_store, identity_store) {
+        return token;
+    }
     if matches!(account.secret_ref, SecretRef::Vault { .. }) {
         return crate::backend::vault::account_key::read(identity_store, &account.id, &account.secret_ref)
             .map(|key| crate::identity::oauth_tokens::bearer_value(key.to_string())).map_err(ResolverError::VaultError);
