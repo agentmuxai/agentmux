@@ -2,4 +2,4 @@
 type: patch
 ---
 
-feat(vault): a sign-in and its one-time code go ahead on the agent's reason; leases are no longer made or read
+feat(vault): leases are no longer made or read; a sign-in goes ahead on the agent's reason

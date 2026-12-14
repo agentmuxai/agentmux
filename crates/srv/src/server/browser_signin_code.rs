@@ -122,15 +122,12 @@ fn question(a: &Ask<'_>, t: &Target) -> UseRequest {
         signin: true,
         shared: t.shared,
         silence_is_no: true,
-        code_step: true,
-        ask_each_time: a.incognito,
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }
 }
 
-/// The yes: a code of a seed the Vault holds, typed into the login's own site, goes ahead on the agent's reason and pace and
-/// is recorded (`vault_ask::ask`); an entry kept behind a card, or an Incognito sign-in, asks the person, and silence is a no.
+/// The yes: the person answers the card, and silence is a no: a one-time code is the person's step.
 /// `Ok(true)` when nobody answered it and it went ahead.
 async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Response> {
     let headline = format!("{} wants to type a one-time code for {}", a.agent, t.origin);

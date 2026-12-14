@@ -222,16 +222,9 @@ fn a_value_an_agent_set_is_used_without_a_card_when_it_goes_only_where_the_entry
 }
 
 #[test]
-fn the_one_time_code_step_of_a_sign_in_goes_ahead_on_the_agents_reason_but_not_in_incognito_or_for_a_kept_login() {
+fn the_one_time_code_step_of_a_sign_in_always_asks() {
     let s = store();
     let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
-    let code = |agent: &str, id: &str| UseRequest { silence_is_no: true, code_step: true, signin: true, kind: "login".into(), ..fill_use(agent, id, SITE) };
-    assert_eq!(decide(&s, &code("nc-code-a", &id), NOW), Verdict::Go);
-    let mut no_reason = code("nc-code-a", &id);
-    no_reason.agent_reason.clear();
-    assert_eq!(decide(&s, &no_reason, NOW), Verdict::NeedsReason);
-    assert_eq!(decide(&s, &UseRequest { ask_each_time: true, ..code("nc-code-a", &id) }, NOW), Verdict::Card, "Incognito uses Personal's login");
-    assert_eq!(decide(&s, &UseRequest { code_step: false, ..code("nc-code-a", &id) }, NOW), Verdict::Card, "silence as a no is the code step's alone");
-    let kept = entry(&s, "login", &[PERSON_ONLY_TAG], &[("site", SITE), ("username", "tester")]);
-    assert_eq!(decide(&s, &code("nc-code-a", &kept), NOW), Verdict::Card);
+    let code = UseRequest { silence_is_no: true, signin: true, kind: "login".into(), ..fill_use("nc-code-a", &id, SITE) };
+    assert_eq!(decide(&s, &code, NOW), Verdict::Card);
 }
