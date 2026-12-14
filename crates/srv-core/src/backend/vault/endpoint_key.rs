@@ -8,7 +8,7 @@
 //! person has opened to that agent (the Vault's agents setting, `vaults::entry_usable`), and every
 //! launch it is put in is recorded under the agent's name.
 
-use super::{agent_set, kinds, login_tags, no_card, record, record_line, seal, vaults, Line, Store};
+use super::{kinds, login_tags, no_card, record, record_line, seal, vaults, Line, Store};
 
 /// The activity line for a use, listed with the other uses of a value.
 pub const USED: &str = "put in an agent's launch environment";
@@ -43,14 +43,10 @@ fn reason(store: &Store, entry_id: &str, agent_id: &str) -> Option<String> {
     if row.kind != "api-key" {
         return Some(format!("{} is not an api-key entry", row.label));
     }
-    // What the person keeps behind their own question is not put to work for an agent without it, and nor is a value an agent set
-    // that the person has not looked at.
+    // What the person keeps behind their own question is not put to work for an agent without it.
     let tags = login_tags::tags_of(&row);
     if login_tags::has_tag(&tags, no_card::PERSON_ONLY_TAG) || login_tags::has_tag(&tags, login_tags::MASTER_TAG) {
         return Some(format!("{} is kept for the person only", row.label));
-    }
-    if agent_set::is_unseen(store, entry_id) {
-        return Some(format!("{} holds a value an agent set and the person has not seen", row.label));
     }
     match vaults::entry_usable(store, entry_id, Some(agent_id)) {
         Ok(true) => None,
@@ -117,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_kept_for_the_person_or_set_by_an_agent_and_unseen_is_not_given() {
+    fn an_entry_kept_for_the_person_is_not_given_and_one_an_agent_captured_is() {
         let (store, id) = store_with("api-key", "Vertex key", "value");
         assert_eq!(problem(&store, &id, "a1"), None);
         for tag in ["person-only", "master", "Person-Only"] {
@@ -128,11 +124,9 @@ mod tests {
             assert_eq!(problem(&store, &kept, "a1").as_deref(), Some(NOT_AVAILABLE), "one answer for the caller");
             assert!(for_launch_as(&store, &kept, "a1", "ani", USED_TO_SIGN).is_err(), "{tag}");
         }
-        agent_set::mark(&store, &id, "agent:builder");
-        assert!(reason(&store, &id, "a1").unwrap().contains("has not seen"));
-        assert!(for_launch_as(&store, &id, "a1", "ani", USED_TO_SIGN).is_err());
-        agent_set::clear(&store, &id);
-        assert!(for_launch_as(&store, &id, "a1", "ani", USED_TO_SIGN).is_ok(), "once the person has seen it");
+        // A value an agent captured is used as any other: each use is on the record.
+        crate::backend::vault::agent_set::mark(&store, &id, "agent:builder");
+        assert!(for_launch_as(&store, &id, "a1", "ani", USED_TO_SIGN).is_ok());
     }
 
     #[test]

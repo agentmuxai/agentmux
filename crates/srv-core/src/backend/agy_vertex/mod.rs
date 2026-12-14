@@ -16,7 +16,7 @@
 //!
 //! The endpoint answers only a POST to the random path the file names (`server.rs`). The key is the Vault's: each exchange of it
 //! for a token, and each refusal by Google, leaves a line in the Vault's record under the agent's name, and an entry the person
-//! keeps for themselves (`person-only`, `master`) or a value an agent set and the person has not seen is not used. The endpoint
+//! keeps for themselves (`person-only`, `master`) is not used. The endpoint
 //! lives as long as the agent's process: it ends when the agent stops, exits, fails to start or starts again. A key that cannot be
 //! used stops the launch with the reason: the agent never quietly runs on another sign-in. A raw `GOOGLE_APPLICATION_CREDENTIALS`
 //! line stays refused (`agent_env`), and the launch replaces any that srv itself holds.
@@ -105,7 +105,7 @@ fn account_of(entry: &str, block_id: &str, env: &HashMap<String, String>, mstore
     let who = crate::backend::spawn_env::endpoint::who_of(mstore, block_id, env).ok_or("no agent is behind this launch")?;
     let json = crate::backend::vault::endpoint_key::for_launch_as(identity_store, entry, &who.id, &who.slug, crate::backend::vault::endpoint_key::USED_TO_SIGN).map_err(|why| {
         tracing::warn!(agent = %who.slug, error = %why, "spawn env: the Vertex service account entry was not available");
-        "its Vault entry is missing, is not an api-key entry, is kept for the person only, holds a value an agent set that the person has not seen, or is not shared with this agent".to_string()
+        "its Vault entry is missing, is not an api-key entry, is kept for the person only, or is not shared with this agent".to_string()
     })?;
     crate::backend::transcript::withhold::register(&json);
     let account = ServiceAccount::parse(&json).map_err(|why| format!("the entry's key file is not usable: {why}"))?;
