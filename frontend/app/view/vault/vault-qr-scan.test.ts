@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { exportProgress, exportsComplete } from "./vault-qr-export";
 import { blank, drawCode, drawTurned, exportLink, gallery } from "./vault-qr-fixtures";
-import { scanPixels } from "./vault-qr-scan";
+import { MOST_CODES, scanPixels } from "./vault-qr-scan";
 
 const links = (id: number, size: number) => Array.from({ length: size }, (_, i) => exportLink(id, size, i));
 const sorted = (a: string[]) => [...a].sort();
@@ -48,6 +48,13 @@ describe("reading several QR codes in one picture", () => {
         x = 0;
         for (const link of all) x += drawCode(tight, link, x, 10, 2);
         expect(sorted(await scanPixels(tight))).toEqual(sorted(all));
+    });
+
+    it("stops at one more than the limit, which says the picture holds more", async () => {
+        const all = links(17, 14);
+        const found = await scanPixels(gallery(all, 2560, 1440, 2));
+        expect(found).toHaveLength(MOST_CODES + 1);
+        expect(found.every((f) => all.includes(f))).toBe(true);
     });
 
     it("reads one code as before, and none from a picture without one", async () => {

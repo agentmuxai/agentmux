@@ -12,8 +12,11 @@ import jsQR from "jsqr";
 
 import { exportsComplete } from "./vault-qr-export";
 
-/** A screen with more than this many codes in it is not an authenticator's export. */
-export const MOST_CODES = 24;
+/**
+ * The most codes one image is read for: the help text of the panel and the reader both use it. An image with more holds
+ * more than an export's codes, and the reader says so by returning one more than this (see [`scanPixels`]).
+ */
+export const MOST_CODES = 12;
 /** The blobs are found at a reduced size: dark squares closer than the radius (in pixels of the original) are one blob. */
 const RADII = [2, 4, 7, 12];
 /** A blob smaller or larger than this (in pixels of the original) is not a code. */
@@ -137,7 +140,7 @@ function cover(pixels: Pixels, hit: { location: { topLeftCorner: Point; topRight
 
 /** Reads `pixels` as one picture, again and again, covering each code that was read (the picture is changed). */
 function readWhole(pixels: Pixels, found: string[]) {
-    for (let n = 0; n < MOST_CODES; n++) {
+    for (let n = 0; n <= MOST_CODES; n++) {
         const hit = jsQR(pixels.data, pixels.width, pixels.height);
         if (!hit) return;
         keep(found, hit.data);
@@ -145,14 +148,17 @@ function readWhole(pixels: Pixels, found: string[]) {
     }
 }
 
-/** The text of every QR code in `source`, in the order they were found; none when it holds none. */
+/**
+ * The text of every QR code in `source`, in the order they were found; none when it holds none. At most `MOST_CODES + 1`:
+ * one more than the limit says that the picture holds more than can be taken.
+ */
 export async function scanPixels(source: Pixels): Promise<string[]> {
     const started = Date.now();
     const found: string[] = [];
     // The whole picture first, on a copy: a picture of one code, which is the usual one, is read at once.
     readWhole({ ...source, data: new Uint8ClampedArray(source.data) }, found);
     for (const radius of RADII) {
-        if (exportsComplete(found) || found.length >= MOST_CODES || Date.now() - started > BUDGET_MS) break;
+        if (exportsComplete(found) || found.length > MOST_CODES || Date.now() - started > BUDGET_MS) break;
         await breathe();
         for (const box of codeBoxes(source, radius)) {
             const part = cut(source, box);
@@ -160,5 +166,5 @@ export async function scanPixels(source: Pixels): Promise<string[]> {
             if (hit) keep(found, hit.data);
         }
     }
-    return found.slice(0, MOST_CODES);
+    return found.slice(0, MOST_CODES + 1);
 }

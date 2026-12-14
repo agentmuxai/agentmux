@@ -14,6 +14,7 @@ import { t } from "@/app/i18n/i18n";
 import { createAsyncAction } from "./vault-action";
 import { readQrCodes } from "./vault-qr";
 import { exportProgress } from "./vault-qr-export";
+import { MOST_CODES } from "./vault-qr-scan";
 import { cancelCodes, commitCodes, inspectCodes, vaultEntries, type CodeAccount, type CodeCommitted, type CodeFound } from "./vault-store";
 
 const nameOf = (a: Pick<CodeAccount, "issuer" | "account">) => [a.issuer, a.account].filter(Boolean).join(" · ");
@@ -92,7 +93,7 @@ function BringStep(props: {
         <>
             <p class="warden-manager-dim">{t("vault.code.about")}</p>
             <div class="vault-code__drop" tabindex="0" role="group" aria-label={t("vault.code.dropAria")}>
-                {t("vault.code.drop")}
+                {t("vault.code.drop", { count: MOST_CODES })}
                 <label class="vault-code__file">
                     <input type="file" accept="image/*" multiple onChange={(e) => props.onImages([...(e.currentTarget.files ?? [])])} />
                 </label>
@@ -207,13 +208,15 @@ function createCodeFlow() {
     const addImages = (files: Blob[]) =>
         reading.run(async () => {
             for (const file of files) {
-                const codes = await readQrCodes(file);
-                if (codes.length === 0) {
+                const read = await readQrCodes(file);
+                if (read.length === 0) {
                     setNotes((n) => [...n, t("vault.code.noQr")]);
                     continue;
                 }
+                // One more than the limit means the picture holds more than can be taken: take the limit and say so.
+                const codes = read.slice(0, MOST_CODES);
                 setTexts((all) => [...all, ...codes]);
-                setNotes((n) => [...n, t("vault.code.read", { count: codes.length })]);
+                setNotes((n) => [...n, t("vault.code.read", { count: codes.length }), ...(read.length > MOST_CODES ? [t("vault.code.tooMany", { count: MOST_CODES })] : [])]);
             }
         });
 

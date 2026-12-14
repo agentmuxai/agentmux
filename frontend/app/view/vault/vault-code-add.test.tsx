@@ -137,6 +137,18 @@ describe("Add one-time code", () => {
         expect(screen.queryByText(/of 5 export codes: add/)).toBeNull();
     });
 
+    it("tells the limit, and says when an image holds more codes than that", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        expect(screen.getByText(/One image can hold up to 12 QR codes\./)).toBeTruthy();
+        readQrCodes.mockResolvedValueOnce(Array.from({ length: 13 }, (_, i) => `otpauth://totp/Made%20Up:person${i}?secret=AAAAAAAA`));
+        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+        fireEvent.change(input, { target: { files: [new File(["x"], "many.png", { type: "image/png" })] } });
+        await waitFor(() => expect(screen.getByText("Read 12; add the rest in another screenshot.")).toBeTruthy());
+        expect(screen.getByText("Read 12 QR codes from an image.")).toBeTruthy();
+        press(/Continue/);
+        await waitFor(() => expect(inspectCodes.mock.calls[0][0]).toHaveLength(12));
+    });
+
     it("says when an image holds no QR code", async () => {
         readQrCodes.mockResolvedValue([]);
         render(() => <VaultCodeAdd onDone={() => {}} />);
