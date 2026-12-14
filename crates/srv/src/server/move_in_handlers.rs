@@ -88,6 +88,9 @@ fn fail(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "ok": false, "error": why }))).into_response()
 }
 
+/// One lock for the team proposal's read-modify-write: a rebuild and an edit must not overwrite each other.
+static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The stores this build knows, with the paths they resolve to here and what each can give. Reads the disk
 /// for existence only; nothing is opened.
 pub(crate) async fn handle_stores(_state: State<AppState>) -> Response {
@@ -265,6 +268,9 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
     let data_dir = get_mux_data_dir();
     let mstore = state.mstore.clone();
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // The rebuild reads the previous proposal and writes a new one; an edit landing in between would be
+        // lost, so both take this one lock.
+        let _team = TEAM_LOCK.lock().map_err(|_| "the proposal is busy; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to propose a team for; run one first")?
         } else {
@@ -314,9 +320,9 @@ pub(crate) async fn handle_team_edit(_state: State<AppState>, Json(body): Json<T
         return fail(StatusCode::BAD_REQUEST, "an edit is needed");
     };
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        // Read, apply and write as one step: a name typed on Enter and on blur must not race.
-        static EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _edits = EDITS.lock().map_err(|_| "the proposal is busy; try again".to_string())?;
+        // Read, apply and write as one step, under the same lock the rebuild takes: a name typed on Enter and
+        // on blur must not race, and a rebuild must not overwrite an edit.
+        let _team = TEAM_LOCK.lock().map_err(|_| "the proposal is busy; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to propose a team for")?
         } else {
@@ -347,7 +353,15 @@ pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
             let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
             // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
             let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
-            let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten();
+            // A proposal built before the map changed is not shown as current: the pane offers to propose
+            // again, and the team route rebuilds it with the person's choices carried over.
+            let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
+                plan::read_domains(&data_dir, &inventory.plan_id)
+                    .ok()
+                    .flatten()
+                    .map(|domains| domains.updated_ms == team.domains_ms)
+                    .unwrap_or(false)
+            });
             (inventory, report, domains, team)
         })
     })
