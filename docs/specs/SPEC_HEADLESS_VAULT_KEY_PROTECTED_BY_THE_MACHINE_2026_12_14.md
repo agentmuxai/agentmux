@@ -1,6 +1,6 @@
 # SPEC: The headless Vault key is protected by the machine where it can be
 
-**Status:** active — built in the PR that cites it.
+**Status:** active — built in PR #10049.
 **Author:** Wren@narko (2026-12-14).
 **Scope:** the file store (`--secret-store file`) of a headless server, which holds the Vault key and every other secret that is not in the Vault. Not the desktop (the OS keychain), not the Vault's own entries (already sealed with the Vault key), not the other items of the same security push (agent environment values, browser cookies, the signing keys).
 **Hard rules:** no new prompt of any kind (DPAPI is called with its prompt forbidden); no new Vault key is ever made while sealed data exists; a failure leaves every entry exactly where it was.
