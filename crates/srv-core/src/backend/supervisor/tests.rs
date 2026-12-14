@@ -852,7 +852,7 @@ fn a_turn_with_no_reported_steps_counts_its_tool_calls() {
     assert_eq!(watcher::observed_steps(0, &talked), 1, "no tools: no progress");
 }
 
-fn claude_pane(store: &Store, agent_id: &str) -> crate::backend::obj::Block {
+fn judging_claude_pane(store: &Store, agent_id: &str) -> crate::backend::obj::Block {
     let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     for (k, v) in [("agentProvider", "claude"), ("agentOutputFormat", "claude-stream-json"), ("agentId", agent_id), ("cmd", "claude")] {
         block.meta.insert(k.into(), serde_json::json!(v));
@@ -884,7 +884,7 @@ async fn an_agent_at_its_daily_judge_cap_is_paused_and_another_is_not() {
     settings::set_settings_for_test(SupervisorSettings { daily_agent: 1, hourly: 0, ..SupervisorSettings::default() });
     let store = Arc::new(Store::open_in_memory().unwrap());
     let sup = watcher::for_test(store.clone());
-    let (first, second) = (claude_pane(&store, "agent-capped"), claude_pane(&store, "agent-free"));
+    let (first, second) = (judging_claude_pane(&store, "agent-capped"), judging_claude_pane(&store, "agent-free"));
     let mut state = running(SupervisorMode::Steady);
     let f = facts(Some(TriggerKind::User));
     let target = sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.expect("its first call of the day");
@@ -904,7 +904,7 @@ async fn the_hourly_budget_stops_judging_at_its_cap() {
     settings::set_settings_for_test(SupervisorSettings { hourly: 1, daily: 0, daily_agent: 0, ..SupervisorSettings::default() });
     let store = Arc::new(Store::open_in_memory().unwrap());
     let sup = watcher::for_test(store.clone());
-    let (a, b) = (claude_pane(&store, "agent-a"), claude_pane(&store, "agent-b"));
+    let (a, b) = (judging_claude_pane(&store, "agent-a"), judging_claude_pane(&store, "agent-b"));
     let f = facts(Some(TriggerKind::User));
     let mut state = running(SupervisorMode::Steady);
     assert!(sup.admit_judge(&a.oid, 1, &a, &mut state, &f, false).await.is_some());
