@@ -139,7 +139,7 @@ fn a_raw_update_seals_for_the_row_it_is_stored_under_whatever_oid_the_value_says
 
     // A replacement object with no oid, and one naming another pane: both are stored sealed, for blk-1.
     for claimed in [None, Some("some-other-block")] {
-        let mut value = json!({ "otype": "block", "meta": { "view": "agent", "cmd:env": { "FOO": "replaced-secret-123" } } });
+        let mut value = json!({ "otype": "block", "version": 1, "meta": { "view": "agent", "cmd:env": { "FOO": "replaced-secret-123" } } });
         if let Some(oid) = claimed {
             value["oid"] = json!(oid);
         }
