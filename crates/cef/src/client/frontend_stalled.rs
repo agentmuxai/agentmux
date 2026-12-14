@@ -103,7 +103,7 @@ impl Core {
                 last_action: now,
             });
         entry.last_report = now;
-        if let Some(pending) = entry.pending_probe {
+        if entry.pending_probe.is_some() {
             entry.strikes += 1;
             if now.duration_since(entry.last_action) < PROBE_MIN_GAP {
                 return Action::Throttled;
@@ -145,12 +145,16 @@ impl Core {
 
     /// Claim the recovery for `browser_id` and mark every renderer-sharing
     /// browser hung, atomically with the pending-probe check (an ack that
-    /// arrived first means the renderer is alive).
+    /// arrived first means the renderer is alive). The strike entry goes too,
+    /// so a replacement renderer's next silence starts with a fresh probe.
     pub(crate) fn begin_recover(&mut self, browser_id: i32, ids: &[i32]) -> bool {
         if !self.still_pending(browser_id) {
             return false;
         }
         self.mark_hung(ids);
+        for id in ids {
+            self.entries.remove(id);
+        }
         true
     }
 
@@ -692,6 +696,24 @@ mod tests {
             core.observe(id, true, now + Duration::from_secs(1));
         }
         assert!(core.entries.len() <= MAX_TRACKED);
+    }
+
+    #[test]
+    fn a_recovered_browser_starts_a_fresh_probe_after_its_renderer_is_replaced() {
+        let mut core = Core::default();
+        let now = at(0);
+        assert!(matches!(core.observe(7, true, now), Action::Probe { .. }));
+        assert_eq!(
+            core.observe(7, true, now + PROBE_MIN_GAP),
+            Action::Recover { strike: 2 }
+        );
+        assert!(core.begin_recover(7, &[7]));
+        assert!(!core.still_pending(7));
+        assert!(core.take_hung(7));
+        assert!(matches!(
+            core.observe(7, true, now + PROBE_MIN_GAP + Duration::from_secs(1)),
+            Action::Probe { .. }
+        ));
     }
 
     #[test]
