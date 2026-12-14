@@ -11,6 +11,6 @@
 # cef-runtime-pins.sh in the same PR (release-core.yml fails if they differ). CEF_WINDOWS_LIBCEF_SHA256 is the SHA-256 of libcef.dll inside
 # the release zip (not the zip's own checksum). See
 # docs/specs/SPEC_WINDOWS_CEF_RUNTIME_VERIFY_OR_FAIL_2026_09_23.md.
-CEF_WINDOWS_RELEASE_TAG="cef-windows-x86_64-156.0.8078.129-r1"
-CEF_WINDOWS_ASSET="cef-windows-x86_64-156.0.8078.129-r1.zip"
-CEF_WINDOWS_LIBCEF_SHA256="370153add3ace0284c53065e130db49654b87afcaa8cce77228b3c2477aca487"
+CEF_WINDOWS_RELEASE_TAG="cef-windows-x86_64-160.0.8195.20-r1"
+CEF_WINDOWS_ASSET="cef-windows-x86_64-160.0.8195.20-r1.zip"
+CEF_WINDOWS_LIBCEF_SHA256="5162d043ee240ac087dd0c5baa744ec007ba7ed8d8e6a8636bbff3fe77c796a4"

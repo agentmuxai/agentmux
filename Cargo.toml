@@ -170,5 +170,5 @@ opt-level = 2       # Still optimized, but not as aggressive as "s"
 # docs/specs/SPEC_DEPENDENCY_UPGRADES_BEFORE_BETA_2026_12_07.md (CEF 160),
 # docs/specs/SPEC_CEF_RS_BINDING_FORK_UNDER_ORG_2026_09_22.md
 [patch.crates-io]
-cef = { git = "https://github.com/agentmuxai/cef-rs", rev = "551fc7d7518d46424a30fcf65d7c588766b62fa0" }
-cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "551fc7d7518d46424a30fcf65d7c588766b62fa0" }
+cef = { git = "https://github.com/agentmuxai/cef-rs", rev = "a4709b6403191f2c73520c5fdc04ce2f13c8a6f2" }
+cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "a4709b6403191f2c73520c5fdc04ce2f13c8a6f2" }
