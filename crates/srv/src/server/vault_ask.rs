@@ -78,25 +78,20 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
 }
 
 /// An agent's plain use of a secret (a fill, a sign-in, a command) goes ahead with no card on its reason and within its pace
-/// (`no_card`); the record line is written here, before the value moves, and it is the use's answer. `None` when the person
-/// is asked as before.
+/// (`no_card`); the record line of a use that goes ahead is written here, before the value moves. A refusal (no reason, over
+/// the pace) is written by the caller, with the line of the use it refused. `None` when the person is asked as before.
 fn without_card(state: &AppState, request: &UseRequest) -> Option<Ended> {
-    let (outcome, ended) = match no_card::decide(&state.identity_store, request, agentmux_common::time::now_ms()) {
-        Verdict::Card => return None,
-        Verdict::Go => (no_card::NO_CARD_OUTCOME.to_string(), Ended::Once),
-        Verdict::NeedsReason => ("refused: no reason given".to_string(), Ended::NeedsReason),
-        Verdict::OverPace(why) => {
-            // A refusal is a record, and an agent that keeps asking over its pace must not fill the entry's history.
-            if !crate::backend::vault::pace::pace().may_note_refusal(&request.agent, agentmux_common::time::now_ms()) {
-                return Some(Ended::OverPace);
-            }
-            (format!("refused: {why}"), Ended::OverPace)
+    match no_card::decide(&state.identity_store, request, agentmux_common::time::now_ms()) {
+        Verdict::Card => None,
+        Verdict::NeedsReason => Some(Ended::NeedsReason),
+        Verdict::OverPace(_) => Some(Ended::OverPace),
+        Verdict::Go => {
+            let target = target_of(request);
+            let line = crate::backend::vault::Line { entry_id: &request.entry_id, label: &request.entry_label, actor: &request.agent, action: ASKED, target: &target, outcome: no_card::NO_CARD_OUTCOME, reason: &request.agent_reason };
+            crate::backend::vault::record_line(&state.identity_store, line);
+            Some(Ended::Once)
         }
-    };
-    let target = target_of(request);
-    let line = crate::backend::vault::Line { entry_id: &request.entry_id, label: &request.entry_label, actor: &request.agent, action: ASKED, target: &target, outcome: &outcome, reason: &request.agent_reason };
-    crate::backend::vault::record_line(&state.identity_store, line);
-    Some(ended)
+    }
 }
 
 /// The notification's text: what the agent wants, and what silence does

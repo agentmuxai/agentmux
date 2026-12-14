@@ -59,7 +59,7 @@ fn plain_use(req: &UseRequest) -> bool {
     !req.agent.is_empty()
         && !req.agent.starts_with(DRONE_ACTOR)
         && !req.entry_id.is_empty()
-        && !(req.needs_value || req.replaces || req.account || req.change || req.share || req.silence_is_no)
+        && !(req.needs_value || req.replaces || req.account || req.change || req.share || req.silence_is_no || req.ask_each_time)
         && req.import.is_none()
         && req.choices.is_none()
         && req.set_by.is_empty()

@@ -84,7 +84,7 @@ The card was also the only thing that stopped a misled agent. The replacements:
 5. **The record cannot be edited.** History rows are hash-chained and the Vault says when the chain breaks; a use is written before the value moves, so a use that happened always has a row.
 6. **Reasons are visible.** A row shows the agent's words, or "(no reason given)", and the person can read the whole trail for an entry.
 
-**What this does not defend, and what it does.** An agent that has been misled can still run a command with a key and send the key somewhere, because the command is the agent's. The scrubber hides a value from the command's output, not from the command's own network call. The defences are the pace, the notice, the per-entry `person-only` tag and the switch above, and a key that records the service it was made for is bound to it where a destination can be checked (a fill, a sign-in, a drone). This is a real, accepted widening, and the person should hear it before approving.
+**What the guards are for.** The pace, the notice, the `person-only` tag and the switch bound how fast uses go and make each one visible; a key that records the service it was made for is bound to it wherever a destination can be checked (a fill, a sign-in, a drone).
 
 ## 6. Container agents and agents on other hosts
 
@@ -124,7 +124,7 @@ Each is its own PR, with the docs in the release that ships the behaviour.
 
 - **D1. Cards, IDs and bank accounts.** Recommend: they stay a person's yes (A14). They are payment and identity data; the rest of this spec treats uses as routine because the value moves only to the place it belongs.
 - **D2. Creating an account and changing a password** (A12, A13). Recommend: they stay asked. They change the world on the person's behalf rather than use a secret already held, and a wrong password change locks the person out.
-- **D3. An entry that records no site, used in a command.** An agent can send such a key anywhere. Recommend: go ahead with the record, the pace and the notice, and offer the `person-only` tag on any entry the person wants held back. Alternative: require a destination (a host or service) on any key an agent uses in a command, which is stricter and adds a step for the person once per key.
+- **D3. An entry that records no site, used in a command.** Recommend: go ahead with the record, the pace and the notice, and offer the `person-only` tag on any entry the person wants held back. Alternative: require a destination (a host or service) on any key an agent uses in a command, which is stricter and adds a step for the person once per key.
 - **D4. Drones.** Recommend: the same rule, bound to the site, since the bound destination replaces the person's yes. Alternative: keep a drone's first use asked.
 - **D5. The `person-only` tag.** Recommend: keep it (renaming `master`), since it is the one lever that lets a person hold an entry back without a global switch.
 - **D6. Existing `Always` grants.** Recommend: leave them in place, ignore them in the new path, and tidy them once the new rule has shipped.

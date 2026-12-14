@@ -82,6 +82,11 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub silence_is_no: bool,
+    /// A use the person is asked about each time, though its kind would go ahead (an Incognito sign-in, which uses
+    /// Personal's login): it never goes ahead without a card. Only srv reads it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub ask_each_time: bool,
     /// An agent asks the person to share a login with it (`Vault` `share`): `origin` is the login's site and `field`
     /// its user name as the card shows it. Never goes ahead on silence, and offers "Always" only with `prompt`.
     pub share: bool,
@@ -290,6 +295,12 @@ impl Ended {
             Some((Decision::Deny, By::Crowded)) => Self::Crowded,
             Some((Decision::Deny, By::Person)) => Self::Denied,
         }
+    }
+
+    /// Whether the caller writes a line for this ending: a refusal for a missing reason or the pace is written at most a
+    /// few times an hour per agent, so an agent that keeps asking cannot fill an entry's history with its refusals.
+    pub fn is_noted(self, agent: &str, now: i64) -> bool {
+        !matches!(self, Self::NeedsReason | Self::OverPace) || super::pace::pace().may_note_refusal(agent, now)
     }
 
     pub fn allowed(self) -> bool {

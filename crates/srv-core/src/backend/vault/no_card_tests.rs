@@ -90,6 +90,7 @@ fn what_changes_the_world_or_a_value_still_asks() {
         ("a one-time code", UseRequest { silence_is_no: true, ..base.clone() }),
         ("a value nobody typed yet", UseRequest { needs_value: true, ..base.clone() }),
         ("a value an agent set and nobody saw", UseRequest { set_by: "someone".into(), ..base.clone() }),
+        ("an Incognito sign-in", UseRequest { ask_each_time: true, ..base.clone() }),
         ("a drone", UseRequest { agent: "drone:1".into(), ..base.clone() }),
         ("a field in another site's frame", UseRequest { page: SITE.into(), ..base.clone() }),
     ];
@@ -132,4 +133,12 @@ fn an_agent_using_many_different_entries_is_slowed() {
     }
     let one_more = entry(&s, "api-key", &[], &[]);
     assert!(matches!(decide(&s, &command_use("nc-i", &one_more), NOW), Verdict::OverPace(_)));
+}
+
+#[test]
+fn a_refusal_of_a_use_is_noted_only_a_few_times_an_hour_per_agent() {
+    use super::uses::Ended;
+    let noted = (0..10).filter(|_| Ended::OverPace.is_noted("nc-j", NOW)).count();
+    assert_eq!(noted, super::pace::REFUSAL_LINES);
+    assert!(Ended::Denied.is_noted("nc-j", NOW), "the person's own answer is always noted");
 }
