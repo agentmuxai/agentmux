@@ -18,5 +18,7 @@ declared_routes! {
     POST "/api/v1/move-in/domains/edit", Always => move_in_handlers::handle_domains_edit;
     POST "/api/v1/move-in/team", Always => move_in_handlers::handle_team;
     POST "/api/v1/move-in/team/edit", Always => move_in_handlers::handle_team_edit;
+    POST "/api/v1/move-in/create", Always => move_in_handlers::handle_create;
+    POST "/api/v1/move-in/undo", Always => move_in_handlers::handle_undo;
     POST "/api/v1/move-in/status", Never => move_in_handlers::handle_status;
 }
