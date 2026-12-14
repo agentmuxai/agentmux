@@ -57,7 +57,7 @@ const BUILD: &str = "- **Build:** ask me to build something. I write a spec, you
 const BROWSER: &str = "- **Browser:** I can open browser panes and drive them, several at once, for research or checking a page.";
 /// A container agent opens browser panes of its own: its browser profile is not the person's.
 const BROWSER_CONTAINER: &str = "- **Browser:** I can open browser panes of my own and drive them, several at once, for research or checking a page.";
-const VAULT: &str = "- **Vault:** I sign in to sites with your saved logins; you approve once and I never see the password.";
+const VAULT: &str = "- **Vault:** I sign in to sites with your saved logins without ever seeing the password.";
 
 /// The introduction as the person is shown it: the agent's name and what it runs on, then the four pointers (Kanban, the
 /// weakest, gave its line up for the first one).
@@ -66,7 +66,7 @@ pub fn introduction(name: &str, provider: &str, container: bool) -> String {
     let label = provider_label(provider);
     let a = article(&label);
     format!(
-        "I'm {name}, {a} {label} agent running in AgentMux. Since this is my first run, I'm supposed to let you know a few ways to get the most out of me here:\n{NO_SETUP}\n{BUILD}\n{browser}\n{VAULT}"
+        "I'm {name}, {a} {label} agent running in the AgentMux factory. Since this is my first run, I'm supposed to let you know a few ways to get the most out of me here:\n{NO_SETUP}\n{BUILD}\n{browser}\n{VAULT}"
     )
 }
 
@@ -120,11 +120,11 @@ mod tests {
     /// What the person sees, exactly as the operator approved it (2026-12-09).
     #[test]
     fn the_introduction_is_the_approved_text() {
-        let want = "I'm Lanza, a Claude Code agent running in AgentMux. Since this is my first run, I'm supposed to let you know a few ways to get the most out of me here:\n\
+        let want = "I'm Lanza, a Claude Code agent running in the AgentMux factory. Since this is my first run, I'm supposed to let you know a few ways to get the most out of me here:\n\
 - **No setup by hand:** just tell me what you want, like starting another agent, giving your agents their seats (roles and who leads whom), opening a pane, or anything else, and I'll do it.\n\
 - **Build:** ask me to build something. I write a spec, you approve it, and I fan out helper agents to build it (you name them or I do).\n\
 - **Browser:** I can open browser panes and drive them, several at once, for research or checking a page.\n\
-- **Vault:** I sign in to sites with your saved logins; you approve once and I never see the password.";
+- **Vault:** I sign in to sites with your saved logins without ever seeing the password.";
         assert_eq!(introduction("Lanza", "claude", false), want);
     }
 
@@ -166,7 +166,7 @@ mod tests {
         let (first, guard) = held_notes::attach("block-intro-1", "hello");
         guard.delivered();
         assert!(first.starts_with("hello\n\n[AgentMux] This is the first conversation of a new AgentMux agent."), "{first}");
-        assert!(first.contains("I'm Lanza, a Claude Code agent running in AgentMux."));
+        assert!(first.contains("I'm Lanza, a Claude Code agent running in the AgentMux factory."));
         hold_for_first_message(&s, "block-intro-1", "agent-new", false, "and again");
         let (second, guard) = held_notes::attach("block-intro-1", "and again");
         guard.delivered();
@@ -203,7 +203,7 @@ mod tests {
             let (sent, guard) = held_notes::attach(&block, text);
             guard.delivered();
             assert!(sent.starts_with(text), "the message itself comes first: {sent}");
-            assert!(sent.contains(&format!("I'm Lanza{n}, a Claude Code agent running in AgentMux.")), "{sent}");
+            assert!(sent.contains(&format!("I'm Lanza{n}, a Claude Code agent running in the AgentMux factory.")), "{sent}");
             assert!(!s.agent_intro_is_pending(&agent).unwrap(), "once");
         }
     }
@@ -224,9 +224,9 @@ mod tests {
             ("dsh", "a DeepSeek Harness agent"),
             ("muse", "a Muse Code agent"),
         ] {
-            assert!(introduction("Zed", id, false).starts_with(&format!("I'm Zed, {label} running in AgentMux. Since this is my first run")), "{id}");
+            assert!(introduction("Zed", id, false).starts_with(&format!("I'm Zed, {label} running in the AgentMux factory. Since this is my first run")), "{id}");
         }
-        assert!(introduction("Zed", "mything", true).starts_with("I'm Zed, a Mything agent running in AgentMux."));
+        assert!(introduction("Zed", "mything", true).starts_with("I'm Zed, a Mything agent running in the AgentMux factory."));
     }
 
     #[test]
