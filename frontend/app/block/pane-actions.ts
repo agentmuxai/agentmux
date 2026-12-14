@@ -102,16 +102,13 @@ export type PaneMenuSection =
     | "viewItems" // viewModel.getBodyContextMenuItems()
     | "clipboard" // Copy / Paste
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
-    | "split" // Split Right / Down, Dock Left / Right
-    | "magnify" // Magnify / Un-Magnify Pane, and Minimize to Header
-    | "magnifyItem" // Magnify / Un-Magnify Pane alone: Minimize to Header stays
+    | "split" // Split Right / Down
+    | "magnify" // Minimize to Header
     | "pin" // Pin to window tab / Unpin from window tab
     | "close" // Close Pane
     | "inspect"; // Inspect Element
 
 export interface PaneContextMenuOpts {
-    magnified: boolean;
-    onMagnifyToggle: () => void;
     /** "Minimize to Header": today's header chip, kept in place, where a plain minimize puts the
      *  pane's tabs into a neighbouring pane. Omit where the pane cannot minimize. */
     onMinimizeToHeader?: () => void;
@@ -128,9 +125,6 @@ export interface PaneContextMenuOpts {
      * `show_dev_tools(..., inspect_element_at)`). Omit to suppress the entry.
      */
     inspectAt?: { x: number; y: number };
-    /** "Dock Left" / "Dock Right": the pane becomes the full-height column at that side of the layout. A side the pane cannot
-     *  take (it already is that column, or it stands alone) is left out. Omit where the pane is not in a layout. */
-    dock?: { left?: () => void; right?: () => void };
     /** Sections to leave out entirely. Separators are generated between the
      *  surviving groups, so any combination is safe. */
     omit?: ReadonlySet<PaneMenuSection>;
@@ -144,7 +138,9 @@ export interface PaneContextMenuOpts {
  * them omitted, or nothing applies) are skipped, so no combination can leave a
  * leading, trailing, or doubled separator:
  *
- *   [clipboard] ─ [split] ─ [magnify, close] ─ [inspect]
+ *   [clipboard] ─ [split] ─ [minimize, close] ─ [inspect]
+ *
+ * Magnify and Dock Left / Right are not rows: they are in the control bar and on the keyboard and palette.
  */
 export function buildPaneContextMenu(
     blockData: Block,
@@ -202,8 +198,6 @@ export function buildPaneContextMenu(
         ? [
               { label: t("paneMenu.splitRight"), icon: MENU_ICON.splitRight, sublabel: hint("split:right"), click: () => void handleSplitPane(blockData, "right") },
               { label: t("paneMenu.splitDown"), icon: MENU_ICON.splitDown, sublabel: hint("split:down"), click: () => void handleSplitPane(blockData, "down") },
-              ...(opts.dock?.left ? [{ label: t("paneMenu.dockLeft"), icon: MENU_ICON.dockLeft, sublabel: hint("pane:dock:left"), click: opts.dock.left }] : []),
-              ...(opts.dock?.right ? [{ label: t("paneMenu.dockRight"), icon: MENU_ICON.dockRight, sublabel: hint("pane:dock:right"), click: opts.dock.right }] : []),
           ]
         : [];
 
@@ -211,9 +205,6 @@ export function buildPaneContextMenu(
     // With a view tail the pin sits directly above it, at the bottom of the menu.
     const last = opts.tail?.length ? [...pin, ...opts.tail] : [];
     const paneActions: ContextMenuItem[] = [
-        ...(has("magnify") && has("magnifyItem")
-            ? [{ label: opts.magnified ? t("paneMenu.unmagnify") : t("paneMenu.magnify"), icon: opts.magnified ? MENU_ICON.unmagnify : MENU_ICON.magnify, sublabel: hint("pane:magnify"), click: opts.onMagnifyToggle }]
-            : []),
         ...(has("magnify") && opts.onMinimizeToHeader
             ? [{ label: t("paneMenu.minimizeToHeader"), icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
             : []),

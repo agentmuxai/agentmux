@@ -421,7 +421,6 @@ describe("the body's right-click menu", () => {
             "Split Right",
             "Split Down",
             "separator",
-            "Magnify Pane",
             "Minimize to Header",
             "Pin to window tab",
             "Close Pane",
@@ -429,19 +428,18 @@ describe("the body's right-click menu", () => {
         `);
     });
 
-    it("a view's layout drops Magnify and Close Pane and ends the menu with Pin to window tab, then its tail", () => {
-        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["magnifyItem", "close"], tail: [{ label: "More" }] } });
+    it("a view's layout drops Close Pane and ends the menu with Pin to window tab, then its tail", () => {
+        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["close"], tail: [{ label: "More" }] } });
         fireEvent.contextMenu(frame(t.view.container), { clientX: 1, clientY: 2 });
         const labels = h.menus[0].items.map((i) => i.label ?? i.type);
-        expect(labels).not.toContain("Magnify Pane");
         expect(labels).not.toContain("Close Pane");
         expect(labels.slice(-3)).toEqual(["separator", "Pin to window tab", "More"]);
         // Minimize to Header was not asked to go, so it stays.
         expect(labels).toContain("Minimize to Header");
     });
 
-    it("a region that leaves the view's items out (the shell drawer) leaves its layout out too: no tail, and Magnify, Close and the pin stay with the pane's", () => {
-        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["magnifyItem", "close"], tail: [{ label: "More" }] } });
+    it("a region that leaves the view's items out (the shell drawer) leaves its layout out too: no tail, and Close and the pin stay with the pane's", () => {
+        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["close"], tail: [{ label: "More" }] } });
         const drawer = document.createElement("div");
         frame(t.view.container).appendChild(drawer);
         const off = registerContextMenuRegion(drawer, { omit: ["viewItems", "clipboard", "split"] });
@@ -449,7 +447,7 @@ describe("the body's right-click menu", () => {
         const labels = h.menus[0].items.map((i) => i.label ?? i.type);
         expect(labels).not.toContain("More");
         expect(labels).not.toContain("Find");
-        expect(labels).toEqual(expect.arrayContaining(["Magnify Pane", "Pin to window tab", "Close Pane"]));
+        expect(labels).toEqual(expect.arrayContaining(["Pin to window tab", "Close Pane"]));
         off();
     });
 

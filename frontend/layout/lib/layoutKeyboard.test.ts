@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { canDockToSide, dockFocusedToSide, dockToSide, keyboardResizeOperations } from "./layoutKeyboard";
+import { dockFocusedToSide, dockToSide, keyboardResizeOperations } from "./layoutKeyboard";
 import type { LayoutModel } from "./layoutModel";
 import { FlexDirection, LayoutTreeActionType, NavigateDirection, type LayoutNode } from "./types";
 
@@ -73,18 +73,18 @@ describe("docking a pane to a side", () => {
 
     it("offers no side the pane already is: the first column is the left dock, the last the right", () => {
         const { model, treeReducer } = modelOf(tree);
-        expect(canDockToSide(model, "A", "left")).toBe(false);
-        expect(canDockToSide(model, "A", "right")).toBe(true);
-        expect(canDockToSide(model, "right", "right")).toBe(false);
         expect(dockToSide(model, "A", "left")).toBe(false);
+        expect(dockToSide(model, "right", "right")).toBe(false);
         expect(treeReducer).not.toHaveBeenCalled();
+        expect(dockToSide(model, "A", "right")).toBe(true);
+        expect(treeReducer).toHaveBeenCalledTimes(1);
     });
 
     it("offers nothing to a pane that stands alone, or a node the layout does not hold", () => {
         const { model } = modelOf(leaf("only"));
-        expect(canDockToSide(model, "only", "left")).toBe(false);
-        expect(canDockToSide(model, "only", "right")).toBe(false);
-        expect(canDockToSide(modelOf(tree).model, "gone", "left")).toBe(false);
+        expect(dockToSide(model, "only", "left")).toBe(false);
+        expect(dockToSide(model, "only", "right")).toBe(false);
+        expect(dockToSide(modelOf(tree).model, "gone", "left")).toBe(false);
     });
 
     it("the keyboard entry docks the focused pane, and does nothing with none focused", () => {
