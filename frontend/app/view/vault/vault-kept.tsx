@@ -6,13 +6,18 @@
 
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 
+import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { VaultSectionBox } from "./vault-section";
+import { VaultKeyBackupDialog, VaultKeyRestoreDialog } from "./vault-key";
 import { loadKept, vaultReadMemo, type KeptSecret } from "./vault-store";
 
-const MANAGED_IN = ["accounts", "muxbus", "tower", "browser"];
+/** The Vault key's own row: its home is here and its backup and restore open from it. */
+const KEY_ROW = "vault-key";
+const MANAGED_IN = ["accounts", "muxbus", "tower", "browser", KEY_ROW];
 
-const managedIn = (k: KeptSecret): string => (MANAGED_IN.includes(k.managed_in) ? t(`vault.kept.in.${k.managed_in}`) : k.managed_in);
+const managedIn = (k: KeptSecret): string =>
+    k.managed_in === KEY_ROW ? t("vault.key.managedIn") : MANAGED_IN.includes(k.managed_in) ? t(`vault.kept.in.${k.managed_in}`) : k.managed_in;
 
 function keptMatches(k: KeptSecret, filter: string): boolean {
     const q = filter.trim().toLowerCase();
@@ -34,7 +39,7 @@ export interface VaultListSectionProps {
     onMatch?: (matched: boolean) => void;
 }
 
-function KeptTable(props: { rows: KeptSecret[] }): JSX.Element {
+function KeptTable(props: { rows: KeptSecret[]; onKey: (mode: "backup" | "restore") => void }): JSX.Element {
     return (
         <table class="warden-manager-table vault-table">
             <thead>
@@ -50,7 +55,17 @@ function KeptTable(props: { rows: KeptSecret[] }): JSX.Element {
                         <tr>
                             <td>{k.label}</td>
                             <td>{k.what}</td>
-                            <td class="warden-manager-dim">{managedIn(k)}</td>
+                            <td class="warden-manager-dim">
+                                <Show when={k.managed_in === KEY_ROW} fallback={managedIn(k)}>
+                                    <span class="vault-key-home">{t("vault.kept.in.vault-key", { where: k.key_home ?? "" })}</span>{" "}
+                                    <Button density="compact" tone="quiet" onClick={() => props.onKey("backup")}>
+                                        {t("vault.key.backup")}
+                                    </Button>{" "}
+                                    <Button density="compact" tone="quiet" onClick={() => props.onKey("restore")}>
+                                        {t("vault.key.restore")}
+                                    </Button>
+                                </Show>
+                            </td>
                         </tr>
                     )}
                 </For>
@@ -62,6 +77,8 @@ function KeptTable(props: { rows: KeptSecret[] }): JSX.Element {
 export function VaultKept(props: VaultListSectionProps): JSX.Element {
     const [kept, setKept] = createSignal<KeptSecret[] | null>(null);
     const [error, setError] = createSignal<string | null>(null);
+    const [keyDialog, setKeyDialog] = createSignal<"backup" | "restore" | null>(null);
+    const keyRow = () => (kept() ?? []).find((k) => k.managed_in === KEY_ROW);
     const visible = () => props.shown && props.open;
     // Read again each time it is opened, but not when the pane comes back a moment later with the section as it was
     // (a tab switched away and back): the keychain changes where these secrets are managed, with no event, so it is
@@ -93,17 +110,29 @@ export function VaultKept(props: VaultListSectionProps): JSX.Element {
         return props.narrowing ? t("vault.section.countOf", { shown: rows().length, total: all.length }) : String(all.length);
     };
     return (
-        <Show when={!props.narrowing || matched()}>
-            <VaultSectionBox id="kept" count={count()} open={props.open} onToggle={props.onToggle}>
-                <p class="warden-manager-summary">{t("vault.kept.about")}</p>
-                <Show when={error()}>
-                    <div class="warden-manager-error">⚠ {error()}</div>
-                </Show>
-                <Show when={rows().length > 0} fallback={<div class="warden-section-stub">{kept() === null ? t("vault.list.loading") : t("vault.kept.none")}</div>}>
-                    <KeptTable rows={rows()} />
-                </Show>
-                <p class="warden-manager-footnote">{t("vault.kept.footnote")}</p>
-            </VaultSectionBox>
-        </Show>
+        <>
+            <Show when={!props.narrowing || matched()}>
+                <VaultSectionBox id="kept" count={count()} open={props.open} onToggle={props.onToggle}>
+                    <p class="warden-manager-summary">{t("vault.kept.about")}</p>
+                    <Show when={error()}>
+                        <div class="warden-manager-error">⚠ {error()}</div>
+                    </Show>
+                    <Show when={rows().length > 0} fallback={<div class="warden-section-stub">{kept() === null ? t("vault.list.loading") : t("vault.kept.none")}</div>}>
+                        <KeptTable rows={rows()} onKey={(mode) => setKeyDialog(mode)} />
+                    </Show>
+                    <p class="warden-manager-footnote">{t("vault.kept.footnote")}</p>
+                </VaultSectionBox>
+            </Show>
+            <Show when={keyDialog() === "backup"}>
+                <VaultKeyBackupDialog
+                    onClose={() => setKeyDialog(null)}
+                    readable={keyRow()?.key_readable !== false}
+                    home={keyRow()?.key_home ?? ""}
+                />
+            </Show>
+            <Show when={keyDialog() === "restore"}>
+                <VaultKeyRestoreDialog onClose={() => setKeyDialog(null)} />
+            </Show>
+        </>
     );
 }

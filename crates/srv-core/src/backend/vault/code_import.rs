@@ -112,6 +112,11 @@ pub fn cancel(token: &str) {
     pending().remove(token);
 }
 
+/// Forgets every inspected batch and the keys it holds (a restore of a Vault key ends them).
+pub fn clear_pending() {
+    pending().clear();
+}
+
 /// The person's pick for one account: the login that takes its key.
 #[derive(Debug, Deserialize)]
 pub struct Pick {

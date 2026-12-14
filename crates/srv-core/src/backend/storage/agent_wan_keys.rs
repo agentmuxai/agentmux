@@ -132,6 +132,7 @@ impl Store {
     }
 
     fn agent_wan_key_ensure_unwithheld(&self, agent_id: &str) -> Result<AgentWanKeypair, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         if let Some(existing) = self.agent_wan_key_load(&key)? {
             return Ok(existing);

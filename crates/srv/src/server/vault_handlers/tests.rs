@@ -53,6 +53,41 @@ async fn only_the_host_reaches_the_panes_route() {
 }
 
 #[tokio::test]
+async fn vault_key_backup_and_restore_are_host_only_and_the_kept_row_names_the_key_home() {
+    let app = app().await;
+    let path = std::env::temp_dir().join(format!("agentmux-key-test-{}.vaultkey", std::process::id()));
+    let path_s = path.to_string_lossy().into_owned();
+    for op in [
+        json!({ "op": "key_backup", "path": path_s.as_str(), "passphrase": "correct horse battery" }),
+        json!({ "op": "key_restore", "path": path_s.as_str(), "passphrase": "correct horse battery" }),
+    ] {
+        let (s, body) = send(&app, post("/api/v1/host/vault", &[], op.clone())).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{op}: {body}");
+        let (s, body) = send(&app, post("/api/v1/vault", &[], op)).await;
+        assert_ne!(s, StatusCode::OK, "the agent route does not reach the key: {body}");
+    }
+    // A refused backup is still a line in the Vault's activity.
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_backup", "path": path_s.as_str(), "passphrase": "short" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("at least"), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "kept" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let key = body["data"]["kept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["managed_in"] == "vault-key")
+        .expect("the Vault key's row");
+    assert_eq!(key["label"], "Vault key");
+    assert!(key["key_home"].as_str().is_some_and(|s| !s.is_empty()));
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "activity", "limit": 20 }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("backed up the Vault key"), "{text}");
+    assert!(text.contains("refused:"), "{text}");
+}
+
+#[tokio::test]
 async fn the_pane_saves_and_lists_and_agents_see_only_names() {
     let app = app().await;
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], new_ssn())).await;
