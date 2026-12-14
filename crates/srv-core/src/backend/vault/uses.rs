@@ -272,6 +272,10 @@ pub enum Ended {
     Crowded,
     /// The caller stopped waiting before srv decided.
     NoAnswer,
+    /// An agent's use that goes ahead with no card needs the agent's reason, and had none (`no_card`).
+    NeedsReason,
+    /// An agent's use that goes ahead with no card was over the agent's pace for uses (`use_pace`).
+    OverPace,
 }
 
 impl Ended {
@@ -300,6 +304,7 @@ impl Ended {
             Self::Expired => "expired",
             Self::Crowded => "dropped",
             Self::NoAnswer => "timed out",
+            Self::NeedsReason | Self::OverPace => "refused",
         }
     }
 
@@ -310,6 +315,8 @@ impl Ended {
             Self::Expired => format!("an ID or card entry is used only on a yes, and nobody gave one: {nothing}; ask the person"),
             Self::Crowded => format!("too many of your Vault requests were waiting, and this was the oldest: {nothing}; ask again"),
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
+            Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),
+            Self::OverPace => format!("this agent has used the Vault more than its pace allows for now: {nothing}; try again later"),
             _ => format!("the person said no: {nothing}"),
         }
     }

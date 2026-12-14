@@ -1,0 +1,135 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::no_card::{decide, Verdict, PERSON_ONLY_TAG};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::uses::UseRequest;
+use super::{create, seal, NewEntry, Parts};
+use crate::backend::storage::store::Store;
+
+const SITE: &str = "https://login.example.test";
+const NOW: i64 = 1_800_000_000_000;
+static COUNT: AtomicUsize = AtomicUsize::new(0);
+
+fn store() -> Store {
+    seal::use_test_key();
+    let s = Store::open_in_memory().unwrap();
+    s.apply_identity_schema_for_tests().unwrap();
+    s
+}
+
+fn entry(s: &Store, kind: &str, tags: &[&str], fields: &[(&str, &str)]) -> String {
+    create(
+        s,
+        NewEntry {
+            kind: kind.into(),
+            label: format!("Thing {}", COUNT.fetch_add(1, Ordering::SeqCst)),
+            fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            parts: Parts([(super::kinds::kind(kind).unwrap().parts[0].to_string(), "123456789".to_string())].into()),
+        },
+    )
+    .unwrap()
+}
+
+/// A command use by `agent` of `id`, saying why. Pace is counted per agent name, so each test names its own.
+fn command_use(agent: &str, id: &str) -> UseRequest {
+    UseRequest { agent: agent.into(), entry_id: id.into(), command: "deploy".into(), agent_reason: "deploying the release".into(), ..Default::default() }
+}
+
+fn fill_use(agent: &str, id: &str, origin: &str) -> UseRequest {
+    UseRequest { agent: agent.into(), entry_id: id.into(), origin: origin.into(), field: "Email".into(), agent_reason: "testing the sign-in page".into(), ..Default::default() }
+}
+
+#[test]
+fn an_api_key_used_in_a_command_goes_ahead_on_the_agents_reason() {
+    let s = store();
+    let id = entry(&s, "api-key", &[], &[]);
+    assert_eq!(decide(&s, &command_use("nc-a", &id), NOW), Verdict::Go);
+}
+
+#[test]
+fn a_use_with_no_reason_is_refused_not_asked() {
+    let s = store();
+    let id = entry(&s, "api-key", &[], &[]);
+    let mut req = command_use("nc-b", &id);
+    req.agent_reason = "   ".into();
+    assert_eq!(decide(&s, &req, NOW), Verdict::NeedsReason);
+}
+
+#[test]
+fn an_entry_the_person_keeps_behind_a_card_still_asks() {
+    let s = store();
+    for tag in [PERSON_ONLY_TAG, "master"] {
+        let id = entry(&s, "api-key", &[tag], &[]);
+        assert_eq!(decide(&s, &command_use("nc-c", &id), NOW), Verdict::Card, "{tag}");
+    }
+}
+
+#[test]
+fn an_id_a_card_and_a_missing_entry_still_ask() {
+    let s = store();
+    for kind in ["passport", "ssn"] {
+        let id = entry(&s, kind, &[], &[]);
+        assert_eq!(decide(&s, &command_use("nc-d", &id), NOW), Verdict::Card, "{kind}");
+    }
+    assert_eq!(decide(&s, &command_use("nc-d", "no-such-entry"), NOW), Verdict::Card);
+}
+
+#[test]
+fn what_changes_the_world_or_a_value_still_asks() {
+    let s = store();
+    let id = entry(&s, "api-key", &[], &[]);
+    let base = command_use("nc-e", &id);
+    let cases: Vec<(&str, UseRequest)> = vec![
+        ("a replacement", UseRequest { replaces: true, ..base.clone() }),
+        ("a new account", UseRequest { account: true, ..base.clone() }),
+        ("a password change", UseRequest { change: true, ..base.clone() }),
+        ("a share", UseRequest { share: true, ..base.clone() }),
+        ("a one-time code", UseRequest { silence_is_no: true, ..base.clone() }),
+        ("a value nobody typed yet", UseRequest { needs_value: true, ..base.clone() }),
+        ("a value an agent set and nobody saw", UseRequest { set_by: "someone".into(), ..base.clone() }),
+        ("a drone", UseRequest { agent: "drone:1".into(), ..base.clone() }),
+        ("a field in another site's frame", UseRequest { page: SITE.into(), ..base.clone() }),
+    ];
+    for (what, req) in cases {
+        assert_eq!(decide(&s, &req, NOW), Verdict::Card, "{what}");
+    }
+}
+
+#[test]
+fn a_login_is_used_without_a_card_only_on_the_site_it_was_saved_for() {
+    let s = store();
+    let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
+    assert_eq!(decide(&s, &fill_use("nc-f", &id, SITE), NOW), Verdict::Go);
+    assert_eq!(decide(&s, &fill_use("nc-f", &id, "https://elsewhere.example.test"), NOW), Verdict::Card);
+    assert_eq!(decide(&s, &fill_use("nc-f", &id, "not a site"), NOW), Verdict::Card);
+    assert_eq!(decide(&s, &command_use("nc-f", &id), NOW), Verdict::Go, "a command has no site to check");
+}
+
+#[test]
+fn an_agent_over_its_pace_is_refused_with_when_it_has_room_and_another_agent_is_not() {
+    let s = store();
+    let id = entry(&s, "api-key", &[], &[]);
+    for _ in 0..super::use_pace::USES_PER_ENTRY {
+        assert_eq!(decide(&s, &command_use("nc-g", &id), NOW), Verdict::Go);
+    }
+    match decide(&s, &command_use("nc-g", &id), NOW + 1000) {
+        Verdict::OverPace(why) => assert!(why.contains("gives it room again"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(decide(&s, &command_use("nc-h", &id), NOW), Verdict::Go, "the budget is the agent's own");
+    assert_eq!(decide(&s, &command_use("nc-g", &id), NOW + super::pace::WINDOW_MS + 1), Verdict::Go, "the hour slides");
+}
+
+#[test]
+fn an_agent_using_many_different_entries_is_slowed() {
+    let s = store();
+    for _ in 0..super::use_pace::ENTRIES {
+        let id = entry(&s, "api-key", &[], &[]);
+        assert_eq!(decide(&s, &command_use("nc-i", &id), NOW), Verdict::Go);
+    }
+    let one_more = entry(&s, "api-key", &[], &[]);
+    assert!(matches!(decide(&s, &command_use("nc-i", &one_more), NOW), Verdict::OverPace(_)));
+}
