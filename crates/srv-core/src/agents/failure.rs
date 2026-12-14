@@ -773,6 +773,21 @@ mod tests {
         assert_ne!(classify(None, None, proxy, None).code, FailureClass::Auth);
     }
 
+    /// An agent's brokered AWS access is for its own reads: a model request made with it is refused, and the pane says so in
+    /// plain words with no account, role or resource from the provider's message.
+    #[test]
+    fn a_bedrock_refusal_of_an_agents_own_aws_access_reads_as_a_model_that_is_not_available() {
+        let raw = "Internal error: AccessDeniedException: User: PRINCIPAL is not authorized to perform: bedrock:InvokeModelWithResponseStream \
+                   on resource: RESOURCE";
+        let f = classify(None, None, raw, None);
+        assert_eq!(f.title, "This model isn't available to this agent");
+        assert!(!f.retryable);
+        let shown = format!("{} {}", f.title, f.detail);
+        assert!(!shown.contains("PRINCIPAL") && !shown.contains("RESOURCE") && f.stderr_tail.is_empty(), "{shown}");
+        // A gateway refusal keeps its own wording.
+        assert_eq!(classify(None, None, "Bedrock refused the request", None).code, FailureClass::RouteRefused);
+    }
+
     #[test]
     fn invalid_authentication_credentials_is_auth() {
         let f = classify(Some(0), None, "invalid authentication credentials", None);

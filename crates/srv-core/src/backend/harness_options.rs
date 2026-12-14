@@ -416,6 +416,27 @@ mod tests {
         assert!(switches_to_apply(&options, Some(&unlisted)).is_empty(), "a model the harness does not list is left alone");
     }
 
+    /// Pi resumes a session on the model it began with, and its menu lists the route's model beside its own: the pane's
+    /// switch to the route's model is a `session/set_config_option` on the `model` option (what Pi answered when checked).
+    #[test]
+    fn a_pi_session_begun_off_the_route_is_moved_to_the_routes_model() {
+        let answer = json!({ "result": { "sessionId": "s1", "configOptions": [{
+            "type": "select", "id": "model", "category": "model", "currentValue": "amazon-bedrock/us.example-model",
+            "options": [{ "value": "amazon-bedrock/us.example-model", "name": "amazon-bedrock/Example" }, { "value": "agentmux/a/model", "name": "agentmux/A (Route)" }]
+        }] } });
+        let options = options_in(&answer).unwrap();
+        let wanted = json!({ "model": crate::backend::model_gateway::launch::route_model_in_menu("pi", "a/model").unwrap() });
+        let switches = switches_to_apply(&options, Some(&wanted));
+        assert_eq!(switches, vec![("model".to_string(), "agentmux/a/model".to_string())]);
+        assert_eq!(
+            switch_request(3, "s1", &switches[0].0, &options.wire_value(&switches[0].0, &switches[0].1)),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "session/set_config_option", "params": { "sessionId": "s1", "configId": "model", "value": "agentmux/a/model" } })
+        );
+        let running = json!({ "model": "agentmux/a/model" });
+        let on_it = json!({ "result": { "configOptions": [{ "type": "select", "id": "model", "category": "model", "currentValue": "agentmux/a/model", "options": [{ "value": "agentmux/a/model", "name": "A" }] }] } });
+        assert!(switches_to_apply(&options_in(&on_it).unwrap(), Some(&running)).is_empty(), "a session already on it is not switched");
+    }
+
     #[test]
     fn an_ollama_tag_is_sent_to_hermes_as_its_name_so_the_colon_is_not_read_as_a_named_provider() {
         let select = Select {
