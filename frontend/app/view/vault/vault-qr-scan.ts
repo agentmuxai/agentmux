@@ -9,6 +9,8 @@
 
 import jsQR from "jsqr";
 
+import { inExportOrder } from "./vault-qr-export";
+
 /**
  * The most codes one image is read for: the help text of the panel and the reader both use it. An image with more holds
  * more than an export's codes, and the reader says so by returning one more than this (see [`scanPixels`]).
@@ -159,7 +161,8 @@ function readWhole(pixels: Pixels, found: string[]) {
 
 /**
  * The text of every QR code in `source`, in the order they were found; none when it holds none. At most `MOST_CODES + 1`:
- * one more than the limit says that the picture holds more than can be taken.
+ * one more than the limit says that the picture holds more than can be taken, and then the codes are in export order,
+ * so that the ones left out are the last of the export.
  */
 export async function scanPixels(source: Pixels): Promise<string[]> {
     const started = Date.now();
@@ -176,5 +179,5 @@ export async function scanPixels(source: Pixels): Promise<string[]> {
             if (hit) keep(found, hit.data);
         }
     }
-    return found.slice(0, MOST_CODES + 1);
+    return (found.length > MOST_CODES ? inExportOrder(found) : found).slice(0, MOST_CODES + 1);
 }

@@ -84,6 +84,8 @@ describe("reading several QR codes in one picture", () => {
         const found = await scanPixels(gallery(all, 2560, 1440, 2));
         expect(found).toHaveLength(MOST_CODES + 1);
         expect(found.every((f) => all.includes(f))).toBe(true);
+        // The ones left out are the last of the export, whatever order they were found in.
+        expect(found.slice(0, MOST_CODES)).toEqual(all.slice(0, MOST_CODES));
     });
 
     it("reads one code as before, and none from a picture without one", async () => {

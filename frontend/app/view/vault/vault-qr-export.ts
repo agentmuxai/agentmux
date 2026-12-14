@@ -107,3 +107,19 @@ export function exportsComplete(texts: string[]): boolean {
     const exports = exportProgress(texts);
     return exports.length > 0 && exports.every((e) => e.missing.length === 0);
 }
+
+/**
+ * `texts` with the codes of exports first, each export's codes in the order of the export (the exports in the order they
+ * were first seen), then the others in the order given: the order in which a person would add them.
+ */
+export function inExportOrder(texts: string[]): string[] {
+    const firstSeen = new Map<number, number>();
+    const keyed = texts.map((text, at) => {
+        const bytes = payloadOf(text);
+        const header = bytes && headerOf(bytes);
+        if (!header || header.index > header.size) return { text, key: [1, at, 0] };
+        if (!firstSeen.has(header.id)) firstSeen.set(header.id, firstSeen.size);
+        return { text, key: [0, firstSeen.get(header.id) as number, header.index] };
+    });
+    return keyed.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2]).map((k) => k.text);
+}
