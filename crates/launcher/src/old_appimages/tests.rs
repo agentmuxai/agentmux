@@ -203,7 +203,7 @@ fn a_real_process_started_from_the_file_is_in_use() {
     assert!(!in_use(Path::new("/proc"), &file));
 }
 
-/// charlie's case: the files AppImageLauncher integrated carry a hash suffix, and a record left behind by the
+/// The usual integrated case: the files AppImageLauncher integrated carry a hash suffix, and a record left behind by the
 /// move was never repaired because the file was not started again.
 #[test]
 fn integrated_files_with_a_hash_suffix_go_with_their_entries() {
