@@ -24,18 +24,15 @@ They looked like one bug (code taking focus back after the person moved it). The
 
 ### Chain, with evidence
 
-The trace below is from a long-running macOS dev build of the CEF 160 runtime branch that had a browser pane selected and nobody using it. Offsets are from the first line shown.
+The trace is from a long-running macOS dev build of the CEF 160 runtime branch that had a browser pane selected and nobody using it. In order, with offsets from the first step:
 
-| offset | trace line (shortened) | meaning |
-|---|---|---|
-| 0 ms | `[ipc] input_select win=main <pane>` | the frontend asks the host to select the pane |
-| +0 | `[input] win=main select(pane): have=app -> pending(pane) fx=[focus-pane, verify]` | the window's input owner requests the pane |
-| +0 | `[pane-focus] on_set_focus source=SYSTEM` | `set_focus(1)` on the pane's browser |
-| +9 | `[input] win=main focus-gained(pane): pending(pane) -> pane` | CEF reports the pane has focus |
-| +10 | `[pane-key] pane overlay made key ... is_key=false responder_ok=true` | the overlay did not become the key window |
-| +10 | `[input] win=main focus-gained(app): pane -> app` | focus is back on the app |
-| +11 to +50 | `[fe] [perf] attention active>watching focus=false`, then `watching>active focus=true` | the app page gets `blur`, then `focus` |
-| +100 | `[fe] ... giveFocus closed=false page=true` | the net's 100 ms timer fires and gives the selection the caret: the cycle starts again |
+1. 0 ms: the frontend asks the host to select the pane.
+2. +0: the window's input owner requests the pane and the host gives the pane's browser focus.
+3. +9: CEF reports the pane has focus.
+4. +10: the host asks for the pane's overlay window to become the key window, and the answer is that it is not key (`is_key=false`).
+5. +10: focus is back on the app.
+6. +11 to +50: the app page gets `blur`, then `focus` (its attention state goes inactive, then active).
+7. +100: the net's 100 ms timer fires and gives the selection the caret: the cycle starts again at step 1.
 
 The next cycles started 52, 104 and 96 ms apart. In that run the trace shows 326 to 351 pane-focus events a minute, for over an hour, until the loop stopped on its own.
 
@@ -68,7 +65,7 @@ The net ignores a window `focus` within `WINDOW_FOCUS_ECHO_MS` (1.5 s) of its ow
 The trace is from the same macOS dev build, at a time when the loop in A was no longer running (zero pane-focus events a minute). Two windows were open, here called the first window and the second window. Presses alternated between them.
 
 - A press on the first window worked: it became key and nothing took it back.
-- A press on the second window did not: five of five times, within about 20 ms of the press, the trace showed the same four changes in under a millisecond: first window deactivated, second window activated, second window deactivated, first window activated, and the first window's input owner asked for the keyboard. Each time `[pane-key] press on a window that was not key: app activated, window made key` had just run on the second window.
+- A press on the second window did not: five of five times, within about 20 ms of the press, the trace showed the same four changes in under a millisecond: first window deactivated, second window activated, second window deactivated, first window activated, and the first window's input owner asked for the keyboard. Each time the press handler had just made the second window key and activated the app.
 
 The pattern says the press handler made the second window key and then something gave the keys back to the first window in the same dispatch.
 

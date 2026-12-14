@@ -43,6 +43,14 @@ export const WINDOW_FOCUS_SETTLE_MS = 100;
  */
 export const WINDOW_FOCUS_ECHO_MS = 1500;
 
+/** When a focus request last went out (`giveBlockFocus` past its early returns), for the echo check. */
+let lastFocusRequestAt = Number.NEGATIVE_INFINITY;
+
+/** Forget the last request (tests). */
+export function resetFocusEchoGuard(): void {
+    lastFocusRequestAt = Number.NEGATIVE_INFINITY;
+}
+
 /** The layout whose selected pane the caret follows. The pinned pane is a pane of its own tab's layout and is drawn over
  *  the other tabs, so the showing tab's layout is not always the answer:
  *  - a selection change reported by the pinned pane's tab (`changed`) that selects the pinned pane is a click in it,
@@ -240,6 +248,7 @@ export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
         };
         return;
     }
+    lastFocusRequestAt = performance.now();
     if (focusBlockTarget(blockId)) return;
     // Nothing to type into yet: the block's dummy input keeps the keys in the
     // pane (its shortcuts work) instead of on <body>, and the target is tried
@@ -409,7 +418,6 @@ export function installFocusFollowsSelection(): void {
     if (followInstalled || typeof document === "undefined") return;
     followInstalled = true;
     let lastPressAt = Number.NEGATIVE_INFINITY;
-    let lastNetFocusAt = Number.NEGATIVE_INFINITY;
     let presses = 0;
     document.addEventListener(
         "pointerdown",
@@ -431,10 +439,10 @@ export function installFocusFollowsSelection(): void {
             const active = document.activeElement;
             if (active != null && active !== document.body) return;
             if (presses !== pressesAtFocus) return;
-            // The echo of the last time the net asked: not a return to the window.
-            const now = performance.now();
-            if (now - lastNetFocusAt < WINDOW_FOCUS_ECHO_MS) return;
-            lastNetFocusAt = now;
+            // The echo of a request that just went out: not a return to the window. Only a request
+            // that was really made counts (the checks in `ensureSelectionFocused` can return
+            // without asking), so a genuine return is never dropped for a request that didn't go.
+            if (performance.now() - lastFocusRequestAt < WINDOW_FOCUS_ECHO_MS) return;
             focusManager.ensureSelectionFocused("window-focus");
         }, WINDOW_FOCUS_SETTLE_MS);
     });

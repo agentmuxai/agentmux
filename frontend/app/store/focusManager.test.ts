@@ -90,7 +90,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 }));
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
-import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, resetFocusEchoGuard, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
 import { holdPaneFocus } from "@/util/link-focus";
 
 describe("focusManager", () => {
@@ -590,6 +590,7 @@ describe("focusManager", () => {
     // R2: the safety net, and a window tab becoming active.
     describe("installFocusFollowsSelection", () => {
         beforeEach(() => {
+            resetFocusEchoGuard();
             installFocusFollowsSelection();
             vi.spyOn(console, "info").mockImplementation(() => {});
         });
@@ -684,6 +685,25 @@ describe("focusManager", () => {
                 expect(giveFocus).toHaveBeenCalledTimes(2);
             } finally {
                 now.mockRestore();
+                vi.useRealTimers();
+            }
+        });
+
+        it("does not drop a real return because an earlier window focus asked for nothing", () => {
+            vi.useFakeTimers({ toFake: ["setTimeout"] });
+            try {
+                // First return: a menu covers the pane, so the net asks for nothing.
+                overlayOver = "block-1";
+                (document.activeElement as HTMLElement | null)?.blur();
+                window.dispatchEvent(new Event("focus"));
+                vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                expect(giveFocus).not.toHaveBeenCalled();
+                // Right after, the menu is gone and the person comes back: this one must ask.
+                overlayOver = null;
+                window.dispatchEvent(new Event("focus"));
+                vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                expect(giveFocus).toHaveBeenCalledTimes(1);
+            } finally {
                 vi.useRealTimers();
             }
         });
