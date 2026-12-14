@@ -5501,7 +5501,7 @@
     "moveIn.dream.state.checking": "checking",
     "moveIn.dream.state.ready": "waiting for review",
     "moveIn.dream.state.applied": "applied",
-    "moveIn.dream.state.partly_applied": "partly applied",
+    "moveIn.dream.state.partly-applied": "partly applied",
     "moveIn.dream.state.refused": "refused",
     "moveIn.dream.state.rejected": "rejected",
     "moveIn.dream.state.reverted": "undone",

@@ -1214,6 +1214,11 @@ function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
     );
 }
 
+/** The state's dictionary key: a Dreams state `partly_applied` becomes `partly-applied` (keys allow no underscore). */
+function dreamStateKey(state: string): string {
+    return "moveIn.dream.state." + state.replace(/_/g, "-");
+}
+
 /** One agent's memory pass: its estimate, state, what it wrote, and the buttons. */
 function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDreaming> }): JSX.Element {
     const est = () => props.job.estimate;
@@ -1226,7 +1231,7 @@ function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDrea
         <li classList={{ "move-in-dream-job": true, "move-in-dream-job-private": props.job.private }}>
             <div class="move-in-dream-head">
                 <span class="move-in-created-name">{props.job.agentName}</span>
-                <Tag tone={dreamTone(props.job.state)}>{t("moveIn.dream.state." + props.job.state)}</Tag>
+                <Tag tone={dreamTone(props.job.state)}>{t(dreamStateKey(props.job.state))}</Tag>
                 <span class="move-in-muted">
                     {t("moveIn.dream.evidence", {
                         found: String(est().sessionsFound),
