@@ -1,6 +1,6 @@
 # Spec: the Swarm Supervisor for every harness, with a MuxAPI interface and stuck-turn recovery
 
-**Status:** proposed. Approved for building before beta as an exception to the feature freeze; built in the seven pull requests of section 11, none shipped yet. Public spec: no quotes from the person, host names, agent names or task numbers.
+**Status:** active. Approved for building before beta as an exception to the feature freeze. Shipped: the neutral digest, the decision log and the judge runner of section 11 step 1 (#10073). Remaining: steps 2 to 7 (delivery fixes, judge runners and caps, the `Supervisor` tool, policy, stuck detection, the UI). Public spec: no quotes from the person, host names, agent names or task numbers.
 
 Extends `SPEC_SWARM_SUPERVISOR_2026_10_16.md` (implemented) and `SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md` (settings built; sections and Kanban move not built).
 
