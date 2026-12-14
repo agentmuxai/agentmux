@@ -1,0 +1,80 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "vitest";
+
+import { exportProgress, exportsComplete } from "./vault-qr-export";
+import { blank, drawCode, drawTurned, exportLink, gallery } from "./vault-qr-fixtures";
+import { scanPixels } from "./vault-qr-scan";
+
+const links = (id: number, size: number) => Array.from({ length: size }, (_, i) => exportLink(id, size, i));
+const sorted = (a: string[]) => [...a].sort();
+
+describe("reading several QR codes in one picture", () => {
+    it("reads all five codes of an export in one screenshot", async () => {
+        const all = links(11, 5);
+        const found = await scanPixels(gallery(all, 1920, 1080, 2));
+        expect(sorted(found)).toEqual(sorted(all));
+    });
+
+    it("reads twelve codes in one picture", async () => {
+        const all = links(12, 12);
+        const found = await scanPixels(gallery(all, 2560, 1440, 2));
+        expect(sorted(found)).toEqual(sorted(all));
+    });
+
+    it("reads codes of different sizes in one picture", async () => {
+        const all = links(13, 5);
+        const canvas = blank(1920, 1080);
+        let x = 10;
+        for (const [i, link] of all.entries()) x += drawCode(canvas, link, x, 40, [2, 4, 3, 2, 3][i]) + 8;
+        expect(sorted(await scanPixels(canvas))).toEqual(sorted(all));
+    });
+
+    it("reads codes that are turned", async () => {
+        const all = links(14, 5);
+        const canvas = blank(1920, 1080);
+        for (const [i, link] of all.entries()) drawTurned(canvas, link, 200 + i * 330, 300 + (i % 2) * 250, 2.4, [0, 15, -20, 30, 8][i]);
+        expect(sorted(await scanPixels(canvas))).toEqual(sorted(all));
+    });
+
+    it("reads codes on a dark page and codes close together", async () => {
+        const all = links(15, 5);
+        const dark = blank(1920, 1080, 30);
+        let x = 20;
+        for (const link of all) x += drawCode(dark, link, x, 60, 3) + 10;
+        expect(sorted(await scanPixels(dark))).toEqual(sorted(all));
+        const tight = blank(1920, 1080);
+        x = 0;
+        for (const link of all) x += drawCode(tight, link, x, 10, 2);
+        expect(sorted(await scanPixels(tight))).toEqual(sorted(all));
+    });
+
+    it("reads one code as before, and none from a picture without one", async () => {
+        const one = exportLink(16, 1, 0);
+        expect(await scanPixels(gallery([one], 800, 600, 3))).toEqual([one]);
+        expect(await scanPixels(blank(800, 600))).toEqual([]);
+    });
+});
+
+describe("saying which codes of an export were read", () => {
+    it("names the codes of the export that are missing", () => {
+        const all = links(21, 5);
+        expect(exportProgress([all[0]])).toEqual([{ size: 5, have: [1], missing: [2, 3, 4, 5] }]);
+        expect(exportProgress([all[3], all[0], all[0]])).toEqual([{ size: 5, have: [1, 4], missing: [2, 3, 5] }]);
+        expect(exportsComplete(all.slice(0, 4))).toBe(false);
+        expect(exportsComplete(all)).toBe(true);
+    });
+
+    it("keeps two exports apart and ignores a code that is not an export", () => {
+        const a = links(31, 2);
+        const b = links(32, 3);
+        const progress = exportProgress([a[0], b[2], "otpauth://totp/Made%20Up:me?secret=AAAA", a[1]]);
+        expect(progress).toEqual([
+            { size: 2, have: [1, 2], missing: [] },
+            { size: 3, have: [3], missing: [1, 2] },
+        ]);
+        expect(exportProgress(["not a link", "otpauth-migration://offline?data=%%%"])).toEqual([]);
+        expect(exportsComplete([])).toBe(false);
+    });
+});

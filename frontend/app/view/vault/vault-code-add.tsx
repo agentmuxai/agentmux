@@ -13,6 +13,7 @@ import { Button, Field, Notice, Select, TextArea, type SelectOption } from "@/ap
 import { t } from "@/app/i18n/i18n";
 import { createAsyncAction } from "./vault-action";
 import { readQrCodes } from "./vault-qr";
+import { exportProgress } from "./vault-qr-export";
 import { cancelCodes, commitCodes, inspectCodes, vaultEntries, type CodeAccount, type CodeCommitted, type CodeFound } from "./vault-store";
 
 const nameOf = (a: Pick<CodeAccount, "issuer" | "account">) => [a.issuer, a.account].filter(Boolean).join(" · ");
@@ -228,6 +229,14 @@ function createCodeFlow() {
         if (images.length) void addImages(images);
     };
 
+    // Which codes of an authenticator's export were read so far, and which are still to add.
+    const exportNotes = createMemo(() =>
+        exportProgress(texts()).map((e) =>
+            e.missing.length === 0
+                ? t("vault.code.export.whole", { size: e.size })
+                : t("vault.code.export.missing", { have: e.have.length, size: e.size, missing: e.missing.join(", ") })
+        )
+    );
     const have = createMemo(() => texts().length + (typed().trim() ? 1 : 0));
     const look = () =>
         asking.run(async () => {
@@ -262,7 +271,7 @@ function createCodeFlow() {
         if (entry) setTicked((m) => ({ ...m, [id]: true }));
     };
 
-    return { notes, typed, setTyped, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
+    return { notes, exportNotes, typed, setTyped, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
 }
 
 /** The panel: bring in codes, then pick. `onDone` closes it. */
@@ -275,7 +284,7 @@ export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
                 when={f.found()}
                 fallback={
                     <BringStep
-                        notes={f.notes()}
+                        notes={[...f.notes(), ...f.exportNotes()]}
                         typed={f.typed()}
                         count={f.have()}
                         error={f.reading.error() ?? f.asking.error()}

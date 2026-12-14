@@ -27,6 +27,7 @@ vi.mock("./vault-store", () => ({
 vi.mock("./vault-qr", () => ({ readQrCodes: (image: Blob) => readQrCodes(image) }));
 
 import { VaultCodeAdd } from "./vault-code-add";
+import { exportLink } from "./vault-qr-fixtures";
 
 const found: CodeFound = {
     token: "t1",
@@ -121,6 +122,19 @@ describe("Add one-time code", () => {
         await waitFor(() => expect(screen.getByText("Read 1 QR code from an image.")).toBeTruthy());
         press(/Continue/);
         await waitFor(() => expect(inspectCodes).toHaveBeenCalledWith(["otpauth-migration://offline?data=AAAA"]));
+    });
+
+    it("says which codes of an authenticator export are still to add", async () => {
+        const parts = [0, 1, 2, 3, 4].map((i) => exportLink(7, 5, i));
+        readQrCodes.mockResolvedValueOnce([parts[0]]);
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+        fireEvent.change(input, { target: { files: [new File(["x"], "one.png", { type: "image/png" })] } });
+        await waitFor(() => expect(screen.getByText("Read 1 of 5 export codes: add 2, 3, 4, 5.")).toBeTruthy());
+        readQrCodes.mockResolvedValueOnce(parts.slice(1));
+        fireEvent.change(input, { target: { files: [new File(["x"], "rest.png", { type: "image/png" })] } });
+        await waitFor(() => expect(screen.getByText("All 5 export codes were read.")).toBeTruthy());
+        expect(screen.queryByText(/of 5 export codes: add/)).toBeNull();
     });
 
     it("says when an image holds no QR code", async () => {
