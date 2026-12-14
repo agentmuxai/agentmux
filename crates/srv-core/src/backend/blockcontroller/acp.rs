@@ -845,6 +845,9 @@ pub(super) fn session_agent_env(
     // A `vault:<id>` key in the agent's own environment, for the variables that look like a credential.
     crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
+        // The route the agent's own environment chose (a Gemini API key, a Google Cloud project): a launch on another one drops the
+        // last route's usage limit, which would otherwise hold the agent's messages (the persistent spawn does the same).
+        crate::backend::spawn_env::run_account::note_run_route(mstore, block_id, &env_vars);
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
         // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
         crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
@@ -933,7 +936,8 @@ impl Controller for AcpController {
         }
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
-        let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
+        let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
+        let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential

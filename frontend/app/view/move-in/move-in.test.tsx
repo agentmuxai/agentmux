@@ -354,7 +354,7 @@ describe("MoveInView dry run", () => {
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
         fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
         await settle();
-        fireEvent.click(getByRole("button", { name: "Remove the agents" }));
+        fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
         await settle();
         await settle();
         expect(sent?.keepAgents).toBe(false);

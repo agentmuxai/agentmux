@@ -164,6 +164,7 @@
 /api/v1/agent/message-receipt	open
 /api/v1/agent/migrate-ids	open
 /api/v1/agent/move	open
+/api/v1/agent/move-in	open
 /api/v1/agent/move_status	open
 /api/v1/agent/mute-quiet	open
 /api/v1/agent/open	open
@@ -196,6 +197,7 @@
 /api/v1/agent/start	open
 /api/v1/agent/status	open
 /api/v1/agent/stop	open
+/api/v1/agent/supervisor	open
 /api/v1/agent/takeover	open
 /api/v1/agent/tool-chunk	open
 /api/v1/agent/unhide	open
@@ -282,11 +284,13 @@
 /api/v1/move-in/ingest	open
 /api/v1/move-in/inventory	open
 /api/v1/move-in/more	open
+/api/v1/move-in/ongoing	open
 /api/v1/move-in/status	open
 /api/v1/move-in/stores	open
 /api/v1/move-in/team	open
 /api/v1/move-in/team/edit	open
 /api/v1/move-in/undo	open
+/api/v1/move-in/vault/action	open
 /api/v1/muxspect/background-tasks	open
 /api/v1/muxspect/browsers	open
 /api/v1/muxspect/conversations	open
@@ -393,7 +397,6 @@
 /api/v1/vault/history	open
 /api/v1/vault/import	open
 /api/v1/vault/import_batch	open
-/api/v1/vault/lease	open
 /api/v1/vault/list	open
 /api/v1/vault/merge	open
 /api/v1/vault/more	open

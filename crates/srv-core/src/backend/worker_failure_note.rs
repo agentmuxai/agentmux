@@ -102,6 +102,9 @@ pub(crate) fn what_next(f: &StoredFailure, now_ms: u64) -> String {
             "Its account is out of quota (usage limit) and the provider gave no reset time; AgentMux can't wake it by itself.".to_string()
         }
         (FailureClass::Auth, _) => "Its sign-in was refused; it can't work until someone signs it in again.".to_string(),
+        (FailureClass::AccountRefused, _) => {
+            "Its account was refused by the provider (no license, or not eligible); it can't work until it is moved to another account. Messages sent to it wait until then.".to_string()
+        }
         (FailureClass::RateLimited | FailureClass::Overloaded | FailureClass::Network, _) if f.retryable => {
             let why = match f.code {
                 FailureClass::RateLimited => "The provider rate-limited it (HTTP 429)",

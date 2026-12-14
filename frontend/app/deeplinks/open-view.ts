@@ -15,3 +15,8 @@ export async function openViewForPerson(view: string, via: PersonVia = "click"):
 export async function openSectionForPerson(view: string, section: string, via: PersonVia = "click"): Promise<void> {
     await openDestination({ view, place: "section", values: { section } }, { source: { kind: "person", via } });
 }
+
+/** A person's open of the Kanban on one board (`agentmux://kanban/board/<slug>`). */
+export async function openKanbanBoard(board: string, via: PersonVia = "click"): Promise<void> {
+    await openDestination({ view: "kanban", place: "board", values: { board } }, { source: { kind: "person", via } });
+}

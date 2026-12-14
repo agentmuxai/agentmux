@@ -9,10 +9,37 @@
 //! Vault entry, so it never syncs, shares, versions or appears in the pane.
 //! The journal names the files that are unsealed on disk for a run.
 
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 use super::error::StoreError;
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::store::Store;
+
+use crate::backend::vault::seal;
+
+/// Opens every sealed provider sign-in with `key`.
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    if !table_exists(conn, "db_sealed_signins")? || !column_exists(conn, "db_sealed_signins", "sealed")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT provider, account_id, role, sealed FROM db_sealed_signins")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Vec<u8>>(3)?))
+    })?;
+    for row in rows {
+        let (provider, account_id, role, sealed) = row?;
+        if sealed.is_empty() {
+            continue;
+        }
+        probe.note_checked(1);
+        let aad = crate::identity::signin_seal::aad_of(&provider, &account_id, &role);
+        if seal::open(key, &aad, &sealed).is_err() {
+            probe.note_failure("a sealed provider sign-in");
+        }
+    }
+    Ok(probe)
+}
 
 /// A file role of a sealed sign-in: the role name and its path under the account home.
 pub const CODEX_AUTH: &str = "codex-auth";

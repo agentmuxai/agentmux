@@ -193,6 +193,27 @@ async fn a_reply_that_is_the_gateways_refusal_of_the_token_is_a_failure_until_a_
     assert_eq!(p.failure(), None, "a turn that works clears it");
 }
 
+/// Antigravity says its quota is used up as a reply that opens with a warning mark, and the turn ends as answered: the pane is
+/// limited (not idle), and the next turn that works clears it. An agent talking about quotas is not a failure.
+#[tokio::test]
+async fn an_antigravity_reply_that_is_the_quota_warning_is_a_limit_until_a_turn_works() {
+    let mut p = pane("agy");
+    p.say_then_end("\n\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 51h25m18s.\n");
+    let failure = p.failure().expect("a stored failure");
+    assert_eq!(failure.code, FailureClass::UsageLimit);
+
+    p.say_then_end("done");
+    assert_eq!(p.failure(), None, "a turn that works clears it");
+
+    for said in ["Individual quota reached. Please upgrade your subscription.", "I read about the individual quota reached message in the docs."] {
+        p.say_then_end(said);
+        assert_eq!(p.failure(), None, "{said}");
+    }
+    let mut other = pane("hermes");
+    other.say_then_end("\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits.");
+    assert_eq!(other.failure(), None, "only an Antigravity agent's warning counts");
+}
+
 /// A long reply, or one that only mentions the words, is the agent talking.
 #[tokio::test]
 async fn an_agent_talking_about_the_gateway_is_not_a_failure() {

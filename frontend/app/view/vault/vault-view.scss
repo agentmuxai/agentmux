@@ -1346,36 +1346,6 @@
     flex-direction: column;
 }
 
-.vault-leases__list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.vault-leases__row {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
-}
-
-// The name and the "Test account" badge wrap in a narrow pane instead of clipping the badge (the macOS look check).
-.vault-leases__what {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.vault-leases__name {
-    min-width: 0;
-    overflow-wrap: anywhere;
-}
-
 .vault-in-vault {
     opacity: 0.8;
 }
@@ -1405,6 +1375,12 @@
     overflow-wrap: anywhere;
 }
 
+// A chosen backup file or folder is a long path with no spaces: it breaks inside the dialog instead of
+// widening it past a narrow pane (the macOS look check).
+.vault-key-wrap {
+    overflow-wrap: anywhere;
+}
+
 .vault-import-region {
     white-space: nowrap;
 }
@@ -1427,17 +1403,4 @@
 .vault-use-says {
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;
-}
-
-// The card is a panel with its own frame: no second one around it (the Linux look check).
-.vault-lease-asks {
-    border: none;
-    padding: 0;
-}
-
-.vault-lease-ask__limits {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin: var(--space-2) 0;
 }

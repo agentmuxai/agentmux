@@ -18,7 +18,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
-use crate::backend::move_in::{create, domains, dream, ingest, inventory, plan, stores, team};
+use crate::backend::move_in::{
+    create, domains, dream, environment, ingest, inventory, manifest, plan, stores, team, vault_store,
+};
 use crate::backend::storage::dreams::{state as dstate, verdict, Dream};
 use crate::server::app_api::dream_run;
 use crate::server::AppState;
@@ -92,9 +94,13 @@ pub(crate) struct TeamEditBody {
 pub(crate) struct CreateBody {
     #[serde(default)]
     plan_id: String,
+    /// The workspace the person's tabs go in, when the panel names it.
+    #[serde(default)]
+    workspace_id: Option<String>,
 }
 
-/// What the panel sends to undo the ready step: the plan, and whether the person keeps the agents it made.
+/// What the panel sends to undo the move-in: the plan, whether the person keeps the agents, and whether the
+/// record is kept as a report.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UndoBody {
@@ -102,12 +108,22 @@ pub(crate) struct UndoBody {
     plan_id: String,
     #[serde(default)]
     keep_agents: bool,
+    #[serde(default)]
+    keep_record: bool,
 }
 
 /// What the panel sends to read or build the dreaming state: the plan, or nothing for the last dry run.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DreamsBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
+/// What a caller sends to read a plan's progress: the plan, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusBody {
     #[serde(default)]
     plan_id: String,
 }
@@ -149,7 +165,7 @@ static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
-fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
+pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
     let plan_id = if asked.trim().is_empty() {
         plan::last_plan_id(data_dir).ok_or("there is no dry run to use; run one first")?
     } else {
@@ -233,6 +249,10 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
     }
 }
 
+/// One import at a time per host: a manual import, an ongoing-mode poll and undo all take this lock, so they
+/// cannot interleave their reads and writes of a plan's checkpoint, withheld secrets or Vault request list.
+pub(crate) static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The import: every parsed session of a plan into its tool's zone in the history store (§7). Off the async
 /// runtime, so a long import does not stall the server; a session that fails is named in the report and the
 /// rest carry on.
@@ -245,11 +265,8 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // The shared transcript store is the one agent history is read from; the per-channel store is only a
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let _import = IMPORT_LOCK.lock().await;
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        // One import at a time: two panels writing the same tool's zone together would each see a partial
-        // view of what the other wrote.
-        static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _import = IMPORT.lock().map_err(|_| "an import is already running; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
         } else {
@@ -259,6 +276,8 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
         let report = ingest::run(&fs, &inventory, &data_dir)?;
         plan::write_ingest_report(&data_dir, &plan_id, &report)
             .map_err(|e| format!("the import report could not be written: {e}"))?;
+        let _ = manifest::refresh(&data_dir, &plan_id, agentmux_common::time::now_ms());
+        let _ = vault_store::sync_plan(&data_dir, &plan_id);
         Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
     })
     .await;
@@ -471,7 +490,21 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
             Err(reason) => failed.push(create::CreateFailure { proposed_id: proposed.id.clone(), name: proposed.name.clone(), reason }),
         }
     }
-    Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "created": created, "failed": failed })).into_response()
+    let now = agentmux_common::time::now_ms();
+    let (environment, environment_notes) =
+        super::move_in_ready::build(&state, &data_dir, &plan_id, &ready, body.workspace_id.as_deref()).await;
+    let _ = manifest::refresh(&data_dir, &plan_id, now);
+    let _ = vault_store::sync_plan(&data_dir, &plan_id);
+    Json(json!({
+        "ok": true,
+        "planId": plan_id,
+        "ready": ready,
+        "created": created,
+        "failed": failed,
+        "environment": environment,
+        "environmentNotes": environment_notes,
+    }))
+    .into_response()
 }
 
 /// Put one made agent in the record and write it, before the next agent is made. The record is what undo reads,
@@ -485,7 +518,7 @@ async fn record_agent(
     create::record(ready, agent.clone());
     if let Err(e) = plan::write_ready(data_dir, ready) {
         create::forget(ready, &agent.proposed_id);
-        return match remove_agent(state, &agent).await {
+        return match super::move_in_undo::remove_agent(state, &agent).await {
             Ok(()) => Err(format!("it was not recorded, so it was removed: {e}")),
             Err(back) => {
                 // It could not be taken back either: keep it in the record and try once more, so undo can name it.
@@ -808,38 +841,8 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     Json(json!({ "ok": true, "planId": plan_id, "dreaming": live })).into_response()
 }
 
-/// Undo the memory passes this plan ran: each applied pass is reverted (its versions stay restorable), a pass waiting
-/// for review is rejected, and a queued one is held. A pass still running is named for the person to undo in Memory.
-fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> Vec<String> {
-    let Ok(Some(dreaming)) = plan::read_dreaming(data_dir, plan_id) else { return Vec::new() };
-    let mut notes = Vec::new();
-    let now = agentmux_common::time::now_ms();
-    for job in &dreaming.jobs {
-        let Some(id) = &job.dream_id else { continue };
-        let Ok(Some(dream)) = state.id_store.dream_get(id) else { continue };
-        match dream.state.as_str() {
-            dstate::APPLIED | dstate::PARTLY => match super::app_api::dream_exec::dream_revert_impl(state, id, "person", now) {
-                Ok(_) => notes.push(format!("{}'s memory pass was undone", job.agent_name)),
-                Err(e) => notes.push(format!("{}'s memory pass could not be undone: {e}", job.agent_name)),
-            },
-            dstate::READY => {
-                let _ = super::app_api::dream_exec::dream_reject_impl(state, id, "person", now);
-            }
-            dstate::QUEUED => {
-                let _ = state.id_store.dream_move(id, dstate::QUEUED, dstate::HELD, "the move-in was undone", "", now);
-            }
-            dstate::RUNNING | dstate::CHECKING => {
-                notes.push(format!("{}'s memory pass was still running; undo it in Memory when it ends", job.agent_name));
-            }
-            _ => {}
-        }
-    }
-    notes
-}
-
-/// Undo the ready step (§16): stop and remove the agents it made, take back a folder it made when the folder is
-/// empty, and keep the record as undone. Keeping the agents forgets the record only. A removal that fails keeps
-/// the record, so undo can be run again instead of forgetting what is still there.
+/// Undo the move-in (§16): take back what the plan's manifest names, from the memory passes through the
+/// imported sessions, tabs, seeded board and Vault requests; see `move_in_undo` for the details.
 pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBody>) -> Response {
     let _ready = READY_LOCK.lock().await;
     let data_dir = get_mux_data_dir();
@@ -847,115 +850,68 @@ pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBod
         Ok(id) => id,
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
     };
-    let ready = match plan::read_ready(&data_dir, &plan_id) {
-        Ok(Some(ready)) => ready,
-        Ok(None) => {
-            return Json(json!({ "ok": true, "planId": plan_id, "ready": null, "removed": [], "workspaces": [], "notes": ["there is nothing to undo"], "undone": false })).into_response();
-        }
-        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
-    };
-    let mut notes = Vec::new();
-    let mut removed: Vec<String> = Vec::new();
-    let mut workspaces: Vec<String> = Vec::new();
-    let mut failed = false;
-    if ready.undone_ms.is_some() || ready.agents.is_empty() {
-        return Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [], "notes": ["there is nothing to undo"], "undone": false })).into_response();
+    match super::move_in_undo::undo_plan(&state, &data_dir, &plan_id, body.keep_agents, body.keep_record).await {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
     }
-    if body.keep_agents {
-        notes.push("the agents it made are kept".to_string());
-    } else {
-        // Undo the memory passes first, while the agents they belong to still resolve.
-        notes.extend(undo_dreams(&state, &data_dir, &plan_id));
-        for agent in &ready.agents {
-            match remove_agent(&state, agent).await {
-                Ok(()) => removed.push(agent.name.clone()),
-                Err(e) => {
-                    failed = true;
-                    notes.push(format!("{} was left: {e}", agent.name));
-                }
-            }
-        }
-        if !failed {
-            let made = ready.clone();
-            match tokio::task::spawn_blocking(move || created_folders(&made)).await {
-                Ok((folders, mut folder_notes)) => {
-                    workspaces.extend(folders);
-                    notes.append(&mut folder_notes);
-                }
-                Err(e) => notes.push(format!("the folders could not be checked: {e}")),
-            }
-        }
-    }
-    let mut answer = json!({ "ok": true, "planId": plan_id, "ready": ready.clone(), "removed": removed, "workspaces": workspaces, "notes": notes, "undone": false });
-    if !failed {
-        let undone = create::undone(&ready, agentmux_common::time::now_ms());
-        if let Err(e) = plan::write_ready(&data_dir, &undone) {
-            return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("what was made was removed but the record could not be written: {e}"));
-        }
-        answer["ready"] = json!(undone);
-        answer["undone"] = json!(true);
-    }
-    Json(answer).into_response()
 }
 
-/// Remove one made agent: its panes first (a placed pane is in one of the person's tabs, which deleting the
-/// definition does not close), then the definition itself, which stops it and takes its parked block.
-async fn remove_agent(state: &AppState, agent: &create::CreatedAgent) -> Result<(), String> {
-    if let Ok(blocks) = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, &agent.definition_id) {
-        for found in blocks {
-            let Some(tab_id) = found.tab_id.clone() else { continue };
-            if let Err(e) = crate::sagas::delete_block::run(state, tab_id, found.block.oid).await {
-                tracing::warn!(agent = %agent.name, error = %e, "move-in undo: a pane was left open");
-            }
-        }
-    }
-    crate::server::agent_handlers::delete_agent_definition(state, &agent.definition_id, "move-in undo").await
-}
+/// The pieces of one plan's progress that status reports.
+type PlanStatus = (
+    inventory::Inventory,
+    Option<ingest::Report>,
+    Option<domains::DomainState>,
+    Option<team::TeamState>,
+    Option<create::ReadyState>,
+    Option<dream::State>,
+    Vec<plan::Approval>,
+    Option<environment::Environment>,
+    Vec<vault_store::VaultRequestRecord>,
+    Value,
+);
 
-/// Take back the folders this step made, when they are empty, and say which ones still hold files.
-fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
-    let mut removed = Vec::new();
-    let mut notes = Vec::new();
-    for agent in &ready.agents {
-        if !agent.workspace_created {
-            continue;
-        }
-        match std::fs::remove_dir(&agent.workspace) {
-            Ok(()) => removed.push(agent.workspace.clone()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => notes.push(format!("the folder {} still has files in it, so it was left", agent.workspace)),
-        }
-    }
-    (removed, notes)
-}
-
-/// The last dry run's inventory, for a panel that opens after one ran.
-pub(crate) async fn handle_status(state: State<AppState>) -> Response {
+/// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
+/// MuxAPI `status` action (§15).
+pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<StatusBody>) -> Response {
     let data_dir = get_mux_data_dir();
-    let joined = tokio::task::spawn_blocking(move || {
-        plan::read_last(&data_dir).map(|inventory| {
-            let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
-            // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
-            let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
-            // A proposal built before the map changed is not shown as current: the pane offers to propose
-            // again, and the team route rebuilds it with the person's choices carried over.
-            let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
-                plan::read_domains(&data_dir, &inventory.plan_id)
-                    .ok()
-                    .flatten()
-                    .map(|domains| domains.updated_ms == team.domains_ms)
-                    .unwrap_or(false)
-            });
-            // What the ready step made: the panel shows it, and undo names it.
-            let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
-            // The dreaming record as written: status only reads it, the dreams route builds it.
-            let dreaming = plan::read_dreaming(&data_dir, &inventory.plan_id).ok().flatten();
-            (inventory, report, domains, team, ready, dreaming)
-        })
+    let asked = body.plan_id.trim().to_string();
+    if !asked.is_empty() && !plan::valid_plan_id(&asked) {
+        return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
+    }
+    let joined = tokio::task::spawn_blocking(move || -> Result<Option<PlanStatus>, String> {
+        let inventory = if asked.is_empty() {
+            match plan::read_last(&data_dir) {
+                Some(inventory) => inventory,
+                None => return Ok(None),
+            }
+        } else {
+            plan::read(&data_dir, &asked).ok_or_else(|| "that plan could not be read".to_string())?
+        };
+        let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
+        // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
+        let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
+        // A proposal built before the map changed is not shown as current: the pane offers to propose
+        // again, and the team route rebuilds it with the person's choices carried over.
+        let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
+            plan::read_domains(&data_dir, &inventory.plan_id)
+                .ok()
+                .flatten()
+                .map(|domains| domains.updated_ms == team.domains_ms)
+                .unwrap_or(false)
+        });
+        // What the ready step made: the panel shows it, and undo names it.
+        let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
+        // The dreaming record as written: status only reads it, the dreams route builds it.
+        let dreaming = plan::read_dreaming(&data_dir, &inventory.plan_id).ok().flatten();
+        let approvals = plan::read_approvals(&data_dir, &inventory.plan_id).unwrap_or_default();
+        let environment = environment::read(&data_dir, &inventory.plan_id).ok().flatten();
+        let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
+        let ongoing = super::move_in_ongoing::status_json(&data_dir);
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing)))
     })
     .await;
     match joined {
-        Ok(Some((inventory, report, domains, team, ready, dreaming))) => {
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -969,10 +925,14 @@ pub(crate) async fn handle_status(state: State<AppState>) -> Response {
                 "team": team,
                 "ready": ready,
                 "dreaming": dreaming_json,
+                "approvals": approvals,
+                "environment": environment_now,
+                "vaultRequests": vault_requests,
+                "ongoing": ongoing,
             }))
             .into_response()
         }
-        Ok(None) => {
+        Ok(Ok(None)) => {
             Json(json!({
                 "ok": true,
                 "inventory": null,
@@ -981,9 +941,14 @@ pub(crate) async fn handle_status(state: State<AppState>) -> Response {
                 "team": null,
                 "ready": null,
                 "dreaming": null,
+                "approvals": [],
+                "environment": null,
+                "vaultRequests": [],
+                "ongoing": null,
             }))
             .into_response()
         }
-        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the plan could not be read: {e}")),
     }
 }

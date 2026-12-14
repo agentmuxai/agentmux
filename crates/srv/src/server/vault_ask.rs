@@ -86,9 +86,13 @@ fn without_card(state: &AppState, request: &UseRequest) -> Option<Ended> {
         Verdict::NeedsReason => Some(Ended::NeedsReason),
         Verdict::OverPace(_, minutes) => Some(Ended::OverPace(minutes)),
         Verdict::Go => {
-            let target = target_of(request);
-            let line = crate::backend::vault::Line { entry_id: &request.entry_id, label: &request.entry_label, actor: &request.agent, action: ASKED, target: &target, outcome: no_card::NO_CARD_OUTCOME, reason: &request.agent_reason };
-            crate::backend::vault::record_line(&state.identity_store, line);
+            // A share is recorded by its handler once it is made (its own "asked to be given it" line).
+            if !request.share {
+                let target = target_of(request);
+                let outcome = if request.set_by.is_empty() { no_card::NO_CARD_OUTCOME } else { no_card::NO_CARD_UNSEEN_OUTCOME };
+                let line = crate::backend::vault::Line { entry_id: &request.entry_id, label: &request.entry_label, actor: &request.agent, action: ASKED, target: &target, outcome, reason: &request.agent_reason };
+                crate::backend::vault::record_line(&state.identity_store, line);
+            }
             Some(Ended::Once)
         }
     }

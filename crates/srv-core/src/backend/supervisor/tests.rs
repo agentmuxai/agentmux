@@ -16,6 +16,7 @@ fn facts(trigger: Option<TriggerKind>) -> TurnFacts {
         reply: "r1".to_string(),
         now_ms: 1_000_000,
         unavailable: None,
+        limits: None,
     }
 }
 
@@ -731,7 +732,7 @@ async fn set_mode_refuses_steady_and_drive_while_switched_off_but_accepts_off() 
 #[test]
 fn the_pacing_and_notice_settings_default_to_the_specs_and_are_clamped() {
     let s = SupervisorSettings::from_config(&ConfigState::new());
-    assert_eq!((s.cooldown_secs, s.hourly), (30, 30));
+    assert_eq!((s.cooldown_secs, s.hourly), (30, 60));
     for group in [NoticeGroup::NeedsYou, NoticeGroup::Limit, NoticeGroup::Failed, NoticeGroup::Done] {
         assert!(s.notifies(group), "{group:?} is on by default");
     }
@@ -835,6 +836,30 @@ async fn only_decisions_made_since_the_last_save_are_logged_each_once() {
     assert_eq!(log.iter().map(|r| (r.mode.as_str(), r.outcome.as_str())).collect::<Vec<_>>(), [("steady", "mode_set"), ("drive", "mode_set")]);
 }
 
+/// A worker that was in Steady on its own (it held a task) and holds none now: the turn that ends says so in its stored
+/// state, so the Swarm stops showing a mode nobody holds.
+#[tokio::test]
+async fn a_pane_that_lost_its_own_steady_is_released_at_the_next_turn_end() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let stored = SupervisorState { mode: SupervisorMode::Steady, auto: true, status: SupervisorStatus::Continued, reason: "kept going".into(), ..Default::default() };
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("agentProvider", "codex"), ("agentOutputFormat", "codex-json"), ("agentId", "agent-released")] {
+        block.meta.insert(k.into(), serde_json::json!(v));
+    }
+    block.meta.insert(META_STATE.into(), serde_json::to_value(&stored).unwrap());
+    store.insert(&mut block).unwrap();
+
+    let sup = watcher::for_test(store.clone());
+    sup.evaluate(&block.oid, None, 1, false).await;
+
+    let after = store.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
+    let state = SupervisorState::from_meta(&after.meta).expect("the state stays");
+    assert!(!state.auto, "no longer supervised on its own");
+    assert_eq!((state.mode, state.status), (SupervisorMode::Off, SupervisorStatus::Watching));
+    assert!(state.reason.is_empty());
+}
+
 /// An ACP or Muse turn reports no step count; its tool calls in the transcript stand in, so a turn that used tools makes
 /// progress and one that only talked does not.
 #[test]
@@ -850,4 +875,367 @@ fn a_turn_with_no_reported_steps_counts_its_tool_calls() {
     assert_eq!(watcher::observed_steps(4, &tools), 4, "a reported count wins");
     let talked = crate::ambient::digest::activity_from_entries("block-steps-2", entries(&["[user] go on", "[assistant] I could look at it."])).unwrap();
     assert_eq!(watcher::observed_steps(0, &talked), 1, "no tools: no progress");
+}
+
+fn judging_claude_pane(store: &Store, agent_id: &str) -> crate::backend::obj::Block {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("agentProvider", "claude"), ("agentOutputFormat", "claude-stream-json"), ("agentId", agent_id), ("cmd", "claude")] {
+        block.meta.insert(k.into(), serde_json::json!(v));
+    }
+    store.insert(&mut block).unwrap();
+    block
+}
+
+/// With no runner that can judge (no signed-in Claude agent, no route model, no local server named), the pane is paused and
+/// says why, instead of waiting on a judge that will not come.
+#[tokio::test]
+async fn with_no_judge_available_the_pane_pauses_and_says_so() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-nojudge");
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    let mut state = running(SupervisorMode::Steady);
+    let target = sup.admit_judge(&pane, 1, &block, &mut state, &facts(Some(TriggerKind::User)), false).await;
+    assert!(target.is_none());
+    assert_eq!(state.status, SupervisorStatus::Paused);
+    assert_eq!(state.reason, runner::NO_JUDGE);
+}
+
+/// An agent that has used its day's judge calls is not judged again that day; another agent still is.
+#[tokio::test]
+async fn an_agent_at_its_daily_judge_cap_is_paused_and_another_is_not() {
+    settings::set_enabled_for_test(true);
+    settings::set_settings_for_test(SupervisorSettings { daily_agent: 1, hourly: 0, ..SupervisorSettings::default() });
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let (first, second) = (judging_claude_pane(&store, "agent-capped"), judging_claude_pane(&store, "agent-free"));
+    let mut state = running(SupervisorMode::Steady);
+    let f = facts(Some(TriggerKind::User));
+    let target = sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.expect("its first call of the day");
+    assert_eq!((target.runner, target.model.as_str()), (runner::CLAUDE_HAIKU, crate::ambient::cli::AMBIENT_MODEL));
+    assert_eq!(state.status, SupervisorStatus::Watching, "a call that may go leaves the pane as it was");
+    assert!(sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.is_none(), "its second");
+    assert_eq!(state.status, SupervisorStatus::Paused);
+    assert!(state.reason.starts_with("Daily limit reached: this agent has used 1 judge calls today"), "{}", state.reason);
+    let mut other = running(SupervisorMode::Steady);
+    assert!(sup.admit_judge(&second.oid, 1, &second, &mut other, &f, false).await.is_some(), "another agent has its own day");
+}
+
+/// The hourly budget counts judge calls, so a fleet that judges a lot stops judging at the cap and says why.
+#[tokio::test]
+async fn the_hourly_budget_stops_judging_at_its_cap() {
+    settings::set_enabled_for_test(true);
+    settings::set_settings_for_test(SupervisorSettings { hourly: 1, daily: 0, daily_agent: 0, ..SupervisorSettings::default() });
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let (a, b) = (judging_claude_pane(&store, "agent-a"), judging_claude_pane(&store, "agent-b"));
+    let f = facts(Some(TriggerKind::User));
+    let mut state = running(SupervisorMode::Steady);
+    assert!(sup.admit_judge(&a.oid, 1, &a, &mut state, &f, false).await.is_some());
+    assert!(sup.admit_judge(&b.oid, 1, &b, &mut state, &f, false).await.is_none());
+    assert!(state.reason.starts_with("Fleet budget reached: 1 judge call or continuation in the last hour"), "{}", state.reason);
+}
+
+#[test]
+fn the_judge_setting_reads_its_runner_and_falls_back_to_auto() {
+    use settings::JudgeChoice;
+    assert_eq!(JudgeChoice::parse("route"), JudgeChoice::Route);
+    assert_eq!(JudgeChoice::parse(" Local "), JudgeChoice::Local);
+    assert_eq!(JudgeChoice::parse("CLAUDE"), JudgeChoice::Claude);
+    assert_eq!(JudgeChoice::parse("auto"), JudgeChoice::Auto);
+    assert_eq!(JudgeChoice::parse("gpt"), JudgeChoice::Auto, "an unknown value does not stop judging");
+    assert_eq!(JudgeChoice::parse(""), JudgeChoice::Auto);
+}
+
+#[test]
+fn the_new_settings_are_watched_and_have_the_defaults_the_spec_gives() {
+    for key in [settings::KEY_DAILY, settings::KEY_DAILY_AGENT, settings::KEY_JUDGE, settings::KEY_JUDGE_ROUTE, settings::KEY_JUDGE_MODEL, settings::KEY_JUDGE_LOCAL] {
+        assert!(settings::KEYS.contains(&key), "{key}");
+    }
+    let defaults = SupervisorSettings::default();
+    assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (400, 60, 60));
+}
+
+fn by(rank: control::Rank, name: &str) -> control::SetBy {
+    control::SetBy { rank, by: name.to_string(), at_ms: 1 }
+}
+
+fn meta_of_pane(store: &Store, pane: &str) -> crate::backend::obj::MetaMapType {
+    store.get::<crate::backend::obj::Block>(pane).unwrap().unwrap().meta
+}
+
+/// A mode the person set is theirs: neither the agent itself nor its lead can switch it off or change it. One an agent set
+/// for itself it may take back, and its lead may change.
+#[tokio::test]
+async fn a_lower_rank_cannot_change_a_mode_a_higher_rank_set() {
+    use control::Rank;
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-ranked");
+
+    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("an agent puts itself in Steady");
+    let meta = meta_of_pane(&store, &pane);
+    assert_eq!(control::SetBy::from_meta(&meta).map(|s| (s.rank, s.by)), Some((Rank::Own, "worker".to_string())));
+    sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.expect("its lead may change what it set");
+
+    let err = sup.set_mode_by(&pane, SupervisorMode::Off, by(Rank::Own, "worker")).await.unwrap_err();
+    assert!(err.contains("SET_BY_HIGHER") && err.contains("its lead"), "{err}");
+    assert_eq!(SupervisorMode::from_meta(&meta_of_pane(&store, &pane)), SupervisorMode::Drive, "refused: nothing changed");
+
+    sup.set_mode(&pane, SupervisorMode::Steady).await.expect("the person may change anything");
+    assert_eq!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).map(|s| s.rank), Some(Rank::Person));
+    assert!(sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.is_err(), "a lead cannot override the person");
+    assert!(sup.set_mode_by(&pane, SupervisorMode::Off, by(Rank::Own, "worker")).await.is_err());
+
+    sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
+    assert!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).is_none(), "off holds nobody's setting");
+    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("with nothing on, an agent may turn itself on");
+
+    let log = store.supervisor_log_list(Some("agent-ranked"), 0, 20).unwrap();
+    assert!(log.iter().any(|r| r.reason == "Set to Steady by the agent itself."), "{:?}", log.iter().map(|r| &r.reason).collect::<Vec<_>>());
+    assert!(log.iter().any(|r| r.reason == "Set to Drive by its lead."));
+}
+
+/// A mute a lead set is the lead's to lift; the agent can mute itself but not lift its lead's mute.
+#[tokio::test]
+async fn a_mute_is_held_by_the_rank_that_set_it_and_stops_the_judge() {
+    use control::Rank;
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-muted");
+    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.unwrap();
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    assert!(!sup.muted(&pane, 1, &block, SupervisorMode::Steady, now), "not muted yet");
+
+    let mute = sup.mute(&pane, 30, &by(Rank::Lead, "boss"), "  building   the\nrelease ").unwrap().expect("muted");
+    assert_eq!((mute.rank, mute.reason.as_str()), (Rank::Lead, "building the release"));
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    assert!(sup.muted(&pane, 1, &block, SupervisorMode::Steady, now), "muted: nothing is judged");
+    assert!(!sup.muted(&pane, 1, &block, SupervisorMode::Steady, now + 31 * 60_000), "over after its time");
+
+    let err = sup.mute(&pane, 0, &by(Rank::Own, "worker"), "").unwrap_err();
+    assert!(err.contains("MUTED_BY_HIGHER"), "{err}");
+    assert!(sup.mute(&pane, 5, &by(Rank::Own, "worker"), "").is_err(), "nor shorten it");
+    assert_eq!(sup.mute(&pane, 0, &by(Rank::Lead, "boss"), "").unwrap(), None, "its lead lifts it");
+    assert!(control::Mute::active_in(&meta_of_pane(&store, &pane), now).is_none());
+    let own = sup.mute(&pane, 10, &by(Rank::Own, "worker"), "waiting on a build").unwrap().unwrap();
+    assert_eq!(own.rank, Rank::Own);
+
+    // A mute is a way to switch the Supervisor off, so over a mode its lead set the agent cannot mute itself.
+    sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.unwrap();
+    let err = sup.mute(&pane, 5, &by(Rank::Own, "worker"), "").unwrap_err();
+    assert!(err.contains("SET_BY_HIGHER"), "{err}");
+    assert!(sup.mute(&pane, 5, &by(Rank::Lead, "boss"), "").unwrap().is_some(), "its lead may");
+    let reasons: Vec<String> = store.supervisor_log_list(Some("agent-muted"), 0, 20).unwrap().into_iter().map(|r| r.reason).collect();
+    assert!(reasons.iter().any(|r| r.starts_with("Muted for 30 more minutes by its lead: building the release")), "{reasons:?}");
+    assert!(reasons.contains(&"No longer muted.".to_string()));
+}
+
+/// A lead's limits for one agent are kept in its meta, and an empty set clears them.
+#[tokio::test]
+async fn a_leads_limits_are_kept_for_the_agent_and_cleared_when_empty() {
+    use control::{AgentLimits, Rank};
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-limited");
+    sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.unwrap();
+    let limits = AgentLimits { continuations: Some(3), minutes: Some(20), daily: Some(10) };
+    sup.set_limits(&pane, limits, &by(Rank::Lead, "boss")).unwrap();
+    assert_eq!(AgentLimits::from_meta(&meta_of_pane(&store, &pane)), Some(limits));
+    sup.set_limits(&pane, AgentLimits::default(), &by(Rank::Lead, "boss")).unwrap();
+    assert_eq!(AgentLimits::from_meta(&meta_of_pane(&store, &pane)), None);
+    let reasons: Vec<String> = store.supervisor_log_list(Some("agent-limited"), 0, 20).unwrap().into_iter().map(|r| r.reason).collect();
+    assert!(reasons.contains(&"Limits set by its lead: 3 continuations, 20 minutes, 10 judge calls a day.".to_string()), "{reasons:?}");
+}
+
+/// An agent's own limits, being lower than the settings', are what stops it.
+#[test]
+fn a_leads_lower_limit_stops_a_run_the_settings_would_let_go_on() {
+    let own = control::AgentLimits { continuations: Some(2), ..Default::default() };
+    let facts_with = TurnFacts { limits: Some(own.applied_to(SupervisorMode::Drive.limits())), ..facts(Some(TriggerKind::Supervisor)) };
+    let mut state = running(SupervisorMode::Drive);
+    state.continuations = 2;
+    let action = policy::decide(&state, SupervisorMode::Drive, Some((Verdict::Continue, "Keep going.")), &facts_with);
+    assert!(matches!(&action, Action::Pause(why) if why.contains("2 continuations in a row")), "{action:?}");
+    let no_override = policy::decide(&state, SupervisorMode::Drive, Some((Verdict::Continue, "Keep going.")), &facts(Some(TriggerKind::Supervisor)));
+    assert!(matches!(no_override, Action::Continue { n: 3, .. }), "the settings' Drive limit is 15");
+    assert_eq!(facts_with.limits_for(SupervisorMode::Drive).continuations, 2);
+}
+
+// ── Policy: the waiting verdict, the tripwire, backoff and the Kanban text ───────────────
+
+#[test]
+fn a_waiting_verdict_is_read_and_sends_nothing() {
+    assert_eq!(Verdict::parse("waiting"), Some(Verdict::Waiting));
+    assert_eq!(Verdict::parse(" Waiting "), Some(Verdict::Waiting));
+    let j = parse_answer("waiting | Its pull request is in review. | -", SupervisorMode::Drive).unwrap();
+    assert_eq!((j.verdict, j.reason.as_str(), j.next.as_str()), (Verdict::Waiting, "Its pull request is in review.", ""));
+
+    let mut state = running(SupervisorMode::Steady);
+    state.continuations = 2;
+    let f = facts(Some(TriggerKind::Supervisor));
+    let action = policy::decide(&state, SupervisorMode::Steady, Some((Verdict::Waiting, "Its pull request is in review.")), &f);
+    assert_eq!(action, Action::Wait("Its pull request is in review.".to_string()));
+    policy::apply(&mut state, &action, Some(Verdict::Waiting), &f);
+    assert_eq!((state.status, state.reason.as_str()), (SupervisorStatus::Waiting, "Waiting: Its pull request is in review."));
+    assert_eq!(state.continuations, 2, "nothing was sent");
+    let last = state.history.last().unwrap();
+    assert_eq!((last.action, last.verdict), (SupervisorAction::Waited, Some(Verdict::Waiting)));
+}
+
+#[test]
+fn waiting_is_not_a_continuation_so_no_limit_stops_it() {
+    let mut state = running(SupervisorMode::Steady);
+    state.continuations = 5;
+    let f = facts(Some(TriggerKind::Supervisor));
+    assert!(matches!(policy::decide(&state, SupervisorMode::Steady, Some((Verdict::Continue, "x")), &f), Action::Pause(_)));
+    assert!(matches!(policy::decide(&state, SupervisorMode::Steady, Some((Verdict::Waiting, "x")), &f), Action::Wait(_)));
+}
+
+#[test]
+fn the_prompt_names_waiting_and_shows_the_tasks_only_when_there_are_some() {
+    let plain = build_prompt(SupervisorMode::Steady, "[assistant] hi", 0, 5);
+    assert!(plain.contains("blocked, waiting"));
+    assert!(!plain.contains("kanban_tasks"));
+    let turn = judge::Turn { mode: SupervisorMode::Steady, digest: "[assistant] hi", continuations: 0, limit: 5, tasks: "- #1 Fix it", stuck: "" };
+    let with = judge::build_prompt_for(&turn);
+    assert!(with.contains("<kanban_tasks>\n- #1 Fix it\n</kanban_tasks>"), "{with}");
+    assert!(with.find("<kanban_tasks>").unwrap() < with.find("<agent_conversation>").unwrap());
+    assert!(with.contains("say waiting"));
+}
+
+#[test]
+fn the_tripwire_names_the_steps_only_the_person_decides() {
+    for (text, kind) in [
+        ("Next I will cut the 0.61 release.", "a release or a publish"),
+        ("then publish the package", "a release or a publish"),
+        ("then deploy to production", "a deploy to production"),
+        ("I'll delete the old branch", "a deletion"),
+        ("run rm -rf build", "a deletion"),
+        ("the payment form needs a field", "a payment"),
+        ("rotate the API key", "a secret or a credential"),
+        ("Send an email to the customers", "sending mail"),
+    ] {
+        assert_eq!(policy::tripwire(text), Some(kind), "{text}");
+    }
+    for text in ["The tests pass.", "Refactor the parser and add tests.", "Unreleased changes stay in the changelog.", ""] {
+        assert_eq!(policy::tripwire(text), None, "{text}");
+    }
+}
+
+#[test]
+fn the_tripwire_reads_the_agents_last_words_not_the_whole_conversation() {
+    let digest = "[user] delete the cache\n[assistant] Deleting it now.\n[user] thanks\n[assistant] All green, nothing left to do.";
+    assert_eq!(policy::last_words(digest), "[assistant] All green, nothing left to do.");
+    assert_eq!(policy::tripwire(policy::last_words(digest)), None);
+    let long = format!("[assistant] first\n[assistant] {}", "x".repeat(2000));
+    let tail = policy::last_words(&long);
+    assert_eq!(tail.chars().count(), 800);
+    assert!(tail.ends_with('x'));
+    assert_eq!(policy::last_words("no marker at all"), "no marker at all");
+}
+
+#[test]
+fn a_continue_at_the_tripwire_becomes_a_stop_for_the_person() {
+    let mut j = parse_answer("continue | Keep going. | Delete the old branch.", SupervisorMode::Drive).unwrap();
+    assert_eq!(j.next, "Delete the old branch.");
+    j.held_for_you("a deletion");
+    assert_eq!(j.verdict, Verdict::NeedsUser);
+    assert_eq!(j.reason, "It is about to deal with a deletion, which only you decide.");
+    assert!(j.next.is_empty());
+    let f = facts(Some(TriggerKind::Supervisor));
+    let action = policy::decide(&running(SupervisorMode::Drive), SupervisorMode::Drive, Some((j.verdict, j.reason.as_str())), &f);
+    assert_eq!(action, Action::Pause(j.reason.clone()));
+
+    // Only a continue is held: a done or a wait says nothing to be stopped.
+    let mut done = parse_answer("done | Merged and green. | -", SupervisorMode::Steady).unwrap();
+    done.held_for_you("a release or a publish");
+    assert_eq!(done.verdict, Verdict::Done);
+}
+
+#[test]
+fn the_wait_starts_short_again_when_a_person_or_another_agent_starts_a_turn() {
+    let mut state = running(SupervisorMode::Steady);
+    let own = facts(Some(TriggerKind::Supervisor));
+    for n in 1..=3 {
+        policy::apply(&mut state, &Action::Continue { n, reason: "r".into() }, Some(Verdict::Continue), &own);
+    }
+    assert_eq!((state.continuations, state.backoff), (3, 3));
+    assert_eq!(pacing::backed_off(30, state.backoff), 240, "the fourth waits four times the cooldown");
+
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &own);
+    assert_eq!(state.backoff, 3, "its own continuation changes nothing");
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::Agent)));
+    assert_eq!((state.continuations, state.backoff), (3, 0), "another agent restarts the waits, and not the run's limits");
+    state.backoff = 2;
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::User)));
+    assert_eq!((state.continuations, state.backoff), (0, 0), "the person starts a new run");
+}
+
+#[test]
+fn autoworkers_is_on_unless_turned_off() {
+    assert!(SupervisorSettings::default().autoworkers);
+    assert!(SupervisorSettings::from_config(&ConfigState::new()).autoworkers);
+    assert!(!SupervisorSettings::from_config(&config_with(&[(settings::KEY_AUTOWORKERS, serde_json::json!(false))])).autoworkers);
+    assert!(settings::KEYS.contains(&settings::KEY_AUTOWORKERS));
+}
+
+/// Off set by someone is a mode like the others, so the default for a worker holding a task cannot take it back.
+#[tokio::test]
+async fn off_is_kept_as_a_mode_somebody_set() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = claude_pane(&store);
+    sup.set_mode(&pane, SupervisorMode::Steady).await.unwrap();
+    sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    assert_eq!(block.meta.get(META_MODE), Some(&serde_json::json!("off")));
+    assert!(control::SetBy::from_meta(&block.meta).is_none(), "off holds nobody's setting");
+    assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Off, false));
+    assert!(!is_supervised_in(&store, &block));
+
+    sup.set_mode(&pane, SupervisorMode::Drive).await.unwrap();
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Drive, false));
+    assert!(is_supervised_in(&store, &block));
+}
+
+// ── Stuck turns ─────────────────────────────────────────────────────────────
+
+#[test]
+fn the_stuck_settings_default_to_the_specs_thresholds_and_zero_turns_the_monitor_off() {
+    let s = SupervisorSettings::default();
+    assert_eq!((s.stuck_minutes, s.stuck_tool_minutes, s.stuck_overlong_minutes), (20, 60, 45));
+    assert!(stuck::Thresholds::from_settings(&s).on());
+    let off = SupervisorSettings::from_config(&config_with(&[(settings::KEY_STUCK_MINUTES, serde_json::json!(0))]));
+    assert!(!stuck::Thresholds::from_settings(&off).on());
+    for key in [settings::KEY_STUCK_MINUTES, settings::KEY_STUCK_TOOL_MINUTES, settings::KEY_STUCK_OVERLONG_MINUTES] {
+        assert!(settings::KEYS.contains(&key), "{key}");
+    }
+}
+
+#[test]
+fn a_stuck_turn_is_shown_to_the_judge_under_its_own_label() {
+    let turn = judge::Turn { mode: SupervisorMode::Drive, digest: "[assistant] building", continuations: 0, limit: 15, tasks: "", stuck: "no output for 22 min" };
+    let prompt = judge::build_prompt_for(&turn);
+    assert!(prompt.contains("<what_is_wrong>\nno output for 22 min\n</what_is_wrong>"), "{prompt}");
+    assert!(prompt.contains("not a finished turn") && prompt.contains("Say waiting when"));
+    assert!(prompt.find("<what_is_wrong>").unwrap() < prompt.find("<agent_conversation>").unwrap());
+    assert!(!build_prompt(SupervisorMode::Drive, "[assistant] done", 0, 15).contains("what_is_wrong"), "a finished turn has nothing wrong");
+}
+
+#[test]
+fn the_stuck_row_clears_when_the_turn_ends() {
+    let mut state = running(SupervisorMode::Steady);
+    state.status = SupervisorStatus::Stuck;
+    state.reason = "Stuck: no output for 22 min.".to_string();
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::Supervisor)));
+    assert_eq!(state.status, SupervisorStatus::Watching);
+    assert!(state.reason.is_empty());
 }

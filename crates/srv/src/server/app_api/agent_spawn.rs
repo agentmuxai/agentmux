@@ -587,6 +587,7 @@ pub(crate) fn account_blocks_at(state: &AppState, accounts: &[IdentityAccount], 
                 "is out of quota (a pane on it hit the plan's usage limit)"
             }
             Some((FailureClass::Auth, _)) => "had its sign-in refused",
+            Some((FailureClass::AccountRefused, _)) => "was refused by its provider (no license, or not eligible)",
             _ => continue,
         };
         // The account that run was on (the rule `unavailable_of_block` shares).

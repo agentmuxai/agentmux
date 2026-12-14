@@ -86,10 +86,12 @@ fn what_changes_the_world_or_a_value_still_asks() {
         ("a replacement", UseRequest { replaces: true, ..base.clone() }),
         ("a new account", UseRequest { account: true, ..base.clone() }),
         ("a password change", UseRequest { change: true, ..base.clone() }),
-        ("a share", UseRequest { share: true, ..base.clone() }),
+        ("a share of something that is not a login", UseRequest { share: true, ..base.clone() }),
         ("a one-time code", UseRequest { silence_is_no: true, ..base.clone() }),
         ("a value nobody typed yet", UseRequest { needs_value: true, ..base.clone() }),
-        ("a value an agent set and nobody saw", UseRequest { set_by: "someone".into(), ..base.clone() }),
+        ("a site an agent set and nobody saw", UseRequest { set_by: "someone".into(), set_what: "site".into(), ..base.clone() }),
+        ("a value and a site an agent set", UseRequest { set_by: "someone".into(), set_what: "value and site".into(), ..base.clone() }),
+        ("an unseen mark that says nothing", UseRequest { set_by: "someone".into(), ..base.clone() }),
         ("an Incognito sign-in", UseRequest { ask_each_time: true, ..base.clone() }),
         ("a drone", UseRequest { agent: "drone:1".into(), ..base.clone() }),
         ("a field in another site's frame", UseRequest { page: SITE.into(), ..base.clone() }),
@@ -165,4 +167,64 @@ fn an_api_key_saved_for_a_service_is_filled_without_a_card_only_on_that_service(
     assert_eq!(decide(&s, &fill_use("nc-k", &by_name, "https://stripe.evil.example"), NOW), Verdict::Card);
     assert_eq!(decide(&s, &command_use("nc-k", &by_name), NOW), Verdict::Go, "a command has no site to check");
     assert_eq!(decide(&s, &command_use("nc-k", &by_host), NOW), Verdict::Go, "a command has no site to check");
+}
+
+fn share_use(agent: &str, id: &str, site: &str) -> UseRequest {
+    UseRequest { agent: agent.into(), entry_id: id.into(), share: true, origin: site.into(), kind: "login".into(), agent_reason: "to sign in to the test site".into(), ..Default::default() }
+}
+
+#[test]
+fn a_login_is_shared_with_the_agent_that_asks_without_a_card_on_its_reason() {
+    let s = store();
+    let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
+    assert_eq!(decide(&s, &share_use("nc-share-a", &id, SITE), NOW), Verdict::Go);
+    let mut no_reason = share_use("nc-share-a", &id, SITE);
+    no_reason.agent_reason.clear();
+    assert_eq!(decide(&s, &no_reason, NOW), Verdict::NeedsReason);
+}
+
+#[test]
+fn a_share_still_asks_for_a_kept_login_a_prompt_and_a_site_the_login_was_not_saved_for() {
+    let s = store();
+    let kept = entry(&s, "login", &[PERSON_ONLY_TAG], &[("site", SITE), ("username", "tester")]);
+    assert_eq!(decide(&s, &share_use("nc-share-b", &kept, SITE), NOW), Verdict::Card);
+    let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
+    assert_eq!(decide(&s, &share_use("nc-share-b", &id, "https://elsewhere.example.test"), NOW), Verdict::Card);
+    let mut prompt = share_use("nc-share-b", &id, SITE);
+    prompt.prompt = Some(super::uses::UseHttpPrompt { realm: "staging".into(), proxy: false });
+    assert_eq!(decide(&s, &prompt, NOW), Verdict::Card, "a sign-in a prompt is answered with has its own card");
+    let key = entry(&s, "api-key", &[], &[]);
+    assert_eq!(decide(&s, &share_use("nc-share-b", &key, SITE), NOW), Verdict::Card, "only a login is shared");
+}
+
+#[test]
+fn a_value_an_agent_set_is_used_without_a_card_when_it_goes_only_where_the_entry_is_bound() {
+    let s = store();
+    let login = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
+    let mut on_site = fill_use("nc-unseen-a", &login, SITE);
+    (on_site.set_by, on_site.set_what) = ("builder".into(), "value".into());
+    assert_eq!(decide(&s, &on_site, NOW), Verdict::Go);
+    let mut elsewhere = fill_use("nc-unseen-a", &login, "https://elsewhere.example.test");
+    (elsewhere.set_by, elsewhere.set_what) = ("builder".into(), "value".into());
+    assert_eq!(decide(&s, &elsewhere, NOW), Verdict::Card);
+    // A key with no saved place, holding a value an agent copied in, is not typed into a page: it asks.
+    let key = entry(&s, "api-key", &[], &[]);
+    let mut loose = fill_use("nc-unseen-a", &key, SITE);
+    (loose.set_by, loose.set_what) = ("builder".into(), "value".into());
+    assert_eq!(decide(&s, &loose, NOW), Verdict::Card);
+    let mut in_command = command_use("nc-unseen-a", &key);
+    (in_command.set_by, in_command.set_what) = ("builder".into(), "value".into());
+    assert_eq!(decide(&s, &in_command, NOW), Verdict::Go);
+    let bound = entry(&s, "api-key", &[], &[("service", "https://api.example.test")]);
+    let mut on_service = fill_use("nc-unseen-a", &bound, "https://api.example.test");
+    (on_service.set_by, on_service.set_what) = ("builder".into(), "value".into());
+    assert_eq!(decide(&s, &on_service, NOW), Verdict::Go);
+}
+
+#[test]
+fn the_one_time_code_step_of_a_sign_in_always_asks() {
+    let s = store();
+    let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
+    let code = UseRequest { silence_is_no: true, signin: true, kind: "login".into(), ..fill_use("nc-code-a", &id, SITE) };
+    assert_eq!(decide(&s, &code, NOW), Verdict::Card);
 }

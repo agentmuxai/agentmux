@@ -141,6 +141,48 @@ pub(super) fn clear_unavailable() {
     *UNAVAILABLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Clears the process's refusal after a restore installed a key that opens every sealed key; the
+/// caller re-verifies with [`Store::verify_signing_keys`] once the restored key is cached.
+pub(crate) fn clear_for_restore() {
+    *UNAVAILABLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Opens every sealed key in `specs` with `key` (a restore's verification); a plain row passes.
+pub(crate) fn probe_tables(conn: &rusqlite::Connection, specs: &[KeyTable], key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    let mut probe = super::seal_probe::SealedProbe::default();
+    for spec in specs {
+        if !super::seal_probe::table_exists(conn, spec.table)? || !super::seal_probe::column_exists(conn, spec.table, "sealed")? {
+            continue;
+        }
+        let mut stmt = conn.prepare(&format!(
+            "SELECT CAST({} AS TEXT), sealed FROM {} WHERE length(sealed) > 0",
+            spec.id_column, spec.table
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        for row in rows {
+            let (id, sealed) = row?;
+            if sealed.is_empty() {
+                continue;
+            }
+            probe.checked += 1;
+            if seal::open(key, &aad(spec, &id), &sealed).is_err() {
+                probe.first_failure.get_or_insert_with(|| format!("a signing key ({})", spec.table));
+            }
+        }
+    }
+    Ok(probe)
+}
+
+/// Opens every sealed signing key in a channel object store with `key`.
+pub(crate) fn probe_object_signing_keys(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    probe_tables(conn, &OBJECT_TABLES, key)
+}
+
+/// Opens every sealed signing key in `wan.db` with `key`.
+pub(crate) fn probe_wan_signing_keys(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    probe_tables(conn, &WAN_TABLES, key)
+}
+
 /// What a sealed value is bound to: the table, its row id, and the format.
 pub(super) fn aad(spec: &KeyTable, id: &str) -> String {
     format!("{}-v1:{id}", spec.aad_prefix)
@@ -521,6 +563,7 @@ impl super::store::Store {
     /// A sealed row that cannot be opened is never re-minted: [`unavailable`] is set with what the person can do, and
     /// every signing-key read refuses with it. Returns how many rows this pass sealed.
     pub fn seal_signing_keys(&self, vault: &super::store::Store) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let host = self.host_lan_keys();
         let wan = self.wan_identity();
         let mut plaintext = 0i64;

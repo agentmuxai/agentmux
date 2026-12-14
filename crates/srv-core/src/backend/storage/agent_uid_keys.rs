@@ -148,6 +148,7 @@ impl Store {
     }
 
     fn agent_uid_keys_ensure_unwithheld(&self, uid: &str) -> Result<Option<(AgentUidKeys, [UidKeyOrigin; 2])>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let uid = uid.trim();
         if uid.is_empty() {
             return Ok(None);

@@ -31,11 +31,10 @@ pub mod import;
 pub mod inspect;
 pub mod kdbx_export;
 pub mod kdbx_names;
+pub mod key_backup;
 pub mod kinds;
-pub mod lease_asks;
-pub mod lease_card;
-pub mod leases;
 pub mod linked;
+pub mod login_tags;
 pub mod no_card;
 pub mod pace;
 pub mod pass;
@@ -75,7 +74,9 @@ pub mod vaults;
 pub mod versions;
 pub mod wordlist;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use agentmux_common::time::now_ms;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,71 @@ use seal::Parts;
 
 /// The actor the activity log names for the person.
 pub const PERSON: &str = "you";
+
+/// Serializes a Vault write that seals a row with the Vault key against a key restore's
+/// verify-then-write (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md` §3.4 step 5): a row written
+/// while the key is being restored cannot be sealed with the old key and land under the new one.
+/// Re-entrant within one thread, so a write that calls another write does not deadlock.
+static VAULT_KEY_LOCK: RwLock<()> = RwLock::new(());
+thread_local! {
+    static VAULT_RESTORE_HELD: Cell<bool> = Cell::new(false);
+    static VAULT_READ_DEPTH: Cell<usize> = Cell::new(0);
+}
+
+/// Holds the shared side of the Vault key lock for a write that seals with the Vault key, until dropped.
+/// Writers run beside one another; only a restore's exclusive side excludes them.
+pub(crate) struct VaultWriteLock {
+    read: Option<RwLockReadGuard<'static, ()>>,
+    counted: bool,
+}
+
+impl Drop for VaultWriteLock {
+    fn drop(&mut self) {
+        if self.counted {
+            VAULT_READ_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+}
+
+/// Takes the shared side of the Vault key lock for a write that seals a row with the Vault key. A restore's
+/// exclusive lock excludes every such write; writes do not exclude each other. Re-entrant on its thread.
+pub(crate) fn write_lock() -> VaultWriteLock {
+    if VAULT_RESTORE_HELD.with(|held| held.get()) {
+        return VaultWriteLock { read: None, counted: false };
+    }
+    let depth = VAULT_READ_DEPTH.with(|d| d.get());
+    if depth > 0 {
+        VAULT_READ_DEPTH.with(|d| d.set(depth + 1));
+        return VaultWriteLock { read: None, counted: true };
+    }
+    let guard = VAULT_KEY_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    VAULT_READ_DEPTH.with(|d| d.set(1));
+    VaultWriteLock { read: Some(guard), counted: true }
+}
+
+/// Holds the exclusive side of the Vault key lock for a restore's verify-then-write, until dropped.
+pub(crate) struct VaultRestoreLock {
+    guard: Option<RwLockWriteGuard<'static, ()>>,
+}
+
+impl Drop for VaultRestoreLock {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            VAULT_RESTORE_HELD.with(|held| held.set(false));
+        }
+    }
+}
+
+/// Takes the Vault key lock exclusively for a restore's verify-then-write: every write that seals with
+/// the Vault key waits until the restore is done, and the restore waits for the writes already sealing.
+pub(crate) fn restore_lock() -> VaultRestoreLock {
+    if VAULT_RESTORE_HELD.with(|held| held.get()) {
+        return VaultRestoreLock { guard: None };
+    }
+    let guard = VAULT_KEY_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    VAULT_RESTORE_HELD.with(|held| held.set(true));
+    VaultRestoreLock { guard: Some(guard) }
+}
 
 const MAX_LABEL: usize = 200;
 const MAX_FIELD: usize = 4096;
@@ -475,6 +541,7 @@ fn insert_unrecorded(store: &Store, entry: NewEntry, vault_id: &str) -> Result<(
 }
 
 fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, link_id: Option<&str>) -> Result<(String, String), String> {
+    let _writing = write_lock();
     store.vault_info(vault_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Vault {vault_id}"))?;
     let kind = kinds::kind(&entry.kind).ok_or_else(|| format!("unknown kind {:?}", entry.kind))?;
     drop_empty(&mut entry.parts);
@@ -619,6 +686,7 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
 
 /// Changes an entry's label, fields, tags and the parts given.
 pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
+    let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     drop_empty(&mut change.parts);

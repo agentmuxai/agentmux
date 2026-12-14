@@ -65,6 +65,9 @@ pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
 fn write_desired(mstore: &Store, block_id: &str, desired: &str) {
     let mut meta = obj::MetaMapType::new();
     meta.insert(META_DESIRED.to_string(), json!(desired));
+    if desired != DESIRED_STOPPED {
+        meta.insert(super::agent_open::HELD_META_KEY.to_string(), json!(null));
+    }
     if let Err(e) = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta) {
         tracing::warn!(block_id, desired, "could not record the agent's desired state: {e}");
     }

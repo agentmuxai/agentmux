@@ -338,6 +338,13 @@ pub fn vault_seal(key: &crate::backend::vault::seal::Key, name: &str, secret: &s
 
 /// The value in a file the Vault key sealed. A key that cannot be read is an error, never read as plain text.
 pub fn vault_open(name: &str, bytes: Vec<u8>) -> Result<Zeroizing<String>, String> {
+    let key = crate::backend::vault::seal::key(false)
+        .map_err(|e| format!("secret store read failed: this entry is sealed with the Vault key, which cannot be read: {e}"))?;
+    vault_open_with(&key, name, bytes)
+}
+
+/// [`vault_open`] with the key given (a restore checking its candidate key against the file store).
+pub(crate) fn vault_open_with(key: &crate::backend::vault::seal::Key, name: &str, bytes: Vec<u8>) -> Result<Zeroizing<String>, String> {
     use base64::Engine as _;
     let sealed = bytes
         .strip_prefix(VAULT_MARKER)
@@ -345,9 +352,7 @@ pub fn vault_open(name: &str, bytes: Vec<u8>) -> Result<Zeroizing<String>, Strin
     let sealed = base64::engine::general_purpose::STANDARD
         .decode(sealed)
         .map_err(|_| "secret store read failed: the sealed entry is damaged".to_string())?;
-    let key = crate::backend::vault::seal::key(false)
-        .map_err(|e| format!("secret store read failed: this entry is sealed with the Vault key, which cannot be read: {e}"))?;
-    let parts = crate::backend::vault::seal::open(&key, &format!("secret-store:{name}"), &sealed)
+    let parts = crate::backend::vault::seal::open(key, &format!("secret-store:{name}"), &sealed)
         .map_err(|e| format!("secret store read failed: this entry is sealed with the Vault key and cannot be opened: {e}"))?;
     parts
         .0
