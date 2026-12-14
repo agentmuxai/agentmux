@@ -1,7 +1,7 @@
 # Spec: a container agent on a model server of its own
 
-Status: draft for build, 2026-12-13. Follows `SPEC_AGENT_MODEL_ENDPOINT_ENV_2026_11_08.md` (section 5, "Container agents").
-Owner: Agent2-5@narko. Task: Kanban #31510.
+**Status:** active — built in PR #10070.
+**Author:** Agent2-5@narko (2026-12-13). Follows `SPEC_AGENT_MODEL_ENDPOINT_ENV_2026_11_08.md` (section 5, "Container agents").
 
 ## 1. The problem
 
