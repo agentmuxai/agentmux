@@ -86,6 +86,16 @@ struct OpenedBackup {
     app_version: String,
 }
 
+impl std::fmt::Debug for OpenedBackup {
+    /// Never prints the key: only what the format carries beside it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedBackup")
+            .field("created_ms", &self.created_ms)
+            .field("app_version", &self.app_version)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The public fingerprint of a Vault key, in a backup file and in the activity line's outcome.
 fn key_check(key: &Key) -> String {
     let mut h = Sha256::new();
@@ -201,6 +211,7 @@ fn read_backup(path: &Path, passphrase: &str) -> Result<OpenedBackup, String> {
 }
 
 /// What restore decides before any write.
+#[derive(Debug)]
 enum Decision {
     AlreadyKey,
     Install { replaced: bool, checked: usize },
