@@ -66,6 +66,55 @@ describe("Accounts agents can use without asking", () => {
         await waitFor(() => expect(endLease).toHaveBeenCalledWith("lease-1"));
     });
 
+    describe("where keyboard focus goes when a lease turns off", () => {
+        const offButton = (id: string) => document.querySelector<HTMLElement>(`[data-lease="${id}"] button`)!;
+        const turnOff = async (id: string) => {
+            // The list drops the lease once the host has ended it, as the live list does.
+            endLease.mockImplementation(async (gone) => setLeases(leases().filter((l) => l.id !== gone)));
+            offButton(id).focus();
+            fireEvent.click(offButton(id));
+            await waitFor(() => expect(document.querySelector(`[data-lease="${id}"]`)).toBeNull());
+        };
+
+        it("lands on the next lease's Turn off", async () => {
+            setLeases([lease({ id: "a" }), lease({ id: "b" }), lease({ id: "c" })]);
+            render(() => <VaultLeases />);
+            await turnOff("a");
+            await waitFor(() => expect(document.activeElement).toBe(offButton("b")));
+        });
+
+        it("lands on the one before when it was the last", async () => {
+            setLeases([lease({ id: "a" }), lease({ id: "b" })]);
+            render(() => <VaultLeases />);
+            await turnOff("b");
+            await waitFor(() => expect(document.activeElement).toBe(offButton("a")));
+        });
+
+        it("lands on the pane's first control when the whole section goes", async () => {
+            setLeases([lease({ id: "only" })]);
+            render(() => (
+                <div class="vault-scroll">
+                    <button data-first>first</button>
+                    <VaultLeases />
+                </div>
+            ));
+            await turnOff("only");
+            await waitFor(() => expect(document.activeElement).toBe(document.querySelector("[data-first]")));
+        });
+
+        it("leaves focus alone when the turn off fails", async () => {
+            setLeases([lease({ id: "a" }), lease({ id: "b" })]);
+            render(() => <VaultLeases />);
+            endLease.mockRejectedValue(new Error("no"));
+            offButton("a").focus();
+            fireEvent.click(offButton("a"));
+            await waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+            setLeases([lease({ id: "b" })]);
+            await Promise.resolve();
+            expect(document.activeElement).not.toBe(offButton("b"));
+        });
+    });
+
     it("counts the time left in the largest whole unit", () => {
         const now = 1_000_000_000;
         expect(timeLeft(now + 30 * 60_000, now)).toBe("30 minutes left");
