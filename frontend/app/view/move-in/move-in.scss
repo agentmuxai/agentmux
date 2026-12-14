@@ -374,3 +374,51 @@
     color: var(--secondary-text-color);
     overflow-wrap: anywhere;
 }
+
+.move-in-consent-model {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    margin-top: var(--space-2);
+    cursor: pointer;
+}
+
+.move-in-consent-model input {
+    margin: 0;
+}
+
+.move-in-dreams {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+    // A pass's reason and operation paths can be long: break them rather than widen the panel.
+    overflow-wrap: anywhere;
+}
+
+.move-in-dream-jobs {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-dream-job {
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-dream-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+}
+
+.move-in-dream-detail {
+    margin: var(--space-1) 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.move-in-dream-job .move-in-actions {
+    margin-top: var(--space-2);
+}

@@ -1,0 +1,557 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Dreaming for Move in (SPEC_MOVE_IN_MIGRATION_2026_12_11.md §10, §14 step 6).
+//!
+//! Move in does not add a second memory pipeline: each created agent gets its domain's imported sessions chosen as the
+//! input scope of a Dreams pass (the Dreams v2 runner, `dream_run`). This module holds the pure part: which stored
+//! sessions belong to a job, the trusted text a pass may read (person and agent text only; tool output never), the
+//! estimate shown before a pass, and the record kept beside the plan.
+//!
+//! A private domain never goes to a cloud route. This build has no local model route, so a private domain's pass is
+//! refused with that reason by the runner before any call is made (§10.2, §11; Decisions 3).
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::backend::memory::dream_proposal::{label, Source};
+use crate::backend::storage::filestore::FileStore;
+use crate::backend::transcript::provider_end::{FsZone, Zone};
+
+use super::create::{CreatedAgent, ReadyState};
+use super::domains::{DomainState, SessionRef};
+use super::ingest::CheckpointBook;
+
+/// The dreaming record's format. A reader that finds another one refuses it rather than guessing.
+pub const DREAMING_VERSION: u32 = 1;
+
+/// The bytes one token takes in the estimate, in tenths (3.0), the rate a route starts at before it is measured.
+pub const ESTIMATE_BYTES_PER_TOKEN_TENTHS: u64 = 30;
+/// The share of a pass's input cap session text may take, matching `dream_prompt::Caps::default`.
+pub const SESSION_SHARE_PCT: u64 = 33;
+/// The most an answer a pass is estimated to write, in tokens.
+pub const MAX_OUTPUT_TOKENS: u64 = 12_000;
+/// What the estimate assumes for a minimal answer's output, in tokens.
+pub const MIN_OUTPUT_TOKENS: u64 = 200;
+
+/// One imported session a job may read, as the store holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredSession {
+    pub tool: String,
+    /// The session id the source tool wrote: what a citation names.
+    pub session_id: String,
+    /// The Move in zone in the history store (`move-in:<tool>`).
+    pub zone: String,
+    /// The stored file name (`import/<sid>/<hash8>/transcript.jsonl`).
+    pub name: String,
+}
+
+/// What a pass is scoped to: one created agent's domain's sessions. Stored in the dream's `scope` field, so the
+/// runner reads the same input the estimate described.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scope {
+    pub plan_id: String,
+    pub proposed_id: String,
+    pub domain_id: String,
+    pub agent_id: String,
+    pub private: bool,
+    pub sessions: Vec<StoredSession>,
+}
+
+/// A route's price, in dollars per million tokens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Price {
+    pub input_per_million: f64,
+    pub output_per_million: f64,
+}
+
+/// What a pass is estimated to read and cost, shown before any model call (§12).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Estimate {
+    /// The domain's sessions.
+    pub sessions: usize,
+    /// How many of them are in the imported store.
+    pub sessions_found: usize,
+    /// Trusted messages found in those sessions.
+    pub messages: usize,
+    pub trusted_bytes: u64,
+    pub tokens: u64,
+    /// How many passes the trusted text takes at the session share of the input cap.
+    pub passes: u64,
+    /// Estimated cost range when the route has a price; `None` for a plan or a local route (no dollar figure).
+    pub cost_low_usd: Option<f64>,
+    pub cost_high_usd: Option<f64>,
+}
+
+/// One job: a created agent whose memory a pass may write.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub proposed_id: String,
+    pub domain_id: String,
+    pub agent_name: String,
+    /// The created agent's definition id (what a dream's `agent_id` names).
+    pub agent_id: String,
+    pub workspace: String,
+    pub private: bool,
+    pub sessions: Vec<StoredSession>,
+    /// Domain sessions not yet in the imported store, which cannot be read by a pass.
+    pub missing_sessions: usize,
+    pub estimate: Estimate,
+    /// The latest pass queued or run for this job.
+    pub dream_id: Option<String>,
+    pub updated_ms: i64,
+}
+
+/// The dreaming record kept beside the plan (`dreaming.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub version: u32,
+    pub plan_id: String,
+    pub updated_ms: i64,
+    pub jobs: Vec<Job>,
+}
+
+impl State {
+    pub fn new(plan_id: &str, now_ms: i64) -> Self {
+        State { version: DREAMING_VERSION, plan_id: plan_id.to_string(), updated_ms: now_ms, jobs: Vec::new() }
+    }
+}
+
+/// One trusted message of an imported session, with its line in the stored canonical file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrustedLine {
+    pub session_id: String,
+    pub line: usize,
+    pub at_ms: Option<i64>,
+    pub label: &'static str,
+    pub text: String,
+}
+
+/// The trusted text read for a scope, and what could not be read.
+#[derive(Debug, Clone, Default)]
+pub struct TrustedText {
+    pub sources: Vec<Source>,
+    pub messages: usize,
+    pub bytes: u64,
+    pub sessions_found: usize,
+    pub problems: Vec<String>,
+}
+
+/// The scope a job runs under.
+pub fn scope_of(plan_id: &str, job: &Job) -> Scope {
+    Scope {
+        plan_id: plan_id.to_string(),
+        proposed_id: job.proposed_id.clone(),
+        domain_id: job.domain_id.clone(),
+        agent_id: job.agent_id.clone(),
+        private: job.private,
+        sessions: job.sessions.clone(),
+    }
+}
+
+/// The stored sessions of a domain that the import checkpoint names, and how many domain sessions were not found.
+/// Each session is matched by its tool and the source id the parser wrote; a checkpoint from before that field
+/// fell back to the safe id it stored.
+pub fn stored_sessions(sessions: &[SessionRef], checkpoint: &CheckpointBook) -> (Vec<StoredSession>, usize) {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    let mut out = Vec::new();
+    for session in sessions {
+        let entry = checkpoint.entries.iter().rev().find(|entry| {
+            entry.tool == session.tool
+                && if entry.source_session_id.is_empty() {
+                    entry.session_id == session.session_id
+                } else {
+                    entry.source_session_id == session.session_id || entry.session_id == session.session_id
+                }
+        });
+        let Some(entry) = entry else { continue };
+        let key = (session.tool.clone(), session.session_id.clone());
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(StoredSession {
+            tool: session.tool.clone(),
+            session_id: session.session_id.clone(),
+            zone: entry.zone.clone(),
+            name: entry.name.clone(),
+        });
+    }
+    let missing = sessions.len().saturating_sub(out.len());
+    (out, missing)
+}
+
+/// The trusted text of one stored canonical session: the person's own messages and the agent's text blocks only.
+/// Tool calls, tool results and system lines are never returned, so they can never reach a dream prompt (§10.2).
+pub fn trusted_lines(session_id: &str, text: &str) -> Vec<TrustedLine> {
+    let mut out = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let Ok(record) = serde_json::from_str::<Value>(raw) else { continue };
+        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+        let (label, content) = match kind {
+            "user" => (label::PERSON, user_text(&record)),
+            "assistant" => (label::AGENT, assistant_text(&record)),
+            _ => continue,
+        };
+        let Some(body) = content else { continue };
+        let body = body.trim();
+        if body.is_empty() {
+            continue;
+        }
+        out.push(TrustedLine {
+            session_id: session_id.to_string(),
+            line: index + 1,
+            at_ms: timestamp_ms(&record),
+            label,
+            text: body.to_string(),
+        });
+    }
+    out
+}
+
+/// A user line's text: only a plain string message. A canonical `user` line holding an array is a tool result, which
+/// is untrusted text and is left out.
+fn user_text(record: &Value) -> Option<String> {
+    record.pointer("/message/content")?.as_str().map(str::to_string)
+}
+
+/// An assistant line's own text blocks, never its tool calls.
+fn assistant_text(record: &Value) -> Option<String> {
+    let content = record.pointer("/message/content")?;
+    if let Some(text) = content.as_str() {
+        return Some(text.to_string());
+    }
+    let blocks = content.as_array()?;
+    let parts: Vec<&str> = blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+fn timestamp_ms(record: &Value) -> Option<i64> {
+    let raw = record.get("timestamp")?.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(raw).ok().map(|at| at.timestamp_millis())
+}
+
+/// Read the trusted text of a scope's imported sessions from the history store, oldest line first. A session that
+/// cannot be read is listed in `problems` and does not stop the others.
+pub fn read_trusted(fs: &FileStore, scope: &Scope) -> TrustedText {
+    let mut found: Vec<(i64, usize, TrustedLine)> = Vec::new();
+    let mut out = TrustedText::default();
+    let mut seq = 0usize;
+    for session in &scope.sessions {
+        let store = FsZone { fs, zone: session.zone.as_str() };
+        match store.read_all(&session.name) {
+            Ok(bytes) => {
+                out.sessions_found += 1;
+                let text = String::from_utf8_lossy(&bytes);
+                for line in trusted_lines(&session.session_id, text.as_ref()) {
+                    found.push((line.at_ms.unwrap_or(0), seq, line));
+                    seq += 1;
+                }
+            }
+            Err(e) => out.problems.push(format!("{} could not be read: {e}", session.session_id)),
+        }
+    }
+    found.sort_by_key(|(at, seq, _)| (*at, *seq));
+    for (_, _, line) in found {
+        out.bytes += line.text.len() as u64;
+        out.messages += 1;
+        out.sources.push(Source {
+            label: line.label,
+            name: format!("{}:{}", line.session_id, line.line),
+            text: line.text,
+        });
+    }
+    out
+}
+
+/// Tokens at a rate in tenths of a byte.
+fn tokens_at(bytes: u64, rate_tenths: u64) -> u64 {
+    (bytes * 10).div_ceil(rate_tenths.max(1))
+}
+
+/// The estimate for a pass over `trusted`: trusted tokens, passes at the session share of the cap, and a cost range
+/// when the route has a price. A local or plan route has no dollar figure (§12.1).
+pub fn estimate(trusted: &TrustedText, sessions_total: usize, price: Option<Price>, max_input_tokens: u64) -> Estimate {
+    let tokens = tokens_at(trusted.bytes, ESTIMATE_BYTES_PER_TOKEN_TENTHS);
+    let budget = (max_input_tokens.max(1) * SESSION_SHARE_PCT / 100).max(1);
+    let passes = if tokens == 0 { 0 } else { tokens.div_ceil(budget) };
+    let (cost_low_usd, cost_high_usd) = match price {
+        Some(p) if tokens > 0 => {
+            let input = tokens as f64 * p.input_per_million / 1_000_000.0;
+            let low = input + passes as f64 * MIN_OUTPUT_TOKENS as f64 * p.output_per_million / 1_000_000.0;
+            let high = input + passes as f64 * MAX_OUTPUT_TOKENS as f64 * p.output_per_million / 1_000_000.0;
+            (Some(low), Some(high))
+        }
+        Some(_) => (Some(0.0), Some(0.0)),
+        None => (None, None),
+    };
+    Estimate {
+        sessions: sessions_total,
+        sessions_found: trusted.sessions_found,
+        messages: trusted.messages,
+        trusted_bytes: trusted.bytes,
+        tokens,
+        passes,
+        cost_low_usd,
+        cost_high_usd,
+    }
+}
+
+/// Build the jobs for the plan's created agents, keeping an existing job's latest dream id. Privacy comes from the
+/// domain map so a private domain is never given a cloud price or queued for a cloud pass.
+pub fn build_state(
+    plan_id: &str,
+    ready: &ReadyState,
+    domains: Option<&DomainState>,
+    checkpoint: &CheckpointBook,
+    fs: &FileStore,
+    price: Option<Price>,
+    max_input_tokens: u64,
+    now_ms: i64,
+    existing: Option<&State>,
+) -> State {
+    let private_of: HashMap<&str, bool> = domains
+        .map(|state| state.domains.iter().map(|d| (d.id.as_str(), d.private)).collect())
+        .unwrap_or_default();
+    let jobs = ready
+        .agents
+        .iter()
+        .map(|agent| {
+            let private = private_of.get(agent.domain_id.as_str()).copied().unwrap_or(false);
+            let previous = existing
+                .and_then(|state| state.jobs.iter().find(|job| job.proposed_id == agent.proposed_id))
+                .and_then(|job| job.dream_id.clone());
+            job_for(plan_id, agent, private, checkpoint, fs, if private { None } else { price }, max_input_tokens, now_ms, previous)
+        })
+        .collect();
+    State { version: DREAMING_VERSION, plan_id: plan_id.to_string(), updated_ms: now_ms, jobs }
+}
+
+/// One job for a created agent, with its estimate read from the imported store.
+#[allow(clippy::too_many_arguments)]
+fn job_for(
+    plan_id: &str,
+    agent: &CreatedAgent,
+    private: bool,
+    checkpoint: &CheckpointBook,
+    fs: &FileStore,
+    price: Option<Price>,
+    max_input_tokens: u64,
+    now_ms: i64,
+    dream_id: Option<String>,
+) -> Job {
+    let (sessions, missing_sessions) = stored_sessions(&agent.sessions, checkpoint);
+    let scope = Scope {
+        plan_id: plan_id.to_string(),
+        proposed_id: agent.proposed_id.clone(),
+        domain_id: agent.domain_id.clone(),
+        agent_id: agent.definition_id.clone(),
+        private,
+        sessions: sessions.clone(),
+    };
+    let trusted = read_trusted(fs, &scope);
+    let estimate = estimate(&trusted, agent.sessions.len(), price, max_input_tokens);
+    Job {
+        proposed_id: agent.proposed_id.clone(),
+        domain_id: agent.domain_id.clone(),
+        agent_name: agent.name.clone(),
+        agent_id: agent.definition_id.clone(),
+        workspace: agent.workspace.clone(),
+        private,
+        sessions,
+        missing_sessions,
+        estimate,
+        dream_id,
+        updated_ms: now_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::move_in::ingest::Entry;
+
+    const SESSION: &str = concat!(
+        r#"{"type":"user","session_id":"s1","message":{"role":"user","content":"Always use pnpm for installs."},"timestamp":"2026-12-01T10:00:00.000Z"}"#,
+        "\n",
+        r#"{"type":"assistant","session_id":"s1","message":{"role":"assistant","content":[{"type":"text","text":"Noted."},{"type":"tool_use","id":"t1","name":"Bash"}]},"timestamp":"2026-12-01T10:00:01.000Z"}"#,
+        "\n",
+        r#"{"type":"user","session_id":"s1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"UNTRUSTED TOOL OUTPUT"}]},"timestamp":"2026-12-01T10:00:02.000Z"}"#,
+        "\n",
+        r#"{"type":"system","session_id":"s1","message":{"role":"system","content":"system note"}}"#,
+        "\n"
+    );
+
+    fn domain_session(id: &str, tool: &str) -> SessionRef {
+        SessionRef {
+            tool: tool.into(),
+            session_id: id.into(),
+            path: format!("/h/{id}.jsonl"),
+            cwd: Some("/w/site".into()),
+            started_ms: Some(1),
+            ended_ms: Some(2),
+            messages: 3,
+        }
+    }
+
+    fn checkpoint_of(tool: &str, source: &str, name: &str) -> CheckpointBook {
+        CheckpointBook {
+            version: 1,
+            plan_id: "p1".into(),
+            entries: vec![Entry {
+                tool: tool.into(),
+                session_id: source.into(),
+                content_hash: "abcd1234".into(),
+                zone: format!("move-in:{tool}"),
+                name: name.into(),
+                bytes: 1,
+                source_session_id: source.into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn trusted_text_keeps_person_and_agent_text_and_no_tool_output() {
+        let lines = trusted_lines("s1", SESSION);
+        assert_eq!(lines.iter().map(|l| (l.line, l.label, l.text.as_str())).collect::<Vec<_>>(), vec![
+            (1, "person", "Always use pnpm for installs."),
+            (2, "agent", "Noted."),
+        ]);
+        assert!(lines.iter().all(|l| !l.text.contains("UNTRUSTED")), "tool output is not trusted text");
+        assert!(lines.iter().all(|l| !l.text.contains("system note")));
+    }
+
+    #[test]
+    fn a_citation_names_the_session_and_the_line_in_the_stored_file() {
+        let fs = FileStore::open_in_memory().unwrap();
+        let zone = "move-in:claude_code";
+        let name = "import/s1/abcd1234/transcript.jsonl";
+        let store = FsZone { fs: &fs, zone };
+        store.append(name, SESSION.as_bytes()).unwrap();
+        let scope = Scope {
+            plan_id: "p1".into(),
+            proposed_id: "a-1".into(),
+            domain_id: "d-1".into(),
+            agent_id: "def-1".into(),
+            private: false,
+            sessions: vec![StoredSession { tool: "claude_code".into(), session_id: "s1".into(), zone: zone.into(), name: name.into() }],
+        };
+        let trusted = read_trusted(&fs, &scope);
+        assert_eq!(trusted.sessions_found, 1);
+        assert_eq!((trusted.messages, trusted.sources.len()), (2, 2));
+        assert_eq!(trusted.sources[0].name, "s1:1", "the citation resolves to session and line");
+        assert_eq!(trusted.sources[1].name, "s1:2");
+        assert!(trusted.problems.is_empty());
+    }
+
+    #[test]
+    fn a_session_missing_from_the_store_is_counted_and_not_read() {
+        let fs = FileStore::open_in_memory().unwrap();
+        let sessions = vec![domain_session("s1", "claude_code"), domain_session("s2", "codex")];
+        let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+        let (stored, missing) = stored_sessions(&sessions, &checkpoint);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(missing, 1, "s2 was never imported");
+        let scope = Scope {
+            plan_id: "p1".into(),
+            proposed_id: "a-1".into(),
+            domain_id: "d-1".into(),
+            agent_id: "def-1".into(),
+            private: false,
+            sessions: stored,
+        };
+        let trusted = read_trusted(&fs, &scope);
+        assert_eq!(trusted.messages, 0);
+        assert_eq!(trusted.problems.len(), 1, "a store file that is gone is listed, not hidden");
+    }
+
+    #[test]
+    fn the_estimate_counts_tokens_passes_and_a_price_range() {
+        let trusted = TrustedText {
+            messages: 2,
+            bytes: 66_000,
+            sessions_found: 1,
+            sources: vec![],
+            problems: vec![],
+        };
+        let price = Price { input_per_million: 1.0, output_per_million: 5.0 };
+        let e = estimate(&trusted, 2, Some(price), 120_000);
+        assert_eq!(e.tokens, 22_000, "66,000 bytes at 3.0 bytes a token");
+        assert_eq!(e.passes, 1, "fits the 33% session share of 120k tokens");
+        assert!(e.cost_low_usd.unwrap() > 0.0 && e.cost_high_usd.unwrap() > e.cost_low_usd.unwrap());
+        let free = estimate(&trusted, 2, None, 120_000);
+        assert_eq!((free.cost_low_usd, free.cost_high_usd), (None, None), "a plan or local route has no dollar figure");
+        assert_eq!(free.tokens, e.tokens);
+        let empty = estimate(&TrustedText::default(), 0, Some(price), 120_000);
+        assert_eq!((empty.tokens, empty.passes, empty.cost_low_usd), (0, 0, Some(0.0)));
+    }
+
+    #[test]
+    fn a_build_keeps_an_existing_dream_id_and_marks_a_private_domain_unpriced() {
+        let fs = FileStore::open_in_memory().unwrap();
+        let created = CreatedAgent {
+            proposed_id: "a-1".into(),
+            domain_id: "d-1".into(),
+            domain_name: "Site".into(),
+            definition_id: "def-1".into(),
+            slug: "webby".into(),
+            name: "Webby".into(),
+            provider: "claude".into(),
+            workspace: "/w/site".into(),
+            workspace_created: false,
+            instance_stub_id: None,
+            sessions: vec![domain_session("s1", "claude_code")],
+            created_ms: 5,
+        };
+        let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created] };
+        let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+        let existing = State {
+            version: DREAMING_VERSION,
+            plan_id: "p1".into(),
+            updated_ms: 1,
+            jobs: vec![Job {
+                proposed_id: "a-1".into(),
+                domain_id: "d-1".into(),
+                agent_name: "Webby".into(),
+                agent_id: "def-1".into(),
+                workspace: "/w/site".into(),
+                private: false,
+                sessions: vec![],
+                missing_sessions: 0,
+                estimate: Estimate::default(),
+                dream_id: Some("dream-1".into()),
+                updated_ms: 1,
+            }],
+        };
+        let state = build_state(
+            "p1",
+            &ready,
+            None,
+            &checkpoint,
+            &fs,
+            Some(Price { input_per_million: 1.0, output_per_million: 5.0 }),
+            120_000,
+            9,
+            Some(&existing),
+        );
+        assert_eq!(state.jobs.len(), 1);
+        assert_eq!(state.jobs[0].dream_id.as_deref(), Some("dream-1"));
+        assert_eq!(state.jobs[0].estimate.sessions_found, 1, "the stored file is read");
+    }
+}

@@ -33,6 +33,8 @@ pub const DOMAINS_JSON: &str = "domains.json";
 pub const TEAM_JSON: &str = "team.json";
 /// What the ready step made for the plan: the agents and folders undo removes (§14.1, §16).
 pub const READY_JSON: &str = "ready.json";
+/// The dreaming jobs for the plan's created agents: each agent's scope, its estimate, and the latest pass (§10).
+pub const DREAMING_JSON: &str = "dreaming.json";
 
 /// The plan format's version. A reader that finds another one refuses it rather than guessing.
 pub const PLAN_VERSION: u32 = 1;
@@ -305,6 +307,33 @@ pub fn read_ready(data_dir: &Path, plan_id: &str) -> Result<Option<super::create
             "the ready record was written by another version ({}); this build reads {}",
             state.version,
             super::create::READY_VERSION
+        ));
+    }
+    Ok(Some(state))
+}
+
+/// Write the dreaming record beside the plan.
+pub fn write_dreaming(data_dir: &Path, state: &super::dream::State) -> std::io::Result<()> {
+    let dir = plan_dir(data_dir, &state.plan_id);
+    std::fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join(DREAMING_JSON), serde_json::to_string_pretty(state)?.as_bytes())
+}
+
+/// The plan's dreaming record, when one was written. A record from another version is refused rather than read over.
+pub fn read_dreaming(data_dir: &Path, plan_id: &str) -> Result<Option<super::dream::State>, String> {
+    let path = plan_dir(data_dir, plan_id).join(DREAMING_JSON);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("the dreaming record could not be read: {e}")),
+    };
+    let state: super::dream::State =
+        serde_json::from_str(&text).map_err(|e| format!("the dreaming record could not be read: {e}"))?;
+    if state.version != super::dream::DREAMING_VERSION {
+        return Err(format!(
+            "the dreaming record was written by another version ({}); this build reads {}",
+            state.version,
+            super::dream::DREAMING_VERSION
         ));
     }
     Ok(Some(state))
