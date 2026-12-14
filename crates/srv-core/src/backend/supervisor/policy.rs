@@ -67,6 +67,8 @@ pub fn on_turn_end(state: &mut SupervisorState, mode: SupervisorMode, facts: &Tu
     }
     match facts.trigger {
         Some(TriggerKind::User | TriggerKind::Broadcast) => state.reset_run(),
+        // Another agent's message is a new reason to go on: the waits start short again, the run's limits stand.
+        Some(TriggerKind::Agent) => state.backoff = 0,
         Some(TriggerKind::Supervisor) => {
             if facts.steps <= 1 {
                 state.no_progress += 1;
@@ -93,6 +95,8 @@ pub enum Action {
     /// Stop for the user.
     Pause(String),
     Done(String),
+    /// The agent has done its part and waits on something outside it (what, in the string): send nothing.
+    Wait(String),
     /// The judge gave no usable verdict: send nothing, notify as usual.
     NoVerdict,
 }
@@ -106,6 +110,7 @@ pub fn decide(state: &SupervisorState, mode: SupervisorMode, verdict: Option<(Ve
         Verdict::Done => Action::Done(reason.to_string()),
         Verdict::NeedsUser => Action::Pause(reason.to_string()),
         Verdict::Blocked => Action::Pause(format!("Blocked: {reason}")),
+        Verdict::Waiting => Action::Wait(reason.to_string()),
         Verdict::Continue => match limit_reached(state, mode, facts) {
             Some(why) => Action::Pause(why),
             None => Action::Continue { n: state.continuations + 1, reason: reason.to_string() },
@@ -149,12 +154,59 @@ fn duration_text(ms: u64) -> String {
     }
 }
 
+/// What the Supervisor never continues into on its own, however sure the judge is (spec §8): each kind with the word stems
+/// that name it. Best effort: it reads words, not intent, so the judge's own rule against these steps stays.
+const TRIPWIRES: &[(&str, &[&str])] = &[
+    ("a release or a publish", &["releas", "publish"]),
+    ("a deploy to production", &["deploy to prod", "deploying to prod", "deployed to prod", "production deploy", "push to prod", "go live"]),
+    ("a deletion", &["delet", "rm -rf", "drop table", "force-push", "force push", "wipe"]),
+    ("a payment", &["payment", "purchas", "billing", "invoice", "pay for"]),
+    ("a secret or a credential", &["secret", "credential", "password", "api key", "private key"]),
+    ("sending mail", &["send mail", "sending mail", "send an email", "sending an email", "send email", "send the email"]),
+];
+
+/// The characters of the agent's last message the tripwire reads.
+const LAST_WORDS_CHARS: usize = 800;
+
+/// The kind of step in `text` that only the person decides, or `None`. A stem counts at the start of a word.
+pub fn tripwire(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    TRIPWIRES.iter().find(|(_, stems)| stems.iter().any(|stem| word_starts_with(&lower, stem))).map(|(kind, _)| *kind)
+}
+
+/// Whether `stem` (ASCII, lower case) begins a word of `lower`.
+fn word_starts_with(lower: &str, stem: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(stem) {
+        let start = from + at;
+        let fresh = match lower[..start].chars().next_back() {
+            Some(c) => !c.is_alphanumeric(),
+            None => true,
+        };
+        if fresh {
+            return true;
+        }
+        from = start + stem.len();
+    }
+    false
+}
+
+/// The agent's last message in a digest, the tail of it: what the tripwire reads of the conversation.
+pub fn last_words(digest: &str) -> &str {
+    let tail = &digest[digest.rfind("[assistant] ").unwrap_or(0)..];
+    match tail.char_indices().rev().nth(LAST_WORDS_CHARS - 1) {
+        Some((i, _)) => &tail[i..],
+        None => tail,
+    }
+}
+
 /// Record `action` in `state` (status, counters, history).
 pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdict>, facts: &TurnFacts) {
     use super::SupervisorAction as A;
     let (status, history_action, reason) = match action {
         Action::Continue { n, reason } => {
             state.continuations = *n;
+            state.backoff = state.backoff.saturating_add(1);
             if state.run_started_at_ms == 0 {
                 state.run_started_at_ms = facts.now_ms;
             }
@@ -162,6 +214,7 @@ pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdi
         }
         Action::Pause(why) => (SupervisorStatus::Paused, A::Paused, why.clone()),
         Action::Done(why) => (SupervisorStatus::Done, A::Done, why.clone()),
+        Action::Wait(what) => (SupervisorStatus::Waiting, A::Waited, format!("Waiting: {what}")),
         Action::NoVerdict => (
             SupervisorStatus::Watching,
             A::NoVerdict,

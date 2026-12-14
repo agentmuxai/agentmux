@@ -11,6 +11,7 @@
 //! - `runner`: who runs the judge, and on whose sign-in.
 //! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
+//! - `task_facts`: what the Kanban says about the agent: the tasks it holds, and the default mode of a worker that holds one.
 //! - `watcher`: listens for completed turns and carries a decision out.
 //!
 //! docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
@@ -25,6 +26,7 @@ pub mod remote;
 pub mod runner;
 pub mod send_gate;
 pub mod settings;
+pub mod task_facts;
 pub mod watcher;
 
 #[cfg(test)]
@@ -101,6 +103,7 @@ pub enum Verdict {
     Done,
     NeedsUser,
     Blocked,
+    Waiting,
 }
 
 impl Verdict {
@@ -110,6 +113,7 @@ impl Verdict {
             "done" => Some(Verdict::Done),
             "needs_user" | "needs_you" => Some(Verdict::NeedsUser),
             "blocked" => Some(Verdict::Blocked),
+            "waiting" | "wait" => Some(Verdict::Waiting),
             _ => None,
         }
     }
@@ -204,6 +208,15 @@ pub struct SupervisorState {
     pub updated_at_ms: u64,
     #[serde(default)]
     pub history: Vec<SupervisorDecision>,
+    // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional)]
+    pub auto: bool,
+    /// Continuations sent in this run: each doubles the wait before the next (`pacing::backed_off`). Reset when a person
+    /// or another agent starts a turn.
+    #[serde(default)]
+    #[ts(skip)]
+    pub backoff: u32,
     /// Decisions recorded over the pane's life, never reset: the decision log writes the ones past what it has.
     #[serde(default)]
     #[ts(skip)]
@@ -226,6 +239,7 @@ impl SupervisorState {
         self.continuations = 0;
         self.run_started_at_ms = 0;
         self.no_progress = 0;
+        self.backoff = 0;
         self.last_reply.clear();
     }
 
@@ -271,4 +285,10 @@ pub fn supports(meta: &MetaMapType) -> bool {
 /// off: a stored mode is not read then.
 pub fn is_supervised(meta: &MetaMapType) -> bool {
     settings::enabled() && SupervisorMode::from_meta(meta) != SupervisorMode::Off && supports(meta)
+}
+
+/// [`is_supervised`] for a pane read from the store: a worker holding a Kanban task is supervised too
+/// (`supervisor:autoworkers`). Blocking reads.
+pub fn is_supervised_in(mstore: &crate::backend::storage::store::Store, block: &obj::Block) -> bool {
+    settings::enabled() && supports(&block.meta) && task_facts::mode_in_force(mstore, block).0 != SupervisorMode::Off
 }

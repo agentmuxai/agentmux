@@ -29,7 +29,7 @@ use super::pacing::{self, WaitOver};
 use super::settings::{self, NoticeGroup};
 use super::policy::{self, Action, PreJudge, TurnFacts};
 use super::{
-    message, supports, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, SupervisorStatus,
+    message, supports, task_facts, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorState, SupervisorStatus,
     Verdict, META_MODE, META_STATE,
 };
 
@@ -122,6 +122,7 @@ fn verdict_word(v: Verdict) -> &'static str {
         Verdict::Done => "done",
         Verdict::NeedsUser => "needs_user",
         Verdict::Blocked => "blocked",
+        Verdict::Waiting => "waiting",
     }
 }
 
@@ -491,8 +492,11 @@ impl Supervisor {
             return;
         }
         let Some(block) = self.block(block_id) else { return };
-        let mode = SupervisorMode::from_meta(&block.meta);
-        if !settings::enabled() || mode == SupervisorMode::Off || !supports(&block.meta) {
+        if !settings::enabled() || !supports(&block.meta) {
+            return;
+        }
+        let (mode, auto) = task_facts::mode_in_force(&self.mstore, &block);
+        if mode == SupervisorMode::Off {
             return;
         }
         let now_ms = agentmux_common::time::now_ms_u64();
@@ -521,7 +525,9 @@ impl Supervisor {
             limits: AgentLimits::from_meta(&block.meta).map(|own| own.applied_to(mode.limits())),
         };
         let mut state = self.state_for(block_id, &block, mode, now_ms);
-        match policy::on_turn_end(&mut state, mode, &facts) {
+        let pre = policy::on_turn_end(&mut state, mode, &facts);
+        state.auto = auto;
+        match pre {
             PreJudge::Ignore => {
                 self.save(block_id, generation, &state);
                 // Nothing judged: the notice the router left to us goes out as
@@ -551,15 +557,18 @@ impl Supervisor {
         state.reason.clear();
         self.save(block_id, generation, &state);
 
-        let Some((judged, judged_generation)) = self.run_judge(block_id, generation, &judge::Turn::new(mode, &activity.text, &state, &facts), &target).await else { return };
+        let held = task_facts::held_tasks(&block);
+        let tasks = task_facts::prompt_text(&held);
+        let turn = judge::Turn::new(mode, &activity.text, &state, &facts, &tasks);
+        let Some((mut judged, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
         generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.
         if !self.is_current(block_id, generation) {
             return;
         }
-        if self.block(block_id).map(|b| SupervisorMode::from_meta(&b.meta)) != Some(mode) {
-            return;
+        if self.default_gone(block_id, generation, mode, &mut state) {
+            return self.finish_notice(block_id, trigger, notify);
         }
         // Switched off while the judge ran: its verdict is dropped, the pane
         // stops showing "judging", and the notice the router left to us goes out.
@@ -580,28 +589,67 @@ impl Supervisor {
             return;
         }
 
+        Self::hold_at_tripwire(judged.as_mut(), &activity.text, &held);
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
         let action = policy::decide(&state, mode, verdict, &facts);
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
-        // A continuation waits `supervisor:cooldown` seconds after its turn ended. Anything that
-        // starts a turn in that time takes it over, so it never lands after a different turn
+        // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
+        // the run. Anything that starts a turn in that time takes it over, so it never lands after a different turn
         // than the one the judge saw.
-        let wait = settings::SupervisorSettings::current().cooldown_secs;
-        if let (Action::Continue { reason, .. }, true) = (&action, wait > 0) {
-            state.status = SupervisorStatus::Waiting;
-            state.reason = format!("{}{wait} s wait: {reason}", pacing::WAIT_PREFIX);
-            self.save(block_id, generation, &state);
-            let sup = self.clone();
-            let block_id = block_id.to_string();
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(u64::from(wait))).await;
-                sup.continue_after_wait(&block_id, generation, mode, action, judged_verdict, next, facts, notify, trigger)
-                    .await;
-            });
-            return;
+        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff);
+        if wait > 0 && matches!(action, Action::Continue { .. }) {
+            return self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
         }
         self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger).await;
+    }
+
+    /// Whether the mode in force is no longer `mode`, which with the mode set by nobody means the task it came from is gone:
+    /// then the pane stops showing "judging" and nothing is sent.
+    fn default_gone(&self, block_id: &str, generation: u64, mode: SupervisorMode, state: &mut SupervisorState) -> bool {
+        if self.block(block_id).map(|b| task_facts::mode_in_force(&self.mstore, &b).0) == Some(mode) {
+            return false;
+        }
+        state.status = SupervisorStatus::Watching;
+        state.reason.clear();
+        self.save(block_id, generation, state);
+        true
+    }
+
+    /// The judgement under the tripwire (spec §8): a continue into a release, a deploy to production, a deletion, a payment,
+    /// a secret or mail as the person is a stop for them. Best effort: it reads the agent's last words, what the judge wrote
+    /// and the titles of the tasks it holds.
+    fn hold_at_tripwire(judged: Option<&mut Judgement>, digest: &str, held: &[task_facts::HeldTask]) {
+        let Some(j) = judged.filter(|j| j.verdict == Verdict::Continue) else { return };
+        let text = format!("{}\n{}\n{}\n{}", policy::last_words(digest), j.reason, j.next, task_facts::titles(held));
+        if let Some(what) = policy::tripwire(&text) {
+            j.held_for_you(what);
+        }
+    }
+
+    /// Say the continuation waits `wait` seconds, then send it unless something has taken the pane over.
+    #[allow(clippy::too_many_arguments)]
+    fn continue_later(
+        self: &Arc<Self>,
+        wait: u32,
+        block_id: &str,
+        generation: u64,
+        state: &mut SupervisorState,
+        (action, verdict, next): (Action, Option<Verdict>, String),
+        (mode, facts): (SupervisorMode, TurnFacts),
+        notify: bool,
+        trigger: Option<TriggerKind>,
+    ) {
+        let reason = if let Action::Continue { reason, .. } = &action { reason.clone() } else { String::new() };
+        state.status = SupervisorStatus::Waiting;
+        state.reason = format!("{}{wait} s wait: {reason}", pacing::WAIT_PREFIX);
+        self.save(block_id, generation, state);
+        let sup = self.clone();
+        let block_id = block_id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(u64::from(wait))).await;
+            sup.continue_after_wait(&block_id, generation, mode, action, verdict, next, facts, notify, trigger).await;
+        });
     }
 
     /// The end of a continuation's wait: send it unless something has taken the pane over.
@@ -624,7 +672,7 @@ impl Supervisor {
         let over = WaitOver {
             superseded: !self.is_current(block_id, generation),
             switched_off: !settings::enabled(),
-            mode_changed: block.as_ref().map(|b| SupervisorMode::from_meta(&b.meta)) != Some(mode),
+            mode_changed: block.as_ref().map(|b| task_facts::mode_in_force(&self.mstore, b).0) != Some(mode),
             turn_running: turn_active(block_id),
             // The turn ended at `facts.now_ms`: a Stop since then counts, however early in the wait.
             stopped: super::stopped_by_user(block_id) || super::stopped_since(block_id, facts.now_ms),
@@ -633,7 +681,7 @@ impl Supervisor {
         if let Some(why) = over.drop_reason() {
             // A newer request owns the pane and its state. Otherwise this one's "continuing in ..."
             // line is cleared here: a Stop is recorded as one, the rest say why it was not sent.
-            if over.superseded || over.mode_changed {
+            if over.superseded {
                 return;
             }
             let Some(block) = block else { return };
@@ -719,7 +767,7 @@ impl Supervisor {
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::NoVerdict => self.notify_finished(block_id, trigger),
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict => self.notify_finished(block_id, trigger),
         }
     }
 
@@ -787,11 +835,11 @@ impl Supervisor {
         self.mstore
             .with_tx(|tx| {
                 let mut block = tx.must_get::<Block>(block_id)?;
+                // Off is kept as set, so the default for a worker holding a task (`supervisor:autoworkers`) does not take it back.
+                block.meta.insert(META_MODE.to_string(), serde_json::Value::String(mode.as_str().to_string()));
                 if mode == SupervisorMode::Off {
-                    block.meta.remove(META_MODE);
                     block.meta.remove(control::META_SET_BY);
                 } else {
-                    block.meta.insert(META_MODE.to_string(), serde_json::Value::String(mode.as_str().to_string()));
                     block.meta.insert(control::META_SET_BY.to_string(), by.to_value());
                 }
                 block.meta.insert(META_STATE.to_string(), value);
@@ -861,7 +909,7 @@ impl Supervisor {
     /// Record `text` in the history and the decision log of a supervised pane (a mute or a limit changed). An evaluation in
     /// flight gives way: what it would send was judged under what was in force before.
     fn note(&self, block_id: &str, block: &Block, text: String, now_ms: u64) {
-        let mode = SupervisorMode::from_meta(&block.meta);
+        let mode = task_facts::mode_in_force(&self.mstore, block).0;
         if mode == SupervisorMode::Off {
             return;
         }

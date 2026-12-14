@@ -33,13 +33,15 @@ pub const KEY_JUDGE: &str = "supervisor:judge";
 pub const KEY_JUDGE_ROUTE: &str = "supervisor:judge:route";
 pub const KEY_JUDGE_MODEL: &str = "supervisor:judge:model";
 pub const KEY_JUDGE_LOCAL: &str = "supervisor:judge:local";
+/// `supervisor:autoworkers`: a worker or specialist that holds a Kanban task is supervised in Steady while it holds it.
+pub const KEY_AUTOWORKERS: &str = "supervisor:autoworkers";
 pub const KEY_NOTIFY_NEEDS_YOU: &str = "supervisor:notify:needsyou";
 pub const KEY_NOTIFY_LIMIT: &str = "supervisor:notify:limit";
 pub const KEY_NOTIFY_FAILED: &str = "supervisor:notify:failed";
 pub const KEY_NOTIFY_DONE: &str = "supervisor:notify:done";
 
 /// Every key the Supervisor reads, for callers that watch for a change.
-pub const KEYS: [&str; 18] = [
+pub const KEYS: [&str; 19] = [
     KEY_ENABLED,
     KEY_STEADY_CONTINUATIONS,
     KEY_STEADY_MINUTES,
@@ -54,6 +56,7 @@ pub const KEYS: [&str; 18] = [
     KEY_JUDGE_ROUTE,
     KEY_JUDGE_MODEL,
     KEY_JUDGE_LOCAL,
+    KEY_AUTOWORKERS,
     KEY_NOTIFY_NEEDS_YOU,
     KEY_NOTIFY_LIMIT,
     KEY_NOTIFY_FAILED,
@@ -74,6 +77,7 @@ const DEFAULT_DAILY: u32 = 400;
 const DEFAULT_DAILY_AGENT: u32 = 60;
 const DEFAULT_JUDGE: &str = "auto";
 const DEFAULT_NOTIFY: bool = true;
+const DEFAULT_AUTOWORKERS: bool = true;
 
 /// Bounds a value is clamped to (a hand edit can be anything).
 const CONTINUATIONS_RANGE: (u32, u32) = (1, 100);
@@ -106,6 +110,8 @@ pub struct SupervisorSettings {
     /// Judge calls across every pane in a day, and for one agent in a day (0 is no cap).
     pub daily: u32,
     pub daily_agent: u32,
+    /// A worker or specialist holding a Kanban task is in Steady while it holds it (when nobody set its mode).
+    pub autoworkers: bool,
     pub notify_needs_you: bool,
     pub notify_limit: bool,
     pub notify_failed: bool,
@@ -138,6 +144,7 @@ impl Default for SupervisorSettings {
             hourly: DEFAULT_HOURLY,
             daily: DEFAULT_DAILY,
             daily_agent: DEFAULT_DAILY_AGENT,
+            autoworkers: DEFAULT_AUTOWORKERS,
             notify_needs_you: DEFAULT_NOTIFY,
             notify_limit: DEFAULT_NOTIFY,
             notify_failed: DEFAULT_NOTIFY,
@@ -187,6 +194,7 @@ impl SupervisorSettings {
             hourly: number(config, KEY_HOURLY, DEFAULT_HOURLY, HOURLY_RANGE),
             daily: number(config, KEY_DAILY, DEFAULT_DAILY, DAILY_RANGE),
             daily_agent: number(config, KEY_DAILY_AGENT, DEFAULT_DAILY_AGENT, DAILY_RANGE),
+            autoworkers: config.extra_bool(KEY_AUTOWORKERS).unwrap_or(DEFAULT_AUTOWORKERS),
             notify_needs_you: config.extra_bool(KEY_NOTIFY_NEEDS_YOU).unwrap_or(DEFAULT_NOTIFY),
             notify_limit: config.extra_bool(KEY_NOTIFY_LIMIT).unwrap_or(DEFAULT_NOTIFY),
             notify_failed: config.extra_bool(KEY_NOTIFY_FAILED).unwrap_or(DEFAULT_NOTIFY),
