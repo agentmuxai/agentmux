@@ -54,9 +54,12 @@ pub(super) fn client_aad(provider: &str) -> String {
 
 /// A store without the connector schema (the per-channel fallback, or an older file) has no
 /// `db_connector_tokens` table. That is "no sealed row", not an error: the OS store stays in use.
+fn missing_table_sqlite(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(_, Some(msg)) if msg.contains("no such table"))
+}
+
 fn is_missing_table(e: &StoreError) -> bool {
-    matches!(e, StoreError::Sqlite(rusqlite::Error::SqliteFailure(_, Some(msg))) if msg.contains("no such table"))
-        || e.to_string().contains("no such table")
+    matches!(e, StoreError::Sqlite(sql) if missing_table_sqlite(sql)) || e.to_string().contains("no such table")
 }
 
 fn open_row(row_id: &str, aad: &str, sealed: &[u8]) -> Result<String, StoreError> {
@@ -134,7 +137,7 @@ impl Store {
         );
         match written {
             Ok(_) => Ok(true),
-            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(false),
+            Err(e) if missing_table_sqlite(&e) => Ok(false),
             Err(e) => Err(e.into()),
         }
     }
@@ -152,7 +155,7 @@ impl Store {
         );
         match written {
             Ok(changed) => Ok(changed > 0),
-            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(false),
+            Err(e) if missing_table_sqlite(&e) => Ok(false),
             Err(e) => Err(e.into()),
         }
     }
@@ -161,7 +164,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         match conn.execute("DELETE FROM db_connector_tokens WHERE account_id = ?1", params![row_id]) {
             Ok(_) => Ok(()),
-            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(()),
+            Err(e) if missing_table_sqlite(&e) => Ok(()),
             Err(e) => Err(e.into()),
         }
     }
@@ -175,7 +178,7 @@ impl Store {
         );
         match counted {
             Ok(n) => Ok(n > 0),
-            Err(e) if is_missing_table(&StoreError::Sqlite(e)) => Ok(false),
+            Err(e) if missing_table_sqlite(&e) => Ok(false),
             Err(e) => Err(e.into()),
         }
     }
