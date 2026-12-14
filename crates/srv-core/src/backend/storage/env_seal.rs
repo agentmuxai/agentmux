@@ -1,0 +1,226 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! An agent's environment (`env` content: `KEY=VALUE` lines, see `backend::agent_env`) is sealed at
+//! rest with the Vault key whenever it holds a value, so a key typed into My Agents does not sit in
+//! `objects.db`, in its WAL, or in the shared definition record as readable text.
+//!
+//! **Where it lives.** The sealed text is kept in the same `content` cell, as
+//! `agentmux-sealed-env:1:<hex>`: that is what lets the copy of the definition kept in the shared
+//! registry (read by every channel) carry the sealed form too, with no second column to keep in step.
+//! The hex is [`seal::seal`]'s ChaCha20-Poly1305 output, a random nonce and an AAD of
+//! `agent-env:<agent id>`, so a sealed environment moved to another agent's row does not open.
+//!
+//! **Reads unseal, writes seal.** [`Store::agent_content_get`] and [`Store::agent_content_get_all`]
+//! return the plain text and [`Store::agent_content_set`] seals it, so the editor, `Agents env_get`
+//! and `env_set`, a launch and a template copy see no difference. The Vault key is read from the
+//! copy this process already holds ([`seal::cached`]), never from the OS: a launch or an edit must
+//! not wait on a keychain. A write made before the key is held stays plain, and the boot pass
+//! ([`Store::seal_agent_envs`]) seals it.
+//!
+//! **Boot pass.** Seals every environment still holding a value, opens each back and compares it
+//! before the plain text is replaced (a row it cannot seal stays exactly as it was), refreshes the
+//! shared definition record of each so the registry file holds the sealed form too, then rewrites
+//! the database with `secure_delete` on (`VACUUM`, and a truncating WAL checkpoint) so the old text
+//! does not survive in a free page or a WAL frame. A marker row records that the rewrite finished;
+//! one that could not run is retried at the next start.
+//!
+//! **What stays readable.** An environment with only comments, blank lines, empty values and
+//! `vault:<id>` references holds nothing to protect and stays plain; so does a row the boot pass
+//! could not seal (no key). A line a person comments out that looks like a secret counts as a value.
+
+use rusqlite::params;
+
+use super::error::StoreError;
+use super::seal_boot::{
+    boot_key, clear_compacted_in, compaction_marker_in, mark_compacted_in, rewrite_database, secure_delete, set_secure_delete, ENV_MARKER_TABLE,
+};
+use super::store::Store;
+
+use crate::backend::agent_env::{self, Line};
+use crate::backend::vault::seal::{self, Parts};
+
+use std::collections::BTreeMap;
+
+/// The start of a sealed environment in the `content` cell.
+const ENVELOPE_PREFIX: &str = "agentmux-sealed-env:1:";
+
+/// What [`seal::seal`] binds an environment to: its agent. A sealed environment moved to another
+/// agent's row does not open.
+fn env_aad(agent_id: &str) -> String {
+    format!("agent-env:{agent_id}")
+}
+
+/// Whether `content` is a sealed environment.
+fn is_sealed(content: &str) -> bool {
+    content.starts_with(ENVELOPE_PREFIX)
+}
+
+/// Whether `text` holds something to protect: a `NAME=value` with a value that is not a Vault
+/// reference, or a comment or skipped line that looks like a secret.
+fn holds_value(text: &str) -> bool {
+    text.lines().any(|raw| match agent_env::classify(raw) {
+        Line::Blank => false,
+        Line::Pair { value, .. } => {
+            let value = value.trim();
+            !value.is_empty() && agent_env::vault_ref(value).is_none()
+        }
+        Line::Comment | Line::Ignored => agent_env::looks_like_secret(raw),
+    })
+}
+
+/// Whether a stored `env` cell is plain text the boot pass should seal.
+fn needs_seal(content: &str) -> bool {
+    !is_sealed(content) && holds_value(content)
+}
+
+fn text_parts(text: &str) -> Parts {
+    Parts(BTreeMap::from([("env".to_string(), text.to_string())]))
+}
+
+/// `text` sealed for `agent_id` and written as a cell, after opening it back and comparing: a
+/// sealing fault must never cost an agent its environment.
+fn seal_text(key: &seal::Key, agent_id: &str, text: &str) -> Result<String, String> {
+    let sealed = seal::seal(key, &env_aad(agent_id), &text_parts(text))?;
+    let cell = format!("{ENVELOPE_PREFIX}{}", hex::encode(&sealed));
+    match open_cell(key, agent_id, &cell) {
+        Ok(back) if back == text => Ok(cell),
+        _ => Err("the sealed environment did not open back to what was sealed".to_string()),
+    }
+}
+
+/// The text a sealed `cell` holds for `agent_id`.
+fn open_cell(key: &seal::Key, agent_id: &str, cell: &str) -> Result<String, String> {
+    let hexed = cell.strip_prefix(ENVELOPE_PREFIX).ok_or_else(|| "not a sealed environment".to_string())?;
+    let bytes = hex::decode(hexed).map_err(|_| format!("the sealed environment of {agent_id} is damaged"))?;
+    let parts = seal::open(key, &env_aad(agent_id), &bytes)?;
+    parts.get("env").map(str::to_string).ok_or_else(|| format!("the sealed environment of {agent_id} holds no text"))
+}
+
+/// What to store for `content` of `content_type`: the sealed cell when this is an environment with
+/// a value and the Vault key is already held, else `content` as it is (the boot pass seals it).
+pub(super) fn cell_for_storage(agent_id: &str, content_type: &str, content: &str) -> String {
+    if content_type != agent_env::CONTENT_TYPE || !needs_seal(content) {
+        return content.to_string();
+    }
+    let Some(key) = seal::cached() else {
+        return content.to_string();
+    };
+    match seal_text(&key, agent_id, content) {
+        Ok(cell) => cell,
+        Err(e) => {
+            tracing::warn!(agent_id, error = %e, "identity: an agent environment could not be sealed; it stays plain until the next start");
+            content.to_string()
+        }
+    }
+}
+
+/// The text a stored `content` cell stands for: unchanged unless it is a sealed environment, which
+/// is opened with the key this process holds. An error means the text can't be read here, never
+/// that it is empty.
+pub(super) fn text_from_storage(agent_id: &str, content_type: &str, stored: String) -> Result<String, StoreError> {
+    if content_type != agent_env::CONTENT_TYPE || !is_sealed(&stored) {
+        return Ok(stored);
+    }
+    let Some(key) = seal::cached() else {
+        tracing::warn!(agent_id, "identity: an agent environment is sealed with the Vault key, which is not available here; it is not read");
+        return Err(StoreError::Other(format!("the environment of {agent_id} is sealed with the Vault key, which is not available")));
+    };
+    open_cell(&key, agent_id, &stored).map_err(StoreError::Other)
+}
+
+impl Store {
+    /// Seals every agent environment still held as readable text with the Vault key. Called once per
+    /// boot on the channel's object store, after the shared definition registry is attached and
+    /// before anything reads an environment. Returns how many it sealed: 0 when there was nothing to
+    /// do or the key is unavailable, which leaves every row as it was. See the module doc.
+    pub fn seal_agent_envs(&self, vault: &Store) -> Result<usize, StoreError> {
+        let rows = self.env_cells()?;
+        let plaintext = rows.iter().filter(|(_, c)| needs_seal(c)).count() as i64;
+        let sealed = rows.iter().filter(|(_, c)| is_sealed(c)).count() as i64;
+        let key = boot_key(vault, plaintext, sealed, "agent environments");
+        self.seal_agent_envs_with_key(key.as_ref())
+    }
+
+    /// Every agent's `env` cell, as stored.
+    fn env_cells(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT agent_id, content FROM db_agent_content WHERE content_type = ?1")?;
+        let rows = stmt.query_map(params![agent_env::CONTENT_TYPE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// [`Self::seal_agent_envs`] with the key in hand (or none), so a test can check the no-key path
+    /// without the keychain. The rewrite runs when this pass sealed a row, and again on a later start
+    /// that finds the marker unset: a VACUUM that couldn't run is retried instead of forgotten.
+    fn seal_agent_envs_with_key(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
+        let pending: Vec<(String, String)> = self.env_cells()?.into_iter().filter(|(_, c)| needs_seal(c)).collect();
+        let mut sealed_ids: Vec<String> = Vec::new();
+        {
+            let conn = self.conn.lock().unwrap();
+            // secure_delete is a persistent setting, so it is put back the way it was.
+            let prior = secure_delete(&conn)?;
+            let mut changed_setting = false;
+            if let (false, Some(key)) = (pending.is_empty(), key) {
+                set_secure_delete(&conn, 1)?;
+                changed_setting = prior != 1;
+                for (agent_id, text) in &pending {
+                    let cell = match seal_text(key, agent_id, text) {
+                        Ok(cell) => cell,
+                        Err(e) => {
+                            tracing::warn!(agent_id, error = %e, "identity: an agent environment could not be sealed; it stays as it was");
+                            continue;
+                        }
+                    };
+                    // The text is part of the WHERE, so a row edited since this pass read it is never
+                    // replaced by a sealed copy of the older text.
+                    match conn.execute(
+                        "UPDATE db_agent_content SET content = ?3 WHERE agent_id = ?1 AND content_type = ?4 AND content = ?2",
+                        params![agent_id, text, cell, agent_env::CONTENT_TYPE],
+                    ) {
+                        Ok(n) if n > 0 => sealed_ids.push(agent_id.clone()),
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(agent_id, error = %e, "identity: an agent environment could not be stored sealed; it stays as it was"),
+                    }
+                }
+            }
+            let sealed_total: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM db_agent_content WHERE content_type = ?1 AND instr(content, ?2) = 1",
+                params![agent_env::CONTENT_TYPE, ENVELOPE_PREFIX],
+                |r| r.get(0),
+            )?;
+            let marker = compaction_marker_in(&conn, ENV_MARKER_TABLE)?;
+            if !sealed_ids.is_empty() || (marker == 0 && sealed_total > 0) {
+                if prior != 1 {
+                    changed_setting = true;
+                }
+                if !sealed_ids.is_empty() {
+                    // A pass that sealed rows describes a file the earlier marker does not: clear it first,
+                    // so a rewrite that does not run is retried at the next start.
+                    if let Err(e) = clear_compacted_in(&conn, ENV_MARKER_TABLE) {
+                        tracing::warn!(error = %e, "identity: the environment seal marker could not be cleared; a failed rewrite may not be retried");
+                    }
+                }
+                if let Err(e) = set_secure_delete(&conn, 1).and_then(|()| rewrite_database(&conn)) {
+                    tracing::warn!(error = %e, "identity: the agent environments are sealed, but the database could not be rewritten; the next start retries");
+                } else if let Err(e) = mark_compacted_in(&conn, ENV_MARKER_TABLE) {
+                    tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
+                }
+            }
+            if changed_setting {
+                if let Err(e) = set_secure_delete(&conn, prior) {
+                    tracing::warn!(error = %e, "identity: the database's secure_delete setting could not be put back");
+                }
+            }
+        }
+        // The shared definition record carries the same cell: rewrite it so the registry file holds the sealed form.
+        for agent_id in &sealed_ids {
+            self.registry_def_refresh_if_mirrored(agent_id);
+        }
+        Ok(sealed_ids.len())
+    }
+}
+
+#[cfg(test)]
+#[path = "env_seal_tests.rs"]
+mod tests;

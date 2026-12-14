@@ -132,14 +132,21 @@ pub(super) fn reconcile_registries(mstore_raw: &Store) {
     }
 }
 
-/// Seals the agent identity tokens still held in plaintext, then attaches the token index they are
-/// read through. Runs after the identity store is open: the first seals with the Vault key, which
+/// Seals the agent identity tokens and agent environments still held in plaintext, then attaches the token index
+/// the tokens are read through. Runs after the identity store is open: the first seals with the Vault key, which
 /// may be made only while that store's Vault has no entries.
 pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &Store) {
     match crate::boot_timing::time("seal_agent_tokens", || mstore_raw.seal_agent_tokens(identity_store)) {
         Ok(0) => {}
         Ok(sealed) => tracing::info!(sealed, "identity: agent tokens sealed with the Vault key"),
         Err(e) => tracing::warn!(error = %e, "identity: the agent tokens could not be sealed; they stay as they are"),
+    }
+    // The same for the environments agents launch with: a key typed into My Agents is sealed, and the shared
+    // definition record is rewritten with the sealed form, before anything reads an environment.
+    match crate::boot_timing::time("seal_agent_envs", || mstore_raw.seal_agent_envs(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "identity: agent environments sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "identity: the agent environments could not be sealed; they stay as they are"),
     }
     // Identity M4a: token → UID for request attribution, on this channel's
     // object store only (spec §6.5.3).
