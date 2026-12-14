@@ -118,16 +118,25 @@ pub enum Outcome {
     Superseded,
 }
 
+/// The turn a judgement is about, as the prompt tells it.
+pub struct Turn<'a> {
+    pub mode: SupervisorMode,
+    /// The end of the agent's conversation.
+    pub digest: &'a str,
+    /// Continuations in a row so far, and the limit this agent has.
+    pub continuations: u32,
+    pub limit: u32,
+}
+
+impl<'a> Turn<'a> {
+    pub fn new(mode: SupervisorMode, digest: &'a str, state: &super::SupervisorState, facts: &super::policy::TurnFacts) -> Self {
+        Turn { mode, digest, continuations: state.continuations, limit: facts.limits_for(mode).continuations }
+    }
+}
+
 /// Ask the judge about `block_id`'s turn, on the runner `target` names. `generation` must increase per pane.
-pub async fn judge(
-    mstore: &Store,
-    block_id: &str,
-    generation: u64,
-    mode: SupervisorMode,
-    digest: &str,
-    continuations: u32,
-    target: &JudgeTarget,
-) -> Outcome {
+pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<'_>, target: &JudgeTarget) -> Outcome {
+    let mode = turn.mode;
     let Some(mut slot) = call::admit(&purpose::SUPERVISOR_VERDICT, block_id, generation).await else {
         return Outcome::Superseded;
     };
@@ -141,7 +150,7 @@ pub async fn judge(
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
         return Outcome::NoVerdict;
     };
-    let prompt = build_prompt(mode, digest, continuations, mode.limits().continuations);
+    let prompt = build_prompt(mode, turn.digest, turn.continuations, turn.limit);
     let verdict_of = |raw: &str| judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()));
     let (cancel, timeout) = (slot.cancellation(), slot.timeout());
     let reply = match &target.ask {

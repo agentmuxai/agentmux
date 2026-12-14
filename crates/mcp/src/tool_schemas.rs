@@ -834,6 +834,29 @@ pub(crate) const NOTIFY_TOOL: &str = r#"{
   }
 }"#;
 
+/// Supervisor: read and set the Supervisor for yourself and the agents you lead
+/// (docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 6).
+pub(crate) const SUPERVISOR_TOOL: &str = r#"{
+  "name": "Supervisor",
+  "description": "Read and set the Supervisor, which judges an agent's finished turns and continues it on its own (Steady: when it stops short or checks in; Drive: it pushes on). Every call takes an action. status: the agent's mode, who set it (self, lead or person), its run, its last decisions, a mute, its limits, and the fleet's caps; for yourself, or for an agent you lead (agent). set_mode: off, steady or drive, for yourself or an agent you lead; what your lead or the person set can't be changed by a lower rank (SET_BY_HIGHER), and a lead can't override the person. decisions: the durable decision log, newest first (limit up to 200, since_ms). mute: no judging or nudging for minutes (1 to 240; 0 lifts it), for yourself or an agent you lead. limits: its lead only; continuations, minutes (how long a run may last) and daily (judge calls a day), each lower than the fleet's; 0 clears one, clear: true clears all. The Supervisor never approves a prompt waiting for the person. The fleet's default mode and budgets are the person's settings. Everything you do here is recorded as you.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action":        { "type": "string", "enum": ["status", "set_mode", "decisions", "mute", "limits"], "description": "What to do" },
+      "agent":         { "type": "string", "description": "An agent you lead, by id or slug (default yourself)" },
+      "mode":          { "type": "string", "enum": ["off", "steady", "drive"], "description": "set_mode: the mode" },
+      "minutes":       { "type": "integer", "description": "mute: how long, 1 to 240 (0 lifts it). limits: the longest a run may last (0 clears)" },
+      "reason":        { "type": "string", "description": "mute: why, in a few words" },
+      "limit":         { "type": "integer", "description": "decisions: how many (default 50, at most 200)" },
+      "since_ms":      { "type": "integer", "description": "decisions: only those at or after this time (unix ms)" },
+      "continuations": { "type": "integer", "description": "limits: continuations in a row, 1 to 100 (0 clears)" },
+      "daily":         { "type": "integer", "description": "limits: judge calls about it in a day (0 clears)" },
+      "clear":         { "type": "boolean", "description": "limits: clear all of its own limits" }
+    },
+    "required": ["action"]
+  }
+}"#;
+
 /// Zoom: read and set the zoom of the panes in the agent's own tab and of its own window's chrome
 /// (docs/specs/SPEC_MUXAPI_ZOOM_2026_11_24.md). Short: every agent is shown it.
 pub(crate) const ZOOM_TOOL: &str = r#"{
@@ -1009,6 +1032,7 @@ pub(crate) const ADVERTISED: &[&str] = &[
     ZOOM_TOOL,
     NOTIFY_TOOL,
     MOVE_IN_TOOL,
+    SUPERVISOR_TOOL,
 ];
 
 /// [`ADVERTISED`] parsed for the `tools/list` answer.

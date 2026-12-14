@@ -16,6 +16,7 @@
 //! docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
 
 pub mod caps;
+pub mod control;
 pub mod judge;
 pub mod message;
 pub mod pacing;

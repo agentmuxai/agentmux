@@ -16,6 +16,7 @@ fn facts(trigger: Option<TriggerKind>) -> TurnFacts {
         reply: "r1".to_string(),
         now_ms: 1_000_000,
         unavailable: None,
+        limits: None,
     }
 }
 
@@ -930,4 +931,108 @@ fn the_new_settings_are_watched_and_have_the_defaults_the_spec_gives() {
     }
     let defaults = SupervisorSettings::default();
     assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (400, 60, 60));
+}
+
+fn by(rank: control::Rank, name: &str) -> control::SetBy {
+    control::SetBy { rank, by: name.to_string(), at_ms: 1 }
+}
+
+fn meta_of_pane(store: &Store, pane: &str) -> crate::backend::obj::MetaMapType {
+    store.get::<crate::backend::obj::Block>(pane).unwrap().unwrap().meta
+}
+
+/// A mode the person set is theirs: neither the agent itself nor its lead can switch it off or change it. One an agent set
+/// for itself it may take back, and its lead may change.
+#[tokio::test]
+async fn a_lower_rank_cannot_change_a_mode_a_higher_rank_set() {
+    use control::Rank;
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-ranked");
+
+    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("an agent puts itself in Steady");
+    let meta = meta_of_pane(&store, &pane);
+    assert_eq!(control::SetBy::from_meta(&meta).map(|s| (s.rank, s.by)), Some((Rank::Own, "worker".to_string())));
+    sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.expect("its lead may change what it set");
+
+    let err = sup.set_mode_by(&pane, SupervisorMode::Off, by(Rank::Own, "worker")).await.unwrap_err();
+    assert!(err.contains("SET_BY_HIGHER") && err.contains("its lead"), "{err}");
+    assert_eq!(SupervisorMode::from_meta(&meta_of_pane(&store, &pane)), SupervisorMode::Drive, "refused: nothing changed");
+
+    sup.set_mode(&pane, SupervisorMode::Steady).await.expect("the person may change anything");
+    assert_eq!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).map(|s| s.rank), Some(Rank::Person));
+    assert!(sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.is_err(), "a lead cannot override the person");
+    assert!(sup.set_mode_by(&pane, SupervisorMode::Off, by(Rank::Own, "worker")).await.is_err());
+
+    sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
+    assert!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).is_none(), "off holds nobody's setting");
+    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("with nothing on, an agent may turn itself on");
+
+    let log = store.supervisor_log_list(Some("agent-ranked"), 0, 20).unwrap();
+    assert!(log.iter().any(|r| r.reason == "Set to Steady by the agent itself."), "{:?}", log.iter().map(|r| &r.reason).collect::<Vec<_>>());
+    assert!(log.iter().any(|r| r.reason == "Set to Drive by its lead."));
+}
+
+/// A mute a lead set is the lead's to lift; the agent can mute itself but not lift its lead's mute.
+#[tokio::test]
+async fn a_mute_is_held_by_the_rank_that_set_it_and_stops_the_judge() {
+    use control::Rank;
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-muted");
+    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.unwrap();
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    assert!(!sup.muted(&pane, 1, &block, SupervisorMode::Steady, now), "not muted yet");
+
+    let mute = sup.mute(&pane, 30, &by(Rank::Lead, "boss"), "  building   the\nrelease ").unwrap().expect("muted");
+    assert_eq!((mute.rank, mute.reason.as_str()), (Rank::Lead, "building the release"));
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    assert!(sup.muted(&pane, 1, &block, SupervisorMode::Steady, now), "muted: nothing is judged");
+    assert!(!sup.muted(&pane, 1, &block, SupervisorMode::Steady, now + 31 * 60_000), "over after its time");
+
+    let err = sup.mute(&pane, 0, &by(Rank::Own, "worker"), "").unwrap_err();
+    assert!(err.contains("MUTED_BY_HIGHER"), "{err}");
+    assert!(sup.mute(&pane, 5, &by(Rank::Own, "worker"), "").is_err(), "nor shorten it");
+    assert_eq!(sup.mute(&pane, 0, &by(Rank::Lead, "boss"), "").unwrap(), None, "its lead lifts it");
+    assert!(control::Mute::active_in(&meta_of_pane(&store, &pane), now).is_none());
+    let own = sup.mute(&pane, 10, &by(Rank::Own, "worker"), "waiting on a build").unwrap().unwrap();
+    assert_eq!(own.rank, Rank::Own);
+    let reasons: Vec<String> = store.supervisor_log_list(Some("agent-muted"), 0, 20).unwrap().into_iter().map(|r| r.reason).collect();
+    assert!(reasons.iter().any(|r| r.starts_with("Muted for 30 more minutes by its lead: building the release")), "{reasons:?}");
+    assert!(reasons.contains(&"No longer muted.".to_string()));
+}
+
+/// A lead's limits for one agent are kept in its meta, and an empty set clears them.
+#[tokio::test]
+async fn a_leads_limits_are_kept_for_the_agent_and_cleared_when_empty() {
+    use control::{AgentLimits, Rank};
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-limited");
+    sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.unwrap();
+    let limits = AgentLimits { continuations: Some(3), minutes: Some(20), daily: Some(10) };
+    sup.set_limits(&pane, limits, &by(Rank::Lead, "boss")).unwrap();
+    assert_eq!(AgentLimits::from_meta(&meta_of_pane(&store, &pane)), Some(limits));
+    sup.set_limits(&pane, AgentLimits::default(), &by(Rank::Lead, "boss")).unwrap();
+    assert_eq!(AgentLimits::from_meta(&meta_of_pane(&store, &pane)), None);
+    let reasons: Vec<String> = store.supervisor_log_list(Some("agent-limited"), 0, 20).unwrap().into_iter().map(|r| r.reason).collect();
+    assert!(reasons.contains(&"Limits set by its lead: 3 continuations, 20 minutes, 10 judge calls a day.".to_string()), "{reasons:?}");
+}
+
+/// An agent's own limits, being lower than the settings', are what stops it.
+#[test]
+fn a_leads_lower_limit_stops_a_run_the_settings_would_let_go_on() {
+    let own = control::AgentLimits { continuations: Some(2), ..Default::default() };
+    let facts_with = TurnFacts { limits: Some(own.applied_to(SupervisorMode::Drive.limits())), ..facts(Some(TriggerKind::Supervisor)) };
+    let mut state = running(SupervisorMode::Drive);
+    state.continuations = 2;
+    let action = policy::decide(&state, SupervisorMode::Drive, Some((Verdict::Continue, "Keep going.")), &facts_with);
+    assert!(matches!(&action, Action::Pause(why) if why.contains("2 continuations in a row")), "{action:?}");
+    let no_override = policy::decide(&state, SupervisorMode::Drive, Some((Verdict::Continue, "Keep going.")), &facts(Some(TriggerKind::Supervisor)));
+    assert!(matches!(no_override, Action::Continue { n: 3, .. }), "the settings' Drive limit is 15");
+    assert_eq!(facts_with.limits_for(SupervisorMode::Drive).continuations, 2);
 }
