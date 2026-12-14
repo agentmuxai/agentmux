@@ -298,23 +298,31 @@ fn no_model_provider(ev: &Evidence<'_>) -> Option<AgentFailure> {
     None
 }
 
+/// What GitHub Copilot answers (HTTP 403) when the account is signed in but its plan does not include a feature the
+/// session asked for (Connected Connectors on a plan without them). The sign-in worked: the person has nothing to
+/// sign in to again.
+const COPILOT_FEATURE_REFUSAL: &str = "unauthorized: not authorized to use this copilot feature";
+
 /// The API rejected the credentials.
 fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
-    if ev.hay.contains("authentication_error")
-        || ev.hay.contains("authentication_failed")
-        || ev.hay.contains("invalid authentication")
-        || ev.hay.contains("invalid api key")
-        || ev.hay.contains("invalid x-api-key")
-        || ev.hay.contains("unauthorized")
-        || ev.hay.contains("please run /login")
+    // The words "unauthorized" in a feature refusal are not a rejected credential: leave them out of the match, so a
+    // real rejection beside them still counts.
+    let hay = ev.hay.replace(COPILOT_FEATURE_REFUSAL, "");
+    if hay.contains("authentication_error")
+        || hay.contains("authentication_failed")
+        || hay.contains("invalid authentication")
+        || hay.contains("invalid api key")
+        || hay.contains("invalid x-api-key")
+        || hay.contains("unauthorized")
+        || hay.contains("please run /login")
         // A harness that refuses its first session until it has a sign-in (Pi: -32000 "Authentication required"), not
         // a proxy asking for the person's own credentials (HTTP 407).
-        || (ev.hay.contains("authentication required") && !ev.hay.contains("proxy authentication required"))
+        || (hay.contains("authentication required") && !hay.contains("proxy authentication required"))
         // A login whose session ended: "Failed to authenticate: OAuth session expired and could not be
         // refreshed", also as the cause of "Prompt is too long · automatic compaction failed: …".
-        || ev.hay.contains("failed to authenticate")
-        || ev.hay.contains("oauth session expired")
-        || mentions_http_status(&ev.hay, "401")
+        || hay.contains("failed to authenticate")
+        || hay.contains("oauth session expired")
+        || mentions_http_status(&hay, "401")
     {
         return Some(ev.failure(
             FailureClass::Auth,
