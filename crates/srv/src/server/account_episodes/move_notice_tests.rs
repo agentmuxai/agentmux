@@ -86,3 +86,22 @@ fn only_a_completed_turn_ends_the_notice() {
     assert_eq!(completed_turn(Some(&turn("completed", "system"))), None, "AgentMux's own turn");
     assert_eq!(completed_turn(None), None);
 }
+
+/// An upgrading install: the previous client recorded which move it had already lived through
+/// (`agent:last_completed_turn`), so srv clears that move at start instead of letting the panel say it again; a move
+/// newer than that record is still news.
+#[tokio::test]
+async fn a_move_the_previous_client_saw_through_is_cleared_at_start() {
+    let state = test_state();
+    let moved_at = agentmux_common::time::now_ms_u64();
+    let block = pane_with_move(&state, moved_at).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[(switch::META_LAST_COMPLETED_TURN, json!(moved_at + 1_000))]);
+    switch::migrate_completed_moves(&state);
+    assert!(notice(&state, &block).map_or(true, |v| v.is_null()), "a lived-through move is cleared at start");
+
+    let later = pane_with_move(&state, moved_at + 2_000).await;
+    crate::server::prep::set_block_meta(&state, &[later.as_str()], &[(switch::META_LAST_COMPLETED_TURN, json!(moved_at + 1_000))]);
+    switch::migrate_completed_moves(&state);
+    assert_eq!(notice(&state, &later).expect("still the move")["to"], json!("new"), "a newer move stays news");
+    cleanup(&[&block, &later]);
+}

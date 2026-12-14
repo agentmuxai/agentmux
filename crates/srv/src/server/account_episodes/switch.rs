@@ -38,6 +38,30 @@ const META_PENDING_BY: &str = "agent:pending_account_by";
 /// ([`clear_move_after_turn`]).
 pub const META_ACCOUNT_MOVE: &str = "agent:account_move";
 
+/// The pane's own record of its last completed turn, written by the pane up to the release that moved the move
+/// notice's ending into srv ([`clear_move_after_turn`]). Read only by the start-up migration ([`migrate_completed_moves`]),
+/// so an upgrading install does not revive a notice the previous client had already hidden.
+pub const META_LAST_COMPLETED_TURN: &str = "agent:last_completed_turn";
+
+/// A move the pane already lived through under the old client (its `agent:last_completed_turn` is at or after the
+/// move's `at`): clear it once at start, since the pane no longer compares the two. Cheap (one pass over the blocks,
+/// one write per stale notice) and idempotent.
+pub(crate) fn migrate_completed_moves(state: &AppState) {
+    let Ok(blocks) = state.mstore.get_all::<Block>() else {
+        return;
+    };
+    for block in blocks {
+        let at = block.meta.get(META_ACCOUNT_MOVE).and_then(|m| m.get("at")).and_then(serde_json::Value::as_u64);
+        let last = block.meta.get(META_LAST_COMPLETED_TURN).and_then(serde_json::Value::as_u64);
+        let (Some(at), Some(last)) = (at, last) else {
+            continue;
+        };
+        if last >= at {
+            crate::server::prep::set_block_meta(state, &[block.oid.as_str()], &[(META_ACCOUNT_MOVE, serde_json::Value::Null)]);
+        }
+    }
+}
+
 /// The move notice stops being news with the first turn the pane completes on the account it moved to: a turn that
 /// started at or after the move (`at`) ran on the new login, so the person has seen the agent work there. srv does
 /// this, not the pane, so a turn that finishes with no pane open ends the notice too; a turn that started before the

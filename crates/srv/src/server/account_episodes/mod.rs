@@ -204,6 +204,8 @@ pub fn install(state: AppState) {
     if swept > 0 {
         tracing::info!(files = swept, "sign-in: swept materialized files left by a previous run");
     }
+    // A move a pane already lived through under the previous client is cleared before anything reads it.
+    switch::migrate_completed_moves(&state);
     if RUNTIME.set(Runtime { state, episodes: Mutex::new(Episodes::new(baseline)), wake: tokio::sync::Notify::new() }).is_err() {
         return;
     }
