@@ -80,6 +80,13 @@ pub fn key(create: bool) -> Result<Key, String> {
     Ok(key)
 }
 
+/// The key if it has already been read this process, without touching the keychain. A caller that
+/// must not ask (a spawn, a store read) seals only when this answers; the boot pass through
+/// [`key`] is what makes it answer.
+pub fn cached() -> Option<Key> {
+    CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item
 /// another build wrote can't be read here without asking (a `task dev` or unsigned
 /// build sharing the key); the generic advice, to save it again, is wrong for the

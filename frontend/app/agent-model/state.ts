@@ -97,6 +97,12 @@ export interface PendingMessage {
      */
     flushing?: boolean;
     /**
+     * Set by `PendingMessageDelivered`: when srv answered the send of this held message with ok. srv publishes
+     * `agent-message-accepted` before it answers, so a `delivered` entry that is still here, and not `waiting`,
+     * means the event never reached the pane: the pane settles it itself (`usePendingMessageAcceptance`).
+     */
+    delivered?: number;
+    /**
      * Set by `PendingMessageWaiting` (srv's `agent-message-queued`): the message reached srv while the agent's
      * process was still alive, so it waits for that process to end — a running turn, or only a command the model
      * sent to the background — behind `ahead` messages already queued. The panel says so instead of "reaching the
