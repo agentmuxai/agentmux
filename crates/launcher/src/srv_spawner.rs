@@ -37,6 +37,11 @@ use tokio::sync::mpsc;
 
 use crate::data_dir::DataPaths;
 
+/// The credential of the launcher's own notification client: made here and given to srv only, with the same lifetime as `auth_key`.
+fn new_client_key() -> String {
+    format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4())
+}
+
 /// What the launcher learns about srv after it signals ready.
 /// Held by the launcher and used to populate env vars the host reads.
 #[derive(Debug, Clone)]
@@ -57,6 +62,9 @@ pub struct SrvSpawnResult {
     /// struct is held in the launcher's own stack frame across restarts —
     /// see `SrvSpawnResult`'s own doc comment above).
     pub host_reg_secret: String,
+    /// The credential of the launcher's own notification client, made here with the other start-up secrets and given to srv alone
+    /// (not to the host): srv admits it on its websocket route. Same lifetime as `auth_key`.
+    pub client_key: String,
     /// Number of data migrations still pending after the in-process startup run.
     /// Counted by srv at ESTART time (`count_pending_migrations`). Since
     /// SPEC_MIGRATION_SYSTEM_HARDENING Phase 1 a migration *failure* never
@@ -473,6 +481,7 @@ async fn spawn_srv_once(
     // Minted alongside auth_key, same lifetime/reuse rules — see
     // `SrvSpawnResult::host_reg_secret`'s doc comment.
     let host_reg_secret = uuid::Uuid::new_v4().to_string();
+    let client_key = new_client_key();
     let version = env!("CARGO_PKG_VERSION");
     let instance_id = format!("v{}", version);
 
@@ -495,6 +504,7 @@ async fn spawn_srv_once(
     ])
     .env("AGENTMUX_AUTH_KEY", &auth_key)
     .env("AGENTMUX_HOST_REG_SECRET", &host_reg_secret)
+    .env("AGENTMUX_CLIENT_KEY", &client_key)
     // Canonical AGENTMUX_* env vars (INSTANCE_DIR / DATA_DIR /
     // CONFIG_DIR / LOG_DIR / CEF_CACHE_DIR / AGENTS_DIR / INSTANCE_
     // RUNTIME_DIR / SHARED_DIR / RUNTIME_MODE). Replaces the old
@@ -575,6 +585,7 @@ async fn spawn_srv_once(
                     instance_id: parsed.instance_id,
                     auth_key: auth_key_for_estart.clone(),
                     host_reg_secret: host_reg_secret_for_estart.clone(),
+                    client_key: client_key.clone(),
                     pending_migrations: parsed.pending_migrations,
                     started_at: started_at_for_estart.clone(),
                 };

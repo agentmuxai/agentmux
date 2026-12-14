@@ -110,7 +110,15 @@ pub(super) async fn auth_middleware(
             req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
             next.run(req).await
         }
-        Some(key) => admit_grant(&key, req, next).await,
+        Some(key) => match super::window_credential::admits(&key, req.uri().path()) {
+            // The app's own credentials (migration step 1): admitted on their one route as the instance key is.
+            Some(credential) => {
+                req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+                req.extensions_mut().insert(credential);
+                next.run(req).await
+            }
+            None => admit_grant(&key, req, next).await,
+        },
         None => unauthorized(),
     }
 }

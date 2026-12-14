@@ -150,6 +150,7 @@ pub(crate) mod mux_obj_bridge;
 mod websocket;
 mod pane_caller;
 mod ws_register;
+mod window_credential;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
