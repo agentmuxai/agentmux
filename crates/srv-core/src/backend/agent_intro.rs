@@ -188,7 +188,7 @@ mod tests {
         let s = store_with("agent-new", "Lanza", "host");
         for (n, text) in [
             "hello",
-            "A brief from your lead: build the thing described in docs/specs/X.md",
+            "A brief from your lead: build the thing described in the attached spec",
             "The context for this session: ...",
             "Your first session has started. Nothing has been asked yet.",
         ]
