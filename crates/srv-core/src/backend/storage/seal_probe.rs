@@ -330,12 +330,18 @@ mod tests {
             .unwrap();
         }
         assert_eq!(agentmux_home_from_db_path(&db), Some(home.to_path_buf()));
-        let scope = ProbePaths { home_dir: Some(home.to_path_buf()), shared_dir: Some(home.join("shared")), extra: Vec::new() };
-        let ok = probe_paths(&scope, &key).unwrap();
+        let old_db = old_dir.join("objects.db");
+        let files = db_files_under(home);
+        assert!(files.contains(&db) && files.contains(&old_db), "every channel/version store is found: {files:?}");
+        let conn = Connection::open(&db).unwrap();
+        let ok = probe_connection(&conn, &key).unwrap();
         assert_eq!(ok.checked, 1);
         let wrong: seal::Key = zeroize::Zeroizing::new([8u8; 32]);
-        let bad = probe_paths(&scope, &wrong).unwrap();
+        let bad = probe_connection(&conn, &wrong).unwrap();
         assert_eq!(bad.checked, 1);
         assert!(bad.first_failure.is_some(), "a sealed row in another channel/version is checked too");
+        let old_conn = Connection::open(&old_db).unwrap();
+        let old = probe_connection(&old_conn, &wrong).unwrap();
+        assert!(old.passed(), "an older store's tables without a sealed column are plain and pass");
     }
 }
