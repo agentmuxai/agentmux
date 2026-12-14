@@ -81,6 +81,7 @@
 
 // A button whose label is wider than a narrow, zoomed pane wraps its label rather than run off the side (a 277 px pane at
 // 200% has about 128 px of room).
+.in-app-login-url-row button,
 .in-app-login-field-actions button,
 .in-app-login-callback-row button,
 .in-app-login-actions button {
@@ -97,6 +98,8 @@
 .in-app-login-device-code {
     display: block;
     flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: var(--space-2) var(--space-3);
     background-color: var(--tint-2);
     border: 1px solid var(--border-color);
