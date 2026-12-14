@@ -79,11 +79,29 @@ pub fn for_launch_as(store: &Store, entry_id: &str, agent_id: &str, agent_slug: 
     Ok(value)
 }
 
-/// A line of the record for one exchange of the key for a token (`ok`), or for Google's refusing it: written for each exchange,
-/// which is at most one an hour per agent. Nothing is written for an entry that is gone.
-pub fn record_exchange(store: &Store, entry_id: &str, agent_slug: &str, ok: bool) {
+/// What a line of the record says happened to the key an agent's token endpoint signs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signed {
+    /// The key was exchanged for a token.
+    Token,
+    /// Google refused the key.
+    Refused,
+    /// The Vault no longer lets the agent use the key, and the endpoint stopped.
+    Revoked,
+}
+
+/// The activity line for the endpoint stopping because the Vault no longer lets the agent use the key.
+pub const REVOKED: &str = "stopped getting short-lived Google tokens for an agent: the Vault no longer lets it use the key";
+
+/// A line of the record for one exchange of the key for a token, for Google's refusing it, or for the endpoint stopping because the
+/// grant ended: one per exchange, which is at most one an hour per agent. Nothing is written for an entry that is gone from the Vault.
+pub fn record_exchange(store: &Store, entry_id: &str, agent_slug: &str, what: Signed) {
     let Ok(Some(row)) = store.vault_get(entry_id) else { return };
-    let (action, outcome) = if ok { (USED_TO_SIGN, "done") } else { (REFUSED, "failed") };
+    let (action, outcome) = match what {
+        Signed::Token => (USED_TO_SIGN, "done"),
+        Signed::Refused => (REFUSED, "failed"),
+        Signed::Revoked => (REVOKED, "refused"),
+    };
     record_line(store, Line { entry_id: &row.id, label: &row.label, actor: agent_slug, action, target: "", outcome, reason: SIGNED_FOR });
 }
 
@@ -132,13 +150,15 @@ mod tests {
     #[test]
     fn each_exchange_and_each_refusal_leaves_a_line_with_its_reason() {
         let (store, id) = store_with("api-key", "Vertex key", "value");
-        record_exchange(&store, &id, "ani", true);
-        record_exchange(&store, &id, "ani", false);
-        record_exchange(&store, "gone", "ani", true);
+        record_exchange(&store, &id, "ani", Signed::Token);
+        record_exchange(&store, &id, "ani", Signed::Refused);
+        record_exchange(&store, &id, "ani", Signed::Revoked);
+        record_exchange(&store, "gone", "ani", Signed::Token);
         let log = crate::backend::vault::activity(&store, 10).unwrap();
         let line = |action: &str| log.iter().find(|l| l.action == action).unwrap_or_else(|| panic!("no line for {action}"));
         assert_eq!((line(USED_TO_SIGN).actor.as_str(), line(USED_TO_SIGN).outcome.as_str()), ("agent:ani", "done"));
         assert_eq!(line(REFUSED).outcome, "failed");
+        assert_eq!(line(REVOKED).outcome, "refused");
         assert!(line(REFUSED).reason.contains("Vertex tokens"));
         assert!(!log.iter().any(|l| l.entry_id == "gone"), "none for a missing entry");
     }

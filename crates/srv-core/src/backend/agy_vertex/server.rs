@@ -31,10 +31,25 @@ pub enum Exchange {
     Minted,
     /// The key could not be exchanged: Google refused it, or could not be reached.
     Refused,
+    /// The Vault no longer lets the agent use the key: nothing was asked of Google, and nothing more will be.
+    Revoked,
 }
 
 /// Told of every exchange with Google, and of nothing else: never of a token, an assertion or a key.
 pub type Audit = Arc<dyn Fn(Exchange) + Send + Sync>;
+
+/// Asked before every token, cached or not: whether the Vault still lets this agent use the key (`Err` says why not). Closing the
+/// Vault to the agent, archiving or deleting the entry, or tagging it for the person only all end the minting here, at once; a token
+/// already given lives out its hour.
+pub type Gate = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// Why no token was given.
+enum Refusal {
+    /// The Vault no longer lets the agent use the key, or the endpoint has stopped.
+    Revoked,
+    /// The exchange with Google failed.
+    Failed(String),
+}
 
 /// What a minted token is.
 struct Cached {
@@ -54,6 +69,7 @@ pub struct Minter {
     /// does not hold the file does not know where to ask.
     nonce: String,
     audit: Audit,
+    gate: Gate,
     /// Who the transcript withholder holds a token for.
     owner: String,
 }
@@ -65,7 +81,7 @@ fn now() -> u64 {
 impl Minter {
     /// A minter for `account`, exchanging its assertions at `token_uri`. `audit` hears of each exchange; `owner` names the
     /// agent for the transcript withholder, which holds each token until it expires.
-    pub fn new(account: ServiceAccount, token_uri: &str, audit: Audit, owner: &str) -> Arc<Self> {
+    pub fn new(account: ServiceAccount, token_uri: &str, audit: Audit, gate: Gate, owner: &str) -> Arc<Self> {
         let http = crate::http_client::client_with(|b| b.timeout(Duration::from_secs(20)));
         let mut random = [0u8; 16];
         // A failed generator leaves no path: no token is served (`handle_request`).
@@ -78,6 +94,7 @@ impl Minter {
             stopped: AtomicBool::new(false),
             nonce,
             audit,
+            gate,
             owner: owner.to_string(),
         })
     }
@@ -100,10 +117,18 @@ impl Minter {
 
     /// An access token and the seconds it has left: the one minted last when it still has time, else a new one. Nothing once
     /// the endpoint has stopped, however long the exchange took.
-    async fn token(&self) -> Result<(Zeroizing<String>, u64), String> {
+    async fn token(&self) -> Result<(Zeroizing<String>, u64), Refusal> {
         let mut cached = self.cached.lock().await;
         if self.is_stopped() {
-            return Err("the endpoint has stopped".to_string());
+            return Err(Refusal::Revoked);
+        }
+        // The grant is asked again at every request: a revoked agent gets nothing more, from the cache either.
+        if let Err(why) = (self.gate)() {
+            tracing::info!(reason = %why, "the Vertex token endpoint stopped: the Vault no longer lets the agent use the key");
+            self.stopped.store(true, Ordering::SeqCst);
+            *cached = None;
+            (self.audit)(Exchange::Revoked);
+            return Err(Refusal::Revoked);
         }
         let at = now();
         if let Some(c) = cached.as_ref().filter(|c| c.until > at + REFRESH_BEFORE_SECONDS) {
@@ -111,9 +136,9 @@ impl Minter {
         }
         let minted = self.exchange(at).await;
         (self.audit)(if minted.is_ok() { Exchange::Minted } else { Exchange::Refused });
-        let (token, lives) = minted?;
+        let (token, lives) = minted.map_err(Refusal::Failed)?;
         if self.is_stopped() {
-            return Err("the endpoint has stopped".to_string());
+            return Err(Refusal::Revoked);
         }
         *cached = Some(Cached { token: token.clone(), until: at + lives });
         Ok((token, lives))
@@ -142,8 +167,13 @@ pub struct Running {
     minter: Arc<Minter>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     pub addr: SocketAddr,
-    files: Vec<std::path::PathBuf>,
+    /// Which launch this is, among all of this process's: the exit of an earlier harness ends only its own.
+    id: u64,
+    folders: Vec<std::path::PathBuf>,
 }
+
+/// The launches this process has made.
+static LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl std::fmt::Debug for Running {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -161,9 +191,13 @@ impl Running {
         self.minter.account()
     }
 
-    /// Removes `file` when this ends.
-    pub fn remove_on_drop(&mut self, file: std::path::PathBuf) {
-        self.files.push(file);
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Removes `folder`, and what is in it, when this ends.
+    pub fn remove_on_drop(&mut self, folder: std::path::PathBuf) {
+        self.folders.push(folder);
     }
 }
 
@@ -173,8 +207,8 @@ impl Drop for Running {
         if let Some(tx) = self.stop.take() {
             let _ = tx.send(());
         }
-        for file in &self.files {
-            let _ = std::fs::remove_file(file);
+        for folder in &self.folders {
+            let _ = std::fs::remove_dir_all(folder);
         }
     }
 }
@@ -196,7 +230,7 @@ pub fn start(minter: Arc<Minter>) -> Result<Running, String> {
             tracing::debug!(error = %e, "the Vertex token endpoint ended");
         }
     });
-    Ok(Running { minter, stop: Some(stop), addr, files: Vec::new() })
+    Ok(Running { minter, stop: Some(stop), addr, id: LAUNCHES.fetch_add(1, Ordering::SeqCst), folders: Vec::new() })
 }
 
 fn reply(status: StatusCode, content_type: &'static str, body: impl Into<String>) -> Response {
@@ -225,7 +259,8 @@ async fn handle_request(axum::extract::State(minter): axum::extract::State<Arc<M
     }
     match minter.token().await {
         Ok((token, lives)) => reply(StatusCode::OK, "application/json", serde_json::json!({ "access_token": token.as_str(), "expires_in": lives, "token_type": "Bearer" }).to_string()),
-        Err(why) => {
+        Err(Refusal::Revoked) => nothing(StatusCode::FORBIDDEN),
+        Err(Refusal::Failed(why)) => {
             tracing::warn!(error = %why, "the Vertex token endpoint could not mint a token");
             reply(StatusCode::SERVICE_UNAVAILABLE, "text/plain", "AgentMux could not get a token for this agent's Vertex service account")
         }
@@ -236,7 +271,7 @@ async fn handle_request(axum::extract::State(minter): axum::extract::State<Arc<M
 mod tests {
     use super::super::account::tests::key_file;
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::sync::Mutex;
 
     /// A stand-in for Google's token service: counts the exchanges, hands out `tok-<n>` after `delay`, or refuses.
@@ -263,13 +298,18 @@ mod tests {
 
     type Heard = Arc<Mutex<Vec<Exchange>>>;
 
-    async fn serving_after(refuse: bool, delay: Duration) -> (Running, Arc<AtomicUsize>, Heard) {
+    async fn serving_gated(refuse: bool, delay: Duration, allowed: Arc<AtomicBool>) -> (Running, Arc<AtomicUsize>, Heard) {
         let (url, seen) = fake_google(refuse, delay).await;
         let heard: Heard = Arc::new(Mutex::new(Vec::new()));
         let sink = heard.clone();
         let audit: Audit = Arc::new(move |e| sink.lock().unwrap().push(e));
+        let gate: Gate = Arc::new(move || if allowed.load(Ordering::SeqCst) { Ok(()) } else { Err("closed".to_string()) });
         let account = ServiceAccount::parse(&key_file("service_account", "proj-1")).unwrap();
-        (start(Minter::new(account, &url, audit, "agy-vertex:test")).unwrap(), seen, heard)
+        (start(Minter::new(account, &url, audit, gate, "agy-vertex:test")).unwrap(), seen, heard)
+    }
+
+    async fn serving_after(refuse: bool, delay: Duration) -> (Running, Arc<AtomicUsize>, Heard) {
+        serving_gated(refuse, delay, Arc::new(AtomicBool::new(true))).await
     }
 
     async fn serving(refuse: bool) -> (Running, Arc<AtomicUsize>, Heard) {
@@ -331,6 +371,23 @@ mod tests {
         assert!(ask(&run).await.1.contains("tok-2"));
         assert_eq!(seen.load(Ordering::SeqCst), 2);
         assert_eq!(heard.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_revoked_agent_gets_no_token_not_even_from_the_cache_and_the_endpoint_stays_closed() {
+        let allowed = Arc::new(AtomicBool::new(true));
+        let (run, seen, heard) = serving_gated(false, Duration::ZERO, allowed.clone()).await;
+        assert_eq!(ask(&run).await.0, 200);
+        assert_eq!(ask(&run).await.0, 200, "from the cache, while the grant stands");
+        // The Vault is closed to the agent, or the entry is gone or tagged for the person only.
+        allowed.store(false, Ordering::SeqCst);
+        assert_eq!(ask(&run).await.0, 403);
+        assert!(run.minter.cached.lock().await.is_none(), "the token it had is not kept");
+        // Opened again, the endpoint does not start minting for the same run: a new launch is asked for.
+        allowed.store(true, Ordering::SeqCst);
+        assert_eq!(ask(&run).await.0, 403);
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "nothing more was asked of Google");
+        assert_eq!(*heard.lock().unwrap(), vec![Exchange::Minted, Exchange::Revoked]);
     }
 
     #[tokio::test]
