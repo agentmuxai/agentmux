@@ -1,6 +1,7 @@
 # Spec: agents use a Vault secret without a person's approval; every use is recorded with its reason
 
-**Status:** active — the design is approved (no card for any use, a required reason, a record row per use, values never in an agent's context, guardrails in place of approval). Where a detail was open, the recommendation in section 10 is taken. Owner: Vault seat. Written 2026-12-14; built in the slices of section 9. Builds on the record and pace work in `SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md` and replaces the lease cards of `SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md` section 5.
+**Status:** active — the design is approved; slice 1 (the decision point for a fill, a sign-in and a command: reason, record line, pace, switch back to cards) is in PR #10077. Remaining: shares, imports and unseen values without a card, retiring the lease cards, the notices and the per-agent off switch, the user docs. Verified 2026-12-14.
+**Area:** Vault
 
 ## 1. Goal and non-goals
 
