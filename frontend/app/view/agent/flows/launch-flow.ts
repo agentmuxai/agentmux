@@ -237,7 +237,7 @@ function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: bo
 
 // The routes a person can set by hand in an Antigravity CLI agent's environment. srv's sign-in check (`agy_signin`) searches
 // for a sign-in only when none of them is set, so the check is sent the ones this agent has (and no other variable of it).
-const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"];
+const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Record<string, string> | undefined) {
     if (provider.id !== "agy") return authEnv;

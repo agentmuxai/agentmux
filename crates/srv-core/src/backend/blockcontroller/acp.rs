@@ -265,6 +265,9 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+    /// The token endpoint of an Antigravity agent on a Vertex service account (`agy_vertex`): it serves while the
+    /// agent's process lives, and ends when the agent stops or starts again.
+    agy_vertex: Option<crate::backend::agy_vertex::Running>,
     /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
     /// of this machine's environment expands into them.
     in_container: bool,
@@ -407,6 +410,7 @@ impl AcpController {
                 mcp_json: None,
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
+                agy_vertex: None,
                 in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
@@ -934,6 +938,8 @@ impl Controller for AcpController {
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
+        // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
+        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.as_deref())?;
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
@@ -950,9 +956,15 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
+            inner.agy_vertex = vertex;
         }
 
-        self.spawn_process(cmd, args, cwd, env_vars)
+        let started = self.spawn_process(cmd, args, cwd, env_vars);
+        if started.is_err() {
+            // No harness is running: no token endpoint either.
+            self.inner.lock().unwrap().agy_vertex = None;
+        }
+        started
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
@@ -973,6 +985,7 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
+            inner.agy_vertex = None;
             inner.kill_tx.take()
         };
         self.write_model_choice(None);

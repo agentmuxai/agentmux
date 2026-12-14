@@ -18,7 +18,7 @@ describe("isCloudProjectId", () => {
 
 describe("routeChosenByHand", () => {
     it("is true for a key, Google Cloud credentials or a project, as an object or a JSON string", () => {
-        for (const name of ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"]) {
+        for (const name of ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"]) {
             expect(routeChosenByHand({ [name]: "x" }), name).toBe(true);
             expect(routeChosenByHand(JSON.stringify({ [name]: "x" })), name).toBe(true);
         }
