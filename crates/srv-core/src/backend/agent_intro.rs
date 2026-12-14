@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A new agent's first reply says it is an AgentMux agent and gives four pointers
+//! A new agent's first reply says it is an AgentMux agent and gives four pointers, the first being that nothing is set up by hand
 //! (`docs/specs/SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09.md`).
 //!
 //! An agent made from a template is listed in `db_agent_intro_pending` (`storage::agent_intro`). The first message the
@@ -10,9 +10,11 @@
 //! or a restart, and never for an agent that existed before the list did or for a worker (a copy made by `Agents spawn`,
 //! whose first message is its brief).
 //!
-//! Only what every agent that can be on the list has is named: Browser, Kanban and Vault are MuxAPI tools every agent is
-//! given, and a template agent is never a worker, so it can always fan work out to helpers. The code has no per-agent tool
-//! switch and no number of browser panes to read, so the text gives no number.
+//! Only what every agent that can be on the list has is named: the `Agents` tool (start an agent, set seats), `Pane`,
+//! Browser and Vault are MuxAPI tools every agent is given, and a template agent is never a worker, so it can always start
+//! other agents and fan work out to helpers. The code has no per-agent tool switch and no number of browser panes to read,
+//! so the text gives no number. A worker, which cannot start agents, is never on the list; if one ever is, its first line
+//! must say "ask your lead agent" (spec section 11).
 
 use super::reactive::held_notes;
 use super::storage::store::Store;
@@ -20,17 +22,19 @@ use super::storage::store::Store;
 /// The key the note is held under: a newer note under the same key replaces it.
 pub const NOTE_KEY: &str = "first-start-introduction";
 
+/// The first pointer (operator, 2026-12-14): the person need do nearly nothing by hand, seats included.
+const NO_SETUP: &str = "- **No setup by hand:** just tell me what you want, like starting another agent, giving your agents their seats (roles and who leads whom), opening a pane, or anything else, and I'll do it.";
 const BUILD: &str = "- **Build:** ask me to build something. I write a spec, you approve it, and I fan out helper agents to build it (you name them or I do).";
 const BROWSER: &str = "- **Browser:** I can open browser panes and drive them, several at once, for research or checking a page.";
 /// A container agent opens browser panes of its own: its browser profile is not the person's.
 const BROWSER_CONTAINER: &str = "- **Browser:** I can open browser panes of my own and drive them, several at once, for research or checking a page.";
-const KANBAN: &str = "- **Kanban:** I can put work on your Kanban board, where you see what is queued, in progress and done.";
 const VAULT: &str = "- **Vault:** I sign in to sites with your saved logins; you approve once and I never see the password.";
 
-/// The introduction as the person is shown it: the agent's name, then the four pointers.
+/// The introduction as the person is shown it: the agent's name, then the four pointers (Kanban, the weakest, gave its line
+/// up for the first one).
 pub fn introduction(name: &str, container: bool) -> String {
     let browser = if container { BROWSER_CONTAINER } else { BROWSER };
-    format!("I'm {name}, an AgentMux agent. A few ways to get the most out of me here:\n{BUILD}\n{browser}\n{KANBAN}\n{VAULT}")
+    format!("I'm {name}, an AgentMux agent. A few ways to get the most out of me here:\n{NO_SETUP}\n{BUILD}\n{browser}\n{VAULT}")
 }
 
 /// The note that asks the agent for the introduction. `name` is quoted so a name cannot open a marker of its own.
@@ -83,9 +87,9 @@ mod tests {
     #[test]
     fn the_introduction_is_the_approved_text() {
         let want = "I'm Lanza, an AgentMux agent. A few ways to get the most out of me here:\n\
+- **No setup by hand:** just tell me what you want, like starting another agent, giving your agents their seats (roles and who leads whom), opening a pane, or anything else, and I'll do it.\n\
 - **Build:** ask me to build something. I write a spec, you approve it, and I fan out helper agents to build it (you name them or I do).\n\
 - **Browser:** I can open browser panes and drive them, several at once, for research or checking a page.\n\
-- **Kanban:** I can put work on your Kanban board, where you see what is queued, in progress and done.\n\
 - **Vault:** I sign in to sites with your saved logins; you approve once and I never see the password.";
         assert_eq!(introduction("Lanza", false), want);
     }
@@ -95,6 +99,17 @@ mod tests {
         let text = introduction("Lanza", true);
         assert!(text.contains("browser panes of my own"));
         assert!(!introduction("Lanza", false).contains("of my own"));
+    }
+
+    #[test]
+    fn the_first_pointer_says_nothing_is_set_up_by_hand_and_names_seats_and_stays_within_four_lines() {
+        for container in [false, true] {
+            let text = introduction("Lanza", container);
+            let pointers: Vec<&str> = text.lines().skip(1).collect();
+            assert_eq!(pointers.len(), 4, "at most four pointers: {text}");
+            assert!(pointers[0].starts_with("- **No setup by hand:**"), "{text}");
+            assert!(pointers[0].contains("seats") && pointers[0].contains("starting another agent") && pointers[0].contains("opening a pane"), "{text}");
+        }
     }
 
     #[test]
