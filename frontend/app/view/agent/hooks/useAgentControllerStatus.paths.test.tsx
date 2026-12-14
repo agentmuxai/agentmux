@@ -493,13 +493,22 @@ describe("the pane's own login", () => {
             expect(hub.resolveProviderCli).not.toHaveBeenCalled();
             expect(loginArgs().containerBlockId).toBe(BLOCK);
             expect(loginArgs().skipTier1).toBe(false);
-            // The terminal is a window of this computer: it stays the host's, whatever the agent is.
+            // A terminal of this computer would sign in this computer's Hermes, which the agent never reads: "Login via terminal" is the
+            // same sign-in in the container.
             hub.logInAndConfirm.mockClear();
+            await status.loginViaTerminal({ retryAfterLogin: false });
+            expect(loginArgs().containerBlockId).toBe(BLOCK);
+            expect(loginArgs().skipTier1).toBe(false);
+        });
+        setMeta("agentMode", undefined);
+        // A host agent's terminal login is the host's own.
+        hub.logInAndConfirm.mockClear();
+        await inRoot(async () => {
+            const { status } = mk();
             await status.loginViaTerminal({ retryAfterLogin: false });
             expect(loginArgs().containerBlockId).toBeUndefined();
             expect(loginArgs().skipTier1).toBe(true);
         });
-        setMeta("agentMode", undefined);
         // A host agent's sign-in is never run in a container.
         hub.logInAndConfirm.mockClear();
         await inRoot(async () => {
