@@ -99,8 +99,6 @@ impl Store {
     pub fn agent_jekt_key_rotate(&self, agent_id: &str) -> Result<bool, StoreError> {
         let key = agent_id.to_lowercase();
         let aad = signing_key_seal::aad(&JEKT, &key);
-        let (hmac_key, sealed) =
-            signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
         let conn = self.conn.lock().unwrap();
         let existing = {
             let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
@@ -112,6 +110,9 @@ impl Store {
         };
         let Some((encoded, existing_sealed)) = existing else { return Ok(false) };
         open_hmac(&key, &encoded, &existing_sealed)?;
+        // Only a row that exists and opens is replaced: a missing row mints nothing (and touches no key).
+        let (hmac_key, sealed) =
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
         let changed = conn.execute(
             "UPDATE db_agent_jekt_keys SET hmac_key = ?1, sealed = ?2, created_at = ?3 WHERE agent_id = ?4",
             params![hmac_key, sealed, now_secs(), key],

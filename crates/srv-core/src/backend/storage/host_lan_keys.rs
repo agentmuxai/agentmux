@@ -319,6 +319,7 @@ impl HostLanKeys {
                         })?;
                         rows.collect::<Result<_, _>>()?
                     };
+                    let mut marker_cleared = false;
                     for (kind_text, subject, value) in rows {
                         if value.trim().is_empty() {
                             continue;
@@ -341,6 +342,10 @@ impl HostLanKeys {
                         }
                         // The plaintext is part of the WHERE, so a value that changed since this pass read it
                         // is never cleared without its replacement.
+                        if !marker_cleared {
+                            super::seal_boot::clear_compacted_in(conn, signing_key_seal::HOST_MARKER)?;
+                            marker_cleared = true;
+                        }
                         match conn.execute(
                             "UPDATE db_host_lan_keys SET sealed = ?4, private_key = '' \
                              WHERE kind = ?1 AND subject = ?2 AND private_key = ?3",

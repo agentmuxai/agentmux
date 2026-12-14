@@ -9,15 +9,56 @@
 //! shows that dialog: it reads the default collection's `Locked` property first (reading it does not
 //! prompt), and when locked it refuses with a line naming what the person can do, instead of calling
 //! Unlock. Unlocking the keyring, or using the Vault once, makes the next mint succeed.
+//!
+//! The probe runs under a short deadline: a Secret Service that does not answer must not stall an
+//! agent spawn or a key rotation. A timeout counts as unknown (`None`), and the store reports its own
+//! error if it is then asked to read the key.
+
+use std::time::Duration;
+
+/// How long the lock probe may take before it is treated as unknown.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[cfg(target_os = "linux")]
+async fn read_locked() -> Option<bool> {
+    let service = secret_service::SecretService::connect(secret_service::EncryptionType::Dh).await.ok()?;
+    let collection = service.get_default_collection().await.ok()?;
+    collection.is_locked().await.ok()
+}
 
 /// On Linux, whether the default Secret Service collection is locked. Reads the collection's Locked
 /// property only and never unlocks. `None` on another platform, or when the service or the property
-/// cannot be reached.
+/// cannot be reached in time.
 #[cfg(target_os = "linux")]
 pub fn secret_service_locked() -> Option<bool> {
-    let service = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh).ok()?;
-    let collection = service.get_default_collection().ok()?;
-    collection.is_locked().ok()
+    match tokio::runtime::Handle::try_current() {
+        // A multi-thread runtime can be blocked in place: the probe is awaited with a timeout there.
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| {
+                handle.block_on(async { tokio::time::timeout(PROBE_TIMEOUT, read_locked()).await.ok().flatten() })
+            })
+        }
+        // A current-thread runtime must not be blocked on its own handle: run the blocking client in a
+        // thread and wait a bounded time for it. (Not the shape srv runs its handlers in.)
+        Ok(_) => probe_in_thread(),
+        Err(_) => {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            runtime.block_on(async { tokio::time::timeout(PROBE_TIMEOUT, read_locked()).await.ok().flatten() })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_in_thread() -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let value = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
+            .ok()
+            .and_then(|service| service.get_default_collection().ok())
+            .and_then(|collection| collection.is_locked().ok());
+        let _ = tx.send(value);
+    });
+    rx.recv_timeout(PROBE_TIMEOUT).ok().flatten()
 }
 
 #[cfg(not(target_os = "linux"))]
