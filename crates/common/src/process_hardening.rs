@@ -24,7 +24,10 @@
 //!
 //! A headless srv is hardened too: it holds the Vault key in memory like any other. What reads a server's
 //! `/proc/<pid>/exe` to tell whether a process id is still the server (`agentmux status` and `stop`) falls back
-//! to the first word of its command line, which a non-dumpable process leaves readable.
+//! to the first word of its command line, which a non-dumpable process leaves readable. The launcher's check of a held
+//! `srv.lock` reads the server's environment to tell a headless srv from the stale one of a closed app, which a
+//! non-dumpable process refuses, so a server with no launcher says so in `srv.kind` beside the lock
+//! (`server_kind::KIND_FILE`), and the launcher reads that too.
 //!
 //! Left alone, on purpose: a dev build (people attach debuggers to those), and any process started with
 //! `AGENTMUX_ALLOW_PTRACE=1`.
