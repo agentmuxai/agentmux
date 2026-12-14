@@ -33,7 +33,7 @@ use crate::server::AppState;
 /// What the `MoveIn` tool sends. Every field is optional except `action`; each action reads only what it needs.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct ActionBody {
+pub(crate) struct ActionBody {
     action: String,
     #[serde(default)]
     plan_id: String,
