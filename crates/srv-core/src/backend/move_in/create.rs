@@ -120,6 +120,11 @@ pub fn record(ready: &mut ReadyState, agent: CreatedAgent) {
     }
 }
 
+/// Take one agent back out of the record: what an agent made but not yet written to the disk leaves behind.
+pub fn forget(ready: &mut ReadyState, proposed_id: &str) {
+    ready.agents.retain(|agent| agent.proposed_id != proposed_id);
+}
+
 /// The record an undo leaves: what it made stays named, and `undone_ms` says it was undone.
 pub fn undone(ready: &ReadyState, now_ms: i64) -> ReadyState {
     ReadyState { undone_ms: Some(now_ms), ..ready.clone() }
@@ -231,6 +236,11 @@ fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Works
     let path = PathBuf::from(proposed.workspace.trim());
     if path.as_os_str().is_empty() {
         return Err("the proposal has no workspace".to_string());
+    }
+    // `starts_with` compares components, so `<moved-in>/../x` would pass it and then create a folder outside;
+    // a proposal never holds `..`, and one that does is refused rather than resolved.
+    if path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+        return Err(format!("a workspace cannot go up out of its folder: {}", path.display()));
     }
     if proposed.workspace_exists {
         if !path.is_dir() {
@@ -404,6 +414,17 @@ mod tests {
         let outside = agent("a-1", "Webby", &dir.path().join("elsewhere").to_string_lossy(), false, true);
         let err = workspace_for(&outside, &moved_in).unwrap_err();
         assert!(err.contains("only made under"), "{err}");
+        assert!(!dir.path().join("elsewhere").exists(), "nothing is made for a refused proposal");
+    }
+
+    #[test]
+    fn a_workspace_that_climbs_out_with_dot_dot_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let moved_in = dir.path().join("agents").join("moved-in");
+        let climbed = moved_in.join("..").join("..").join("elsewhere");
+        let outside = agent("a-1", "Webby", &climbed.to_string_lossy(), false, true);
+        let err = workspace_for(&outside, &moved_in).unwrap_err();
+        assert!(err.contains("cannot go up"), "{err}");
         assert!(!dir.path().join("elsewhere").exists(), "nothing is made for a refused proposal");
     }
 

@@ -414,19 +414,38 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
             continue;
         }
         match make_agent(&state, proposed, &moved_in).await {
-            Ok(agent) => {
-                create::record(&mut ready, agent.clone());
-                created.push(agent);
-            }
+            Ok(agent) => match record_agent(&data_dir, &mut ready, agent, &state).await {
+                Ok(agent) => created.push(agent),
+                Err(reason) => failed.push(create::CreateFailure { proposed_id: proposed.id.clone(), name: proposed.name.clone(), reason }),
+            },
             Err(reason) => failed.push(create::CreateFailure { proposed_id: proposed.id.clone(), name: proposed.name.clone(), reason }),
         }
     }
-    if !created.is_empty() {
-        if let Err(e) = plan::write_ready(&data_dir, &ready) {
-            return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the agents were made but the record could not be written: {e}"));
-        }
-    }
     Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "created": created, "failed": failed })).into_response()
+}
+
+/// Put one made agent in the record and write it, before the next agent is made. The record is what undo reads,
+/// so an agent it cannot name is taken back rather than left where nothing can remove it.
+async fn record_agent(
+    data_dir: &Path,
+    ready: &mut create::ReadyState,
+    agent: create::CreatedAgent,
+    state: &AppState,
+) -> Result<create::CreatedAgent, String> {
+    create::record(ready, agent.clone());
+    if let Err(e) = plan::write_ready(data_dir, ready) {
+        create::forget(ready, &agent.proposed_id);
+        return match remove_agent(state, &agent).await {
+            Ok(()) => Err(format!("it was made but could not be recorded, so it was removed: {e}")),
+            Err(back) => {
+                // It could not be taken back either: keep it in the record and try once more, so undo can name it.
+                create::record(ready, agent.clone());
+                let _ = plan::write_ready(data_dir, ready);
+                Err(format!("the record could not be written ({e}) and the agent could not be removed ({back})"))
+            }
+        };
+    }
+    Ok(agent)
 }
 
 /// Make one agent: its folder first (nothing is started, so no launch can meet a missing one), then the host's
