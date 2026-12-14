@@ -363,7 +363,7 @@ mod tests {
         assert!(found.iter().any(|f| f.value == "pw12345" && f.kind == "login"), "{found:?}");
         let (clean, _) = scrub(&text);
         for secret in &found {
-            assert!(!clean.contains(&secret.value), "{} leaked into {clean}", secret.value);
+            assert!(!clean.contains(&secret.value), "a scanned secret leaked into the scrubbed text: {clean}");
         }
     }
 

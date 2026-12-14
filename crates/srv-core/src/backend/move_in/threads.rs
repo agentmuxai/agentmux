@@ -148,8 +148,8 @@ mod tests {
         assert_eq!(thread.source.tool, "claude_code");
         assert_eq!((thread.source.session_id.as_str(), thread.source.line), ("s1", 2));
         assert!(thread.title.contains("Next: run the integration tests"), "{}", thread.title);
-        assert!(thread.suggested_turn.contains("claude_code session s1 (line 2)"), "{}", thread.suggested_turn);
-        assert!(thread.suggested_turn.contains("Next: run the integration tests"), "{}", thread.suggested_turn);
+        assert!(thread.suggested_turn.contains("claude_code session s1 (line 2)"), "the suggested turn cites the session and line");
+        assert!(thread.suggested_turn.contains("Next: run the integration tests"), "the suggested turn carries the next line");
     }
 
     #[test]
@@ -158,7 +158,10 @@ mod tests {
         assert_eq!(todo.kind, "todo");
         let failing = extract("codex", "s1", &stored(&[("assistant", "Still one failing test in the auth module.")])).unwrap();
         assert_eq!(failing.kind, "failing_test");
-        assert!(failing.suggested_turn.starts_with("Look into the failing test from codex session s1"), "{}", failing.suggested_turn);
+        assert!(
+            failing.suggested_turn.starts_with("Look into the failing test from codex session s1"),
+            "the failing test names its source"
+        );
     }
 
     #[test]
