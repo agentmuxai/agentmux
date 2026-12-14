@@ -78,9 +78,9 @@ pub fn resolve_account_secret(
     }
     // An api-key account whose key is still in the OS secret store: the read below already happens
     // for every launch, and the first one that succeeds moves the key into the Vault (see
-    // `move_keychain_key_to_the_vault`). An OAuth account's OS-store entry is its token blob and is
-    // not this migration's.
-    if account.kind != "oauth" && matches!(account.secret_ref, SecretRef::Keychain { .. }) {
+    // `move_keychain_key_to_the_vault`). The kinds are named, not "anything that is not oauth": only
+    // an account key is this migration's. An OAuth account's OS-store entry is its token blob.
+    if matches!(account.kind.as_str(), "api_key" | "pat") && matches!(account.secret_ref, SecretRef::Keychain { .. }) {
         let stored = resolve_stored(&account.secret_ref);
         if let Ok(key) = &stored {
             move_keychain_key_to_the_vault(account, key, id_store, identity_store);
@@ -118,7 +118,12 @@ fn move_keychain_key_to_the_vault(
             // Another launch moved it between this read and this moment.
             return Ok(());
         }
-        let moved_to = crate::backend::vault::account_key::create(identity_store, &current.id, &current.provider, &current.name, key)?;
+        // A launch must never make the Vault key: on a desktop that can be a keychain item another
+        // build owns, and macOS can ask. So the move happens only when the key is already readable.
+        if crate::backend::vault::seal::key(false).is_err() {
+            return Ok(());
+        }
+        let moved_to = crate::backend::vault::account_key::create_by_agentmux(identity_store, &current.id, &current.provider, &current.name, key)?;
         let mut moved = current.clone();
         moved.secret_ref = moved_to.clone();
         if let Err(e) = id_store.identity_upsert_with_mirror(identity_store, &moved) {
@@ -126,8 +131,20 @@ fn move_keychain_key_to_the_vault(
             let _ = crate::backend::vault::account_key::remove(identity_store, &current.id, &moved_to);
             return Err(e.to_string());
         }
-        // The row points at the Vault now; the OS entry is stale. A failure here costs nothing:
-        // the keychain copy is simply unused.
+        // Read the key back from the Vault before the OS copy goes: the row points there now, so an
+        // entry that cannot be opened would leave the account with no usable key at all.
+        let readable = matches!(
+            crate::backend::vault::account_key::read(identity_store, &current.id, &moved_to),
+            Ok(value) if value.as_str() == key
+        );
+        if !readable {
+            // Put the account back where it was, and leave no orphan entry.
+            let _ = id_store.identity_upsert_with_mirror(identity_store, &current);
+            let _ = crate::backend::vault::account_key::remove(identity_store, &current.id, &moved_to);
+            return Err("the Vault entry could not be read back; the account stays where it was".to_string());
+        }
+        // The row points at the Vault now and the entry opens; the OS entry is stale. A failure here
+        // costs nothing: the keychain copy is simply unused.
         if let Err(e) = crate::identity::secret_store::delete(&current.id) {
             tracing::info!(target: "identity", account_id = %current.id, error = %e, "identity.key: moved into the Vault; its old OS store entry stayed");
         }
@@ -261,7 +278,7 @@ mod tests {
         assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "sk-legacy", "the launch still gets its key");
 
         let moved = store.identity_get("acct-legacy").unwrap().expect("the account stays");
-        let SecretRef::Vault { entry, .. } = &moved.secret_ref else { panic!("the key moved into the Vault: {:?}", moved.secret_ref) };
+        let SecretRef::Vault { entry, .. } = &moved.secret_ref else { panic!("the key did not move into the Vault") };
         assert!(store.vault_get(entry).unwrap().is_some(), "the Vault entry exists");
         assert!(crate::identity::secret_store::get_optional("acct-legacy").unwrap().is_none(), "the OS entry is gone");
         assert_eq!(resolve_account_secret(&moved, &store, &store).unwrap(), "sk-legacy", "it reads from the Vault now");
@@ -287,8 +304,55 @@ mod tests {
 
         assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "gho_live");
         let after = store.identity_get("acct-oauth").unwrap().unwrap();
-        assert!(matches!(after.secret_ref, SecretRef::Keychain { .. }), "still where it was: {:?}", after.secret_ref);
+        assert!(matches!(after.secret_ref, SecretRef::Keychain { .. }), "still where it was");
         assert!(crate::identity::secret_store::get_optional("acct-oauth").unwrap().is_some());
+    }
+
+    /// Only an account key moves: a `role` account's OS-store value is not one, and stays.
+    #[test]
+    fn another_kind_of_account_is_left_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        crate::backend::vault::seal::use_test_key();
+        crate::identity::secret_store::put("acct-role", "role-secret").unwrap();
+
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let account = an_account(
+            "acct-role",
+            "role",
+            SecretRef::Keychain { service: "agentmux".into(), account: "acct:acct-role".into() },
+        );
+        store.identity_upsert(&account).unwrap();
+
+        assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "role-secret");
+        let after = store.identity_get("acct-role").unwrap().unwrap();
+        assert!(matches!(after.secret_ref, SecretRef::Keychain { .. }), "not an account key, not moved");
+    }
+
+    /// A launch must never make the Vault key: with none readable, the account stays where it is.
+    #[test]
+    fn a_launch_without_a_vault_key_does_not_make_one() {
+        if crate::backend::vault::seal::cached().is_some() {
+            return; // another test in this process read a test key; nothing to observe
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        crate::identity::secret_store::put("acct-nokey", "sk-no-key").unwrap();
+
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let account = an_account(
+            "acct-nokey",
+            "api_key",
+            SecretRef::Keychain { service: "agentmux".into(), account: "acct:acct-nokey".into() },
+        );
+        store.identity_upsert(&account).unwrap();
+
+        assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "sk-no-key");
+        let after = store.identity_get("acct-nokey").unwrap().unwrap();
+        assert!(matches!(after.secret_ref, SecretRef::Keychain { .. }), "no Vault key, no move");
+        assert!(crate::backend::vault::seal::cached().is_none(), "and no key was made");
     }
 
     #[cfg(debug_assertions)]
