@@ -244,3 +244,16 @@ fn several_agents_are_filled_in_one_id_space() {
     assert_eq!(texts(&store.input_history_list("b", None, 10).unwrap()), ["b today", "b second", "b first"]);
     assert_eq!(texts(&store.input_history_list("c", None, 10).unwrap()), ["c second", "c first"]);
 }
+
+#[test]
+fn the_last_time_the_person_wrote_to_an_agent_is_its_newest_send_or_draft_change() {
+    let store = store_with(&["a", "b"]);
+    assert_eq!(store.input_last_activity_ms("a").unwrap(), None, "nothing typed yet");
+    store.input_history_append(&send("a", "fix the build", 1_000), 100).unwrap();
+    assert_eq!(store.input_last_activity_ms("a").unwrap(), Some(1_000));
+    store.input_draft_set("a", "and then", 5_000).unwrap();
+    assert_eq!(store.input_last_activity_ms("a").unwrap(), Some(5_000), "a draft is typing too");
+    store.input_history_append(&send("a", "run the tests", 9_000), 100).unwrap();
+    assert_eq!(store.input_last_activity_ms("a").unwrap(), Some(9_000));
+    assert_eq!(store.input_last_activity_ms("b").unwrap(), None, "another agent's typing is not this one's");
+}

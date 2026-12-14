@@ -444,6 +444,20 @@ impl Store {
         Ok(gone)
     }
 
+    /// When the person last wrote to the agent: its newest history entry or the last change of its unsent draft, whichever
+    /// is later (unix ms); `None` when it has neither.
+    pub fn input_last_activity_ms(&self, agent_id: &str) -> Result<Option<i64>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let sent: Option<i64> = conn
+            .query_row("SELECT MAX(sent_at_ms) FROM db_agent_input_history WHERE agent_id = ?1", params![agent_id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        let drafted: Option<i64> = conn
+            .query_row("SELECT updated_at_ms FROM db_agent_input_drafts WHERE agent_id = ?1", params![agent_id], |r| r.get(0))
+            .optional()?;
+        Ok(sent.into_iter().chain(drafted).max())
+    }
+
     /// The agent's unsent draft, if it has one.
     pub fn input_draft_get(&self, agent_id: &str) -> Result<Option<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
