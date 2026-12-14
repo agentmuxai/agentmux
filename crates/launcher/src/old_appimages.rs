@@ -235,5 +235,6 @@ pub fn prune_when_healthy(running_version: &'static str) {
     let _ = spawn_prune(HEALTHY_AFTER, running, running_version, (data.join("applications"), data.join("icons")));
 }
 
-#[cfg(test)]
+// The tests build Linux paths and menu entries, and the clean-up only runs on Linux.
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
