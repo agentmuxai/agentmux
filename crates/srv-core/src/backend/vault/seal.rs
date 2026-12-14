@@ -71,7 +71,7 @@ pub fn sealed_data_exists() -> bool {
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
         format!(
-            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the key where it was kept",
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build)",
             secret_store::backend_name()
         )
     })
@@ -113,11 +113,28 @@ pub fn key(create: bool) -> Result<Key, String> {
     Ok(key)
 }
 
-/// The key if it has already been read this process, without touching the keychain. A caller that
+/// The Vault key if it has already been read this process, without touching the keychain. A caller that
 /// must not ask (a spawn, a store read) seals only when this answers; the boot pass through
 /// [`key`] is what makes it answer.
 pub fn cached() -> Option<Key> {
     CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// The stored Vault key, if there is one: read from the secret store and cached, never created.
+/// `Ok(None)` when no key is stored yet. An unreadable key (the wrong build's, damaged) is an error.
+pub fn stored_key() -> Result<Option<Key>, String> {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(k) = cached.as_ref() {
+        return Ok(Some(k.clone()));
+    }
+    let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key)?,
+        None => return Ok(None),
+    };
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+    Ok(Some(key))
 }
 
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item
@@ -126,7 +143,7 @@ pub fn cached() -> Option<Key> {
 /// Vault: a new key would not open the entries the old one sealed.
 fn explain_key_error(err: &str) -> String {
     if secret_store::is_needs_consent(err) {
-        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: open the Vault from the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
+        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: restore it from the keychain of the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
             .to_string()
     } else {
         err.to_string()

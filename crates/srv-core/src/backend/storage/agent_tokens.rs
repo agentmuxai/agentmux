@@ -43,15 +43,15 @@
 //! **At rest.** The token is a secret, so `db_agent_tokens.sealed` holds it
 //! sealed with the Vault key (`backend::vault::seal`: ChaCha20-Poly1305, a
 //! random nonce, and an AAD of `agent-token:<uid>`, so a value moved to
-//! another row doesn't open). The plaintext `token` column stays only for a
-//! row the migration could not seal (the key was unavailable, or an older
-//! build wrote it); [`Store::seal_agent_tokens`] seals every such row at boot,
-//! opens each value back before clearing it, and then rewrites the database
-//! with `secure_delete` on (VACUUM + a truncating WAL checkpoint) so the
-//! plaintext does not survive in a free page or a WAL frame. A mint or rotate
-//! after that writes the sealed column only. The keychain is untouched until
-//! this store holds a token: no agent, no key read. The plaintext is unsealed
-//! into the index and for a spawn's environment, never logged.
+//! another row doesn't open). A mint or rotate writes the sealed column only: it
+//! uses the Vault key already read, loads the stored one, or makes one under the
+//! Vault's own rule (an empty Vault, no sealed data), and is an error otherwise —
+//! it never writes the token in plaintext. The plaintext `token` column stays
+//! only for a row an older build wrote; [`Store::seal_agent_tokens`] seals every
+//! such row at boot, opens each value back before clearing it, and then rewrites
+//! the database with `secure_delete` on (VACUUM + a truncating WAL checkpoint) so
+//! the plaintext does not survive in a free page or a WAL frame. The plaintext is
+//! unsealed into the index and for a spawn's environment, never logged.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
@@ -124,27 +124,15 @@ fn open_row(uid: &str, row: &TokenRow) -> Result<String, String> {
     Ok(row.token.clone())
 }
 
-/// The two column values to write for `token`: sealed alone when a key is
-/// already available and the sealed value opens back to the same bytes, else
-/// the plaintext column, which [`Store::seal_agent_tokens`] seals at the next
-/// start. A token that can't be sealed must never cost an agent its identity
-/// or a spawn.
-fn columns_for(key: Option<&seal::Key>, uid: &str, token: &str) -> (String, Vec<u8>) {
-    let Some(key) = key else {
-        return (token.to_string(), Vec::new());
-    };
-    match seal_token(key, uid, token) {
-        Ok(sealed) => match open_token(key, uid, &sealed) {
-            Ok(back) if back == token => (String::new(), sealed),
-            _ => {
-                tracing::warn!(uid, "identity: a sealed agent token did not open back; keeping it plaintext for the next start");
-                (token.to_string(), Vec::new())
-            }
-        },
-        Err(e) => {
-            tracing::warn!(uid, error = %e, "identity: an agent token could not be sealed; keeping it plaintext for the next start");
-            (token.to_string(), Vec::new())
-        }
+/// The two column values to write for a newly minted `token`: sealed under the Vault key (loaded, or
+/// made when the Vault is empty) and read back, never plaintext.
+fn mint_columns(uid: &str, token: &str) -> Result<(String, Vec<u8>), StoreError> {
+    let key = super::signing_key_seal::key_for_mint()?;
+    let sealed = seal_token(&key, uid, token).map_err(StoreError::Other)?;
+    match open_token(&key, uid, &sealed) {
+        Ok(back) if back == token => Ok((String::new(), sealed)),
+        Ok(_) => Err(StoreError::Other("the new agent token did not open back after sealing".to_string())),
+        Err(e) => Err(StoreError::Other(e)),
     }
 }
 
@@ -464,7 +452,7 @@ impl Store {
             }
         }
         let token = random_token();
-        let (plaintext, sealed) = columns_for(seal::cached().as_ref(), uid, &token);
+        let (plaintext, sealed) = mint_columns(uid, &token)?;
         conn.execute(
             "INSERT OR REPLACE INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![uid, plaintext, sealed, now_secs()],
@@ -486,7 +474,7 @@ impl Store {
             return Err(StoreError::Other("agent_token_rotate: refusing to rotate the token of an empty uid".to_string()));
         }
         let token = random_token();
-        let (plaintext, sealed) = columns_for(seal::cached().as_ref(), uid, &token);
+        let (plaintext, sealed) = mint_columns(uid, &token)?;
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT OR REPLACE INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -504,7 +492,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::super::seal_boot::{may_create_vault_key, may_make_key_at_boot_for};
+    use super::super::seal_boot::{may_create_vault_key_for, may_make_key_at_boot_for};
     use super::*;
 
     fn object_store() -> Store {
@@ -1283,7 +1271,7 @@ mod tests {
     #[test]
     fn a_vault_key_may_be_made_only_while_the_vault_is_empty() {
         let empty = identity_store();
-        assert!(may_create_vault_key(&empty));
+        assert!(may_create_vault_key_for(&empty, false));
         empty
             .conn
             .lock()
@@ -1293,8 +1281,9 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert!(!may_create_vault_key(&empty));
-        assert!(!may_create_vault_key(&object_store()), "no Vault table: no count, no key");
+        assert!(!may_create_vault_key_for(&empty, false));
+        assert!(!may_create_vault_key_for(&empty, true), "sealed data forbids a new key too");
+        assert!(!may_create_vault_key_for(&object_store(), false), "no Vault table: no count, no key");
     }
 
     /// A dev or unsigned macOS build must not make the Vault key at boot: the

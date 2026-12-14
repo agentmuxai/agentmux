@@ -119,7 +119,6 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     attach_agent_registry(&mstore_raw);
     let backfill_def_ids = attach_definition_store(&mstore_raw);
     reconcile_registries(&mstore_raw);
-    attach_wan_identity(&mstore_raw);
     let mstore = Arc::new(mstore_raw);
     // Identity M4a: lets spawn sites tell a row-backed block from a row-less
     // one when the environment carries no UID.
@@ -130,6 +129,14 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     let id_store = pick_id_store(&shared_store, &mstore);
     adopt_earlier_auth(&shared_store, &id_store);
     let identity_store = open_identity_store(&mstore);
+    // The Vault lives in the identity store. Attach it before the WAN identity is opened: its instance
+    // key is minted on first boot, and a mint with no Vault store attached yet would refuse (leaving WAN
+    // signing off until a restart) and make no Vault key on a fresh install.
+    crate::backend::storage::signing_key_seal::attach_vault_store(identity_store.clone());
+    // Before anything in boot can mint a key: sealed agent data (tokens, environments, signing rows)
+    // means no new Vault key is made over it, and the WAN instance mint below consults this flag.
+    mstore.note_sealed_agent_data();
+    attach_wan_identity(&mstore);
     // Identity M1/M4a: the agent tokens are sealed with the Vault key before the index that reads
     // them is built, so no row is left plaintext behind an attached index.
     seal_and_attach_token_index(&mstore, &identity_store);

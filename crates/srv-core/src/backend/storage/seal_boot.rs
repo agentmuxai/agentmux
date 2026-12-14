@@ -24,7 +24,13 @@ use agentmux_common::time::now_secs;
 /// to create one. [`seal::key`] refuses to make a key by the same rule once [`seal::note_sealed_data`]
 /// has been called, so the Vault's own paths are held to it too.
 pub(super) fn may_create_vault_key(vault: &Store) -> bool {
-    !seal::sealed_data_exists() && vault.vault_count().map(|n| n == 0).unwrap_or(false)
+    may_create_vault_key_for(vault, seal::sealed_data_exists())
+}
+
+/// The same rule with the process's sealed-data flag passed in, so a test can check the Vault-emptiness
+/// half without depending on whichever other test in the binary set the flag.
+pub(super) fn may_create_vault_key_for(vault: &Store, sealed_data: bool) -> bool {
+    !sealed_data && vault.vault_count().map(|n| n == 0).unwrap_or(false)
 }
 
 /// Whether a Vault key may be made at startup, which must never wait on a
@@ -146,11 +152,35 @@ impl Store {
             .unwrap()
             .query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))
             .unwrap_or(0);
-        let any = tokens > 0 || self.sealed_env_count() > 0;
+        let any = tokens > 0 || self.sealed_env_count() > 0 || self.sealed_signing_key_count() > 0;
         if any {
             seal::note_sealed_data();
         }
         any
+    }
+
+    /// How many signing private keys this store, the host's key table and the WAN identity store hold sealed with
+    /// the Vault key ([`super::signing_key_seal`]). A count that cannot be read is 0: the boot pass then logs it and
+    /// the pass itself refuses to make a key over data it could not count.
+    pub fn sealed_signing_key_count(&self) -> i64 {
+        let mut count = 0;
+        if let Ok(conn) = self.conn.lock() {
+            count += super::signing_key_seal::sealed_count(&conn, &super::signing_key_seal::OBJECT_TABLES)
+                .unwrap_or(0);
+        }
+        if let Some(host) = self.host_lan_keys() {
+            count += host.sealed_key_count().unwrap_or(0);
+        }
+        if let Some(wan) = self.wan_identity() {
+            count += wan.sealed_key_count().unwrap_or(0);
+        }
+        count
+    }
+
+    /// Whether the process cannot read its sealed signing keys, and why, in the person's terms: set at
+    /// boot, and consulted by `GET /agentmux/agents/self/keys` so the agent is told what to do.
+    pub fn signing_keys_unavailable(&self) -> Option<String> {
+        super::signing_key_seal::unavailable()
     }
 }
 
