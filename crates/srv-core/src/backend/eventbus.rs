@@ -68,6 +68,9 @@ pub struct WsReceivers {
 struct LaneCount {
     since_warn: AtomicU64,
     last_warn_ms: AtomicU64,
+    /// When the lane was last seen full, or 0 once a send found room again. The warn's age, so a
+    /// lane that stays full for hours says so instead of repeating a flat count.
+    full_since_ms: AtomicU64,
 }
 
 /// A warn about a full lane at most this often per connection and lane.
@@ -88,15 +91,21 @@ pub struct LaneDrops {
 }
 
 impl LaneDrops {
+    fn lane(&self, lane: Lane) -> &LaneCount {
+        match lane {
+            Lane::Priority => &self.priority,
+            Lane::Background => &self.background,
+        }
+    }
+
     /// Count one dropped event; `Some(n)` when a warn is due, with the `n` dropped since the last.
     fn record(&self, lane: Lane, now_ms: u64) -> Option<u64> {
-        let count = match lane {
-            Lane::Priority => {
-                self.unreported.fetch_add(1, Ordering::Relaxed);
-                &self.priority
-            }
-            Lane::Background => &self.background,
-        };
+        if lane == Lane::Priority {
+            self.unreported.fetch_add(1, Ordering::Relaxed);
+        }
+        let count = self.lane(lane);
+        // The first drop of a full spell starts its clock; a send that later finds room clears it.
+        let _ = count.full_since_ms.compare_exchange(0, now_ms, Ordering::Relaxed, Ordering::Relaxed);
         count.since_warn.fetch_add(1, Ordering::Relaxed);
         let last = count.last_warn_ms.load(Ordering::Relaxed);
         if now_ms.saturating_sub(last) < DROP_WARN_EVERY_MS
@@ -105,6 +114,21 @@ impl LaneDrops {
             return None;
         }
         Some(count.since_warn.swap(0, Ordering::Relaxed))
+    }
+
+    /// How long this lane has been full in the current spell, or 0 when it is not.
+    fn full_for_ms(&self, lane: Lane, now_ms: u64) -> u64 {
+        let since = self.lane(lane).full_since_ms.load(Ordering::Relaxed);
+        if since == 0 {
+            0
+        } else {
+            now_ms.saturating_sub(since)
+        }
+    }
+
+    /// A send found room in this lane: any full spell it was in is over.
+    fn drained(&self, lane: Lane) {
+        self.lane(lane).full_since_ms.store(0, Ordering::Relaxed);
     }
 
     /// Whether the window has missed priority events it hasn't been told about.
@@ -347,13 +371,15 @@ impl EventBus {
     /// gone). Never blocks the caller — callers hold the `watches` lock.
     fn try_send_lane(conn_id: &str, watch: &WindowWatchData, lane: Lane, data: serde_json::Value) {
         match watch.sender(lane).try_send(data) {
-            Ok(()) => {}
+            Ok(()) => watch.drops.drained(lane),
             Err(tokio::sync::mpsc::error::TrySendError::Full(dropped)) => {
-                if let Some(n) = watch.drops.record(lane, agentmux_common::time::now_ms() as u64) {
+                let now = agentmux_common::time::now_ms() as u64;
+                if let Some(n) = watch.drops.record(lane, now) {
                     tracing::warn!(
-                        "ws egress {:?} lane full for conn {} — consumer stalled, dropped {} events (latest: {})",
+                        "ws egress {:?} lane full for conn {} — the connection has not drained it for {}s; dropped {} events since the last warning (latest: {})",
                         lane,
                         conn_id,
+                        watch.drops.full_for_ms(lane, now) / 1_000,
                         n,
                         dropped_event_name(&dropped)
                     );
@@ -731,6 +757,21 @@ mod tests {
             bus.send_to_conn_lane("conn-1", &update_frame(n), Lane::Background);
         }
         assert!(!rx.drops.has_unreported());
+    }
+
+    #[test]
+    fn a_full_lane_reports_how_long_it_has_been_full() {
+        let d = LaneDrops::default();
+        let t0 = 1_000_000;
+        assert_eq!(d.full_for_ms(Lane::Background, t0), 0);
+        assert_eq!(d.record(Lane::Background, t0), Some(1));
+        assert_eq!(d.full_for_ms(Lane::Background, t0 + 12_000), 12_000, "the spell's clock runs from the first drop");
+        d.drained(Lane::Background);
+        assert_eq!(d.full_for_ms(Lane::Background, t0 + 13_000), 0, "a send that found room ends the spell");
+        // The lanes are counted apart.
+        assert_eq!(d.record(Lane::Priority, t0 + 20_000), Some(1));
+        assert_eq!(d.full_for_ms(Lane::Background, t0 + 21_000), 0);
+        assert_eq!(d.full_for_ms(Lane::Priority, t0 + 21_000), 1_000);
     }
 
     #[test]

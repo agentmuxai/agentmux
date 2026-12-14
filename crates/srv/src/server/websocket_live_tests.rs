@@ -172,6 +172,36 @@ async fn a_closing_client_is_unregistered_from_the_event_bus() {
     panic!("the connection stayed registered after the client closed");
 }
 
+/// A window that stops reading its socket must not hold the connection (and its egress lanes) for
+/// ever. One frame larger than any socket buffer cannot be accepted, so the write hits the stall
+/// bound and the connection is ended; a window that is still alive reconnects and re-syncs.
+#[tokio::test]
+async fn a_client_that_stops_reading_loses_the_connection_instead_of_holding_it() {
+    let mut live = connect().await;
+    live.until("the srv info", |f| is_event(f, "srvinfo")).await;
+    // From here the client never polls its socket again. 64 MiB is larger than any OS socket
+    // buffer a peer can bring to the handshake (Windows' autotuned receive window tops out well
+    // below it), so the write cannot complete.
+    let payload = "A".repeat(64 * 1024 * 1024);
+    let too_big_for_a_socket_buffer = serde_json::json!({
+        "eventtype": "rpc",
+        "data": {"command": "eventrecv", "data": {
+            "event": "blockfile",
+            "scopes": ["block:stall"],
+            "data": {"data64": payload},
+        }},
+    });
+    live.state.event_bus.broadcast_value_lane(too_big_for_a_socket_buffer, Lane::Priority);
+    assert!(live.state.event_bus.connection_count() >= 1);
+    for _ in 0..100 {
+        if live.state.event_bus.connection_count() == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the connection stayed registered after a write the client never accepted");
+}
+
 #[tokio::test]
 async fn a_message_that_is_not_json_does_not_end_the_connection() {
     let mut live = connect().await;

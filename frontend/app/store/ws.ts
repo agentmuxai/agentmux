@@ -20,6 +20,12 @@ const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
 const StableConnTime = 2000;
+// No frame at all from srv for this long means the stream is wedged (a window that stopped reading
+// its socket, a srv write stuck behind it): srv pings every 10 s and answers this window's 5 s
+// pings, so silence this long is not a quiet moment. Two minutes also rides out a long main-thread
+// task, after which the queued frames arrive at once. Closing the socket reconnects and re-syncs;
+// before this, a window could sit on a stale frame until someone restarted it.
+const StreamSilenceMs = 120_000;
 // Gap between queued `blockinput` chunks when the queue drains after a
 // reconnect. Mirrors PASTE_CHUNK_DELAY_MS in block-input-sender.ts (not
 // imported: that module imports this one).
@@ -71,6 +77,8 @@ class WSControl {
     wsLog: string[] = [];
     baseHostPort: string;
     lastReconnectTime: number = 0;
+    /** When the last frame from srv arrived; [`sendPing`] closes a stream that has gone silent. */
+    lastInboundMs: number = 0;
     authOpts: WSAuthOpts;
     noReconnect: boolean = false;
     onOpenTimeoutId: NodeJS.Timeout = null;
@@ -194,6 +202,7 @@ class WSControl {
     onopen(e: Event) {
         dlog("connection open");
         this.open = true;
+        this.lastInboundMs = Date.now();
         this.proofGaveUp = false;
         this.opening = false;
         this.onOpenTimeoutId = setTimeout(() => {
@@ -249,6 +258,7 @@ class WSControl {
 
     onmessage(event: MessageEvent) {
         const handlingStart = performance.now();
+        this.lastInboundMs = Date.now();
         let eventData = null;
         let parseMs = 0;
         let command: string | undefined;
@@ -299,6 +309,11 @@ class WSControl {
 
     sendPing() {
         if (!this.open) {
+            return;
+        }
+        if (Date.now() - this.lastInboundMs > StreamSilenceMs) {
+            dlog("no frame from srv in", Date.now() - this.lastInboundMs, "ms — reconnecting");
+            this.wsConn.close(); // onclose schedules the reconnect
             return;
         }
         this.wsConn.send(JSON.stringify({ type: "ping", stime: Date.now() }));
