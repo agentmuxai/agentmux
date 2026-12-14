@@ -58,6 +58,38 @@ async fn an_agent_sets_and_reads_its_own_environment() {
     assert_eq!(body["agent"]["id"], json!(me.id));
 }
 
+/// The pane an agent already has launches with the `cmd:env` it was made with: a saved change reaches it.
+#[tokio::test]
+async fn a_change_reaches_the_environment_of_the_pane_the_agent_already_has() {
+    let state = test_state();
+    let (me, target) = (agent(&state, "host", false), agent(&state, "host", false));
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": target.id, "set": { "RUST_LOG": "info", "TZ": "UTC" } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A parked pane, opened with that environment and one name of the provider's own.
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(target.id));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+    block.meta.insert("cmd:env".into(), json!({ "RUST_LOG": "info", "TZ": "UTC", "LANG": "provider", "AGENTMUX_AGENT_ID": "x" }));
+    state.mstore.insert(&mut block).unwrap();
+
+    let (status, body) = call(
+        &state,
+        Some(&me),
+        json!({ "action": "set", "agent": target.id, "set": { "RUST_LOG": "debug", "RUST_BACKTRACE": "1", "LANG": "mine" }, "unset": ["TZ"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["note"].as_str().unwrap().contains("its pane's launch environment is updated now"), "{body}");
+
+    let after = state.mstore.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
+    assert_eq!(
+        after.meta.get("cmd:env"),
+        Some(&json!({ "RUST_LOG": "debug", "RUST_BACKTRACE": "1", "LANG": "provider", "AGENTMUX_AGENT_ID": "x" })),
+        "a changed name changes, an added one is added, a removed one goes, and one the provider owns is left alone"
+    );
+}
+
 #[tokio::test]
 async fn an_agent_sets_another_agents_environment_by_slug_or_id() {
     let state = test_state();
