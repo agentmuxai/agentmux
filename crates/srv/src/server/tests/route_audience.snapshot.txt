@@ -203,6 +203,7 @@
 /api/v1/agent/watch	everyone	open
 /api/v1/agent/workers	everyone	open
 /api/v1/app/connectivity	everyone	open
+/api/v1/app/disk-encryption	everyone	open
 /api/v1/app/health	everyone	open
 /api/v1/app/logs	everyone	open
 /api/v1/app/record	everyone	open

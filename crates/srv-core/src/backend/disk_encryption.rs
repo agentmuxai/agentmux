@@ -67,6 +67,30 @@ pub fn for_path(path: &Path) -> DiskEncryption {
     }
 }
 
+/// How long one answer is reused: `App` health is asked on a timer, by every window and by
+/// stewards, and the disk's encryption does not change between two of those.
+const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `(path asked about, when, the answer)`.
+static CACHE: std::sync::Mutex<Option<(String, std::time::Instant, DiskEncryption)>> = std::sync::Mutex::new(None);
+
+/// [`for_path`], kept for [`CACHE_TTL`] so the health report does not start a probe on every call.
+pub fn for_path_cached(path: &Path) -> DiskEncryption {
+    let key = path.to_string_lossy().into_owned();
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((asked, at, answer)) = &*cache {
+            if asked == &key && at.elapsed() < CACHE_TTL {
+                return *answer;
+            }
+        }
+    }
+    let answer = for_path(path);
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((key, std::time::Instant::now(), answer));
+    }
+    answer
+}
+
 /// What the BitLocker shell property means. 1 = on and unlocked, 2 = off,
 /// 3 = encrypting (on), 4 = decrypting, 5 = suspended (protection paused, so
 /// not protecting now), 6 = on and locked. Any other value is unknown.
@@ -477,6 +501,14 @@ mod tests {
     fn the_probe_answers_about_this_machine_and_never_panics() {
         let answer = for_path(&std::env::temp_dir());
         assert!(matches!(answer, DiskEncryption::On | DiskEncryption::Off | DiskEncryption::Unknown));
+    }
+
+    #[test]
+    fn a_cached_answer_is_the_probe_answer_and_is_reused() {
+        let path = std::env::temp_dir();
+        assert_eq!(for_path_cached(&path), for_path(&path));
+        // A second call does not probe again; whatever it answers is the same word.
+        assert_eq!(for_path_cached(&path), for_path_cached(&path));
     }
 
     #[test]

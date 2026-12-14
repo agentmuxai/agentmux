@@ -139,7 +139,7 @@ pub(crate) async fn handle_health(axum::extract::State(state): axum::extract::St
 /// (`GET /api/v1/app/disk-encryption`), so neither has to build the whole health report.
 pub(crate) fn disk_encryption_state() -> crate::backend::disk_encryption::DiskEncryption {
     agentmux_common::data_paths::DataPaths::from_env()
-        .map(|paths| crate::backend::disk_encryption::for_path(&paths.data_dir))
+        .map(|paths| crate::backend::disk_encryption::for_path_cached(&paths.data_dir))
         .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown)
 }
 
