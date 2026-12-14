@@ -13,11 +13,11 @@
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"
