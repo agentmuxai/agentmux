@@ -276,6 +276,12 @@ async function loadDreaming(planId: string): Promise<Dreaming | null> {
     return answer.dreaming ?? null;
 }
 
+/** The latest pass states from the read-only status route, for polling while a pass is running. */
+async function loadDreamingStatus(): Promise<Dreaming | null> {
+    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/status", {});
+    return answer.dreaming ?? null;
+}
+
 /** Queue memory passes for one created agent (or all, with an empty id). */
 async function startDreams(planId: string, proposedId: string): Promise<DreamStart> {
     const answer = await post<{ ok: true; dreaming?: Dreaming | null; started?: DreamStart["started"]; skipped?: DreamSkip[] }>(
@@ -668,6 +674,16 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         }, 1500);
     }
     async function refresh() {
+        try {
+            const dreaming = await loadDreamingStatus();
+            if (dreaming) setState(dreaming);
+            schedule();
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        }
+    }
+    /** Build (or refresh) the estimate once, when the plan has created agents and no dreaming record was read. */
+    async function ensure() {
         if (!planId()) return;
         try {
             const dreaming = await loadDreaming(planId());
@@ -696,7 +712,7 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         stop();
         setState(null);
     };
-    return { state, setState, busy, refresh, start, act, reset };
+    return { state, setState, busy, refresh, ensure, start, act, reset };
 }
 
 /** Load the stores this computer has; every store found is checked to start, a missing one is listed unchecked. */
@@ -756,7 +772,7 @@ function usePanel(ctx: PaneTabHostContext) {
 
     // A newly created team gets its dreaming jobs built (the estimate) when the panel has not read them yet.
     createEffect(() => {
-        if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.refresh();
+        if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.ensure();
     });
 
     const toggle = (id: string) => toggleChosen(chosen, setChosen, id);

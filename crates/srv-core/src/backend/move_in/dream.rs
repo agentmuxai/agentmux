@@ -256,6 +256,9 @@ pub fn read_trusted(fs: &FileStore, scope: &Scope) -> TrustedText {
     for session in &scope.sessions {
         let store = FsZone { fs, zone: session.zone.as_str() };
         match store.read_all(&session.name) {
+            Ok(bytes) if bytes.is_empty() => {
+                out.problems.push(format!("{} is not in the imported store", session.session_id));
+            }
             Ok(bytes) => {
                 out.sessions_found += 1;
                 let text = String::from_utf8_lossy(&bytes);
@@ -477,7 +480,7 @@ mod tests {
             sessions: stored,
         };
         let trusted = read_trusted(&fs, &scope);
-        assert_eq!(trusted.messages, 0);
+        assert_eq!((trusted.messages, trusted.sessions_found), (0, 0));
         assert_eq!(trusted.problems.len(), 1, "a store file that is gone is listed, not hidden");
     }
 

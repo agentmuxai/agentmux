@@ -860,6 +860,8 @@ pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBod
     if body.keep_agents {
         notes.push("the agents it made are kept".to_string());
     } else {
+        // Undo the memory passes first, while the agents they belong to still resolve.
+        notes.extend(undo_dreams(&state, &data_dir, &plan_id));
         for agent in &ready.agents {
             match remove_agent(&state, agent).await {
                 Ok(()) => removed.push(agent.name.clone()),
@@ -878,7 +880,6 @@ pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBod
                 }
                 Err(e) => notes.push(format!("the folders could not be checked: {e}")),
             }
-            notes.extend(undo_dreams(&state, &data_dir, &plan_id));
         }
     }
     let mut answer = json!({ "ok": true, "planId": plan_id, "ready": ready.clone(), "removed": removed, "workspaces": workspaces, "notes": notes, "undone": false });
