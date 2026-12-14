@@ -15,7 +15,7 @@
 //! The key is the Vault's, and a use of it is recorded under the agent's name. The look-alike lives as long as the
 //! agent's process: it ends when the agent stops or starts again. A key that cannot be used stops the launch with the
 //! reason: the agent never quietly runs on another sign-in. A raw `GOOGLE_APPLICATION_CREDENTIALS` line stays refused
-//! (`agent_env`), and any value of it is taken out of the launch.
+//! (`agent_env`), and the launch empties it, so the child has none, not even srv's own.
 
 mod account;
 mod server;
@@ -85,8 +85,9 @@ fn point_env(env: &mut HashMap<String, String>, addr: std::net::SocketAddr, proj
     let host = addr.to_string();
     env.insert("GCE_METADATA_HOST".to_string(), host.clone());
     env.insert("GCE_METADATA_IP".to_string(), host);
-    // A credentials file would be read before the metadata server: none is left for the agent to be given.
-    env.remove("GOOGLE_APPLICATION_CREDENTIALS");
+    // A credentials file would be read before the metadata server: none is left for the agent. Emptied, not absent: the child
+    // would inherit srv's own copy of an absent name, and the launch takes an emptied credential out of the child.
+    env.insert("GOOGLE_APPLICATION_CREDENTIALS".to_string(), String::new());
     for (name, value) in [("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", project), ("GOOGLE_CLOUD_QUOTA_PROJECT", project), ("GOOGLE_CLOUD_LOCATION", "global")] {
         env.entry(name.to_string()).or_insert_with(|| value.to_string());
     }
@@ -137,7 +138,10 @@ mod tests {
         point_env(&mut env, "127.0.0.1:4567".parse().unwrap(), "proj-1");
         assert_eq!(env["GCE_METADATA_HOST"], "127.0.0.1:4567");
         assert_eq!(env["GCE_METADATA_IP"], "127.0.0.1:4567");
-        assert!(!env.contains_key("GOOGLE_APPLICATION_CREDENTIALS"));
+        assert_eq!(env["GOOGLE_APPLICATION_CREDENTIALS"], "", "emptied, so the launch takes it out of the child, whatever srv's own environment holds");
+        let mut bare = HashMap::new();
+        point_env(&mut bare, "127.0.0.1:4567".parse().unwrap(), "proj-1");
+        assert_eq!(bare.get("GOOGLE_APPLICATION_CREDENTIALS").map(String::as_str), Some(""), "also when the agent had none");
         assert_eq!((env["AGY_ADC_AUTH"].as_str(), env["GOOGLE_CLOUD_PROJECT"].as_str(), env["GOOGLE_CLOUD_QUOTA_PROJECT"].as_str()), ("true", "proj-1", "proj-1"));
         assert_eq!(env["GOOGLE_CLOUD_LOCATION"], "us-central1", "a region the person chose is kept");
     }
