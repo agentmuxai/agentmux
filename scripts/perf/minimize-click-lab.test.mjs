@@ -3,7 +3,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { callersOf, paneBudget, panesSpent, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
+import { callersOf, coveredBy, hitScript, paneBudget, panesSpent, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
+
+describe("coveredBy", () => {
+    it("is null when the click point is on the control or inside it", () => {
+        expect(coveredBy({ onButton: true, tag: "svg", cls: "icon" })).toBeNull();
+        expect(coveredBy(null)).toBeNull();
+    });
+
+    it("names the element that covers the control, with up to three of its classes", () => {
+        expect(coveredBy({ onButton: false, tag: "DIV", cls: " restart-notice  toast warn extra " })).toBe("div.restart-notice.toast.warn");
+        expect(coveredBy({ onButton: false, tag: "DIV", cls: null })).toBe("div");
+        expect(coveredBy({ onButton: false, tag: null, cls: null })).toBe("nothing is there");
+    });
+
+    it("asks the page about the click point and the control", () => {
+        const script = hitScript('[data-blockid="b1"] .block-frame-minimize', 12.5, 30);
+        expect(script).toContain("elementFromPoint(12.5, 30)");
+        expect(script).toContain('.block-frame-minimize');
+    });
+});
 
 describe("summarizeClick", () => {
     const click = { name: "click", start: 1000, procStart: 1180, procEnd: 1200, dur: 280 };
