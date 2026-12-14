@@ -210,6 +210,7 @@ enum Decision {
 /// secret store. Verification happens under the Vault write lock held by the caller.
 fn decide_restore(
     stored: Option<&Key>,
+    had_stored: bool,
     backup: OpenedBackup,
     probe: &dyn Fn(&Key) -> Result<SealedProbe, String>,
 ) -> Result<Decision, String> {
@@ -235,7 +236,7 @@ fn decide_restore(
             }
             Ok(Decision::Install { replaced: true, checked: backup_probe.checked })
         }
-        None => Ok(Decision::Install { replaced: false, checked: backup_probe.checked }),
+        None => Ok(Decision::Install { replaced: had_stored, checked: backup_probe.checked }),
     }
 }
 
@@ -253,8 +254,8 @@ pub fn restore_key(
     // The Vault's write lock is held from the check to the cached key, so no Vault write can seal a
     // row with the stored key after it passed (or failed) the check (SPEC §3.4 step 5).
     let _writing = super::write_lock();
-    let stored = seal::stored_key_fresh()?;
-    let decision = decide_restore(stored.as_ref(), backup, probe)?;
+    let (stored, had_stored) = seal::stored_key_fresh_or_damaged()?;
+    let decision = decide_restore(stored.as_ref(), had_stored, backup, probe)?;
     match decision {
         Decision::AlreadyKey => Ok(RestoreOutcome::AlreadyKey),
         Decision::Install { replaced, checked } => {
@@ -408,7 +409,7 @@ mod tests {
         let (_dir, path) = backup(&k, "correct horse battery");
         let opened = read_backup(&path, "correct horse battery").unwrap();
         let probe = sealed_with([3u8; 32]);
-        let d = decide_restore(None, opened, &probe).unwrap();
+        let d = decide_restore(None, false, opened, &probe).unwrap();
         assert!(matches!(d, Decision::Install { replaced: false, checked: 1 }));
     }
 
@@ -417,7 +418,7 @@ mod tests {
         let k = key(3);
         let opened = read_backup(&backup(&k, "correct horse battery").1, "correct horse battery").unwrap();
         let probe = sealed_with([3u8; 32]);
-        let d = decide_restore(Some(&key(3)), opened, &probe).unwrap();
+        let d = decide_restore(Some(&key(3)), true, opened, &probe).unwrap();
         assert!(matches!(d, Decision::AlreadyKey));
     }
 
@@ -426,7 +427,7 @@ mod tests {
         let k = key(2);
         let opened = read_backup(&backup(&k, "correct horse battery").1, "correct horse battery").unwrap();
         let probe = sealed_with([3u8; 32]);
-        let err = decide_restore(None, opened, &probe).unwrap_err();
+        let err = decide_restore(None, false, opened, &probe).unwrap_err();
         assert!(err.contains("does not match the sealed data"), "{err}");
         assert!(err.contains("nothing was changed"), "{err}");
         assert!(!err.contains("reset"), "{err}");
@@ -438,7 +439,7 @@ mod tests {
         let opened = read_backup(&backup(&backup_key_bytes, "correct horse battery").1, "correct horse battery").unwrap();
         // If a probe ever said a different stored key opens the same data, it is refused rather than replaced.
         let probe = |_: &Key| Ok(SealedProbe { checked: 1, first_failure: None });
-        let err = decide_restore(Some(&key(3)), opened, &probe).unwrap_err();
+        let err = decide_restore(Some(&key(3)), true, opened, &probe).unwrap_err();
         assert!(err.contains("already has a Vault key") && err.contains("nothing was changed"), "{err}");
     }
 
@@ -448,7 +449,17 @@ mod tests {
         let opened = read_backup(&backup(&k, "correct horse battery").1, "correct horse battery").unwrap();
         // Sealed rows are sealed with key 3: the backup opens them, the stored key 2 does not.
         let probe = sealed_with([3u8; 32]);
-        let d = decide_restore(Some(&key(2)), opened, &probe).unwrap();
+        let d = decide_restore(Some(&key(2)), true, opened, &probe).unwrap();
+        assert!(matches!(d, Decision::Install { replaced: true, checked: 1 }));
+    }
+
+    #[test]
+    fn a_damaged_stored_key_is_replaced_by_a_backup_that_opens_the_data() {
+        let k = key(3);
+        let opened = read_backup(&backup(&k, "correct horse battery").1, "correct horse battery").unwrap();
+        // A stored item that does not decode as a key is passed as `None` with `had_stored = true`.
+        let probe = sealed_with([3u8; 32]);
+        let d = decide_restore(None, true, opened, &probe).unwrap();
         assert!(matches!(d, Decision::Install { replaced: true, checked: 1 }));
     }
 
@@ -457,7 +468,7 @@ mod tests {
         let k = key(3);
         let opened = read_backup(&backup(&k, "correct horse battery").1, "correct horse battery").unwrap();
         let probe: fn(&Key) -> Result<SealedProbe, String> = none_sealed;
-        let d = decide_restore(Some(&key(2)), opened, &probe).unwrap();
+        let d = decide_restore(Some(&key(2)), true, opened, &probe).unwrap();
         assert!(matches!(d, Decision::Install { replaced: true, checked: 0 }));
     }
 

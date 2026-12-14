@@ -161,9 +161,13 @@ pub async fn key_backup(state: &Arc<AppState>, args: &Value) -> Result<Value, St
         if passphrase.chars().count() < 8 {
             return Err("a passphrase is at least 8 characters".into());
         }
-        *KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
         tracing::info!("[vault] key backup to a file the person chose");
-        return relay(state, json!({ "op": "key_backup", "path": path.to_string_lossy(), "passphrase": passphrase })).await;
+        let answer = relay(state, json!({ "op": "key_backup", "path": path.to_string_lossy(), "passphrase": passphrase })).await;
+        // Keep the place until the write succeeds: a failed backup can be retried with the same place.
+        if answer.is_ok() {
+            *KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        return answer;
     }
     if args.get("cancel").and_then(Value::as_bool) == Some(true) {
         *KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = None;

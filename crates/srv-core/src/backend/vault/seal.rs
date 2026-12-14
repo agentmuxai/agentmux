@@ -156,6 +156,23 @@ pub(crate) fn stored_key_fresh() -> Result<Option<Key>, String> {
     }
 }
 
+/// The stored key as read now for a restore: `(Some(key), true)` for a valid stored key, `(None, true)` when
+/// an item is stored but does not decode as a Vault key (a wrong or damaged item a restore may replace), and
+/// `(None, false)` when none is stored. A read error (consent, keychain) is still an error.
+pub(crate) fn stored_key_fresh_or_damaged() -> Result<(Option<Key>, bool), String> {
+    let raw = secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))?;
+    Ok(decode_stored(raw.as_ref().map(|h| h.as_str())))
+}
+
+/// [`stored_key_fresh_or_damaged`]'s decode step: a value that is not a valid key is `(None, true)` (an
+/// item is stored, damaged), not a read error.
+fn decode_stored(raw: Option<&str>) -> (Option<Key>, bool) {
+    match raw {
+        Some(hex_key) => (decode_key(hex_key).ok(), true),
+        None => (None, false),
+    }
+}
+
 /// The stored key as hex text, as backup writes it; `None` when no key exists.
 pub(crate) fn stored_key_hex() -> Result<Option<Zeroizing<String>>, String> {
     Ok(stored_key_fresh()?.map(|key| Zeroizing::new(hex::encode(&key[..]))))
@@ -295,5 +312,13 @@ mod tests {
         assert!(decode_key("zz").is_err());
         assert!(decode_key(&"ab".repeat(16)).is_err(), "16 bytes is too short");
         assert!(decode_key(&"ab".repeat(32)).is_ok());
+        // A restore reads a damaged stored item as `(None, true)` (an item exists, replaceable), never as a
+        // read error, and no item as `(None, false)`.
+        let (key, existed) = decode_stored(Some("zz"));
+        assert!(key.is_none() && existed);
+        let (key, existed) = decode_stored(Some(&"ab".repeat(32)));
+        assert!(key.is_some() && existed);
+        let (key, existed) = decode_stored(None);
+        assert!(key.is_none() && !existed);
     }
 }
