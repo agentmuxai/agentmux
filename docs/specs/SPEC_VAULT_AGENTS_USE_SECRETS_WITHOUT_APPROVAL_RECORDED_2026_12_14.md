@@ -1,6 +1,6 @@
 # Spec: agents use a Vault secret without a person's approval; every use is recorded with its reason
 
-**Status:** active — the design is approved; slice 1 (the decision point for a fill, a sign-in and a command: reason, record line, pace, switch back to cards) is in PR #10077. Remaining: shares, imports and unseen values without a card, retiring the lease cards, the notices and the per-agent off switch, the user docs. Verified 2026-12-14.
+**Status:** active — the design is approved; slice 1 (the decision point for a fill, a sign-in and a command: reason, record line, pace, switch back to cards) is in PR #10077, merged; slice 2 (a login's share, the share of an imported login, a value an agent set and nobody saw) is in the PR that follows it. Remaining: retiring the lease cards, the notices and the per-agent off switch, the user docs for this release, the Global Memory entries. Verified 2026-12-14.
 **Area:** Vault
 
 ## 1. Goal and non-goals
@@ -132,3 +132,5 @@ Each is its own PR, with the docs in the release that ships the behaviour.
 ## 11. Smallest first slice
 
 The decision point (build split step 1) for A1, A2 and A7 only, with reason, record row and pace, behind the existing cards for everything else; then the rest in the order of section 9. It can ship alone and is reversible by one switch (an environment variable, `AGENTMUX_VAULT_ASK_EVERY_USE`) that brings every card back. In this slice a login used on a site it was not saved for, a field in another site's frame, an Incognito sign-in, and the kinds and uses that section 3 leaves asked, still show their card (a refusal for the site mismatch comes with the destination work of step 3). The pace counts 120 uses an hour per agent, 60 per entry and 20 different entries.
+
+**Slice 2 (shares, imports, unseen values).** A login's share goes ahead on the agent's reason and pace when the login is a form login saved for an exact site, is not tagged `person-only`, and the agent asks for itself; a sign-in a site's own prompt is answered with keeps its card. The share of a login an import made goes ahead with the import. A use of an entry whose *value* an agent set and the person has not seen goes ahead and its record line says so; an entry whose site, realm or proxy an agent set keeps its card, because a login used on a place an agent chose is the way a password reaches it. A web use of such a value goes ahead only where the entry is bound (a login's saved site, an api-key's service host); a command is the agent's own to name. The refusals of a share are noted at most a few times an hour per agent, as for a use.
