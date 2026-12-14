@@ -1,5 +1,62 @@
 # AgentMux Version History
 
+## 0.60.77 — 2026-12-14
+
+- Move in: group a dry run into domains by folder, with evidence and edits
+- A quota refusal in an agy agent's transcript no longer offers Login Again; a pasted sign-in code is sent as Enter, and a sign-in that was handed its code says so within 20 seconds if it did not finish
+- Log in on a Hermes agent signs in to the Nous Portal in the app (a link and code in the panel, and the browser) instead of opening a terminal
+- A macOS build that is not a release build no longer makes the Vault key at startup, so a dev or unsigned build cannot leave the installed app unable to open the Vault
+- A Pi container agent runs on the model it shows: a session begun before the route is moved to the route's model, the agent's AWS profile no longer makes Pi start on Amazon Bedrock, and Pi's update notice is off
+- An Antigravity agent shows which Google account it is on and what kind it is; a license or eligibility refusal gets its own panel with the fix instead of a sign-in
+- Unify the out-of-quota reset time wording across the account strip, status bar, Kanban and Swarm chip
+- AgentMux checks whether the disk holding its data is encrypted and shows a quiet notice when it is off, in Settings > Security and the Vault, and reports it in App health
+- An account key an older build kept in the OS secret store moves into the Vault the first time it is read
+- Linux AppImage upgrades remove the older AppImages and the menu entries made for them: once a version has run for ten minutes, the older AgentMux AppImages beside it (and their AppImageLauncher launchers and icons) are removed, so the menu lists AgentMux once and the folder stops growing
+- A Hermes agent signed in to the Nous Portal with no model picked is given Hermes's own default model at launch, so its first turn no longer sends an empty one
+- A container agent's AWS grant no longer makes OpenCode, Pi or Hermes offer Amazon Bedrock as a model provider: the default grant is the config's [default] profile and AWS_PROFILE is no longer set; Pi is raised to 1.10.0
+- A headless file store seals its entries with the Vault key where systemd-creds is not usable, so no secret is a plain file
+- fix(web): the headless web UI's audio and video viewer plays files (its policy had no media-src, so every video failed with a codec-like error); a refused media address is named as such
+- The headless file store protects its entries with the machine where it can: Windows DPAPI, with older plain entries and the Vault key's file sealed at startup, and doctor says how.
+- Log in on a container Hermes agent signs in to the Nous Portal inside its container (link and code in the panel, browser on this computer) and gives it Hermes's own default model
+- An agent's environment is sealed at rest with the Vault key
+- A headless server (Linux, macOS and Windows) now refuses other programs of the same user its memory, as the desktop app already did; agentmux status and stop still recognise it on Linux.
+- Move in: one Cursor chat in the composer store and the search index is one session
+- AgentMux Web: the served UI's policy lets a widget pane's frame load and lets Copy read a picture's bytes, and the file server names mkv, avi and the other common media types
+- MuxBus: a locked keyring no longer wedges the reconnect, and Cancel ends a sign-in at once
+- A one-time code is typed for the site of a login's own sites that the page is on, not always its first
+- agents.status answers with names and states when the facts take too long to read, so a stuck read no longer makes a machine look unreachable
+- The machine's signing private keys are sealed at rest with the Vault key
+- Move in: propose one agent per domain from its folder, its tool and repeated corrections
+- ws: a window whose socket write stalls loses the connection, and a silent stream reconnects
+- Agents create takes account none: the new agent starts signed out, with no account linked, so a sign-in flow can be driven from the start
+- A one-time code field that only has a label such as Verification code is found
+- Move in: the team proposal's routes and panel, with names and approvals kept
+- A pane's environment is sealed at rest with the Vault key
+- A sign-in step's History row can show the masked picture of the pane it left, for the person only
+- After Turn off on an agent's lease, keyboard focus moves to the next lease or the pane's first control
+- Move in: create the approved agents and undo what was made
+- A Muse agent whose folder has AgentMux's .mcp.json opens its session again instead of being refused for a duplicate MCP server name
+- muxbus: a busy credential store is an error, not a sign-out, at the GitHub connect and LAN pairing
+- macOS: the Headless service now runs through AgentMux Headless.app, so System Settings lists it as AgentMux Headless with the AgentMux icon; entries left there by earlier versions are not removed by an upgrade, delete them under Login Items & Extensions
+- feat(container): point a Claude Code container agent at a model server of its own, through the gateway, with the address and the key kept in srv
+- Perf lab: the minimize-click lab skips a click when another element covers the control
+- macOS: what the Headless service asks the system for (Screen Recording, Accessibility, Local Network) is now recorded once for AgentMux Headless instead of a new lowercase agentmux entry for every version; remove the old agentmux entries with the minus button in Privacy & Security, and keep AgentMux Headless
+- Swarm Supervisor reads every harness's conversation (Codex, Gemini and the ACP harnesses as well as Claude) and writes a durable decision log
+- Pi and Hermes tool rows show a command's output (read from the ACP terminal_output frame data)
+- fix(host): recover an app window whose renderer hung with no input pending
+- A container Hermes agent's Login via terminal signs in inside its container, not the Hermes of this computer
+- Agents use a Vault api key, login or note with no card, on their stated reason, recorded in the entry's History and within a pace
+- Antigravity agent: a Google Workspace account's used-up starter quota is named as such, and "Use a Google Cloud project" takes the project to bill (the business route)
+- Copilot sign-in: a login that GitHub confirms now counts as finished (a clean exit of the login is the change, since Copilot keeps no credential file), instead of reporting the link timed out
+- Move in: estimate each agent's memory pass from its imported sessions, run it on the Dreams route with citations and a second check, and undo it
+- The Swarm Supervisor continues Codex and Gemini agents by starting their next turn, and sends nothing into a question the agent waits on, behind a queued message or just after you typed
+- A new agent introduces itself in its first session, on every provider and without waiting for the person to type: it says what it is, then that nothing needs setting up by hand (just ask it to start agents, set seats, open panes)
+- feat(vault): a login's share, an import's share and a value an agent set go ahead on the agent's reason, recorded
+- Antigravity agent: switching to a Gemini API key or a Google Cloud project drops the old account's used-up quota, so queued messages are no longer held
+- Antigravity agent: a long startup file keeps its security rules and skills in the first file, and an alias of agy gets the same size cap
+- Antigravity agent: a reply that is the used-up quota warning shows the agent as limited, not idle
+- Antigravity agent: a Gemini API key now works for an agent with no account of its own, and a key that cannot be used stops the start with the reason
+
 ## 0.60.76 — 2026-12-13
 
 - Vault pane: Add one-time code reads authenticator QR codes, exports and keys into a login's code part, never through an agent
