@@ -64,6 +64,7 @@ pub(crate) async fn handle_ongoing(State(state): State<AppState>, Json(body): Js
     let tool = body.tool.trim().to_string();
     let enabled = body.enabled;
     let days = body.days;
+    let kick_after = matches!(action.as_str(), "start" | "extend" | "toggleStore");
     let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let now = agentmux_common::time::now_ms();
         match action.as_str() {
@@ -131,7 +132,7 @@ pub(crate) async fn handle_ongoing(State(state): State<AppState>, Json(body): Js
     .await;
     match result {
         Ok(Ok(value)) => {
-            if action == "start" || action == "extend" || action == "toggleStore" {
+            if kick_after {
                 super::move_in_watch::kick();
             }
             Json(value).into_response()

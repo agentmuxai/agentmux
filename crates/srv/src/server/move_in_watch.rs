@@ -50,11 +50,12 @@ async fn run_due(state: AppState) {
         return;
     }
     let st = state.clone();
+    let poll_dir = data_dir.clone();
     let polled = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let fs = st.global_transcript_store.clone().unwrap_or_else(|| st.filestore.clone());
-        ongoing::poll(&fs, &data_dir, Home::current(), now)?;
-        if let Ok(Some(current)) = ongoing::read(&data_dir) {
-            let _ = vault_store::sync_plan(&data_dir, &current.plan_id);
+        ongoing::poll(&fs, &poll_dir, Home::current(), now)?;
+        if let Ok(Some(current)) = ongoing::read(&poll_dir) {
+            let _ = vault_store::sync_plan(&poll_dir, &current.plan_id);
         }
         Ok(())
     })

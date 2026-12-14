@@ -83,7 +83,7 @@ pub(crate) async fn undo_plan(
     let mut answer = json!({
         "ok": true,
         "planId": plan_id,
-        "ready": undone_ready,
+        "ready": undone_ready.clone(),
         "removed": removed,
         "workspaces": workspaces,
         "tabs": tabs_closed,
