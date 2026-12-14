@@ -76,7 +76,68 @@ pub fn resolve_account_secret(
         return crate::backend::vault::account_key::read(identity_store, &account.id, &account.secret_ref)
             .map(|key| crate::identity::oauth_tokens::bearer_value(key.to_string())).map_err(ResolverError::VaultError);
     }
+    // An api-key account whose key is still in the OS secret store: the read below already happens
+    // for every launch, and the first one that succeeds moves the key into the Vault (see
+    // `move_keychain_key_to_the_vault`). An OAuth account's OS-store entry is its token blob and is
+    // not this migration's.
+    if account.kind != "oauth" && matches!(account.secret_ref, SecretRef::Keychain { .. }) {
+        let stored = resolve_stored(&account.secret_ref);
+        if let Ok(key) = &stored {
+            move_keychain_key_to_the_vault(account, key, id_store, identity_store);
+        }
+        return stored.map(crate::identity::oauth_tokens::bearer_value);
+    }
     resolve_stored(&account.secret_ref).map(crate::identity::oauth_tokens::bearer_value)
+}
+
+/// The accounts being moved right now, so two launches that start together make one Vault entry.
+static MIGRATING: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+/// A key an older account kept in the OS secret store becomes a Vault entry, and the row points at
+/// it. It runs only after the key was read (so no new prompt), one account at a time, and only while
+/// the row still points at the OS store; anything that fails leaves the account exactly where it was,
+/// and the OS entry is deleted only after the row is saved. Best effort: a failure is a log line.
+fn move_keychain_key_to_the_vault(
+    account: &crate::backend::storage::store::IdentityAccount,
+    key: &str,
+    id_store: &std::sync::Arc<Store>,
+    identity_store: &std::sync::Arc<Store>,
+) {
+    {
+        let mut moving = MIGRATING.lock().unwrap_or_else(PoisonError::into_inner);
+        if !moving.insert(account.id.clone()) {
+            return;
+        }
+    }
+    let outcome = (|| -> Result<(), String> {
+        let Some(current) = id_store.identity_get(&account.id).map_err(|e| e.to_string())? else {
+            return Ok(());
+        };
+        if !matches!(current.secret_ref, SecretRef::Keychain { .. }) {
+            // Another launch moved it between this read and this moment.
+            return Ok(());
+        }
+        let moved_to = crate::backend::vault::account_key::create(identity_store, &current.id, &current.provider, &current.name, key)?;
+        let mut moved = current.clone();
+        moved.secret_ref = moved_to.clone();
+        if let Err(e) = id_store.identity_upsert_with_mirror(identity_store, &moved) {
+            // Leave no entry behind that no account points at; the OS store still has the key.
+            let _ = crate::backend::vault::account_key::remove(identity_store, &current.id, &moved_to);
+            return Err(e.to_string());
+        }
+        // The row points at the Vault now; the OS entry is stale. A failure here costs nothing:
+        // the keychain copy is simply unused.
+        if let Err(e) = crate::identity::secret_store::delete(&current.id) {
+            tracing::info!(target: "identity", account_id = %current.id, error = %e, "identity.key: moved into the Vault; its old OS store entry stayed");
+        }
+        Ok(())
+    })();
+    MIGRATING.lock().unwrap_or_else(PoisonError::into_inner).remove(&account.id);
+    match outcome {
+        Ok(()) => tracing::info!(target: "identity", account_id = %account.id, "identity.key: moved an account key from the OS secret store into the Vault"),
+        Err(e) => tracing::info!(target: "identity", account_id = %account.id, error = %e, "identity.key: could not move an account key into the Vault; it stays where it was"),
+    }
 }
 
 /// An AWS Secrets Manager secret's text (or the field `json_path` names in a JSON one), read with the host's own AWS
@@ -161,6 +222,74 @@ mod tests {
     // below would fail under `cargo test --release`. Reagent P2
     // (PR #751). The Env / SecretsManager / unknown-provider paths
     // are tested separately and have no debug-only dependency.
+
+    #[cfg(test)]
+    fn an_account(id: &str, kind: &str, secret_ref: SecretRef) -> crate::backend::storage::store::IdentityAccount {
+        crate::backend::storage::store::IdentityAccount {
+            id: id.to_string(),
+            name: "work".to_string(),
+            provider: "anthropic".to_string(),
+            kind: kind.to_string(),
+            display_name: String::new(),
+            secret_ref,
+            context: serde_json::json!({}),
+            status: "valid".to_string(),
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    /// An api-key account an older build kept in the OS secret store: the first read that succeeds
+    /// moves it into the Vault, the row then points there, and the OS entry is gone. No new prompt:
+    /// the read is the one a launch already does.
+    #[test]
+    fn a_legacy_keychain_key_moves_into_the_vault_when_it_is_next_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        crate::backend::vault::seal::use_test_key();
+        crate::identity::secret_store::put("acct-legacy", "sk-legacy").unwrap();
+
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let account = an_account(
+            "acct-legacy",
+            "api_key",
+            SecretRef::Keychain { service: "agentmux".into(), account: "acct:acct-legacy".into() },
+        );
+        store.identity_upsert(&account).unwrap();
+
+        assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "sk-legacy", "the launch still gets its key");
+
+        let moved = store.identity_get("acct-legacy").unwrap().expect("the account stays");
+        let SecretRef::Vault { entry, .. } = &moved.secret_ref else { panic!("the key moved into the Vault: {:?}", moved.secret_ref) };
+        assert!(store.vault_get(entry).unwrap().is_some(), "the Vault entry exists");
+        assert!(crate::identity::secret_store::get_optional("acct-legacy").unwrap().is_none(), "the OS entry is gone");
+        assert_eq!(resolve_account_secret(&moved, &store, &store).unwrap(), "sk-legacy", "it reads from the Vault now");
+        assert!(!serde_json::to_string(&moved).unwrap().contains("sk-legacy"), "the row still holds no key");
+    }
+
+    /// An OAuth account's OS-store entry is its token blob, not an api key: it is not this migration's.
+    #[test]
+    fn an_oauth_accounts_token_blob_is_left_where_the_cli_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        crate::backend::vault::seal::use_test_key();
+        crate::identity::secret_store::put("acct-oauth", r#"{"access_token":"gho_live","refresh_token":null,"expires_at":0}"#).unwrap();
+
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let account = an_account(
+            "acct-oauth",
+            "oauth",
+            SecretRef::Keychain { service: "agentmux".into(), account: "acct:acct-oauth".into() },
+        );
+        store.identity_upsert(&account).unwrap();
+
+        assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "gho_live");
+        let after = store.identity_get("acct-oauth").unwrap().unwrap();
+        assert!(matches!(after.secret_ref, SecretRef::Keychain { .. }), "still where it was: {:?}", after.secret_ref);
+        assert!(crate::identity::secret_store::get_optional("acct-oauth").unwrap().is_some());
+    }
 
     #[cfg(debug_assertions)]
     #[test]
