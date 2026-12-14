@@ -165,7 +165,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                                 when={s.place()}
                                 fallback={
                                     <p>
-                                        <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => void chooseBackupPlace(s)}>
+                                        <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => chooseBackupPlace(s)}>
                                             {t("vault.key.choosePlace")}
                                         </Button>
                                     </p>
@@ -175,7 +175,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                                     <>
                                         <p>
                                             {t("vault.key.willSave", { file: at().fileName, folder: at().folder })}{" "}
-                                            <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => void chooseBackupPlace(s)}>
+                                            <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => chooseBackupPlace(s)}>
                                                 {t("vault.export.otherPlace")}
                                             </Button>
                                         </p>
@@ -213,7 +213,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                     {s.done() ? t("vault.export.close") : t("vault.export.cancel")}
                 </Button>
                 <Show when={!s.done() && s.readable}>
-                    <Button tone="accent" busy={s.busy()} disabled={!backupReady(s)} onClick={() => void writeBackup(s)}>
+                    <Button tone="accent" busy={s.busy()} disabled={!backupReady(s)} onClick={() => writeBackup(s)}>
                         {t("vault.key.backupButton")}
                     </Button>
                 </Show>
@@ -279,7 +279,7 @@ export function VaultKeyRestoreDialog(props: { onClose: () => void }): JSX.Eleme
                         when={s.file()}
                         fallback={
                             <p>
-                                <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => void chooseRestoreFile(s)}>
+                                <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => chooseRestoreFile(s)}>
                                     {t("vault.key.chooseFile")}
                                 </Button>
                             </p>
@@ -288,7 +288,7 @@ export function VaultKeyRestoreDialog(props: { onClose: () => void }): JSX.Eleme
                         {(f) => (
                             <p>
                                 {t("vault.key.restoringFile", { file: f().fileName })}{" "}
-                                <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => void chooseRestoreFile(s)}>
+                                <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => chooseRestoreFile(s)}>
                                     {t("vault.key.chooseAnotherFile")}
                                 </Button>
                             </p>
@@ -321,7 +321,7 @@ export function VaultKeyRestoreDialog(props: { onClose: () => void }): JSX.Eleme
                     {s.done() ? t("vault.export.close") : t("vault.export.cancel")}
                 </Button>
                 <Show when={!s.done()}>
-                    <Button tone="accent" busy={s.busy()} disabled={!s.file() || !s.pass()} onClick={() => void runRestore(s)}>
+                    <Button tone="accent" busy={s.busy()} disabled={!s.file() || !s.pass()} onClick={() => runRestore(s)}>
                         {t("vault.key.restoreButton")}
                     </Button>
                 </Show>
