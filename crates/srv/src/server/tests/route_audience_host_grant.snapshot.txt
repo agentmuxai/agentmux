@@ -394,7 +394,6 @@
 /api/v1/vault/history	open
 /api/v1/vault/import	open
 /api/v1/vault/import_batch	open
-/api/v1/vault/lease	open
 /api/v1/vault/list	open
 /api/v1/vault/merge	open
 /api/v1/vault/more	open

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use agentmux_common::allowed_origins::target_origin;
 
-use super::leases::{has_tag, own_origins, tags_of, MASTER_TAG};
+use super::login_tags::{has_tag, own_origins, tags_of, MASTER_TAG};
 use super::signins;
 use super::uses::{UseRequest, DRONE_ACTOR};
 use super::use_pace::use_pace;
