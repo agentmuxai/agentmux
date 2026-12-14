@@ -519,6 +519,8 @@ mod spawn_site_coverage {
     const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
         ("src/identity/gh_agent_token.rs", "&exe", 3,
          "sanitized: the host's `gh-agent token` for a container agent's repository, sanitize_external_command (it is told only the agent id); and its `scan-push`, which judges a container's push from data on stdin, sanitize_external_command, run in a temp directory with fixed arguments; and its `pr merge`, which srv runs for a container agent with arguments it builds itself, sanitize_external_command, run in a temp directory"),
+        ("src/backend/disk_encryption.rs", "FDESETUP", 1,
+         "probe: macOS only: `/usr/bin/fdesetup status` says whether FileVault is on, for the disk-encryption notice; no input, output parsed then discarded, and no agent code runs through it"),
         ("src/identity/secret_sealing.rs", "program", 1,
          "sanitized: `systemd-creds` (--version, encrypt, decrypt) for the headless file store, sanitize_external_std_command; the value goes by standard input and output, never an argument"),
         ("src/identity/aws_broker/mint.rs", "&spec.program", 1,
