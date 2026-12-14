@@ -933,7 +933,8 @@ impl Controller for AcpController {
         }
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
-        let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
+        let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
+        let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
