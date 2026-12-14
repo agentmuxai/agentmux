@@ -516,9 +516,9 @@ mod tests {
         assert!(plain.detail.starts_with("plain owner-only files: systemd-creds is not usable (systemd 255"));
         use agentmux_srv_core::identity::secret_dpapi::Scope;
         let user = secrets_check(&Sealing::Dpapi(Scope::User), None);
-        assert!(user.detail.starts_with("headless entries are protected by Windows DPAPI: only this account"), "{}", user.detail);
+        assert!(user.detail.starts_with("headless entries are protected by Windows DPAPI: only this account"));
         let machine = secrets_check(&Sealing::Dpapi(Scope::Machine), None);
-        assert!(machine.detail.contains("any account on it can open them"), "{}", machine.detail);
+        assert!(machine.detail.contains("any account on it can open them"));
         let files = secrets_check(&Sealing::FilesOnly("no sealing".into()), None);
         assert_eq!((files.level, files.detail.as_str()), (Level::Ok, "plain owner-only files, protected only by their permissions (no sealing)"));
     }
