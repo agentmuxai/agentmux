@@ -46,7 +46,8 @@ srv renders one AWS config from the policy (§6), the same for every agent (who 
 | `AWS_CONFIG_FILE` | `/opt/agentmux/aws/config` | the profiles below; not the agent's `~/.aws/config` |
 | `AWS_SHARED_CREDENTIALS_FILE` | `/dev/null` | a key in `~/.aws/credentials` is never read |
 | `AWS_EC2_METADATA_DISABLED` | `true` | no 1-second wait for an instance-metadata server that isn't there |
-| `AWS_PROFILE` | the policy's `default_grant`, if it names one | a bare `aws s3 ls` works for the free reads |
+
+`AWS_PROFILE` is not set. The policy's `default_grant` is the config's `[default]` profile, so a bare `aws s3 ls` works for the free reads. A harness that sees `AWS_PROFILE` (OpenCode, Pi, Hermes) offers Amazon Bedrock as a model provider, and a grant is for the agent's own AWS reads, never for models.
 
 The config, for a policy with three grants (names are the policy's, not fixed):
 
