@@ -15,6 +15,7 @@ import "./AgentHeldPane.scss";
 export const HELD_META_KEY = "moveIn:held";
 
 export const AgentHeldPane = (props: { blockId: string; agentId: string; name: string }): JSX.Element => {
+    // reactive-coverage: one-shot the held card reads nothing and starts the agent only when Start is clicked; onMount only settles the agent view's mount watch.
     // This pane stands in for the agent view the mount watch waits for; without this the stalled "history is loading" banner appears over a stopped agent.
     onMount(() => agentMountSettled(props.blockId));
     const [busy, setBusy] = createSignal(false);
