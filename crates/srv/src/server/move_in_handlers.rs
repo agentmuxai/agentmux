@@ -436,7 +436,7 @@ async fn record_agent(
     if let Err(e) = plan::write_ready(data_dir, ready) {
         create::forget(ready, &agent.proposed_id);
         return match remove_agent(state, &agent).await {
-            Ok(()) => Err(format!("it was made but could not be recorded, so it was removed: {e}")),
+            Ok(()) => Err(format!("it was not recorded, so it was removed: {e}")),
             Err(back) => {
                 // It could not be taken back either: keep it in the record and try once more, so undo can name it.
                 create::record(ready, agent.clone());

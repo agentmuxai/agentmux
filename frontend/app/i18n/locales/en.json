@@ -5459,7 +5459,7 @@
     "moveIn.ready.hint": "Each approved agent is made stopped, in its own folder. Open one to start it in a tab of its own; nothing runs until you do.",
     "moveIn.ready.create": "Create {{count}} agents",
     "moveIn.ready.creating": "Creating...",
-    "moveIn.ready.failed": "{{name}} was not made: {{reason}}",
+    "moveIn.ready.failed": "{{name}}: {{reason}}",
     "moveIn.ready.count": "{{count}} agents made",
     "moveIn.ready.open": "Open",
     "moveIn.ready.openFailed": "{{name}} could not be opened: {{reason}}",

@@ -393,7 +393,7 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
         await settle();
         await settle();
-        expect(getByText("Finny was not made: another agent is already called Finny")).toBeTruthy();
+        expect(getByText("Finny: another agent is already called Finny")).toBeTruthy();
         expect(getByText("1 agents made")).toBeTruthy();
     });
 
