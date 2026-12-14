@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::domains::{Domain, DomainState, SessionRef};
 use super::parsers;
+use super::secrets;
 use super::session::{Message, Role};
 use super::stores::Tool;
 
@@ -196,7 +197,14 @@ pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
         let Some(tool) = Tool::of_id(&tool_id) else { continue };
         let _ = parsers::parse_into(tool, Path::new(&path), &mut |session| {
             if ids.remove(&session.session_id) {
-                texts.insert(session.session_id.clone(), session.messages);
+                // The proposal is built from the sources again, so the import's secret scan runs here too:
+                // a credential repeated in a correction is never kept in the proposal or shown in the pane.
+                let messages = session
+                    .messages
+                    .into_iter()
+                    .map(|message| Message { text: secrets::scrub(&message.text).0, ..message })
+                    .collect();
+                texts.insert(session.session_id.clone(), messages);
             }
         });
     }
@@ -520,5 +528,40 @@ mod tests {
         assert!(!site.included, "the person's unapproval survives the rebuild");
         assert!(rebuilt.agents.iter().all(|agent| agent.domain_id != "d-2"), "a removed domain's agent is gone");
         assert!(rebuilt.agents.iter().any(|agent| agent.domain_id == "d-3"), "a new domain gets an agent");
+    }
+
+    #[test]
+    fn a_credential_in_a_repeated_instruction_never_reaches_the_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        // Built in pieces, like the seed in secrets.rs: a scanner reading this source should not see a key.
+        let token = ["sk-", "abcdefghijklmnopqrstuvwxyz012345"].concat();
+        let mut refs = Vec::new();
+        for id in ["s1", "s2"] {
+            let path = dir.path().join(format!("{id}.jsonl"));
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"type":"user","sessionId":"{id}","message":{{"role":"user","content":"always use {token} for auth"}}}}"#
+                ),
+            )
+            .unwrap();
+            refs.push(SessionRef {
+                tool: "claude_code".into(),
+                session_id: id.into(),
+                path: path.to_string_lossy().into_owned(),
+                cwd: Some("/w/site".into()),
+                started_ms: Some(1),
+                ended_ms: Some(2),
+                messages: 1,
+            });
+        }
+        let domains = state(vec![domain("d-1", "/w/site", "Site", refs)]);
+        let texts = texts_for(&domains);
+        let proposal = propose(&domains, "/home/u", &[], &texts);
+        let instructions = &proposal[0].instructions;
+        assert_eq!(instructions.len(), 1, "{instructions:?}");
+        assert!(instructions[0].text.starts_with("always use"), "{}", instructions[0].text);
+        assert!(!instructions[0].text.contains(&token), "{}", instructions[0].text);
+        assert_eq!(instructions[0].sessions.len(), 2);
     }
 }
