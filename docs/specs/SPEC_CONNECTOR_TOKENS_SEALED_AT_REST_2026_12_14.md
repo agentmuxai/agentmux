@@ -85,13 +85,18 @@ said: never sync them.
    entry with no sealed row at all is the only migration source.
 6. **A rotated refresh token is never lost.** When a refresh rotates the refresh token, the new pair
    is sealed and read back before the new access token is used (`access_token_for` puts before it
-   returns through `put_for_refresh`). A sealed-save database error falls through to the OS store and
-   the pending path like a `false` answer. If neither store takes the pair (no key and the OS write
-   also fails), the pair is kept in a process-global pending map (`Zeroizing`), its access token is
-   used, the write is retried on the next read (a pending pair is newer than both stores and is
-   checked first), and a warning is logged; it never falls back to the previous refresh token. The
+   returns through `put_for_refresh`). The OS store is a fallback only for an account with no sealed
+   row at all: a sealed-save database error (busy, full) or a failed seal while a sealed row exists
+   keeps the new pair in the pending map instead of writing the OS store under a row the read prefers
+   (a stale sealed row must never shadow the new pair). If neither store takes the pair (no key and
+   the OS write fails), the pair is kept in a process-global pending map (`Zeroizing`), its access
+   token is used, the write is retried on the next read (a pending pair is newer than both stores and
+   is checked first), and a warning is logged; it never falls back to the previous refresh token. The
    connect flow's first write uses the strict `put`: when only memory took the pair it reports the
-   failure instead of a connected account that would be lost at restart.
+   failure instead of a connected account that would be lost at restart. A saved BYO client follows
+   the same rule: a failed sealed save with a sealed client row present is an error, never an OS
+   write under the stale row. The new secrets are registered with `withhold` before any persistence
+   attempt, so a token returned right after a refresh is withheld too.
 7. **A launch refresh is best effort, as before.** `resolve_account_secret` takes the token from
    `access_token_for` (the sealed row is the only read). A refresh that fails for a reason other than
    a refused grant (offline, a provider outage) logs and the stored access token is used; a grant the
@@ -111,7 +116,7 @@ said: never sync them.
 ## 4. What changed
 
 - `backend/storage/connector_tokens.rs` (new): the table, seal/open, token and client rows,
-  load/save/delete, the count, and its tests.
+  load/save/delete, the count, `connector_token_exists` (for the fallback rule), and its tests.
 - `backend/storage/migrations.rs`: the table in `run_identity_store_schema`.
 - `backend/storage/seal_boot.rs` + `storage/mod.rs`: `boot_key` and `may_run_boot_pass` shared.
 - `srv/bootstrap/store_attach.rs`: a sealed connector secret sets `seal::note_sealed_data()` before

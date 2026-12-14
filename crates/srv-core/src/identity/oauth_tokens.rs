@@ -362,6 +362,13 @@ async fn sealed_token_save(store: Arc<Store>, account_id: String, value: String)
         .map_err(|e| e.to_string())
 }
 
+async fn sealed_token_exists(store: Arc<Store>, account_id: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || store.connector_token_exists(&account_id))
+        .await
+        .map_err(|e| format!("connector secret task: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
 /// A token pair a refresh (or a connect) produced but could not persist, kept for the process so the
 /// new short-lived token is used and the pair (whose refresh token the provider may already have
 /// rotated) is retried instead of being dropped. Never a fallback to the previous refresh token.
@@ -476,7 +483,18 @@ enum SaveOutcome {
     Pending,
 }
 
+/// Keep a pair that could not be stored in the process pending map (checked first by the next read).
+fn keep_pending(account_id: &str, value: &str) {
+    PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(account_id.to_string(), Zeroizing::new(value.to_string()));
+}
+
 async fn save_token(account_id: &str, value: &str) -> SaveOutcome {
+    // The new secrets must be withheld even before the next read (a refresh returns the access token
+    // right away; an agent's output could carry it).
+    withhold_blob(value);
     if let Some(store) = connector_store() {
         match sealed_token_save(store.clone(), account_id.to_string(), value.to_string()).await {
             Ok(true) => {
@@ -486,15 +504,29 @@ async fn save_token(account_id: &str, value: &str) -> SaveOutcome {
                 PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
                 return SaveOutcome::Persisted;
             }
-            Ok(false) => {}
-            // A database error must not drop a rotated pair: try the OS store and the pending map.
+            Ok(false) => {
+                // No sealed row was written. The OS store is a fallback only for an account with no
+                // sealed row at all: a sealed row that stays behind is what a later read trusts, and
+                // a newer OS copy beside it would be ignored and removed.
+                match sealed_token_exists(store.clone(), account_id.to_string()).await {
+                    Ok(false) => {}
+                    _ => {
+                        keep_pending(account_id, value);
+                        return SaveOutcome::Pending;
+                    }
+                }
+            }
             Err(e) => {
-                tracing::warn!(account_id, error = %e, "connector secrets: the sealed save failed; trying the OS store")
+                // The database refused the write (busy, full): the old sealed row, if any, is still
+                // there. Writing the OS store instead would put the new pair under a row a read
+                // prefers; keeping it pending makes the next read answer with it and retry.
+                tracing::warn!(account_id, error = %e, "connector secrets: the sealed save failed; keeping the new token pending");
+                keep_pending(account_id, value);
+                return SaveOutcome::Pending;
             }
         }
     }
     let (id, secret) = (account_id.to_string(), Zeroizing::new(value.to_string()));
-    let pending_value = Zeroizing::new(value.to_string());
     let outcome = tokio::task::spawn_blocking(move || crate::identity::secret_store::put(&id, &secret)).await;
     match outcome {
         Ok(Ok(())) => {
@@ -502,18 +534,12 @@ async fn save_token(account_id: &str, value: &str) -> SaveOutcome {
             SaveOutcome::Persisted
         }
         Ok(Err(e)) => {
-            PENDING
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(account_id.to_string(), pending_value);
+            keep_pending(account_id, value);
             tracing::warn!(account_id, error = %e, "connector secrets: the new token could not be persisted; kept in memory for a retry");
             SaveOutcome::Pending
         }
         Err(e) => {
-            PENDING
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(account_id.to_string(), pending_value);
+            keep_pending(account_id, value);
             tracing::warn!(account_id, error = %e, "connector secrets: the save task failed; kept the new token in memory for a retry");
             SaveOutcome::Pending
         }
@@ -697,14 +723,29 @@ fn parse_saved_client(raw: &str) -> Option<SavedClient> {
 /// Save `client` for `provider`, replacing any saved before. Blocking.
 pub fn save_client(provider: &str, client: &SavedClient) -> Result<(), String> {
     let json = Zeroizing::new(serde_json::to_string(client).map_err(|e| e.to_string())?);
+    if let Some(secret) = client.client_secret.as_deref() {
+        crate::backend::transcript::withhold::register(secret);
+    }
     if let Some(store) = connector_store() {
         match store.connector_client_save(provider, &json) {
             Ok(true) => {
                 let _ = crate::identity::secret_store::delete(&saved_client_key(provider));
                 return Ok(());
             }
-            Ok(false) => {}
-            Err(e) => tracing::warn!(provider, error = %e, "connector clients: the sealed save failed; trying the OS store"),
+            Ok(false) => {
+                // The OS store is a fallback only with no sealed row: a sealed row that stays behind is
+                // what a later load trusts.
+                match store.connector_client_load(provider) {
+                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        return Err(format!(
+                            "the OAuth client for {provider} could not be saved in the sealed store; try again"
+                        ))
+                    }
+                    Err(e) => return Err(format!("the OAuth client for {provider} could not be saved: {e}")),
+                }
+            }
+            Err(e) => return Err(format!("the OAuth client for {provider} could not be saved: {e}")),
         }
     }
     crate::identity::secret_store::put(&saved_client_key(provider), &json)

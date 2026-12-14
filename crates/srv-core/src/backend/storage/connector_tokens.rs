@@ -120,6 +120,22 @@ impl Store {
         Ok(())
     }
 
+    fn sealed_row_exists(&self, row_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_connector_tokens WHERE account_id = ?1",
+            params![row_id],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Whether a sealed row exists for `account_id` (it may not open in this process). A save that
+    /// could not seal must not put a newer OS copy under a row a read prefers.
+    pub fn connector_token_exists(&self, account_id: &str) -> Result<bool, StoreError> {
+        self.sealed_row_exists(account_id)
+    }
+
     /// An account's sealed token blob, or `None` when it keeps none here. A sealed row that does not
     /// open is an error, never "no token": a caller must not treat it as a fresh account.
     pub fn connector_token_load(&self, account_id: &str) -> Result<Option<String>, StoreError> {
