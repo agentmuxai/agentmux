@@ -29,6 +29,13 @@ pub struct AgentContent {
     pub updated_at: i64,
 }
 
+impl AgentContent {
+    /// Whether this is the placeholder shown for a sealed environment that could not be read (`env_seal`), not an environment.
+    pub fn is_unreadable_env_placeholder(&self) -> bool {
+        self.content_type == crate::backend::agent_env::CONTENT_TYPE && env_seal::is_placeholder(&self.content)
+    }
+}
+
 /// `content` with a sealed environment opened (see `env_seal`): any other blob is returned as it is.
 /// An error means the text can't be read here, never that it is empty.
 fn opened(mut content: AgentContent) -> Result<AgentContent, StoreError> {

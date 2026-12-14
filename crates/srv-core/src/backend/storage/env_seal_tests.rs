@@ -342,3 +342,45 @@ fn a_dreams_pass_is_held_when_the_agents_environment_cannot_be_opened() {
         other => panic!("expected the pass to be held, got {other:?}"),
     }
 }
+
+#[test]
+fn the_placeholder_is_never_saved_as_an_environment_where_there_is_none_to_keep() {
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    let mut copy = test_agent_def("agent-2", "Copy", "claude", "host", 1, "");
+    store.agent_def_insert(&mut copy).unwrap();
+    put_unopenable(&store, "agent-1");
+    // A fork reads the source through the editor's read and writes it under the new agent: that must fail, not leave the copy without an environment.
+    let shown = store.agent_content_get_all("agent-1").unwrap().into_iter().find(|c| c.content_type == "env").unwrap();
+    assert!(shown.is_unreadable_env_placeholder(), "an export sees it as one");
+    let err = store.agent_content_set(&AgentContent { agent_id: "agent-2".into(), ..shown }).unwrap_err().to_string();
+    assert!(err.contains("placeholder") && err.contains("nothing was saved"), "{err}");
+    assert!(store.agent_content_get("agent-2", "env").unwrap().is_none(), "no environment was written");
+    let plain = AgentContent { agent_id: "agent-1".into(), content_type: "agentmd".into(), content: SEALED_PLACEHOLDER.into(), updated_at: 1 };
+    assert!(!plain.is_unreadable_env_placeholder(), "only an environment");
+}
+
+#[test]
+fn a_sealed_environment_only_in_the_shared_record_is_not_overwritten_when_it_cannot_be_opened() {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let registry = Arc::new(DefinitionStore::open(tmp.path().join("definitions")).unwrap());
+    store.set_def_registry(registry.clone());
+    let key = seal::cached().unwrap();
+    let mut record = crate::registry::DefinitionRecord {
+        schema_version: crate::registry::DEF_MAX_SUPPORTED_SCHEMA,
+        data: crate::registry::DefinitionRecordV1 { id: "remote-2".into(), name: "Remote".into(), provider: "claude".into(), is_seeded: 0, ..Default::default() },
+    };
+    // Sealed for another agent id: the key is held, and the cell still does not open here.
+    record.data.content.push(crate::registry::DefContentBlob { content_type: "env".into(), content: seal_text(&key, "someone-else", KEY_LINE).unwrap() });
+    registry.upsert(&record).unwrap();
+    let before = registry_cell(&registry, "remote-2");
+
+    let err = store
+        .agent_content_set(&AgentContent { agent_id: "remote-2".into(), content_type: "env".into(), content: "A=typed-over".into(), updated_at: 3 })
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Vault key") && err.contains("nothing was changed"), "{err}");
+    assert_eq!(registry_cell(&registry, "remote-2"), before, "the shared record keeps its sealed cell");
+}

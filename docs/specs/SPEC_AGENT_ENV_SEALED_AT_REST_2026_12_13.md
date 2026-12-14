@@ -58,7 +58,10 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
      start the agent without its endpoint, model and key. `Agents env_get` and `env_set` report the same error.
    - `agent_content_get_all` (the editor, a template copy) returns a placeholder comment saying the environment is sealed and the
      key is not available. Saving the placeholder unchanged keeps the sealed environment; typing over it is refused with the reason
-     and the sealed environment is left as it was.
+     and the sealed environment is left as it was. This holds for a cross-channel agent whose sealed environment is only in the
+     shared record too. Where there is no sealed environment to keep, the placeholder is not saved: a fork of such an agent fails
+     with the reason instead of leaving the copy without an environment, and an export names the agent and fails instead of
+     writing a bundle that looks complete.
    - The key is unavailable only where the boot pass could not read it (see section 4); every such case is logged, and a start that
      seals environments logs which agents.
 
@@ -92,3 +95,4 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
 - a sealed environment that exists only in the shared registry is counted, so the key is loaded at start;
 - a start that sealed both environments and tokens rewrites the file once, and both markers are stamped;
 - a launch stops, naming the agent and the Vault key, when its environment can't be opened (`agent_open_steps_tests.rs`).
+- the placeholder is refused for an agent with no sealed environment to keep (a fork), and typing over a sealed environment held only in the shared record is refused.

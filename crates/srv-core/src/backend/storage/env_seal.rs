@@ -103,7 +103,7 @@ pub(super) const SEALED_PLACEHOLDER: &str =
     "# This environment is sealed with the Vault key, which is not available to AgentMux right now, so it can't be shown.\n# Saving this text unchanged keeps it as it is.\n";
 
 /// Whether `content` is [`SEALED_PLACEHOLDER`], as the editor gives it back.
-fn is_placeholder(content: &str) -> bool {
+pub(super) fn is_placeholder(content: &str) -> bool {
     content.trim() == SEALED_PLACEHOLDER.trim()
 }
 
@@ -186,22 +186,14 @@ impl Store {
         (local + shared) as i64
     }
 
-    /// The check before `agent_content_set` writes `content`: `Ok(true)` when the write is to be skipped (the editor gave
-    /// back [`SEALED_PLACEHOLDER`], which stands for an environment it could not show), an error when it would replace
-    /// a sealed environment this process can't open (the person typed over the placeholder: nothing is overwritten),
-    /// else `Ok(false)`.
-    pub(super) fn env_write_check(&self, agent_id: &str, content_type: &str, content: &str) -> Result<bool, StoreError> {
-        if content_type != agent_env::CONTENT_TYPE {
-            return Ok(false);
-        }
-        if is_placeholder(content) {
-            return Ok(true);
-        }
-        let stored: Option<String> = {
+    /// The `env` cell stored for `agent_id`: its local row, or for a cross-channel agent (no local row) the one in its shared
+    /// definition record.
+    fn stored_env_cell(&self, agent_id: &str) -> Result<Option<String>, StoreError> {
+        let local: Option<String> = {
             let conn = self.conn.lock().unwrap();
             match conn.query_row(
                 "SELECT content FROM db_agent_content WHERE agent_id = ?1 AND content_type = ?2",
-                params![agent_id, content_type],
+                params![agent_id, agent_env::CONTENT_TYPE],
                 |r| r.get(0),
             ) {
                 Ok(cell) => Some(cell),
@@ -209,14 +201,39 @@ impl Store {
                 Err(e) => return Err(e.into()),
             }
         };
-        if let Some(cell) = stored {
-            if is_sealed(&cell) && text_from_storage(agent_id, content_type, cell).is_err() {
-                return Err(StoreError::Other(format!(
-                    "the environment of {agent_id} is sealed with the Vault key, which is not available here, so it can't be replaced: nothing was changed"
-                )));
-            }
+        if local.is_some() || self.agent_def_exists_local(agent_id)? {
+            return Ok(local);
         }
-        Ok(false)
+        Ok(self
+            .shared_def_registry()
+            .and_then(|registry| registry.get(agent_id).ok().flatten())
+            .and_then(|record| record.data.content.into_iter().find(|c| c.content_type == agent_env::CONTENT_TYPE))
+            .map(|blob| blob.content))
+    }
+
+    /// The check before `agent_content_set` writes `content` (`Ok(true)`: skip the write). `agent_id` has a sealed environment
+    /// this process can't open when the stored cell, local or in the shared record, is sealed and does not open. Then:
+    /// [`SEALED_PLACEHOLDER`], which the editor gives back for it, is no change (`Ok(true)`), and any other text is refused, so
+    /// nothing is overwritten. Where there is no such environment the placeholder is not an environment (a copy to a new agent
+    /// carries it): it is refused too, so a copy fails instead of leaving the new agent with none.
+    pub(super) fn env_write_check(&self, agent_id: &str, content_type: &str, content: &str) -> Result<bool, StoreError> {
+        if content_type != agent_env::CONTENT_TYPE {
+            return Ok(false);
+        }
+        let unopenable = match self.stored_env_cell(agent_id)? {
+            Some(cell) if is_sealed(&cell) => text_from_storage(agent_id, content_type, cell).is_err(),
+            _ => false,
+        };
+        match (is_placeholder(content), unopenable) {
+            (true, true) => Ok(true),
+            (true, false) => Err(StoreError::Other(format!(
+                "that is the placeholder shown for a sealed environment that could not be read, not an environment of {agent_id}: nothing was saved"
+            ))),
+            (false, true) => Err(StoreError::Other(format!(
+                "the environment of {agent_id} is sealed with the Vault key, which is not available here, so it can't be replaced: nothing was changed"
+            ))),
+            (false, false) => Ok(false),
+        }
     }
 
     /// [`Self::seal_agent_envs`] with the key in hand (or none), so a test can check the no-key path
