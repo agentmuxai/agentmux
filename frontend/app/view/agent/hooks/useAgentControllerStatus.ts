@@ -638,6 +638,10 @@ function chooseLogin(c: ControllerCtx, choices: LoginChoice[], reloginOpts: Relo
 // A real visible terminal, so the browser OAuth works: runProviderLogin's
 // tier 3, with tier 1 skipped since the user asked for a terminal.
 function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: boolean } = {}) {
+    // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: its sign-in is the
+    // one run in its container, as "Log in" does.
+    const prov = c.opts.provider();
+    if (prov && runsInContainer(c.opts.blockId, prov)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 
