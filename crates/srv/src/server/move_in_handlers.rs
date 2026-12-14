@@ -331,6 +331,7 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
             .map(|agent| agent.name)
             .collect();
         let root = agentmux_common::data_paths::agentmux_root()
+            .ok()
             .map(|path| path.join("agents").to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut proposal = team::build(&domains, &root, &taken, &texts, agentmux_common::time::now_ms());
@@ -401,7 +402,7 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
         Ok(None) => create::new_ready(&plan_id, agentmux_common::time::now_ms()),
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
     };
-    let Some(root) = agentmux_common::data_paths::agentmux_root() else {
+    let Some(root) = agentmux_common::data_paths::agentmux_root().ok() else {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, "the AgentMux data folder is not known");
     };
     let moved_in = root.join("agents").join(team::MOVED_IN);

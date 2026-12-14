@@ -273,6 +273,7 @@
 /api/v1/message-stats	open
 /api/v1/model/x/x	open
 /api/v1/move-in/	open
+/api/v1/move-in/create	open
 /api/v1/move-in/domains	open
 /api/v1/move-in/domains/edit	open
 /api/v1/move-in/ingest	open
@@ -282,6 +283,7 @@
 /api/v1/move-in/stores	open
 /api/v1/move-in/team	open
 /api/v1/move-in/team/edit	open
+/api/v1/move-in/undo	open
 /api/v1/muxspect/background-tasks	open
 /api/v1/muxspect/browsers	open
 /api/v1/muxspect/conversations	open
