@@ -311,7 +311,10 @@ pub(super) fn seal_tables(
             for spec in specs {
                 let rows: Vec<(String, String)> = {
                     let mut stmt = conn.prepare(&format!(
-                        "SELECT {}, {} FROM {} WHERE {} <> ''",
+                        // The id is read as text: `wan_instance.singleton` is an INTEGER PRIMARY KEY, and the
+                        // associated data is built from the same string, so the cast is what keeps a seal and
+                        // its open agreeing.
+                        "SELECT CAST({} AS TEXT), {} FROM {} WHERE {} <> ''",
                         spec.id_column, spec.secret_column, spec.table, spec.secret_column
                     ))?;
                     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -410,7 +413,8 @@ pub(super) fn finish_rewrite(
 pub(super) fn first_unopenable(conn: &rusqlite::Connection, specs: &[KeyTable]) -> Result<Option<String>, StoreError> {
     for spec in specs {
         let mut stmt = conn.prepare(&format!(
-            "SELECT {}, {}, sealed FROM {} WHERE length(sealed) > 0",
+            // As in `seal_tables`: the id is text, even where the column is an integer key.
+            "SELECT CAST({} AS TEXT), {}, sealed FROM {} WHERE length(sealed) > 0",
             spec.id_column, spec.secret_column, spec.table
         ))?;
         let rows = stmt.query_map([], |r| {
@@ -663,6 +667,43 @@ mod tests {
         let conn = store.conn.lock().unwrap();
         let said = first_unopenable(&conn, &[LAN]).unwrap().expect("a failure");
         assert!(said.contains("can't be opened") || said.contains("not open"), "{said}");
+    }
+
+    #[test]
+    fn an_integer_singleton_id_seals_and_opens() {
+        seal::use_test_key();
+        clear_unavailable();
+        let store = store();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE wan_instance (
+                     singleton   INTEGER PRIMARY KEY CHECK (singleton = 1),
+                     public_key  TEXT    NOT NULL,
+                     private_key TEXT    NOT NULL,
+                     sealed      BLOB    NOT NULL DEFAULT x''
+                 );
+                 INSERT INTO wan_instance (singleton, public_key, private_key) VALUES (1, 'pub', 'install-key');",
+            )
+            .unwrap();
+        let key = seal::cached().unwrap();
+        {
+            let conn = store.conn.lock().unwrap();
+            assert_eq!(seal_tables(&conn, &[WAN_INSTANCE], Some(&key), OBJECT_MARKER).unwrap(), 1);
+            assert_eq!(first_unopenable(&conn, &[WAN_INSTANCE]).unwrap(), None, "the boot warm reads it back");
+        }
+        let (plain, sealed) = store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT private_key, sealed FROM wan_instance WHERE singleton = 1", [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
+            .unwrap();
+        assert_eq!(plain, "", "an integer-keyed row is sealed like any other");
+        assert!(!sealed.is_empty());
     }
 
     fn one_row_in_every_object_table(store: &Store) {
