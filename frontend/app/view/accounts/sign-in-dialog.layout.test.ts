@@ -59,10 +59,12 @@ for (const el of document.querySelectorAll("[data-case]")) {
     panel.querySelector("[data-first-field]")?.focus();
     const field = panel.querySelector(".in-app-login-url-text").getBoundingClientRect();
     const own = panel.querySelector(".in-app-login-field-actions").getBoundingClientRect();
+    // The pane's zoom scales every rectangle but not a CSS length, so rectangles are divided by it before they meet one.
+    const zoom = pr.width / panel.offsetWidth;
     out[el.dataset.case] = {
         // The link's buttons sit beside the link or, when the pane is too narrow for both, directly under it.
-        linkButtonsWithField: own.left >= field.right - 1 ? Math.abs(own.top - field.top) < 2 : own.top >= field.bottom - 1 && own.top - field.bottom < 16,
-        urlBoxCapped: field.height <= parseFloat(getComputedStyle(panel.querySelector(".in-app-login-url-text")).fontSize) * 9 + 1,
+        linkButtonsWithField: own.left >= field.right - 1 ? Math.abs(own.top - field.top) < 2 * zoom : own.top >= field.bottom - 1 && (own.top - field.bottom) / zoom < 16,
+        urlBoxCapped: field.height / zoom <= parseFloat(getComputedStyle(panel.querySelector(".in-app-login-url-text")).fontSize) * 9 + 1,
         overflowY: getComputedStyle(panel).overflowY,
         scrollable: panel.scrollHeight > panel.clientHeight,
         inside: pr.top >= r.top - 1 && pr.bottom <= r.bottom + 1,
