@@ -36,34 +36,46 @@ pub struct Pruned {
     pub in_use: usize,
 }
 
-/// The version in an AppImage's file name: `AgentMux_<v>_amd64.AppImage`, or srv's copy
-/// `AgentMux_<v>_amd64-<n>.AppImage` beside one recorded for another channel. `None` for any other name.
+/// The version in an AppImage's file name: `AgentMux_<v>_amd64.AppImage`, srv's copy
+/// `AgentMux_<v>_amd64-<n>.AppImage` beside one recorded for another channel, and either with the hash
+/// suffix AppImageLauncher gives a file it integrates (`AgentMux_<v>_amd64_9f8e7d.AppImage`). `None` for any
+/// other name.
 pub(crate) fn appimage_version(name: &str) -> Option<Version> {
     let rest = name.strip_prefix("AgentMux_")?.strip_suffix(".AppImage")?;
     let (version, tail) = rest.split_once("_amd64")?;
-    let copy = tail.is_empty() || tail.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    copy.then(|| parse_version(version)).flatten()
+    let tail = match tail.strip_prefix('-') {
+        Some(copy) => match copy.bytes().take_while(u8::is_ascii_digit).count() {
+            0 => return None,
+            digits => &copy[digits..],
+        },
+        None => tail,
+    };
+    let integrated = |hash: &str| (1..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    (tail.is_empty() || tail.strip_prefix('_').is_some_and(integrated)).then(|| parse_version(version)).flatten()
 }
 
-/// The data channel recorded beside an AppImage (`<file>.agentmux-channel`), if any.
-fn recorded_channel(appimage: &Path) -> Option<String> {
-    let record = agentmux_common::runtime_mode::appimage_channel_file(appimage);
-    std::fs::read_to_string(record).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+/// The data channel recorded for an AppImage: beside it (`<file>.agentmux-channel`), else, for a file that
+/// was moved or renamed (AppImageLauncher's integration does both) before its own record was repaired, the
+/// one the account-wide `record` keeps for that same file.
+fn recorded_channel(appimage: &Path, record: Option<&Path>) -> Option<String> {
+    let beside = agentmux_common::runtime_mode::appimage_channel_file(appimage);
+    let beside = std::fs::read_to_string(beside).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    beside.or_else(|| agentmux_common::appimage_record::lookup(record?, appimage).map(|f| f.channel))
 }
 
 /// The AppImages beside `running` that this prune may remove: older than `running_version`, of the same
 /// channel, never `running` itself.
-pub(crate) fn stale_appimages(running: &Path, running_version: &str) -> Vec<PathBuf> {
+pub(crate) fn stale_appimages(running: &Path, running_version: &str, record: Option<&Path>) -> Vec<PathBuf> {
     let (Some(dir), Some(running_version)) = (running.parent(), parse_version(running_version)) else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let channel = recorded_channel(running);
+    let channel = recorded_channel(running, record);
     let mut found: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| e.path() != running)
         .filter(|e| appimage_version(&e.file_name().to_string_lossy()).is_some_and(|v| v < running_version))
         .map(|e| e.path())
-        .filter(|p| recorded_channel(p) == channel)
+        .filter(|p| recorded_channel(p, record) == channel)
         .collect();
     found.sort();
     found
@@ -156,11 +168,12 @@ fn remove_icons(icons_root: &Path, name: &str) -> usize {
 /// Remove the older AppImages beside `running` ([`stale_appimages`]) that no process runs from, with their
 /// channel records, and the menu entries and icons that started them. A `running` that is not a file
 /// removes nothing.
-pub fn prune(running: &Path, running_version: &str, proc: &Path, apps_dir: &Path, icons_root: &Path) -> Pruned {
+pub fn prune(running: &Path, running_version: &str, proc: &Path, dirs: (&Path, &Path), record: Option<&Path>) -> Pruned {
+    let (apps_dir, icons_root) = dirs;
     let mut done = Pruned::default();
     let Some(dir) = running.parent().filter(|_| running.is_file()) else { return done };
     let mut gone = Vec::new();
-    for old in stale_appimages(running, running_version) {
+    for old in stale_appimages(running, running_version, record) {
         if in_use(proc, &old) {
             done.in_use += 1;
             continue;
@@ -198,7 +211,8 @@ fn spawn_prune(
     std::thread::Builder::new().name("old-appimages".into()).spawn(move || {
         std::thread::sleep(delay);
         let (apps_dir, icons_root) = dirs;
-        let done = prune(&running, running_version, Path::new("/proc"), &apps_dir, &icons_root);
+        let record = agentmux_common::appimage_record::record_path();
+        let done = prune(&running, running_version, Path::new("/proc"), (&apps_dir, &icons_root), record.as_deref());
         if done != Pruned::default() {
             crate::logging::log(&format!(
                 "old AppImages: removed {} files ({} MB), {} menu entries, {} icons; {} still in use",
