@@ -188,6 +188,8 @@ POST /api/v1/move-in/ingest	Always
 POST /api/v1/move-in/inventory	Always
 POST /api/v1/move-in/status	Never
 POST /api/v1/move-in/stores	Never
+POST /api/v1/move-in/team	Always
+POST /api/v1/move-in/team/edit	Always
 POST /api/v1/muxspect/dock/clear	Always
 POST /api/v1/pane/open	Always
 POST /api/v1/pane/open_link	Handler

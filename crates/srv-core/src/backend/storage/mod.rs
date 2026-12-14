@@ -74,6 +74,7 @@ pub mod bundle_versions;
 pub mod migrations;
 pub mod muxbus;
 pub mod muxbus_load;
+pub mod muxbus_lock;
 pub mod muxbus_presence;
 pub mod registry_mirror;
 pub mod builtin_seeds;

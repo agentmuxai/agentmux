@@ -72,6 +72,16 @@
 //! the correct tradeoff for anything that mutates state. A stuck consent
 //! prompt on a write still blocks its caller indefinitely; only reads are
 //! protected today.
+//!
+//! **A caller that must answer a person may bound its own wait for a write,
+//! without bounding the write** (the MuxBus sign-in: `finish_login` in
+//! `crates/srv/src/server/muxbus_handlers.rs`). It stops waiting after a
+//! deadline and says the keychain hasn't taken it yet, while the write runs
+//! to the end on its own thread; the cloud subscriber adopts the sign-in
+//! when it lands. That is safe for this caller specifically because the value
+//! written is the one it wanted, and it does not roll anything back after
+//! giving up — the hazard above is a caller acting as if a write failed and
+//! then writing again.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -311,8 +321,20 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
     match keychain_status(e) {
         Some(ERR_SEC_AUTH_FAILED) => NEEDS_CONSENT.to_string(),
         Some(ERR_SEC_INTERACTION_NOT_ALLOWED) => format!("keychain {op} failed: the keychain is locked ({e})"),
+        // Linux's Secret Service answers `IsLocked` (rather than showing a
+        // prompt) when the keyring is locked: name the person's fix.
+        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring and try again ({e})"),
         _ => format!("keychain {op} failed: {e}"),
     }
+}
+
+/// Whether an error's words say the OS keyring is locked. Linux's Secret
+/// Service has no dialog for a locked collection: it answers `IsLocked` (on
+/// the collection, or as `org.freedesktop.Secret.Error.IsLocked`), while
+/// macOS uses `errSecInteractionNotAllowed` (handled by status above).
+fn is_locked_keyring(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("is locked") || message.contains("locked keyring") || message.contains("islocked") || message.contains("not unlocked")
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.
@@ -438,13 +460,16 @@ pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
     }
 }
 
-/// Seal any plain entry the file store already holds, at headless startup: with `systemd-creds` where
-/// it is usable, else by making the Vault key (which seals them; see [`crate::backend::vault::seal::key`]).
+/// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
+/// (`systemd-creds`, or Windows DPAPI; the Vault key's own file is sealed too), else by reading the Vault key (which
+/// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the
+/// start-up log.
 pub fn seal_plain_entries_at_startup() {
     let Some(dir) = FILE_STORE.get() else { return };
     if crate::identity::secret_sealing::active() {
-        if let Err(e) = file::seal_plain_systemd(dir) {
-            tracing::warn!(error = %e, "secret store: could not seal every plain entry with systemd-creds");
+        match file::seal_plain_system(dir) {
+            Ok((sealed, problem)) => crate::identity::secret_sealing::note_migration(sealed, problem),
+            Err(e) => crate::identity::secret_sealing::note_migration(0, Some(e)),
         }
     } else if file::has_plain(dir, false) {
         // Never create the Vault key here: a new key cannot open what an old one sealed, and the Vault's
@@ -659,8 +684,9 @@ pub fn delete(account_id: &str) -> Result<(), String> {
 fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
     match outcome {
         RunOutcome::TimedOut => format!(
-            "keychain {op} timed out after {TIMEOUT:?} — likely an unanswered OS access-consent \
-             prompt (see docs/retro/retro-macos-muxbus-keychain-prompt-storm-2026-08-19.md §5)"
+            "keychain {op} timed out after {TIMEOUT:?} — the OS keychain never answered: an unanswered access-consent \
+             prompt, or (on Linux) a locked keyring; unlock your keyring (or answer the prompt) and this retries on \
+             its own (see docs/retro/retro-macos-muxbus-keychain-prompt-storm-2026-08-19.md §5)"
         ),
         RunOutcome::WorkerPanicked => {
             format!("keychain {op} failed: the background thread performing it panicked")
@@ -723,12 +749,12 @@ pub mod file {
         // deadlock the two.
         let vault_key = if secret_sealing::active() { None } else { crate::backend::vault::seal::cached() };
         let _writing = writing();
-        // Sealed by systemd-creds where startup found it usable (headless srv) — every entry, the
-        // Vault key's included, since systemd binds to the name and needs no other secret. Else by the
-        // Vault key once it has been read; the Vault key's own entry then stays plain, because it is
-        // what opens the others and sealing it with itself is impossible.
-        let body = if secret_sealing::active() {
-            secret_sealing::seal(&secret_sealing::SystemCreds, &name_of(key), secret)?
+        // Sealed by the way startup found usable (headless srv: `systemd-creds`, or Windows DPAPI) — every entry, the
+        // Vault key's included, since neither needs another secret. Else by the Vault key once it has been read; the
+        // Vault key's own entry then stays plain, because it is what opens the others and sealing it with itself is
+        // impossible.
+        let body = if let Some(body) = secret_sealing::seal_active(&name_of(key), secret)? {
+            body
         } else if is_root(key) {
             secret.as_bytes().to_vec()
         } else if let Some(vault_key) = vault_key {
@@ -748,7 +774,7 @@ pub mod file {
 
     /// Write `body` to `path` through a fresh `0600` temp file and a rename.
     fn write_body(dir: &Path, path: &Path, body: &[u8]) -> Result<(), String> {
-        let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4().simple()));
+        let tmp = dir.join(format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4().simple()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -764,6 +790,84 @@ pub mod file {
             let _ = std::fs::remove_file(&tmp);
             format!("secret store write failed: {e}")
         })
+    }
+
+    /// The start of the name of a file a write is still making.
+    const TEMP_PREFIX: &str = ".tmp-";
+
+    /// Seal what an older build left plain, with the way startup chose, and say how many were sealed. An entry is sealed
+    /// only when what was written opens back to the same value; any entry that cannot be sealed stays exactly as it was.
+    /// Only a file this store made (named by a SHA-256, as [`name_of`] makes it) is touched, never a temp file a write is
+    /// still making. Called once at startup, before anything else reads or writes a secret.
+    pub(super) fn seal_plain_system(dir: &Path) -> Result<(usize, Option<String>), String> {
+        let _writing = writing();
+        seal_plain_counting(dir, &secret_sealing::seal_active, &|name, body| secret_sealing::open(&secret_sealing::SystemCreds, name, body))
+    }
+
+    /// What seals a plain value for a file name (`None`: no way is usable), and what opens a sealed file's bytes.
+    type Sealer<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Vec<u8>>, String>;
+    type Opener<'a> = &'a dyn Fn(&str, Vec<u8>) -> Result<Zeroizing<String>, String>;
+
+    /// [`seal_plain_system`] with the way to seal and to open in hand, so a test needs neither `systemd-creds` nor Windows:
+    /// how many entries it sealed, or the first reason when none could be.
+    pub(super) fn seal_plain_with(dir: &Path, seal: Sealer, open: Opener) -> Result<usize, String> {
+        match seal_plain_counting(dir, seal, open)? {
+            (sealed, Some(e)) if sealed == 0 => Err(e),
+            (sealed, _) => Ok(sealed),
+        }
+    }
+
+    /// How many entries were sealed and the first reason one could not be (it stays as it was), so the start-up line can
+    /// say a pass was partial. An error only where the folder cannot be read.
+    pub(super) fn seal_plain_counting(dir: &Path, seal: Sealer, open: Opener) -> Result<(usize, Option<String>), String> {
+        let mut sealed = 0;
+        let mut first_error = None;
+        for entry in std::fs::read_dir(dir).map_err(|e| format!("secret store read failed: {e}"))?.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+            if !is_entry_name(&name) || !path.is_file() {
+                continue;
+            }
+            match seal_one(dir, &path, &name, seal, open) {
+                Ok(true) => sealed += 1,
+                Ok(false) => {}
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        Ok((sealed, first_error))
+    }
+
+    /// Whether `name` is one this store makes: 64 hex digits, the SHA-256 of an entry's key.
+    fn is_entry_name(name: &str) -> bool {
+        name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    /// Seals the file `path` if it is a plain entry; true when it did.
+    fn seal_one(dir: &Path, path: &Path, name: &str, seal: Sealer, open: Opener) -> Result<bool, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("secret store read failed: {e}"))?;
+        if bytes.is_empty() || secret_sealing::is_sealed(&bytes) {
+            return Ok(false);
+        }
+        let Ok(plain) = String::from_utf8(bytes) else { return Ok(false) };
+        let plain = Zeroizing::new(plain);
+        let Some(body) = seal(name, &plain)? else { return Ok(false) };
+        // What is about to replace the plain file must give the value back.
+        let back = open(name, body.clone())?;
+        if back.as_str() != plain.as_str() {
+            return Err("a sealed entry did not open back to its value; it stays as it was".to_string());
+        }
+        // Another server of this install shares the folder: an entry it wrote or removed since it was read is not
+        // replaced by the stale value.
+        match std::fs::read(path) {
+            Ok(now) if now == plain.as_bytes() => {}
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("secret store read failed: {e}")),
+        }
+        write_body(dir, path, &body)?;
+        Ok(true)
     }
 
     pub(super) fn get_optional(dir: &Path, key: &str) -> Result<Option<Zeroizing<String>>, String> {
@@ -787,11 +891,7 @@ pub mod file {
     /// the Vault key itself is impossible, and creating the key must not read it.
     pub(super) fn put_plain(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
         let _writing = writing();
-        let body = if secret_sealing::active() {
-            secret_sealing::seal(&secret_sealing::SystemCreds, &name_of(key), secret)?
-        } else {
-            secret.as_bytes().to_vec()
-        };
+        let body = secret_sealing::seal_active(&name_of(key), secret)?.unwrap_or_else(|| secret.as_bytes().to_vec());
         write_body(dir, &path_for(dir, key), &body)
     }
 
@@ -800,12 +900,6 @@ pub mod file {
     /// it is: it cannot be sealed with itself.
     pub(super) fn seal_plain(dir: &Path, key: &crate::backend::vault::seal::Key) -> Result<(), String> {
         seal_plain_using(dir, false, |name, secret| secret_sealing::vault_seal(key, name, secret))
-    }
-
-    /// The same, with `systemd-creds`, where it is usable. There the Vault key's own file is sealed
-    /// too: systemd needs no other secret to open it.
-    pub(super) fn seal_plain_systemd(dir: &Path) -> Result<(), String> {
-        seal_plain_using(dir, true, |name, secret| secret_sealing::seal(&secret_sealing::SystemCreds, name, secret))
     }
 
     /// Whether any entry is still a plain file (the Vault key's own only when `include_root`).
@@ -832,7 +926,7 @@ pub mod file {
                     return false;
                 }
                 let Ok(bytes) = std::fs::read(path) else { return false };
-                !bytes.is_empty() && !bytes.starts_with(secret_sealing::MARKER) && !bytes.starts_with(secret_sealing::VAULT_MARKER)
+                !bytes.is_empty() && !secret_sealing::is_sealed(&bytes)
             })
     }
 
@@ -873,6 +967,7 @@ pub mod file {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::{secret_dpapi, secret_sealing};
 
     #[test]
     fn a_write_over_an_entry_that_does_not_trust_this_build_replaces_it() {
@@ -908,6 +1003,23 @@ mod tests {
         assert!(is_needs_consent(NEEDS_CONSENT));
         assert!(is_needs_consent(&format!("muxbus: keychain read failed: {NEEDS_CONSENT}")));
         assert!(!is_needs_consent("keychain read failed: the keychain is locked"));
+    }
+
+    /// A locked keyring is answered with what the person can do, and a read
+    /// that never answers names the locked keyring too.
+    #[test]
+    fn a_locked_keyring_is_named_with_the_fix() {
+        for message in [
+            "org.freedesktop.Secret.Error.IsLocked: the collection is locked",
+            "the keyring is locked",
+            "Secret Service: collection not unlocked",
+        ] {
+            assert!(is_locked_keyring(message), "{message}");
+        }
+        assert!(!is_locked_keyring("keychain entry not found"));
+        assert!(!is_locked_keyring("no such entry"));
+        let timed = run_outcome_message("read", RunOutcome::TimedOut);
+        assert!(timed.contains("unlock your keyring"), "{timed}");
     }
 
     #[cfg(target_os = "macos")]
@@ -991,6 +1103,106 @@ mod tests {
             assert_eq!(name.len(), 64);
             assert!(name.bytes().all(|c| c.is_ascii_hexdigit()));
         }
+    }
+
+    /// What a test seals with: the fake DPAPI, so no `systemd-creds` and no Windows is needed.
+    fn fake_seal(name: &str, secret: &str) -> Result<Option<Vec<u8>>, String> {
+        secret_sealing::seal_dpapi(&secret_dpapi::fake::Fake::working(), secret_dpapi::Scope::User, name, secret).map(Some)
+    }
+
+    fn fake_open(name: &str, body: Vec<u8>) -> Result<Zeroizing<String>, String> {
+        secret_sealing::open_with(&secret_sealing::SystemCreds, &secret_dpapi::fake::Fake::working(), name, body)
+    }
+
+    fn plain_dir() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        file::prepare_dir(&dir).unwrap();
+        (tmp, dir)
+    }
+
+    #[test]
+    fn startup_seals_every_plain_entry_the_vault_key_included_and_only_once() {
+        let (_tmp, dir) = plain_dir();
+        let root = account_key("vault-key");
+        std::fs::write(file::path_for(&dir, &root), b"0123abcd").unwrap();
+        std::fs::write(file::path_for(&dir, "muxbus:global"), b"plain-token").unwrap();
+
+        assert_eq!(file::seal_plain_with(&dir, &fake_seal, &fake_open).unwrap(), 2);
+        for (key, value) in [(root.as_str(), "0123abcd"), ("muxbus:global", "plain-token")] {
+            let body = std::fs::read(file::path_for(&dir, key)).unwrap();
+            assert!(body.starts_with(secret_sealing::DPAPI_MARKER), "{key} is sealed");
+            assert!(!String::from_utf8_lossy(&body).contains(value), "{key} holds no plain text");
+            let name = file::path_for(&dir, key).file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(fake_open(&name, body).unwrap().as_str(), value);
+        }
+        assert_eq!(file::seal_plain_with(&dir, &fake_seal, &fake_open).unwrap(), 0, "a sealed entry is not sealed again");
+    }
+
+    #[test]
+    fn startup_leaves_a_temp_file_and_a_file_this_store_did_not_make_alone() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(dir.join(".tmp-0123456789abcdef"), b"half a secret").unwrap();
+        std::fs::write(dir.join("README"), b"not an entry").unwrap();
+        assert_eq!(file::seal_plain_with(&dir, &fake_seal, &fake_open).unwrap(), 0);
+        assert_eq!(std::fs::read(dir.join(".tmp-0123456789abcdef")).unwrap(), b"half a secret");
+        assert_eq!(std::fs::read(dir.join("README")).unwrap(), b"not an entry");
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_sealed_stays_as_it_was_and_the_others_are_sealed() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        std::fs::write(file::path_for(&dir, "b"), b"value-b").unwrap();
+        let bad = file::path_for(&dir, "a").file_name().unwrap().to_string_lossy().into_owned();
+        let seal = |name: &str, secret: &str| if name == bad { Err("no key".to_string()) } else { fake_seal(name, secret) };
+        assert_eq!(file::seal_plain_with(&dir, &seal, &fake_open).unwrap(), 1);
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a", "left exactly as it was");
+        assert!(std::fs::read(file::path_for(&dir, "b")).unwrap().starts_with(secret_sealing::DPAPI_MARKER));
+    }
+
+    #[test]
+    fn a_sealed_value_that_does_not_open_back_is_never_written_over_the_plain_one() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        let wrong = |_: &str, _: Vec<u8>| Ok(Zeroizing::new("something else".to_string()));
+        assert!(file::seal_plain_with(&dir, &fake_seal, &wrong).is_err());
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a");
+    }
+
+    #[test]
+    fn with_no_way_to_seal_the_store_is_left_alone() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        assert_eq!(file::seal_plain_with(&dir, &|_: &str, _: &str| Ok(None), &fake_open).unwrap(), 0);
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a");
+    }
+
+    #[test]
+    fn an_entry_another_server_rewrote_while_it_was_being_sealed_is_left_as_that_server_wrote_it() {
+        let (_tmp, dir) = plain_dir();
+        let path = file::path_for(&dir, "a");
+        std::fs::write(&path, b"old-value").unwrap();
+        // The sealing way is asked after the file was read: a rotation lands in between.
+        let seal = |name: &str, secret: &str| {
+            std::fs::write(&path, b"rotated-value").unwrap();
+            fake_seal(name, secret)
+        };
+        assert_eq!(file::seal_plain_with(&dir, &seal, &fake_open).unwrap(), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), b"rotated-value", "the stale value does not replace it");
+    }
+
+    #[test]
+    fn a_partial_pass_says_how_many_were_sealed_and_why_one_was_not() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        std::fs::write(file::path_for(&dir, "b"), b"value-b").unwrap();
+        let a_name = file::path_for(&dir, "a").file_name().unwrap().to_str().unwrap().to_string();
+        let seal = |name: &str, secret: &str| if name == a_name { Err("cannot seal this one".to_string()) } else { fake_seal(name, secret) };
+        let (sealed, problem) = file::seal_plain_counting(&dir, &seal, &fake_open).unwrap();
+        assert_eq!(sealed, 1);
+        assert_eq!(problem.as_deref(), Some("cannot seal this one"));
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a", "the one that failed stays as it was");
     }
 
     #[test]

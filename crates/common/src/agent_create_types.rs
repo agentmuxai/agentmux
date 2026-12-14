@@ -54,7 +54,8 @@ pub struct CreateAgentRequest {
     pub name: String,
     /// The seeded template to make it from, by id or name.
     pub template: String,
-    /// The account to link, by id or name/email; absent, the caller's, or another signed-in one.
+    /// The account to link, by id or name/email; absent, the caller's, or another signed-in one. `none` links no account:
+    /// the agent starts signed out and is refused at its first open until someone signs it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
     #[serde(flatten)]

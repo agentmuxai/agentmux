@@ -280,6 +280,8 @@
 /api/v1/move-in/more	open
 /api/v1/move-in/status	open
 /api/v1/move-in/stores	open
+/api/v1/move-in/team	open
+/api/v1/move-in/team/edit	open
 /api/v1/muxspect/background-tasks	open
 /api/v1/muxspect/browsers	open
 /api/v1/muxspect/conversations	open

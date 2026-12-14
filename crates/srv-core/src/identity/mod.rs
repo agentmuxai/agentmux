@@ -57,6 +57,7 @@ pub mod key_validator;
 pub mod oauth_client;
 pub mod oauth_tokens;
 pub mod resolver;
+pub mod secret_dpapi;
 pub mod secret_sealing;
 pub mod secret_store;
 pub mod stable_account;
