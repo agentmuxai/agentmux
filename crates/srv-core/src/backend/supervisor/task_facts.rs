@@ -150,7 +150,8 @@ mod tests {
     }
 
     fn task(reference: &str, title: &str, brief: &str, prs: Vec<PrFact>) -> HeldTask {
-        HeldTask { reference: reference.into(), title: title.into(), brief: brief.into(), prs }
+        // Briefs are one line by the time they are held, as `held_of` makes them.
+        HeldTask { reference: reference.into(), title: title.into(), brief: one_line(brief, BRIEF_CHARS), prs }
     }
 
     #[test]
