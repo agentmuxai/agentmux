@@ -25,6 +25,7 @@ import { AGENTS_SETTINGS } from "./sections/agents-section";
 import { KANBAN_SETTINGS } from "./sections/kanban-section";
 import { ADVANCED_SETTINGS } from "./sections/advanced-section";
 import { SUPERVISOR_SETTINGS } from "./sections/supervisor-section";
+import { SECURITY_SETTINGS } from "./sections/security-section";
 
 export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     ...Object.values(APPEARANCE_SETTINGS),
@@ -42,6 +43,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     ...Object.values(AGENTS_SETTINGS),
     ...Object.values(KANBAN_SETTINGS),
     ...Object.values(SUPERVISOR_SETTINGS),
+    ...Object.values(SECURITY_SETTINGS),
     ...Object.values(ADVANCED_SETTINGS),
 ];
 

@@ -25,6 +25,7 @@ export type SettingsSection =
     | "widgets"
     | "agents"
     | "supervisor"
+    | "security"
     | "kanban"
     | "advanced";
 
@@ -132,6 +133,9 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
     get supervisor() {
         return t("settings.sections.supervisor");
     },
+    get security() {
+        return t("settings.sections.security");
+    },
     get kanban() {
         return t("settings.sections.kanban");
     },
@@ -157,6 +161,7 @@ export const SETTINGS_SECTIONS: PaneSections<SettingsSection> = {
         { id: "widgets", get label() { return SETTINGS_SECTION_LABELS.widgets; }, icon: "puzzle-piece" },
         { id: "agents", get label() { return SETTINGS_SECTION_LABELS.agents; }, icon: "robot" },
         { id: "supervisor", get label() { return SETTINGS_SECTION_LABELS.supervisor; }, icon: "user-shield" },
+        { id: "security", get label() { return SETTINGS_SECTION_LABELS.security; }, icon: "shield-halved" },
         { id: "kanban", get label() { return SETTINGS_SECTION_LABELS.kanban; }, icon: "table-columns" },
         { id: "advanced", get label() { return SETTINGS_SECTION_LABELS.advanced; }, icon: "sliders" },
     ],

@@ -208,6 +208,10 @@ windows = { version = "0.61", features = [
     # The system's own file icons for the Files pane (backend/file_icons): the shell's image
     # lists by file type, their bitmaps, and the registry's file associations.
     "Win32_UI_Shell",
+    # The shell property that says whether the volume is BitLocker-encrypted,
+    # read without elevation (backend/disk_encryption.rs): the property key by
+    # name, and the shell item it is read from.
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",

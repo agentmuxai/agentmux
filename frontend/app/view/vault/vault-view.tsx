@@ -44,6 +44,7 @@ import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
 import { LINK_FOCUS_HOLD_MS, releasePaneFocus } from "@/util/link-focus";
 import { markPlace } from "@/app/deeplinks/place-mark";
+import { DiskEncryptionNotice } from "@/app/element/disk-encryption-notice";
 
 /** What may ask the person while they use the Vault, said before it does. */
 function VaultPromptsNote(props: { onClose: () => void }): JSX.Element {
@@ -210,6 +211,10 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     fallback={<div class="warden-section-stub vault-unavailable">{t("vaultView.needsDesktop")}</div>}
                 >
                     <div class="vault-scroll">
+                    {/* Where the person looks at how credentials are stored: the Vault key seals
+                        AgentMux's own secrets, and the disk's encryption is what protects the sign-ins
+                        each provider's CLI keeps. Quiet when it is on. */}
+                    <DiskEncryptionNotice quietWhenOn />
                     <Show when={model.promptsOpen()}>
                         <VaultPromptsNote onClose={() => model.setMeta({ "vault:prompts-read": true })} />
                     </Show>

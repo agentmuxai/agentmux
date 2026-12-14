@@ -25,6 +25,7 @@ import { WidgetsSection } from "./sections/widgets-section";
 import { AgentsSection } from "./sections/agents-section";
 import { KanbanSection } from "./sections/kanban-section";
 import { SupervisorSection } from "./sections/supervisor-section";
+import { SecuritySection } from "./sections/security-section";
 import { AdvancedSection } from "./sections/advanced-section";
 import "./settings.scss";
 import "./settings-type.scss";
@@ -88,6 +89,7 @@ const SECTION_VIEWS: Record<SettingsSection, (p: { model: SettingsViewModel }) =
     widgets: WidgetsSection,
     agents: AgentsSection,
     supervisor: SupervisorSection,
+    security: SecuritySection,
     kanban: KanbanSection,
     advanced: AdvancedSection,
 };
