@@ -204,9 +204,17 @@ pub fn record_found(
     }
     let _req = lock_requests();
     let id = secret_id_for(&found.value);
-    let mut secrets = read_secrets(data_dir, plan_id)?;
-    let mut requests_file = read_requests(data_dir, plan_id)?;
     let request_id = request_id(plan_id, &id);
+    let mut requests_file = read_requests(data_dir, plan_id)?;
+    // A request the person already filled or dismissed stays settled on a re-run, and its value is not stored again.
+    if requests_file
+        .requests
+        .iter()
+        .any(|r| r.id == request_id && r.status != PENDING && r.status != DEFERRED)
+    {
+        return Ok(());
+    }
+    let mut secrets = read_secrets(data_dir, plan_id)?;
     if !secrets.secrets.iter().any(|s| s.id == id) {
         secrets.secrets.push(StoredSecret {
             id: id.clone(),
@@ -292,7 +300,35 @@ pub fn mark_status(
     }
     let updated = record.clone();
     write_requests(data_dir, &file)?;
+    if status == FILLED || status == DISMISSED || status == UNDONE {
+        // A filled, dismissed or undone request no longer needs its withheld value on disk.
+        remove_stored_secret(data_dir, plan_id, &updated.secret_id)?;
+    }
     Ok(Some(updated))
+}
+
+/// Delete one withheld value from the plan's host-only secrets file; deleting the file when it becomes empty.
+fn remove_stored_secret(data_dir: &Path, plan_id: &str, secret_id: &str) -> Result<(), String> {
+    let mut secrets = read_secrets(data_dir, plan_id)?;
+    let before = secrets.secrets.len();
+    secrets.secrets.retain(|s| s.id != secret_id);
+    if secrets.secrets.len() == before {
+        return Ok(());
+    }
+    if secrets.secrets.is_empty() {
+        delete_secrets_file(data_dir, plan_id)
+    } else {
+        write_secrets(data_dir, &secrets)
+    }
+}
+
+fn delete_secrets_file(data_dir: &Path, plan_id: &str) -> Result<(), String> {
+    let path = json_path(data_dir, plan_id, SECRETS_JSON);
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("the withheld values could not be removed: {e}")),
+    }
 }
 
 /// Set a request's state from its full request id (a Vault host operation).
@@ -310,12 +346,7 @@ pub fn mark_request(
 /// Remove the plan's host-only withheld values (undo): requests are gone and no form can fill them.
 pub fn clear_secrets(data_dir: &Path, plan_id: &str) -> Result<(), String> {
     let _req = lock_requests();
-    let path = json_path(data_dir, plan_id, SECRETS_JSON);
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("the withheld values could not be removed: {e}")),
-    }
+    delete_secrets_file(data_dir, plan_id)
 }
 
 /// Mark every pending or deferred request of a plan undone (undo), under the request-file lock.
@@ -332,15 +363,25 @@ pub fn mark_all_undone(data_dir: &Path, plan_id: &str, now_ms: i64) -> Result<us
     }
     if count > 0 {
         write_requests(data_dir, &file)?;
+        delete_secrets_file(data_dir, plan_id)?;
     }
     Ok(count)
 }
 
-/// The withheld value behind a request id, for the person's Vault form only.
+/// The withheld value behind a request id, for the person's Vault form only. Refused unless the request is
+/// still open (pending or deferred): a filled, dismissed or undone request has no value left to read.
 pub fn secret_value(data_dir: &Path, request_id: &str) -> Result<String, String> {
     let Some((plan_id, secret_id)) = parse_request_id(request_id) else {
         return Err("that is not a Move in Vault request".to_string());
     };
+    let _req = lock_requests();
+    let requests = read_requests(data_dir, plan_id)?;
+    let open = requests.requests.iter().any(|r| {
+        r.id == request_id && (r.status == PENDING || r.status == DEFERRED)
+    });
+    if !open {
+        return Err("the withheld value for this request is no longer stored".to_string());
+    }
     let file = read_secrets(data_dir, plan_id)?;
     file.secrets
         .iter()
@@ -469,6 +510,9 @@ mod tests {
         let id = request_id("p1", &secret_id_for(&secret.value));
         let updated = mark_request(dir.path(), &id, FILLED, Some("entry-1"), 20).unwrap().unwrap();
         assert_eq!((updated.status.as_str(), updated.entry_id.as_deref()), (FILLED, Some("entry-1")));
+        assert!(secret_value(dir.path(), &id).is_err(), "a filled request's value is removed");
+        record_found(dir.path(), "p1", "codex", "s2", "/h/s2.jsonl", 3, &secret, 30).unwrap();
+        assert!(secret_value(dir.path(), &id).is_err(), "a re-run does not store the value again for a settled request");
         assert_eq!(secret_value(dir.path(), &request_id("p2", "sx")), Err("the withheld value for this request is no longer stored".to_string()));
         assert_eq!(parse_request_id("move-in:../x:s1"), None);
         assert_eq!(parse_request_id("other"), None);
