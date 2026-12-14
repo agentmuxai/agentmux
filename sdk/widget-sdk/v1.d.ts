@@ -46,7 +46,7 @@ export interface PaneSections {
     connectors: "accounts" | "mcp" | "remotes";
     audit: "events" | "conversations" | "typed" | "storage";
     memory: "global" | "personal" | "dreams" | "skills";
-    settings: "appearance" | "animations" | "window" | "browser" | "terminal" | "keyboard" | "sounds" | "notifications" | "recording" | "devices" | "widgets" | "agents" | "supervisor" | "kanban" | "advanced";
+    settings: "appearance" | "animations" | "window" | "browser" | "terminal" | "keyboard" | "sounds" | "notifications" | "recording" | "devices" | "widgets" | "agents" | "supervisor" | "security" | "kanban" | "advanced";
 }
 
 export interface Theme {
