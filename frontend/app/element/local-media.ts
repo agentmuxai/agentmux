@@ -111,9 +111,18 @@ export function isNetworkPath(path: string): boolean {
 // without proprietary_codecs=true. Distinguishing that from a genuinely
 // corrupt file (would show as code 3, MEDIA_ERR_DECODE) is the whole point
 // of showing this instead of one flat message for every failure.
+//
+// Code 4 is also what Chromium reports when it refuses the element's address before reading it ("Media load rejected by
+// URL safety check"): a page whose Content-Security-Policy has no `media-src` (the headless web UI's once had none, so
+// every video and audio file failed) gets it for a file of any codec. That is not a codec problem, and says so.
+const URL_REFUSED = /URL safety check/i;
+
 export function describeMediaError(el: HTMLMediaElement | undefined): string {
     const err = el?.error;
     if (!err) return "unknown error";
+    if (err.message && URL_REFUSED.test(err.message)) {
+        return `the page's security policy refused the file's address before it was read (a Content-Security-Policy without media-src), so this is not a codec problem or a damaged file: MEDIA_ERR_SRC_NOT_SUPPORTED: ${err.message}`;
+    }
     const codeNames: Record<number, string> = {
         1: "MEDIA_ERR_ABORTED",
         2: "MEDIA_ERR_NETWORK",

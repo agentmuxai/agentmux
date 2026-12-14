@@ -68,6 +68,9 @@ pub(crate) async fn dispatch_apply(state: &AppState, cmd: agentmux_common::ipc::
 }
 
 pub(crate) fn test_state() -> AppState {
+    // A test that saves to the Vault must never reach the machine's keychain: with no key read yet, the first save makes
+    // the real Vault key there, trusted only by that test binary, and the person's own AgentMux cannot read it.
+    crate::backend::vault::seal::use_test_key();
     // The store, file store, event bus and broker come from the core fixture, which core tests use
     // by themselves. This one store backs mstore/id_store/identity_store below and carries both
     // schemas (see `core_parts`).

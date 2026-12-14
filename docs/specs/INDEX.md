@@ -274,6 +274,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14`](SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14.md) | SPEC: The Vault key against other programs of the same user | active | 2026-12-14 |  |
 | [`SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's environment is sealed at rest | active | 2026-12-13 |  |
 | [`SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's identity token is sealed at rest | active | 2026-12-13 |  |
 | [`SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13`](SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md) | SPEC: Every harness's sign-in is sealed at rest (Codex first) | active | 2026-12-13 |  |

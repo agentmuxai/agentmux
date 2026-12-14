@@ -603,12 +603,14 @@ pub(crate) async fn session_ended(session: Option<SessionId>) {
 /// `'wasm-unsafe-eval'` lets the code highlighter's WebAssembly engine (Oniguruma, in shiki) compile and
 /// nothing else: scripts still come from this origin only, and `eval` of text stays refused. `base-uri
 /// 'self'` lets a library resolve a relative address against a base on this origin (the drag-preview
-/// picture does, for the fonts) and no other.
+/// picture does, for the fonts) and no other. `media-src 'self' blob:` is for the Editor's audio and video viewer, which plays a
+/// file from a `blob:` URL of its bytes: left out, media falls back to `default-src 'none'` and every video and audio file is
+/// refused ("Media load rejected by URL safety check") whatever its codec.
 fn content_security_policy(shape: &Shape) -> String {
     let ws: Vec<String> = shape.origins.iter().map(|o| o.replacen("http://", "ws://", 1)).collect();
     format!(
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
-         font-src 'self' data:; connect-src 'self' {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
+         media-src 'self' blob:; font-src 'self' data:; connect-src 'self' {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
          form-action 'self'; frame-ancestors 'none'",
         ws.join(" ")
     )

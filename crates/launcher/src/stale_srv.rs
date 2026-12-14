@@ -99,6 +99,14 @@ fn started_headless(args: Option<&str>, with_env: Option<&str>) -> bool {
         .is_ok_and(|kind| kind.is_hostless())
 }
 
+/// Whether the srv with this process id wrote, beside the lock, that it has no launcher. A headless srv that refuses other
+/// programs its memory (Linux) also refuses its environment, so an environment-only start is read as a desktop srv from `ps`
+/// alone, and the srv's own word is what says otherwise.
+fn recorded_headless(data_dir: &Path, pid: i32) -> bool {
+    std::fs::read_to_string(data_dir.join(agentmux_common::server_kind::KIND_FILE))
+        .is_ok_and(|text| agentmux_common::server_kind::record_says_hostless(&text, i64::from(pid)))
+}
+
 /// If `<data_dir>/srv.lock` is held, stop the stale srv holding it. Returns
 /// once the lock is free, or the holder can't be stopped (the srv spawn that
 /// follows then fails and reports it as before), or says that a headless srv
@@ -137,7 +145,7 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) -> Reclaim {
         crate::log(&format!("stale-srv: lock names pid {pid} ({exe_name}), which isn't agentmux-srv; leaving it"));
         return Reclaim::Left;
     }
-    if started_headless(ps_field(pid, "command=", false).as_deref(), ps_field(pid, "command=", true).as_deref()) {
+    if started_headless(ps_field(pid, "command=", false).as_deref(), ps_field(pid, "command=", true).as_deref()) || recorded_headless(data_dir, pid) {
         crate::log(&format!("stale-srv: pid {pid} is a headless srv using this data dir; leaving it"));
         return Reclaim::HeadlessRunning { pid };
     }
@@ -296,6 +304,15 @@ fn ps_field(pid: i32, field: &str, with_env: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_srv_that_wrote_that_it_has_no_launcher_is_not_taken_for_a_stale_desktop_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!recorded_headless(dir.path(), 4242), "no file");
+        std::fs::write(dir.path().join(agentmux_common::server_kind::KIND_FILE), "4242 hostless").unwrap();
+        assert!(recorded_headless(dir.path(), 4242));
+        assert!(!recorded_headless(dir.path(), 4243), "a record of another process says nothing");
+    }
 
     #[test]
     fn a_missing_or_unheld_lock_is_free() {

@@ -781,6 +781,8 @@ fn the_policy_is_closed_by_default_and_names_only_the_websocket_origins() {
         "base-uri 'self';",
         "form-action 'self'",
         "frame-ancestors 'none'",
+        // The audio and video viewer plays a blob: URL; without this media falls back to `default-src 'none'`.
+        "media-src 'self' blob:;",
         "connect-src 'self' ws://127.0.0.1:7777 ws://127.0.0.1:8080;",
     ] {
         assert!(csp.contains(directive), "{directive} in {csp}");
