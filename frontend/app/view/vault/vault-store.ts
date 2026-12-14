@@ -35,7 +35,8 @@ export interface KeptSecret {
     managed_in: string;
     /** For the Vault key: where it lives on this platform (`OS keychain` or `headless file store`). */
     key_home?: string;
-    /** For the Vault key: whether a key could be read here (false when none exists yet or it can't be read). */
+    /** For the Vault key: true when this process already holds the key; absent when it was not read
+     *  (drawing the list never reads the secret store, so it cannot ask for consent/unlock). */
     key_readable?: boolean;
 }
 

@@ -136,14 +136,19 @@ fn kept(state: &AppState) -> Vec<Value> {
     // The Vault key: where it lives on this platform, and whether it can be read (its backup and restore
     // live on this row; no agent route reaches them).
     let key_home = if crate::identity::secret_store::backend_name() == "file" { "headless file store" } else { "OS keychain" };
-    let key_readable = vault::seal::stored_key().ok().flatten().is_some();
-    out.push(json!({
+    let mut key_row = json!({
         "label": "Vault key",
         "what": "unlocks the Vault and this machine's sealed keys",
         "managed_in": "vault-key",
         "key_home": key_home,
-        "key_readable": key_readable,
-    }));
+    });
+    // Readability is only reported from the key this process already holds: opening the Kept list must
+    // not read the secret store (which could ask for consent/unlock) just to draw the row. When it is
+    // not known, the backup dialog lets the person try and answers plainly if there is no readable key.
+    if vault::seal::cached().is_some() {
+        key_row["key_readable"] = json!(true);
+    }
+    out.push(key_row);
     out
 }
 

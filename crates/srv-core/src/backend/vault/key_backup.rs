@@ -251,9 +251,10 @@ pub fn restore_key(
 ) -> Result<RestoreOutcome, String> {
     let backup = read_backup(path, passphrase)?;
     let key = backup.key.clone();
-    // The Vault's write lock is held from the check to the cached key, so no Vault write can seal a
-    // row with the stored key after it passed (or failed) the check (SPEC §3.4 step 5).
-    let _writing = super::write_lock();
+    // The Vault key lock is held exclusively from the check to the cached key, so no write that seals
+    // with the Vault key can do so with the stored key after the check and land under the new one
+    // (SPEC §3.4 step 5).
+    let _writing = super::restore_lock();
     let (stored, had_stored) = seal::stored_key_fresh_or_damaged()?;
     let decision = decide_restore(stored.as_ref(), had_stored, backup, probe)?;
     match decision {

@@ -749,7 +749,6 @@ pub mod file {
     /// Write via a fresh `0600` temp file and a rename, so a reader never
     /// sees a partial secret and a crash never leaves one behind.
     pub(super) fn put(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
-        let _vault_writing = crate::backend::vault::write_lock();
         // Read the Vault key before taking the write lock: `seal::key` holds the key's own lock while
         // it creates the key and writes it with `put_plain`, so taking that lock inside ours could
         // deadlock the two.
@@ -905,7 +904,6 @@ pub mod file {
     /// written before this release stops holding plain entries. The Vault key's own file is left as
     /// it is: it cannot be sealed with itself.
     pub(super) fn seal_plain(dir: &Path, key: &crate::backend::vault::seal::Key) -> Result<(), String> {
-        let _vault_writing = crate::backend::vault::write_lock();
         seal_plain_using(dir, false, |name, secret| secret_sealing::vault_seal(key, name, secret))
     }
 

@@ -195,7 +195,7 @@ impl HostLanKeys {
         subject: &str,
         candidate: Option<&HostKey>,
     ) -> Result<Option<HostKey>, StoreError> {
-        let _writing = crate::backend::vault::write_lock();
+        let _writing = candidate.map(|_| crate::backend::vault::write_lock());
         let raw = self.with_store(|conn| {
             // Read first: the table is shared with the other stores' writes, and a read of a key that is
             // already there must not take its write lock.

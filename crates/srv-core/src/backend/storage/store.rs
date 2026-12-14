@@ -611,7 +611,7 @@ impl Store {
 
     /// Insert a new object. Sets version to 1.
     pub fn insert<T: StoreObj>(&self, obj: &mut T) -> Result<(), StoreError> {
-        let _writing = crate::backend::vault::write_lock();
+        let _writing = (T::get_otype() == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
         let oid = obj.get_oid().to_string();
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
@@ -634,7 +634,7 @@ impl Store {
     /// Update an existing object. Increments version atomically.
     /// Returns the new version number.
     pub fn update<T: StoreObj>(&self, obj: &mut T) -> Result<i64, StoreError> {
-        let _writing = crate::backend::vault::write_lock();
+        let _writing = (T::get_otype() == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
         let oid = obj.get_oid().to_string();
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
@@ -664,7 +664,7 @@ impl Store {
     /// Used by UpdateObject where the frontend sends the full replacement object.
     /// This matches Go's generic map-based UpdateObject behavior.
     pub fn update_raw(&self, otype: &str, oid: &str, value: &serde_json::Value) -> Result<i64, StoreError> {
-        let _writing = crate::backend::vault::write_lock();
+        let _writing = (otype == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
         }
@@ -888,7 +888,6 @@ impl<'a> StoreTx<'a> {
     }
 
     pub fn update<T: StoreObj>(&self, obj: &mut T) -> Result<i64, StoreError> {
-        let _writing = crate::backend::vault::write_lock();
         let oid = obj.get_oid().to_string();
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);

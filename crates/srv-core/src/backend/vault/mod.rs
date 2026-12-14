@@ -78,7 +78,7 @@ pub mod wordlist;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use agentmux_common::time::now_ms;
 use serde::{Deserialize, Serialize};
@@ -95,33 +95,65 @@ pub const PERSON: &str = "you";
 /// verify-then-write (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md` §3.4 step 5): a row written
 /// while the key is being restored cannot be sealed with the old key and land under the new one.
 /// Re-entrant within one thread, so a write that calls another write does not deadlock.
-static VAULT_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static VAULT_KEY_LOCK: RwLock<()> = RwLock::new(());
 thread_local! {
-    static VAULT_WRITE_HELD: Cell<bool> = Cell::new(false);
+    static VAULT_RESTORE_HELD: Cell<bool> = Cell::new(false);
+    static VAULT_READ_DEPTH: Cell<usize> = Cell::new(0);
 }
 
-/// Holds the Vault write lock until dropped.
+/// Holds the shared side of the Vault key lock for a write that seals with the Vault key, until dropped.
+/// Writers run beside one another; only a restore's exclusive side excludes them.
 pub(crate) struct VaultWriteLock {
-    guard: Option<MutexGuard<'static, ()>>,
+    read: Option<RwLockReadGuard<'static, ()>>,
+    counted: bool,
 }
 
 impl Drop for VaultWriteLock {
     fn drop(&mut self) {
-        if self.guard.is_some() {
-            VAULT_WRITE_HELD.with(|held| held.set(false));
+        if self.counted {
+            VAULT_READ_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
         }
     }
 }
 
-/// Takes the Vault write lock for a write that seals a row with the Vault key, or for a key restore's
-/// verify-then-write.
+/// Takes the shared side of the Vault key lock for a write that seals a row with the Vault key. A restore's
+/// exclusive lock excludes every such write; writes do not exclude each other. Re-entrant on its thread.
 pub(crate) fn write_lock() -> VaultWriteLock {
-    if VAULT_WRITE_HELD.with(|held| held.get()) {
-        return VaultWriteLock { guard: None };
+    if VAULT_RESTORE_HELD.with(|held| held.get()) {
+        return VaultWriteLock { read: None, counted: false };
     }
-    let guard = VAULT_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    VAULT_WRITE_HELD.with(|held| held.set(true));
-    VaultWriteLock { guard: Some(guard) }
+    let depth = VAULT_READ_DEPTH.with(|d| d.get());
+    if depth > 0 {
+        VAULT_READ_DEPTH.with(|d| d.set(depth + 1));
+        return VaultWriteLock { read: None, counted: true };
+    }
+    let guard = VAULT_KEY_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    VAULT_READ_DEPTH.with(|d| d.set(1));
+    VaultWriteLock { read: Some(guard), counted: true }
+}
+
+/// Holds the exclusive side of the Vault key lock for a restore's verify-then-write, until dropped.
+pub(crate) struct VaultRestoreLock {
+    guard: Option<RwLockWriteGuard<'static, ()>>,
+}
+
+impl Drop for VaultRestoreLock {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            VAULT_RESTORE_HELD.with(|held| held.set(false));
+        }
+    }
+}
+
+/// Takes the Vault key lock exclusively for a restore's verify-then-write: every write that seals with
+/// the Vault key waits until the restore is done, and the restore waits for the writes already sealing.
+pub(crate) fn restore_lock() -> VaultRestoreLock {
+    if VAULT_RESTORE_HELD.with(|held| held.get()) {
+        return VaultRestoreLock { guard: None };
+    }
+    let guard = VAULT_KEY_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    VAULT_RESTORE_HELD.with(|held| held.set(true));
+    VaultRestoreLock { guard: Some(guard) }
 }
 
 const MAX_LABEL: usize = 200;
