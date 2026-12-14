@@ -16,9 +16,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use agentmux_common::allowed_origins::target_origin;
 
 use super::leases::{has_tag, own_origins, tags_of, MASTER_TAG};
+use super::signins;
 use super::uses::{UseRequest, DRONE_ACTOR};
 use super::use_pace::use_pace;
 use crate::backend::storage::store::Store;
+use crate::backend::storage::vault::VaultRow;
 
 /// The tag with which the person keeps one entry behind a card for every use.
 pub const PERSON_ONLY_TAG: &str = "person-only";
@@ -66,12 +68,52 @@ fn plain_use(req: &UseRequest) -> bool {
         && req.page.is_empty()
 }
 
-/// Whether the web site of a use is one the entry was saved for: always when it records none, and for a command.
-fn destination_ok(req: &UseRequest, own: &[String]) -> bool {
-    if own.is_empty() || !req.command.is_empty() {
+/// The host a recorded service names, when it names one: a URL (`https://api.example.com/x`) or a bare host name. A
+/// service's name (`Stripe`) names none.
+fn host_in(recorded: &str) -> Option<String> {
+    let text = recorded.trim().trim_end_matches('/');
+    let candidate = text.split("://").nth(1).unwrap_or(text);
+    let host = candidate.split(['/', '?', '#']).next().unwrap_or("").split(':').next().unwrap_or("").trim().trim_start_matches("www.").to_ascii_lowercase();
+    let host_like = !host.is_empty() && host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    host_like.then_some(host)
+}
+
+/// The host of an origin (`https://host[:port]`).
+fn host_of(origin: &str) -> String {
+    origin.split("://").nth(1).unwrap_or(origin).split(['/', ':']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// Whether an api-key's recorded `service` fits the host of `origin`: a recorded host fits that host and its subdomains; a
+/// recorded name fits a host whose second label from the end is it (`api.stripe.com`, not `stripe.evil.example`). The same
+/// rule a drone's call is held to.
+fn service_fits(recorded: &str, origin: &str) -> bool {
+    let host = host_of(origin);
+    match host_in(recorded) {
+        Some(want) => host == want || host.ends_with(&format!(".{want}")),
+        None => {
+            let name: String = recorded.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+            let labels: Vec<&str> = host.split('.').collect();
+            !name.is_empty() && labels.len() >= 2 && labels[labels.len() - 2] == name
+        }
+    }
+}
+
+/// Whether the web site of a use is one the entry was saved for: a login's own origins, an api-key's recorded service;
+/// always when it records none, and for a command.
+fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
+    if !req.command.is_empty() {
         return true;
     }
-    target_origin(&req.origin).is_some_and(|o| own.contains(&o))
+    let origin = target_origin(&req.origin);
+    let own = own_origins(row);
+    if !own.is_empty() {
+        return origin.is_some_and(|o| own.contains(&o));
+    }
+    let recorded = signins::fields_of(row).get("service").map(|s| s.trim().to_string()).unwrap_or_default();
+    if row.kind != "api-key" || recorded.is_empty() {
+        return true;
+    }
+    origin.is_some_and(|o| service_fits(&recorded, &o))
 }
 
 /// Decides `req` (a use an agent asks for) at `now` (ms). Counts it against the agent's pace when it goes ahead.
@@ -84,7 +126,7 @@ pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     if !matches!(row.kind.as_str(), "api-key" | "login" | "note") || has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG) {
         return Verdict::Card;
     }
-    if !destination_ok(req, &own_origins(&row)) {
+    if !destination_ok(req, &row) {
         return Verdict::Card;
     }
     if req.agent_reason.trim().is_empty() {

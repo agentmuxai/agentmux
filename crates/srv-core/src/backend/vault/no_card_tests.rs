@@ -151,3 +151,17 @@ fn an_agent_over_its_pace_is_told_in_how_many_minutes_there_is_room() {
     use super::uses::Ended;
     assert!(Ended::OverPace(7).refusal("nothing was typed").contains("about 7 minute"));
 }
+
+#[test]
+fn an_api_key_saved_for_a_service_is_filled_without_a_card_only_on_that_service() {
+    let s = store();
+    let by_host = entry(&s, "api-key", &[], &[("service", "https://api.example.test/v1")]);
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_host, "https://api.example.test"), NOW), Verdict::Go);
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_host, "https://eu.api.example.test"), NOW), Verdict::Go, "a subdomain fits");
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_host, "https://unrelated.example.net"), NOW), Verdict::Card);
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_host, "https://api.example.test.evil.example.net"), NOW), Verdict::Card);
+    let by_name = entry(&s, "api-key", &[], &[("service", "Stripe")]);
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_name, "https://js.stripe.com"), NOW), Verdict::Go);
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_name, "https://stripe.evil.example"), NOW), Verdict::Card);
+    assert_eq!(decide(&s, &command_use("nc-k", &by_host), NOW), Verdict::Go, "a command has no site to check");
+}
