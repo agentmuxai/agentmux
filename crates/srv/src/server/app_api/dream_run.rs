@@ -23,7 +23,7 @@ use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
 use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
-use crate::backend::memory::dream_schedule::{pick, Candidate, Signals};
+use crate::backend::memory::dream_schedule::{pick, Candidate, Signals, Verdict};
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
@@ -432,9 +432,10 @@ where
 /// Serializes the Move in background runner: a click queues passes and this drains them one at a time in order.
 static MOVE_IN_LOOP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Run the queued Move in passes, oldest first, one at a time, until none is left or the schedule holds the next
-/// (a budget cap, or another pass running). A pass the person asked for runs even while Dreams' nightly switch is
-/// off; the model consent is the plan's own (§5, §10).
+/// Run the queued Move in passes, oldest first, one at a time, until none is left. A pass the schedule holds (a
+/// budget cap, or another pass running) is moved to `held` with its reason, so the panel says why and the person can
+/// retry it. A pass the person asked for runs even while Dreams' nightly switch is off; the model consent is the
+/// plan's own (§5, §10).
 pub(crate) async fn run_move_in_queue(state: &AppState) {
     let _guard = MOVE_IN_LOOP.lock().await;
     loop {
@@ -459,9 +460,9 @@ fn next_move_in_queued(state: &AppState) -> Option<Dream> {
         .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)))
 }
 
-/// Run one queued Move in pass now. `Ok(false)` when the schedule holds it (a budget cap or another pass running):
-/// it stays queued and the caller stops draining. A pass held by its own scope (private domain, unreadable scope) is
-/// ended `held` with the reason.
+/// Run one queued Move in pass now. A pass the schedule holds (a cap, or another pass running) is moved to `held`
+/// with its reason so the panel says why and the person can retry; a pass held by its own scope (private domain,
+/// unreadable scope) is also ended `held`. Returns whether the drain may continue to the next queued pass.
 async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dream: &Dream) -> Result<bool, String> {
     const L: &str = "dream.move_in";
     let current = state.id_store.dream_get(&dream.id).map_err(|e| format!("{L}: store: {e}"))?;
@@ -477,8 +478,9 @@ async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dre
             return Ok(true);
         }
     };
-    if !move_in_scheduled_now(state, dream, &files, now_ms)? {
-        return Ok(false);
+    if let Some(reason) = move_in_hold_reason(state, dream, &files, now_ms)? {
+        let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, reason, "", now_ms);
+        return Ok(true);
     }
     let proposer_family = match settings.via {
         Via::Cli => "anthropic".to_string(),
@@ -512,9 +514,9 @@ async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dre
     Ok(true)
 }
 
-/// Whether the cap and one-pass rules let this pass run now: the person asked for it, so only the pause of another
-/// pass and the Dreams caps apply.
-fn move_in_scheduled_now(state: &AppState, dream: &Dream, files: &[MemoryFile], now_ms: i64) -> Result<bool, String> {
+/// Why the cap and one-pass rules hold this pass back now, if they do. The person asked for it, so only the pause
+/// of another pass and the Dreams caps apply.
+fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], now_ms: i64) -> Result<Option<&'static str>, String> {
     const L: &str = "dream.move_in";
     let spend = Spend::read(state, now_ms, std::iter::once(dream.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
     let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
@@ -535,7 +537,10 @@ fn move_in_scheduled_now(state: &AppState, dream: &Dream, files: &[MemoryFile], 
         memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
         spent_today_micro_usd: spend.of(&dream.agent_id),
     };
-    Ok(pick(&[candidate], &signals).is_some())
+    Ok(match crate::backend::memory::dream_schedule::verdict(&candidate, &signals) {
+        Verdict::Run => None,
+        Verdict::Hold(reason) => Some(reason),
+    })
 }
 
 /// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a

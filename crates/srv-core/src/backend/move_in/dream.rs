@@ -505,9 +505,7 @@ mod tests {
         assert_eq!((empty.tokens, empty.passes, empty.cost_low_usd), (0, 0, Some(0.0)));
     }
 
-    #[test]
-    fn a_build_keeps_an_existing_dream_id_and_marks_a_private_domain_unpriced() {
-        let fs = FileStore::open_in_memory().unwrap();
+    fn sample_build(fs: &FileStore, domains: Option<&DomainState>, existing: Option<&State>) -> State {
         let created = CreatedAgent {
             proposed_id: "a-1".into(),
             domain_id: "d-1".into(),
@@ -524,6 +522,28 @@ mod tests {
         };
         let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created] };
         let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+        build_state(
+            "p1",
+            &ready,
+            domains,
+            &checkpoint,
+            fs,
+            Some(Price { input_per_million: 1.0, output_per_million: 5.0 }),
+            120_000,
+            9,
+            existing,
+        )
+    }
+
+    fn store_session(fs: &FileStore) {
+        let zone = "move-in:claude_code";
+        FsZone { fs, zone }.append("import/s1/abcd1234/transcript.jsonl", SESSION.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn a_build_keeps_an_existing_dream_id_and_reads_the_stored_file() {
+        let fs = FileStore::open_in_memory().unwrap();
+        store_session(&fs);
         let existing = State {
             version: DREAMING_VERSION,
             plan_id: "p1".into(),
@@ -542,19 +562,38 @@ mod tests {
                 updated_ms: 1,
             }],
         };
-        let state = build_state(
-            "p1",
-            &ready,
-            None,
-            &checkpoint,
-            &fs,
-            Some(Price { input_per_million: 1.0, output_per_million: 5.0 }),
-            120_000,
-            9,
-            Some(&existing),
-        );
+        let state = sample_build(&fs, None, Some(&existing));
         assert_eq!(state.jobs.len(), 1);
         assert_eq!(state.jobs[0].dream_id.as_deref(), Some("dream-1"));
         assert_eq!(state.jobs[0].estimate.sessions_found, 1, "the stored file is read");
+    }
+
+    #[test]
+    fn a_private_domain_job_is_marked_private_and_unpriced() {
+        use crate::backend::move_in::domains::{Confidence, Domain};
+        let fs = FileStore::open_in_memory().unwrap();
+        store_session(&fs);
+        let domains = DomainState {
+            version: 1,
+            plan_id: "p1".into(),
+            updated_ms: 1,
+            domains: vec![Domain {
+                id: "d-1".into(),
+                name: "Site".into(),
+                key: "/w/site".into(),
+                folders: vec!["/w/site".into()],
+                sessions: vec![domain_session("s1", "claude_code")],
+                first_ms: Some(1),
+                last_ms: Some(2),
+                confidence: Confidence::Clear,
+                private: true,
+                skipped: false,
+            }],
+        };
+        let state = sample_build(&fs, Some(&domains), None);
+        assert_eq!(state.jobs.len(), 1);
+        assert!(state.jobs[0].private);
+        assert_eq!(state.jobs[0].estimate.sessions_found, 1);
+        assert_eq!((state.jobs[0].estimate.cost_low_usd, state.jobs[0].estimate.cost_high_usd), (None, None));
     }
 }

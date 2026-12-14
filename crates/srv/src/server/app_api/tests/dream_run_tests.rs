@@ -497,6 +497,21 @@ async fn a_private_domains_move_in_pass_is_held_and_nothing_is_sent() {
     assert!(dream.hold_reason.contains("private"), "{}", dream.hold_reason);
 }
 
+#[tokio::test]
+async fn a_move_in_pass_held_by_the_daily_cap_is_marked_held_so_the_person_can_retry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, AGENT, tmp.path());
+    spent(&state, "s-cap", AGENT, 0.50);
+    let scope = scoped_scope(false);
+    let id = queue_dream_scoped(&state, AGENT, trigger::PERSON, &serde_json::to_string(&scope).unwrap(), NOW).unwrap();
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert!(run_move_in_one(&state, &on(), NOW, &dream).await.unwrap());
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(dream.state, "held");
+    assert_eq!(dream.hold_reason, "this agent's daily spend cap is reached");
+}
+
 /// A past pass of `agent` that cost `usd` on a priced route, an hour ago.
 fn spent(state: &AppState, id: &str, agent: &str, usd: f64) {
     let past = Dream::queued(id, memory_kind::PERSONAL, agent, trigger::NIGHTLY, NOW - 3_600_000);
