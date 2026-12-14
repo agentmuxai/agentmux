@@ -154,15 +154,39 @@ fn may_create_vault_key(vault: &Store) -> bool {
 }
 
 /// Whether a Vault key may be made at startup, which must never wait on a
-/// person. The file store is a file write. The OS stores on Windows and macOS
-/// create a new item without asking. A Linux Secret Service can be locked and
-/// block the write on an unlock prompt, so there the key is left to a Vault
-/// operation and the tokens are sealed at the next start after it exists.
+/// person. The file store is a file write. The OS stores on Windows create a
+/// new item without asking. A Linux Secret Service can be locked and block the
+/// write on an unlock prompt, so there the key is left to a Vault operation and
+/// the tokens are sealed at the next start after it exists.
+///
+/// macOS is release builds only. The Keychain item is trusted by the build that
+/// wrote it, so a dev or unsigned build that made the key first would leave the
+/// installed (signed) app with "saved by a different build" when the person
+/// opens the Vault. The file store is the exception: it is that build's own
+/// file, so `task dev` is unaffected.
 fn may_make_key_at_boot() -> bool {
-    if crate::identity::secret_store::backend_name() == "file" {
+    may_make_key_at_boot_for(
+        crate::identity::secret_store::backend_name(),
+        std::env::consts::OS,
+        !cfg!(debug_assertions),
+    )
+}
+
+/// The policy above as a pure function, so every target's answer is tested on
+/// any runner. `backend` is `secret_store::backend_name()`, `target_os` is
+/// `std::env::consts::OS`, and `release` is `!cfg!(debug_assertions)`.
+fn may_make_key_at_boot_for(backend: &str, target_os: &str, release: bool) -> bool {
+    if backend == "file" {
         return true;
     }
-    !cfg!(target_os = "linux")
+    match target_os {
+        // Trusted by the build that wrote it, so a non-release build must wait
+        // for a Vault operation to make the key.
+        "macos" => release,
+        // A locked Secret Service can block the write on an unlock prompt.
+        "linux" => false,
+        _ => true,
+    }
 }
 
 /// When the rewrite that scrubs what SQLite held of a sealed token last
@@ -1361,5 +1385,17 @@ mod tests {
             .unwrap();
         assert!(!may_create_vault_key(&empty));
         assert!(!may_create_vault_key(&object_store()), "no Vault table: no count, no key");
+    }
+
+    /// A dev or unsigned macOS build must not make the Vault key at boot: the
+    /// Keychain item would carry that build's trust, and the installed signed
+    /// app would fail to read it. The file store and release builds still may.
+    #[test]
+    fn a_macos_build_that_is_not_a_release_makes_no_vault_key_at_boot() {
+        assert!(!may_make_key_at_boot_for("keychain", "macos", false));
+        assert!(may_make_key_at_boot_for("keychain", "macos", true));
+        assert!(may_make_key_at_boot_for("file", "macos", false), "the file store is this build's own file");
+        assert!(!may_make_key_at_boot_for("keychain", "linux", true), "a locked keyring would wait on a person");
+        assert!(may_make_key_at_boot_for("keychain", "windows", false), "a new item asks nobody");
     }
 }
