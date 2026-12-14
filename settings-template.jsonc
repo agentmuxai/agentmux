@@ -984,6 +984,19 @@
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.
     // "supervisor:autoworkers": true,
 
+    // Minutes with no output after which the Supervisor calls a running turn stuck, says so on
+    // the agent's row, tells its lead and has the judge look at it. 0 turns the check off. In
+    // Drive it may then cancel the turn and continue it. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 5.
+    // "supervisor:stuck:minutes": 20,
+
+    // The same, while a tool the agent started has not returned (a build or a long test run).
+    // "supervisor:stuck:toolminutes": 60,
+
+    // The fewest minutes a turn runs to be called overlong: it also has to run over three times
+    // the median of the agent's last turns, even if it keeps writing.
+    // "supervisor:stuck:overlong": 45,
+
     // Send an OS notice when the Supervisor stops because the agent needs you (a question,
     // needs you, blocked). See
     // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.

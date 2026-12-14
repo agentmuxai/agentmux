@@ -60,6 +60,11 @@ pub fn on_turn_end(state: &mut SupervisorState, mode: SupervisorMode, facts: &Tu
     if state.mode != mode {
         *state = SupervisorState { history: std::mem::take(&mut state.history), decisions: state.decisions, ..SupervisorState::new(mode, facts.now_ms) };
     }
+    // A turn that was flagged as stuck is over: the row no longer says so.
+    if state.status == SupervisorStatus::Stuck {
+        state.status = SupervisorStatus::Watching;
+        state.reason.clear();
+    }
     // Out of quota or signed out: every turn fails until that ends, and the
     // judge runs on the same account, so pause without asking it.
     if let Some(why) = &facts.unavailable {

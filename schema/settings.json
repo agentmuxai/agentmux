@@ -1538,6 +1538,30 @@
           "description": "Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone set its mode. Leaders, the super agent, analysts, testers and your own agents are never put in a mode this way. Needs the Supervisor switched on. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.",
           "x-section": "Swarm supervisor"
         },
+        "supervisor:stuck:minutes": {
+          "type": "integer",
+          "default": 20,
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "Minutes with no output after which the Supervisor calls a running turn stuck, says so on the agent's row, tells its lead and has the judge look at it. 0 turns the check off. In Drive it may then cancel the turn and continue it. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 5.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:stuck:toolminutes": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "The same, while a tool the agent started has not returned (a build or a long test run).",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:stuck:overlong": {
+          "type": "integer",
+          "default": 45,
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "The fewest minutes a turn runs to be called overlong: it also has to run over three times the median of the agent's last turns, even if it keeps writing.",
+          "x-section": "Swarm supervisor"
+        },
         "supervisor:notify:needsyou": {
           "type": "boolean",
           "default": true,
