@@ -401,6 +401,7 @@ describe("the pane's own login", () => {
                 id: "pi",
                 loginChoices: [
                     { id: "anthropic", label: "Claude", program: "pi", loginArgs: ["auth", "login", "--no-browser", "anthropic"], checkArgs: ["auth", "check", "--provider", "anthropic"] },
+                    { id: "openai-codex", label: "ChatGPT (Codex)", program: "pi", loginArgs: ["auth", "login", "--no-browser", "openai-codex"], checkArgs: ["auth", "check", "--provider", "openai-codex"] },
                 ],
                 headlessLoginUrlUnsupported: true,
             });
@@ -413,7 +414,7 @@ describe("the pane's own login", () => {
                 const { status } = mk();
                 await status.relogin({ event: click });
                 expect(hub.logInAndConfirm).not.toHaveBeenCalled();
-                expect(hub.menus[0].map((i) => i.label ?? i.type)).toEqual(["Claude", "separator", "Other providers, in the Pi window"]);
+                expect(hub.menus[0].map((i) => i.label ?? i.type)).toEqual(["Claude", "ChatGPT (Codex)", "separator", "Other providers, in the Pi window"]);
             });
         });
 
@@ -439,7 +440,7 @@ describe("the pane's own login", () => {
             await inRoot(async () => {
                 const { status } = mk();
                 await status.relogin({ event: click });
-                hub.menus[0][2].click!();
+                hub.menus[0][3].click!();
                 await flush();
                 expect(loginArgs().skipTier1).toBe(true);
                 hub.logInAndConfirm.mockClear();
@@ -447,6 +448,31 @@ describe("the pane's own login", () => {
                 expect(hub.menus).toHaveLength(1);
                 expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
             });
+        });
+    });
+
+    it("a harness with one in-app sign-in (Hermes) runs it at \"Log in\", with no menu", async () => {
+        hub.provider = claude({
+            id: "hermes",
+            loginChoices: [{ id: "nous", label: "Nous Portal", program: "hermes", loginArgs: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], checkArgs: ["auth", "status", "nous"] }],
+            authLoginCommand: ["setup", "--portal"],
+            headlessLoginUrlUnsupported: true,
+        });
+        hub.menus.length = 0;
+        setMeta("cmd", "/cli/venv/bin/hermes");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.relogin({ event: { clientX: 4, clientY: 5 } as MouseEvent });
+            expect(hub.menus).toHaveLength(0);
+            const a = loginArgs();
+            expect(a.cliPath).toBe("/cli/venv/bin/hermes");
+            expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], authCheckCommand: ["auth", "status", "nous"], requiresLoginTty: true });
+            expect(a.skipTier1).toBe(false);
+            // "Login via terminal" is still the whole setup, in a terminal.
+            hub.logInAndConfirm.mockClear();
+            await status.loginViaTerminal({ retryAfterLogin: false });
+            expect(loginArgs().skipTier1).toBe(true);
+            expect(loginArgs().provider).toMatchObject({ authLoginCommand: ["setup", "--portal"] });
         });
     });
 

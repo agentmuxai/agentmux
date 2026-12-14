@@ -2430,6 +2430,7 @@
     "providerCatalog.piChoice.anthropic": "Claude",
     "providerCatalog.piChoice.openaiCodex": "ChatGPT (Codex)",
     "providerCatalog.piChoice.githubCopilot": "GitHub Copilot",
+    "providerCatalog.hermesChoice.nous": "Nous Portal",
     "providerCatalog.piChoice.elsewhere": "Other providers, in the Pi window",
     "providerCatalog.balanced": "Balanced speed and quality",
     "providerCatalog.fastest": "Fastest",
