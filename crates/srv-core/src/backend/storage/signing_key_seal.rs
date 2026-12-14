@@ -211,6 +211,16 @@ pub(super) fn key_for_mint() -> Result<seal::Key, StoreError> {
         if let Some(key) = seal::cached() {
             return Ok(key);
         }
+        // A locked Secret Service collection would make the keyring store unlock it, which can show a
+        // dialog: the first agent of a fresh install must never be what does that. Reading the Locked
+        // property does not prompt; unlock it (or use the Vault once) and try again.
+        if let Some(why) = crate::identity::secret_store::locked_keyring_error(
+            crate::identity::secret_store::backend_name(),
+            crate::identity::secret_store::secret_service_locked(),
+        ) {
+            tracing::warn!("{why}");
+            return Err(StoreError::Other(format!("{why}; {RESTORE}")));
+        }
         match seal::stored_key() {
             Ok(Some(key)) => return Ok(key),
             Ok(None) => {}
