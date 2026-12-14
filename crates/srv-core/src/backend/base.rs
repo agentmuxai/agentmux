@@ -269,8 +269,24 @@ pub fn acquire_data_dir_lock(data_dir: &Path) -> Result<(), DataDirLockError> {
         let _ = lock.file.seek(std::io::SeekFrom::Start(0));
         let _ = write!(lock.file, "{}", std::process::id());
     }
+    note_server_kind(data_dir);
     held.push((data_dir.to_path_buf(), lock));
     Ok(())
+}
+
+/// Says beside `srv.lock` whether this server has no launcher (headless or web), or takes a note a former one left away. The
+/// launcher reads it when the lock is held (`stale_srv`), because a server that refuses other programs its memory also
+/// refuses its environment, where an environment-only headless start is written. Best effort, like the pid in the lock.
+fn note_server_kind(data_dir: &Path) {
+    let path = data_dir.join(agentmux_common::server_kind::KIND_FILE);
+    match agentmux_common::server_kind::kind_record(std::process::id(), agentmux_common::server_kind::server_kind()) {
+        Some(record) => {
+            let _ = std::fs::write(&path, record);
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 // ---- Environment helpers ----
