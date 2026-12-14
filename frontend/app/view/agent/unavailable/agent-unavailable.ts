@@ -27,9 +27,6 @@ import type { HeldInput } from "../offline/offline-input";
 /** The block meta key a dismissal is written under: `{kind, at}`, so it holds in every window. */
 export const UNAVAILABLE_DISMISSED_META_KEY = "agent:unavailable_dismissed";
 
-/** When the pane last completed a turn (Unix ms), persisted so a reload cannot revive an old move. */
-export const TURN_COMPLETED_META_KEY = "agent:last_completed_turn";
-
 /** The block meta key that says whether the agent should be running (`running` / `stopped`). */
 export const DESIRED_META_KEY = "agent:desired";
 
