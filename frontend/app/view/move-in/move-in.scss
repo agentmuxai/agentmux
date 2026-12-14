@@ -334,3 +334,43 @@
 .move-in-report {
     margin-top: var(--space-2);
 }
+
+.move-in-ready {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+    // A failed agent's reason and an undo note can carry a long folder path: break it rather than widen the panel.
+    overflow-wrap: anywhere;
+}
+
+.move-in-created,
+.move-in-failures {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-created li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-created-name {
+    font-weight: 600;
+}
+
+// The folder goes on its own line, so a long path cannot push the Open button out of the panel.
+.move-in-created .move-in-path {
+    flex-basis: 100%;
+}
+
+.move-in-failures li {
+    padding: var(--space-1) 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
+}

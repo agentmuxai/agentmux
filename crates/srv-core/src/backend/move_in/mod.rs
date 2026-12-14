@@ -6,6 +6,7 @@
 //! them, the inventory a dry run reports, and the plan other steps read), then the ingest into the store.
 
 pub mod canonical;
+pub mod create;
 pub mod domains;
 pub mod ingest;
 pub mod inventory;

@@ -9,11 +9,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { openAgentInNewTab } from "@/app/store/agent-runtime-live";
 import { formatDay, moveInPaneTab, MoveInView } from "./move-in";
 import { formatBytes } from "@/util/format-bytes";
 
 vi.mock("@/app/store/auth-headers", () => ({ authHeaders: () => ({}) }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
+vi.mock("@/app/store/agent-runtime-live", () => ({ openAgentInNewTab: vi.fn(async () => undefined) }));
 
 const STORES = {
     ok: true,
@@ -94,6 +96,24 @@ const TEAM = {
 
 const TEAM_WITHOUT_SITE = { ok: true, planId: "1-2", team: { ...TEAM.team, agents: [{ ...TEAM.team.agents[0], included: false }] } };
 
+/** One agent the ready step made. */
+const READY_AGENT = {
+    proposedId: "a-1",
+    domainId: "d-1",
+    domainName: "Site",
+    definitionId: "def-1",
+    slug: "webby",
+    name: "Webby",
+    provider: "claude",
+    workspace: "/work/site",
+    workspaceCreated: false,
+    instanceStubId: "stub-1",
+    sessions: [],
+    createdMs: 5,
+};
+
+const READY = { version: 1, planId: "1-2", createdMs: 5, undoneMs: null, agents: [READY_AGENT] };
+
 let status: unknown = { ok: true, inventory: null };
 
 beforeEach(() => {
@@ -160,6 +180,8 @@ describe("MoveInView dry run", () => {
         // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
         expect(scss).toContain("white-space: normal;");
         expect(scss).toContain("overflow-x: auto;");
+        // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
+        expect(scss).toContain("overflow-wrap: anywhere;");
     });
 
     it("imports the sessions and shows what the run did", async () => {
@@ -284,6 +306,97 @@ describe("MoveInView dry run", () => {
         expect(sent?.edit?.value).toBe(false);
         expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
         expect(container.textContent).toContain("0 of 1 chosen");
+    });
+
+    it("makes the approved agents, opens one in a tab of its own, and undoes what it made", async () => {
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [] };
+        const undone = {
+            ok: true,
+            planId: "1-2",
+            ready: { ...READY, undoneMs: 9 },
+            removed: ["Webby"],
+            workspaces: [],
+            notes: [],
+            undone: true,
+        };
+        let sent: { planId?: string; keepAgents?: boolean } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? ((sent = JSON.parse(init?.body ?? "{}")), created)
+                      : u.endsWith("/api/v1/move-in/undo")
+                        ? ((sent = JSON.parse(init?.body ?? "{}")), undone)
+                        : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        await settle();
+        await settle();
+        expect(sent?.planId).toBe("1-2");
+        expect(getByText("1 agents made")).toBeTruthy();
+        fireEvent.click(getByRole("button", { name: "Open" }));
+        await settle();
+        expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
+        fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Remove the agents" }));
+        await settle();
+        await settle();
+        expect(sent?.keepAgents).toBe(false);
+        expect(getByText("This move-in was undone.")).toBeTruthy();
+        expect(getByText(/Removed 1 agents and 0 folders/)).toBeTruthy();
+    });
+
+    it("says which approved agent was not made and still shows the ones that were", async () => {
+        const created = {
+            ok: true,
+            planId: "1-2",
+            ready: READY,
+            created: [READY_AGENT],
+            failed: [{ proposedId: "a-2", name: "Finny", reason: "another agent is already called Finny" }],
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        await settle();
+        await settle();
+        expect(getByText("Finny: another agent is already called Finny")).toBeTruthy();
+        expect(getByText("1 agents made")).toBeTruthy();
     });
 
     it("registers as a native pane tab with its label and icon", () => {
