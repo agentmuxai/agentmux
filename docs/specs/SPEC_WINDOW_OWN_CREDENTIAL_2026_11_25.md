@@ -14,7 +14,6 @@ This separates the window's channel from an agent's. It asks nothing about who t
 
 - The dispatch guard (`srv/src/server/dispatch_guard.rs`, with `backend/rpc/action_access.rs`) decides per command which connection may call it: a command is the window's alone unless `OPEN` or `OWN_PANE` lists it. The window's connection is proved per connection, by a single-use challenge the host attests (`srv/src/server/operator_proof.rs`), or, on a headless srv, by a browser the person signed in; an external host can attest a connection for a lease (`external_host.rs`).
 - What this build adds: the credential a connection is opened with is checked when it opens, before any command; the guard decides what a connection may call once it is open.
-- A dev instance can be started with `AGENTMUX_DEV_OPEN_RPC=1`, which turns the guard off for the harnesses in `tools/tests`. The window's own credential replaces that switch (G6).
 - The launcher's notification client already carries a proof the host gives it for `notify.ack` (`crates/launcher/src/notify/mod.rs`); G6 builds on that proof and does not add a second one.
 - `/agentmux/service` is already refused to container agents (`srv-core/src/backend/route_audience.rs`, G8); a host agent's credential is refused the generic object gateway.
 
@@ -51,7 +50,7 @@ G11. The host's answer to the page that holds the credential (`get_window_key`) 
 | Headless web session (locally signed in) | `/ws` with the person's session | same | the session (G7) |
 | AgentMux Web through the cloud gateway | `/ws` with the instance key and the host's signed connection header | `/ws` with the signed connection header alone | the signed header admits the connection; the host's attestation gives it the window's rights (G7) |
 | Launcher notification client | `/ws` (event subscriptions, `notify.ack`) | same | the proof it already holds for `notify.ack`, plus a credential admitted for the table's open entries only |
-| `task dev` and test harnesses | `/ws` with the instance key, and `AGENTMUX_DEV_OPEN_RPC=1` for the harnesses that drive an unproven connection | same, the switch replaced by the credential | dev: the window's credential from the discovery file; tests: the open entries |
+| `task dev` and test harnesses | `/ws` with the instance key | same, the switch replaced by the credential | dev: the window's credential from the discovery file; tests: the open entries |
 | Agent tools (MCP server, shell helpers, bashwrap) | HTTP routes with the instance key and the agent's token | unchanged | the instance key and token |
 | Container agents | routes their audience allows | unchanged | the container credential |
 
@@ -87,8 +86,6 @@ The websocket dispatch guard stays under all three steps: a connection admitted 
 
 ## 7. Not in this build
 
-- A process of the same OS user that reads the host's or the page's memory. No rule here can bind it.
-- The browser engine's debugging port, which is off by default and is not part of this build.
 - Per-handler checks (an agent acting as itself over `/ws`): none is needed, since an agent has no connection there.
 - The remote and LAN routes (the LAN key), which have their own credential.
 
