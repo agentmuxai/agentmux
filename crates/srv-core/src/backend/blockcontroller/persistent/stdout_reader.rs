@@ -333,7 +333,7 @@ impl StdoutReader {
         }
         let release_parked_notices = self.observe_frame(parsed);
         let FrameVerdict { is_result_frame, inband_error, early_failure } = self.frame_verdict(parsed);
-        let ended_because = self.watch_for_loops(parsed, is_result_frame).or_else(|| (is_result_frame && loop_stop::take_cap_end(&self.block_id_read)).then(|| loop_stop::CAP_ENDED.to_string()));
+        let ended_because = self.watch_for_loops(parsed, is_result_frame).or_else(|| (if is_result_frame { loop_stop::take_end(&self.block_id_read) } else { None }).map(str::to_string));
         // Claude's turn-ending marker. Persistent mode never exits
         // between turns, so this is the only place `turn_active`
         // can go back to false without waiting for process exit —

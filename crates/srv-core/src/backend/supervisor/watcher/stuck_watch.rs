@@ -110,7 +110,7 @@ struct Shown {
 /// Cancel the turn in flight as the harness is asked to (a session cancel, else its interrupt).
 fn try_cancel(block_id: &str) -> Result<(), String> {
     let ctrl = crate::backend::blockcontroller::get_controller(block_id).ok_or_else(|| "its pane has no controller".to_string())?;
-    ctrl.cancel_turn().or_else(|_| ctrl.interrupt_turn())
+    ctrl.cancel_turn().or_else(|_| ctrl.interrupt_stuck_turn())
 }
 
 impl Supervisor {
