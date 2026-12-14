@@ -4,6 +4,7 @@
 //! Opening a Jekt v2 envelope that came in a message's text (`backend::jekt_v2`).
 
 use super::{now_unix_secs, InjectionRequest, LAN_SIG_MAX_AGE_SECS};
+use crate::backend::storage::wan_identity::pairings::Relation;
 
 /// A message whose text is a Jekt v2 receipt is taken here: checked against what this machine sent, kept, and never delivered.
 /// `Err` carries the answer for the sender when it was one (whether or not it counted).
@@ -40,15 +41,31 @@ pub(super) fn take_receipt(req: &InjectionRequest) -> Result<(), serde_json::Val
     }))
 }
 
-/// The person and instance key of the paired install a verified LAN message came from: what ties its instance to a person.
-fn paired_instance(req: &InjectionRequest) -> Option<(String, [u8; 32])> {
+/// The person id a quote must name for a pairing: none for one of the person's own machines, and the person the pairing is
+/// with for another person's.
+///
+/// Another of my own machines is the same person whatever id it signs: each machine keeps the person id it was given, and two
+/// machines paired as "my own" adopt the smaller of their two, so a machine's id can change after it paired with another
+/// (narko adopted a smaller id, and starpower's record of narko still held the older one). A quote that named the id this
+/// machine stored then arrived `unattested` although the machine that typed it is one of mine. The instance key is still
+/// checked.
+fn quote_person<'a>(relation: Relation, stored_person: &'a str) -> Option<&'a str> {
+    match relation {
+        Relation::Own => None,
+        Relation::Other => Some(stored_person),
+    }
+}
+
+/// The person, instance key and relation of the paired install a verified LAN message came from: what ties its instance to a
+/// person.
+fn paired_instance(req: &InjectionRequest) -> Option<(String, [u8; 32], Relation)> {
     use crate::backend::reactive::types::LanOrigin;
     let LanOrigin::Install(id) = &req.lan_origin else { return None };
     if req.delivery_tier.as_deref() != Some("lan") || req.lan_verified != Some(true) {
         return None;
     }
     let pairing = crate::backend::storage::wan_identity::global()?.lan_pairing_get(id).ok().flatten()?;
-    Some((pairing.person_id, agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key)?))
+    Some((pairing.person_id, agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key)?, pairing.relation))
 }
 
 /// A message whose text is a Jekt v2 envelope (`backend::jekt_v2`): checked against the key the LAN signature was proved with,
@@ -62,9 +79,10 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
     let key = req.lan_signer_key.take().filter(|_| req.delivery_tier.as_deref() == Some("lan") && req.lan_verified == Some(true));
     let msgid = req.request_id.clone().unwrap_or_default();
     let source = req.source_agent.clone().unwrap_or_default();
-    // A quote is checked against the key of the paired install the message came from, and only for the person that pairing is with.
+    // A quote is checked against the key of the paired install the message came from, and for another person's machine only for
+    // the person that pairing is with (for one of my own machines, whatever id it signs: `quote_person`).
     let paired = paired_instance(req);
-    let quote_tie = paired.as_ref().map(|(person, key)| QuoteTie { key: *key, person: Some(person.as_str()) });
+    let quote_tie = paired.as_ref().map(|(person, key, relation)| QuoteTie { key: *key, person: quote_person(*relation, person.as_str()) });
     let seal_secret = jekt_v2::install_seal_secret();
     let expect = Expect { msgid: &msgid, source: &source, target: &req.target_agent, key: key.as_deref(), now: now_unix_secs(), window_secs: LAN_SIG_MAX_AGE_SECS, quote_tie, seal_secret: seal_secret.as_ref() };
     match jekt_v2::open(&req.message, &expect) {
@@ -93,5 +111,17 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
                 "timestamp": agentmux_common::time::now_ms_u64(),
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quote_from_one_of_my_own_machines_names_no_person_and_another_persons_must() {
+        // The stored id is whatever the peer claimed at pairing; the quote carries the id its machine has now.
+        assert_eq!(quote_person(Relation::Own, "loc:old-id"), None);
+        assert_eq!(quote_person(Relation::Other, "loc:their-id"), Some("loc:their-id"));
     }
 }
