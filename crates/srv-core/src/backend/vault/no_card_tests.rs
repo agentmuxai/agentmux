@@ -220,3 +220,11 @@ fn a_value_an_agent_set_is_used_without_a_card_when_it_goes_only_where_the_entry
     (on_service.set_by, on_service.set_what) = ("builder".into(), "value".into());
     assert_eq!(decide(&s, &on_service, NOW), Verdict::Go);
 }
+
+#[test]
+fn the_one_time_code_step_of_a_sign_in_always_asks() {
+    let s = store();
+    let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
+    let code = UseRequest { silence_is_no: true, signin: true, kind: "login".into(), ..fill_use("nc-code-a", &id, SITE) };
+    assert_eq!(decide(&s, &code, NOW), Verdict::Card);
+}
