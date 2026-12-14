@@ -311,8 +311,18 @@ impl Metered {
         if tokens.input + tokens.output + tokens.cache_read + tokens.cache_creation == 0 {
             return;
         }
-        let cost = spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, agentmux_common::time::now_ms());
-        crate::server::spend_watch::settled(&self.grant);
+        // An agent's own server has no bill AgentMux counts: its tokens are recorded at no price whatever the server reports as a
+        // charge, in the agent's day and not its session, and no cap is checked for it.
+        let own = crate::backend::model_gateway::own_endpoint::is_own(&self.grant.route);
+        let now = agentmux_common::time::now_ms();
+        let cost = if own {
+            spend::record_call(&self.grant.agent, &self.grant.route, self.model, &tokens, Some(0.0), now)
+        } else {
+            spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, now)
+        };
+        if !own {
+            crate::server::spend_watch::settled(&self.grant);
+        }
         tracing::info!(
             agent = %self.grant.agent, model = self.model.id, answered = answered.as_deref().unwrap_or(""),
             input = tokens.input, output = tokens.output, cache_read = tokens.cache_read, cost_usd = cost,

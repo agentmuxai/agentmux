@@ -33,9 +33,14 @@ fn table() -> &'static Mutex<HashMap<String, Endpoint>> {
 }
 
 /// Records what the agent `def_id` asked for, as written: the address and the key references. It lives for this srv launch,
-/// as the agent's gateway tokens do, and is written again at every turn.
+/// as the agent's gateway tokens do, and is written again at every turn. A token is for one server: when the agent's server
+/// changes, its token ends, so a turn still running against the old one can't have its next request, with the conversation
+/// so far in it, sent to the new one. The message that follows is prepared with a token of its own.
 pub fn set(def_id: &str, endpoint: Endpoint) {
-    table().lock().unwrap().insert(def_id.to_string(), endpoint);
+    let moved = table().lock().unwrap().insert(def_id.to_string(), endpoint.clone()).is_some_and(|before| before != endpoint);
+    if moved {
+        super::token::revoke(def_id, ROUTE_ID);
+    }
 }
 
 /// What the agent `def_id` asked for, if it is on its own server.
@@ -224,6 +229,19 @@ mod tests {
     fn the_address_and_the_harnesss_path_are_joined_once() {
         assert_eq!(upstream_url("http://h:1/", "v1/messages", None), "http://h:1/v1/messages");
         assert_eq!(upstream_url(" http://h:1/api ", "v1/messages", Some("beta=true")), "http://h:1/api/v1/messages?beta=true");
+    }
+
+    #[test]
+    fn a_change_of_server_ends_the_token_of_a_turn_still_running_against_the_old_one() {
+        let at = |url: &str| Endpoint { base_url: url.to_string(), auth_token: Some("vault:e1".to_string()), api_key: None };
+        set("oe-move", at("http://a.example:1"));
+        let running = super::super::token::renew_for_account("oe-move-slug", "oe-move", ROUTE_ID, "", None);
+        set("oe-move", at("http://a.example:1"));
+        assert!(super::super::token::grant_for(&running).is_some(), "the same server again: the token stays");
+        set("oe-move", at("http://b.example:1"));
+        assert_eq!(super::super::token::grant_for(&running), None, "another server: the running turn's token ends");
+        assert_eq!(get("oe-move").map(|e| e.base_url).as_deref(), Some("http://b.example:1"));
+        forget("oe-move");
     }
 
     #[test]

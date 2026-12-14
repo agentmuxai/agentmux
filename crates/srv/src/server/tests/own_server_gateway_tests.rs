@@ -105,6 +105,10 @@ async fn a_container_agents_request_reaches_its_own_server_with_the_key_the_cont
     assert_eq!(seen.path, "/v1/messages");
     assert!(seen.body.contains("flint:40b-a2b"), "the server names its models: the body is sent as it is");
     assert!(!seen.body.contains(&token));
+    // Counted by tokens, at no price: AgentMux sees no bill for the person's own server.
+    let used = crate::backend::model_gateway::spend::today("own-e2e", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 1000, 2000));
+    assert_eq!(used.cost_usd, 0.0);
 }
 
 #[tokio::test]
