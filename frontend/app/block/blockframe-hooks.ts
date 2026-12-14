@@ -16,8 +16,7 @@ import { getApi } from "@/util/app-api";
 import * as util from "@/util/util";
 import type { NodeModel } from "@/layout/index";
 import { resolveContextMenuRegion } from "./context-menu-region";
-import { canDockToSide, dockToSide } from "@/layout/lib/layoutKeyboard";
-import { buildPaneContextMenu, joinMenuGroups, type PaneContextMenuOpts, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
 
 /** The menu's "Minimize to Header" for an expanded pane that can minimize, else none. */
 export function minimizeToHeader(nodeModel: NodeModel): (() => void) | undefined {
@@ -25,15 +24,6 @@ export function minimizeToHeader(nodeModel: NodeModel): (() => void) | undefined
         return undefined;
     }
     return () => nodeModel.toggleMinimize({ chip: true });
-}
-
-/** The menu's "Dock Left" / "Dock Right": each only where the pane can take that side (not already that column, not alone). */
-export function dockMenuActions(nodeModel: NodeModel): PaneContextMenuOpts["dock"] {
-    const model = nodeModel.layoutModel;
-    if (!model) return undefined;
-    const side = (s: "left" | "right") =>
-        !nodeModel.isEphemeral() && canDockToSide(model, nodeModel.nodeId, s) ? () => void dockToSide(model, nodeModel.nodeId, s) : undefined;
-    return { left: side("left"), right: side("right") };
 }
 
 /**
@@ -137,11 +127,8 @@ export function useBodyContextMenu(opts: {
             buildPaneContextMenu(
                 blockData(),
                 {
-                    magnified: nodeModel.isMagnified(),
-                    onMagnifyToggle: nodeModel.toggleMagnify,
                     onClose: nodeModel.onClose,
                     onMinimizeToHeader: minimizeToHeader(nodeModel),
-                    dock: dockMenuActions(nodeModel),
                     pinItems: pinMenuItems(blockData().oid),
                     tail: layout?.tail,
                     inspectAt: { x: e.clientX, y: e.clientY },

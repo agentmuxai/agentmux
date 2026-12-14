@@ -245,3 +245,25 @@ fn the_gateways_refusal_of_a_token_is_the_routes_not_a_sign_in() {
         assert!(f.detail.contains("no sign-in to fix"), "{}", f.detail);
     }
 }
+
+/// Copilot's 403 for a feature its plan lacks (Connected Connectors): the sign-in is whole, so it is no sign-in failure.
+#[test]
+fn a_copilot_feature_refusal_is_not_a_sign_in_failure() {
+    for said in [
+        "403 \"unauthorized: not authorized to use this Copilot feature\n\"",
+        "Warning: Connected Connectors could not be loaded; existing local and self-hosted MCP servers remain available. Error: 403 \"unauthorized: not authorized to use this Copilot feature\"",
+        "{\"code\":-32603,\"message\":\"403 \\\"unauthorized: not authorized to use this Copilot feature\n\\\"\"}",
+    ] {
+        for exit in [None, Some(1)] {
+            let f = classify(exit, None, said, None);
+            assert_ne!(f.code, FailureClass::Auth, "{said}");
+        }
+    }
+}
+
+/// The same words beside a real rejection do not hide it.
+#[test]
+fn a_real_rejection_beside_a_copilot_feature_refusal_is_still_a_sign_in_failure() {
+    let said = "Error: 403 \"unauthorized: not authorized to use this Copilot feature\"\n401 Unauthorized";
+    assert_eq!(class_of(said), FailureClass::Auth);
+}

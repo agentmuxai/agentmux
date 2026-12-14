@@ -22,7 +22,7 @@ import { BlockStatsBadge, statsBadgeShown } from "@/element/blockstats";
 import { ErrorBoundary } from "@/element/errorboundary";
 import { ClosingLabel } from "./closing-label";
 import { paneActionMenuItems } from "./pane-action-menu";
-import { dockMenuActions, minimizeToHeader, useBlockConnection, useBodyContextMenu, useHeaderFit } from "./blockframe-hooks";
+import { minimizeToHeader, useBlockConnection, useBodyContextMenu, useHeaderFit } from "./blockframe-hooks";
 import { useHeaderScrollRange } from "./header-scroll-range";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import { NodeModel } from "@/layout/index";
@@ -49,7 +49,7 @@ import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
-import { buildPaneContextMenu, joinMenuGroups, type PaneContextMenuOpts, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
@@ -231,29 +231,23 @@ function handleHeaderContextMenu(
     e: MouseEvent,
     blockData: Block,
     viewModel: ViewModel,
-    magnified: boolean,
-    onMagnifyToggle: () => void,
     onClose: () => void,
     onMinimizeToHeader?: () => void,
-    extraItems: ContextMenuItem[] = [],
-    dock?: PaneContextMenuOpts["dock"]
+    extraItems: ContextMenuItem[] = []
 ) {
     e.preventDefault();
     e.stopPropagation();
 
     // The pane type's own actions first (an agent's Find and Messages, a terminal's Restart): they are not buttons in the
-    // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, magnify,
+    // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, minimize,
     // close). No Copy: a right-click on the header never has a selection to copy.
     // A floating window's own row ("Always on Top") comes before all of them, so a short floater shows it unscrolled.
     const menu: ContextMenuItem[] = joinMenuGroups([floatingOnTopMenuItems(blockData.oid), paneActionMenuItems(viewModel, e)]);
     menu.push(...buildPaneContextMenu(
         blockData,
         {
-            magnified,
-            onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
-            dock,
             pinItems: pinMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
             omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
@@ -289,7 +283,7 @@ function handleHeaderContextMenu(
 export function showPaneTabMenu(e: MouseEvent, nodeModel: NodeModel, blockId: string, viewModel: ViewModel | null, extraItems: ContextMenuItem[]) {
     const blockData = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))();
     if (blockData == null) return;
-    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.isMagnified(), nodeModel.toggleMagnify, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems, dockMenuActions(nodeModel));
+    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems);
 }
 
 /** Inline editable name field shown in the pane header when the viewModel provides setViewName. */
@@ -659,10 +653,8 @@ function BlockFrame_Header(
             e,
             blockData(),
             props.viewModel,
-            props.nodeModel.isMagnified(),
-            props.nodeModel.toggleMagnify,
             props.nodeModel.onClose,
-            minimizeToHeader(props.nodeModel), [], dockMenuActions(props.nodeModel)
+            minimizeToHeader(props.nodeModel)
         );
     };
     const viewFaviconUrl = createMemo(() => util.useAtomValueSafe(props.viewModel?.viewFaviconUrl));

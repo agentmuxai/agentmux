@@ -648,7 +648,7 @@ export class AgentViewModel {
      */
     bodyMenuLayout(): { omit: string[]; tail: ContextMenuItem[] } {
         if (!showsConversation(this.blockAtom()?.meta)) return { omit: [], tail: [] };
-        return { omit: ["magnifyItem", "close"], tail: agentBodyMenuTail(this.bodyMenuHost()) };
+        return { omit: ["close"], tail: agentBodyMenuTail(this.bodyMenuHost()) };
     }
 
     private bodyMenuHost(): AgentBodyMenuHost {

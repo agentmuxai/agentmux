@@ -44,7 +44,6 @@ import {
     ACTION_LABEL_KEY,
     DESIRED_META_KEY,
     PANEL_DEBOUNCE_MS,
-    TURN_COMPLETED_META_KEY,
     UNAVAILABLE_DISMISSED_META_KEY,
     isAbsorbedFailure,
     isBlockingKind,
@@ -134,14 +133,16 @@ function useRevokedAccounts(opts: UseAgentUnavailableOptions): Accessor<string[]
     return revoked;
 }
 
-/** The account move srv wrote on this pane (`switch.rs`), while it is still news after a failover. */
-function moveFact(meta: Record<string, unknown> | undefined, completedAt: number | null): UnavailableFacts["moved"] {
+/**
+ * The account move srv wrote on this pane (`switch.rs`), while it is still news after a failover. srv clears it on
+ * the first turn the pane completes on the new account, so its presence is the whole test: a move the agent has
+ * lived through is already gone from the meta, whether or not a pane was open to see that turn end.
+ */
+function moveFact(meta: Record<string, unknown> | undefined): UnavailableFacts["moved"] {
     const m = meta?.["agent:account_move"] as
         | { from: string; from_label: string; to: string; to_label: string; at: number; by: string }
         | undefined;
     if (!m || (m.by !== "failover" && m.by !== "failover:expired")) return null;
-    // A move older than the pane's last completed turn has been lived through: it is no longer news.
-    if (completedAt != null && m.at <= completedAt) return null;
     return { to: m.to_label, from: m.from_label || undefined, fromId: m.from };
 }
 
@@ -151,10 +152,8 @@ function readFacts(args: {
     now: number;
     dismissed: UnavailableFacts["dismissed"];
     revoked: string[];
-    /** When this pane last completed a turn, which ends a move's news value. */
-    completedAt: number | null;
 }): UnavailableFacts {
-    const { opts, dismissed, revoked, completedAt } = args;
+    const { opts, dismissed, revoked } = args;
     const meta = opts.block()?.meta;
     const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
     const failure = opts.paneModel.state.failure;
@@ -200,7 +199,7 @@ function readFacts(args: {
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
         api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
         accountRemoved: revoked,
-        moved: moveFact(meta, completedAt),
+        moved: moveFact(meta),
         waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
         disconnected: phase.kind === "Disconnected",
         signInFlowRunning: !!opts.status.authUrl(),
@@ -266,8 +265,9 @@ function clearDismissal(opts: UseAgentUnavailableOptions, dismissed: Accessor<Un
 }
 
 /**
- * The pane's own completion and heal events, which end a dismissal's episode. The completed turn is
- * recorded in block meta, not in memory: a reload must not make an old move news again.
+ * The pane's own completion and heal events, which end a dismissal's episode. A completed turn also ends a move
+ * notice, but srv owns that (`switch::clear_move_after_turn`), so it lands even when no pane was open to see the turn
+ * end; the panel just reads the move while it is there.
  */
 function registerDismissalLifecycle(
     opts: UseAgentUnavailableOptions,
@@ -277,7 +277,6 @@ function registerDismissalLifecycle(
     onCleanup(
         addPaneEventListener((blockId, event) => {
             if (blockId !== opts.blockId || event.type !== "turn-ended" || event.outcome !== "completed") return;
-            void setBlockMeta(opts.blockId, { [TURN_COMPLETED_META_KEY]: Date.now() }).catch(() => {});
             clearDismissal(opts, dismissed);
         })
     );
@@ -540,8 +539,6 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const revoked = useRevokedAccounts(opts);
     const dismissed = () =>
         getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
-    // Persisted, so a move the pane has already lived through stays old news after a reload (spec §4.3).
-    const lastCompletedTurn = () => getBlockMetaKeyAtom(opts.blockId, TURN_COMPLETED_META_KEY)() as number | undefined;
 
     const facts = createMemo<UnavailableFacts>(() =>
         readFacts({
@@ -549,7 +546,6 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
             now: now(),
             dismissed: dismissed(),
             revoked: revoked(),
-            completedAt: lastCompletedTurn() ?? null,
         })
     );
     // Messages held for the API are only visible and cancellable here (the old held zone is gone), so

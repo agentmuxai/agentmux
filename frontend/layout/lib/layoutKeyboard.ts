@@ -33,11 +33,6 @@ export function swapFocusedInDirection(model: LayoutModel, direction: NavigateDi
     return true;
 }
 
-/** Whether `nodeId` can be docked as the full-height `side` column: not where it already is that column, nor the only pane. */
-export function canDockToSide(model: LayoutModel, nodeId: string, side: "left" | "right"): boolean {
-    return computeDockToSide(model.treeState, nodeId, side) !== undefined;
-}
-
 /** Docks `nodeId` as the full-height `side` column, by the move a drop on that dock makes. False where it cannot be. */
 export function dockToSide(model: LayoutModel, nodeId: string, side: "left" | "right"): boolean {
     const action = computeDockToSide(model.treeState, nodeId, side);
