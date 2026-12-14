@@ -49,6 +49,11 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/block-meta", () => ({
+    mergeBlockEnv: (_blockId: string, env: Record<string, string>) => {
+        h.calls.push(["merge", env]);
+        h.writeMeta!((prev) => ({ ...prev, "cmd:env": { ...((prev["cmd:env"] as Record<string, string>) ?? {}), ...env } }));
+        return Promise.resolve();
+    },
     setBlockMeta: (_blockId: string, update: Record<string, unknown>) => {
         h.writeMeta!((prev) => ({ ...prev, ...update }));
         return Promise.resolve();
@@ -218,10 +223,19 @@ describe("useAgentUnavailable: the Google Cloud project", () => {
         expect(set.agent_id).toBe("a1");
         expect(set.content_type).toBe("env");
         expect(set.content).toBe("FOO=bar\nAGY_ADC_AUTH=true\nGOOGLE_CLOUD_PROJECT=proj-12345\nGOOGLE_CLOUD_QUOTA_PROJECT=proj-12345\nGOOGLE_CLOUD_LOCATION=global\n");
-        expect(h.calls.map(([name]) => name)).toEqual(["get", "set", "stop", "start"]);
-        expect(h.calls[2][1]).toEqual({ blockid: "b1", force: false });
-        expect(h.calls[3][1]).toEqual({ agent_id: "a1" });
-        expect(c.result().view()!.cloudProject?.open).toBe(false);
+        // The pane restarts on its own `cmd:env`, so that carries the project before the restart; its other lines stay.
+        expect(h.calls.map(([name]) => name)).toEqual(["get", "set", "merge", "stop", "start"]);
+        expect(h.calls[3][1]).toEqual({ blockid: "b1", force: false });
+        expect(h.calls[4][1]).toEqual({ agent_id: "a1" });
+        expect(h.readMeta!()["cmd:env"]).toEqual({
+            AGY_ADC_AUTH: "true",
+            GOOGLE_CLOUD_PROJECT: "proj-12345",
+            GOOGLE_CLOUD_QUOTA_PROJECT: "proj-12345",
+            GOOGLE_CLOUD_LOCATION: "global",
+        });
+        // With the project in its environment the agent is no longer on the account's starter quota: the form is gone.
+        expect(c.result().view()?.cloudProject?.open ?? false).toBe(false);
+        expect(c.result().view()?.descriptor.sentence ?? "").not.toContain("starter quota");
     });
 
     it("refuses what is not a project ID without touching the agent", async () => {

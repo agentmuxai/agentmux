@@ -15,7 +15,7 @@
 
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
-import { setBlockMeta } from "@/app/store/block-meta";
+import { mergeBlockEnv, setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
@@ -35,7 +35,7 @@ import { isContainerAgentMode } from "@/util/runtime-kind";
 import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
-import { isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
+import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
 import type { useOfflineInput } from "../offline/useOfflineInput";
@@ -371,6 +371,8 @@ async function useCloudProject(
             content_type: ENV_CONTENT_TYPE,
             content: withCloudProject(stored?.content, project),
         });
+        // The pane restarts on its own launch environment (`cmd:env`), not on the definition: it gets the lines as well.
+        await mergeBlockEnv(opts.blockId, cloudProjectEnv(project));
         opts.log("auth", "Google Cloud project saved to the agent's environment — starting the agent again");
         await RpcApi.AgentStopCommand(TabRpcClient, { blockid: opts.blockId, force: false });
         await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });

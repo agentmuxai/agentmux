@@ -43,6 +43,12 @@ export function isCloudProjectId(value: string): boolean {
     return PROJECT_ID.test(value.trim());
 }
 
+/** The four variables of the route for `project`. */
+export function cloudProjectEnv(project: string): Record<string, string> {
+    const id = project.trim();
+    return { AGY_ADC_AUTH: "true", GOOGLE_CLOUD_PROJECT: id, GOOGLE_CLOUD_QUOTA_PROJECT: id, GOOGLE_CLOUD_LOCATION: LOCATION };
+}
+
 /**
  * The environment text of an agent with the Google Cloud route set for `project`: any earlier line for these names is dropped
  * (the last one would win anyway, and a stale project left behind would mislead whoever reads the box), every other line and
@@ -58,6 +64,6 @@ export function withCloudProject(envText: string | undefined | null, project: st
             return !(CLOUD_NAMES as readonly string[]).includes(key);
         });
     while (kept.length > 0 && kept[kept.length - 1].trim() === "") kept.pop();
-    const id = project.trim();
-    return [...kept, `AGY_ADC_AUTH=true`, `GOOGLE_CLOUD_PROJECT=${id}`, `GOOGLE_CLOUD_QUOTA_PROJECT=${id}`, `GOOGLE_CLOUD_LOCATION=${LOCATION}`, ""].join("\n");
+    const lines = Object.entries(cloudProjectEnv(project)).map(([name, value]) => `${name}=${value}`);
+    return [...kept, ...lines, ""].join("\n");
 }
