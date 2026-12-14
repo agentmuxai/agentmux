@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::capture_cred_baseline;
+use crate::commands::cli_login_marker::{record_clean_exit, LOGIN_DONE_MARKER};
 use std::collections::HashMap;
 
 #[test]
@@ -22,6 +23,8 @@ fn reports_none_mtime_for_a_credential_file_that_does_not_exist_yet() {
         ("XDG_CONFIG_HOME", dir.join("muse").join("auth.json")),
         ("AGENTMUX_AGY_HOME", dir.join("antigravity-cli").join("antigravity-oauth-token")),
         ("OPENCLAW_HOME", dir.join(".credentials.json")),
+        // Copilot keeps its token in the keychain: the marker its login's clean exit writes is what moves.
+        ("COPILOT_HOME", dir.join(LOGIN_DONE_MARKER)),
     ];
     for (var, file) in cases {
         let env = HashMap::from([(var.to_string(), dir.to_string_lossy().to_string())]);
@@ -75,5 +78,41 @@ fn a_sealed_credential_is_stamped_by_its_marker_so_a_relogin_counts_as_changed()
     std::fs::write(&marker, "{}").unwrap();
     let (_, second) = capture_cred_baseline(&env, "CODEX_HOME").expect("config dir was set");
     assert!(second > first, "a re-seal moves the stamp: {first:?} -> {second:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A Copilot login that GitHub confirmed leaves no file of its own, so the child's clean exit is what counts as the
+/// change: the account may have been signed in before the attempt, and the poll needs a changed credential then.
+#[test]
+fn a_clean_exit_moves_the_stamp_of_a_harness_that_keeps_its_sign_in_in_the_keychain() {
+    let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-copilot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = HashMap::from([("COPILOT_HOME".to_string(), dir.to_string_lossy().to_string())]);
+    let before = capture_cred_baseline(&env, "COPILOT_HOME");
+    assert!(before.as_ref().is_some_and(|(_, mtime)| mtime.is_none()), "no marker before the login");
+    record_clean_exit(true, &before);
+    let after = capture_cred_baseline(&env, "COPILOT_HOME");
+    assert!(after.as_ref().is_some_and(|(_, mtime)| mtime.is_some()), "the marker exists once the child exited cleanly");
+    // A second login into the same folder moves it again.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    record_clean_exit(true, &after);
+    let again = capture_cred_baseline(&env, "COPILOT_HOME");
+    assert!(again.unwrap().1 > after.unwrap().1, "a reconnect moves the stamp too");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_clean_exit_writes_nothing_for_a_harness_whose_sign_in_is_a_file() {
+    let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-nomarker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for var in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCLAW_HOME"] {
+        let env = HashMap::from([(var.to_string(), dir.to_string_lossy().to_string())]);
+        record_clean_exit(true, &capture_cred_baseline(&env, var));
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "the credential file is the harness's own to write");
+    // And a login that did not exit cleanly (cancelled, killed, refused) is no change for Copilot either.
+    let env = HashMap::from([("COPILOT_HOME".to_string(), dir.to_string_lossy().to_string())]);
+    record_clean_exit(false, &capture_cred_baseline(&env, "COPILOT_HOME"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "no marker without a clean exit");
     std::fs::remove_dir_all(&dir).ok();
 }
