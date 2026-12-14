@@ -331,6 +331,15 @@ impl MspSession {
                         fx.turn_active = Some(true);
                     }
                 }
+                (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() => {
+                    // The host loads the workspace's own `.mcp.json` as well, and has a server of the name AgentMux
+                    // passes (`agentmux`): ask again without ours, as the host's is the same server.
+                    tracing::info!(error = %msg, "[msp] the host has the session's MCP servers already; asking again without them");
+                    fx.hide = true;
+                    self.mcp_servers.clear();
+                    let line = self.session_request(was_resume);
+                    fx.send.push(line);
+                }
                 (None, Some(_)) if was_resume => {
                     // The previous session is gone: a new one instead.
                     tracing::info!(error = %msg, "[msp] session/resume refused; starting a new session");
@@ -421,6 +430,11 @@ pub(super) enum PromptOutcome {
     Send { id: u64, line: String },
     /// The message waits for the session; write `reopen` first when given.
     Queued { reopen: Option<String> },
+}
+
+/// Whether a refused `session/start` or `session/resume` says a session MCP server's name is one the host has already.
+fn name_conflict(error: &Value) -> bool {
+    error.pointer("/data/reason").and_then(Value::as_str) == Some("session_mcp_name_conflict")
 }
 
 /// The host's words when a turn's `error` is `authRequired` (Muse has no sign-in to run on); `None` for any other error.

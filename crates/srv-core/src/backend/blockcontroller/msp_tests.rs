@@ -235,6 +235,28 @@ fn a_session_that_cant_be_resumed_is_replaced_by_a_new_one() {
     assert_eq!(methods(&fx), ["session/start"]);
 }
 
+/// Muse 1.4.14 with a trusted workspace loads the workspace's `.mcp.json` itself, whose `agentmux` server has the name AgentMux
+/// passes in the session: it refuses the session, so it is asked again without ours (the same server).
+#[test]
+fn a_session_refused_for_an_mcp_name_the_host_has_is_asked_again_without_ours() {
+    let conflict = |id: &Value| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32030, "message": "rejected", "data": {"kind": "commandRejected", "reason": "session_mcp_name_conflict"}}});
+    for resume in [None, Some("old")] {
+        let mut s = MspSession::new();
+        let init = s.begin("C:/a".into(), agentmux_mcp(), resume.map(str::to_string));
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let first = parse(&fx.send[1]);
+        assert!(first["params"]["config"]["mcpServers"]["agentmux"].is_object());
+        let fx = s.on_message(&conflict(&first["id"]));
+        assert!(fx.hide, "recovered: not shown");
+        let again = parse(&fx.send[0]);
+        assert_eq!(again["method"], first["method"], "the same kind of request, a resume stays a resume");
+        assert!(again["params"].get("config").is_none(), "{again}");
+        // Refused again for the same reason, it is the host's refusal and ends the session as any other.
+        let fx = s.on_message(&conflict(&again["id"]));
+        assert!(fx.send.is_empty() || methods(&fx) == ["session/start"], "{:?}", methods(&fx));
+    }
+}
+
 #[test]
 fn a_refused_session_fails_the_waiting_message_and_later_ones() {
     let mut s = MspSession::new();
