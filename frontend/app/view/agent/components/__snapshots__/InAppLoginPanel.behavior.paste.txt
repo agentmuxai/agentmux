@@ -10,7 +10,7 @@ submitCode claude "pasted-code"
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -52,7 +52,7 @@ submitCode claude "from-clipboard"
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -95,7 +95,7 @@ clipboard readText
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
