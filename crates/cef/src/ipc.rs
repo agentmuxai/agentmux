@@ -822,9 +822,8 @@ async fn route_command(
             if matches!(op.as_str(), "reveal" | "record_copy" | "pass") {
                 return Err("that is only done by Reveal and Copy, after the person has been confirmed".to_string());
             }
-            // A file path is only ever one the person chose in the host's own
-            // dialog (vault_export, vault_import, vault_key_backup, vault_key_restore),
-            // never one the page names.
+            // A file path is only ever one the person chose in the host's own dialog
+            // (vault_export, vault_import, vault_key_backup, vault_key_restore), never the page's.
             if matches!(op.as_str(), "export" | "import_inspect" | "key_backup" | "key_restore") {
                 return Err("export, import and Vault key backup choose their file in a window of their own".to_string());
             }
