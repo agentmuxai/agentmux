@@ -50,9 +50,17 @@ impl Monitor {
 
     /// A turn ended: it no longer runs, and a completed one adds its length to the agent's recent ones.
     pub(super) fn ended(&self, end: &TurnEnded) {
-        locked(&self.running).remove(&end.block_id);
+        // A turn that started after this one (its running event is applied before this end is read) keeps its entry and ladder.
+        let mut running = locked(&self.running);
+        if running.get(&end.block_id).is_none_or(|started| end.started_at_ms == 0 || *started == end.started_at_ms) {
+            running.remove(&end.block_id);
+        }
+        drop(running);
         // A turn the Supervisor cancelled can end as completed (the harness's own answer), but its length says nothing of what is usual.
-        let cancelled = locked(&self.ladders).remove(&end.block_id).is_some_and(|ladder| ladder.cancelled_at.is_some());
+        let mut ladders = locked(&self.ladders);
+        let own = ladders.get(&end.block_id).is_some_and(|ladder| end.started_at_ms == 0 || ladder.turn == end.started_at_ms);
+        let cancelled = own && ladders.remove(&end.block_id).is_some_and(|ladder| ladder.cancelled_at.is_some());
+        drop(ladders);
         if end.completed && !cancelled && end.started_at_ms > 0 && end.ended_at_ms > end.started_at_ms {
             let mut times = locked(&self.turn_times);
             let kept = times.entry(end.block_id.clone()).or_default();
@@ -296,8 +304,8 @@ mod tests {
     #[test]
     fn a_turn_that_ends_is_no_longer_running_and_a_completed_one_counts_toward_the_median() {
         let m = Monitor::default();
-        m.running("b", 100);
-        assert_eq!(locked(&m.running).get("b"), Some(&100));
+        m.running("b", 6);
+        assert_eq!(locked(&m.running).get("b"), Some(&6));
         for n in 1..=6u64 {
             m.ended(&ended("b", n, n + 1_000 * n, true));
         }
@@ -305,6 +313,18 @@ mod tests {
         assert_eq!(m.median_of("b"), Some(3_500), "six turns of 1 to 6 seconds: the middle two are 3 and 4");
         m.ended(&ended("c", 1, 5, false));
         assert_eq!(m.median_of("c"), None, "a cancelled turn says nothing of what is usual");
+    }
+
+    #[test]
+    fn the_end_of_an_earlier_turn_leaves_the_turn_that_started_after_it_running() {
+        let m = Monitor::default();
+        locked(&m.ladders).insert("b".into(), Ladder { turn: 200, waited: 1, ..Ladder::default() });
+        m.running("b", 200);
+        m.ended(&ended("b", 100, 150, true));
+        assert_eq!(locked(&m.running).get("b"), Some(&200), "the new turn is still watched");
+        assert_eq!(locked(&m.ladders).get("b").map(|l| l.waited), Some(1), "with its own ladder");
+        m.ended(&ended("b", 200, 250, true));
+        assert!(locked(&m.running).is_empty() && locked(&m.ladders).is_empty());
     }
 
     #[test]

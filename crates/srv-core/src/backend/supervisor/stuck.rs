@@ -165,7 +165,8 @@ pub fn step(ladder: &mut Ladder, turn_started_ms: u64, reading: &Reading, th: &T
         }
         return Step::Nothing;
     }
-    if ladder.flagged {
+    // Past the last doubling the judge has been asked, and said wait, at the longest threshold: it is not asked again.
+    if ladder.flagged || ladder.waited > MAX_DOUBLINGS {
         return Step::Nothing;
     }
     match th.assess(reading, ladder.waited) {
@@ -305,6 +306,15 @@ mod tests {
         ladder.waited += 1;
         assert_eq!(step(&mut ladder, 1, &reading(40, 35), &th(), 1), Step::Nothing, "not yet twice the silence");
         assert!(matches!(step(&mut ladder, 1, &reading(50, 41), &th(), 2), Step::Flag(_)));
+    }
+
+    #[test]
+    fn a_turn_the_judge_let_wait_at_the_longest_threshold_is_not_flagged_again() {
+        let mut ladder = Ladder { turn: 1, waited: MAX_DOUBLINGS, ..Ladder::default() };
+        assert!(matches!(step(&mut ladder, 1, &reading(1_000, 900), &th(), 0), Step::Flag(_)), "looked at once at 16 times the threshold");
+        ladder.flagged = false;
+        ladder.waited += 1;
+        assert_eq!(step(&mut ladder, 1, &reading(2_000, 1_900), &th(), 1), Step::Nothing, "and then left alone until it ends");
     }
 
     #[test]
