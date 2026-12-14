@@ -296,10 +296,21 @@ bounded (60 s). A connection whose write the client has not accepted in that tim
 egress lanes stop queueing behind a client that stopped reading, and a window whose renderer is
 still running reconnects and re-syncs.
 
-**Remaining gap:** Chromium only measures while input is pending, so a hang nobody interacts with
-is never reported. srv can tell that a window connection has stopped draining, but it has no
-cross-platform channel to ask the host to terminate that renderer (the srv pipe is Windows-only
-today), so the terminate-and-reload half is still to build. Tracked separately.
+**Stalled-frontend signal, implemented** in `crates/srv/src/server/ws_stall.rs` and
+`crates/cef/src/client/frontend_stalled.rs`. Chromium only measures while input is pending, so a
+hang nobody interacts with was never reported. An app window now sends its CEF browser label with
+its WebSocket connect; srv watches that connection for client pings (the frontend sends one every
+5 s from the renderer's main thread) and unfinished writes. A window connection silent for 45 s
+(or with a write unfinished for 45 s) is reported, repeating every 15 s, as a typed
+`frontend_stalled` POST to the paired host's localhost IPC server
+(`/agentmux/browser/frontend_stalled`), authenticated with the host's registered IPC token — a
+channel that exists on Windows, Linux and macOS, without widening the Windows-only srv pipe. The
+host keeps the app-UI filter (TopLevel/Floater only; never panes, popups or DevTools) and gives
+that renderer one benign input event so CEF's own hang monitor measures it: a healthy renderer
+acknowledges the event and is left alone, and a hung one takes the same two-report terminate path
+above, landing in the crash budget and recovery page. A dev-only host command
+`debug_freeze_renderer` (enabled by `AGENTMUX_DEBUG_FREEZE_RENDERER=1`) freezes an app-UI
+renderer's main thread to exercise recovery with no input.
 
 ---
 

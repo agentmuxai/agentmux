@@ -148,6 +148,7 @@ mod ui_cache;
 mod favicon;
 pub(crate) mod mux_obj_bridge;
 mod websocket;
+pub(crate) mod ws_stall;
 mod pane_caller;
 mod ws_register;
 mod cli_version;

@@ -53,6 +53,7 @@ type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
     authKey: string;
+    windowLabel?: string;
 };
 
 class WSControl {
@@ -129,8 +130,12 @@ class WSControl {
         this.lastReconnectTime = Date.now();
         dlog("try reconnect:", desc);
         this.opening = true;
+        let url = this.baseHostPort + "/ws?tabid=" + this.tabId;
+        if (this.authOpts?.windowLabel) {
+            url += "&windowLabel=" + encodeURIComponent(this.authOpts.windowLabel);
+        }
         this.wsConn = newWebSocket(
-            this.baseHostPort + "/ws?tabid=" + this.tabId,
+            url,
             this.authOpts
                 ? {
                       [AUTH_KEY_HEADER]: this.authOpts.authKey,

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        Extension, State, WebSocketUpgrade,
+        Extension, Query, State, WebSocketUpgrade,
     },
     response::Response,
 };
@@ -100,16 +100,28 @@ fn lan_instances_event(instances: Vec<crate::backend::lan::discovery::LanInstanc
     crate::backend::eventbus::EventBus::typed_frame::<crate::backend::mps_events::LanInstances>(&crate::backend::lan::discovery::LanInstanceList(instances))
 }
 
+/// The window WS query: `tabid` (unused here) and the CEF browser label an app window sends.
+#[derive(Deserialize, Default)]
+struct WsQuery {
+    #[serde(rename = "windowLabel", default)]
+    window_label: Option<String>,
+}
+
 pub(super) async fn handle_ws(
     State(state): State<AppState>,
     session: Option<Extension<super::local_session::SessionId>>,
+    Query(query): Query<WsQuery>,
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     let session = session.map(|Extension(s)| s);
+    let window_label = query
+        .window_label
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && l.len() <= 200);
     // A signed-in browser offers its session token as a second protocol (it can't set a header on a
     // WebSocket); srv selects only the fixed name, never the token.
-    ws.protocols([super::local_session_routes::WS_PROTOCOL]).on_upgrade(move |socket| handle_ws_connection(socket, state, session, headers))
+    ws.protocols([super::local_session_routes::WS_PROTOCOL]).on_upgrade(move |socket| handle_ws_connection(socket, state, session, headers, window_label))
 }
 
 /// The egress lanes' receivers and per-connection state that the `select!` loop in
@@ -133,6 +145,9 @@ struct WsConn {
     /// Activated when a pane sends `bus:register`.
     bus_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::backend::messagebus::BusMessage>>,
     bus_agent_id: Option<String>,
+    /// A window connection's liveness and watchdog (None for agent/other connections).
+    window: Option<super::ws_stall::WindowWatch>,
+    liveness: Option<Arc<super::ws_stall::WindowLiveness>>,
 }
 
 /// The next message of the agent bus, or never when this connection is not registered as an agent.
@@ -154,7 +169,14 @@ impl WsConn {
             let _site = crate::backend::mem_census::sites::enter();
             serde_json::to_string(value).unwrap_or_default()
         };
-        !send_text(&mut self.socket, msg, &self.conn_id).await
+        if let Some(l) = self.liveness.as_deref() {
+            l.write_started(agentmux_common::time::now_ms_u64());
+        }
+        let sent = send_text(&mut self.socket, msg, &self.conn_id).await;
+        if let Some(l) = self.liveness.as_deref() {
+            l.write_finished();
+        }
+        !sent
     }
 
     /// The client's own traffic: keystrokes and commands (`wscommand`), pings, close.
@@ -167,7 +189,7 @@ impl WsConn {
                 !send_message(&mut self.socket, Message::Pong(data), &self.conn_id).await
             }
             Some(Ok(Message::Text(text))) => {
-                match handle_incoming_text(&text, &self.engine, &self.state, &mut self.socket, &self.conn_id).await {
+                match handle_incoming_text(&text, &self.engine, &self.state, &mut self.socket, &self.conn_id, self.liveness.as_deref()).await {
                     Err(true) => true,
                     Ok(Some((new_rx, agent_id))) => {
                         // bus:register returned a new receiver
@@ -217,14 +239,14 @@ impl WsConn {
         // `fair` always has >= 1 element (it contains at least `event`).
         let first = fair.remove(0);
         self.pending_priority.extend(fair);
-        forward_event(&mut self.socket, first, &self.conn_id).await || self.report_drops().await
+        forward_event(&mut self.socket, first, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Flush one fairly-ordered priority event per iteration: a branch guarded on
     /// `pending_priority` being non-empty, see its declaration for why it is not a loop.
     async fn flush_one_priority(&mut self) -> bool {
         let ev = self.pending_priority.pop_front().expect("guarded non-empty");
-        forward_event(&mut self.socket, ev, &self.conn_id).await || self.report_drops().await
+        forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Background event lane → WebSocket. Droppable perf telemetry
@@ -242,7 +264,7 @@ impl WsConn {
     /// See SPEC_TERMINAL_INPUT_PRIORITY_OVER_SYSINFO_2026_06_16.md §4.2.
     async fn on_background_event(&mut self, first_bg: serde_json::Value) -> bool {
         for ev in coalesce_background(first_bg, &mut self.background_rx) {
-            if forward_event(&mut self.socket, ev, &self.conn_id).await {
+            if forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await {
                 return true;
             }
         }
@@ -264,6 +286,9 @@ impl WsConn {
 
     /// Release everything the connection registered.
     fn close(self) {
+        if let Some(window) = self.window {
+            window.stop();
+        }
         tracing::info!(conn_id = %self.conn_id, "WebSocket client disconnected");
         self.state.event_bus.unregister_ws(&self.conn_id);
         self.state.broker.unsubscribe_all(&self.conn_id);
@@ -315,7 +340,7 @@ async fn send_greeting(socket: &mut WebSocket, state: &AppState, conn_id: &str) 
     true
 }
 
-async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: Option<super::local_session::SessionId>, headers: axum::http::HeaderMap) {
+async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: Option<super::local_session::SessionId>, headers: axum::http::HeaderMap, window_label: Option<String>) {
     let ws_start = std::time::Instant::now();
     let conn_id = uuid::Uuid::new_v4().to_string();
     let tab_id = String::new();
@@ -353,6 +378,19 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
 
     let session_ended = { super::operator_proof::vouch_for_signed_in_browser(&engine, session.as_ref()); super::local_session_routes::session_ended(session) };
     tokio::pin!(session_ended);
+    let (window, liveness) = match window_label {
+        Some(label) => {
+            let (watch, live) = super::ws_stall::spawn_window_watch(
+                state.clone(),
+                label,
+                conn_id.clone(),
+                agentmux_common::time::now_ms_u64(),
+                super::ws_stall::StallPolicy::PRODUCTION,
+            );
+            (Some(watch), Some(live))
+        }
+        None => (None, None),
+    };
     let mut conn = WsConn {
         socket,
         state,
@@ -364,6 +402,8 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
         pending_priority: std::collections::VecDeque::new(),
         bus_rx: None,
         bus_agent_id: None,
+        window,
+        liveness,
     };
     loop {
         // The other branches' futures are dropped before the winner's handler runs, so a handler
@@ -400,7 +440,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
 /// `waveobj:update`) are wrapped as an RPC `eventrecv` so the frontend
 /// WshRouter routes them to handleMuxEvent → updateMuxObject. Shared by both
 /// the priority and background egress lanes.
-async fn forward_event(socket: &mut WebSocket, event: serde_json::Value, conn_id: &str) -> bool {
+async fn forward_event(socket: &mut WebSocket, event: serde_json::Value, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> bool {
     // Building and serializing the frame is synchronous; the site ends before the send is awaited.
     let msg = {
         let _site = crate::backend::mem_census::sites::enter();
@@ -428,7 +468,14 @@ async fn forward_event(socket: &mut WebSocket, event: serde_json::Value, conn_id
             serde_json::to_string(&wrapped).unwrap_or_default()
         }
     };
-    !send_text(socket, msg, conn_id).await
+    if let Some(l) = liveness {
+        l.write_started(agentmux_common::time::now_ms_u64());
+    }
+    let sent = send_text(socket, msg, conn_id).await;
+    if let Some(l) = liveness {
+        l.write_finished();
+    }
+    !sent
 }
 
 /// Extract a coalescing key from a background-lane event.
@@ -608,6 +655,7 @@ async fn handle_incoming_text(
     state: &AppState,
     socket: &mut WebSocket,
     conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
 ) -> Result<Option<Registered>, bool> {
     let incoming: WSIncoming = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -616,6 +664,13 @@ async fn handle_incoming_text(
             return Ok(None);
         }
     };
+
+    // A window's frontend pings every 5 s from its main thread; this is the liveness heartbeat.
+    if incoming.msg_type.as_deref() == Some("ping") {
+        if let Some(l) = liveness {
+            l.note_ping(agentmux_common::time::now_ms_u64());
+        }
+    }
 
     if let Some(ref msg_type) = incoming.msg_type {
         if msg_type.starts_with("bus:") {

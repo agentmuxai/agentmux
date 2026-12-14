@@ -235,10 +235,9 @@ async fn route_command(
         "get_health_signals" => Ok(crate::health_signals::snapshot(state)),
         "restart_backend" => commands::backend::restart_backend(state.clone()).await,
         "close_window" | "close_request_seen" => commands::window::close_command(cmd, state, args),
-        // Issue #2977 Workstream 1 — the tray's "Quit AgentMux". Explicit,
-        // user-initiated shutdown that bypasses the background-service gate
-        // (see `quit_app`'s doc for why the ordinary last-window path and
-        // `Event::HostShouldQuit` both cannot serve here).
+        // Stalled-frontend acceptance hook (env-gated; client/frontend_stalled.rs).
+        "debug_freeze_renderer" => crate::client::frontend_stalled::debug_freeze_renderer(state, args).await,
+        // Tray "Quit AgentMux": explicit, user-initiated, bypasses the background-service gate (#2977).
         "quit_app" => commands::window::quit_app(state),
         // Issue #2977 WS3 — the tray panel: a small top-level window, pool-first.
         "open_panel" => commands::window::open_panel(state),
