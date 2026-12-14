@@ -31,4 +31,4 @@ no_progress: number,
 /**
  * A fingerprint of the agent's last final message, to see it repeat.
  */
-last_reply?: string, updated_at_ms: number, history: Array<SupervisorDecision>, };
+last_reply?: string, updated_at_ms: number, history: Array<SupervisorDecision>, auto?: boolean, };

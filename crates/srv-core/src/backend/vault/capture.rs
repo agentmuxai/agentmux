@@ -503,6 +503,7 @@ impl Capture {
     /// entry one replaces changed, or was deleted or made again, while the command
     /// ran. Each old main value is kept as a version in the same transaction.
     pub fn store(&self, store: &Store, found: &[Found]) -> Result<Vec<String>, String> {
+        let _writing = super::write_lock();
         let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
         let now = now_ms();
         let mut writes = Vec::with_capacity(found.len());

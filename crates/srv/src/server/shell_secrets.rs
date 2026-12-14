@@ -339,7 +339,9 @@ pub(super) async fn inject(
     let went_ahead = match ask_all(state, agent_block_id, &agent, questions).await {
         Ok(w) => w,
         Err((first, ended)) => {
-            record(first, ended.outcome());
+            if ended.is_noted(&agent, agentmux_common::time::now_ms()) {
+                record(first, ended.outcome());
+            }
             return Err(refused(ended));
         }
     };

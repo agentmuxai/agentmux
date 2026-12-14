@@ -10,15 +10,17 @@
 //! unmarked. [`Store::withhold_stored_keys`] registers every stored key in one pass when srv starts.
 
 use super::error::StoreError;
+use super::signing_key_seal::{self, KeyTable};
 use super::store::Store;
 
-/// Where a stored key's secret column is: the table and the column holding it.
-const SECRET_COLUMNS: [(&str, &str); 5] = [
-    ("db_agent_jekt_keys", "hmac_key"),
-    ("db_agent_lan_keys", "private_key"),
-    ("db_agent_wan_keys", "private_key"),
-    ("db_agent_lan_keys_by_uid", "private_key"),
-    ("db_agent_wan_keys_by_uid", "private_key"),
+/// Where a stored key's plaintext column is: the table and the key. A row sealed with the Vault key
+/// holds no secret to withhold (its bytes are ciphertext), so only plaintext rows are read.
+const SECRET_TABLES: [KeyTable; 5] = [
+    signing_key_seal::JEKT,
+    signing_key_seal::LAN,
+    signing_key_seal::WAN_LEGACY,
+    signing_key_seal::LAN_UID,
+    signing_key_seal::WAN_UID,
 ];
 
 impl Store {
@@ -29,10 +31,10 @@ impl Store {
         let mut keys: Vec<String> = Vec::new();
         {
             let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-            for (table, column) in SECRET_COLUMNS {
-                match read_column(&conn, table, column) {
+            for spec in SECRET_TABLES {
+                match read_column(&conn, &spec) {
                     Ok(mut found) => keys.append(&mut found),
-                    Err(e) => tracing::warn!(table, error = %e, "withhold: a table of stored keys could not be read"),
+                    Err(e) => tracing::warn!(table = spec.table, error = %e, "withhold: a table of stored keys could not be read"),
                 }
             }
         }
@@ -47,8 +49,11 @@ impl Store {
     }
 }
 
-fn read_column(conn: &rusqlite::Connection, table: &str, column: &str) -> Result<Vec<String>, StoreError> {
-    let mut stmt = conn.prepare(&format!("SELECT {column} FROM {table}"))?;
+fn read_column(conn: &rusqlite::Connection, spec: &KeyTable) -> Result<Vec<String>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM {} WHERE {} <> ''",
+        spec.secret_column, spec.table, spec.secret_column
+    ))?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }

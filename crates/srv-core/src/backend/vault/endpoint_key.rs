@@ -44,8 +44,17 @@ fn reason(store: &Store, entry_id: &str, agent_id: &str) -> Option<String> {
     }
 }
 
+/// The activity line for a service account key srv signs with and never gives to the agent (`agy_vertex`).
+pub const USED_TO_SIGN: &str = "used by AgentMux to get short-lived Google tokens for an agent";
+
 /// The entry's value for `agent_id`'s launch, recorded as a use by `agent_slug`.
 pub fn for_launch(store: &Store, entry_id: &str, agent_id: &str, agent_slug: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    for_launch_as(store, entry_id, agent_id, agent_slug, USED)
+}
+
+/// [`for_launch`] with `used` as the line the Vault's activity log shows: for a value srv uses itself and does not put
+/// in the agent's environment.
+pub fn for_launch_as(store: &Store, entry_id: &str, agent_id: &str, agent_slug: &str, used: &str) -> Result<zeroize::Zeroizing<String>, String> {
     if let Some(why) = problem(store, entry_id, agent_id) {
         return Err(why);
     }
@@ -55,7 +64,7 @@ pub fn for_launch(store: &Store, entry_id: &str, agent_id: &str, agent_slug: &st
     let parts = seal::open(&key, &row.id, &row.sealed)?;
     let value = parts.get(kind.parts[0]).ok_or_else(|| format!("{} has no value saved", row.label))?;
     let value = zeroize::Zeroizing::new(value.to_string());
-    record(store, &row.id, &row.label, agent_slug, USED, "", "done");
+    record(store, &row.id, &row.label, agent_slug, used, "", "done");
     Ok(value)
 }
 
@@ -98,6 +107,16 @@ mod tests {
         assert_eq!(problem(&store, &id, "a1").as_deref(), Some(NOT_AVAILABLE));
         assert_eq!(problem(&store, &id, "a2"), None);
         assert!(for_launch(&store, &id, "a1", "lolly").is_err(), "no value without the person's opening");
+    }
+
+    #[test]
+    fn a_key_srv_signs_with_is_recorded_as_that_and_not_as_put_in_the_environment() {
+        let (store, id) = store_with("api-key", "Vertex service account", "value");
+        let value = for_launch_as(&store, &id, "a1", "ani", USED_TO_SIGN).unwrap();
+        assert_eq!(value.as_str(), "sk-test-0123456789");
+        let log = crate::backend::vault::activity(&store, 10).unwrap();
+        assert!(log.iter().any(|l| l.actor == "agent:ani" && l.action == USED_TO_SIGN));
+        assert!(!log.iter().any(|l| l.action == USED), "the key was not put in an environment");
     }
 
     #[test]

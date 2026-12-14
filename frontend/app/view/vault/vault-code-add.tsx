@@ -11,8 +11,11 @@ import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-
 
 import { Button, Field, Notice, Select, TextArea, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { keyLabel } from "@/app/keybindings";
 import { createAsyncAction } from "./vault-action";
 import { readQrCodes } from "./vault-qr";
+import { exportProgress } from "./vault-qr-export";
+import { MOST_CODES } from "./vault-qr-scan";
 import { cancelCodes, commitCodes, inspectCodes, vaultEntries, type CodeAccount, type CodeCommitted, type CodeFound } from "./vault-store";
 
 const nameOf = (a: Pick<CodeAccount, "issuer" | "account">) => [a.issuer, a.account].filter(Boolean).join(" · ");
@@ -91,7 +94,7 @@ function BringStep(props: {
         <>
             <p class="warden-manager-dim">{t("vault.code.about")}</p>
             <div class="vault-code__drop" tabindex="0" role="group" aria-label={t("vault.code.dropAria")}>
-                {t("vault.code.drop")}
+                {t("vault.code.drop", { count: MOST_CODES, paste: keyLabel("mod+v") })}
                 <label class="vault-code__file">
                     <input type="file" accept="image/*" multiple onChange={(e) => props.onImages([...(e.currentTarget.files ?? [])])} />
                 </label>
@@ -206,13 +209,15 @@ function createCodeFlow() {
     const addImages = (files: Blob[]) =>
         reading.run(async () => {
             for (const file of files) {
-                const codes = await readQrCodes(file);
-                if (codes.length === 0) {
+                const read = await readQrCodes(file);
+                if (read.length === 0) {
                     setNotes((n) => [...n, t("vault.code.noQr")]);
                     continue;
                 }
+                // One more than the limit means the picture holds more than can be taken: take the limit and say so.
+                const codes = read.slice(0, MOST_CODES);
                 setTexts((all) => [...all, ...codes]);
-                setNotes((n) => [...n, t("vault.code.read", { count: codes.length })]);
+                setNotes((n) => [...n, t("vault.code.read", { count: codes.length }), ...(read.length > MOST_CODES ? [t("vault.code.tooMany", { count: MOST_CODES })] : [])]);
             }
         });
 
@@ -228,6 +233,14 @@ function createCodeFlow() {
         if (images.length) void addImages(images);
     };
 
+    // Which codes of an authenticator's export were read so far, and which are still to add.
+    const exportNotes = createMemo(() =>
+        exportProgress(texts()).map((e) =>
+            e.missing.length === 0
+                ? t("vault.code.export.whole", { size: e.size })
+                : t("vault.code.export.missing", { have: e.have.length, size: e.size, missing: e.missing.join(", ") })
+        )
+    );
     const have = createMemo(() => texts().length + (typed().trim() ? 1 : 0));
     const look = () =>
         asking.run(async () => {
@@ -262,7 +275,7 @@ function createCodeFlow() {
         if (entry) setTicked((m) => ({ ...m, [id]: true }));
     };
 
-    return { notes, typed, setTyped, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
+    return { notes, exportNotes, typed, setTyped, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
 }
 
 /** The panel: bring in codes, then pick. `onDone` closes it. */
@@ -275,7 +288,7 @@ export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
                 when={f.found()}
                 fallback={
                     <BringStep
-                        notes={f.notes()}
+                        notes={[...f.notes(), ...f.exportNotes()]}
                         typed={f.typed()}
                         count={f.have()}
                         error={f.reading.error() ?? f.asking.error()}

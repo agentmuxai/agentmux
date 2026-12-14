@@ -354,7 +354,7 @@ describe("MoveInView dry run", () => {
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
         fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
         await settle();
-        fireEvent.click(getByRole("button", { name: "Remove the agents" }));
+        fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
         await settle();
         await settle();
         expect(sent?.keepAgents).toBe(false);
@@ -397,6 +397,166 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(getByText("Finny: another agent is already called Finny")).toBeTruthy();
         expect(getByText("1 agents made")).toBeTruthy();
+    });
+
+    it("shows the dreaming estimate and starts a memory pass for the agent", async () => {
+        const estimate = {
+            sessions: 2,
+            sessionsFound: 2,
+            messages: 8,
+            trustedBytes: 12000,
+            tokens: 4000,
+            passes: 1,
+            costLowUsd: 0.004,
+            costHighUsd: 0.2,
+        };
+        const idle = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 5,
+            route: { via: "bedrock", model: "anthropic.claude-haiku-5-5", priced: true },
+            jobs: [
+                {
+                    proposedId: "a-1",
+                    domainId: "d-1",
+                    agentName: "Webby",
+                    agentId: "def-1",
+                    workspace: "/work/site",
+                    private: false,
+                    sessions: 2,
+                    missingSessions: 0,
+                    estimate,
+                    dreamId: null,
+                    state: "idle",
+                    holdReason: "",
+                    error: "",
+                    model: "",
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    costUsd: null,
+                    capsHit: [],
+                    ops: [],
+                    checks: {},
+                    reason: null,
+                    canRun: true,
+                    canApply: false,
+                    canRevert: false,
+                },
+            ],
+        };
+        const running = {
+            ...idle,
+            jobs: [{ ...idle.jobs[0], dreamId: "d-9", state: "queued", canRun: false }],
+        };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: idle };
+        let sent: { planId?: string; proposedId?: string } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: idle }
+                : u.endsWith("/api/v1/move-in/dream")
+                  ? ((sent = JSON.parse(init?.body ?? "{}")), { ok: true, planId: "1-2", dreaming: running, started: [{ proposedId: "a-1", name: "Webby", dreamId: "d-9" }], skipped: [] })
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Memory for your agents")).toBeTruthy();
+        expect(container.textContent).toContain("2 of 2 sessions · 4000 tokens · about 1 passes");
+        expect(container.textContent).toContain("estimate $0.00–$0.20; caps apply");
+        expect(container.textContent).toContain("anthropic.claude-haiku-5-5");
+        fireEvent.click(getByRole("button", { name: "Dream now" }));
+        await settle();
+        await settle();
+        expect(sent?.proposedId).toBe("a-1");
+        expect(sent?.planId).toBe("1-2");
+        expect(container.textContent).toContain("queued");
+    });
+
+    it("applies and undoes a memory pass from the dreaming panel", async () => {
+        const baseJob = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 2,
+            missingSessions: 0,
+            estimate: {
+                sessions: 2,
+                sessionsFound: 2,
+                messages: 8,
+                trustedBytes: 12000,
+                tokens: 4000,
+                passes: 1,
+                costLowUsd: null,
+                costHighUsd: null,
+            },
+            dreamId: "d-9",
+            state: "ready",
+            holdReason: "",
+            error: "",
+            model: "claude-sonnet-5-5",
+            inputTokens: 100,
+            outputTokens: 20,
+            costUsd: null,
+            capsHit: [],
+            ops: [{ op: "add", file: "notes.md", reason: "a standing preference", flags: [], applied: false }],
+            checks: { approved: 1, refused: 0, unchecked: 0 },
+            reason: null,
+            canRun: false,
+            canApply: true,
+            canRevert: false,
+        };
+        const readyDreaming = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [baseJob] };
+        const appliedDreaming = {
+            ...readyDreaming,
+            jobs: [
+                {
+                    ...baseJob,
+                    state: "applied",
+                    canApply: false,
+                    canRevert: true,
+                    ops: [{ ...baseJob.ops[0], applied: true }],
+                },
+            ],
+        };
+        const revertedDreaming = {
+            ...readyDreaming,
+            jobs: [{ ...baseJob, state: "reverted", canApply: false, canRevert: false, ops: [{ ...baseJob.ops[0], applied: false }] }],
+        };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: readyDreaming };
+        let action: { action?: string; proposedId?: string } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: readyDreaming }
+                : u.endsWith("/api/v1/move-in/dream/action")
+                  ? ((action = JSON.parse(init?.body ?? "{}")), {
+                        ok: true,
+                        planId: "1-2",
+                        dreaming: (action?.action === "apply" ? appliedDreaming : revertedDreaming),
+                    })
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("1 changes proposed, 0 applied");
+        fireEvent.click(getByRole("button", { name: "Apply pass" }));
+        await settle();
+        await settle();
+        expect(action?.action).toBe("apply");
+        expect(action?.proposedId).toBe("a-1");
+        expect(container.textContent).toContain("1 changes proposed, 1 applied");
+        fireEvent.click(getByRole("button", { name: "Undo pass" }));
+        await settle();
+        await settle();
+        expect(action?.action).toBe("revert");
+        expect(container.textContent).toContain("undone");
     });
 
     it("registers as a native pane tab with its label and icon", () => {

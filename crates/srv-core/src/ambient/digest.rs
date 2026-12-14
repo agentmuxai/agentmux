@@ -94,6 +94,15 @@ pub struct RecentActivity {
     pub ending: TurnEnding,
 }
 
+impl RecentActivity {
+    /// Tool calls since the newest `[user]` entry: what the newest turn did, for a harness whose controller reports no
+    /// step count.
+    pub fn tool_calls_in_last_turn(&self) -> u32 {
+        let from = self.text.rfind("\n[user] ").map(|i| i + 1).unwrap_or(0);
+        self.text[from..].lines().filter(|l| l.starts_with("[tool] ")).count() as u32
+    }
+}
+
 /// Tools that end a turn by asking the user something.
 const ASKS_USER_TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
 
@@ -119,10 +128,30 @@ pub fn read_recent_activity(
     read_recent_activity_from(&source, block_id)
 }
 
+/// [`read_recent_activity`] for a harness that is not Claude: the same window of the record, read in the shapes the
+/// other harnesses write (`digest_neutral`). The Supervisor reads every harness this way.
+pub fn read_recent_activity_neutral(
+    filestore: &crate::backend::storage::filestore::FileStore,
+    mstore: &crate::backend::storage::store::Store,
+    block_id: &str,
+) -> Option<RecentActivity> {
+    let source = crate::backend::transcript::source::TranscriptSource::resolve(filestore, mstore, block_id);
+    read_recent_activity_with(&source, block_id, super::digest_neutral::extract_neutral_parts)
+}
+
 /// [`read_recent_activity`] from a resolved source.
 pub fn read_recent_activity_from(
     source: &crate::backend::transcript::source::TranscriptSource<'_>,
     block_id: &str,
+) -> Option<RecentActivity> {
+    read_recent_activity_with(source, block_id, extract_digest_parts)
+}
+
+/// The window of `source` read into entries by `extract`.
+fn read_recent_activity_with(
+    source: &crate::backend::transcript::source::TranscriptSource<'_>,
+    block_id: &str,
+    extract: fn(&[&str]) -> Vec<String>,
 ) -> Option<RecentActivity> {
     // Authoritative gate — checked before any byte is read. See
     // HIDDEN_REINJECTION_BLOCKS's own doc comment for why this can't be
@@ -146,7 +175,7 @@ pub fn read_recent_activity_from(
         return None;
     }
 
-    activity_of(extract_digest_parts(&window))
+    activity_of(extract(&window))
 }
 
 /// The recent activity a pane sent with its request: entries in the digest's own

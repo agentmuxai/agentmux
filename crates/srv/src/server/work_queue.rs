@@ -390,6 +390,52 @@ fn enqueue_one(
     }
 }
 
+/// File one card on a board as Move in (a seeded "Move in" board card). It is recorded as asked by Move in
+/// itself (`other`), needs no review, and carries no agent credential.
+pub(crate) fn enqueue_seeded(
+    state: &AppState,
+    board: &crate::backend::storage::work_boards::Board,
+    title: &str,
+    payload: &str,
+    kind: &str,
+    target_agent: &str,
+    target_agent_uid: &str,
+    now: i64,
+) -> Result<(String, Option<i64>), String> {
+    let item = WorkItem {
+        id: Uuid::new_v4().to_string(),
+        title: title.to_string(),
+        payload: payload.to_string(),
+        kind: kind.to_string(),
+        target_agent: target_agent.to_string(),
+        target_group: String::new(),
+        priority: 0,
+        state: String::new(),
+        claimed_by: String::new(),
+        target_agent_uid: target_agent_uid.to_string(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "Move in".to_string(),
+        created_by_uid: String::new(),
+        created_at: now,
+        updated_at: now,
+        not_before: None,
+        result: String::new(),
+    };
+    state.work_store.work_queue_enqueue(&item).map_err(|e| format!("the card could not be filed: {e}"))?;
+    let card = crate::backend::storage::work_board::NewCard {
+        board: board.id.clone(),
+        requested_by: "Move in".to_string(),
+        requested_by_kind: crate::backend::storage::work_board::requested::OTHER.to_string(),
+        filed_by: "Move in".to_string(),
+        ..Default::default()
+    };
+    let num = super::work_tasks::file_card(state, &item, &card);
+    Ok((item.id, num))
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct ClaimRequest {
     /// The claiming agent's id.

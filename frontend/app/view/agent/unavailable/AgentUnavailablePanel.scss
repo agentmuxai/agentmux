@@ -150,6 +150,43 @@
             overflow-wrap: anywhere;
         }
 
+        // The Google Cloud project field (Antigravity's business route): under the sentence, the panel's full width.
+        .agent-unavailable-cloud {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-1);
+            min-width: 0;
+
+            .agent-unavailable-cloud-field {
+                display: flex;
+                flex-direction: column;
+                gap: var(--space-0-5);
+                min-width: 0;
+                font-size: var(--text-xs);
+                color: var(--secondary-text-color);
+
+                input {
+                    width: 100%;
+                    min-width: 0;
+                    box-sizing: border-box;
+                }
+            }
+
+            .agent-unavailable-cloud-hint {
+                margin: 0;
+                color: var(--secondary-text-color);
+                font-size: var(--text-xs);
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-cloud-actions {
+                display: flex;
+                flex-wrap: wrap;
+                gap: var(--space-1);
+            }
+        }
+
         .agent-unavailable-actions {
             grid-area: actions;
             display: flex;

@@ -168,7 +168,7 @@ pub fn is_supervised_block(store: &Store, block_id: &str) -> bool {
         .get::<Block>(block_id)
         .ok()
         .flatten()
-        .is_some_and(|b| crate::backend::supervisor::is_supervised(&b.meta))
+        .is_some_and(|b| crate::backend::supervisor::is_supervised_in(store, &b))
 }
 
 /// Cap on tracked blocks' turn state (see `Internal::TurnStatus` handling).

@@ -121,6 +121,9 @@ fn announce_registration(state: &AppState, req: &RegisterRequest) {
 
     watch_subagents(state, req);
 
+    // A new agent that nothing starts a first turn for is given one, with its introduction (`server::agent_intro_start`).
+    crate::server::agent_intro_start::watch(state, &req.block_id);
+
     // Subscribe the display and stable names; cloud senders address the stable one.
     if let Some(sub) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
         state.reactive_handler.names_for_block(&req.block_id).iter().for_each(|n| sub.add_agent(n));

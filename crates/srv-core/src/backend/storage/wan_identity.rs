@@ -42,6 +42,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::agent_lan_keys::random_seed_bytes;
 use super::error::StoreError;
+use super::signing_key_seal::{self, WAN_TABLES};
+
+use crate::backend::vault::seal;
 
 pub mod pairings;
 pub mod pins;
@@ -55,7 +58,9 @@ pub mod revocations;
 /// v5: `wan_key_retirements` (keys this install replaced, owed to a directory)
 /// and `wan_revoked_keys` (revocations learned, `revocations.rs`).
 /// v6: `lan_pairings` and `lan_pairing_revoked` (the installs this machine paired with, `pairings.rs`).
-const SCHEMA_VERSION: i64 = 6;
+/// v7: `sealed` on `wan_instance` and `wan_agent_keys` — their private keys are sealed with the Vault key
+/// (`signing_key_seal.rs`, AAD `wan-instance:1` / `wan-agent:<agent_id>`), and the marker table of the pass.
+const SCHEMA_VERSION: i64 = 7;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS wan_meta (
@@ -68,6 +73,9 @@ const SCHEMA: &str = "
         singleton   INTEGER PRIMARY KEY CHECK (singleton = 1),
         public_key  TEXT    NOT NULL,
         private_key TEXT    NOT NULL,
+        -- The private key sealed with the Vault key (storage/signing_key_seal.rs); private_key is empty
+        -- for a sealed row. Additive: an older binary reads private_key only.
+        sealed      BLOB    NOT NULL DEFAULT x'',
         instance_id TEXT    NOT NULL,
         host_hint   TEXT    NOT NULL,
         created_at  INTEGER NOT NULL
@@ -76,6 +84,8 @@ const SCHEMA: &str = "
         agent_id     TEXT    PRIMARY KEY,
         public_key   TEXT    NOT NULL,
         private_key  TEXT    NOT NULL,
+        -- The private key sealed with the Vault key (storage/signing_key_seal.rs), AAD `wan-agent:<agent_id>`.
+        sealed       BLOB    NOT NULL DEFAULT x'',
         created_at   INTEGER NOT NULL,
         -- 1 when the key was carried over from objects.db's
         -- db_agent_wan_keys rather than minted here.
@@ -209,6 +219,12 @@ const SCHEMA: &str = "
         expires_at  INTEGER NOT NULL,
         PRIMARY KEY (instance_id, agent_id, msg_id)
     );
+    -- The same one-row marker as the channel store's pass (storage/signing_key_seal.rs): when the rewrite
+    -- that scrubs what SQLite held of a sealed private key last finished.
+    CREATE TABLE IF NOT EXISTS wan_signing_key_seal (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        compacted_at INTEGER NOT NULL DEFAULT 0
+    );
 ";
 
 /// This install's instance identity. The private key never leaves this
@@ -265,6 +281,15 @@ impl WanAgentKey {
         decode_32(&self.public_key)
     }
 
+}
+
+/// A `wan_agent_keys` row's columns before the private key is opened.
+struct RawAgentKey {
+    public_key: String,
+    private_key: String,
+    sealed: Vec<u8>,
+    imported: bool,
+    created_at: i64,
 }
 
 /// What this install knows about another instance (§2.6).
@@ -397,6 +422,10 @@ impl WanIdentityStore {
             )?;
             Ok(())
         })?;
+        // A file made before the private keys were sealed gains the column here: additive, no version bump for an
+        // older binary, which reads the plaintext column a failed seal leaves.
+        signing_key_seal::add_sealed_column(&conn, "wan_instance")?;
+        signing_key_seal::add_sealed_column(&conn, "wan_agent_keys")?;
         if let Some(dir) = path.parent() {
             restrict_permissions(dir, path);
         }
@@ -419,18 +448,23 @@ impl WanIdentityStore {
     /// This install's instance, minted on first call. `hostname` is read
     /// only at mint time and becomes the permanent host hint.
     pub fn instance_ensure(&self, hostname: &str) -> Result<WanInstance, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = Self::instance_load(&conn)? {
             return Ok(existing);
         }
         let (public_key, private_key) = agentmux_common::jekt_sign::generate_wan_keypair(random_seed_bytes());
+        let aad = signing_key_seal::aad(&signing_key_seal::WAN_INSTANCE, "1");
+        let (private_key, sealed) =
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(private_key))?;
         conn.execute(
             "INSERT OR IGNORE INTO wan_instance \
-             (singleton, public_key, private_key, instance_id, host_hint, created_at) \
-             VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+             (singleton, public_key, private_key, sealed, instance_id, host_hint, created_at) \
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 BASE64.encode(public_key),
-                BASE64.encode(private_key),
+                private_key,
+                sealed,
                 agentmux_common::jekt_sign::wan_instance_id(&public_key),
                 sanitize_host_hint(hostname),
                 agentmux_common::time::now_secs(),
@@ -450,23 +484,35 @@ impl WanIdentityStore {
     fn instance_load(conn: &Connection) -> Result<Option<WanInstance>, StoreError> {
         let row = conn
             .query_row(
-                "SELECT public_key, private_key, instance_id, host_hint, created_at FROM wan_instance WHERE singleton = 1",
+                "SELECT public_key, private_key, sealed, instance_id, host_hint, created_at FROM wan_instance WHERE singleton = 1",
                 [],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(2)?,
                         r.get::<_, String>(3)?,
-                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((public_b64, private_b64, instance_id, host_hint, created_at)) = row else {
+        let Some((public_b64, private_b64, sealed, instance_id, host_hint, created_at)) = row else {
             return Ok(None);
         };
-        let (Some(public_key), Some(private_key)) = (decode_32(&public_b64), decode_32(&private_b64)) else {
+        let Some(public_key) = decode_32(&public_b64) else {
+            return Err(StoreError::Other("wan_instance holds a malformed key".into()));
+        };
+        // The private half is sealed with the Vault key; one that does not open is an error, never a fresh
+        // instance: a new install key is a different machine to every peer, and drops every pin.
+        let private_b64 = signing_key_seal::open_value(
+            &signing_key_seal::aad(&signing_key_seal::WAN_INSTANCE, "1"),
+            &private_b64,
+            &sealed,
+        )
+        .map_err(StoreError::SealedKeyUnopenable)?;
+        let Some(private_key) = decode_32(&private_b64) else {
             return Err(StoreError::Other("wan_instance holds a malformed key".into()));
         };
         // The id is derived, but stored for readability; a row whose id no
@@ -483,43 +529,62 @@ impl WanIdentityStore {
         Self::agent_key_load_locked(&conn, &agent_id.to_lowercase())
     }
 
-    const AGENT_KEY_COLUMNS: &'static str = "public_key, private_key, imported, created_at";
+    const AGENT_KEY_COLUMNS: &'static str = "public_key, private_key, sealed, imported, created_at";
 
-    fn agent_key_from_row(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<WanAgentKey> {
-        Ok(WanAgentKey {
+    /// A row's columns before the private key is opened.
+    fn raw_agent_key_from_row(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<RawAgentKey> {
+        Ok(RawAgentKey {
             public_key: r.get(offset)?,
             private_key: r.get(offset + 1)?,
-            imported: r.get::<_, i64>(offset + 2)? != 0,
-            created_at: r.get(offset + 3)?,
+            sealed: r.get(offset + 2)?,
+            imported: r.get::<_, i64>(offset + 3)? != 0,
+            created_at: r.get(offset + 4)?,
+        })
+    }
+
+    fn open_agent_key(raw: RawAgentKey, agent_id: &str) -> Result<WanAgentKey, StoreError> {
+        let private_key =
+            signing_key_seal::open_value(&signing_key_seal::aad(&signing_key_seal::WAN_AGENT, agent_id), &raw.private_key, &raw.sealed)
+                .map_err(StoreError::SealedKeyUnopenable)?;
+        Ok(WanAgentKey {
+            public_key: raw.public_key,
+            private_key,
+            imported: raw.imported,
+            created_at: raw.created_at,
         })
     }
 
     fn agent_key_load_locked(conn: &Connection, key: &str) -> Result<Option<WanAgentKey>, StoreError> {
-        Ok(conn
+        let raw = conn
             .query_row(
                 &format!("SELECT {} FROM wan_agent_keys WHERE agent_id = ?1", Self::AGENT_KEY_COLUMNS),
                 params![key],
-                |r| Self::agent_key_from_row(r, 0),
+                |r| Self::raw_agent_key_from_row(r, 0),
             )
-            .optional()?)
+            .optional()?;
+        match raw {
+            Some(raw) => Ok(Some(Self::open_agent_key(raw, key)?)),
+            None => Ok(None),
+        }
     }
 
     /// Every agent key `directory` is not confirmed to hold, by agent id —
     /// what the publisher (`muxbus/wan_publish.rs`) works through.
     pub fn agent_keys_unpublished(&self, directory: &str) -> Result<Vec<(String, WanAgentKey)>, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut stmt = conn.prepare(&format!(
-            "SELECT k.agent_id, {}, p.key_fp FROM wan_agent_keys k \
+        let mut stmt = conn.prepare(
+            "SELECT k.agent_id, k.public_key, k.private_key, k.sealed, k.imported, k.created_at, p.key_fp \
+             FROM wan_agent_keys k \
              LEFT JOIN wan_agent_key_publications p ON p.agent_id = k.agent_id AND p.directory = ?1 \
              ORDER BY k.agent_id",
-            Self::AGENT_KEY_COLUMNS.split(", ").map(|c| format!("k.{c}")).collect::<Vec<_>>().join(", ")
-        ))?;
+        )?;
         let rows = stmt.query_map(params![directory], |r| {
-            Ok((r.get::<_, String>(0)?, Self::agent_key_from_row(r, 1)?, r.get::<_, Option<String>>(5)?))
+            Ok((r.get::<_, String>(0)?, Self::raw_agent_key_from_row(r, 1)?, r.get::<_, Option<String>>(6)?))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (agent_id, key, published_fp) = row?;
+            let (agent_id, raw, published_fp) = row?;
+            let key = Self::open_agent_key(raw, &agent_id)?;
             if !Self::fp_matches(&key, published_fp.as_deref()) {
                 out.push((agent_id, key));
             }
@@ -576,6 +641,7 @@ impl WanIdentityStore {
     /// agent keeps one key across upgrades. Case-insensitive, like every key
     /// table.
     pub fn agent_key_ensure(&self, agent_id: &str, import: Option<(&str, &str)>) -> Result<WanAgentKey, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = Self::agent_key_load_locked(&conn, &key)? {
@@ -595,10 +661,12 @@ impl WanIdentityStore {
                 (BASE64.encode(public), BASE64.encode(private), false)
             }
         };
+        let aad = signing_key_seal::aad(&signing_key_seal::WAN_AGENT, &key);
+        let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &private_key)?;
         conn.execute(
-            "INSERT OR IGNORE INTO wan_agent_keys (agent_id, public_key, private_key, created_at, imported) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![key, public_key, private_key, agentmux_common::time::now_secs(), imported as i64],
+            "INSERT OR IGNORE INTO wan_agent_keys (agent_id, public_key, private_key, sealed, created_at, imported) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![key, public_key, private_key, sealed, agentmux_common::time::now_secs(), imported as i64],
         )?;
         Self::agent_key_load_locked(&conn, &key)?
             .ok_or_else(|| StoreError::Other("wan_agent_keys row missing after mint".into()))
@@ -742,6 +810,45 @@ impl WanIdentityStore {
         Ok(())
     }
 
+    /// How many rows hold a plaintext private key, and how many hold a sealed one.
+    pub fn key_counts(&self) -> Result<(i64, i64), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut plaintext = 0i64;
+        let mut sealed = 0i64;
+        for spec in WAN_TABLES {
+            let (plain, seal) = signing_key_seal::count_rows(&conn, &spec)?;
+            plaintext += plain;
+            sealed += seal;
+        }
+        Ok((plaintext, sealed))
+    }
+
+    /// How many rows hold a sealed private key.
+    pub fn sealed_key_count(&self) -> Result<i64, StoreError> {
+        Ok(self.key_counts()?.1)
+    }
+
+    /// Seals every plaintext install and agent private key with the Vault key, verifies each against the
+    /// value it replaces, and rewrites the file so the plaintext does not survive in a free page or a WAL
+    /// frame. Returns how many rows it sealed.
+    pub fn seal_signing_keys(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        signing_key_seal::seal_tables(&conn, &WAN_TABLES, key, signing_key_seal::WAN_MARKER)
+    }
+
+    /// Opens every sealed row with `key` (a restore's verification).
+    pub(crate) fn probe_sealed_with(&self, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        signing_key_seal::probe_wan_signing_keys(&conn, key)
+    }
+
+    /// Opens every sealed row once; returns the first failure, in the person's terms.
+    pub fn first_unopenable(&self) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        signing_key_seal::first_unopenable(&conn, &WAN_TABLES)
+    }
+
     /// Delete the keys filed under each name (folded as the key tables fold).
     /// The agent-delete purge (`storage/agents/name_keys.rs`) passes exactly the names
     /// it decided no other agent signs under, so a later agent that takes a
@@ -872,15 +979,18 @@ mod tests {
             // extra column on an existing one.
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(SCHEMA).unwrap();
-            conn.execute_batch(
-                "INSERT INTO wan_meta (key, value) VALUES ('schema_version', 7);
+            // One above this build's own version: a stamp equal to it would make the MAX upsert a no-op
+            // and the assertion below could not fail.
+            let future = SCHEMA_VERSION + 1;
+            conn.execute_batch(&format!(
+                "INSERT INTO wan_meta (key, value) VALUES ('schema_version', {future});
                  CREATE TABLE wan_future (x INTEGER);
-                 ALTER TABLE wan_agent_keys ADD COLUMN future_col TEXT;",
-            )
+                 ALTER TABLE wan_agent_keys ADD COLUMN future_col TEXT;"
+            ))
             .unwrap();
         }
         let store = WanIdentityStore::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 7, "an older binary must not lower the stamp");
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION + 1, "an older binary must not lower the stamp");
         store.instance_ensure("narko").unwrap();
         store.agent_key_ensure("camper", None).unwrap();
     }
@@ -985,7 +1095,7 @@ mod tests {
         }
         assert_eq!(store.agent_keys_unpublished("https://relay#acct").unwrap().len(), 1);
         assert!(!store.agent_key_is_published_to("camper", &camper, "https://relay#acct").unwrap());
-        assert_eq!(store.schema_version().unwrap(), 6);
+        assert_eq!(store.schema_version().unwrap(), 7);
     }
 
     #[test]
@@ -995,6 +1105,90 @@ mod tests {
         let agent = store.agent_key_ensure("camper", None).unwrap();
         assert!(!format!("{instance:?}").contains(&BASE64.encode(instance.private_key)));
         assert!(!format!("{agent:?}").contains(&agent.private_key));
+    }
+
+    #[test]
+    fn the_boot_pass_seals_the_install_and_agent_keys() {
+        use crate::backend::vault::seal;
+        let (_dir, store) = temp_store();
+        // An older build's rows: plaintext private keys. Written directly, not minted, so the test
+        // does not depend on whether another test in this binary has cached a Vault key yet.
+        let (install_public, install_private) = agentmux_common::jekt_sign::generate_wan_keypair([21u8; 32]);
+        let (agent_public, agent_private) = agentmux_common::jekt_sign::generate_wan_keypair([22u8; 32]);
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO wan_instance (singleton, public_key, private_key, sealed, instance_id, host_hint, created_at) \
+                 VALUES (1, ?1, ?2, x'', ?3, 'narko', 1)",
+                params![
+                    BASE64.encode(install_public),
+                    BASE64.encode(install_private),
+                    agentmux_common::jekt_sign::wan_instance_id(&install_public)
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO wan_agent_keys (agent_id, public_key, private_key, sealed, created_at) \
+                 VALUES ('camper', ?1, ?2, x'', 1)",
+                params![BASE64.encode(agent_public), BASE64.encode(agent_private)],
+            )
+            .unwrap();
+        }
+        assert_eq!(store.key_counts().unwrap(), (2, 0), "both private keys are plaintext before the pass");
+        seal::use_test_key();
+        crate::backend::storage::signing_key_seal::clear_unavailable();
+        assert_eq!(store.seal_signing_keys(seal::cached().as_ref()).unwrap(), 2);
+        assert_eq!(store.key_counts().unwrap(), (0, 2), "none is left plaintext");
+        let install = store.instance_get().unwrap().unwrap();
+        assert_eq!(install.private_key, install_private, "the install key opens back");
+        assert_eq!(install.public_key, install_public);
+        assert_eq!(
+            store.agent_key_ensure("camper", None).unwrap().private_key,
+            BASE64.encode(agent_private),
+            "and the agent's key"
+        );
+        assert!(store.first_unopenable().unwrap().is_none());
+        // The rewrite that scrubs what SQLite held is recorded.
+        {
+            let conn = store.conn.lock().unwrap();
+            let at: i64 = conn
+                .query_row(
+                    "SELECT compacted_at FROM wan_signing_key_seal WHERE id = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(at > 0);
+        }
+    }
+
+    #[test]
+    fn a_sealed_install_key_that_does_not_open_fails_closed_and_is_not_reminted() {
+        use crate::backend::storage::signing_key_seal;
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        signing_key_seal::clear_unavailable();
+        let (_dir, store) = temp_store();
+        store.instance_ensure("narko").unwrap();
+        // A sealed value under another row's associated data: present, but it cannot open here.
+        let sealed = signing_key_seal::seal_value(&seal::cached().unwrap(), "wan-instance-v1:other", "not-this-install")
+            .unwrap();
+        let agent = store.agent_key_ensure("camper", None).unwrap();
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute("UPDATE wan_instance SET private_key = '', sealed = ?1 WHERE singleton = 1", params![sealed.clone()])
+                .unwrap();
+        }
+        assert!(store.instance_ensure("narko").is_err(), "a sealed row that cannot open is not a missing row");
+        assert!(store.first_unopenable().unwrap().is_some(), "the warm pass reports it");
+        let unchanged: Vec<u8> = store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT sealed FROM wan_instance WHERE singleton = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(unchanged, sealed, "and the row is not re-minted");
+        assert_eq!(store.agent_key_ensure("camper", None).unwrap(), agent, "other keys still open");
     }
 
     #[cfg(unix)]

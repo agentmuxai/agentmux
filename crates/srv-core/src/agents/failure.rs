@@ -115,6 +115,10 @@ pub const ROUTE_CREDITS_TITLE: &str = "The model route is out of credits";
 pub const ACCOUNT_NO_LICENSE_TITLE: &str = "No Antigravity license for this account";
 pub const ACCOUNT_NOT_ELIGIBLE_TITLE: &str = "This account is not eligible for Antigravity";
 
+/// The title of a `UsageLimit` failure of an Antigravity agent on a Google Workspace account: that account's plan is the free starter
+/// quota, which the panel says in plain words (and offers the business route for). The panel matches this title.
+pub const STARTER_QUOTA_TITLE: &str = "Antigravity starter quota used up";
+
 /// The title of a `RouteRefused` failure.
 pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 

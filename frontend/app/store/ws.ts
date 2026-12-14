@@ -56,6 +56,7 @@ type WSAuthOpts = {
     /** Asks srv for a single-use ticket to open one connection with, read again at every connect. When it gives none the
      *  connection is opened with `authKey`, as before. */
     ticket?: () => Promise<string | null>;
+    windowLabel?: string;
 };
 
 class WSControl {
@@ -155,7 +156,10 @@ class WSControl {
         this.opening = true;
         const ticket = this.pendingTicket;
         this.pendingTicket = null;
-        const url = this.baseHostPort + "/ws?tabid=" + this.tabId;
+        let url = this.baseHostPort + "/ws?tabid=" + this.tabId;
+        if (this.authOpts?.windowLabel) {
+            url += "&windowLabel=" + encodeURIComponent(this.authOpts.windowLabel);
+        }
         this.wsConn = ticket
             ? newWebSocket(url + "&ticket=" + encodeURIComponent(ticket), null)
             : newWebSocket(url, this.authOpts ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
@@ -170,6 +174,19 @@ class WSControl {
         };
         // turns out onerror is not necessary (onclose always follows onerror)
         // this.wsConn.onerror = this.onerror;
+    }
+
+    /** A pane-pool floater adopts the host's new label on promotion; reconnect so srv identifies it. */
+    updateWindowLabel(label: string) {
+        if (!this.authOpts || !label || this.authOpts.windowLabel === label) {
+            return;
+        }
+        this.authOpts = { ...this.authOpts, windowLabel: label };
+        if (this.open || this.opening) {
+            this.wsConn?.close();
+        } else {
+            this.connectNow("windowLabel");
+        }
     }
 
     reconnect(forceClose?: boolean) {

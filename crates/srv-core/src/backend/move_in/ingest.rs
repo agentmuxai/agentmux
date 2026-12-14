@@ -26,8 +26,10 @@ use super::canonical;
 use super::inventory::{Inventory, RowState, SessionRow};
 use super::parsers;
 use super::plan;
+use super::secrets::{self, FoundSecret};
 use super::session::Session;
 use super::stores::Tool;
+use super::vault_store;
 
 /// The most written in one append: the store's own provider-end chunk, so a large import never holds a big
 /// transaction and a running agent's capture is not stalled behind it.
@@ -90,11 +92,16 @@ pub struct Withheld {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub tool: String,
+    /// The safe session id used in the stored path (`import/<sid>/…`).
     pub session_id: String,
     pub content_hash: String,
     pub zone: String,
     pub name: String,
     pub bytes: u64,
+    /// The session id the source tool wrote, which a domain's session reference names. Empty in checkpoints
+    /// written before this field existed.
+    #[serde(default)]
+    pub source_session_id: String,
 }
 
 /// A plan's import record: what is already in the store, so a re-run does not read the sources again for
@@ -165,6 +172,7 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
         }
     }
     let mut withheld = std::mem::take(&mut report.withheld);
+    let plan_id = inventory.plan_id.clone();
     let mut since_save = 0usize;
     for path in source_order(&parsed) {
         let rows: Vec<&SessionRow> = parsed.iter().copied().filter(|row| row.path == path).collect();
@@ -188,7 +196,7 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
         {
             let mut sink = |session: Session| {
                 if let Some(row) = wanted.remove(&session.session_id) {
-                    outcomes.push((row, ingest_session(fs, row, session, &mut checkpoint, &mut withheld)));
+                    outcomes.push((row, ingest_session(fs, row, session, &mut checkpoint, &mut withheld, data_dir, &plan_id)));
                 }
             };
             if let Err(reason) = parsers::parse_into(tool, Path::new(path), &mut sink) {
@@ -256,21 +264,27 @@ fn source_order<'a>(rows: &[&'a SessionRow]) -> Vec<&'a str> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ingest_session(
     fs: &FileStore,
     row: &SessionRow,
     session: Session,
     checkpoint: &mut CheckpointBook,
     withheld: &mut Vec<Withheld>,
+    data_dir: &Path,
+    plan_id: &str,
 ) -> Result<Outcome, String> {
-    let (bytes, secret_lines) = canonical_bytes(&session);
-    for line in secret_lines {
+    let (bytes, scanned) = canonical_bytes(&session);
+    for line in &scanned.lines {
         withheld.push(Withheld {
             tool: row.tool.clone(),
             session_id: row.session_id.clone(),
             path: row.path.clone(),
-            line,
+            line: *line,
         });
+    }
+    if let Err(e) = record_secrets(data_dir, plan_id, row, &session, &scanned) {
+        tracing::warn!(tool = %row.tool, session = %row.session_id, error = %e, "move-in: the withheld value could not be added to the Vault list");
     }
     let hash = hex(&bytes);
     let sid = safe_sid(&session.session_id, &hash);
@@ -306,6 +320,7 @@ fn ingest_session(
             zone,
             name,
             bytes: bytes.len() as u64,
+            source_session_id: session.session_id.clone(),
         });
         return Ok(Outcome::Skipped);
     }
@@ -317,43 +332,67 @@ fn ingest_session(
         zone,
         name,
         bytes: bytes.len() as u64,
+        source_session_id: session.session_id.clone(),
     });
     Ok(Outcome::Imported(bytes.len() as u64))
 }
 
-/// The session's canonical bytes with every secret-shaped value withheld, and the lines something was
-/// withheld from.
-fn canonical_bytes(session: &Session) -> (Vec<u8>, Vec<usize>) {
-    let (clean, found) = scrub_session(session);
+/// What the pre-ingest scan found in one session: the line numbers something was withheld from, and the
+/// found values per message line (for the plan's Vault list).
+struct Scanned {
+    lines: Vec<usize>,
+    found: Vec<(usize, Vec<FoundSecret>)>,
+}
+
+/// The session's canonical bytes with every secret-shaped value withheld, and the scan's findings.
+fn canonical_bytes(session: &Session) -> (Vec<u8>, Scanned) {
+    let (clean, scanned) = scrub_session(session);
     let mut body = String::new();
     for line in canonical::lines(&clean) {
         body.push_str(&line);
         body.push('\n');
     }
-    (body.into_bytes(), found)
+    (body.into_bytes(), scanned)
 }
 
-/// A copy of the session whose message text and tool names hold no secret-shaped value, and the messages
-/// (1-based) something was withheld from. The scrub runs on the text, not on a serialized record: a
-/// `key: value` match can run into the record's own quotes, and a line that no longer parses is not a
-/// message the store can read.
-fn scrub_session(session: &Session) -> (Session, Vec<usize>) {
+/// Record the found values as Vault requests beside the plan. A failure here never fails the import: the
+/// stored session still has the value withheld, and the withheld location is in the report.
+fn record_secrets(data_dir: &Path, plan_id: &str, row: &SessionRow, session: &Session, scanned: &Scanned) -> Result<(), String> {
+    let now = agentmux_common::time::now_ms();
+    for (line, secrets) in &scanned.found {
+        for secret in secrets {
+            vault_store::record_found(data_dir, plan_id, &row.tool, &session.session_id, &row.path, *line, secret, now)?;
+        }
+    }
+    Ok(())
+}
+
+/// A copy of the session whose message text and tool names hold no secret-shaped value, the lines
+/// something was withheld from and the values found. The scrub runs on the text, not on a serialized
+/// record: a `key: value` match can run into the record's own quotes, and a line that no longer parses is
+/// not a message the store can read.
+fn scrub_session(session: &Session) -> (Session, Scanned) {
     let mut clean = session.clone();
-    let mut found = Vec::new();
+    let mut scanned = Scanned { lines: Vec::new(), found: Vec::new() };
     for (index, message) in clean.messages.iter_mut().enumerate() {
-        let (text, text_found) = super::secrets::scrub(&message.text);
+        let mut values = secrets::scan(&message.text);
+        let (text, text_found) = secrets::scrub(&message.text);
         message.text = text;
         let mut was = text_found;
         if let Some(tool) = message.tool.take() {
-            let (tool, tool_found) = super::secrets::scrub(&tool);
+            values.extend(secrets::scan(&tool));
+            let (tool, tool_found) = secrets::scrub(&tool);
             message.tool = Some(tool);
             was |= tool_found;
         }
         if was {
-            found.push(index + 1);
+            scanned.lines.push(index + 1);
+        }
+        if !values.is_empty() {
+            scanned.found.push((index + 1, values));
         }
     }
-    (clean, found)
+    (clean, scanned)
 }
 
 /// Write `bytes` as `name` in `zone`: to `<name>.part` first, read back and compared, then appended under its
@@ -399,6 +438,21 @@ fn hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
+}
+
+/// The checkpoint a plan's import wrote, or an empty book when this plan has not imported yet.
+pub fn read_checkpoint(data_dir: &Path, plan_id: &str) -> Result<CheckpointBook, String> {
+    let dir = plan::plan_dir(data_dir, plan_id);
+    let mut book = load(&dir)?;
+    if book.plan_id.is_empty() {
+        book.plan_id = plan_id.to_string();
+    }
+    Ok(book)
+}
+
+/// Write a plan's checkpoint (used by undo to drop the sessions it removed).
+pub fn write_checkpoint(data_dir: &Path, book: &CheckpointBook) -> Result<(), String> {
+    save(&plan::plan_dir(data_dir, &book.plan_id), book)
 }
 
 /// The plan's checkpoint, or an empty book when this is its first run.
@@ -526,6 +580,12 @@ mod tests {
         let (_, bytes) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
         let text = String::from_utf8(bytes).unwrap();
         assert!(!text.contains("sk-abcdefghijklmnopqrstuvwxyz012345"), "{text}");
+        let requests = vault_store::read_requests(&data, &inv.plan_id).unwrap();
+        assert_eq!(requests.requests.len(), 1, "the withheld value is offered as a Vault request");
+        assert_eq!(requests.requests[0].status, vault_store::PENDING);
+        assert_eq!(requests.requests[0].line, 1);
+        let report_text = std::fs::read_to_string(plan::plan_dir(&data, &inv.plan_id).join(plan::INGEST_REPORT)).unwrap_or_default();
+        assert!(!report_text.contains("sk-abcdefghijklmnopqrstuvwxyz012345"), "the report never holds the value");
     }
 
     #[test]

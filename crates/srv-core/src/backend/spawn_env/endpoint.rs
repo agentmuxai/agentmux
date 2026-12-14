@@ -146,14 +146,14 @@ pub(crate) fn without_cost_estimate(line: &str) -> Option<String> {
 }
 
 /// The agent a spawn is for, as the endpoint step needs it.
-pub(super) struct Who {
-    pub(super) id: String,
-    pub(super) slug: String,
+pub(crate) struct Who {
+    pub(crate) id: String,
+    pub(crate) slug: String,
     /// The agent runs in a container.
-    pub(super) container: bool,
+    pub(crate) container: bool,
 }
 
-pub(super) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
+pub(crate) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
     let instance = mstore.instance_get_active_for_block(block_id).ok().flatten()?;
     let def = mstore.agent_def_get(&instance.definition_id).ok().flatten()?;
     let container = def.runtime().is_container();
@@ -209,6 +209,7 @@ pub(crate) async fn inject_identity(
     guard(&mut env_vars, &own, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::vault_refs::resolve(&mut env_vars, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::run_account::note_run_account(&mstore_after, &identity_store, block_id);
+    super::run_account::note_run_route(&mstore_after, block_id, &own);
     Ok(env_vars)
 }
 

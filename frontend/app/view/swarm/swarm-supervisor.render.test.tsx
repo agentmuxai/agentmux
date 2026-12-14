@@ -45,9 +45,26 @@ const state = (over: Partial<SupervisorState>): SupervisorState => ({
 const claude = (over: Record<string, unknown> = {}) => ({ agentProvider: "claude", ...over });
 
 describe("SupervisorChip", () => {
-    it("is only on a Claude agent's row", () => {
-        const { container } = render(() => <SupervisorChip meta={{ agentProvider: "codex" }} live={false} onSet={vi.fn()} />);
-        expect(container.querySelector(".swarm-supervisor-chip")).toBeNull();
+    it("is on an agent's row of any harness, and not on a pane with no agent", () => {
+        const codex = render(() => <SupervisorChip meta={{ agentProvider: "codex" }} live={false} onSet={vi.fn()} />);
+        expect(codex.container.querySelector(".swarm-supervisor-chip")).not.toBeNull();
+        cleanup();
+        const terminal = render(() => <SupervisorChip meta={{}} live={false} onSet={vi.fn()} />);
+        expect(terminal.container.querySelector(".swarm-supervisor-chip")).toBeNull();
+    });
+
+    it("shows a stuck turn as asking for attention, and a worker's own Steady as auto", () => {
+        const stuck = render(() => (
+            <SupervisorChip meta={claude({ "supervisor:mode": "drive", "supervisor:state": state({ status: "stuck", reason: "No output for 25 min." }) })} live={true} onSet={vi.fn()} />
+        ));
+        const stuckChip = stuck.container.querySelector(".swarm-supervisor-chip")!;
+        expect(stuckChip.classList.contains("swarm-supervisor-chip--stuck")).toBe(true);
+        expect(stuckChip.textContent).toContain("stuck");
+        cleanup();
+        const auto = render(() => <SupervisorChip meta={claude({ "supervisor:state": state({ mode: "steady", status: "watching", auto: true }) })} live={false} onSet={vi.fn()} />);
+        const autoChip = auto.container.querySelector(".swarm-supervisor-chip")!;
+        expect(autoChip.classList.contains("swarm-supervisor-chip--steady")).toBe(true);
+        expect(autoChip.textContent).toContain("auto");
     });
 
     it("off: the shield alone; on: the mode and what it is doing", () => {

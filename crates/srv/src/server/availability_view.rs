@@ -28,7 +28,7 @@ fn state_name(a: &Availability) -> &'static str {
         Availability::Idle { .. } => AgentState::Idle.as_str(),
         Availability::Running { waiting_on_user: true } => AgentState::Waiting.as_str(),
         Availability::Running { waiting_on_user: false } => AgentState::Working.as_str(),
-        Availability::Limited { .. } => AgentState::Limited.as_str(),
+        Availability::Limited { .. } | Availability::Refused { .. } => AgentState::Limited.as_str(),
         Availability::SignedOut { .. } => AgentState::SignedOut.as_str(),
         Availability::Unknown => "unknown",
     }
@@ -46,6 +46,10 @@ pub(super) fn describe(av: &Availability, v: &Verdict) -> Value {
             out["resets_at_ms"] = json!(resets_at_ms);
         }
         Availability::SignedOut { since_ms } => out["since_ms"] = json!(since_ms),
+        Availability::Refused { since_ms } => {
+            out["since_ms"] = json!(since_ms);
+            out["account_refused"] = json!(true);
+        }
         Availability::Idle { quiet_for_ms: Some(quiet) } => out["quiet_for_ms"] = json!(quiet),
         _ => {}
     }
@@ -298,6 +302,7 @@ pub(super) fn with_note(mut body: Value, note: Option<Value>) -> Value {
 /// filed and waits for the agent, and when that is expected.
 fn wait_note(view: &Value, agent: &str) -> Option<String> {
     let when = match view["state"].as_str()? {
+        "limited" if view["account_refused"].as_bool() == Some(true) => "refused by its account's provider (no license, or not eligible)".to_string(),
         "limited" => match view["resets_at_ms"].as_u64() {
             Some(at) => format!("at the limit, which lifts at {}", super::jekt_hold::local_time_label(at).unwrap_or_default()),
             None => "at its usage limit (no reset time known)".to_string(),
@@ -405,6 +410,14 @@ mod tests {
         assert_eq!(v["reason"], "usage_limit");
         assert_eq!(v["retry_when"], "reset_or_account_move");
         assert_eq!((v["until_ms"].as_u64(), v["resets_at_ms"].as_u64(), v["since_ms"].as_u64()), (Some(9_000), Some(9_000), Some(7)));
+    }
+
+    #[test]
+    fn a_refused_account_holds_until_an_account_move_and_says_it_is_no_quota() {
+        let v = view(Availability::Refused { since_ms: 7 });
+        assert_eq!((v["state"].clone(), v["would"].clone(), v["reason"].clone()), (json!("limited"), json!("hold"), json!("usage_limit")));
+        assert_eq!((v["retry_when"].clone(), v["account_refused"].clone(), v.get("until_ms").is_none()), (json!("reset_or_account_move"), json!(true), true));
+        assert!(wait_note(&v, "ann").unwrap().starts_with("ann is refused by its account's provider"));
     }
 
     #[test]

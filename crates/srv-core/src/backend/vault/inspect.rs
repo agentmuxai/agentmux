@@ -221,8 +221,9 @@ pub(super) fn agent_origin(site: &str) -> Result<String, String> {
 
 /// Tags that are the person's or AgentMux's to set, never an agent's: AgentMux keeps a sign-in from being offered (the site
 /// refused it, or it was made on a sign-up and not yet sent), and the person says which logins are test accounts, which a
-/// lease is given on at once, and which are master, which are never leased. An agent can neither add nor clear them.
-const RESERVED_TAGS: [&str; 4] = [signins::REFUSED, signups::UNCONFIRMED, super::leases::TEST_TAG, super::leases::MASTER_TAG];
+/// lease is given on at once, which are master, which are never leased, and which are person-only, which always ask the
+/// person before an agent uses them. An agent can neither add nor clear them.
+const RESERVED_TAGS: [&str; 5] = [signins::REFUSED, signups::UNCONFIRMED, super::login_tags::TEST_TAG, super::login_tags::MASTER_TAG, super::no_card::PERSON_ONLY_TAG];
 
 /// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
 fn reserved(tag: &str) -> bool {
@@ -407,7 +408,8 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
         validate(kind, &label, &proposed, &tags, &Parts::default())?;
     }
     let changed = what_changed(&row, &label, &fields, &tags);
-    let place_changed = changed.iter().any(|c| matches!(c.as_str(), "field site" | "field realm" | "field proxy"));
+    // An api-key's `service` is where a key is meant to go: a change of it is a place the person has not seen, like a login's site.
+    let place_changed = changed.iter().any(|c| matches!(c.as_str(), "field site" | "field realm" | "field proxy" | "field service"));
     if changed.is_empty() && proposals.is_empty() {
         return Err("nothing to change: give a new label, a field's new value or tags that differ from what the entry has".into());
     }

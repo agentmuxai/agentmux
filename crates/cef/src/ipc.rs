@@ -235,10 +235,9 @@ async fn route_command(
         "get_health_signals" => Ok(crate::health_signals::snapshot(state)),
         "restart_backend" => commands::backend::restart_backend(state.clone()).await,
         "close_window" | "close_request_seen" => commands::window::close_command(cmd, state, args),
-        // Issue #2977 Workstream 1 — the tray's "Quit AgentMux". Explicit,
-        // user-initiated shutdown that bypasses the background-service gate
-        // (see `quit_app`'s doc for why the ordinary last-window path and
-        // `Event::HostShouldQuit` both cannot serve here).
+        // Stalled-frontend acceptance hook (env-gated; client/frontend_stalled.rs).
+        "debug_freeze_renderer" => crate::client::frontend_stalled::debug_freeze_renderer(state, args).await,
+        // Tray "Quit AgentMux": explicit, user-initiated, bypasses the background-service gate (#2977).
         "quit_app" => commands::window::quit_app(state),
         // Issue #2977 WS3 — the tray panel: a small top-level window, pool-first.
         "open_panel" => commands::window::open_panel(state),
@@ -480,7 +479,7 @@ async fn route_command(
         "vault_reveal" => commands::vault::reveal(state, args).await,
         "vault_copy" => commands::vault::copy(state, args).await,
         "vault_confirm_begin" | "vault_confirm_answer" | "vault_confirm_status" | "vault_confirm_passphrase" => commands::vault_confirm::route(state, cmd, args).await,
-        "vault_export" => commands::vault_files::export(state, args).await,
+        "vault_export" | "vault_key_backup" | "vault_key_restore" => commands::vault_files::route(state, cmd, args).await,
         "vault_import" => commands::vault_files::import(state, args).await,
         "vault_import_delete" => commands::vault_files::delete_picked(args).await,
         // ---- Clipboard (CEF can't use navigator.clipboard without permission policy) ----
@@ -823,10 +822,10 @@ async fn route_command(
             if matches!(op.as_str(), "reveal" | "record_copy" | "pass") {
                 return Err("that is only done by Reveal and Copy, after the person has been confirmed".to_string());
             }
-            // A file path is only ever one the person chose in the host's own
-            // dialog (vault_export, vault_import), never one the page names.
-            if matches!(op.as_str(), "export" | "import_inspect") {
-                return Err("export and import choose their file in a window of their own".to_string());
+            // A file path is only ever one the person chose in the host's own dialog
+            // (vault_export, vault_import, vault_key_backup, vault_key_restore), never the page's.
+            if matches!(op.as_str(), "export" | "import_inspect" | "key_backup" | "key_restore") {
+                return Err("export, import and Vault key backup choose their file in a window of their own".to_string());
             }
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();

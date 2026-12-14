@@ -375,7 +375,7 @@ fn names_in_the_list_are_found_in_a_change() {
 
 #[test]
 fn a_provider_key_is_set_only_to_a_vault_reference_in_one_spelling() {
-    for name in ["GOOGLE_CLOUD_API_KEY", "XAI_API_KEY"] {
+    for name in ["GOOGLE_CLOUD_API_KEY", "XAI_API_KEY", "AGY_VERTEX_CREDENTIALS_ENTRY"] {
         assert_eq!(name_problem(name), None, "{name}");
         assert_eq!(value_problem(name, "vault:entry-1"), None, "{name}");
         for literal in ["AIzaSyA-a-literal-key-0123456789", "vault:", "vault:a b", "", "[hidden]", "vault:x\ny"] {

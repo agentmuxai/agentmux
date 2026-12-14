@@ -139,6 +139,7 @@ pub fn run_object_schema(conn: &Connection) -> Result<(), StoreError> {
     object_schema::add_object_columns(conn)?;
     object_schema::add_legacy_definition_columns(conn)?;
     object_schema::add_agent_columns(conn)?;
+    object_schema::add_signing_key_columns(conn)?;
     object_schema::seed_blank_bundle(conn)?;
     object_schema::create_channel_migrations(conn)?;
     // Chat's tables (additive, `IF NOT EXISTS`: no schema version bump).
@@ -277,7 +278,8 @@ pub fn run_identity_store_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(super::vault_archive::ARCHIVE_SCHEMA)?; // Which entries are archived: storage/vault_archive.rs.
     conn.execute_batch(super::vault_sync::SCHEMA)?; // What a shared Vault keeps besides: storage/vault_sync.rs.
     conn.execute_batch(super::vault_changes::SCHEMA)?; // What agents changed that the person has not seen: storage/vault_changes.rs.
-    conn.execute_batch(super::vault_leases::SCHEMA)?; // The leases agents hold on entries: storage/vault_leases.rs.
+    conn.execute_batch("DROP TABLE IF EXISTS db_vault_leases;")?; // Leases are gone: a use goes ahead on the agent's reason.
+    conn.execute_batch(super::connector_tokens::SCHEMA)?; // Connector OAuth tokens, sealed: storage/connector_tokens.rs.
     apply_additive_columns(conn, super::vault_changes::COLUMNS)?;
     store_schema::seed_identity_blank_bundle(conn)?;
     store_schema::add_identity_store_columns(conn)?;

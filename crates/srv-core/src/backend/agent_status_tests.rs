@@ -24,6 +24,7 @@ fn every_availability() -> Vec<Availability> {
         Availability::Limited { resets_at_ms: None, since_ms: 1 },
         Availability::Limited { resets_at_ms: Some(50), since_ms: 1 },
         Availability::SignedOut { since_ms: 1 },
+        Availability::Refused { since_ms: 1 },
         Availability::Unknown,
     ]
 }
@@ -129,6 +130,8 @@ fn held_input_waits_for_a_controller_a_known_limit_a_sign_in_and_the_api() {
                 Decision::Wait { reason: WaitReason::UsageLimit, until_ms: Some(reset) }
             } else if matches!(av, Availability::SignedOut { .. }) {
                 Decision::Wait { reason: WaitReason::NeedsLogin, until_ms: None }
+            } else if matches!(av, Availability::Refused { .. }) {
+                Decision::Wait { reason: WaitReason::UsageLimit, until_ms: None }
             } else if !api.lets_input_go() {
                 Decision::WaitApi
             } else {
@@ -189,7 +192,7 @@ fn a_lease_lapses_as_renews_lease_decides() {
     };
     let lease = |s: &AgentStatus, aimed_at_agent| decide(s, Intent::Lease { aimed_at_agent, now_ms: NOW }, || false);
     for av in every_availability() {
-        if !matches!(av, Availability::Limited { .. } | Availability::SignedOut { .. }) {
+        if !matches!(av, Availability::Limited { .. } | Availability::SignedOut { .. } | Availability::Refused { .. }) {
             assert_eq!(lease(&status(av), false), Decision::Renew, "{av:?}");
         }
     }
@@ -202,6 +205,8 @@ fn a_lease_lapses_as_renews_lease_decides() {
     assert_eq!(lease(&status(Availability::SignedOut { since_ms: NOW - 31 * MIN }), false), Decision::Lapse);
     assert_eq!(lease(&status(Availability::SignedOut { since_ms: NOW - 29 * MIN }), false), Decision::Renew);
     assert_eq!(lease(&status(Availability::SignedOut { since_ms: NOW - 31 * MIN }), true), Decision::Renew);
+    assert_eq!(lease(&status(Availability::Refused { since_ms: NOW - 31 * MIN }), false), Decision::Lapse);
+    assert_eq!(lease(&status(Availability::Refused { since_ms: NOW - 29 * MIN }), false), Decision::Renew);
 }
 
 #[test]

@@ -102,6 +102,9 @@ struct Pending {
     req: VaultRequest,
     /// Whether a retry may join it: only a verified agent's request.
     joinable: bool,
+    /// A request Move in opened for the person (an "add to Vault" item): shown like an agent's request, but it
+    /// has no asking agent and no waiter, and it is not pruned on the agent request's hour.
+    external: bool,
     waiters: Vec<oneshot::Sender<Answer>>,
 }
 
@@ -131,6 +134,8 @@ pub fn requests() -> &'static Requests {
 
 /// At most this many requests wait at once; the oldest is declined.
 const MAX_PENDING: usize = 16;
+/// At most this many Move in requests shown beside them.
+const MAX_EXTERNAL: usize = 64;
 const MAX_AGE_MS: u64 = 60 * 60 * 1000;
 /// Most answers kept for a retry to find.
 const MAX_ANSWERED: usize = 64;
@@ -158,22 +163,49 @@ impl Requests {
         }
         let (tx, rx) = oneshot::channel();
         let pending = &mut lists.pending;
-        pending.retain(|p| now.saturating_sub(p.req.requested_ms) < MAX_AGE_MS);
+        pending.retain(|p| p.external || now.saturating_sub(p.req.requested_ms) < MAX_AGE_MS);
         if verified {
             if let Some(open) = pending.iter_mut().find(|p| p.joinable && same(&p.req, &req)) {
                 open.waiters.push(tx);
                 return Asked::Waiting { request_id: open.req.id.clone(), new: false, answer: rx };
             }
         }
-        if pending.len() >= MAX_PENDING {
-            let oldest = pending.remove(0);
-            for w in oldest.waiters {
-                let _ = w.send(Answer::Declined);
+        if pending.iter().filter(|p| !p.external).count() >= MAX_PENDING {
+            if let Some(index) = pending.iter().position(|p| !p.external) {
+                let oldest = pending.remove(index);
+                for w in oldest.waiters {
+                    let _ = w.send(Answer::Declined);
+                }
             }
         }
         let request_id = req.id.clone();
-        pending.push(Pending { req, joinable: verified, waiters: vec![tx] });
+        pending.push(Pending { req, joinable: verified, external: false, waiters: vec![tx] });
         Asked::Waiting { request_id, new: true, answer: rx }
+    }
+
+    /// Show a request that has no asking agent or waiter (a Move in "add to Vault" item). Registering the
+    /// same id again is a no-op, so syncing from the plan is safe.
+    pub fn register(&self, req: VaultRequest) {
+        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
+        let pending = &mut lists.pending;
+        if pending.iter().any(|p| p.req.id == req.id) {
+            return;
+        }
+        if pending.iter().filter(|p| p.external).count() >= MAX_EXTERNAL {
+            return;
+        }
+        pending.push(Pending { req, joinable: false, external: true, waiters: Vec::new() });
+    }
+
+    /// Take a request out of the list without it being answered as an entry (a deferral or an undo).
+    pub fn remove(&self, id: &str) {
+        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(index) = lists.pending.iter().position(|p| p.req.id == id) {
+            let open = lists.pending.remove(index);
+            for w in open.waiters {
+                let _ = w.send(Answer::Declined);
+            }
+        }
     }
 
     /// The person's answer; false if nothing waits under `id`. Every agent waiting
@@ -213,7 +245,7 @@ impl Requests {
     pub fn list(&self) -> Vec<VaultRequest> {
         let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
         let now = now();
-        lists.pending.retain(|p| now.saturating_sub(p.req.requested_ms) < MAX_AGE_MS);
+        lists.pending.retain(|p| p.external || now.saturating_sub(p.req.requested_ms) < MAX_AGE_MS);
         lists.pending.iter().map(|p| p.req.clone()).collect()
     }
 }

@@ -27,10 +27,11 @@ fn interrupt_turn_of(inner: &Mutex<PersistentInner>, generation: u64) -> bool {
     tx.is_some_and(|tx| tx.try_send(interrupt_control_request_line()).is_ok())
 }
 
-/// The turns the spend cap ended, by block, and when: the interrupted turn's `is_error` result is the end that was asked
-/// for, not a failure, and the reader must not read it as one.
-fn cap_ends() -> &'static Mutex<std::collections::HashMap<String, std::time::Instant>> {
-    static ENDS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
+/// The turns AgentMux ended on purpose (the spend cap, the Supervisor), by block: when, and the reason the transcript
+/// gives. The interrupted turn's `is_error` result is the end that was asked for, not a failure, and the reader must not
+/// read it as one.
+fn cap_ends() -> &'static Mutex<std::collections::HashMap<String, (std::time::Instant, &'static str)>> {
+    static ENDS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, (std::time::Instant, &'static str)>>> = std::sync::OnceLock::new();
     ENDS.get_or_init(Default::default)
 }
 
@@ -44,7 +45,21 @@ pub(in super::super) fn interrupt_for_cap(c: &PersistentSubprocessController) ->
     if !c.health_monitor.is_active_turn() {
         return Ok(());
     }
-    cap_ends().lock().unwrap().insert(c.block_id.clone(), std::time::Instant::now());
+    interrupt_marked(c, CAP_ENDED)
+}
+
+/// End the turn in progress because the Supervisor found it stuck: the same interrupt, with its own reason in the
+/// transcript. Unlike the cap's, nothing to end is an error: the caller must not count a cancel that did nothing.
+pub(in super::super) fn interrupt_for_supervisor(c: &PersistentSubprocessController) -> Result<(), String> {
+    if !c.health_monitor.is_active_turn() {
+        return Err("no turn is in flight".to_string());
+    }
+    interrupt_marked(c, SUPERVISOR_ENDED)
+}
+
+/// Send the interrupt for a turn in flight, marking its result as ended for `why`.
+fn interrupt_marked(c: &PersistentSubprocessController, why: &'static str) -> Result<(), String> {
+    cap_ends().lock().unwrap().insert(c.block_id.clone(), (std::time::Instant::now(), why));
     if interrupt_turn(&c.inner) {
         return Ok(());
     }
@@ -52,9 +67,9 @@ pub(in super::super) fn interrupt_for_cap(c: &PersistentSubprocessController) ->
     Err("the harness's input is closed or full".to_string())
 }
 
-/// Whether the result frame the reader is looking at ends a turn the spend cap interrupted. Takes the mark.
-pub(in super::super) fn take_cap_end(block_id: &str) -> bool {
-    cap_ends().lock().unwrap().remove(block_id).is_some_and(|at| at.elapsed() < CAP_END_WINDOW)
+/// Why the result frame the reader is looking at ended a turn AgentMux interrupted on purpose, if it did. Takes the mark.
+pub(in super::super) fn take_end(block_id: &str) -> Option<&'static str> {
+    cap_ends().lock().unwrap().remove(block_id).and_then(|(at, why)| (at.elapsed() < CAP_END_WINDOW).then_some(why))
 }
 
 /// End the turn for `stuck`. The interrupt's `error_during_execution` result is the end we asked for, which
@@ -71,6 +86,9 @@ pub(in super::super) fn end_the_turn(inner: &Mutex<PersistentInner>, generation:
 
 /// Why a turn the spend cap ended stopped, as the transcript says it.
 pub(in super::super) const CAP_ENDED: &str = "the model route's daily spend cap was used";
+
+/// Why a turn the Supervisor cancelled stopped, as the transcript says it.
+pub(in super::super) const SUPERVISOR_ENDED: &str = "the Supervisor cancelled it because it looked stuck";
 
 /// `line`, the `result` frame of a turn we ended, with our reason as its text: the CLI's own words for an interrupt
 /// are a generic "Agent encountered an error". The frame stays an error result, so the pane shows it as the turn's end.

@@ -9,6 +9,7 @@
 //! applies the verdict.
 
 use super::agent_state::{AgentState, Unavailable};
+use crate::agents::failure::FailureClass;
 
 /// What can be said about an agent on this instance for a message to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,9 @@ pub enum Availability {
     /// Out of quota; `resets_at_ms` when the provider said when it lifts.
     Limited { resets_at_ms: Option<u64>, since_ms: u64 },
     SignedOut { since_ms: u64 },
+    /// Its account was refused by the provider (no license, not eligible): no reset lifts it, only an account move,
+    /// so a message waits for that and is never delivered to find out. Wire state `limited`.
+    Refused { since_ms: u64 },
     /// Nothing tracks its turns (a terminal pane): the tiers below decide.
     Unknown,
 }
@@ -92,6 +96,9 @@ pub fn availability(state: Option<AgentState>, unavailable: Option<&Unavailable>
         Some(AgentState::Idle) => Availability::Idle { quiet_for_ms },
         Some(AgentState::Stopped) => Availability::NotRunning { exited_with_error: false },
         Some(AgentState::Error) => Availability::NotRunning { exited_with_error: true },
+        Some(AgentState::Limited) if unavailable.is_some_and(|u| u.code == FailureClass::AccountRefused) => {
+            Availability::Refused { since_ms: unavailable.map_or(0, |u| u.since_ms) }
+        }
         Some(AgentState::Limited) => {
             Availability::Limited { resets_at_ms: unavailable.and_then(|u| u.resets_at_ms), since_ms: unavailable.map_or(0, |u| u.since_ms) }
         }
@@ -99,7 +106,7 @@ pub fn availability(state: Option<AgentState>, unavailable: Option<&Unavailable>
     }
 }
 
-/// The fact for an unavailable agent (`Unavailable` is only ever limited or signed out).
+/// The fact for an unavailable agent (`Unavailable` is only ever limited, refused or signed out).
 pub fn of_unavailable(u: &Unavailable) -> Availability {
     availability(Some(u.state), Some(u), None)
 }
@@ -123,6 +130,8 @@ pub fn verdict(
     match *availability {
         Availability::Limited { resets_at_ms: Some(until), .. } => Verdict::Wait { reason: WaitReason::UsageLimit, until_ms: Some(until) },
         Availability::SignedOut { .. } => Verdict::Wait { reason: WaitReason::NeedsLogin, until_ms: None },
+        // Held under the limit's reason: it too ends only with an account move (`retry_when`).
+        Availability::Refused { .. } => Verdict::Wait { reason: WaitReason::UsageLimit, until_ms: None },
         Availability::NotRunning { .. } => Verdict::Wait { reason: WaitReason::NotRunning, until_ms: None },
         Availability::Idle { quiet_for_ms: Some(quiet) } => {
             let cold = cold_after_ms.is_some_and(|after| quiet > after);
@@ -172,6 +181,8 @@ mod tests {
             assert_eq!(availability(state, u, Some(5)), want, "{state:?}");
         }
         assert_eq!(of_unavailable(&lim), Availability::Limited { resets_at_ms: Some(9), since_ms: 7 });
+        let refused = Unavailable { code: FailureClass::AccountRefused, ..unavailable(AgentState::Limited, None) };
+        assert_eq!(of_unavailable(&refused), Availability::Refused { since_ms: 7 });
     }
 
     #[test]
@@ -182,6 +193,8 @@ mod tests {
         for urgent in [false, true] {
             assert_eq!(v(Availability::Limited { resets_at_ms: Some(50), since_ms: 1 }, urgent), wait(WaitReason::UsageLimit, Some(50)));
             assert_eq!(v(Availability::SignedOut { since_ms: 1 }, urgent), wait(WaitReason::NeedsLogin, None));
+            // A refused account has no reset to wait for, and is not tried: held until an account move.
+            assert_eq!(v(Availability::Refused { since_ms: 1 }, urgent), wait(WaitReason::UsageLimit, None));
             assert_eq!(v(Availability::NotRunning { exited_with_error: false }, urgent), wait(WaitReason::NotRunning, None));
             // A limit with no reset known: delivered, a turn finds out.
             assert_eq!(v(Availability::Limited { resets_at_ms: None, since_ms: 1 }, urgent), Verdict::Deliver);

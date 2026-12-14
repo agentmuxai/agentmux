@@ -110,6 +110,7 @@ pub fn cleanup_account_secrets(
     match &acct.secret_ref {
         SecretRef::Keychain { .. } => match crate::identity::secret_store::delete(&acct.id) {
             Ok(()) => {
+                crate::identity::oauth_tokens::delete_sealed_connector_token(&acct.id);
                 tracing::info!(
                     account_id = %acct.id,
                     provider = %acct.provider,
@@ -118,6 +119,7 @@ pub fn cleanup_account_secrets(
                 SecretCleanup::KeychainRemoved
             }
             Err(e) => {
+                crate::identity::oauth_tokens::delete_sealed_connector_token(&acct.id);
                 tracing::warn!(
                     account_id = %acct.id,
                     provider = %acct.provider,

@@ -246,7 +246,7 @@ fn union_of(rows: &[VaultRow], keep: usize) -> Result<(Vec<String>, Vec<String>)
     let (mut tags, mut shared): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for (n, row) in order.into_iter().enumerate() {
         for t in tags_of(row) {
-            if n > 0 && t.trim().eq_ignore_ascii_case(super::leases::TEST_TAG) {
+            if n > 0 && t.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) {
                 continue;
             }
             if !tags.contains(&t) {

@@ -21,16 +21,50 @@ class FakeSocket {
 
 let lastSocket: FakeSocket = null;
 let lastCall: { url: string; headers: Record<string, string> | null } = null;
+let lastUrl: string = null;
 
 const cmd = (fields: Record<string, unknown>) => fields as unknown as WSCommandType;
 
 vi.mock("@/util/wsutil", () => ({
     newWebSocket: (url: string, headers: Record<string, string> | null) => {
         lastCall = { url, headers };
+        lastUrl = url;
         lastSocket = new FakeSocket();
         return lastSocket;
     },
 }));
+
+describe("WSControl window identity", () => {
+    it("names the CEF window on a host connection", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, {
+            authKey: "k",
+            windowLabel: "window-pool-7",
+        });
+        ws.connectNow("test");
+        expect(lastUrl).toContain("/ws?tabid=tab");
+        expect(lastUrl).toContain("windowLabel=window-pool-7");
+    });
+
+    it("does not name a window on a web-host connection", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        ws.connectNow("test");
+        expect(lastUrl).not.toContain("windowLabel");
+    });
+
+    it("reconnects with the new label when a pane-pool floater is renamed", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, {
+            authKey: "k",
+            windowLabel: "floating-pool-1",
+        });
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        ws.updateWindowLabel("floating-abc");
+        expect(lastSocket.closed).toBe(1);
+        ws.open = false;
+        ws.connectNow("test");
+        expect(lastUrl).toContain("windowLabel=floating-abc");
+    });
+});
 
 describe("WSControl stream liveness", () => {
     it("closes a stream that has sent nothing for two minutes instead of pinging into it", () => {

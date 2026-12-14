@@ -262,6 +262,12 @@ declare global {
          *  `{ cancelled: true }`. `links_only` writes a `.vault` file of the linked entries
          *  alone, with no value in it. */
         vaultExport?(args: { ids?: string[]; passphrase?: string; default_name?: string; format?: "vault" | "kdbx" | "csv" | "json"; links_only?: boolean; pick_id?: string; confirmed?: boolean; cancel?: boolean }): Promise<unknown>;
+        /** Back up the Vault key to a `.vaultkey` file: with no `pick_id` the host asks where to
+         *  save and answers the place; with one and the passphrase srv writes the backup there. */
+        vaultKeyBackup?(args: { passphrase?: string; default_name?: string; pick_id?: string; cancel?: boolean }): Promise<unknown>;
+        /** Restore the Vault key from a `.vaultkey` backup: with no `pick_id` the host asks which
+         *  file; with one and the passphrase srv checks it against the sealed data and installs it. */
+        vaultKeyRestore?(args: { pick_id?: string; passphrase?: string; cancel?: boolean }): Promise<unknown>;
         /** Import from a `.vault` file: with no `pick_id` the host asks which file;
          *  with one it reads the same file again with `passphrase`. */
         vaultImport?(args: { pick_id?: string; passphrase?: string; mapping?: unknown; choose_key_file?: boolean; clear_key_file?: boolean }): Promise<unknown>;

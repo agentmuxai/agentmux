@@ -164,6 +164,7 @@
 /api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open
+/api/v1/agent/move-in	everyone	open
 /api/v1/agent/move_status	everyone	open
 /api/v1/agent/mute-quiet	everyone	open
 /api/v1/agent/open	everyone	open
@@ -196,6 +197,7 @@
 /api/v1/agent/start	everyone	open
 /api/v1/agent/status	everyone	open
 /api/v1/agent/stop	everyone	open
+/api/v1/agent/supervisor	everyone	open
 /api/v1/agent/takeover	everyone	open
 /api/v1/agent/tool-chunk	everyone	open
 /api/v1/agent/unhide	everyone	open
@@ -272,18 +274,23 @@
 /api/v1/message-flow	everyone	open
 /api/v1/message-stats	everyone	open
 /api/v1/model/x/x	everyone	open
-/api/v1/move-in/	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/create	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/domains	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/domains/edit	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/ingest	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/inventory	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/more	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/status	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/stores	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/team	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/team/edit	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
-/api/v1/move-in/undo	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Ask a native agent or your leader to run Move in, or open the Move in pane on the host.
+/api/v1/move-in/	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/create	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/domains	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/domains/edit	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/dream	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/dream/action	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/dreams	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/ingest	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/inventory	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/more	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/ongoing	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/status	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/stores	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/team	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/team/edit	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/undo	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/vault/action	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
 /api/v1/muxspect/background-tasks	everyone	open
 /api/v1/muxspect/browsers	everyone	open
 /api/v1/muxspect/conversations	everyone	open
@@ -390,7 +397,6 @@
 /api/v1/vault/history	everyone	open
 /api/v1/vault/import	everyone	open
 /api/v1/vault/import_batch	everyone	open
-/api/v1/vault/lease	everyone	open
 /api/v1/vault/list	everyone	open
 /api/v1/vault/merge	everyone	open
 /api/v1/vault/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.

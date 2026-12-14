@@ -42,7 +42,7 @@ fn limited_panes(state: &AppState, blocks: &[Block], now_ms: u64) -> Vec<(String
         .iter()
         .filter_map(|b| {
             let u = unavailable_of_block(&state.mstore, Some(&state.identity_store), &b.oid, now_ms)?;
-            if u.state != AgentState::Limited || u.title == crate::agents::failure::ROUTE_CREDITS_TITLE {
+            if u.state != AgentState::Limited || u.title == crate::agents::failure::ROUTE_CREDITS_TITLE || u.code == crate::agents::failure::FailureClass::AccountRefused {
                 return None;
             }
             let id = obj::meta_get_string(&b.meta, "agentId", "");

@@ -304,6 +304,7 @@ impl AcpController {
                     }
                     inner.stdin_tx = None;
                     inner.current_pid = None;
+                    inner.agy_vertex = None;
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
 
@@ -345,6 +346,8 @@ impl AcpController {
                     }
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
+                    // The Vertex token endpoint serves only while the harness lives.
+                    inner.agy_vertex = None;
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     let in_container = inner.in_container;
                     drop(inner);
