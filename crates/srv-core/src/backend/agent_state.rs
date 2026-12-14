@@ -125,8 +125,10 @@ pub struct StateInputs<'a> {
 /// a turn that runs is evidence the agent can work. Then a usage limit that
 /// hasn't reset (or whose reset isn't known) is `limited`, and a refused
 /// sign-in `signed_out`, whatever the process state: anything started on that
-/// account fails the same way. Other failure classes are transient and don't
-/// change the state. The `subprocess` controller runs one process per turn, so
+/// account fails the same way. So does an account the provider refused (no
+/// license, not eligible): `limited`, with no reset, that an account move ends
+/// (it is no sign-out: signing in again changes nothing). Other failure classes
+/// are transient and don't change the state. The `subprocess` controller runs one process per turn, so
 /// its process exiting cleanly between turns is `idle`, not `stopped`.
 pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
     let per_turn_process = match inputs.controller_type {
@@ -145,6 +147,7 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
             return Some(AgentState::Limited);
         }
         Some((FailureClass::Auth, _)) => return Some(AgentState::SignedOut),
+        Some((FailureClass::AccountRefused, _)) => return Some(AgentState::Limited),
         _ => {}
     }
     match inputs.process_status {
@@ -242,6 +245,7 @@ impl Unavailable {
             return "Route out of credits".to_string();
         }
         match (self.state, self.resets_at_ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))) {
+            _ if self.code == FailureClass::AccountRefused => "Account refused".to_string(),
             (AgentState::SignedOut, _) => "Needs sign-in".to_string(),
             (_, Some(t)) => format!("Out of quota until {}", t.with_timezone(&chrono::Local).format("%a %-I:%M %p")),
             (_, None) => "Out of quota".to_string(),
@@ -664,7 +668,7 @@ mod tests {
     fn a_limit_or_a_refused_sign_in_wins_over_the_process_but_not_over_a_turn() {
         let now = 1_000;
         let resets = [None, Some(now - 1), Some(now), Some(now + 1)];
-        let classes = [FailureClass::UsageLimit, FailureClass::Auth, FailureClass::RateLimited, FailureClass::Network];
+        let classes = [FailureClass::UsageLimit, FailureClass::Auth, FailureClass::AccountRefused, FailureClass::RateLimited, FailureClass::Network];
         for controller in [BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS] {
             for process in [STATUS_RUNNING, STATUS_INIT, STATUS_DONE] {
                 for exit_code in [0, 1] {
@@ -679,6 +683,7 @@ mod tests {
                                 (FailureClass::UsageLimit, None) => Some(AgentState::Limited),
                                 (FailureClass::UsageLimit, Some(r)) if r > now => Some(AgentState::Limited),
                                 (FailureClass::Auth, _) => Some(AgentState::SignedOut),
+                                (FailureClass::AccountRefused, _) => Some(AgentState::Limited),
                                 _ => plain,
                             };
                             assert_eq!(decide(&failed), expected, "{controller} {process} exit {exit_code} {class:?} {reset:?}");
@@ -713,6 +718,9 @@ mod tests {
             account_id: None,
         };
         assert_eq!(u(AgentState::Limited, None).reason(), "Out of quota");
+        let mut refused = u(AgentState::Limited, None);
+        refused.code = FailureClass::AccountRefused;
+        assert_eq!(refused.reason(), "Account refused");
         assert!(u(AgentState::Limited, Some(1_792_886_400_000)).reason().starts_with("Out of quota until "));
         assert_eq!(u(AgentState::SignedOut, None).reason(), "Needs sign-in");
         let mut credits = u(AgentState::Limited, Some(1_792_886_400_000));

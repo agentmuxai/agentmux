@@ -78,7 +78,7 @@ fn candidates(state: &AppState) -> Vec<(String, String)> {
 pub(super) fn failed_on_its_account(block: &obj::Block) -> bool {
     use crate::agents::failure::FailureClass;
     match crate::backend::agent_state::failure_of_block(block) {
-        Some(f) if f.code == FailureClass::Auth => true,
+        Some(f) if matches!(f.code, FailureClass::Auth | FailureClass::AccountRefused) => true,
         Some(f) if f.code == FailureClass::UsageLimit => f.resets_at_ms.is_none_or(|at| at > agentmux_common::time::now_ms_u64()),
         _ => false,
     }

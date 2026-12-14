@@ -171,8 +171,8 @@ pub fn decide(status: &AgentStatus, intent: Intent, hands_over_work: impl FnOnce
             (Availability::NotRunning { .. }, _) => Decision::Drop,
             _ => Decision::Attach,
         },
-        // The text waits for a process, for a limit that has a known reset to pass, for a sign-in, and for
-        // the API (spec D1). A limit with no known reset does not hold it: like a message, it is tried and
+        // The text waits for a process, for a limit that has a known reset to pass, for a sign-in, for an
+        // account move (a refused account), and for the API (spec D1). A limit with no known reset does not hold it: like a message, it is tried and
         // finds out. That the agent is between turns is the caller's check.
         Intent::HeldInput => match status.availability {
             // A process that exited under a controller is restarted by the text (the persistent
@@ -180,6 +180,7 @@ pub fn decide(status: &AgentStatus, intent: Intent, hands_over_work: impl FnOnce
             Availability::NotRunning { .. } if !status.controller => Decision::Wait { reason: WaitReason::NotRunning, until_ms: None },
             Availability::Limited { resets_at_ms: Some(reset), .. } => Decision::Wait { reason: WaitReason::UsageLimit, until_ms: Some(reset) },
             Availability::SignedOut { .. } => Decision::Wait { reason: WaitReason::NeedsLogin, until_ms: None },
+            Availability::Refused { .. } => Decision::Wait { reason: WaitReason::UsageLimit, until_ms: None },
             _ if !status.api.lets_input_go() => Decision::WaitApi,
             _ => Decision::Deliver,
         },
@@ -191,7 +192,7 @@ pub fn decide(status: &AgentStatus, intent: Intent, hands_over_work: impl FnOnce
         Intent::Lease { aimed_at_agent, now_ms } => {
             let (since_ms, resets_at_ms) = match status.availability {
                 Availability::Limited { resets_at_ms, since_ms } => (since_ms, resets_at_ms),
-                Availability::SignedOut { since_ms } => (since_ms, None),
+                Availability::SignedOut { since_ms } | Availability::Refused { since_ms } => (since_ms, None),
                 _ => return Decision::Renew,
             };
             let for_long = now_ms.saturating_sub(since_ms) >= UNAVAILABLE_LEASE_AFTER_MS;
