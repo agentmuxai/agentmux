@@ -294,6 +294,7 @@ pub(crate) mod prompt_realm;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;
+pub(crate) mod move_in_agent;
 pub(crate) mod move_in_handlers;
 mod move_in_routes;
 pub(crate) mod vault_source;

@@ -1,0 +1,653 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The Move in MuxAPI actions (SPEC_MOVE_IN_MIGRATION_2026_12_11.md §15): the `MoveIn` tool's five actions,
+//! served by the host's route so a native or container agent asks the host to do the reads and writes. Each
+//! action calls the same handler the panel calls. The person is asked in the agent's pane where the panel
+//! would ask (a dry run's consent once, each costed step of `run`, and `undo`), and the answer is kept with
+//! the plan it was given for. A container agent reaches this route on the host it is attached to, which is
+//! the person's own host; there is no way to aim an action at another machine.
+
+use std::path::Path;
+
+use axum::body::to_bytes;
+use axum::extract::{Extension, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::backend::base::get_mux_data_dir;
+use crate::backend::move_in::{inventory, plan, team};
+use crate::sagas::agent_notice::{self, Go, Kind, Notice, Outcome, Waiver};
+use crate::server::app_api::agent_block::agent_blocks_by_uid;
+use crate::server::app_api::agent_spawn;
+use crate::server::caller::Caller;
+use crate::server::move_in_handlers::{
+    self, CreateBody, DomainsBody, DomainsEditBody, DreamBody, DreamsBody, DryRunBody, IngestBody, StatusBody,
+    TeamBody, TeamEditBody, UndoBody,
+};
+use crate::server::AppState;
+
+/// What the `MoveIn` tool sends. Every field is optional except `action`; each action reads only what it needs.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ActionBody {
+    action: String,
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default)]
+    tools: Vec<String>,
+    #[serde(default)]
+    extra_folders: Vec<String>,
+    #[serde(default)]
+    exclusions: Vec<String>,
+    #[serde(default)]
+    model: bool,
+    #[serde(default)]
+    domain_edits: Vec<Value>,
+    #[serde(default)]
+    team_edits: Vec<Value>,
+    #[serde(default)]
+    dream: bool,
+    #[serde(default)]
+    keep_agents: bool,
+    #[serde(default)]
+    user_instruction: String,
+    #[serde(default)]
+    reason: String,
+    /// This agent's own block id (the MCP context): where the approval card is shown.
+    #[serde(default)]
+    block_id: String,
+}
+
+/// Who asked, and where the person is asked.
+struct Asker {
+    agent_id: String,
+    name: String,
+    block_id: String,
+    requested_by: String,
+    reason: String,
+}
+
+impl Asker {
+    fn resolve(state: &AppState, caller: Option<&Caller>, block_id: &str, reason: &str) -> Result<Self, Response> {
+        let uid = caller
+            .and_then(|c| c.uid())
+            .map(str::to_string)
+            .ok_or_else(|| fail(StatusCode::FORBIDDEN, "Move in is an agent action: it needs the agent's own token"))?;
+        let def = state
+            .mstore
+            .agent_def_get(&uid)
+            .ok()
+            .flatten()
+            .ok_or_else(|| fail(StatusCode::NOT_FOUND, "the agent this token names is no longer here"))?;
+        let blocks = agent_blocks_by_uid(&state.mstore, &def.id).unwrap_or_default();
+        let own = if block_id.trim().is_empty() {
+            blocks.first().map(|b| b.block.oid.clone())
+        } else {
+            blocks.iter().find(|b| b.block.oid.as_str() == block_id.trim()).map(|b| b.block.oid.clone())
+        };
+        let block_id = own.ok_or_else(|| {
+            fail(
+                StatusCode::CONFLICT,
+                "Move in asks the person in your agent pane, and this agent has no open pane: open it in a pane and retry",
+            )
+        })?;
+        let slug = if def.slug.trim().is_empty() { def.id.clone() } else { def.slug.clone() };
+        Ok(Self {
+            agent_id: def.id.clone(),
+            name: def.name.clone(),
+            block_id,
+            requested_by: format!("{} ({})", def.name, slug),
+            reason: reason.trim().to_string(),
+        })
+    }
+
+    /// Ask the person in this agent's pane, unless their own turn asked for it. Returns the outcome and
+    /// whether it lets the action run, with how the answer was given.
+    async fn ask(&self, state: &AppState, user_instruction: &str, headline: &str, body: String) -> (Outcome, bool, &'static str) {
+        let waived = waived_for(state, &self.block_id, user_instruction);
+        let notice = Notice {
+            kind: Kind::MoveIn,
+            block_id: self.block_id.clone(),
+            agent_id: self.agent_id.clone(),
+            agent: self.name.clone(),
+            connection: String::new(),
+            headline: headline.to_string(),
+            body,
+            quote: if self.reason.is_empty() { String::new() } else { one_line(&self.reason, 300) },
+            always_label: String::new(),
+            waived,
+        };
+        let st = state.clone();
+        let block = self.block_id.clone();
+        let outcome = agent_notice::announce(state, notice, move || agent_spawn::requester_here(&st, &block)).await;
+        let (approved, via) = answer_of(outcome);
+        (outcome, approved, via)
+    }
+}
+
+/// The agent's own words, one line, at most `max` characters (as the notice card quotes them).
+fn one_line(text: &str, max: usize) -> String {
+    let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= max {
+        return clean;
+    }
+    let mut clipped: String = clean.chars().take(max.saturating_sub(1)).collect();
+    clipped.push('…');
+    clipped
+}
+
+/// When the person's own current turn asked for the action, no card is shown (the `QuitSelf` rule).
+fn waived_for(state: &AppState, block_id: &str, user_instruction: &str) -> Option<Waiver> {
+    if user_instruction.trim().is_empty() {
+        return None;
+    }
+    let provenance = crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_provenance());
+    crate::sagas::self_quit::gate(provenance.as_ref(), user_instruction).ok().map(|_| Waiver::UserTurn)
+}
+
+/// Whether the person's answer lets the action run, and how it was given.
+fn answer_of(outcome: Outcome) -> (bool, &'static str) {
+    match outcome {
+        Outcome::Go(Go::Waived(Waiver::UserTurn)) => (true, "user_turn"),
+        Outcome::Go(Go::Waived(Waiver::Setting)) => (true, "setting"),
+        Outcome::Go(Go::Granted) => (true, "always"),
+        Outcome::Go(Go::Headless) => (true, "headless"),
+        Outcome::Go(Go::Deadline) => (true, "deadline"),
+        Outcome::Go(Go::Now) => (true, "now"),
+        Outcome::Go(Go::Always) => (true, "always"),
+        Outcome::Stopped => (false, "stopped"),
+        Outcome::Gone => (false, "gone"),
+    }
+}
+
+fn fail(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "ok": false, "error": message }))).into_response()
+}
+
+/// A step handler's answer as JSON; a non-success answer is passed back exactly as the panel receives it.
+async fn step_json(response: Response) -> Result<Value, Response> {
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.map_err(|e| {
+        fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the step's answer could not be read: {e}"))
+    })?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|e| {
+        fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the step answered HTTP {status} but not with JSON ({e})"))
+    })?;
+    if !status.is_success() {
+        let message = value["error"].as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
+        return Err(fail(status, &message));
+    }
+    Ok(value)
+}
+
+fn parse<T: serde::de::DeserializeOwned + Default>(value: Value) -> Result<T, Response> {
+    serde_json::from_value(value).map_err(|e| fail(StatusCode::BAD_REQUEST, &format!("MoveIn: {e}")))
+}
+
+fn record_approval(
+    data_dir: &Path,
+    plan_id: &str,
+    asker: &Asker,
+    action: &str,
+    approved: bool,
+    via: &str,
+    detail: Value,
+) {
+    let approval = plan::Approval {
+        action: action.to_string(),
+        at_ms: agentmux_common::time::now_ms(),
+        requested_by: asker.requested_by.clone(),
+        outcome: if approved { "approved" } else { "refused" }.to_string(),
+        via: via.to_string(),
+        detail,
+    };
+    if let Err(e) = plan::append_approval(data_dir, plan_id, &approval) {
+        tracing::warn!(plan_id, action, error = %e, "move-in: the approval could not be recorded");
+    }
+}
+
+/// The person's stop or closed pane, as the action's answer and the approval log's refusal.
+fn refused_by_person(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, outcome: Outcome, via: &str, detail: Value) -> Response {
+    if !plan_id.is_empty() {
+        record_approval(data_dir, plan_id, asker, action, false, via, detail);
+    }
+    let message = match outcome {
+        Outcome::Stopped => "the person stopped it, so nothing was done",
+        Outcome::Gone => "your pane was closed before the person answered, so nothing was done",
+        _ => "the person stopped it, so nothing was done",
+    };
+    fail(StatusCode::FORBIDDEN, message)
+}
+
+/// The stores a dry run reads, in words for the person's consent card.
+fn describe_consent(consent: &plan::Consent) -> String {
+    let stores = if consent.tools.is_empty() {
+        "every detected store".to_string()
+    } else {
+        consent.tools.join(", ")
+    };
+    let folders = if consent.extra_folders.is_empty() {
+        "no extra folders".to_string()
+    } else {
+        format!("extra folders: {}", consent.extra_folders.join(", "))
+    };
+    let exclusions = if consent.exclusions.is_empty() {
+        String::new()
+    } else {
+        format!("; never read: {}", consent.exclusions.join(", "))
+    };
+    format!(
+        "Reads {stores} and {folders}{exclusions}. Sources are only read, never changed. Model use is {}.",
+        if consent.model { "on (for labelling and memory drafts later)" } else { "off" }
+    )
+}
+
+/// Whether the person already gave this exact consent for the last dry run (§15: "consent once, if not already given").
+fn consent_already_given(data_dir: &Path, consent: &plan::Consent) -> Option<String> {
+    let last = plan::last_plan_id(data_dir)?;
+    let inventory = plan::read(data_dir, &last)?;
+    (&inventory.consent == consent).then_some(last)
+}
+
+/// The costed steps of `run`, in words for the person's approval card, before anything is imported.
+fn import_card_body(plan_id: &str, inv: &inventory::Inventory, approved_agents: Option<usize>) -> String {
+    let mb = inv.summary.bytes as f64 / (1024.0 * 1024.0);
+    let agents = match approved_agents {
+        Some(n) => format!("make {n} approved agents ready"),
+        None => "propose the team and make its approved agents ready".to_string(),
+    };
+    format!(
+        "Plan {plan_id}: import {} sessions ({mb:.1} MB) into AgentMux and {agents}. No model is used in this step.",
+        inv.summary.sessions
+    )
+}
+
+/// The dreaming jobs' estimates, in words for the person's cost card.
+fn dream_card_body(dreaming: &Value) -> String {
+    let route = dreaming["route"]["label"]
+        .as_str()
+        .or_else(|| dreaming["route"]["model"].as_str())
+        .unwrap_or("the configured Dreams route")
+        .to_string();
+    let mut out = format!("Dreams route: {route}.");
+    for job in dreaming["jobs"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let name = job["agentName"].as_str().unwrap_or("an agent");
+        let reason = job["reason"].as_str().unwrap_or("");
+        if !reason.trim().is_empty() {
+            out.push_str(&format!(" {name}: held ({reason})."));
+            continue;
+        }
+        let est = &job["estimate"];
+        let sessions = est["sessionsFound"].as_u64().unwrap_or(0);
+        let tokens = est["tokens"].as_u64().unwrap_or(0);
+        let passes = est["passes"].as_u64().unwrap_or(0);
+        let cost = match (est["costLowUsd"].as_f64(), est["costHighUsd"].as_f64()) {
+            (Some(low), Some(high)) => format!("about ${low:.2}–${high:.2}"),
+            _ => "no dollar price on this route".to_string(),
+        };
+        out.push_str(&format!(
+            " {name}: {sessions} sessions, {tokens} tokens, {passes} passes, {cost}."
+        ));
+    }
+    out
+}
+
+/// `POST /api/v1/agent/move-in`: the `MoveIn` MuxAPI tool's single action route (§15). Served to every agent,
+/// native and container alike, by the host that holds the histories; container requests are carried out on that
+/// host, never inside the container.
+pub(crate) async fn handle_move_in_action(
+    State(state): State<AppState>,
+    caller: Option<Extension<Caller>>,
+    Json(body): Json<ActionBody>,
+) -> Response {
+    let action = body.action.trim().to_string();
+    let data_dir = get_mux_data_dir();
+    let asker = match Asker::resolve(&state, caller.as_ref().map(|e| &e.0), &body.block_id, &body.reason) {
+        Ok(asker) => asker,
+        Err(response) => return response,
+    };
+    match action.as_str() {
+        "inventory" => inventory_action(&state, &data_dir, &asker, &body).await,
+        "plan" => plan_action(&state, &data_dir, &body).await,
+        "run" => run_action(&state, &data_dir, &asker, &body).await,
+        "status" => status_action(&state, &body).await,
+        "undo" => undo_action(&state, &data_dir, &asker, &body).await,
+        "" => fail(StatusCode::BAD_REQUEST, "MoveIn needs action: inventory, plan, run, status or undo"),
+        other => fail(StatusCode::BAD_REQUEST, &format!("MoveIn: unknown action {other:?}; use inventory, plan, run, status or undo")),
+    }
+}
+
+async fn inventory_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &ActionBody) -> Response {
+    let consent = plan::Consent {
+        model: body.model,
+        tools: body.tools.clone(),
+        extra_folders: body.extra_folders.clone(),
+        exclusions: body.exclusions.clone(),
+    };
+    let mut via = "existing_consent";
+    let prior = consent_already_given(data_dir, &consent);
+    if prior.is_none() {
+        let (outcome, approved, answer_via) = asker
+            .ask(state, &body.user_instruction, "Move in: read your history for a dry run?", describe_consent(&consent))
+            .await;
+        if !approved {
+            return refused_by_person(data_dir, "", asker, "inventory", outcome, answer_via, Value::Null);
+        }
+        via = answer_via;
+    }
+    let dry = match parse::<DryRunBody>(json!({
+        "tools": body.tools.clone(),
+        "extraFolders": body.extra_folders.clone(),
+        "exclusions": body.exclusions.clone(),
+        "model": body.model,
+    })) {
+        Ok(dry) => dry,
+        Err(response) => return response,
+    };
+    let value = match step_json(move_in_handlers::handle_inventory(State(state.clone()), Json(dry)).await).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let plan_id = value["inventory"]["planId"].as_str().unwrap_or_default().to_string();
+    if !plan_id.is_empty() {
+        let mut detail = serde_json::to_value(&consent).unwrap_or(Value::Null);
+        if let Some(prev) = prior {
+            detail["consentFrom"] = json!(prev);
+        }
+        record_approval(data_dir, &plan_id, asker, "inventory", true, via, detail);
+    }
+    Json(json!({ "ok": true, "action": "inventory", "planId": plan_id, "inventory": value.get("inventory"), "plan": value.get("plan") })).into_response()
+}
+
+async fn plan_action(state: &AppState, data_dir: &Path, body: &ActionBody) -> Response {
+    let plan_id = match move_in_handlers::plan_id_of(data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let domains_body = match parse::<DomainsBody>(json!({ "planId": plan_id })) {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    let mut domains = match step_json(move_in_handlers::handle_domains(State(state.clone()), Json(domains_body)).await).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    for edit in &body.domain_edits {
+        let edit_body = match parse::<DomainsEditBody>(json!({ "planId": plan_id, "edit": edit })) {
+            Ok(b) => b,
+            Err(response) => return response,
+        };
+        domains = match step_json(move_in_handlers::handle_domains_edit(State(state.clone()), Json(edit_body)).await).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    }
+    let team_body = match parse::<TeamBody>(json!({ "planId": plan_id })) {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    let mut team_value = match step_json(move_in_handlers::handle_team(State(state.clone()), Json(team_body)).await).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    for edit in &body.team_edits {
+        let edit_body = match parse::<TeamEditBody>(json!({ "planId": plan_id, "edit": edit })) {
+            Ok(b) => b,
+            Err(response) => return response,
+        };
+        team_value = match step_json(move_in_handlers::handle_team_edit(State(state.clone()), Json(edit_body)).await).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+    }
+    Json(json!({
+        "ok": true,
+        "action": "plan",
+        "planId": plan_id,
+        "domains": domains.get("domains"),
+        "team": team_value.get("team"),
+    }))
+    .into_response()
+}
+
+async fn run_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &ActionBody) -> Response {
+    let plan_id = match move_in_handlers::plan_id_of(data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let Some(inventory) = plan::read(data_dir, &plan_id) else {
+        return fail(StatusCode::BAD_REQUEST, "that plan could not be read");
+    };
+    if body.dream && !inventory.consent.model {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "model use was not turned on for this dry run; run the inventory action again with model: true",
+        );
+    }
+    let approved = plan::read_team(data_dir, &plan_id)
+        .ok()
+        .flatten()
+        .map(|t: team::TeamState| t.agents.iter().filter(|a| a.included).count());
+    let ask_body = import_card_body(&plan_id, &inventory, approved);
+    let (outcome, approved_import, via) = asker
+        .ask(state, &body.user_instruction, "Move in: import your history and set up your agents?", ask_body)
+        .await;
+    let import_detail = json!({ "stage": "import_and_create", "sessions": inventory.summary.sessions, "bytes": inventory.summary.bytes });
+    if !approved_import {
+        return refused_by_person(data_dir, &plan_id, asker, "run", outcome, via, import_detail);
+    }
+    let (ingest_value, domains_value, team_value, ready_value) = match import_and_create(state, &plan_id).await {
+        Ok(values) => values,
+        Err(response) => return response,
+    };
+    let made = ready_value["ready"]["agents"].as_array().map(|a| a.len()).unwrap_or(0);
+    record_approval(
+        data_dir,
+        &plan_id,
+        asker,
+        "run",
+        true,
+        via,
+        json!({ "stage": "import_and_create", "sessions": inventory.summary.sessions, "bytes": inventory.summary.bytes, "agents": made }),
+    );
+    let mut answer = json!({
+        "ok": true,
+        "action": "run",
+        "planId": plan_id,
+        "ingest": ingest_value.get("report"),
+        "domains": domains_value.get("domains"),
+        "team": team_value.get("team"),
+        "ready": ready_value.get("ready"),
+    });
+    if body.dream {
+        match run_dreams(state, data_dir, asker, body, &plan_id).await {
+            Ok(extra) => {
+                if let (Some(answer), Some(extra)) = (answer.as_object_mut(), extra.as_object()) {
+                    for (key, value) in extra {
+                        answer.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            Err(response) => return response,
+        }
+    }
+    Json(answer).into_response()
+}
+
+/// The import and agent-creation half of `run`, through the panel's own handlers in order. Each step is
+/// idempotent: a second `run` continues from what the plan already has.
+async fn import_and_create(state: &AppState, plan_id: &str) -> Result<(Value, Value, Value, Value), Response> {
+    let ingest_body = parse::<IngestBody>(json!({ "planId": plan_id }))?;
+    let ingest_value = step_json(move_in_handlers::handle_ingest(State(state.clone()), Json(ingest_body)).await).await?;
+    let domains_body = parse::<DomainsBody>(json!({ "planId": plan_id }))?;
+    let domains_value = step_json(move_in_handlers::handle_domains(State(state.clone()), Json(domains_body)).await).await?;
+    let team_body = parse::<TeamBody>(json!({ "planId": plan_id }))?;
+    let team_value = step_json(move_in_handlers::handle_team(State(state.clone()), Json(team_body)).await).await?;
+    let create_body = parse::<CreateBody>(json!({ "planId": plan_id }))?;
+    let ready_value = step_json(move_in_handlers::handle_create(State(state.clone()), Json(create_body)).await).await?;
+    Ok((ingest_value, domains_value, team_value, ready_value))
+}
+
+/// The `dream: true` half of `run`: estimate each pass, ask the person with the cost, then queue them. The
+/// returned object is merged into `run`'s answer; a stop at the cost card keeps the agents it made.
+async fn run_dreams(state: &AppState, data_dir: &Path, asker: &Asker, body: &ActionBody, plan_id: &str) -> Result<Value, Response> {
+    let dreams_body = parse::<DreamsBody>(json!({ "planId": plan_id }))?;
+    let dreams_value = step_json(move_in_handlers::handle_dreams(State(state.clone()), Json(dreams_body)).await).await?;
+    let dreaming = dreams_value.get("dreaming").cloned().unwrap_or(Value::Null);
+    if dreaming.is_null() {
+        return Err(fail(StatusCode::BAD_REQUEST, "there are no memory passes for this plan"));
+    }
+    let cost_body = dream_card_body(&dreaming);
+    let (_, approved_dream, dream_via) = asker
+        .ask(state, &body.user_instruction, "Move in: run memory passes for your agents?", cost_body.clone())
+        .await;
+    let dream_detail = json!({ "stage": "dreams", "estimate": cost_body });
+    if !approved_dream {
+        record_approval(data_dir, plan_id, asker, "run", false, dream_via, dream_detail);
+        return Ok(json!({
+            "dreaming": null,
+            "dreamingStopped": true,
+            "note": "the person stopped the memory passes; the agents were created and no passes were started",
+        }));
+    }
+    let dream_body = parse::<DreamBody>(json!({ "planId": plan_id, "proposedId": "" }))?;
+    let started = step_json(move_in_handlers::handle_dream(State(state.clone()), Json(dream_body)).await).await?;
+    record_approval(
+        data_dir,
+        plan_id,
+        asker,
+        "run",
+        true,
+        dream_via,
+        json!({ "stage": "dreams", "estimate": cost_body, "started": started.get("started"), "skipped": started.get("skipped") }),
+    );
+    Ok(json!({
+        "dreaming": started.get("dreaming").cloned().unwrap_or(Value::Null),
+        "started": started.get("started").cloned().unwrap_or(json!([])),
+        "skipped": started.get("skipped").cloned().unwrap_or(json!([])),
+    }))
+}
+
+async fn status_action(state: &AppState, body: &ActionBody) -> Response {
+    let status_body = match parse::<StatusBody>(json!({ "planId": body.plan_id })) {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    match step_json(move_in_handlers::handle_status(State(state.clone()), Json(status_body)).await).await {
+        Ok(value) => {
+            let mut answer = value;
+            if let Some(obj) = answer.as_object_mut() {
+                obj.insert("action".to_string(), json!("status"));
+            }
+            Json(answer).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn undo_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &ActionBody) -> Response {
+    let plan_id = match move_in_handlers::plan_id_of(data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let card_body = format!(
+        "Remove what Move in plan {plan_id} made: the agents it created and the folders it made, and undo its memory passes. Your own folders, the imported sessions and your source tools stay. {}",
+        if body.keep_agents { "The created agents are kept (stopped)." } else { "The created agents are removed with their folded history." }
+    );
+    let (outcome, approved, via) = asker
+        .ask(state, &body.user_instruction, "Move in: undo this plan?", card_body)
+        .await;
+    let detail = json!({ "keepAgents": body.keep_agents });
+    if !approved {
+        return refused_by_person(data_dir, &plan_id, asker, "undo", outcome, via, detail);
+    }
+    let undo_body = match parse::<UndoBody>(json!({ "planId": plan_id, "keepAgents": body.keep_agents })) {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    let value = match step_json(move_in_handlers::handle_undo(State(state.clone()), Json(undo_body)).await).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    record_approval(data_dir, &plan_id, asker, "undo", true, via, detail);
+    let mut answer = value;
+    if let Some(obj) = answer.as_object_mut() {
+        obj.insert("action".to_string(), json!("undo"));
+    }
+    Json(answer).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_person_s_answer_is_recorded_as_approved_or_refused_with_how_it_was_given() {
+        assert_eq!(answer_of(Outcome::Go(Go::Waived(Waiver::UserTurn))), (true, "user_turn"));
+        assert_eq!(answer_of(Outcome::Go(Go::Now)), (true, "now"));
+        assert_eq!(answer_of(Outcome::Go(Go::Deadline)), (true, "deadline"));
+        assert_eq!(answer_of(Outcome::Go(Go::Headless)), (true, "headless"));
+        assert_eq!(answer_of(Outcome::Stopped), (false, "stopped"));
+        assert_eq!(answer_of(Outcome::Gone), (false, "gone"));
+    }
+
+    #[test]
+    fn the_consent_card_names_stores_folders_exclusions_and_model_use() {
+        let consent = plan::Consent {
+            model: true,
+            tools: vec!["claude_code".into()],
+            extra_folders: vec!["C:/code/demo".into()],
+            exclusions: vec!["*.tmp".into()],
+        };
+        let said = describe_consent(&consent);
+        assert!(said.contains("claude_code") && said.contains("C:/code/demo") && said.contains("*.tmp"), "{said}");
+        assert!(said.contains("Model use is on"), "{said}");
+        let none = describe_consent(&plan::Consent::default());
+        assert!(none.contains("every detected store") && none.contains("Model use is off"), "{none}");
+    }
+
+    #[test]
+    fn the_dream_card_carries_the_estimate_and_any_hold_reason() {
+        let dreaming = json!({
+            "route": { "label": "claude-sonnet-5-5" },
+            "jobs": [
+                { "agentName": "Webby", "estimate": { "sessionsFound": 2, "tokens": 1200, "passes": 1, "costLowUsd": 0.02, "costHighUsd": 0.05 }, "reason": null },
+                { "agentName": "Booky", "estimate": { "sessionsFound": 0, "tokens": 0, "passes": 0 }, "reason": "this domain is private" }
+            ]
+        });
+        let said = dream_card_body(&dreaming);
+        assert!(said.contains("claude-sonnet-5-5") && said.contains("Webby") && said.contains("$0.02–$0.05"), "{said}");
+        assert!(said.contains("Booky: held (this domain is private)"), "{said}");
+    }
+
+    #[test]
+    fn an_agent_s_words_on_the_card_are_one_clipped_line() {
+        assert_eq!(one_line("  one\ntwo   three ", 40), "one two three");
+        let clipped = one_line("abcdefghij", 5);
+        assert_eq!(clipped.chars().count(), 5);
+        assert!(clipped.ends_with('…'));
+    }
+
+    #[test]
+    fn an_approval_is_recorded_against_the_plan_with_who_asked_and_how() {
+        let dir = tempfile::tempdir().unwrap();
+        let asker = Asker {
+            agent_id: "ag-1".to_string(),
+            name: "Deephar".to_string(),
+            block_id: "blk".to_string(),
+            requested_by: "Deephar (deephar)".to_string(),
+            reason: String::new(),
+        };
+        record_approval(dir.path(), "p1", &asker, "inventory", true, "now", json!({ "model": true }));
+        let kept = plan::read_approvals(dir.path(), "p1").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].action, "inventory");
+        assert_eq!(kept[0].requested_by, "Deephar (deephar)");
+        assert_eq!((kept[0].outcome.as_str(), kept[0].via.as_str()), ("approved", "now"));
+        assert_eq!(kept[0].detail["model"], true);
+    }
+}

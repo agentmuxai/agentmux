@@ -35,6 +35,71 @@ pub const TEAM_JSON: &str = "team.json";
 pub const READY_JSON: &str = "ready.json";
 /// The dreaming jobs for the plan's created agents: each agent's scope, its estimate, and the latest pass (§10).
 pub const DREAMING_JSON: &str = "dreaming.json";
+/// The decisions the person gave the MuxAPI actions for this plan: who asked, what they allowed, and how the
+/// person answered (§15).
+pub const APPROVALS_JSON: &str = "approvals.json";
+
+/// The approval log's format version.
+pub const APPROVALS_VERSION: u32 = 1;
+
+/// One person's answer to a MuxAPI action, kept with the plan it was given for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Approval {
+    /// The action: `inventory`, `run` or `undo` (the actions that ask the person).
+    pub action: String,
+    /// When the person answered.
+    pub at_ms: i64,
+    /// The agent that asked, as the srv recorded it (its name and slug).
+    pub requested_by: String,
+    /// `approved` or `refused`.
+    pub outcome: String,
+    /// How the answer was given: `user_turn`, `now`, `deadline`, `headless`, `always`, `existing_consent`,
+    /// `stopped` or `gone`.
+    pub via: String,
+    /// What the person approved: the consent choices, or what the steps did.
+    #[serde(default)]
+    pub detail: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalLog {
+    pub version: u32,
+    #[serde(default)]
+    pub approvals: Vec<Approval>,
+}
+
+/// The approvals recorded against `plan_id`; a plan with none has an empty log.
+pub fn read_approvals(data_dir: &Path, plan_id: &str) -> Result<Vec<Approval>, String> {
+    let path = plan_dir(data_dir, plan_id).join(APPROVALS_JSON);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("the approvals could not be read: {e}")),
+    };
+    let log: ApprovalLog = serde_json::from_str(&text).map_err(|e| format!("the approvals could not be read: {e}"))?;
+    if log.version != APPROVALS_VERSION {
+        return Err(format!(
+            "the approvals were written by another version ({}); this build reads {APPROVALS_VERSION}",
+            log.version
+        ));
+    }
+    Ok(log.approvals)
+}
+
+/// Append one approval to the plan's log. Read, append and write as one step so two actions cannot lose one
+/// another's record.
+pub fn append_approval(data_dir: &Path, plan_id: &str, approval: &Approval) -> std::io::Result<()> {
+    static APPROVALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = APPROVALS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut approvals = read_approvals(data_dir, plan_id).map_err(std::io::Error::other)?;
+    approvals.push(approval.clone());
+    let dir = plan_dir(data_dir, plan_id);
+    std::fs::create_dir_all(&dir)?;
+    let log = ApprovalLog { version: APPROVALS_VERSION, approvals };
+    write_atomic(&dir.join(APPROVALS_JSON), serde_json::to_string_pretty(&log)?.as_bytes())
+}
 
 /// The plan format's version. A reader that finds another one refuses it rather than guessing.
 pub const PLAN_VERSION: u32 = 1;
@@ -442,5 +507,35 @@ mod tests {
             .filter(|n| n.ends_with(".part"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn approvals_are_kept_with_their_plan_and_none_are_invented_for_another() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_approvals(dir.path(), "p1").unwrap(), Vec::new());
+        let approval = Approval {
+            action: "run".to_string(),
+            at_ms: 123,
+            requested_by: "Deephar (deephar)".to_string(),
+            outcome: "approved".to_string(),
+            via: "now".to_string(),
+            detail: serde_json::json!({ "imported": 2 }),
+        };
+        append_approval(dir.path(), "p1", &approval).unwrap();
+        append_approval(dir.path(), "p1", &Approval { action: "undo".to_string(), ..approval.clone() }).unwrap();
+        let kept = read_approvals(dir.path(), "p1").unwrap();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0], approval);
+        assert_eq!(kept[1].action, "undo");
+        assert_eq!(read_approvals(dir.path(), "p2").unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn approvals_from_another_version_are_refused_rather_than_guessed() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = plan_dir(dir.path(), "p1");
+        std::fs::create_dir_all(&plan).unwrap();
+        std::fs::write(plan.join(APPROVALS_JSON), r#"{"version": 99, "approvals": []}"#).unwrap();
+        assert!(read_approvals(dir.path(), "p1").unwrap_err().contains("another version"));
     }
 }

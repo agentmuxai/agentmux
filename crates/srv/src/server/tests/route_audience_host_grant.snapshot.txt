@@ -164,6 +164,7 @@
 /api/v1/agent/message-receipt	open
 /api/v1/agent/migrate-ids	open
 /api/v1/agent/move	open
+/api/v1/agent/move-in	open
 /api/v1/agent/move_status	open
 /api/v1/agent/mute-quiet	open
 /api/v1/agent/open	open
