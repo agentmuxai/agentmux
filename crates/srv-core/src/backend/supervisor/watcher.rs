@@ -23,6 +23,7 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
 use super::judge::{self, Judgement};
+use super::runner::JudgeTarget;
 use super::pacing::{self, WaitOver};
 use super::settings::{self, NoticeGroup};
 use super::policy::{self, Action, PreJudge, TurnFacts};
@@ -346,6 +347,59 @@ impl Supervisor {
         }
     }
 
+    /// Whether a judge may be asked about this turn now, and which: one that exists (`supervisor:judge`), inside the daily
+    /// caps and the hourly budget. When not, the pane is paused with the reason, and the person told once.
+    pub(super) async fn admit_judge(
+        &self,
+        block_id: &str,
+        generation: u64,
+        block: &Block,
+        state: &mut SupervisorState,
+        facts: &TurnFacts,
+        notify: bool,
+    ) -> Option<JudgeTarget> {
+        let refused = match super::runner::target_for(&self.mstore, block).await {
+            None => (super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed),
+            Some(target) => {
+                let agent = judge::agent_of(block);
+                let current = settings::SupervisorSettings::current();
+                match super::caps::admit(&self.mstore, &self.budget, &agent, facts.now_ms, &current) {
+                    Ok(_) => return Some(target),
+                    Err(why) => (why, NoticeGroup::Limit),
+                }
+            }
+        };
+        let (why, group) = refused;
+        let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
+        policy::apply_pause(state, &why, facts);
+        self.save(block_id, generation, state);
+        if notify && !repeat {
+            self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
+        }
+        None
+    }
+
+    /// Ask the judge about the turn, with one more try for a call that failed or timed out (a busy shared login) while the
+    /// turn is still the latest and the agent still idle. The verdict (`None` when it gave none) and the generation it was
+    /// reached at; `None` outright when a newer request took the pane over.
+    async fn run_judge(
+        &self,
+        block_id: &str,
+        generation: u64,
+        mode: SupervisorMode,
+        digest: &str,
+        continuations: u32,
+        target: &JudgeTarget,
+    ) -> Option<(Option<Judgement>, u64)> {
+        let mut generation = generation;
+        let mut outcome = judge::judge(&self.mstore, block_id, generation, mode, digest, continuations, target).await;
+        if matches!(outcome, judge::Outcome::Failed) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
+            generation = self.next_generation(block_id);
+            outcome = judge::judge(&self.mstore, block_id, generation, mode, digest, continuations, target).await;
+        }
+        Some((self.note_judgement(block_id, outcome)?, generation))
+    }
+
     /// What a judgement came to as a verdict (`None` when it gave none), after keeping what ran it for the decision log;
     /// `None` outright when a newer request took the pane over.
     fn note_judgement(&self, block_id: &str, outcome: judge::Outcome) -> Option<Option<Judgement>> {
@@ -476,23 +530,13 @@ impl Supervisor {
             PreJudge::Judge => {}
         }
 
+        let Some(target) = self.admit_judge(block_id, generation, &block, &mut state, &facts, notify).await else { return };
         state.status = SupervisorStatus::Judging;
         state.reason.clear();
         self.save(block_id, generation, &state);
 
-        let mut outcome = judge::judge(&self.mstore, block_id, generation, mode, &activity.text, state.continuations).await;
-        // One more try for a call that failed or timed out (a busy shared
-        // login), while the turn is still the latest and the agent still idle.
-        if matches!(outcome, judge::Outcome::Failed)
-            && settings::enabled()
-            && self.is_current(block_id, generation)
-            && !turn_active(block_id)
-        {
-            let retry = self.next_generation(block_id);
-            outcome = judge::judge(&self.mstore, block_id, retry, mode, &activity.text, state.continuations).await;
-            generation = retry;
-        }
-        let Some(judged) = self.note_judgement(block_id, outcome) else { return };
+        let Some((judged, judged_generation)) = self.run_judge(block_id, generation, mode, &activity.text, state.continuations, &target).await else { return };
+        generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.
         if !self.is_current(block_id, generation) {

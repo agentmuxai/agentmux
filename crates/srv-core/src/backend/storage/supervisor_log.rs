@@ -7,6 +7,8 @@
 //! Rows live in `db_supervisor_log`, created on first use without a schema bump (like `db_agent_intro_pending`):
 //! additive, and reversible by dropping the table. Reasons and next steps are the judge's one-line words about the
 //! agent's work, already clipped; the digest it read is never stored.
+//!
+//! The daily count of judge calls (`db_supervisor_judge_day`) is kept beside it, for the caps the person sets.
 
 use rusqlite::params;
 
@@ -34,6 +36,34 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_log (
     );
     CREATE INDEX IF NOT EXISTS idx_supervisor_log_agent ON db_supervisor_log (agent_id, at_ms);
     CREATE INDEX IF NOT EXISTS idx_supervisor_log_at ON db_supervisor_log (at_ms);";
+
+const DAY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_judge_day (
+        day      INTEGER NOT NULL,
+        agent_id TEXT NOT NULL,
+        calls    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, agent_id)
+    );";
+
+/// How many days of counts are kept.
+const DAY_RETENTION: i64 = 7;
+
+/// The judge calls made on one day: by one agent, and by all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JudgeDay {
+    pub agent: u32,
+    pub fleet: u32,
+}
+
+/// What asking for one more judge call came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JudgeTake {
+    /// Counted: the totals now.
+    Taken(JudgeDay),
+    /// Not counted: the fleet's cap is reached (its totals).
+    FleetCapped(JudgeDay),
+    /// Not counted: this agent's cap is reached (its totals).
+    AgentCapped(JudgeDay),
+}
 
 /// One decision.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -98,6 +128,48 @@ impl Store {
         )?;
         conn.execute("DELETE FROM db_supervisor_log WHERE at_ms < ?1", params![row.at_ms.saturating_sub(RETENTION_MS)])?;
         Ok(())
+    }
+
+    /// Count one more judge call by `agent_id` on `day` (the UTC day number) unless a cap is reached (0 is no cap). The check
+    /// and the count are one step, so two judgements at once cannot both take the last call.
+    pub fn supervisor_judge_take(&self, day: i64, agent_id: &str, fleet_cap: u32, agent_cap: u32) -> Result<JudgeTake, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(DAY_SCHEMA)?;
+        let now = Self::judge_day_totals(&conn, day, agent_id)?;
+        if fleet_cap > 0 && now.fleet >= fleet_cap {
+            return Ok(JudgeTake::FleetCapped(now));
+        }
+        if agent_cap > 0 && now.agent >= agent_cap {
+            return Ok(JudgeTake::AgentCapped(now));
+        }
+        conn.execute(
+            "INSERT INTO db_supervisor_judge_day (day, agent_id, calls) VALUES (?1, ?2, 1) ON CONFLICT(day, agent_id) DO UPDATE SET calls = calls + 1",
+            params![day, agent_id],
+        )?;
+        conn.execute("DELETE FROM db_supervisor_judge_day WHERE day < ?1", params![day - DAY_RETENTION])?;
+        Ok(JudgeTake::Taken(JudgeDay { agent: now.agent + 1, fleet: now.fleet + 1 }))
+    }
+
+    /// Take back a call counted by [`Store::supervisor_judge_take`] that never ran.
+    pub fn supervisor_judge_give_back(&self, day: i64, agent_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(DAY_SCHEMA)?;
+        conn.execute("UPDATE db_supervisor_judge_day SET calls = MAX(calls - 1, 0) WHERE day = ?1 AND agent_id = ?2", params![day, agent_id])?;
+        Ok(())
+    }
+
+    /// The judge calls made on `day`.
+    pub fn supervisor_judge_day(&self, day: i64, agent_id: &str) -> Result<JudgeDay, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(DAY_SCHEMA)?;
+        Self::judge_day_totals(&conn, day, agent_id)
+    }
+
+    fn judge_day_totals(conn: &rusqlite::Connection, day: i64, agent_id: &str) -> Result<JudgeDay, StoreError> {
+        let agent: i64 = conn
+            .query_row("SELECT COALESCE(SUM(calls), 0) FROM db_supervisor_judge_day WHERE day = ?1 AND agent_id = ?2", params![day, agent_id], |r| r.get(0))?;
+        let fleet: i64 = conn.query_row("SELECT COALESCE(SUM(calls), 0) FROM db_supervisor_judge_day WHERE day = ?1", params![day], |r| r.get(0))?;
+        Ok(JudgeDay { agent: agent.max(0) as u32, fleet: fleet.max(0) as u32 })
     }
 
     /// The decisions about `agent_id` (every agent's when `None`) at or after `since_ms`, newest first, at most `limit`.
@@ -165,6 +237,34 @@ mod tests {
         assert_eq!(s.supervisor_log_list(Some("a"), 2_000, 10).unwrap().iter().map(|r| r.at_ms).collect::<Vec<_>>(), [3_000, 2_000]);
         assert_eq!(s.supervisor_log_list(Some("a"), 0, 1).unwrap().len(), 1);
         assert!(s.supervisor_log_list(Some("nobody"), 0, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_judge_call_is_counted_per_agent_and_fleet_and_stops_at_each_cap() {
+        let s = Store::open_in_memory().unwrap();
+        let take = |agent: &str, fleet: u32, per: u32| s.supervisor_judge_take(5, agent, fleet, per).unwrap();
+        assert_eq!(take("a", 3, 2), JudgeTake::Taken(JudgeDay { agent: 1, fleet: 1 }));
+        assert_eq!(take("a", 3, 2), JudgeTake::Taken(JudgeDay { agent: 2, fleet: 2 }));
+        assert_eq!(take("a", 3, 2), JudgeTake::AgentCapped(JudgeDay { agent: 2, fleet: 2 }), "a's own cap");
+        assert_eq!(take("b", 3, 2), JudgeTake::Taken(JudgeDay { agent: 1, fleet: 3 }));
+        assert_eq!(take("c", 3, 2), JudgeTake::FleetCapped(JudgeDay { agent: 0, fleet: 3 }), "the fleet's cap");
+        assert!(matches!(take("c", 0, 0), JudgeTake::Taken(_)), "0 is no cap");
+        assert_eq!(s.supervisor_judge_take(6, "a", 3, 2).unwrap(), JudgeTake::Taken(JudgeDay { agent: 1, fleet: 1 }), "a new day starts at none");
+    }
+
+    #[test]
+    fn a_judge_call_that_never_ran_is_given_back_and_old_days_are_dropped() {
+        let s = Store::open_in_memory().unwrap();
+        s.supervisor_judge_take(5, "a", 0, 0).unwrap();
+        s.supervisor_judge_take(5, "a", 0, 0).unwrap();
+        s.supervisor_judge_give_back(5, "a").unwrap();
+        assert_eq!(s.supervisor_judge_day(5, "a").unwrap(), JudgeDay { agent: 1, fleet: 1 });
+        s.supervisor_judge_give_back(5, "a").unwrap();
+        s.supervisor_judge_give_back(5, "a").unwrap();
+        assert_eq!(s.supervisor_judge_day(5, "a").unwrap(), JudgeDay::default(), "never below none");
+        s.supervisor_judge_take(5, "a", 0, 0).unwrap();
+        s.supervisor_judge_take(5 + DAY_RETENTION + 1, "a", 0, 0).unwrap();
+        assert_eq!(s.supervisor_judge_day(5, "a").unwrap(), JudgeDay::default(), "dropped with the next day's first call");
     }
 
     #[test]

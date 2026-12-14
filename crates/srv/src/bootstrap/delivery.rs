@@ -84,7 +84,7 @@ fn turn_in_flight(block_id: &str) -> bool {
 /// `AppState` (stores, identity, broker, container manager) and is async.
 pub fn install_agent_turn_delivery(state: &AppState) {
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(state);
-    install_supervisor_turn_starter(deps.clone());
+    install_supervisor(state, deps.clone());
     state
         .reactive_handler
         .set_message_sender(Arc::new(move |block_id: &str, message: &str, inline: &[serde_json::Value], from: &backend::message_origin::MessageOrigin, expires_at_ms: Option<i64>| {
@@ -181,6 +181,13 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 }
             }
         }));
+}
+
+/// What the Supervisor, which lives in the core, needs from the server layer: a route model for its judge, and the start of
+/// a turn for an agent whose controller takes one per message.
+fn install_supervisor(state: &AppState, deps: crate::server::agent_handlers::AgentTurnDeps) {
+    crate::server::judge_route::install(state);
+    install_supervisor_turn_starter(deps);
 }
 
 /// How the Supervisor starts the next turn of an agent whose controller takes a turn per message: the same start a typed

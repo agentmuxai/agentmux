@@ -954,10 +954,29 @@
     // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
     // "supervisor:cooldown": 30,
 
-    // The most continuations the Supervisor sends across all panes in a rolling hour. At the
-    // cap it stops continuing until the hour rolls. 0 is no cap. See
-    // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
-    // "supervisor:hourly": 30,
+    // The most judge calls and continuations the Supervisor makes across all panes in a rolling
+    // hour (a continued turn takes two). At the cap it stops judging and continuing until the
+    // hour rolls. 0 is no cap. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
+    // "supervisor:hourly": 60,
+
+    // The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap
+    // nothing is judged until the next day. 0 is no cap. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
+    // "supervisor:daily": 400,
+
+    // The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that
+    // agent is not judged until the next day. 0 is no cap. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
+    // "supervisor:daily:agent": 60,
+
+    // Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude
+    // account's small model, else the route model named in supervisor:judge:route and
+    // supervisor:judge:model, else the model server named in supervisor:judge:local. claude,
+    // route and local use only that one. With none available the Supervisor judges nothing and
+    // the pane says so. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
+    // "supervisor:judge": "auto",
 
     // Send an OS notice when the Supervisor stops because the agent needs you (a question,
     // needs you, blocked). See
@@ -1327,6 +1346,20 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
+    // supervisor:judge:route: The model route the judge asks when supervisor:judge is route (or
+    // auto with no Claude account): a route id from the model catalog, such as openrouter. Its
+    // key is the one in the Vault; the call counts to the supervised agent's spend and daily
+    // caps on that route. Empty for none. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
+    // supervisor:judge:model: The model the judge asks: a model that supervisor:judge:route
+    // serves, or the model on the server named in supervisor:judge:local (when that is empty
+    // and supervisor:judge is local, one of the models found on this computer). Empty for none.
+    // See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
+    // supervisor:judge:local: The address of a model server the judge asks (Chat Completions,
+    // as Ollama and LM Studio serve it), such as http://127.0.0.1:11434. An address on this
+    // computer or on your own network, written as an IP address or localhost: an agent's
+    // conversation is sent there. Needs supervisor:judge:model. Empty for none. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
     // messaging:discord:target: Agent ID that receives Discord messages. Unset: they are
     // logged, not forwarded. Use a plan or API key whose provider does not train on inputs.
     // messaging:discord:guild: Guild ID for guild-scoped slash commands.

@@ -299,7 +299,7 @@ describe("SettingsView search bar", () => {
             const input = screen.getByTestId("settings-search-input");
             fireEvent.input(input, { target: { value: "fleet budget" } });
             const result = screen.getAllByTestId("settings-search-result")[0];
-            expect(result).toHaveTextContent("Fleet budget (continuations per hour)");
+            expect(result).toHaveTextContent("Fleet budget (judge calls and continuations per hour)");
             fireEvent.click(result);
             expect(model.activeSection()).toBe("supervisor");
             // Nothing opens in the Swarm any more: the settings are here.

@@ -731,7 +731,7 @@ async fn set_mode_refuses_steady_and_drive_while_switched_off_but_accepts_off() 
 #[test]
 fn the_pacing_and_notice_settings_default_to_the_specs_and_are_clamped() {
     let s = SupervisorSettings::from_config(&ConfigState::new());
-    assert_eq!((s.cooldown_secs, s.hourly), (30, 30));
+    assert_eq!((s.cooldown_secs, s.hourly), (30, 60));
     for group in [NoticeGroup::NeedsYou, NoticeGroup::Limit, NoticeGroup::Failed, NoticeGroup::Done] {
         assert!(s.notifies(group), "{group:?} is on by default");
     }
@@ -850,4 +850,84 @@ fn a_turn_with_no_reported_steps_counts_its_tool_calls() {
     assert_eq!(watcher::observed_steps(4, &tools), 4, "a reported count wins");
     let talked = crate::ambient::digest::activity_from_entries("block-steps-2", entries(&["[user] go on", "[assistant] I could look at it."])).unwrap();
     assert_eq!(watcher::observed_steps(0, &talked), 1, "no tools: no progress");
+}
+
+fn judging_claude_pane(store: &Store, agent_id: &str) -> crate::backend::obj::Block {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("agentProvider", "claude"), ("agentOutputFormat", "claude-stream-json"), ("agentId", agent_id), ("cmd", "claude")] {
+        block.meta.insert(k.into(), serde_json::json!(v));
+    }
+    store.insert(&mut block).unwrap();
+    block
+}
+
+/// With no runner that can judge (no signed-in Claude agent, no route model, no local server named), the pane is paused and
+/// says why, instead of waiting on a judge that will not come.
+#[tokio::test]
+async fn with_no_judge_available_the_pane_pauses_and_says_so() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = harness_pane(&store, "codex", "codex-json", "agent-nojudge");
+    let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
+    let mut state = running(SupervisorMode::Steady);
+    let target = sup.admit_judge(&pane, 1, &block, &mut state, &facts(Some(TriggerKind::User)), false).await;
+    assert!(target.is_none());
+    assert_eq!(state.status, SupervisorStatus::Paused);
+    assert_eq!(state.reason, runner::NO_JUDGE);
+}
+
+/// An agent that has used its day's judge calls is not judged again that day; another agent still is.
+#[tokio::test]
+async fn an_agent_at_its_daily_judge_cap_is_paused_and_another_is_not() {
+    settings::set_enabled_for_test(true);
+    settings::set_settings_for_test(SupervisorSettings { daily_agent: 1, hourly: 0, ..SupervisorSettings::default() });
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let (first, second) = (judging_claude_pane(&store, "agent-capped"), judging_claude_pane(&store, "agent-free"));
+    let mut state = running(SupervisorMode::Steady);
+    let f = facts(Some(TriggerKind::User));
+    let target = sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.expect("its first call of the day");
+    assert_eq!((target.runner, target.model.as_str()), (runner::CLAUDE_HAIKU, crate::ambient::cli::AMBIENT_MODEL));
+    assert_eq!(state.status, SupervisorStatus::Watching, "a call that may go leaves the pane as it was");
+    assert!(sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.is_none(), "its second");
+    assert_eq!(state.status, SupervisorStatus::Paused);
+    assert!(state.reason.starts_with("Daily limit reached: this agent has used 1 judge calls today"), "{}", state.reason);
+    let mut other = running(SupervisorMode::Steady);
+    assert!(sup.admit_judge(&second.oid, 1, &second, &mut other, &f, false).await.is_some(), "another agent has its own day");
+}
+
+/// The hourly budget counts judge calls, so a fleet that judges a lot stops judging at the cap and says why.
+#[tokio::test]
+async fn the_hourly_budget_stops_judging_at_its_cap() {
+    settings::set_enabled_for_test(true);
+    settings::set_settings_for_test(SupervisorSettings { hourly: 1, daily: 0, daily_agent: 0, ..SupervisorSettings::default() });
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let (a, b) = (judging_claude_pane(&store, "agent-a"), judging_claude_pane(&store, "agent-b"));
+    let f = facts(Some(TriggerKind::User));
+    let mut state = running(SupervisorMode::Steady);
+    assert!(sup.admit_judge(&a.oid, 1, &a, &mut state, &f, false).await.is_some());
+    assert!(sup.admit_judge(&b.oid, 1, &b, &mut state, &f, false).await.is_none());
+    assert!(state.reason.starts_with("Fleet budget reached: 1 judge call or continuation in the last hour"), "{}", state.reason);
+}
+
+#[test]
+fn the_judge_setting_reads_its_runner_and_falls_back_to_auto() {
+    use settings::JudgeChoice;
+    assert_eq!(JudgeChoice::parse("route"), JudgeChoice::Route);
+    assert_eq!(JudgeChoice::parse(" Local "), JudgeChoice::Local);
+    assert_eq!(JudgeChoice::parse("CLAUDE"), JudgeChoice::Claude);
+    assert_eq!(JudgeChoice::parse("auto"), JudgeChoice::Auto);
+    assert_eq!(JudgeChoice::parse("gpt"), JudgeChoice::Auto, "an unknown value does not stop judging");
+    assert_eq!(JudgeChoice::parse(""), JudgeChoice::Auto);
+}
+
+#[test]
+fn the_new_settings_are_watched_and_have_the_defaults_the_spec_gives() {
+    for key in [settings::KEY_DAILY, settings::KEY_DAILY_AGENT, settings::KEY_JUDGE, settings::KEY_JUDGE_ROUTE, settings::KEY_JUDGE_MODEL, settings::KEY_JUDGE_LOCAL] {
+        assert!(settings::KEYS.contains(&key), "{key}");
+    }
+    let defaults = SupervisorSettings::default();
+    assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (400, 60, 60));
 }

@@ -11,6 +11,8 @@ use crate::ambient::reply::{judge_line, FORMAT_RULES};
 use crate::backend::obj::Block;
 use crate::backend::storage::store::Store;
 
+use super::remote;
+use super::runner::{Ask, JudgeTarget};
 use super::{SupervisorMode, Verdict};
 
 /// The longest reason or next step kept from a reply.
@@ -98,6 +100,12 @@ fn clip(text: &str) -> String {
     out
 }
 
+/// The agent a judgement is counted to: its definition id, else the pane.
+pub(super) fn agent_of(block: &Block) -> String {
+    let id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+    if id.is_empty() { block.oid.clone() } else { id }
+}
+
 /// What a judgement call came to.
 #[derive(Debug)]
 pub enum Outcome {
@@ -110,7 +118,7 @@ pub enum Outcome {
     Superseded,
 }
 
-/// Ask the judge about `block_id`'s turn. `generation` must increase per pane.
+/// Ask the judge about `block_id`'s turn, on the runner `target` names. `generation` must increase per pane.
 pub async fn judge(
     mstore: &Store,
     block_id: &str,
@@ -118,6 +126,7 @@ pub async fn judge(
     mode: SupervisorMode,
     digest: &str,
     continuations: u32,
+    target: &JudgeTarget,
 ) -> Outcome {
     let Some(mut slot) = call::admit(&purpose::SUPERVISOR_VERDICT, block_id, generation).await else {
         return Outcome::Superseded;
@@ -132,16 +141,17 @@ pub async fn judge(
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
         return Outcome::NoVerdict;
     };
-    let Some(target) = super::runner::target_for(mstore, &block).await else {
-        slot.abandon(crate::ambient::outcome::Outcome::Gated);
-        return Outcome::NoVerdict;
-    };
     let prompt = build_prompt(mode, digest, continuations, mode.limits().continuations);
-    let reply = slot
-        .run_held(&target.cli, &prompt, |raw| {
-            judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()))
-        })
-        .await;
+    let verdict_of = |raw: &str| judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()));
+    let (cancel, timeout) = (slot.cancellation(), slot.timeout());
+    let reply = match &target.ask {
+        Ask::Cli(cli) => slot.run_held(cli, &prompt, verdict_of).await,
+        Ask::Local { base, model } => slot.run_held_with(remote::ask_local(base, model, &prompt, cancel, timeout), verdict_of).await,
+        Ask::Route { route, model } => {
+            let agent = agent_of(&block);
+            slot.run_held_with(remote::bounded(cancel, timeout, remote::ask_route(&agent, route, model, &prompt)), verdict_of).await
+        }
+    };
     if slot.is_superseded() {
         return Outcome::Superseded;
     }
@@ -151,7 +161,7 @@ pub async fn judge(
     match parse_answer(&reply.text, mode) {
         Some(mut j) => {
             j.runner = target.runner.to_string();
-            j.model = target.model.to_string();
+            j.model = target.model.clone();
             if let Some(t) = &reply.tokens {
                 j.tokens_in = t.input + t.cache_creation + t.cache_read;
                 j.tokens_out = t.output;

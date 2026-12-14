@@ -1381,6 +1381,12 @@ declare global {
         "supervisor:noprogress"?: number;
         "supervisor:cooldown"?: number;
         "supervisor:hourly"?: number;
+        "supervisor:daily"?: number;
+        "supervisor:daily:agent"?: number;
+        "supervisor:judge"?: "auto" | "claude" | "route" | "local";
+        "supervisor:judge:route"?: string;
+        "supervisor:judge:model"?: string;
+        "supervisor:judge:local"?: string;
         "supervisor:notify:needsyou"?: boolean;
         "supervisor:notify:limit"?: boolean;
         "supervisor:notify:failed"?: boolean;
