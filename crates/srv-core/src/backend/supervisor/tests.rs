@@ -834,3 +834,20 @@ async fn only_decisions_made_since_the_last_save_are_logged_each_once() {
     let log = store.supervisor_log_list(Some("agent-restart"), 0, 10).unwrap();
     assert_eq!(log.iter().map(|r| (r.mode.as_str(), r.outcome.as_str())).collect::<Vec<_>>(), [("steady", "mode_set"), ("drive", "mode_set")]);
 }
+
+/// An ACP or Muse turn reports no step count; its tool calls in the transcript stand in, so a turn that used tools makes
+/// progress and one that only talked does not.
+#[test]
+fn a_turn_with_no_reported_steps_counts_its_tool_calls() {
+    let entries = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    let tools = crate::ambient::digest::activity_from_entries(
+        "block-steps-1",
+        entries(&["[user] one", "[tool] old", "[assistant] ok", "[user] go on", "[tool] read", "[tool] edit", "[assistant] done"]),
+    )
+    .unwrap();
+    assert_eq!(tools.tool_calls_in_last_turn(), 2, "only the newest turn's tools");
+    assert_eq!(watcher::observed_steps(0, &tools), 3);
+    assert_eq!(watcher::observed_steps(4, &tools), 4, "a reported count wins");
+    let talked = crate::ambient::digest::activity_from_entries("block-steps-2", entries(&["[user] go on", "[assistant] I could look at it."])).unwrap();
+    assert_eq!(watcher::observed_steps(0, &talked), 1, "no tools: no progress");
+}

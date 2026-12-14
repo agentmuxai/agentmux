@@ -440,7 +440,7 @@ impl Supervisor {
         };
         let facts = TurnFacts {
             trigger,
-            steps,
+            steps: observed_steps(steps, &activity),
             ending: activity.ending,
             background_running: self.background_running(block_id),
             reply: fingerprint(&activity.text),
@@ -737,6 +737,13 @@ impl Supervisor {
 }
 
 const STOPPED_BY_USER: &str = "You stopped it; it waits for your next message.";
+
+/// The model calls in the turn: the count its controller reported, or, for a harness that reports none (the ACP ones),
+/// one more than the tool calls the transcript shows, so a turn that used tools is not mistaken for one that made no
+/// progress.
+pub(super) fn observed_steps(reported: u32, activity: &digest::RecentActivity) -> u32 {
+    if reported > 0 { reported } else { activity.tool_calls_in_last_turn() + 1 }
+}
 
 /// Started by something other than the user or the Supervisor: another agent,
 /// a service, a schedule, a background task. The router's notice rule

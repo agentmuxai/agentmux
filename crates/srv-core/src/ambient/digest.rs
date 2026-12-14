@@ -94,6 +94,15 @@ pub struct RecentActivity {
     pub ending: TurnEnding,
 }
 
+impl RecentActivity {
+    /// Tool calls since the newest `[user]` entry: what the newest turn did, for a harness whose controller reports no
+    /// step count.
+    pub fn tool_calls_in_last_turn(&self) -> u32 {
+        let from = self.text.rfind("\n[user] ").map(|i| i + 1).unwrap_or(0);
+        self.text[from..].lines().filter(|l| l.starts_with("[tool] ")).count() as u32
+    }
+}
+
 /// Tools that end a turn by asking the user something.
 const ASKS_USER_TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
 
