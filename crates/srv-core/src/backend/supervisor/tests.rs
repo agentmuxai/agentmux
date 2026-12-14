@@ -731,7 +731,7 @@ async fn set_mode_refuses_steady_and_drive_while_switched_off_but_accepts_off() 
 #[test]
 fn the_pacing_and_notice_settings_default_to_the_specs_and_are_clamped() {
     let s = SupervisorSettings::from_config(&ConfigState::new());
-    assert_eq!((s.cooldown_secs, s.hourly), (30, 30));
+    assert_eq!((s.cooldown_secs, s.hourly), (30, 60));
     for group in [NoticeGroup::NeedsYou, NoticeGroup::Limit, NoticeGroup::Failed, NoticeGroup::Done] {
         assert!(s.notifies(group), "{group:?} is on by default");
     }

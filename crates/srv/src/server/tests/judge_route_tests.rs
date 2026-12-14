@@ -10,8 +10,8 @@ use crate::backend::vault::{self, NewEntry};
 use crate::server::judge_route::GatewayJudges;
 use crate::server::tests::test_state;
 
-#[test]
-fn a_route_model_is_ready_only_when_the_route_serves_it_and_its_key_is_in_the_vault() {
+#[tokio::test]
+async fn a_route_model_is_ready_only_when_the_route_serves_it_and_its_key_is_in_the_vault() {
     vault::seal::use_test_key();
     let state = test_state();
     let judges = GatewayJudges::new(&state);
