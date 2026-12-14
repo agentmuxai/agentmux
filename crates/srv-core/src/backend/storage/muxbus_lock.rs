@@ -21,25 +21,33 @@ use std::time::{Duration, Instant};
 
 use super::error::StoreError;
 
-/// How long a MuxBus read, save or clear waits for another thread of this
-/// process to leave the keychain. Long enough that a save that is merely slow
-/// (a healthy keychain write is milliseconds) is never cut off; short enough
-/// that a keychain call which cannot finish is not waited on for ever.
+/// How long a MuxBus read or clear waits for another thread of this process to
+/// leave the keychain. Long enough that an operation that is merely slow (a
+/// healthy keychain write is milliseconds) is never cut off; short enough that
+/// a keychain call which cannot finish is not waited on for ever.
 pub(super) const LOCAL_LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// What a read, save or clear says when the process lock is still held after
-/// [`LOCAL_LOCK_WAIT`]. Almost always a keychain call that cannot finish — a
-/// locked Linux Secret Service waiting on a prompt nobody answers — so the
-/// sentence names the person's own fix. Shared so the reconnect loop can pass
-/// the same words to the status bar (the "unlock your keyring" notice).
-pub const KEYRING_BUSY: &str = "the MuxBus sign-in store is busy — a keychain operation is still waiting, most likely a locked keyring; unlock your keyring and this retries on its own";
+/// How long a **save** waits. Longer than a read or a clear on purpose: a save
+/// carries credentials that exist only in memory (a finished sign-in), so
+/// giving up on the lock would cost the person another browser sign-in, while
+/// a read has nothing to lose by answering "busy". Long enough to wait out the
+/// slowest keychain read `secret_store` allows (15 s) and a refresh beside it.
+pub(super) const SAVE_LOCK_WAIT: Duration = Duration::from_secs(60);
 
-/// Take `lock`, waiting at most [`LOCAL_LOCK_WAIT`].
+/// What a read, save or clear says when the process lock is still held after
+/// its wait. Almost always a keychain call that cannot finish — a locked Linux
+/// Secret Service waiting on a prompt nobody answers — so the sentence names
+/// the person's own fix. Shared so the reconnect loop can pass the same words
+/// to the status bar (the "unlock your keyring" notice).
+pub const KEYRING_BUSY: &str = "the MuxBus sign-in store is busy — a keychain operation is still waiting, most likely a locked keyring; unlock your keyring and try again";
+
+/// Take `lock`, waiting at most `wait`.
 ///
 /// Never a plain `lock()`: one keychain call that cannot finish must not take
-/// every MuxBus reader with it.
-pub(super) fn lock_keychain(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, StoreError> {
-    let deadline = Instant::now() + LOCAL_LOCK_WAIT;
+/// every MuxBus reader with it. `wait` is the caller's own patience — a save
+/// waits longer than a read, because it has credentials to keep.
+pub(super) fn lock_keychain(lock: &Mutex<()>, wait: Duration) -> Result<MutexGuard<'_, ()>, StoreError> {
+    let deadline = Instant::now() + wait;
     loop {
         match lock.try_lock() {
             Ok(guard) => return Ok(guard),
@@ -51,7 +59,7 @@ pub(super) fn lock_keychain(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, Stor
             }
             Err(TryLockError::WouldBlock) => {
                 tracing::warn!(
-                    waited_ms = LOCAL_LOCK_WAIT.as_millis() as u64,
+                    waited_ms = wait.as_millis() as u64,
                     "muxbus: the credential lock is still held; answering that the store is busy"
                 );
                 return Err(StoreError::Other(KEYRING_BUSY.to_string()));

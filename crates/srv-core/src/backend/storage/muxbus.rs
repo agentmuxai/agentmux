@@ -5,7 +5,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use super::error::StoreError;
-use super::muxbus_lock::lock_keychain;
+use super::muxbus_lock::{lock_keychain, LOCAL_LOCK_WAIT, SAVE_LOCK_WAIT};
 use super::store::Store;
 use crate::identity::secret_store;
 
@@ -857,7 +857,7 @@ impl Store {
         //     side effect (see `muxbus_is_fresh`'s own doc comment above);
         //     it only serializes this read against `muxbus_save`/
         //     `muxbus_clear`'s writes, which already take the same lock.
-        let _migration_guard = lock_keychain(&self.muxbus_save_lock)?;
+        let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
         let row_id = current_row_id();
         let row = {
@@ -917,7 +917,7 @@ impl Store {
         // without this a race between two concurrent calls could make one
         // call's rollback restore a stale snapshot over the OTHER call's
         // already-committed credential.
-        let _save_guard = lock_keychain(&self.muxbus_save_lock)?;
+        let _save_guard = lock_keychain(&self.muxbus_save_lock, SAVE_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
 
@@ -1013,7 +1013,7 @@ impl Store {
         // resurrecting a credential right after the user disconnected —
         // same race class muxbus_save/muxbus_load_impl already serialize
         // against each other for.
-        let _clear_guard = lock_keychain(&self.muxbus_save_lock)?;
+        let _clear_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
         // Best-effort — a missing/inaccessible keychain entry must not block

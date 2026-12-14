@@ -296,21 +296,56 @@ enum SignInSaveWait {
 }
 
 /// Wait for `task`, the person's Cancel, or the bound, whichever comes first.
-/// Dropping the `JoinHandle` on cancel/timeout is deliberate: the blocking
-/// write runs to the end on its own thread, and nothing waits for it.
+/// The handle stays the caller's: on cancel/timeout the blocking write keeps
+/// running on its own thread, and the caller follows it to the end (see
+/// [`follow_late_save`]) instead of dropping it.
 async fn wait_for_sign_in_save(
     save: &SignInSave,
-    mut task: tokio::task::JoinHandle<Result<(), crate::backend::storage::error::StoreError>>,
+    task: &mut tokio::task::JoinHandle<Result<(), crate::backend::storage::error::StoreError>>,
     wait: std::time::Duration,
 ) -> SignInSaveWait {
     if save.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
         return SignInSaveWait::Cancelled;
     }
     tokio::select! {
-        joined = &mut task => SignInSaveWait::Answered(joined),
+        joined = &mut *task => SignInSaveWait::Answered(joined),
         _ = save.notify.notified() => SignInSaveWait::Cancelled,
         _ = tokio::time::sleep(wait) => SignInSaveWait::StillWaiting,
     }
+}
+
+/// Make the rest of AgentMux agree with a sign-in the store now holds: kick
+/// the cloud subscriber (a successful login is also what lazily brings it up
+/// on an isolated channel), forget peer records fetched under the old account,
+/// and republish this install's keys and presence.
+fn adopt_sign_in(store: std::sync::Arc<crate::backend::storage::store::Store>, email: &str) {
+    match crate::muxbus::cloud_subscriber::get_global_subscriber() {
+        Some(sub) => sub.reload_token(),
+        None => crate::muxbus::cloud_subscriber::CloudSubscriber::init_global(store),
+    }
+    crate::muxbus::delivery_status::fresh_sign_in(Some(email.to_string()));
+    clear_wan_peer_cache();
+    crate::muxbus::wan_publish::nudge();
+    crate::muxbus::wan_presence::sign_in_changed();
+}
+
+/// A finished sign-in's write is still running after the call answered
+/// (Cancel, or [`SIGN_IN_SAVE_WAIT`] passing). The platform write cannot be
+/// stopped, so follow it: when it lands, adopt the sign-in fully rather than
+/// leaving the store, the status bar and the WAN layers disagreeing until the
+/// subscriber's next recheck.
+fn follow_late_save(
+    task: tokio::task::JoinHandle<Result<(), crate::backend::storage::error::StoreError>>,
+    store: std::sync::Arc<crate::backend::storage::store::Store>,
+    email: String,
+) {
+    tokio::spawn(async move {
+        match task.await {
+            Ok(Ok(())) => adopt_sign_in(store, &email),
+            Ok(Err(e)) => tracing::warn!(error = %e, "muxbus.login: the late sign-in save failed"),
+            Err(e) => tracing::warn!(error = %e, "muxbus.login: the late sign-in save task ended"),
+        }
+    });
 }
 
 /// What a successful PKCE login does next: save the credentials, wake the
@@ -335,23 +370,27 @@ async fn finish_login(
     let email = result.credentials.user_email.clone();
     let save_store = mstore.clone();
     let save = begin_sign_in_save();
-    let task = tokio::task::spawn_blocking(move || {
+    let mut task = tokio::task::spawn_blocking(move || {
         save_store.muxbus_save(&result.credentials)
     });
-    let waited = wait_for_sign_in_save(&save, task, SIGN_IN_SAVE_WAIT).await;
+    let waited = wait_for_sign_in_save(&save, &mut task, SIGN_IN_SAVE_WAIT).await;
     end_sign_in_save(&save);
     let save_result = match waited {
         // The person pressed Cancel while the keychain was still taking it.
         // Answer as a cancellation: the panel quietly goes back to "signed
-        // out" instead of staying stuck on "signing in".
+        // out". The write itself cannot be stopped; follow it, and if it
+        // lands, adopt the sign-in rather than leave the store and the UI
+        // disagreeing until the next check.
         SignInSaveWait::Cancelled => {
             tracing::info!("muxbus.login: cancelled while the keychain was still taking the sign-in");
+            follow_late_save(task, mstore.clone(), email);
             return Ok(login_failed("sign-in cancelled".to_string()));
         }
         // The write is not cancellable and may still land: say so plainly,
-        // with the person's fix, and let the subscriber adopt it when it does.
+        // with the person's fix, and adopt it when it does.
         SignInSaveWait::StillWaiting => {
             tracing::warn!(waited = ?SIGN_IN_SAVE_WAIT, "muxbus.login: the keychain did not take the sign-in in time");
+            follow_late_save(task, mstore.clone(), email.clone());
             return Ok(login_failed(format!(
                 "the sign-in finished, but your keychain hasn't stored it yet: {}",
                 crate::backend::storage::muxbus::KEYRING_BUSY
@@ -369,40 +408,7 @@ async fn finish_login(
         };
         return Ok(resp);
     }
-    // Kick the cloud subscriber to open a WS with the new
-    // token. On an isolated local-package channel
-    // (reagentx P1 on PR #3248, round 2), boot skipped
-    // `CloudSubscriber::init_global` entirely, so there is
-    // no subscriber to reload yet — an explicit, successful
-    // login is exactly the signal that should lazily bring
-    // one up now, rather than leaving `muxbus.login` report
-    // "success" while no WebSocket ever opens and agents
-    // silently never receive WAN injections. `init_global`
-    // itself is idempotent (`OnceLock::set`, no-ops if
-    // already initialized), so this is safe to call
-    // unconditionally rather than re-deriving "was this
-    // isolated at boot" here.
-    match crate::muxbus::cloud_subscriber::get_global_subscriber() {
-        Some(sub) => sub.reload_token(),
-        None => {
-            crate::muxbus::cloud_subscriber::CloudSubscriber::init_global(
-                mstore.clone(),
-            );
-        }
-    }
-    // W3-S: a login may be an account switch — forget
-    // peer records fetched under the old account (§2.3),
-    // and publish any keys that were waiting on a login.
-    // A login to another relay or account is a directory
-    // that has never seen this install's keys; publications
-    // are recorded per directory, so the pass this nudge
-    // starts finds them all pending there.
-    crate::muxbus::delivery_status::fresh_sign_in(Some(email.clone()));
-    clear_wan_peer_cache();
-    crate::muxbus::wan_publish::nudge();
-    // And publish this install's presence now, whatever
-    // the presence publisher was waiting out.
-    crate::muxbus::wan_presence::sign_in_changed();
+    adopt_sign_in(mstore.clone(), &email);
     let resp = MuxBusLoginResp {
         success: true,
         email,
@@ -892,7 +898,8 @@ mod save_cancel_tests {
         let waiter = {
             let save = save.clone();
             tokio::spawn(async move {
-                wait_for_sign_in_save(&save, never_answering(), std::time::Duration::from_secs(60)).await
+                let mut task = never_answering();
+                wait_for_sign_in_save(&save, &mut task, std::time::Duration::from_secs(60)).await
             })
         };
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -909,7 +916,8 @@ mod save_cancel_tests {
     async fn a_keychain_that_never_answers_reports_still_waiting_not_cancelled() {
         let _turn = turn();
         let save = begin_sign_in_save();
-        let waited = wait_for_sign_in_save(&save, never_answering(), std::time::Duration::from_millis(50)).await;
+        let mut task = never_answering();
+        let waited = wait_for_sign_in_save(&save, &mut task, std::time::Duration::from_millis(50)).await;
         end_sign_in_save(&save);
         assert!(matches!(waited, SignInSaveWait::StillWaiting));
         assert!(!save.cancelled.load(Ordering::SeqCst), "waiting out the bound is not a cancellation");
@@ -919,7 +927,8 @@ mod save_cancel_tests {
     async fn a_save_that_answers_is_its_own_answer() {
         let _turn = turn();
         let save = begin_sign_in_save();
-        let waited = wait_for_sign_in_save(&save, tokio::spawn(async { Ok(()) }), std::time::Duration::from_secs(1)).await;
+        let mut task = tokio::spawn(async { Ok(()) });
+        let waited = wait_for_sign_in_save(&save, &mut task, std::time::Duration::from_secs(1)).await;
         end_sign_in_save(&save);
         assert!(matches!(waited, SignInSaveWait::Answered(Ok(Ok(())))));
     }
