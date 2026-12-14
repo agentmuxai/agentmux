@@ -959,7 +959,12 @@ impl Controller for AcpController {
             inner.agy_vertex = vertex;
         }
 
-        self.spawn_process(cmd, args, cwd, env_vars)
+        let started = self.spawn_process(cmd, args, cwd, env_vars);
+        if started.is_err() {
+            // No harness is running: no token endpoint either.
+            self.inner.lock().unwrap().agy_vertex = None;
+        }
+        started
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
