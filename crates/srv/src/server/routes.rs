@@ -912,6 +912,8 @@ declared_routes! {
     POST "/api/v1/agent/remote/op", Always => super::remote_ops::send::handle_agent_remote_op;
     GET "/api/v1/app/connectivity" => app_api::connectivity::handle_status;
     GET "/api/v1/app/health" => super::remote_ops::app_ops::handle_health;
+    // Whether the disk holding this machine's data is encrypted, for the settings and Vault notices.
+    GET "/api/v1/app/disk-encryption" => super::remote_ops::app_ops::handle_disk_encryption;
     // This workspace's pending stop, for any agent to read.
     GET "/api/v1/app/workspace" => app_api::workspace_stop::handle_workspace;
     GET "/api/v1/app/logs" => super::remote_ops::log_ops::handle_local_logs;

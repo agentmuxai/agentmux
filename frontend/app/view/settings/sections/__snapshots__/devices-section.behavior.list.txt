@@ -2,6 +2,8 @@ store.follow
 -- three devices
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">

@@ -78,7 +78,7 @@ async fn app_health_reports_what_a_steward_checks() {
     let (state, audience) = state_with_peer("rop-h", &public);
     let result = run(&state, PEER, request("rop-h", "n-h", "app.health", &audience, NOW, &private)).await;
     assert_eq!(result.status, OpStatus::Done, "{result:?}");
-    for field in ["version", "channel", "lan_peers", "muxbus", "agents", "disk", "remote_ops"] {
+    for field in ["version", "channel", "lan_peers", "muxbus", "agents", "disk", "disk_encryption", "remote_ops"] {
         assert!(result.result.get(field).is_some(), "app.health has {field}: {}", result.result);
     }
 }

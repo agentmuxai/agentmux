@@ -251,8 +251,8 @@ fn secrets_check(sealing: &agentmux_srv_core::identity::secret_sealing::Sealing,
         Sealing::Sealed => format!("headless entries are sealed by systemd-creds{tpm}"),
         Sealing::Dpapi(Scope::User) => "headless entries are protected by Windows DPAPI: only this account on this machine can open them".to_string(),
         Sealing::Dpapi(Scope::Machine) => "headless entries are protected by Windows DPAPI for this machine: any account on it can open them, a copy elsewhere cannot".to_string(),
-        Sealing::Plain(why) => format!("plain owner-only files: systemd-creds is not usable ({why}){tpm}"),
-        Sealing::FilesOnly(why) => format!("plain owner-only files, protected only by their permissions ({why})"),
+        Sealing::Plain(why) => format!("systemd-creds is not usable ({why}){tpm}: entries are sealed with the Vault key once it is read, and are owner-only files until then"),
+        Sealing::FilesOnly(why) => format!("no system sealing here ({why}): entries are sealed with the Vault key once it is read, and are owner-only files until then"),
     };
     check("secrets", Level::Ok, detail, None)
 }
@@ -513,14 +513,15 @@ mod tests {
         let sealed = secrets_check(&Sealing::Sealed, Some("yes"));
         assert_eq!((sealed.level, sealed.detail.as_str()), (Level::Ok, "headless entries are sealed by systemd-creds (TPM2: yes)"));
         let plain = secrets_check(&Sealing::Plain("systemd 255 is older than 256, which added --user".into()), None);
-        assert!(plain.detail.starts_with("plain owner-only files: systemd-creds is not usable (systemd 255"));
+        assert!(plain.detail.starts_with("systemd-creds is not usable (systemd 255") && plain.detail.contains("sealed with the Vault key"));
         use agentmux_srv_core::identity::secret_dpapi::Scope;
         let user = secrets_check(&Sealing::Dpapi(Scope::User), None);
         assert!(user.detail.starts_with("headless entries are protected by Windows DPAPI: only this account"));
         let machine = secrets_check(&Sealing::Dpapi(Scope::Machine), None);
         assert!(machine.detail.contains("any account on it can open them"));
         let files = secrets_check(&Sealing::FilesOnly("no sealing".into()), None);
-        assert_eq!((files.level, files.detail.as_str()), (Level::Ok, "plain owner-only files, protected only by their permissions (no sealing)"));
+        assert_eq!(files.level, Level::Ok);
+        assert!(files.detail.starts_with("no system sealing here (no sealing)") && files.detail.contains("sealed with the Vault key"));
     }
 
     fn good() -> Facts {

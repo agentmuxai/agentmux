@@ -13,10 +13,10 @@
 
 ## 2. What it does
 
-1. **Windows: the entries are protected by DPAPI.** Each file holds the entry as `CryptProtectData` made it, bound to the file name as entropy, with `CRYPTPROTECT_UI_FORBIDDEN`. Startup runs a round trip of a random value and uses the **user scope** (only this account on this machine can open it); where that does not work (an account with no loaded profile) it tries the **machine scope** (any account on this machine can open it; a copy elsewhere cannot). If neither works the store stays plain files and says why.
+1. **Windows: the entries are protected by DPAPI.** Each file holds the entry as `CryptProtectData` made it, bound to the file name as entropy, with `CRYPTPROTECT_UI_FORBIDDEN`. Startup runs a round trip of a random value and uses the **user scope** (only this account on this machine can open it); where that does not work (an account with no loaded profile) it tries the **machine scope** (any account on this machine can open it; a copy elsewhere cannot). If neither works, the other entries are sealed with the Vault key once it is read (the file store's own fallback), the Vault key's own file stays a plain owner-only file, and the notice says why.
 2. **Linux: unchanged way, and now complete.** The `systemd-creds` way is the same; `doctor` already shows TPM2's answer.
 3. **Entries an older build left plain are sealed at startup, the Vault key's file included**, by whichever way was found usable. An entry is replaced only after the sealed bytes open back to the same value; a file that cannot be sealed stays as it was and the start-up log says so. Only files this store made (named by a SHA-256) are touched, never a temp file a write is still making. Nothing is made at startup: this pass seals what exists and creates no key.
-4. **macOS and any other system: said, not changed.** There is no file sealing there; the notice says the entries are protected only by their file permissions and that the keychain is the protected store.
+4. **macOS and any other system: said, not changed.** There is no system file sealing there; the entries other than the Vault key's own are sealed with the Vault key once it is read, the Vault key's file is protected only by its file permissions, and the notice says so and that the keychain is the protected store.
 5. **Said in three places:** the start-up log's `secrets` line, `agentmux doctor` (its `secrets` check, which now also names the keychain when that is the chosen store), and the headless docs.
 
 ## 3. What it protects against, and what it costs

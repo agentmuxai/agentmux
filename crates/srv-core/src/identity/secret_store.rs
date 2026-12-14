@@ -428,18 +428,47 @@ pub fn use_file_store(dir: PathBuf) -> Result<(), String> {
         .map_err(|_| "the secret store was already chosen".to_string())
 }
 
-/// Seal the entries an older build left plain in the file store, with the way [`crate::identity::secret_sealing::enable`]
-/// chose; the Vault key's own entry is one of them. Where nothing is usable the store is left as it is. A failure leaves
-/// the entries where they were and is told to the start-up log. Called once at headless startup, right after `enable`.
+/// Seal what the file store already holds now that the Vault key is readable: `seal::key` calls this
+/// the first time it reads or makes the key. No-op when the file store is not in use (a keychain store
+/// is already sealed by the OS).
+pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
+    let Some(dir) = FILE_STORE.get() else { return };
+    if let Err(e) = file::seal_plain(dir, key) {
+        tracing::warn!(error = %e, "secret store: could not seal every entry already in the file store");
+    }
+}
+
+/// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
+/// (`systemd-creds`, or Windows DPAPI; the Vault key's own file is sealed too), else by reading the Vault key (which
+/// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the
+/// start-up log.
 pub fn seal_plain_entries_at_startup() {
     let Some(dir) = FILE_STORE.get() else { return };
-    if !crate::identity::secret_sealing::active() {
-        return;
+    if crate::identity::secret_sealing::active() {
+        match file::seal_plain_system(dir) {
+            Ok(sealed) => crate::identity::secret_sealing::note_migration(sealed, None),
+            Err(e) => crate::identity::secret_sealing::note_migration(0, Some(e)),
+        }
+    } else if file::has_plain(dir, false) {
+        // Never create the Vault key here: a new key cannot open what an old one sealed, and the Vault's
+        // own first entry is what may create one. With no key readable the entries stay as they are, and
+        // the pass runs again the first time a key is read (`seal::key` calls it).
+        if let Err(e) = crate::backend::vault::seal::key(false) {
+            tracing::info!(error = %e, "secret store: no Vault key is readable, so the plain entries stay as they are");
+        }
     }
-    match file::seal_plain(dir) {
-        Ok(sealed) => crate::identity::secret_sealing::note_migration(sealed, None),
-        Err(e) => crate::identity::secret_sealing::note_migration(0, Some(e)),
+}
+
+/// Write `account_id`'s secret as it is, never sealed. Only the Vault key's own entry uses this:
+/// sealing it would mean reading the key in order to write the key.
+pub(crate) fn put_plain(account_id: &str, secret: &str) -> Result<(), String> {
+    // The same registration `put` does, so a key made in this process is withheld from transcripts
+    // before it is ever read back.
+    crate::backend::transcript::withhold_sources::keychain(account_id, secret);
+    if let Some(dir) = FILE_STORE.get() {
+        return file::put_plain(dir, &account_key(account_id), secret);
     }
+    put(account_id, secret)
 }
 
 /// Where an isolated instance keeps its secrets: files under its own shared folder, or `None` only when it is not
@@ -692,9 +721,32 @@ pub mod file {
     /// Write via a fresh `0600` temp file and a rename, so a reader never
     /// sees a partial secret and a crash never leaves one behind.
     pub(super) fn put(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
-        // Sealed by the way startup found usable (headless srv: `systemd-creds`, or Windows DPAPI); else the value itself.
-        let body = secret_sealing::seal_active(&name_of(key), secret)?.unwrap_or_else(|| secret.as_bytes().to_vec());
+        // Read the Vault key before taking the write lock: `seal::key` holds the key's own lock while
+        // it creates the key and writes it with `put_plain`, so taking that lock inside ours could
+        // deadlock the two.
+        let vault_key = if secret_sealing::active() { None } else { crate::backend::vault::seal::cached() };
+        let _writing = writing();
+        // Sealed by the way startup found usable (headless srv: `systemd-creds`, or Windows DPAPI) — every entry, the
+        // Vault key's included, since neither needs another secret. Else by the Vault key once it has been read; the
+        // Vault key's own entry then stays plain, because it is what opens the others and sealing it with itself is
+        // impossible.
+        let body = if let Some(body) = secret_sealing::seal_active(&name_of(key), secret)? {
+            body
+        } else if is_root(key) {
+            secret.as_bytes().to_vec()
+        } else if let Some(vault_key) = vault_key {
+            secret_sealing::vault_seal(&vault_key, &name_of(key), secret)?
+        } else {
+            secret.as_bytes().to_vec()
+        };
         write_body(dir, &path_for(dir, key), &body)
+    }
+
+    /// Serializes the store's writes (a put, a delete, a sealing pass), so two of them can never
+    /// overwrite one another: the sealing pass reads a file, seals it and renames it back.
+    fn writing() -> std::sync::MutexGuard<'static, ()> {
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Write `body` to `path` through a fresh `0600` temp file and a rename.
@@ -724,7 +776,8 @@ pub mod file {
     /// only when what was written opens back to the same value; any entry that cannot be sealed stays exactly as it was.
     /// Only a file this store made (named by a SHA-256, as [`name_of`] makes it) is touched, never a temp file a write is
     /// still making. Called once at startup, before anything else reads or writes a secret.
-    pub(super) fn seal_plain(dir: &Path) -> Result<usize, String> {
+    pub(super) fn seal_plain_system(dir: &Path) -> Result<usize, String> {
+        let _writing = writing();
         seal_plain_with(dir, &secret_sealing::seal_active, &|name, body| secret_sealing::open(&secret_sealing::SystemCreds, name, body))
     }
 
@@ -732,7 +785,7 @@ pub mod file {
     type Sealer<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Vec<u8>>, String>;
     type Opener<'a> = &'a dyn Fn(&str, Vec<u8>) -> Result<Zeroizing<String>, String>;
 
-    /// [`seal_plain`] with the way to seal and to open in hand, so a test needs neither `systemd-creds` nor Windows.
+    /// [`seal_plain_system`] with the way to seal and to open in hand, so a test needs neither `systemd-creds` nor Windows.
     pub(super) fn seal_plain_with(dir: &Path, seal: Sealer, open: Opener) -> Result<usize, String> {
         let mut sealed = 0;
         let mut first_error = None;
@@ -785,13 +838,90 @@ pub mod file {
 
     pub(super) fn get_optional(dir: &Path, key: &str) -> Result<Option<Zeroizing<String>>, String> {
         match std::fs::read(path_for(dir, key)) {
+            Ok(bytes) if bytes.starts_with(secret_sealing::VAULT_MARKER) => {
+                secret_sealing::vault_open(&name_of(key), bytes).map(Some)
+            }
             Ok(bytes) => secret_sealing::open(&secret_sealing::SystemCreds, &name_of(key), bytes).map(Some),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("secret store read failed: {e}")),
         }
     }
 
+    /// The Vault key's own entry, which opens the others and so is never sealed. A caller passes the
+    /// file store's key (`acct:` and the account id), as [`super::account_key`] makes it.
+    pub(super) fn is_root(key: &str) -> bool {
+        key == super::account_key(crate::backend::vault::seal::KEY_ID)
+    }
+
+    /// Write the Vault key's own entry. It is plain unless systemd-creds can seal it: sealing it with
+    /// the Vault key itself is impossible, and creating the key must not read it.
+    pub(super) fn put_plain(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
+        let _writing = writing();
+        let body = secret_sealing::seal_active(&name_of(key), secret)?.unwrap_or_else(|| secret.as_bytes().to_vec());
+        write_body(dir, &path_for(dir, key), &body)
+    }
+
+    /// Seal every plain entry in the store with `key`. Called once the key is readable, so a store
+    /// written before this release stops holding plain entries. The Vault key's own file is left as
+    /// it is: it cannot be sealed with itself.
+    pub(super) fn seal_plain(dir: &Path, key: &crate::backend::vault::seal::Key) -> Result<(), String> {
+        seal_plain_using(dir, false, |name, secret| secret_sealing::vault_seal(key, name, secret))
+    }
+
+    /// Whether any entry is still a plain file (the Vault key's own only when `include_root`).
+    pub(super) fn has_plain(dir: &Path, include_root: bool) -> bool {
+        plain_paths(dir, include_root).next().is_some()
+    }
+
+    /// Every entry file that is still plain text. Only an entry's own file counts: a name is the
+    /// SHA-256 of the key (64 hex characters), so a temp file a write left behind, or anything else
+    /// in the folder, is not an entry and is never sealed as one.
+    fn plain_paths(dir: &Path, include_root: bool) -> impl Iterator<Item = PathBuf> + '_ {
+        let root = path_for(dir, &account_key(crate::backend::vault::seal::KEY_ID));
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(move |path| {
+                if !path.is_file() || (path == &root && !include_root) {
+                    return false;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+                if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return false;
+                }
+                let Ok(bytes) = std::fs::read(path) else { return false };
+                !bytes.is_empty() && !secret_sealing::is_sealed(&bytes)
+            })
+    }
+
+    fn seal_plain_using(
+        dir: &Path,
+        include_root: bool,
+        seal: impl Fn(&str, &str) -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let _writing = writing();
+        let mut first_error = None;
+        for path in plain_paths(dir, include_root) {
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Ok(plain) = String::from_utf8(bytes) else { continue };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            match seal(name, &plain).and_then(|body| write_body(dir, &path, &body)) {
+                Ok(()) => {}
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn delete(dir: &Path, key: &str) -> Result<(), String> {
+        let _writing = writing();
         match std::fs::remove_file(path_for(dir, key)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -995,6 +1125,75 @@ mod tests {
         std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
         assert_eq!(file::seal_plain_with(&dir, &|_: &str, _: &str| Ok(None), &fake_open).unwrap(), 0);
         assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a");
+    }
+
+    #[test]
+    fn a_file_store_entry_is_sealed_with_the_vault_key_and_the_key_entry_stays_plain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        file::prepare_dir(&dir).unwrap();
+        crate::backend::vault::seal::use_test_key();
+        file::put(&dir, "muxbus:global", "token-123").unwrap();
+        let body = std::fs::read(file::path_for(&dir, "muxbus:global")).unwrap();
+        assert!(body.starts_with(crate::identity::secret_sealing::VAULT_MARKER), "sealed, not plain");
+        assert!(!String::from_utf8_lossy(&body).contains("token-123"), "no plain text in the file");
+        assert_eq!(file::get_optional(&dir, "muxbus:global").unwrap().unwrap().as_str(), "token-123");
+        // The Vault key's own entry is what opens the others: it is never sealed, and never could be.
+        let root = account_key(crate::backend::vault::seal::KEY_ID);
+        file::put(&dir, &root, "abcd").unwrap();
+        assert_eq!(std::fs::read(file::path_for(&dir, &root)).unwrap(), b"abcd");
+    }
+
+    #[test]
+    fn a_plain_entry_is_sealed_when_the_key_is_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        file::prepare_dir(&dir).unwrap();
+        // An entry an older install left as a plain 0600 file.
+        std::fs::write(file::path_for(&dir, "muxbus:global"), b"plain-token").unwrap();
+        crate::backend::vault::seal::use_test_key();
+        let key = crate::backend::vault::seal::cached().expect("the test key");
+        file::seal_plain(&dir, &key).unwrap();
+        let body = std::fs::read(file::path_for(&dir, "muxbus:global")).unwrap();
+        assert!(body.starts_with(crate::identity::secret_sealing::VAULT_MARKER));
+        assert!(!String::from_utf8_lossy(&body).contains("plain-token"));
+        assert_eq!(file::get_optional(&dir, "muxbus:global").unwrap().unwrap().as_str(), "plain-token");
+    }
+
+    #[test]
+    fn reading_the_vault_key_seals_the_file_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        // Another test in the same process may own the one global store; then this test has nothing to check.
+        if use_file_store(dir.clone()).is_err() {
+            return;
+        }
+        // A key another test in this process already read would seal the write below; nothing to check then.
+        if crate::backend::vault::seal::cached().is_some() {
+            return;
+        }
+        put("muxbus:global", "plain-token").unwrap();
+        let entry = file::path_for(&dir, &account_key("muxbus:global"));
+        assert_eq!(std::fs::read(&entry).unwrap(), b"plain-token", "written before the key was read");
+        let _key = crate::backend::vault::seal::key(true).unwrap();
+        let body = std::fs::read(&entry).unwrap();
+        assert!(body.starts_with(crate::identity::secret_sealing::VAULT_MARKER), "sealed once the key is read");
+        assert_eq!(get("muxbus:global").unwrap().as_str(), "plain-token");
+    }
+
+    #[test]
+    fn a_temp_file_is_not_an_entry_and_is_never_sealed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        file::prepare_dir(&dir).unwrap();
+        crate::backend::vault::seal::use_test_key();
+        let key = crate::backend::vault::seal::cached().expect("the test key");
+        // A write's temp file, left behind by a crash: a name that is not an entry's 64 hex characters.
+        let leftover = dir.join(".tmp-a-write-that-never-finished");
+        std::fs::write(&leftover, b"partial").unwrap();
+        assert!(!file::has_plain(&dir, false), "a temp file does not make the store look unsealed");
+        file::seal_plain(&dir, &key).unwrap();
+        assert_eq!(std::fs::read(&leftover).unwrap(), b"partial", "and the pass leaves it alone");
     }
 
     #[cfg(unix)]

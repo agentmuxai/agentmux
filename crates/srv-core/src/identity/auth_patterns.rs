@@ -93,6 +93,8 @@ fn patterns_for(provider_id: &str) -> &'static [LineMatcher] {
         // without a browser) a link and a code on one line. Any other link it prints is still not read as OAuth
         // (`is_api_key_provider`).
         "pi" => &[match_pi_device_code, match_pi_url],
+        // `hermes auth add nous --no-browser`: the link (with the code in it) on one line, the code on the next.
+        "hermes" => &[match_hermes_device_code, match_hermes_url],
         _ => &[],
     }
 }
@@ -204,6 +206,20 @@ fn match_pi_device_code(line: &str) -> Option<AuthPatternMatch> {
 fn match_pi_url(line: &str) -> Option<AuthPatternMatch> {
     let url = extract_first_https_url(line)?;
     url.contains("/oauth/authorize").then(|| AuthPatternMatch::OAuthUrl(url))
+}
+
+/// `hermes auth add nous --type oauth --no-browser` prints "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=ABCD-1234".
+fn match_hermes_url(line: &str) -> Option<AuthPatternMatch> {
+    let url = extract_first_https_url(line)?;
+    url.contains("user_code=").then(|| AuthPatternMatch::OAuthUrl(url))
+}
+
+/// ...and on the next line "  2. If prompted, enter code: ABCD-1234". The link is the line before's, which the session pairs it with.
+fn match_hermes_device_code(line: &str) -> Option<AuthPatternMatch> {
+    let (_, after) = line.split_once("enter code")?;
+    let code = after.trim_start_matches(':').split_whitespace().next()?.trim_end_matches(['.', ',']);
+    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+    shaped.then(|| AuthPatternMatch::DeviceCode { code: code.to_string(), verification_url: String::new() })
 }
 
 fn match_logged_in_as(line: &str) -> Option<AuthPatternMatch> {
@@ -570,6 +586,32 @@ mod tests {
         for text in ["", "abcd-efgh", "enter ABCD-EFGH", "https://auth.x.ai/device"] {
             assert!(grok_device_code(text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn hermes_link_and_code_are_read_from_its_two_lines() {
+        let url = "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=G2WL-BA5T";
+        assert!(matches!(match_line("hermes", url), Some(AuthPatternMatch::OAuthUrl(u)) if u.ends_with("user_code=G2WL-BA5T")));
+        let code = "  2. If prompted, enter code: G2WL-BA5T";
+        assert!(matches!(match_line("hermes", code), Some(AuthPatternMatch::DeviceCode { code, verification_url }) if code == "G2WL-BA5T" && verification_url.is_empty()));
+        // Its other lines are neither: the portal address with no code, and the wait.
+        for other in ["Starting Hermes login via Nous Portal...", "Portal: https://portal.nousresearch.comTo continue:", "Waiting for approval (polling every 1s)..."] {
+            assert!(match_line("hermes", other).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn hermes_code_waits_for_its_link_in_the_session() {
+        let mgr = crate::identity::auth_session::AuthSessionManager::new();
+        let s = mgr.start_session("hermes".to_string(), None);
+        mgr.record_line(&s.session_id, "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=G2WL-BA5T");
+        mgr.record_line(&s.session_id, "  2. If prompted, enter code: G2WL-BA5T");
+        let polled = mgr.poll_session(&s.session_id).expect("session");
+        assert!(matches!(
+            polled.status,
+            crate::identity::auth_session::AuthSessionStatus::CodeEmitted { ref device_code, ref verification_url }
+                if device_code == "G2WL-BA5T" && verification_url.contains("portal.nousresearch.com")
+        ));
     }
 
     #[test]

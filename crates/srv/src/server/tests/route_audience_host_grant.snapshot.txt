@@ -203,6 +203,7 @@
 /api/v1/agent/watch	open
 /api/v1/agent/workers	open
 /api/v1/app/connectivity	open
+/api/v1/app/disk-encryption	open
 /api/v1/app/health	open
 /api/v1/app/logs	open
 /api/v1/app/record	open
@@ -272,6 +273,8 @@
 /api/v1/message-stats	open
 /api/v1/model/x/x	open
 /api/v1/move-in/	open
+/api/v1/move-in/domains	open
+/api/v1/move-in/domains/edit	open
 /api/v1/move-in/ingest	open
 /api/v1/move-in/inventory	open
 /api/v1/move-in/more	open

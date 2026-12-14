@@ -22,7 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::identity::secret_store;
 
 /// The Vault key's id in `secret_store`.
-const KEY_ID: &str = "vault-key";
+pub(crate) const KEY_ID: &str = "vault-key";
 const KEY_LEN: usize = 32;
 /// The first byte of every sealed value: its format.
 const FORMAT_V1: u8 = 1;
@@ -65,7 +65,7 @@ pub fn key(create: bool) -> Result<Key, String> {
             let mut k: Key = Zeroizing::new([0u8; KEY_LEN]);
             SystemRandom::new().fill(&mut k[..]).map_err(|_| "the system's random source failed".to_string())?;
             let encoded = Zeroizing::new(hex::encode(&k[..]));
-            secret_store::put(KEY_ID, &encoded)?;
+            secret_store::put_plain(KEY_ID, &encoded)?;
             tracing::info!(backend = secret_store::backend_name(), "vault: created the Vault key");
             k
         }
@@ -77,6 +77,10 @@ pub fn key(create: bool) -> Result<Key, String> {
         }
     };
     *cached = Some(key.clone());
+    drop(cached);
+    // The key is readable now: the file store (headless) seals what it already holds with it,
+    // where systemd-creds was not usable and the entries are plain 0600 files.
+    crate::identity::secret_store::seal_plain_file_entries(&key);
     Ok(key)
 }
 

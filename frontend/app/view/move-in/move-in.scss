@@ -230,6 +230,56 @@
     border-top: 1px solid var(--border-color);
 }
 
+.move-in-domains {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+.move-in-domain {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-domain-name {
+    width: 22ch;
+    max-width: 100%;
+    padding: var(--space-1);
+    color: inherit;
+    background: var(--main-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-weight: 600;
+}
+
+// The two flags read as a pair and wrap together, never split across lines.
+.move-in-domain-flags {
+    display: inline-flex;
+    gap: var(--space-2);
+    align-items: center;
+    white-space: nowrap;
+}
+
+.move-in-domain-flag {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
+.move-in-domain-flag input {
+    margin: 0;
+}
+
+// A skipped domain is left out of the team: it stays readable, but it is visibly set aside.
+.move-in-domain-skipped {
+    opacity: 0.6;
+}
+
 .move-in-report {
     margin-top: var(--space-2);
 }

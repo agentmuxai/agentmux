@@ -179,9 +179,9 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     // dir rather than any one version's data dir.
     if cli.secret_store.unwrap_or(SecretStoreKind::File) == SecretStoreKind::File {
         crate::identity::secret_store::use_file_store(paths.shared_dir.join("secrets"))?;
-        // Where `systemd-creds` works, each entry is sealed with it. Logging is not up yet: the start-up log says which.
+        // Where `systemd-creds` or Windows DPAPI works, each entry is sealed with it. Logging is not up yet: the start-up log says which.
         crate::identity::secret_sealing::enable();
-        // Whatever an older build left plain, the Vault key's file included, is sealed the same way now; nothing is made, only sealed.
+        // Whatever an older build left plain is sealed now: by the way found usable, else by the Vault key once it is read.
         crate::identity::secret_store::seal_plain_entries_at_startup();
     }
 

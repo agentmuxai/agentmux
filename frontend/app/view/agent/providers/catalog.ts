@@ -501,6 +501,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
         pasteLoginCode: false,
+        signInInContainer: true,
         get loginChoices() {
             return [{
                 id: "nous",
