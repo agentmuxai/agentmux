@@ -41,6 +41,7 @@ pub mod agents_consolidate;
 pub mod background_container_calls;
 pub mod background_tasks;
 pub mod content;
+pub mod connector_tokens;
 pub mod bulletins;
 pub mod chat;
 pub mod chat_block;
