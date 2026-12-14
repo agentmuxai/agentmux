@@ -102,7 +102,7 @@ fn lan_instances_event(instances: Vec<crate::backend::lan::discovery::LanInstanc
 
 /// The window WS query: `tabid` (unused here) and the CEF browser label an app window sends.
 #[derive(Deserialize, Default)]
-struct WsQuery {
+pub(super) struct WsQuery {
     #[serde(rename = "windowLabel", default)]
     window_label: Option<String>,
 }

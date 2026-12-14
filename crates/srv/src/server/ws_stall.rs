@@ -23,8 +23,10 @@ use std::time::Duration;
 use super::AppState;
 
 /// No client ping for this long means the renderer's main thread stopped running
-/// its timers (nine missed 5 s pings; the frontend's own stall timeout is 120 s).
-pub(crate) const STALL_SILENCE_MS: u64 = 45_000;
+/// its timers (eighteen missed 5 s pings). Hidden app windows keep their JS
+/// timers throttled to about once a minute, so this budget is well past that,
+/// and the frontend's own stall timeout is 120 s.
+pub(crate) const STALL_SILENCE_MS: u64 = 90_000;
 /// A single WebSocket write that has not completed in this long means the client
 /// stopped reading (under the 60 s write bound that ends the connection).
 pub(crate) const STALL_WRITE_MS: u64 = 45_000;

@@ -300,7 +300,7 @@ still running reconnects and re-syncs.
 `crates/cef/src/client/frontend_stalled.rs`. Chromium only measures while input is pending, so a
 hang nobody interacts with was never reported. An app window now sends its CEF browser label with
 its WebSocket connect; srv watches that connection for client pings (the frontend sends one every
-5 s from the renderer's main thread) and unfinished writes. A window connection silent for 45 s
+5 s from the renderer's main thread) and unfinished writes. A window connection silent for 90 s
 (or with a write unfinished for 45 s) is reported, repeating every 15 s, as a typed
 `frontend_stalled` POST to the paired host's localhost IPC server
 (`/agentmux/browser/frontend_stalled`), authenticated with the host's registered IPC token — a

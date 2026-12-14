@@ -131,6 +131,17 @@ impl Core {
         matched
     }
 
+    /// The probe could not be sent (no UI thread, no browser/frame): clear it so a
+    /// later report asks for a fresh probe instead of treating silence as a second
+    /// signal.
+    pub(crate) fn clear_probe(&mut self, browser_id: i32, nonce: i32) {
+        if let Some(entry) = self.entries.get_mut(&browser_id) {
+            if entry.pending_probe == Some(nonce) {
+                entry.pending_probe = None;
+            }
+        }
+    }
+
     pub(crate) fn still_pending(&self, browser_id: i32) -> bool {
         self.entries
             .get(&browser_id)
@@ -246,9 +257,11 @@ pub(crate) fn received(
                 Arc::clone(state),
                 label.to_string(),
                 conn_id.to_string(),
+                browser_id,
                 nonce,
             );
             if post_task(ThreadId::UI, Some(&mut task)) == 0 {
+                core().clear_probe(browser_id, nonce);
                 return "no_ui_thread";
             }
             "probed"
@@ -290,21 +303,26 @@ wrap_task! {
         state: Arc<AppState>,
         label: String,
         conn_id: String,
+        browser_id: i32,
         nonce: i32,
     }
 
     impl Task {
         fn execute(&self) {
             let Some(browser) = self.state.get_browser(&self.label) else {
+                core().clear_probe(self.browser_id, self.nonce);
                 return;
             };
             if !is_app_ui_renderer(self.state.browser_kind_for_label(&self.label).as_ref()) {
+                core().clear_probe(self.browser_id, self.nonce);
                 return;
             }
             let Some(frame) = browser.main_frame() else {
+                core().clear_probe(self.browser_id, self.nonce);
                 return;
             };
             let Some(mut message) = process_message_create(Some(&CefString::from(PROBE_MESSAGE))) else {
+                core().clear_probe(self.browser_id, self.nonce);
                 return;
             };
             if let Some(args) = message.argument_list() {
@@ -709,6 +727,21 @@ mod tests {
             core.observe(id, true, now + Duration::from_secs(1));
         }
         assert!(core.entries.len() <= MAX_TRACKED);
+    }
+
+    #[test]
+    fn a_probe_that_could_not_be_sent_is_retried_instead_of_recovering() {
+        let mut core = Core::default();
+        let now = at(0);
+        let Action::Probe { nonce } = core.observe(7, true, now) else {
+            panic!("expected a probe");
+        };
+        core.clear_probe(7, nonce);
+        assert!(!core.still_pending(7));
+        assert!(matches!(
+            core.observe(7, true, now + PROBE_MIN_GAP),
+            Action::Probe { .. }
+        ));
     }
 
     #[test]
