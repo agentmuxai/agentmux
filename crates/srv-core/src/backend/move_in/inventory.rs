@@ -222,7 +222,10 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         }
     }
 
-    dedupe_same_session(&mut rows);
+    // Cursor keeps one chat in two of its stores with different text (composer and search index), so the
+    // content hash cannot see the pair. Every other tool's duplicates are caught by the hash, and two
+    // versions whose content differs are two versions the import keeps (§7.2).
+    dedupe_same_session(tool, &mut rows);
     let paths = store
         .map(|s| s.paths.clone())
         .unwrap_or_default()
@@ -253,10 +256,14 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
     ToolScan { line, rows, problems }
 }
 
-/// The same conversation can live in two of a tool's stores: Cursor keeps a chat in its composer database
-/// and again in its search index, with different text, so the content hash cannot see it. The session id can,
-/// and the composer copy (the one with real messages) is the copy kept.
-fn dedupe_same_session(rows: &mut [SessionRow]) {
+/// The same conversation can live in two of Cursor's stores: a chat in its composer database and again in
+/// its search index, with different text, so the content hash cannot see it. The session id can, and the
+/// composer copy (the one with real messages) is the copy kept. Other tools are not deduped this way: for
+/// them two versions that differ are two versions, and the import keeps both (§7.2).
+fn dedupe_same_session(tool: Tool, rows: &mut [SessionRow]) {
+    if tool != Tool::Cursor {
+        return;
+    }
     let mut first: HashMap<String, usize> = HashMap::new();
     for index in 0..rows.len() {
         if rows[index].state != RowState::Parsed {
@@ -528,7 +535,7 @@ mod tests {
         ];
         rows[0].session_id = "c1".into();
         rows[1].session_id = "c1".into();
-        dedupe_same_session(&mut rows);
+        dedupe_same_session(Tool::Cursor, &mut rows);
         // The composer copy (real messages) is kept even though the index was read first.
         assert_eq!(rows[1].state, RowState::Parsed);
         assert_eq!(rows[0].state, RowState::Skipped);
@@ -541,8 +548,22 @@ mod tests {
         ];
         rows[0].session_id = "c1".into();
         rows[1].session_id = "c2".into();
-        dedupe_same_session(&mut rows);
+        dedupe_same_session(Tool::Cursor, &mut rows);
         assert!(rows.iter().all(|r| r.state == RowState::Parsed));
+    }
+
+    #[test]
+    fn two_versions_of_one_conversation_elsewhere_are_both_kept() {
+        // Export snapshots can carry the same conversation id with different content: that is a newer
+        // version of the conversation, which the import keeps, not Cursor's duplicated chat.
+        let mut rows = vec![
+            row(Tool::Exports, Path::new("/h/export-1.zip"), 10, RowState::Parsed, Some("old".into()), None),
+            row(Tool::Exports, Path::new("/h/export-2.zip"), 10, RowState::Parsed, Some("new".into()), None),
+        ];
+        rows[0].session_id = "c1".into();
+        rows[1].session_id = "c1".into();
+        dedupe_same_session(Tool::Exports, &mut rows);
+        assert!(rows.iter().all(|r| r.state == RowState::Parsed), "both versions stay importable");
     }
 
     #[test]
