@@ -13,6 +13,7 @@ import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } fr
 import { noteEventsDroppedMessage, noteWSReconnected } from "./resync";
 import { expectOperatorProof, proveOperatorConnection } from "./operator-proof";
 import { RpcApi } from "./rpc-api";
+import { windowSocketTicket } from "./ws-ticket";
 
 let TabRpcClient: TabClient;
 
@@ -30,7 +31,7 @@ function initWshrpc(tabId: string): WSControl {
     // Browser WebSocket doesn't support custom headers, so wsutil.ts will
     // append it as a query parameter: ws://endpoint?authkey=xxx
     const authKey = getApi().getAuthKey();
-    const authOpts = authKey ? { authKey } : undefined;
+    const authOpts = authKey ? { authKey, ticket: windowSocketTicket } : undefined;
 
     initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts);
     // Each connection reports its own srvinfo (a reconnect can reach another srv).
@@ -47,7 +48,7 @@ function initWshrpc(tabId: string): WSControl {
             connected: () => globalWS?.open === true,
         });
     });
-    globalWS.connectNow("connectWshrpc");
+    void globalWS.connectWithTicket("connectWshrpc");
     TabRpcClient = new TabClient(makeTabRouteId(tabId));
     DefaultRouter.registerRoute(TabRpcClient.routeId, TabRpcClient);
     addWSReconnectHandler(() => {

@@ -20,11 +20,13 @@ class FakeSocket {
 }
 
 let lastSocket: FakeSocket = null;
+let lastCall: { url: string; headers: Record<string, string> | null } = null;
 
 const cmd = (fields: Record<string, unknown>) => fields as unknown as WSCommandType;
 
 vi.mock("@/util/wsutil", () => ({
-    newWebSocket: () => {
+    newWebSocket: (url: string, headers: Record<string, string> | null) => {
+        lastCall = { url, headers };
         lastSocket = new FakeSocket();
         return lastSocket;
     },
@@ -242,5 +244,43 @@ describe("WSControl holds the window's keystrokes until its proof settles", () =
         lastSocket.onopen(new Event("open"));
         ws.pushMessage(cmd({ wscommand: "blockinput", tag: "key" }));
         expect(lastSocket.sent).toHaveLength(1);
+    });
+});
+
+describe("WSControl connecting with a ticket", () => {
+    const AUTH = (ticket?: () => Promise<string | null>) => ({ authKey: "the-key", ...(ticket ? { ticket } : {}) });
+
+    it("opens with the ticket in the URL and no key when it is given one, and asks again at every connect", async () => {
+        const ticket = vi.fn().mockResolvedValueOnce("t-1").mockResolvedValueOnce("t-2");
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket));
+        await ws.connectWithTicket("first");
+        expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab&ticket=t-1", headers: null });
+        await ws.connectWithTicket("second");
+        expect(lastCall.url).toBe("ws://127.0.0.1:1/ws?tabid=tab&ticket=t-2");
+        expect(ticket).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens with the key, as before, when no ticket is given or asking for one fails", async () => {
+        for (const ticket of [async () => null, async () => Promise.reject(new Error("no"))]) {
+            const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket as () => Promise<string | null>));
+            await ws.connectWithTicket("test");
+            expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab", headers: { "X-AuthKey": "the-key" } });
+        }
+    });
+
+    it("connects at once, with no asking, when it has no way to ask", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH());
+        lastCall = null;
+        void ws.connectWithTicket("test");
+        expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab", headers: { "X-AuthKey": "the-key" } });
+    });
+
+    it("uses a ticket once: the connection after it asks for its own", async () => {
+        const ticket = vi.fn().mockResolvedValue(null);
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket));
+        ws.pendingTicket = "left-over";
+        ws.connectNow("test");
+        expect(lastCall.url).toContain("ticket=left-over");
+        expect(ws.pendingTicket).toBeNull();
     });
 });

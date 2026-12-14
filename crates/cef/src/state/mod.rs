@@ -80,6 +80,10 @@ pub struct AppState {
     /// host and srv, so it survives host-only crash-restarts).
     pub host_reg_secret: Mutex<String>,
 
+    /// The window credential srv answered this host's registration with (`host_ipc.Register`), for the app's own window to read
+    /// (`ipc_query.rs`). None until srv has answered, and again after a registration that failed: a new srv start makes a new one.
+    pub window_key: Mutex<Option<String>>,
+
     /// Backend (agentmux-srv) connection endpoints
     pub backend_endpoints: Mutex<BackendEndpoints>,
 
@@ -705,6 +709,7 @@ impl Default for AppState {
         Self {
             auth_key: Mutex::new(uuid::Uuid::new_v4().to_string()),
             host_reg_secret: Mutex::new(uuid::Uuid::new_v4().to_string()),
+            window_key: Mutex::new(None),
             backend_endpoints: Mutex::new(BackendEndpoints::default()),
             sidecar_child: Mutex::new(None),
             backend_pid: Mutex::new(None),

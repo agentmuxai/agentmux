@@ -588,6 +588,10 @@ declare global {
          *  input owner last saw it; null where the host doesn't track it. */
         inputOwnerState(windowLabel: string): Promise<InputOwnerReport | null>;
         getAuthKey(): string;
+        /** The window credential the host holds for this window (srv gave it to the host when it registered), asked of the host's
+         *  process-message lane, which only an app window's own main frame has. Null where there is none: an older host, a browser
+         *  host, or srv has not answered the host yet. */
+        getWindowKey?(): Promise<string | null>;
         /** A browser host signed in by `agentmux-srv open`: this tab's session token, sent as
          *  `X-AM-Session` and as the WebSocket's second protocol. Absent where the host holds the key. */
         getSessionToken?(): string | undefined;
