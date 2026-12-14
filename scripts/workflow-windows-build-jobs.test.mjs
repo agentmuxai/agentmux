@@ -36,8 +36,12 @@ describe("the Windows build job", () => {
         expect(serial).toBeGreaterThan(0);
         expect(archive).toBeGreaterThan(serial);
         const step = job.slice(serial, archive);
-        expect(step).toMatch(/cargo test --no-run "\$\{pkgs\[@\]\}" --lib\n/);
-        expect(step).toMatch(/cargo test --no-run "\$\{pkgs\[@\]\}" --bin agentmux-srv\n/);
+        // Every call names the same small binaries, so each is built with the features of the archive; the core's unit
+        // tests and the server's test binary are then built once each, in a call of their own.
+        expect(step).toMatch(/small=\(--bin agentmux --bin agentmux-mcp --bin agentmux-bashwrap --bin agentmux-launcher\)\n/);
+        expect(step).toMatch(/cargo test --no-run "\$\{pkgs\[@\]\}" "\$\{small\[@\]\}"\n/);
+        expect(step).toMatch(/cargo test --no-run "\$\{pkgs\[@\]\}" "\$\{small\[@\]\}" --lib\n/);
+        expect(step).toMatch(/cargo test --no-run "\$\{pkgs\[@\]\}" "\$\{small\[@\]\}" --bin agentmux-srv\n/);
         // Same packages, so cargo resolves the same features and the archive reuses what these built.
         const listOf = (text) => [...text.matchAll(/-p (agentmux-[a-z-]+)/g)].map((m) => m[1]).sort();
         const archiveLine = job.slice(archive).split("\n").find((l) => l.includes("cargo nextest archive -p")) ?? "";

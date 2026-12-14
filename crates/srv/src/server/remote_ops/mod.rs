@@ -16,6 +16,7 @@ pub(crate) mod agent_ops;
 pub(crate) mod app_ops;
 pub(crate) mod audit_ops;
 mod disk_ops;
+mod drone_ops;
 pub(crate) mod fleet_sync;
 mod google_ops;
 pub(crate) mod identity_ops;
@@ -244,6 +245,11 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "zoom.fit" => Op::write(|state, caller, params| Box::pin(zoom_ops::fit(state, caller, params))),
         "zoom.reset" => Op::write(|state, caller, params| Box::pin(zoom_ops::reset(state, caller, params))),
         "zoom.undo" => Op::write(|state, caller, params| Box::pin(zoom_ops::undo(state, caller, params))),
+        // A peer fires one of this machine's drones (the Drone spec's `peer_event`). It runs as `slug@machine`, who owns no drone
+        // here, so the owner is asked first and this machine's own check and caps apply: a certified caller, like any change.
+        "drone.fire" => Op::write(|state, caller, params| Box::pin(drone_ops::fire(state, caller, params))),
+        // Where a run stands, for the machine that started it (`run_on` follows it): status and times, no output.
+        "drone.run_status" => Op::read_personal(|state, caller, params| Box::pin(drone_ops::run_status(state, caller, params))),
         #[cfg(test)]
         "test.change" => Op::write(|_, caller, _| Box::pin(async move { Ok(serde_json::json!({ "changed_by": caller.actor() })) })),
         _ => return None,

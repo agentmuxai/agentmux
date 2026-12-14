@@ -176,6 +176,16 @@ fn an_agent_cannot_add_or_clear_the_tags_agentmux_sets_to_keep_a_sign_in_from_be
     let plain = create(&s, entry("Plain", &[])).unwrap();
     let err = update_details(&s, &UpdateRequest { tags: Some(vec![signups::UNCONFIRMED.to_string()]), ..asked(&plain) }, "builder").unwrap_err();
     assert!(err.contains("set by AgentMux"), "{err}");
+
+    // The person's own tags for leases are the person's too: an agent can't tag a login a test account (any case) or take
+    // a master flag off, and the ones the person set stay when it replaces the others.
+    for tag in ["test-account", "Test-Account", "master", " MASTER "] {
+        let err = update_details(&s, &UpdateRequest { tags: Some(vec![tag.to_string()]), ..asked(&plain) }, "builder").unwrap_err();
+        assert!(err.contains("set by AgentMux or the person"), "{tag}: {err}");
+    }
+    let flagged = create(&s, NewEntry { tags: vec!["master".into(), "work".into()], ..entry("Root", &[]) }).unwrap();
+    update_details(&s, &UpdateRequest { tags: Some(vec![]), ..asked(&flagged) }, "builder").unwrap();
+    assert_eq!(show(&s, &flagged, Some("builder"), &key(), today()).unwrap().tags, ["master".to_string()], "clearing the tags leaves the flag");
 }
 
 #[test]

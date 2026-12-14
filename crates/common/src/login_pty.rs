@@ -165,6 +165,41 @@ pub fn strip_terminal_codes(line: &str) -> TerminalLine {
     }
 }
 
+/// A device-code link whose `user_code` has a word of the next line glued on, cut back to the code: a Windows terminal
+/// can end the link's line without a space the extractor sees, so `...?user_code=ABCD-EFGH` followed by "Confirm this
+/// code" reads `...user_code=ABCD-EFGHConfirm` (Grok, #49960). A code is four capitals or digits, a hyphen and four
+/// more; it is cut only when a capitalised word (an uppercase letter, then a lowercase one) follows it directly. Any other
+/// link, and a code with nothing glued on, comes back as it was.
+pub fn tidy_user_code(url: &str) -> String {
+    const KEY: &str = "user_code=";
+    let Some(at) = url.find(KEY) else { return url.to_string() };
+    let start = at + KEY.len();
+    let end = url[start..].find(['&', '#']).map_or(url.len(), |i| start + i);
+    let value = url[start..end].as_bytes();
+    let code_first = value.len() > 10
+        && value[4] == b'-'
+        && value[..9].iter().enumerate().all(|(i, c)| i == 4 || c.is_ascii_uppercase() || c.is_ascii_digit());
+    let word_after = code_first && value[9].is_ascii_uppercase() && value[10].is_ascii_lowercase();
+    if word_after {
+        format!("{}{}", &url[..start + 9], &url[end..])
+    } else {
+        url.to_string()
+    }
+}
+
+/// The first `https://` URL in `text`: it ends at whitespace, a quote, a backtick, a closing bracket or a stray BEL,
+/// loses the sentence punctuation a CLI message may put after it ("Authorize at https://...?state=xyz."), and has a
+/// device code cleaned of the word glued on after it ([`tidy_user_code`]). The one URL reader both login launchers
+/// (the desktop host's and the server's) use, so the two cannot disagree on a link.
+pub fn first_https_url(text: &str) -> Option<String> {
+    let rest = &text[text.find("https://")?..];
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | '\u{7}'))
+        .unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(['.', ',', ';', '!', '?']);
+    (!url.is_empty()).then(|| tidy_user_code(url))
+}
+
 /// Extract an OAuth URL from a line of CLI output: an `https://` URL that
 /// looks like an auth URL, from an OSC-8 link target first, else from the
 /// visible text.
@@ -173,19 +208,9 @@ pub fn extract_auth_url(line: &str) -> Option<String> {
         text: clean,
         link_uris: osc_uris,
     } = strip_terminal_codes(line);
-    // Find https:// and extract until whitespace, a quote, or a stray BEL.
     let pick = |s: &str| -> Option<String> {
-        let start = s.find("https://")?;
-        let rest = &s[start..];
-        let end = rest
-            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '\u{7}')
-            .unwrap_or(rest.len());
-        let url = &rest[..end];
-        if url.contains("oauth") || url.contains("auth") || url.contains("login") {
-            Some(url.to_string())
-        } else {
-            None
-        }
+        let url = first_https_url(s)?;
+        (url.contains("oauth") || url.contains("auth") || url.contains("login")).then_some(url)
     };
 
     // Prefer any OSC-8 URI: it's carried inside an escape-sequence payload,
@@ -198,6 +223,35 @@ pub fn extract_auth_url(line: &str) -> Option<String> {
         .iter()
         .find_map(|u| pick(u))
         .or_else(|| pick(&clean))
+}
+
+/// What Grok (`grok login --device-auth`) prints right before its device code, which is on a later line.
+const DEVICE_CODE_PROMPTS: [&str; 2] = ["Confirm this code in your browser:", "Then enter this code:"];
+
+/// Whether `line` is one of the prompts a device-code login prints before its code.
+pub fn is_device_code_prompt(line: &str) -> bool {
+    let clean = strip_terminal_codes(line).text;
+    DEVICE_CODE_PROMPTS.iter().any(|p| clean.contains(p))
+}
+
+/// The device code that is the whole of `line`: capitals, digits and hyphens, 4 to 32 of them (what Grok accepts from
+/// the server). Not a token inside prose.
+pub fn device_code_line(line: &str) -> Option<String> {
+    let clean = strip_terminal_codes(line).text;
+    let code = clean.trim();
+    let shaped = (4..=32).contains(&code.len())
+        && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+    shaped.then(|| code.to_string())
+}
+
+/// `url` with the code in the query when the URL does not already carry it, so the page opens with the code filled
+/// in (Grok's own terminal UI does the same when the server sends no pre-filled URL).
+pub fn url_with_user_code(url: &str, code: &str) -> String {
+    if url.contains("user_code=") || url.contains(code) {
+        return url.to_string();
+    }
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}user_code={code}")
 }
 
 #[cfg(test)]
@@ -393,5 +447,75 @@ mod strip_terminal_codes_tests {
         let t = strip_terminal_codes("open ]8;;https://a.example/xhere]8;; now");
         assert_eq!(t.text, "open here now");
         assert_eq!(t.link_uris, vec!["https://a.example/x".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod device_code_link_tests {
+    use super::{extract_auth_url, tidy_user_code};
+
+    #[test]
+    fn a_word_glued_on_the_code_is_cut_off_and_nothing_else_changes() {
+        assert_eq!(
+            tidy_user_code("https://accounts.x.ai/oauth2/device?user_code=NKWS-98BMConfirm"),
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM"
+        );
+        assert_eq!(
+            tidy_user_code("https://accounts.x.ai/oauth2/device?user_code=NKWS-98BMConfirm&x=1"),
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM&x=1"
+        );
+        for untouched in [
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM&x=1",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BMC",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM1",
+            "https://accounts.x.ai/oauth2/device?user_code=NKWS98BMConfirm",
+            "https://accounts.x.ai/oauth2/device?user_code=nkws-98bmConfirm",
+            "https://auth.x.ai/device",
+            "https://claude.ai/oauth/authorize?code=true&state=abc",
+        ] {
+            assert_eq!(tidy_user_code(untouched), untouched);
+        }
+    }
+
+    #[test]
+    fn a_login_line_whose_link_runs_into_the_next_words_gives_the_clean_link() {
+        // The terminal dropped the separator between the link and "Confirm this code in your browser:".
+        let line = "\u{1b}[36mhttps://accounts.x.ai/oauth2/device?user_code=NKWS-98BM\u{1b}[0mConfirm this code";
+        assert_eq!(extract_auth_url(line).as_deref(), Some("https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM"));
+    }
+}
+
+#[cfg(test)]
+mod shared_reader_tests {
+    use super::{device_code_line, first_https_url, is_device_code_prompt, url_with_user_code};
+
+    #[test]
+    fn a_url_ends_before_the_punctuation_a_sentence_puts_after_it() {
+        assert_eq!(first_https_url("Authorize at https://a.example/x?state=1.").as_deref(), Some("https://a.example/x?state=1"));
+        assert_eq!(first_https_url("(see https://a.example/x) now").as_deref(), Some("https://a.example/x"));
+        assert_eq!(first_https_url("open `https://a.example/x` now").as_deref(), Some("https://a.example/x"));
+        assert_eq!(first_https_url("no link here"), None);
+    }
+
+    #[test]
+    fn a_device_code_glued_to_the_next_word_is_cut_back() {
+        assert_eq!(
+            first_https_url("https://a.example/device?user_code=ABCD-EFGHConfirm").as_deref(),
+            Some("https://a.example/device?user_code=ABCD-EFGH")
+        );
+    }
+
+    #[test]
+    fn the_device_code_readers_agree_with_what_grok_prints() {
+        assert!(is_device_code_prompt("Confirm this code in your browser:"));
+        assert!(is_device_code_prompt("\u{1b}[1mThen enter this code:\u{1b}[0m"));
+        assert!(!is_device_code_prompt("Waiting for authorization..."));
+        assert_eq!(device_code_line("  ABCD-EFGH  \r\n").as_deref(), Some("ABCD-EFGH"));
+        assert_eq!(device_code_line("abcd-efgh"), None);
+        assert_eq!(device_code_line("https://auth.x.ai/device"), None);
+        assert_eq!(url_with_user_code("https://auth.x.ai/device", "ABCD-EFGH"), "https://auth.x.ai/device?user_code=ABCD-EFGH");
+        let filled = "https://auth.x.ai/device?user_code=ABCD-EFGH";
+        assert_eq!(url_with_user_code(filled, "ABCD-EFGH"), filled);
     }
 }

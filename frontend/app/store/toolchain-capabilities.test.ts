@@ -64,6 +64,7 @@ describe("checkKind dispatch", () => {
         const result = await ensureCapability("docker");
 
         expect(result.status).toBe("unavailable");
+        expect(result.probeFailed).toBe(false);
         expect(isAvailable("docker")).toBe(false);
     });
 
@@ -71,6 +72,17 @@ describe("checkKind dispatch", () => {
         vi.mocked(RpcApi.ContainerRuntimeAvailableCommand).mockRejectedValue(new Error("timeout"));
         const result = await ensureCapability("docker");
         expect(result.status).toBe("unavailable");
+    });
+
+    test("a probe that got no answer says so, and the next answer clears it", async () => {
+        vi.mocked(RpcApi.ContainerRuntimeAvailableCommand).mockRejectedValueOnce(new Error("timeout"));
+        const unanswered = await ensureCapability("docker");
+        expect(unanswered.probeFailed).toBe(true);
+        expect(getCapability("docker").probeFailed).toBe(true);
+
+        vi.mocked(RpcApi.ContainerRuntimeAvailableCommand).mockResolvedValue({ available: true } as any);
+        await refreshCapability("docker");
+        expect(getCapability("docker")).toMatchObject({ status: "available", probeFailed: false });
     });
 });
 

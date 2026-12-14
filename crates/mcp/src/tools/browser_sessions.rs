@@ -18,7 +18,19 @@ fn line(p: &Value) -> String {
         _ => "pane in a tab",
     };
     let title = if get("title").is_empty() { String::new() } else { format!(" {:?}", get("title")) };
-    format!("- {:?}: {kind}, at {:?}{title}", get("pane"), shown_url(get("url")))
+    format!("- {:?}: {kind}, at {:?}{title}; {}", get("pane"), shown_url(get("url")), auto_approve_text(p.get("auto_approve")))
+}
+
+/// What `list` says of the auto-approve the caller holds on a pane: on for which sites and for how long, or off.
+fn auto_approve_text(grant: Option<&Value>) -> String {
+    let Some(g) = grant.filter(|g| g.is_object()) else { return "auto-approve off".to_string() };
+    let sites = g.get("sites").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let how_long = if g.get("always").and_then(Value::as_bool) == Some(true) {
+        "until the user revokes it".to_string()
+    } else {
+        format!("{} min left", g.get("minutes_left").and_then(Value::as_u64).unwrap_or(0))
+    };
+    format!("auto-approve on for {sites}, {how_long}")
 }
 
 /// The answer to `list`: every browser pane the caller opened, and how many background sessions it holds of its most.
@@ -87,6 +99,12 @@ mod tests {
         assert!(text.contains("1 of your 2 background sessions"), "{text}");
         assert!(text.contains("\"b1\": pane in a tab") && text.contains("\"b2\": background session"), "{text}");
         assert!(text.contains("\"A\""), "{text}");
+        assert!(text.contains("auto-approve off"), "{text}");
+        let on = json!({ "panes": [{ "pane": "b3", "url": "https://example.com/", "auto_approve": { "sites": ["https://example.com"], "minutes_left": 12, "always": false } }] });
+        assert!(list_text(&on).contains("auto-approve on for https://example.com, 12 min left"), "{}", list_text(&on));
+        let standing = json!({ "panes": [{ "pane": "b4", "url": "https://example.com/", "auto_approve": { "sites": ["https://example.com"], "minutes_left": 5256000, "always": true } }] });
+        let said = list_text(&standing);
+        assert!(said.contains("until the user revokes it") && !said.contains("5256000"), "{said}");
         assert_eq!(list_text(&json!({ "panes": [] })), "You have no browser panes open.");
     }
 }

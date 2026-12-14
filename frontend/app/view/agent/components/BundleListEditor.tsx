@@ -10,7 +10,9 @@
  * Controlled: `value` is the picked ids, `onChange` gets the next list.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createMemo, For, Show, type JSX } from "solid-js";
+import { PlaceText } from "@/app/element/PlaceLink";
 import { CloseButton, IconButton, Select } from "@/app/element/ui";
 import type { Bundle } from "@/app/store/rpc-api";
 import "./BundleListEditor.scss";
@@ -45,22 +47,22 @@ export function BundleListEditor(props: BundleListEditorProps): JSX.Element {
                 {(id, index) => (
                     <div class="bundle-list-editor-row" data-testid="bundle-list-editor-item">
                         <span class="bundle-list-editor-name" classList={{ "is-missing": !byId().get(id) }}>
-                            {byId().get(id)?.name ?? "Deleted bundle"}
+                            {byId().get(id)?.name ?? t("bundleListEditor.deleted")}
                         </span>
                         <IconButton
                             icon="arrow-up"
-                            label="Move up"
+                            label={t("bundleListEditor.moveUp")}
                             disabled={props.disabled || index() === 0}
                             onClick={() => move(index(), -1)}
                         />
                         <IconButton
                             icon="arrow-down"
-                            label="Move down"
+                            label={t("bundleListEditor.moveDown")}
                             disabled={props.disabled || index() === props.value.length - 1}
                             onClick={() => move(index(), 1)}
                         />
                         <CloseButton
-                            label="Remove"
+                            label={t("bundleListEditor.remove")}
                             disabled={props.disabled}
                             onClick={() => remove(index())}
                         />
@@ -71,7 +73,7 @@ export function BundleListEditor(props: BundleListEditorProps): JSX.Element {
                 when={remaining().length > 0}
                 fallback={
                     <Show when={props.bundles.length === 0}>
-                        <span class="bundle-list-editor-hint">No bundles yet. Create one in Memory → Bundles.</span>
+                        <span class="bundle-list-editor-hint"><PlaceText k="bundleListEditor.none" /></span>
                     </Show>
                 }
             >
@@ -79,11 +81,11 @@ export function BundleListEditor(props: BundleListEditorProps): JSX.Element {
                     value=""
                     onChange={add}
                     disabled={props.disabled}
-                    ariaLabel="Add a bundle"
+                    ariaLabel={t("bundleListEditor.add")}
                     data-testid="bundle-list-editor-add"
                 >
                     <option value="" disabled>
-                        {props.value.length === 0 ? "Add a bundle…" : "Add another bundle…"}
+                        {props.value.length === 0 ? t("bundleListEditor.addFirst") : t("bundleListEditor.addMore")}
                     </option>
                     <For each={remaining()}>{(bundle) => <option value={bundle.id}>{bundle.name}</option>}</For>
                 </Select>

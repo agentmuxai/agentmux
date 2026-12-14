@@ -62,17 +62,17 @@ function DeviceRow(props: { s: DevicesState; device: ViewerDeviceInfo }): JSX.El
         <>
             <tr>
                 <DeviceName s={s} device={device} />
-                <td data-label="Paired">{ago(device.created_ms, s.now())}</td>
-                <td data-label="Last seen">{device.last_seen_ms > 0 ? ago(device.last_seen_ms, s.now()) : "never"}</td>
-                <td data-label={computer ? "Can drive" : "Can send"}>
+                <td data-label={t("settings.devices.watched.paired")}>{ago(device.created_ms, s.now())}</td>
+                <td data-label={t("settingsDevices.lastSeen")}>{device.last_seen_ms > 0 ? ago(device.last_seen_ms, s.now()) : t("settingsDevices.never")}</td>
+                <td data-label={computer ? t("settings.devices.canDrive") : t("settingsDevices.canSend")}>
                     <Show
                         when={device.has_key}
                         fallback={
                             <span
                                 class="setting-devices-muted"
-                                {...tip("This device paired before devices had keys. Pair it again to let it send.")}
+                                {...tip(t("settingsDevices.pairAgainTip"))}
                             >
-                                Pair again
+                                {t("settingsDevices.pairAgain")}
                             </span>
                         }
                     >
@@ -82,7 +82,7 @@ function DeviceRow(props: { s: DevicesState; device: ViewerDeviceInfo }): JSX.El
                             ariaLabel={
                                 computer
                                     ? t("settings.devices.canDriveAria", { name: device.device_name })
-                                    : `${device.device_name} can send messages`
+                                    : t("settingsDevices.canSendAria", { name: device.device_name })
                             }
                             onChange={(v) => s.askCanSend(device, v)}
                         />
@@ -97,7 +97,7 @@ function DeviceRow(props: { s: DevicesState; device: ViewerDeviceInfo }): JSX.El
                         disabled={s.revoking() === device.device_id}
                         onClick={() => s.revoke(device)}
                     >
-                        {s.revoking() === device.device_id ? "Revoking…" : "Revoke"}
+                        {s.revoking() === device.device_id ? t("settingsDevices.revoking") : t("settingsDevices.revoke")}
                     </Button>
                 </td>
             </tr>
@@ -113,18 +113,16 @@ function DevicesTable(props: { s: DevicesState; list: () => ViewerDeviceInfo[] }
         <Show
             when={props.list().length > 0}
             fallback={
-                <div class="setting-devices-empty">
-                    No devices paired. Pair one from the host menu in the status bar (Pair a device).
-                </div>
+                <div class="setting-devices-empty">{t("settingsDevices.empty")}</div>
             }
         >
             <table class="setting-devices">
                 <thead>
                     <tr>
-                        <th>Name</th>
-                        <th>Paired</th>
-                        <th>Last seen</th>
-                        <th>Can send</th>
+                        <th>{t("settings.devices.watched.name")}</th>
+                        <th>{t("settings.devices.watched.paired")}</th>
+                        <th>{t("settingsDevices.lastSeen")}</th>
+                        <th>{t("settingsDevices.canSend")}</th>
                         <th />
                     </tr>
                 </thead>
@@ -147,7 +145,7 @@ export function PairedDevices(props: { s: DevicesState; description: string; id:
                     {s.error()}
                 </div>
             </Show>
-            <Show when={s.devices()} fallback={<div class="setting-devices-empty">Loading…</div>}>
+            <Show when={s.devices()} fallback={<div class="setting-devices-empty">{t("settings.devices.watched.loading")}</div>}>
                 {(list) => <DevicesTable s={s} list={list} />}
             </Show>
         </div>

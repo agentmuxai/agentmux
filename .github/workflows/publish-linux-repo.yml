@@ -1,6 +1,6 @@
 name: Publish Linux repository
 
-# After a release publishes: add its .deb and .rpm to the signed apt and dnf/zypper repository, upload it, and check
+# After a release publishes: add its .deb, .rpm and Arch package to the signed apt, dnf/zypper and pacman repository, upload it, and check
 # the live repository from containers. docs/specs/SPEC_LINUX_PACKAGE_UPGRADE_AND_REPOSITORY_2026_10_24.md §4.
 #
 # Called from release-core.yml after `publish` (like linux-upgrade-check.yml: a tag push gives no other reliable "after
@@ -30,10 +30,15 @@ permissions:
 
 jobs:
   publish:
-    name: Add the release to the apt and dnf repository
+    name: Add the release to the apt, dnf and pacman repository
     if: ${{ vars.LINUX_REPO_ROLE != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      # yes when the repository has Arch packages after this run: the live check for pacman only runs then.
+      arch: ${{ steps.collect.outputs.arch }}
+      # The newest version of the Arch package in the repository: the database lists that one, which is not always this run's (a manual republish of an older release).
+      arch_version: ${{ steps.collect.outputs.arch_version }}
     # Two publishes at once would each write an index that lists only its own additions.
     concurrency:
       group: linux-repo
@@ -47,6 +52,9 @@ jobs:
       REPO_URL: ${{ vars.LINUX_REPO_URL }}
       BUCKET: ${{ vars.LINUX_REPO_BUCKET }}
       DISTRIBUTION: ${{ vars.LINUX_REPO_DISTRIBUTION }}
+      # The container the pacman database is built in (it holds `repo-add` and no key), pinned by digest like build-arch-package.yml's:
+      # bump both together, on purpose, with the tag and date. This is archlinux:base-20261206.0.635019.
+      ARCH_IMAGE: archlinux@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
     steps:
       - uses: actions/checkout@v4
 
@@ -151,11 +159,13 @@ jobs:
           REPO_DIR="$RUNNER_TEMP/repo"
           POOL="$REPO_DIR/apt/pool/main/a/agentmux"
           RPMS="$REPO_DIR/rpm/x86_64"
-          mkdir -p "$POOL" "$RPMS"
+          ARCHD="$REPO_DIR/arch/x86_64"
+          mkdir -p "$POOL" "$RPMS" "$ARCHD"
           PLAN="$RUNNER_TEMP/prune-plan.txt"
           { aws s3api list-objects-v2 --bucket "$BUCKET" --prefix apt/pool/ --query 'Contents[].Key' --output text
-            aws s3api list-objects-v2 --bucket "$BUCKET" --prefix rpm/x86_64/ --query 'Contents[].Key' --output text; } \
-            | tr '\t' '\n' | { grep -E '\.(deb|rpm)$' || true; } \
+            aws s3api list-objects-v2 --bucket "$BUCKET" --prefix rpm/x86_64/ --query 'Contents[].Key' --output text
+            aws s3api list-objects-v2 --bucket "$BUCKET" --prefix arch/x86_64/ --query 'Contents[].Key' --output text; } \
+            | tr '\t' '\n' | { grep -E '\.(deb|rpm)$|\.pkg\.tar\.zst(\.sig)?$' || true; } \
             | scripts/linux-repo-prune.sh --count "$KEEP_VERSIONS" --add "$VERSION" > "$PLAN"
           echo "The repository keeps the newest $KEEP_VERSIONS versions of each package kind; $(grep -c '^keep ' "$PLAN" || true) file(s) kept, $(grep -c '^delete ' "$PLAN" || true) older."
           if [ "$PRUNE" = "delete" ]; then
@@ -169,6 +179,7 @@ jobs:
           else
             aws s3 sync "s3://${BUCKET}/apt/pool" "$REPO_DIR/apt/pool" --only-show-errors
             aws s3 sync "s3://${BUCKET}/rpm/x86_64" "$RPMS" --exclude "*" --include "*.rpm" --only-show-errors
+            aws s3 sync "s3://${BUCKET}/arch/x86_64" "$ARCHD" --exclude "*" --include "*.pkg.tar.zst" --include "*.pkg.tar.zst.sig" --only-show-errors
           fi
           for f in "AgentMux_${VERSION}_amd64.deb:$POOL" "AgentMux-${VERSION}-1.x86_64.rpm:$RPMS"; do
             name="${f%%:*}"; dir="${f#*:}"
@@ -180,7 +191,45 @@ jobs:
             got="$(sha256sum < "$dir/$name" | cut -d' ' -f1)"
             [ "$got" = "$want" ] || { echo "::error::$name does not match the SHA-256 the release lists"; exit 1; }
           done
+          # The Arch package of this release, when the release has one (releases before 0.60.65 do not: nothing is
+          # added then, and a repository with no Arch package at all gets no pacman part). Its SHA-256 is checked the same way.
+          name="agentmux-${VERSION}-1-x86_64.pkg.tar.zst"
+          if [ -f "$ARCHD/$name" ]; then
+            echo "$name is already in the repository"
+          elif [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq "[.assets[].name] | index(\"$name\") != null")" = "true" ]; then
+            want="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq ".assets[] | select(.name == \"$name\") | .digest" | sed 's/^sha256://')"
+            [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::release v${VERSION} lists no SHA-256 for $name"; exit 1; }
+            gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$ARCHD" --clobber
+            got="$(sha256sum < "$ARCHD/$name" | cut -d' ' -f1)"
+            [ "$got" = "$want" ] || { echo "::error::$name does not match the SHA-256 the release lists"; exit 1; }
+          else
+            echo "::warning::release v${VERSION} has no Arch package ($name): the pacman repository is left as it is"
+          fi
+          if compgen -G "$ARCHD/agentmux-*-1-x86_64.pkg.tar.zst" > /dev/null; then
+            echo "arch=yes" >> "$GITHUB_OUTPUT"
+            # sort -V: 0.60.10 is newer than 0.60.9
+            newest="$(ls "$ARCHD" | sed -n 's/^agentmux-\(.*\)-1-x86_64\.pkg\.tar\.zst$/\1/p' | sort -V | tail -n 1)"
+            echo "arch_version=$newest" >> "$GITHUB_OUTPUT"
+          else
+            echo "arch=no" >> "$GITHUB_OUTPUT"
+          fi
           echo "dir=$REPO_DIR" >> "$GITHUB_OUTPUT"
+
+      # The pacman database, in an archlinux container: it needs `repo-add`, which only Arch has, and no key. The signing
+      # key is fetched after this and never enters a container. The container sees the repository's arch directory and the
+      # scripts (read only), and none of this job's credentials.
+      - name: Build the pacman database
+        if: steps.collect.outputs.arch == 'yes'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          REPO_DIR: ${{ steps.collect.outputs.dir }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-docker-pull.sh "$ARCH_IMAGE"
+          docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$GITHUB_WORKSPACE/scripts:/scripts:ro" -v "$REPO_DIR/arch/x86_64:/arch" "$ARCH_IMAGE" \
+            bash /scripts/build-arch-repo-db.sh /arch
 
       # The key and its passphrase each go to a file only the build script reads.
       - name: Fetch the signing key
@@ -231,15 +280,24 @@ jobs:
         shell: bash
         env:
           REPO_DIR: ${{ steps.collect.outputs.dir }}
+          ARCH: ${{ steps.collect.outputs.arch }}
         run: |
           set -euo pipefail
           cd "$REPO_DIR"
           aws s3 sync apt/pool "s3://${BUCKET}/apt/pool" --only-show-errors
           aws s3 sync rpm/x86_64 "s3://${BUCKET}/rpm/x86_64" --exclude "repodata/*" --only-show-errors
+          # The pacman packages and their signatures; the database and its signatures go last, so a client never reads a
+          # database that lists a package the origin does not have yet. Packages are immutable and cached for long; the
+          # database is cached for a minute.
+          if [ "$ARCH" = "yes" ]; then
+            aws s3 sync arch/x86_64 "s3://${BUCKET}/arch/x86_64" --exclude "agentmux.db*" --exclude "agentmux.files*" \
+              --cache-control "public, max-age=31536000, immutable" --only-show-errors
+          fi
           aws s3 cp agentmux.asc "s3://${BUCKET}/agentmux.asc" --only-show-errors
           aws s3 cp agentmux-archive-keyring.gpg "s3://${BUCKET}/agentmux-archive-keyring.gpg" --only-show-errors
           aws s3 cp agentmux.sources "s3://${BUCKET}/agentmux.sources" --only-show-errors
           aws s3 cp agentmux.repo "s3://${BUCKET}/agentmux.repo" --only-show-errors
+          aws s3 cp agentmux.pacman.conf "s3://${BUCKET}/agentmux.pacman.conf" --only-show-errors
           aws s3 sync apt/dists "s3://${BUCKET}/apt/dists" --exclude "*/Release" --exclude "*/InRelease" --exclude "*/Release.gpg" --only-show-errors
           aws s3 sync rpm/x86_64/repodata "s3://${BUCKET}/rpm/x86_64/repodata" --exclude "repomd.xml" --exclude "repomd.xml.asc" --only-show-errors
           for f in apt/dists/*/Release apt/dists/*/Release.gpg apt/dists/*/InRelease; do
@@ -247,8 +305,13 @@ jobs:
           done
           aws s3 cp rpm/x86_64/repodata/repomd.xml "s3://${BUCKET}/rpm/x86_64/repodata/repomd.xml" --only-show-errors
           aws s3 cp rpm/x86_64/repodata/repomd.xml.asc "s3://${BUCKET}/rpm/x86_64/repodata/repomd.xml.asc" --only-show-errors
+          if [ "$ARCH" = "yes" ]; then
+            for f in agentmux.files.tar.zst agentmux.files agentmux.db.tar.zst.sig agentmux.db.sig agentmux.db.tar.zst agentmux.db; do
+              aws s3 cp "arch/x86_64/$f" "s3://${BUCKET}/arch/x86_64/$f" --cache-control "public, max-age=60" --only-show-errors
+            done
+          fi
           aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths \
-            "/apt/dists/*" "/rpm/x86_64/repodata/*" "/agentmux.asc" "/agentmux-archive-keyring.gpg" "/agentmux.sources" "/agentmux.repo" > /dev/null
+            "/apt/dists/*" "/rpm/x86_64/repodata/*" "/arch/x86_64/agentmux.db*" "/arch/x86_64/agentmux.files*" "/agentmux.asc" "/agentmux-archive-keyring.gpg" "/agentmux.sources" "/agentmux.repo" "/agentmux.pacman.conf" > /dev/null
           # When the invalidation was made: the step that removes older versions waits from this moment.
           date +%s > "$RUNNER_TEMP/invalidation-at.txt"
 
@@ -297,7 +360,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['ubuntu:24.04', 'debian:13', 'fedora:42', 'opensuse/tumbleweed']
+        image: ['ubuntu:24.04', 'debian:13', 'fedora:42', 'opensuse/tumbleweed', 'archlinux:base']
     env:
       REPO_URL: ${{ vars.LINUX_REPO_URL }}
       VERSION_IN: ${{ inputs.version }}
@@ -320,8 +383,11 @@ jobs:
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
+          ARCH: ${{ needs.publish.outputs.arch }}
+          ARCH_V: ${{ needs.publish.outputs.arch_version }}
         run: |
           set -euo pipefail
+          if [ "$IMAGE" = "archlinux:base" ] && [ "$ARCH" != "yes" ]; then echo "no pacman repository in this run: nothing to check"; exit 0; fi
           V="${VERSION_IN#v}"
           [ -n "$V" ] || V="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name | ltrimstr("v")')"
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$V' is not a release version"; exit 1; }
@@ -337,6 +403,19 @@ jobs:
               script='curl -fsSL "$REPO_URL/agentmux.repo" -o /etc/yum.repos.d/agentmux.repo
                 dnf -y -q makecache
                 dnf -q repoquery agentmux | grep -qF ":$V-1."' ;;
+            archlinux:*)
+              # pacman with the signature checks on, as a user sets it up (docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md §5): the
+              # key is added and signed locally, the section is the one the repository serves, and the package is downloaded and
+              # checked (-Sw) without installing 400 MB into the container. The database lists the newest version in the repository
+              # (ARCH_V), which is this run's release unless an older one was republished by hand.
+              script='pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinux >/dev/null 2>&1
+                curl -fsSL "$REPO_URL/agentmux.asc" -o /tmp/agentmux.asc
+                pacman-key --add /tmp/agentmux.asc
+                pacman-key --lsign-key "$(gpg --show-keys --with-colons /tmp/agentmux.asc | awk -F: "/^fpr/ {print \$10; exit}")"
+                curl -fsSL "$REPO_URL/agentmux.pacman.conf" >> /etc/pacman.conf
+                pacman -Sy --noconfirm
+                pacman -Si agentmux | grep -E "^Version +: $ARCH_V-1$"
+                pacman -Sw --noconfirm agentmux' ;;
             *)
               script='zypper --non-interactive addrepo "$REPO_URL/agentmux.repo" >/dev/null
                 zypper --non-interactive --gpg-auto-import-keys refresh
@@ -344,7 +423,7 @@ jobs:
           esac
           # The CDN may serve the old index for a minute after the invalidation is made.
           for attempt in 1 2 3 4 5 6; do
-            if docker run --rm -e REPO_URL -e V="$V" "$IMAGE" sh -euc "$script"; then
+            if docker run --rm -e REPO_URL -e V="$V" -e ARCH_V="$ARCH_V" "$IMAGE" sh -euc "$script"; then
               echo "$IMAGE sees agentmux $V in the live repository"; exit 0
             fi
             echo "attempt $attempt: not there yet"; sleep 30

@@ -15,6 +15,7 @@ import {
     getNativePaneRects,
     getPaintableArea,
     placementBySide,
+    slideToFit,
 } from "./menu-position";
 
 const VIEWPORT_W = 1200;
@@ -243,6 +244,47 @@ describe("computeMenuPosition — too-tall menu shrink (§5.2 step 1)", () => {
             tallMenu,
         );
         expect(res.maxHeight).toBeLessThanOrEqual(400);
+    });
+});
+
+describe("computeMenuPosition — a right-click menu taller than the room either side of the point", () => {
+    it("slides up to sit whole in the window instead of scrolling below the point", async () => {
+        // 600 tall in an 800 window, opened at y=450: 334 below and 434 above, neither holds it, the window does.
+        const menu = elementWithRect(makeRect(0, 0, 200, 600));
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, menu);
+        const top = parseInt(res.style.top as string, 10);
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top + 600).toBeLessThanOrEqual(VIEWPORT_H);
+        expect(res.maxHeight).toBeGreaterThanOrEqual(600);
+        expect(res.placement.startsWith("bottom")).toBe(true);
+    });
+
+    it("reads a zoomed body in screen pixels: a 600 px body at 50% zoom is 300 px and stays below the point", async () => {
+        const shell = elementWithRect(makeRect(0, 0, 200, 300));
+        const body = elementWithRect(makeRect(0, 0, 200, 300));
+        Object.defineProperty(body, "offsetHeight", { value: 600, configurable: true });
+        Object.defineProperty(body, "scrollHeight", { value: 600, configurable: true });
+        shell.appendChild(body);
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, shell);
+        expect(parseInt(res.style.top as string, 10)).toBe(458);
+    });
+
+    it("still scrolls a menu taller than the window, and leaves one under an element anchor to flip", async () => {
+        const tall = elementWithRect(makeRect(0, 0, 200, 2000));
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, tall);
+        expect(res.maxHeight).toBeLessThan(2000);
+        const button = elementWithRect(makeRect(100, 450, 80, 24));
+        const menu = elementWithRect(makeRect(0, 0, 200, 600));
+        const below = await computeMenuPosition({ anchor: button, avoidNativePanes: false }, menu);
+        expect(below.maxHeight).toBeLessThan(600);
+    });
+
+    it("slideToFit: just below the point when it fits, else as far up as needed, never above the top gutter", () => {
+        const window = makeRect(0, 0, 1000, 800);
+        const point = (y: number) => makeRect(100, y, 0, 0);
+        expect(slideToFit(window, point(100), 300, 8)).toBe(108);
+        expect(slideToFit(window, point(450), 600, 8)).toBe(192);
+        expect(slideToFit(window, point(450), 790, 8)).toBe(8);
     });
 });
 

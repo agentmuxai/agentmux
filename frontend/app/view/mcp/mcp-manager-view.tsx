@@ -6,6 +6,7 @@
 import { Show, type JSX } from "solid-js";
 
 import { Button, CardGrid, EmptyState, FilterInput, Notice, SectionHeader } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { customChip, observedCard, observedDetail, presetChip, serverCard, serverDetail } from "./mcp-manager-cards";
 import type { McpActions } from "./mcp-manager-actions";
 import { CUSTOM_KEY, type McpState } from "./mcp-manager-state";
@@ -20,16 +21,16 @@ function McpHeader(props: McpViewProps): JSX.Element {
     const { s, act } = props;
     const addButton = (
         <Button tone="accent" icon="plus" class="mcp-cards-add" onClick={act.startNew}>
-            Add server
+            {t("mcp.view.addServer")}
         </Button>
     );
     return (
-        <SectionHeader title="MCP servers" count={s.count()}>
+        <SectionHeader title={t("mcp.view.title")} count={s.count()}>
             <FilterInput
                 class="ui-card-section-filter"
                 value={s.filter()}
                 onInput={s.setFilter}
-                placeholder="Filter servers"
+                placeholder={t("mcp.view.filter")}
             />
             {addButton}
         </SectionHeader>
@@ -41,7 +42,7 @@ function McpAddGallery(props: McpViewProps): JSX.Element {
         <CardGrid
             size="chip"
             class="mcp-add-gallery"
-            ariaLabel="Add an MCP server"
+            ariaLabel={t("mcp.view.addGallery")}
             items={[...MCP_PRELOAD_CATALOG.map((e) => e.id), CUSTOM_KEY]}
             keyOf={(k) => k}
             renderCard={(k) => (
@@ -58,10 +59,10 @@ function McpGroups(props: McpViewProps): JSX.Element {
     return (
         <>
             <Show when={s.serverKeys().length > 0}>
-                <SectionHeader variant="group" level={4} title="Your servers" />
+                <SectionHeader variant="group" level={4} title={t("mcp.view.yours")} />
                 <CardGrid
                     class="mcp-servers-grid"
-                    ariaLabel="Your servers"
+                    ariaLabel={t("mcp.view.yours")}
                     items={s.serverKeys()}
                     keyOf={(k) => k}
                     renderCard={serverCard(s, act)}
@@ -71,10 +72,10 @@ function McpGroups(props: McpViewProps): JSX.Element {
                 />
             </Show>
             <Show when={s.otherKeys().length > 0}>
-                <SectionHeader variant="group" level={4} title="Also in use" />
+                <SectionHeader variant="group" level={4} title={t("mcp.view.alsoInUse")} />
                 <CardGrid
                     class="mcp-observed-grid"
-                    ariaLabel="Also in use"
+                    ariaLabel={t("mcp.view.alsoInUse")}
                     items={s.otherKeys()}
                     keyOf={(k) => k}
                     renderCard={observedCard(s, act)}
@@ -84,7 +85,7 @@ function McpGroups(props: McpViewProps): JSX.Element {
                 />
             </Show>
             <Show when={s.filter() && s.serverKeys().length === 0 && s.otherKeys().length === 0}>
-                <EmptyState>No servers match “{s.filter()}”.</EmptyState>
+                <EmptyState>{t("mcp.view.noMatch", { filter: s.filter() })}</EmptyState>
             </Show>
         </>
     );
@@ -108,11 +109,11 @@ export function McpView(props: McpViewProps): JSX.Element {
                     <EmptyState
                         actions={
                             <Button tone="accent" icon="plus" onClick={act.startNew}>
-                                Add server
+                                {t("mcp.view.addServer")}
                             </Button>
                         }
                     >
-                        No MCP servers yet. Add one to give your agents its tools.
+                        {t("mcp.view.empty")}
                     </EmptyState>
                 }
             >

@@ -1,0 +1,13 @@
+{
+    "route": "OpenRouter",
+    "keyLabel": "OpenRouter API key",
+    "checkedOn": "2026-12-09",
+    "harnesses": ["claude", "codex", "grok", "opencode", "pi", "hermes"],
+    "models": [
+        "Muse Ember 1.1",
+        "Nemotron 3 Ultra",
+        "Nemotron 3.5 Super VL",
+        "Flint 1.1",
+        "Nemotron 3.5 Lightning"
+    ]
+}

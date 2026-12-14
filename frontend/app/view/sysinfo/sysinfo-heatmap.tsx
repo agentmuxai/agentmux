@@ -13,7 +13,8 @@
 import type { JSX } from "solid-js";
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { settledWindowTheme } from "@/app/store/window-appearance";
+import { t } from "@/app/i18n/i18n";
 
 import { resolveCssColor, xWindowSecs } from "./sysinfo-chart";
 import { columnSpan, coreGrid } from "./sysinfo-overview-data";
@@ -56,7 +57,7 @@ export function CoreHeatmap(props: CoreHeatmapProps): JSX.Element {
 
     createEffect(() => {
         // Drawn again on a theme change too, even while paused: the color is read from it.
-        appliedWindowTheme();
+        settledWindowTheme();
         const { width, height } = size();
         const rows = props.plotData ?? [];
         const grid = coreGrid(rows, props.cores);
@@ -126,7 +127,7 @@ export function CoreHeatmap(props: CoreHeatmapProps): JSX.Element {
             ref={host}
             class="sysinfo-heatmap"
             role="img"
-            aria-label={`Load of ${props.cores.length} cores over the window`}
+            aria-label={t("sysinfo.heatmap.aria", { n: String(props.cores.length) })}
             onMouseMove={onMove}
             onMouseLeave={() => (tip.style.display = "none")}
         >

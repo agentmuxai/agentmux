@@ -51,22 +51,52 @@ async fn an_offer_shows_once_the_page_moves_on_with_only_the_origin_and_a_masked
     let offer = shown(&s, &p);
     assert_eq!((offer["origin"].as_str(), offer["user"].as_str(), offer["update"].as_bool()), (Some(site.as_str()), Some("al***"), Some(false)));
     assert!(!offer.to_string().contains("correct horse") && !offer.to_string().contains("alex@"));
+    // Nobody was asked: the sign-in is kept as the strip shows, and the strip says so.
+    assert_eq!(offer["saved"], json!(true));
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex@example.com", "correct horse").unwrap(), Some(true));
+    assert!(OFFERS.lock().held.get(&p).is_some_and(|h| h.password.is_empty()), "the strip no longer holds the password");
 }
 
 #[tokio::test]
-async fn save_keeps_it_in_the_tabs_profile_and_takes_the_offer_down() {
+async fn the_sign_in_is_kept_in_the_tabs_profile_and_ok_takes_the_strip_down() {
     let s = state();
     let site = site();
     let p = pane(&s, Some("profile:p-0123456789ab"));
     sign_in(&s, &p, &site, "alex", "correct horse");
     settled(&s, &p);
     let id = shown(&s, &p)["id"].as_str().unwrap().to_string();
-    answer(&s, &p, &id, Answer::Save).unwrap();
-    assert_eq!(shown(&s, &p), Value::Null);
     let work = Space { profile: "profile:p-0123456789ab".into(), ..personal(&site) };
-    assert_eq!(signins::saved_as(&s.identity_store, &work, "alex", "correct horse").unwrap(), Some(true));
+    assert_eq!(signins::saved_as(&s.identity_store, &work, "alex", "correct horse").unwrap(), Some(true), "kept before anyone answered");
+    answer(&s, &p, &id, Answer::NotNow).unwrap();
+    assert_eq!(shown(&s, &p), Value::Null);
+    assert_eq!(signins::saved_as(&s.identity_store, &work, "alex", "correct horse").unwrap(), Some(true), "OK keeps it");
     assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), None);
-    assert!(answer(&s, &p, &id, Answer::Save).is_err(), "an offer is answered once");
+    assert!(answer(&s, &p, &id, Answer::NotNow).is_err(), "a strip is answered once");
+}
+
+#[tokio::test]
+async fn undo_removes_what_the_save_made_and_puts_back_the_password_it_replaced() {
+    let s = state();
+    let site = site();
+    let p = pane(&s, None);
+    sign_in(&s, &p, &site, "alex", "correct horse");
+    settled(&s, &p);
+    let id = shown(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::Undo).unwrap();
+    assert_eq!(shown(&s, &p), Value::Null);
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), None, "the entry the save made is gone");
+
+    // A new password for a saved user: Undo brings the earlier one back.
+    let other = self::site();
+    signins::save(&s.identity_store, &personal(&other), "alex", "correct horse").unwrap();
+    let q = pane(&s, None);
+    sign_in(&s, &q, &other, "alex", "battery staple");
+    settled(&s, &q);
+    assert_eq!(shown(&s, &q)["update"], json!(true));
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&other), "alex", "battery staple").unwrap(), Some(true));
+    let id = shown(&s, &q)["id"].as_str().unwrap().to_string();
+    answer(&s, &q, &id, Answer::Undo).unwrap();
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&other), "alex", "correct horse").unwrap(), Some(true), "the earlier password is back");
 }
 
 #[tokio::test]
@@ -104,20 +134,46 @@ async fn a_new_sign_in_in_the_pane_takes_the_bar_of_the_one_it_replaces_down() {
 }
 
 #[tokio::test]
-async fn a_wrong_passwords_update_bar_goes_when_the_saved_one_is_used_after_it() {
+async fn a_right_password_right_after_a_wrong_one_the_strip_kept_puts_the_earlier_one_back() {
     let s = state();
     let site = site();
     let p = pane(&s, None);
     signins::save(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap();
     sign_in(&s, &p, &site, "alex", "a wrong password");
     settled(&s, &p);
-    let wrong = shown(&s, &p)["id"].as_str().unwrap().to_string();
-    assert_eq!(shown(&s, &p)["update"], json!(true));
-    // The person signs in again with the saved password: nothing to offer.
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "a wrong password").unwrap(), Some(true), "kept as the strip showed");
+    // The person signs in again with the saved password within the site's one-strip window: what the strip kept goes.
     sign_in(&s, &p, &site, "alex", "correct horse");
-    assert_eq!(shown(&s, &p), Value::Null);
-    assert!(answer(&s, &p, &wrong, Answer::Save).is_err(), "the wrong one can't be saved over the right one");
+    assert_eq!(shown(&s, &p), Value::Null, "the strip of the wrong one is down");
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), Some(true), "the good password is the saved one again");
+    settled(&s, &p);
+    assert_eq!(shown(&s, &p), Value::Null, "nothing to offer: the Vault holds it");
+}
+
+#[tokio::test]
+async fn a_wrong_first_password_is_replaced_by_the_right_one_and_its_strip_is_not_held_back() {
+    let s = state();
+    let site = site();
+    let p = pane(&s, None);
+    sign_in(&s, &p, &site, "alex", "a wrong password");
+    settled(&s, &p);
+    sign_in(&s, &p, &site, "alex", "correct horse");
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "a wrong password").unwrap(), None, "the wrong one the strip made is gone");
+    // Within the 15 seconds a site's strip normally waits, this one shows and keeps the right one.
+    settled(&s, &p);
+    assert_eq!(shown(&s, &p)["saved"], json!(true));
     assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), Some(true));
+}
+
+#[tokio::test]
+async fn another_user_signing_in_does_not_undo_the_first_ones_save() {
+    let s = state();
+    let site = site();
+    let p = pane(&s, None);
+    sign_in(&s, &p, &site, "alex", "correct horse");
+    settled(&s, &p);
+    sign_in(&s, &p, &site, "sam", "battery staple");
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), Some(true), "a different user is not a retry");
 }
 
 #[tokio::test]
@@ -139,6 +195,7 @@ async fn never_for_this_site_stops_the_offers_there_and_nowhere_else() {
     settled(&s, &p);
     let id = shown(&s, &p)["id"].as_str().unwrap().to_string();
     answer(&s, &p, &id, Answer::Never).unwrap();
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), None, "and what the strip kept is put back");
     let q = pane(&s, None);
     sign_in(&s, &q, &site, "sam", "battery staple");
     settled(&s, &q);
@@ -201,7 +258,8 @@ async fn a_site_shows_one_offer_at_a_time() {
 }
 
 #[test]
-fn an_answer_is_save_never_or_not_now() {
+fn an_answer_is_save_never_not_now_or_undo() {
+    assert_eq!(Answer::parse("undo"), Some(Answer::Undo));
     assert_eq!(Answer::parse("save"), Some(Answer::Save));
     assert_eq!(Answer::parse("never"), Some(Answer::Never));
     assert_eq!(Answer::parse("not_now"), Some(Answer::NotNow));

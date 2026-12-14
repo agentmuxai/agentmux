@@ -14,7 +14,7 @@ import { buildInstanceEnv } from "../../memory-lab/lib/instanceenv.mjs";
 import { writeSettings } from "../../memory-lab/lib/settings.mjs";
 
 /** The settings that turn telemetry and background update checks off; the three changes every product gets (spec section 3). */
-export const QUIET_SETTINGS = { "telemetry:enabled": false, "update:auto": false, "update:autodownload": false };
+export const QUIET_SETTINGS = { "update:auto": false, "update:autodownload": false };
 
 /** The executable inside the folder `task package` made, by operating system. */
 export function launcherIn(dir, os, exists = existsSync) {
@@ -41,7 +41,7 @@ export function createAgentMuxAdapter(deps = {}) {
     let driver = null;
 
     return {
-        describe: () => ({ id: "agentmux", name: "AgentMux", kind: "desktop", platforms: ["windows", "macos", "linux"], acceptsMockEndpoint: true, scriptable: false }),
+        describe: () => ({ id: "agentmux", name: "AgentMux", kind: "desktop", platforms: ["windows", "macos", "linux"], acceptsMockEndpoint: true, scriptable: false, agentReadyMarker: false }),
 
         async locate(ctx) {
             return ctx.portable && fs.existsSync(launcherIn(ctx.portable, ctx.driver.os, fs.existsSync)) ? ctx.portable : null;

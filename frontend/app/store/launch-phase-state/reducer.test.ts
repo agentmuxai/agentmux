@@ -185,6 +185,11 @@ describe("launch-phase-state: login steps → footer phase", () => {
         expect(state.phase).toEqual(phase);
     });
 
+    it("a provider's hint for its login window rides on the waiting phase", () => {
+        const { state } = run([{ type: "LoginStepReported", id: 1, step: "awaiting-completion", deadlineMs: 42, hint: "type /login" }], loginInFlight("terminal"));
+        expect(state.phase).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 42, hint: "type /login" });
+    });
+
     it("a step from a stale attempt is dropped", () => {
         const s = run([
             { type: "LoginRequested", via: "relogin", retryAfterLogin: false },
@@ -215,6 +220,7 @@ describe("launch-phase-state: cancel mid-login", () => {
         ["relogin", { kind: "not-detected", stage: "inapp" }],
         ["relogin", { kind: "not-detected", stage: "terminal" }],
         ["terminal", { kind: "not-detected", stage: "terminal" }],
+        ["terminal", { kind: "not-detected", stage: "terminal-closed" }],
     ] as const)("a %s timeout after a cancel shows no notice (%j)", (via, failure) => {
         const { state, events } = run([
             { type: "LoginRequested", via, retryAfterLogin: true },
@@ -223,6 +229,15 @@ describe("launch-phase-state: cancel mid-login", () => {
         ]);
         expect(state.authNotice).toBeNull();
         expect(events).toContainEqual({ type: "login-failed", id: 1, failure, notice: null });
+    });
+
+    it("a cancel takes the sign-in link down at once, not when the flow ends", () => {
+        const { state } = run([
+            { type: "LoginRequested", via: "relogin", retryAfterLogin: false },
+            { type: "AuthUrlSet", url: "https://claude.com/authorize" },
+            { type: "CancelRequested" },
+        ]);
+        expect(state.authUrl).toBeNull();
     });
 
     it("a cancelled in-app session still drops its dead URL box", () => {
@@ -319,14 +334,16 @@ describe("launch-phase-state: failures and timeouts", () => {
     it.each([
         ["relogin", { kind: "not-detected", stage: "link" }, /Opened a login page, but no login was detected within 5 minutes/],
         ["relogin", { kind: "not-detected", stage: "inapp" }, /login link timed out/],
-        ["relogin", { kind: "not-detected", stage: "terminal" }, /Opened a terminal window for login, but no login was detected/],
-        ["relogin", { kind: "unavailable" }, /Couldn't start a browser login or open a terminal window/],
+        ["relogin", { kind: "not-detected", stage: "terminal" }, /Opened a terminal for login, but no login was detected/],
+        ["relogin", { kind: "unavailable" }, /Couldn't start a browser login or open the Sign in pane/],
         ["relogin", { kind: "save-failed" }, /couldn't save the account record/],
         ["relogin", { kind: "not-stored", why: "no-keychain" }, /no login keychain/],
         ["relogin", { kind: "not-stored", why: "unfinished" }, /code was sent, but the sign-in didn't finish/],
         ["relogin", { kind: "error", message: "Re-login failed: boom" }, /^Re-login failed: boom$/],
         ["terminal", { kind: "not-detected", stage: "terminal" }, /^No login detected after 5 minutes/],
-        ["terminal", { kind: "unavailable" }, /^Couldn't open a terminal window for login on this platform\.$/],
+        ["relogin", { kind: "not-detected", stage: "terminal-closed" }, /^The Sign in pane was closed before a login was detected/],
+        ["terminal", { kind: "not-detected", stage: "terminal-closed" }, /^The Sign in pane was closed before a login was detected/],
+        ["terminal", { kind: "unavailable" }, /^Couldn't open the Sign in pane for login\.$/],
         ["terminal", { kind: "save-failed" }, /couldn't save the account record/],
         ["terminal", { kind: "error", message: "Terminal login failed: boom" }, /^Terminal login failed: boom$/],
     ] as const)("%s %j → notice", (via, failure, notice) => {

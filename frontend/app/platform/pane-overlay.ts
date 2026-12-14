@@ -220,6 +220,16 @@ function sendClip(): void {
     });
 }
 
+/**
+ * Send the current overlay rects now instead of at the next frame. The tab-switch cover uses it: the host has to
+ * cut a native pane in the click's own task, or the pane still paints over the cover for the frame or two the host
+ * takes to apply a clip sent at the frame boundary (Linux look check, PR #9763). The rAF flush a pending
+ * registration scheduled still runs; the two send the same rects and the second is deduplicated.
+ */
+export function flushPaneOverlayClipNow(): void {
+    flushChain = flushChain.then(() => flushClipAndTell()).catch(() => {});
+}
+
 // An overlay that mounted before its pane existed (the blank-page logo over a pane restored at app start) was skipped by
 // flushClip as touching no pane, and nothing else would send it: look again when a pane registers its rect.
 onPaneRectAdded(sendClip);

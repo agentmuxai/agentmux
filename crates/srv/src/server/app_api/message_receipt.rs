@@ -1,0 +1,65 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Message` with action `receipt` (`GET /api/v1/agent/message-receipt?msgid=`): where a Jekt v2 message the calling agent sent
+//! stands, from the receipts that checked (`backend::jekt_receipts`): `sent` (none has come), `accepted`, `delivered`,
+//! `refused` with its reason, or `expired`. Only the agent that sent a message is told its state.
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::folder_overlap_ask::{asker_named, refuse, Refusal};
+use super::*;
+use crate::server::caller::Caller;
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ReceiptQuery {
+    pub msgid: String,
+}
+
+/// What the sender is told about `msgid`.
+pub(crate) fn answer(sender: &str, msgid: &str) -> Result<Value, Refusal> {
+    let msgid = msgid.trim();
+    if msgid.is_empty() {
+        return Err(refuse(StatusCode::BAD_REQUEST, "Message receipt needs msgid: the id Message send answered with"));
+    }
+    match crate::backend::jekt_receipts::status(sender, msgid) {
+        Some(s) => Ok(json!({ "msgid": msgid, "to": s.to, "state": s.state, "reason": s.reason, "at": s.at })),
+        None => Ok(json!({
+            "msgid": msgid,
+            "state": "unknown",
+            "note": "this machine has no Jekt v2 message with that id from you: it went as version 1, it is older than this machine remembers, or it was not yours",
+        })),
+    }
+}
+
+pub(crate) async fn handle_message_receipt(State(state): State<AppState>, caller: Option<Extension<Caller>>, Query(q): Query<ReceiptQuery>) -> Response {
+    let caller = caller.map(|Extension(c)| c);
+    let run = || -> Result<Value, Refusal> {
+        let asker = asker_named(&state, caller.as_ref(), "no agent token: Message receipt tells an agent where its own message stands")?;
+        answer(&asker.slug, &q.msgid)
+    };
+    match run() {
+        Ok(body) => Json(body).into_response(),
+        Err(r) => (r.status, Json(json!({ "error": r.message }))).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_told_to_its_sender_only_and_an_unknown_one_says_so() {
+        assert_eq!(answer("beeb", "msg-receipt-never-sent").unwrap()["state"], "unknown");
+        assert_eq!(answer("beeb", "  ").err().unwrap().status, StatusCode::BAD_REQUEST);
+        crate::backend::jekt_receipts::record("msg-receipt-route-1", "hash", "beeb", "parlo", None, 1_790_000_000);
+        let told = answer("beeb", "msg-receipt-route-1").unwrap();
+        assert_eq!((told["state"].as_str(), told["to"].as_str()), (Some("sent"), Some("parlo")));
+        assert_eq!(answer("korp", "msg-receipt-route-1").unwrap()["state"], "unknown", "another agent is told nothing of it");
+    }
+}

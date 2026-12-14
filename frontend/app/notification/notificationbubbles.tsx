@@ -4,6 +4,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { focusManager } from "@/app/store/focusManager";
 import { Button } from "@/element/ui";
 import { atoms } from "@/store/global";
@@ -45,9 +46,10 @@ const ToastStackBox = (props: { setStack: (el: HTMLDivElement) => void; style: J
             ref={(el) => {
                 box = el;
                 props.setStack(el);
+                setThemeScopeActive(el, true);
             }}
             style={props.style}
-            class="notification-bubbles"
+            class="notification-bubbles" data-theme-scope
             data-pane-overlay
             onClick={(e) => e.stopPropagation()}
         >

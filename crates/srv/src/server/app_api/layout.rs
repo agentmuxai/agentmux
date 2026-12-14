@@ -151,15 +151,7 @@ pub(super) async fn layout_open_impl(
     let tab_ids: Vec<String> = replayed.iter().flatten().map(|r| r.tab_id.clone()).collect();
     if new_window && tab_ids.is_empty() {
         // Nothing for the new window to show: don't leave an empty workspace.
-        let events = crate::server::service::dispatch_to_reducer(
-            state,
-            agentmux_common::ipc::Command::DeleteWorkspace { workspace_id: ws_id, force: false },
-        )
-        .await;
-        for ev in &events {
-            let _ = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore);
-        }
-        crate::server::service::publish_events(state, &events);
+        dispatch_and_persist(state, agentmux_common::ipc::Command::DeleteWorkspace { workspace_id: ws_id, force: false }).await;
         return Err("layout.open: none of the layout's tabs could be created".to_string());
     }
     if tab_ids.len() < plan.tabs.len() {
@@ -168,18 +160,34 @@ pub(super) async fn layout_open_impl(
 
     // The layout's active tab becomes the workspace's active tab.
     if let Some(active) = plan.active_tab.and_then(|i| replayed.get(i)).and_then(|r| r.as_ref()) {
-        let events = crate::server::service::dispatch_to_reducer(
-            state,
-            agentmux_common::ipc::Command::SetActiveTab { workspace_id: ws_id.clone(), tab_id: active.tab_id.clone() },
-        )
-        .await;
-        for ev in &events {
-            let _ = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore);
-        }
-        crate::server::service::publish_events(state, &events);
+        let command = agentmux_common::ipc::Command::SetActiveTab { workspace_id: ws_id.clone(), tab_id: active.tab_id.clone() };
+        dispatch_and_persist(state, command).await;
     }
 
-    // Launch each agent into its placeholder pane.
+    launch_agents(state, &replayed, &mut notes).await;
+
+    // An agent has one pane: whatever the layout left a second of is closed, pointing at the first.
+    let reconcile_state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || super::agent_reconcile::reconcile_duplicate_panes(&reconcile_state)).await;
+
+    Ok(LayoutOpenResult { workspace_id: ws_id, tab_ids, notes })
+}
+
+/// Run `command` through the reducer, then keep what it did in the store and tell the windows.
+async fn dispatch_and_persist(state: &AppState, command: agentmux_common::ipc::Command) {
+    let events = crate::server::service::dispatch_to_reducer(state, command).await;
+    for ev in &events {
+        let _ = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore);
+    }
+    crate::server::service::publish_events(state, &events);
+}
+
+/// Launch each agent into its placeholder pane; one that can't start, or is open elsewhere, says so in `notes`.
+async fn launch_agents(
+    state: &AppState,
+    replayed: &[Option<crate::server::service::session_restore::ReplayedTab>],
+    notes: &mut Vec<String>,
+) {
     for tab in replayed.iter().flatten() {
         for block_id in &tab.block_ids {
             let Some(block) = state.mstore.get::<obj::Block>(block_id).ok().flatten() else { continue };
@@ -204,12 +212,6 @@ pub(super) async fn layout_open_impl(
             }
         }
     }
-
-    // An agent has one pane: whatever the layout left a second of is closed, pointing at the first.
-    let reconcile_state = state.clone();
-    let _ = tokio::task::spawn_blocking(move || super::agent_reconcile::reconcile_duplicate_panes(&reconcile_state)).await;
-
-    Ok(LayoutOpenResult { workspace_id: ws_id, tab_ids, notes })
 }
 
 /// A workspace with no tabs yet, for "Open in a new window": unlike

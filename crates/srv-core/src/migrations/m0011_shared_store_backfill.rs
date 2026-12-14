@@ -24,7 +24,7 @@ impl Migration for M0011SharedStoreBackfill {
         let skip_mem_bundles = !shared.bundle_list().map_err(|e| e.to_string()).map_err(MigrationError)?.iter().all(|b| b.id == "blank");
         let skip_drones      = !shared.drone_list().map_err(|e| e.to_string()).map_err(MigrationError)?.is_empty();
         let skip_links       = !shared.agent_identity_list_all().map_err(|e| e.to_string()).map_err(MigrationError)?.is_empty();
-        let skip_muxbus      = shared.muxbus_load().ok().flatten().is_some();
+        let skip_muxbus      = shared.muxbus_load_waiting(std::time::Duration::from_secs(5)).map(|v| v.is_some()).unwrap_or(true);
 
         // Always include the current channel's objects.db first.
         // enumerate_objects_dbs scans home/channels/<ch>/… and misses paths
@@ -90,7 +90,7 @@ impl Migration for M0011SharedStoreBackfill {
         }
         if !skip_muxbus {
             let best: Option<MuxBusCredentials> = sibling_stores.iter()
-                .filter_map(|src| src.muxbus_load().ok().flatten())
+                .filter_map(|src| src.muxbus_load_waiting(std::time::Duration::from_secs(5)).ok().flatten())
                 .max_by_key(|c| c.expires_at);
             if let Some(creds) = best {
                 let _ = shared.muxbus_save(&creds);

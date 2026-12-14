@@ -12,6 +12,7 @@
 
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { formatBytes } from "@/util/format-bytes";
+import { t } from "@/app/i18n/i18n";
 
 /** Largest clipboard the drawer's Paste will send. Above this the paste is
  *  refused with an explanation rather than streamed: a shell is the wrong
@@ -47,11 +48,11 @@ export async function pasteClipboardIntoShell(deps: ShellDrawerMenuDeps): Promis
             // no-op reads as a bug.
             deps.notify({
                 icon: "clipboard",
-                title: "Paste too large for the shell",
-                message:
-                    `The clipboard is ${formatBytes(bytes)}; the shell accepts up to ` +
-                    `${formatBytes(SHELL_PASTE_MAX_BYTES)}. Save it to a file and reference ` +
-                    `it from the shell instead.`,
+                title: t("shellDrawerMenu.pasteTooLarge"),
+                message: t("shellDrawerMenu.pasteTooLargeDetail", {
+                    size: formatBytes(bytes),
+                    max: formatBytes(SHELL_PASTE_MAX_BYTES),
+                }),
                 timestamp: new Date().toISOString(),
                 // Auto-dismiss like every other warning toast; long enough to
                 // read the two sentences.
@@ -82,12 +83,12 @@ export function buildShellDrawerClipboardItems(deps: ShellDrawerMenuDeps): Conte
     // The reason/limit rides in the LABEL so a greyed-out item always says
     // why, and the text reads as one unit with the action it qualifies.
     const pasteLabel = locked
-        ? "Paste (agent is using this shell)"
-        : `Paste (up to ${formatBytes(SHELL_PASTE_MAX_BYTES)})`;
+        ? t("shellDrawerMenu.pasteAgentBusy")
+        : t("shellDrawerMenu.pasteUpTo", { max: formatBytes(SHELL_PASTE_MAX_BYTES) });
 
     return [
         {
-            label: "Copy",
+            label: t("blockFrame.copy"),
             icon: MENU_ICON.copy,
             enabled: selection.length > 0,
             click: () => {

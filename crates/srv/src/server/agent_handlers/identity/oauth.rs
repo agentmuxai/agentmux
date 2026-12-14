@@ -11,6 +11,9 @@ use super::{
     AccountOAuthStartResult, OAuthClientReq, OAuthSessionReq, OAuthStartReq,
 };
 use crate::backend::rpc_types::AccountOAuthCancelResult;
+use crate::backend::storage::error::StoreError;
+use crate::backend::storage::muxbus::{MuxBusCredentials, KEYRING_BUSY};
+use crate::backend::storage::muxbus_lock::is_busy as is_keyring_busy;
 use crate::backend::storage::store::Store;
 use crate::identity::oauth_client::FlowTarget;
 
@@ -34,7 +37,12 @@ pub(super) async fn start_oauth(
         Err(e) => return Ok(start_failed(e)),
     };
     let saved = if reads_saved_client(&req, &byo) { saved_client(&req.provider).await } else { None };
-    let cloud_signed_in = cloud_signed_in(&mstore, &req.provider).await;
+    // A store that could not answer is not "signed out": showing it as one sends the person round
+    // a browser flow that cannot work while the keychain is still busy.
+    let cloud_signed_in = match cloud_signed_in(&mstore, &req.provider).await {
+        Ok(signed_in) => signed_in,
+        Err(e) => return Ok(start_failed(e)),
+    };
     let opts = panel_start_options(&req, target, byo, saved, cloud_signed_in);
     match crate::identity::oauth_client::start(&req.provider, opts, mstore, identity_store) {
         Ok((session_id, status)) => {
@@ -78,13 +86,27 @@ async fn saved_client(provider: &str) -> Option<crate::identity::oauth_tokens::S
     }
 }
 
-/// GitHub connects through the broker when signed in to AgentMux Cloud.
-async fn cloud_signed_in(mstore: &Arc<Store>, provider: &str) -> bool {
+/// GitHub connects through the broker when signed in to AgentMux Cloud. `Err` is the store's own
+/// answer (a locked keychain, or a read that failed): it is not a sign-out and is not shown as one.
+async fn cloud_signed_in(mstore: &Arc<Store>, provider: &str) -> Result<bool, String> {
     if provider != crate::identity::github_connect::PROVIDER {
-        return false;
+        return Ok(false);
     }
     let store = mstore.clone();
-    tokio::task::spawn_blocking(move || store.muxbus_load().ok().flatten().is_some()).await.unwrap_or(false)
+    match tokio::task::spawn_blocking(move || store.muxbus_load_waiting(std::time::Duration::from_secs(20))).await {
+        Ok(load) => signed_in_from_load(load),
+        Err(e) => Err(format!("the MuxBus sign-in store could not be read: {e}")),
+    }
+}
+
+/// What the credential read means for the connect: signed in, signed out, or the store could not
+/// answer. A busy store keeps the person's fix (unlock the keyring) rather than becoming "signed out".
+fn signed_in_from_load(load: Result<Option<MuxBusCredentials>, StoreError>) -> Result<bool, String> {
+    match load {
+        Ok(creds) => Ok(creds.is_some()),
+        Err(e) if is_keyring_busy(&e) => Err(KEYRING_BUSY.to_string()),
+        Err(e) => Err(format!("the MuxBus sign-in store could not be read: {e}")),
+    }
 }
 
 /// The user's own OAuth client saved for a provider (D8): whether there is one. Accounts made with it keep
@@ -167,5 +189,27 @@ mod tests {
     fn a_start_that_fails_answers_with_only_the_error() {
         let failed = start_failed("not configured".to_string());
         assert_eq!((failed.session_id, failed.status, failed.error.as_deref()), (None, None, Some("not configured")));
+    }
+
+    #[test]
+    fn a_busy_store_is_an_error_not_a_sign_out() {
+        let err = signed_in_from_load(Err(StoreError::Other(KEYRING_BUSY.to_string()))).expect_err("busy must not read as signed out");
+        assert!(err.contains("unlock your keyring"), "{err}");
+    }
+
+    #[test]
+    fn a_present_or_absent_credential_keeps_its_meaning() {
+        let creds = MuxBusCredentials {
+            cognito_domain: String::new(),
+            client_id: String::new(),
+            access_token: String::new(),
+            refresh_token: String::new(),
+            id_token: String::new(),
+            expires_at: 0,
+            user_email: String::new(),
+            user_sub: "sub-1".into(),
+        };
+        assert!(signed_in_from_load(Ok(Some(creds))).unwrap());
+        assert!(!signed_in_from_load(Ok(None)).unwrap());
     }
 }

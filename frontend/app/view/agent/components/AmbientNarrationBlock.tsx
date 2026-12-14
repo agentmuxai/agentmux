@@ -16,6 +16,7 @@
  * Spec: docs/specs/SPEC_AMBIENT_NARRATION_INLINE_AGENT_VOICE_2026_09_24.md.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { Show, createMemo, type JSX } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
@@ -65,7 +66,7 @@ export const AmbientNarrationBlock = (props: AmbientNarrationBlockProps): JSX.El
             <PeekOverlay show={isPeeking()} rowEl={peekRowEl}>
                 <PeekMetaRow time={peekTimeText()} />
                 <div class="agent-node-peek-tooltip-note">
-                    AgentMux ambient narration ({props.node.kind}) — not written by the model
+                    {t("ambientNarration.note", { kind: props.node.kind })}
                 </div>
             </PeekOverlay>
         </div>

@@ -2,6 +2,8 @@ store.follow
 -- three devices
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
@@ -79,11 +81,17 @@ store.follow
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
+    <h3 data-stand="SectionHeader">
+      "Jekt card"
+    <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">

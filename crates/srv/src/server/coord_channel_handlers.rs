@@ -172,6 +172,8 @@ pub(crate) async fn handle_post_to_channel(
         Ok(Err(e)) => return server_error("not posted", e),
         Err(e) => return server_error("not posted", e),
     }
+    // Chat lists the channel and shows the post.
+    super::chat_system::repo_posted(&state, &post);
     // Who works in this repository now: who will see it when they look.
     let (local, (cross, _)) = tokio::join!(local_facts(&state), cross_channel_facts(&state));
     let (_, mut others) = split_caller(local, me_block.as_deref());

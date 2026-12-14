@@ -21,7 +21,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
     const createTab = vi.fn();
-    const reloadWindow = vi.fn();
     const openNewWindow = vi.fn(() => Promise.resolve());
     const openModal = vi.fn();
     const CommandPaletteModal = () => null;
@@ -32,7 +31,6 @@ const h = vi.hoisted(() => {
             openNewWindow,
             setKeyboardChordMode: vi.fn(),
             toggleDevtools: vi.fn(),
-            reloadWindow,
             openExternal: vi.fn(),
             closeWindow: vi.fn(() => Promise.resolve()),
         }),
@@ -61,15 +59,13 @@ const h = vi.hoisted(() => {
     const actions = {
         newWorkspace: vi.fn(),
         switchWorkspace: vi.fn(),
-        importWorkspace: vi.fn(),
-        exportWorkspace: vi.fn(),
         renameWorkspacePrompt: vi.fn(),
         deleteWorkspacePrompt: vi.fn(),
     };
     // Dev mode (store/dev-mode.ts); a test can swap in a reactive source.
     const dev = { read: (): boolean => false };
     const registry = { getBlockComponentModel: () => null, getFocusedBlockId: () => null, openOrFocusPaneByView: vi.fn() };
-    return { registry, dev, workspaces, actions, createTab, reloadWindow, openNewWindow, openModal, CommandPaletteModal, store, settings, caps, win, menu: { items: [] as MenuItem[], live: (): MenuItem[] => [], close: vi.fn() } };
+    return { registry, dev, workspaces, actions, createTab, openNewWindow, openModal, CommandPaletteModal, store, settings, caps, win, menu: { items: [] as MenuItem[], live: (): MenuItem[] => [], close: vi.fn() } };
 });
 
 // keymodel.ts imports the store as "@/app/store/global", the menu as "@/store/global".
@@ -91,7 +87,7 @@ vi.mock("@/app/store/window-appearance", () => ({
     currentWindowLabel: () => "win-a",
     currentWindowTheme: () => h.win.theme(),
     currentWindowOpacity: () => h.win.opacity(),
-    setCurrentWindowTheme: h.win.setTheme,
+    applyTheme: h.win.setTheme,
     openNewWindowFromHere: () => h.openNewWindow(),
 }));
 vi.mock("@/app/store/window-opacity-store", () => ({
@@ -113,7 +109,6 @@ vi.mock("@/app/store/command-registry", async () => {
         "tab:new": { label: "New Tab", execute: () => h.createTab() },
         "window:new": { label: "New Window", execute: () => h.openNewWindow() },
         "view:command-palette": { label: "Command Palette", execute: () => void openCommandPalette() },
-        "window:reload": { label: "Reload Window", execute: () => h.reloadWindow() },
     };
     return {
         commandRegistry: {
@@ -347,7 +342,7 @@ describe("Workspaces entry", () => {
         cleanup();
     });
 
-    it("sits after Opacity, with New, Open, Import, Export, Rename and Delete", () => {
+    it("sits after Opacity, with New, Open, Rename and Delete (Export and Import are in Settings)", () => {
         render(() => <LogoMenu />);
         const labels = h.menu.items.map((i) => i.label);
         expect(labels).not.toContain("Layouts");
@@ -357,8 +352,6 @@ describe("Workspaces entry", () => {
         expect(workspaces()?.subItems?.map((i) => i.label)).toEqual([
             "New Workspace…",
             "Open Workspace",
-            "Import…",
-            "Export…",
             "",
             "Rename workspace…",
             "Delete workspace…",
@@ -399,8 +392,6 @@ describe("Workspaces entry", () => {
         render(() => <LogoMenu />);
         const runs: [string, keyof typeof h.actions][] = [
             ["New Workspace…", "newWorkspace"],
-            ["Import…", "importWorkspace"],
-            ["Export…", "exportWorkspace"],
             ["Rename workspace…", "renameWorkspacePrompt"],
             ["Delete workspace…", "deleteWorkspacePrompt"],
         ];

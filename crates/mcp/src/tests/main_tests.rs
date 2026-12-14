@@ -187,6 +187,7 @@ fn send_message_outcome_names_the_state_and_the_id() {
     // Relay: no block_id; the id is the relay's own.
     let t = ok(json!({ "success": true, "request_id": "inj-42" }));
     assert!(t.starts_with("QUEUED for Camper via the cloud relay (unconfirmed, expires in 30 min)"), "{t}");
+    assert!(t.contains("may already have arrived") && t.contains("do not send it again now") && !t.contains("NOT yet delivered"), "{t}");
     assert!(t.contains("Agents list") && t.ends_with(" id=inj-42"), "{t}");
     assert!(!t.contains("signed in from your account"), "no hint unless the relay says so: {t}");
     // The relay says the target is not one of the sender's agents
@@ -319,6 +320,17 @@ fn send_message_outcome_names_the_state_and_the_id() {
     for t in [ok(json!({ "success": true, "request_id": "x" })), ok(json!({ "success": false, "held": true }))] {
         assert!(!t.contains("  "), "no runs of spaces: {t:?}");
     }
+}
+
+/// A message sent by the relay at once and also held here for a LAN peer that is not answering says both.
+#[test]
+fn a_message_that_went_by_the_relay_and_is_also_held_says_so() {
+    use serde_json::json;
+    let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Area54" })).unwrap();
+    assert!(t.starts_with("QUEUED for Posa via the cloud relay"), "{t}");
+    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent when Area54 answers again"), "{t}");
+    let plain = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1" })).unwrap();
+    assert!(!plain.contains("also held"), "{plain}");
 }
 
 /// The order srv's answer fields are read in, which decides the reply when several are set,

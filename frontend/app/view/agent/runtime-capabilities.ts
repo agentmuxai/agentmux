@@ -5,6 +5,7 @@ import { isWindows } from "@/util/platformutil";
 import { parseProviderFlags } from "./launch-args";
 import { getProvider } from "./providers";
 import type { PermissionMode } from "../../agent-model/types";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * What a runtime setting does, for which model and provider. One definition for
@@ -115,14 +116,24 @@ interface CodexMode {
     note: string;
 }
 
-const CODEX_FULL_ACCESS: CodexMode = { value: "bypass", label: "Full access", menuLabel: "Full access", note: "no sandbox, no prompts" };
+const CODEX_FULL_ACCESS: CodexMode = {
+    value: "bypass",
+    get label() { return t("runtimeModes.fullAccess"); },
+    get menuLabel() { return t("runtimeModes.fullAccess"); },
+    get note() { return t("runtimeModes.fullAccessNote"); },
+};
 const CODEX_WORKSPACE_WRITE: CodexMode = {
     value: "acceptEdits",
-    label: "Workspace write",
-    menuLabel: "Workspace write",
-    note: "sandboxed: edits in the workspace only",
+    get label() { return t("runtimeModes.workspaceWrite"); },
+    get menuLabel() { return t("runtimeModes.workspaceWrite"); },
+    get note() { return t("runtimeModes.workspaceWriteNote"); },
 };
-const CODEX_READ_ONLY: CodexMode = { value: "plan", label: "Read only", menuLabel: "Read only", note: "sandboxed: no edits or writes" };
+const CODEX_READ_ONLY: CodexMode = {
+    value: "plan",
+    get label() { return t("runtimeModes.readOnly"); },
+    get menuLabel() { return t("runtimeModes.readOnly"); },
+    get note() { return t("runtimeModes.readOnlyNote"); },
+};
 
 /** The modes a Codex pane offers, as Codex names them: no Workspace write on Windows (codexSandbox). */
 export function codexModes(onWindows: boolean = isWindows()): readonly CodexMode[] {
@@ -265,11 +276,11 @@ export function permissionModeText(
         // gets no permission flag at all (buildRuntimeArgs.ts), and neither
         // CLI was observed: no promise either way.
         const names: Record<PermissionMode, string> = {
-            bypass: "Bypass (no prompts)",
-            auto: "Auto",
-            acceptEdits: "Accept Edits",
-            plan: "Plan",
-            default: "Default",
+            bypass: t("runtimeModes.bypass"),
+            auto: t("runtimeModes.auto"),
+            acceptEdits: t("runtimeModes.acceptEdits"),
+            plan: t("runtimeModes.plan"),
+            default: t("runtimeModes.default"),
         };
         return { label: names[mode] };
     }
@@ -277,51 +288,51 @@ export function permissionModeText(
         // Nothing to ask, so the CLI refuses what the mode does not allow.
         switch (mode) {
             case "bypass":
-                return { label: "Bypass (no prompts)" };
+                return { label: t("runtimeModes.bypass") };
             case "default":
                 return {
-                    label: "Default",
-                    note: "unapproved writes and commands refused",
-                    detail: "unapproved writes and commands are refused (there is no one to ask)",
+                    label: t("runtimeModes.default"),
+                    note: t("runtimeModes.defaultRefusedNote"),
+                    detail: t("runtimeModes.defaultRefusedDetail"),
                 };
             case "acceptEdits":
                 return {
-                    label: "Accept Edits",
-                    note: "edits allowed; other commands refused",
-                    detail: "edits are allowed; other unapproved commands are refused",
+                    label: t("runtimeModes.acceptEdits"),
+                    note: t("runtimeModes.acceptRefusedNote"),
+                    detail: t("runtimeModes.acceptRefusedDetail"),
                 };
             case "auto":
-                return { label: "Auto (AI classifier)" };
+                return { label: t("runtimeModes.autoClassifier") };
             case "plan":
-                return { label: "Plan (read-only)" };
+                return { label: t("runtimeModes.planReadOnly") };
         }
     }
     switch (mode) {
         case "bypass":
-            return { label: "Bypass (no prompts)" };
+            return { label: t("runtimeModes.bypass") };
         case "default":
             return {
-                label: "Default",
-                note: "every ask auto-approved, like Bypass",
-                detail: "writes and commands are asked about, and every ask is allowed automatically — same as Bypass for now",
+                label: t("runtimeModes.default"),
+                note: t("runtimeModes.defaultAllowedNote"),
+                detail: t("runtimeModes.defaultAllowedDetail"),
             };
         case "acceptEdits":
             return {
-                label: "Accept Edits",
-                note: "other asks auto-approved, like Bypass",
-                detail: "edits are not asked about; any other ask is allowed automatically — same as Bypass for now",
+                label: t("runtimeModes.acceptEdits"),
+                note: t("runtimeModes.acceptAllowedNote"),
+                detail: t("runtimeModes.acceptAllowedDetail"),
             };
         case "auto":
             return {
-                label: "Auto",
-                note: "classifier asks; all auto-approved",
-                detail: "the CLI's classifier decides what to ask; every ask is allowed automatically",
+                label: t("runtimeModes.auto"),
+                note: t("runtimeModes.autoAllowedNote"),
+                detail: t("runtimeModes.autoAllowedDetail"),
             };
         case "plan":
             return {
-                label: "Plan",
-                note: "does NOT stop edits; plan auto-approved",
-                detail: "writes are asked about and allowed automatically, so this does NOT stop edits; the plan is approved automatically",
+                label: t("runtimeModes.plan"),
+                note: t("runtimeModes.planAllowedNote"),
+                detail: t("runtimeModes.planAllowedDetail"),
             };
     }
 }

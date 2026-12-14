@@ -252,7 +252,7 @@ fn read_zone_output(conn: &Connection, block_oid: &str) -> Option<Vec<u8>> {
 }
 
 /// Every `<home>/channels/*/versions/*/data` and `<home>/dev/<branch>[/<sub>]/data`
-/// (mirrors `registry::def_migrate::collect_scan_dbs`, returning the data dir).
+/// (the same scan as `registry::enumerate_objects_dbs`, returning the data dir).
 fn collect_data_dirs(home: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut add = |d: PathBuf| {

@@ -1,14 +1,14 @@
 watchAmbient 5000
 -- summary only
 <div>
-  <div data-stand="AnchoredPopover" data-placement="top-end" data-class="token-usage-breakdown" data-role="dialog" data-label="Token usage breakdown" data-style="{\"width\":\"320px\"}">
+  <div data-stand="AnchoredPopover" data-placement="top-end" data-class="token-usage-breakdown" data-role="dialog" data-label="Token usage breakdown for this window" data-style="{\"width\":\"320px\"}">
     <span data-cb="onDismiss">
       "dismiss"
     <div class="token-usage-breakdown-header">
       <span class="token-usage-breakdown-title">
         "Token Usage"
       <span class="token-usage-breakdown-subtitle">
-        "since T"
+        "this window, since T"
     <div class="token-usage-breakdown-rows">
       <div class="token-usage-breakdown-ambient">
         <div class="token-usage-breakdown-row">
@@ -31,14 +31,14 @@ watchAmbient 5000
         "Reset counter"
 -- summary gone
 <div>
-  <div data-stand="AnchoredPopover" data-placement="top-end" data-class="token-usage-breakdown" data-role="dialog" data-label="Token usage breakdown" data-style="{\"width\":\"320px\"}">
+  <div data-stand="AnchoredPopover" data-placement="top-end" data-class="token-usage-breakdown" data-role="dialog" data-label="Token usage breakdown for this window" data-style="{\"width\":\"320px\"}">
     <span data-cb="onDismiss">
       "dismiss"
     <div class="token-usage-breakdown-header">
       <span class="token-usage-breakdown-title">
         "Token Usage"
       <span class="token-usage-breakdown-subtitle">
-        "since T"
+        "this window, since T"
     <div class="token-usage-breakdown-empty">
       "No turns completed yet this session."
     <div class="token-usage-breakdown-footer">

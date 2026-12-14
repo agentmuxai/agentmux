@@ -151,6 +151,8 @@ export class CodexTranslator implements OutputTranslator {
             case "error": {
                 state.completed = completed;
                 const error = this.parseError(item);
+                // Codex says this on every turn of a model it has no table for (a model route's): the turn runs.
+                if (/^Model metadata for `.*` not found\./.test(error.message)) return [];
                 return this.emitError(error.code, error.message);
             }
             default:

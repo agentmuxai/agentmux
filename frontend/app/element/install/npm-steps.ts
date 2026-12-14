@@ -30,6 +30,7 @@ import {
     type LineTone,
     type StepTracker,
 } from "./install-types";
+import { t } from "@/app/i18n/i18n";
 
 export type NpmStepId = "requirements" | "download" | "setup" | "scripts" | "verify";
 type InstallStep = GenericInstallStep<NpmStepId>;
@@ -68,11 +69,11 @@ const ERROR_CODE_RE = /^npm (?:error|ERR!) code (\S+)/;
 const WARN_LINE_RE = /^npm (?:warn|WARN)(?:\s|$)/;
 
 const PLAN: { id: NpmStepId; label: (name: string) => string }[] = [
-    { id: "requirements", label: () => "Check requirements" },
-    { id: "download", label: () => "Download packages" },
-    { id: "setup", label: () => "Set up files" },
-    { id: "scripts", label: () => "Run setup scripts" },
-    { id: "verify", label: (name) => `Check ${name} is installed` },
+    { id: "requirements", label: () => t("npmSteps.requirements") },
+    { id: "download", label: () => t("npmSteps.download") },
+    { id: "setup", label: () => t("npmSteps.setup") },
+    { id: "scripts", label: () => t("npmSteps.scripts") },
+    { id: "verify", label: (name) => t("npmSteps.verify", { name }) },
 ];
 
 export class NpmStepTracker implements StepTracker {
@@ -144,13 +145,13 @@ export class NpmStepTracker implements StepTracker {
             this.complete("download");
             this.complete("setup");
             this.activate("scripts");
-            this.set("scripts", { subline: `Running ${run[2]} for ${run[1]}` });
+            this.set("scripts", { subline: t("npmSteps.runningScript", { event: run[2], name: run[1] }) });
             return "normal";
         }
 
         const summary = SUMMARY_RE.exec(text);
         if (summary) {
-            if (summary[1]) this.set("download", { hint: `${summary[1]} packages` });
+            if (summary[1]) this.set("download", { hint: t("npmSteps.packages", { n: summary[1] }) });
             this.onNpmFinished();
             return "normal";
         }
@@ -173,7 +174,7 @@ export class NpmStepTracker implements StepTracker {
         for (const s of this.steps) {
             if (s.status === "done" || s.status === "skipped") continue;
             if (s.id === "scripts" && s.status === "pending" && !this.scriptsRan) {
-                this.set("scripts", { status: "skipped", hint: "none needed", subline: undefined });
+                this.set("scripts", { status: "skipped", hint: t("npmSteps.noneNeeded"), subline: undefined });
             } else {
                 this.set(s.id, { status: "done", subline: undefined });
             }
@@ -207,7 +208,7 @@ export class NpmStepTracker implements StepTracker {
             failedStep = this.activeStep() ?? this.firstPendingStep() ?? "requirements";
         }
 
-        const failedLabel = this.steps.find((s) => s.id === failedStep)?.label ?? "installing";
+        const failedLabel = this.steps.find((s) => s.id === failedStep)?.label ?? t("installSteps.installing");
         const message = failureMessage(category, { name: this.name, failedLabel, missingTool });
 
         // Steps before the failed one finished; the failed one gets the
@@ -234,13 +235,13 @@ export class NpmStepTracker implements StepTracker {
         if (tarball) {
             this.tarballs.add(tarball[1]);
             this.set("download", {
-                hint: `${this.tarballs.size} fetched`,
-                subline: `Downloading ${decodeName(tarball[2])}`,
+                hint: t("npmSteps.fetched", { n: String(this.tarballs.size) }),
+                subline: t("npmSteps.downloading", { name: decodeName(tarball[2]) }),
             });
             return;
         }
         const meta = METADATA_RE.exec(text);
-        if (meta) this.set("download", { subline: `Looking up ${decodeName(meta[2])}` });
+        if (meta) this.set("download", { subline: t("npmSteps.lookingUp", { name: decodeName(meta[2]) }) });
     }
 
     /**

@@ -606,6 +606,35 @@ async fn a_message_sent_during_a_turn_does_not_disturb_the_turn_in_flight() {
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("second"));
 }
 
+/// A prompt the harness has not answered for two minutes (the pane says "No answer yet") is replaced by the next message:
+/// the agent is asked to cancel it, the new prompt goes out at once, and only the new one is outstanding.
+#[tokio::test]
+async fn a_message_after_two_silent_minutes_replaces_the_unanswered_prompt_instead_of_queueing() {
+    let mut c = controller();
+    // The turn's clock reads 200 s behind the wall clock: the first prompt started that long ago and has had no answer.
+    c.health_monitor = Arc::new(TurnActivityTracker::with_clock("block".into(), Box::new(|| agentmux_common::time::now_ms_u64() - 200_000)));
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("s1".to_string());
+    }
+    assert!(c.send_input(BlockInputUnion::data(b"first".to_vec()), None).is_ok());
+    let first: Vec<u64> = c.outstanding_prompt_ids.lock().unwrap().iter().copied().collect();
+    assert!(rx.try_recv().is_ok(), "the first prompt went to the agent");
+
+    assert!(c.send_input(BlockInputUnion::data(b"second".to_vec()), None).is_ok());
+    let cancel: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(cancel["method"], "session/cancel");
+    let prompt: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(prompt["method"], "session/prompt", "the new prompt goes out at once");
+    let now: Vec<u64> = c.outstanding_prompt_ids.lock().unwrap().iter().copied().collect();
+    assert_eq!(now.len(), 1);
+    assert!(!first.contains(&now[0]), "only the new prompt is outstanding");
+    assert!(c.srv_cancelled_prompts.lock().unwrap().contains(&first[0]), "a late answer to the old prompt is srv's own cancel");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind it");
+}
+
 /// A message sent while the process is gone joins what was queued for its next start; it never replaces it.
 #[tokio::test]
 async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacing_it() {
@@ -629,6 +658,20 @@ async fn a_compact_command_during_a_turn_is_refused_not_queued() {
     assert_eq!(err, TURN_RUNNING);
     assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing was queued");
     assert!(rx.try_recv().is_err());
+}
+
+/// A harness is told it is ending with the `exit` notice only: ACP has no `shutdown` request, and a harness answers one
+/// "Method not found" (Hermes does), which the pane keeps and shows as an error at the next open.
+#[tokio::test]
+async fn stopping_sends_the_exit_notice_and_no_shutdown_request() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.stop(true, "done").unwrap();
+    let sent: Vec<serde_json::Value> = std::iter::from_fn(|| rx.try_recv().ok()).map(|l| serde_json::from_str(&l).unwrap()).collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["method"], "exit");
+    assert!(sent[0].get("id").is_none(), "a notice has no id: it is never answered");
 }
 
 /// `/compact` before the session is open is refused, not queued: it would sit behind the startup text as plain prompt text.

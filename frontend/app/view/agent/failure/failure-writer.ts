@@ -24,6 +24,8 @@ export interface RaiseFailure {
     at: number;
     /** False only for the pane's own pre-launch sign-in row (PaneFailure.turnAttempted). */
     turnAttempted?: boolean;
+    /** False for a row that warns about a turn still running: it is shown and the turn goes on (default true). */
+    endsTurn?: boolean;
     /** For a `seed`: when the pane mounted (the reducer drops a seed a turn has overtaken). */
     since?: number;
     /** Dispatched as the pane's own doing (not a user or backend input). */
@@ -42,6 +44,7 @@ export function raiseFailure(model: FailureModel, r: RaiseFailure): void {
         at: r.at,
         source: r.source,
         ...(r.turnAttempted !== undefined ? { turnAttempted: r.turnAttempted } : {}),
+        ...(r.endsTurn === false ? { endsTurn: false } : {}),
         ...(r.since !== undefined ? { since: r.since } : {}),
     };
     if (r.system) model.dispatchPane(command, "system");

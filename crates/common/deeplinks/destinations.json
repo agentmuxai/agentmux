@@ -159,7 +159,7 @@
             "agent": "yes",
             "surfaces": ["desktop", "web"],
             "command": "app:memory",
-            "keywords": ["instructions", "global", "personal", "memory", "skills", "bundles", "abf"],
+            "keywords": ["instructions", "global", "personal", "memory", "skills"],
             "group": "views",
             "places": [
                 {
@@ -172,8 +172,7 @@
                                 { "id": "global", "label": "deeplinks.places.memory.global" },
                                 { "id": "personal", "label": "deeplinks.places.memory.personal" },
                                 { "id": "dreams", "label": "deeplinks.places.memory.dreams" },
-                                { "id": "skills", "label": "deeplinks.places.memory.skills" },
-                                { "id": "bundles", "label": "deeplinks.places.memory.bundles" }
+                                { "id": "skills", "label": "deeplinks.places.memory.skills" }
                             ]
                         }
                     ],
@@ -302,6 +301,7 @@
         { "id": "tower", "label": "deeplinks.views.tower", "icon": "tower-observation", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
         { "id": "help", "label": "deeplinks.views.help", "icon": "circle-question", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
         { "id": "shortcuts", "label": "deeplinks.views.shortcuts", "icon": "shapes", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
+        { "id": "move-in", "label": "deeplinks.views.moveIn", "icon": "truck-ramp-box", "build": 1, "effect": "none", "sensitivity": "private", "agent": "yes", "surfaces": ["desktop", "web"], "keywords": ["history", "import", "migrate", "export", "claude", "codex", "cursor"], "group": "views", "places": [] },
         { "id": "sysinfo", "label": "deeplinks.views.sysinfo", "icon": "chart-line", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "command": "open:sysinfo", "group": "views", "places": [] },
         {
             "id": "editor",

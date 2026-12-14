@@ -32,6 +32,36 @@ fn the_plain_billing_words_are_a_usage_limit_that_a_retry_cannot_fix() {
 }
 
 #[test]
+fn a_quota_refusal_with_an_auth_word_beside_it_is_still_a_usage_limit() {
+    for stderr in [
+        "403 Forbidden: Individual quota reached. Please upgrade your subscription to increase your limits.",
+        "unauthorized (401): quota reached for this account",
+    ] {
+        let f = classify(Some(1), None, stderr, None);
+        assert_eq!(f.code, FailureClass::UsageLimit, "{stderr}");
+        assert_ne!(f.code, FailureClass::Auth, "{stderr}");
+    }
+    // A plain sign-in error keeps its class.
+    assert_eq!(class_of("401 Unauthorized"), FailureClass::Auth);
+}
+
+#[test]
+fn an_account_the_provider_refuses_is_named_and_never_a_sign_out() {
+    let none = "You do not have a valid license of this product. Please contact your administrator to request a license.";
+    for stderr in [none.to_string(), format!("401 unauthorized: {none}")] {
+        let f = classify(Some(1), None, &stderr, None);
+        assert_eq!((f.code, f.title.as_str()), (FailureClass::AccountRefused, ACCOUNT_NO_LICENSE_TITLE), "{stderr}");
+        assert!(!f.retryable && f.detail.contains("admin"), "{stderr}");
+    }
+    for stderr in ["Eligibility check failed: your current account is not eligible for Antigravity", "Sorry, this account is ineligible"] {
+        let f = classify(Some(1), None, stderr, None);
+        assert_eq!((f.code, f.title.as_str()), (FailureClass::AccountRefused, ACCOUNT_NOT_ELIGIBLE_TITLE), "{stderr}");
+    }
+    // A plain rejected sign-in keeps its class.
+    assert_eq!(class_of("401 Unauthorized"), FailureClass::Auth);
+}
+
+#[test]
 fn a_signal_or_a_turn_cap_frame_wins_over_whatever_the_text_says() {
     let killed = classify(Some(1), Some(9), "Rate limited · overloaded · 401", None);
     assert_eq!(killed.code, FailureClass::Killed);
@@ -216,4 +246,40 @@ fn a_route_refusal_does_not_put_the_agent_in_a_state_that_holds_its_messages() {
     assert_eq!(decide(&inputs), Some(crate::backend::agent_state::AgentState::Idle), "idle, so a message is delivered and is the retry");
     let signed_out = StateInputs { failure: Some((FailureClass::Auth, None)), ..inputs };
     assert_eq!(decide(&signed_out), Some(crate::backend::agent_state::AgentState::SignedOut));
+}
+
+/// Hermes put the gateway's 401 into an ordinary reply: no sign-in is in question, the token the harness sent was not the agent's.
+#[test]
+fn the_gateways_refusal_of_a_token_is_the_routes_not_a_sign_in() {
+    for said in [
+        "HTTP 401: the model gateway needs the agent's gateway token, not another credential",
+        "API call failed after 3 retries: HTTP 401: the model gateway needs the agent's gateway token: the request carried no credential",
+        "HTTP 401: this gateway token is not current: AgentMux started again, or the agent was moved to another account or relaunched, since it was made; relaunch the agent to give it a new one",
+    ] {
+        let f = classify(None, None, said, None);
+        assert_eq!((f.code, f.title.as_str()), (FailureClass::RouteRefused, ROUTE_REFUSED_TITLE), "{said}");
+        assert!(f.detail.contains("no sign-in to fix"), "{}", f.detail);
+    }
+}
+
+/// Copilot's 403 for a feature its plan lacks (Connected Connectors): the sign-in is whole, so it is no sign-in failure.
+#[test]
+fn a_copilot_feature_refusal_is_not_a_sign_in_failure() {
+    for said in [
+        "403 \"unauthorized: not authorized to use this Copilot feature\n\"",
+        "Warning: Connected Connectors could not be loaded; existing local and self-hosted MCP servers remain available. Error: 403 \"unauthorized: not authorized to use this Copilot feature\"",
+        "{\"code\":-32603,\"message\":\"403 \\\"unauthorized: not authorized to use this Copilot feature\n\\\"\"}",
+    ] {
+        for exit in [None, Some(1)] {
+            let f = classify(exit, None, said, None);
+            assert_ne!(f.code, FailureClass::Auth, "{said}");
+        }
+    }
+}
+
+/// The same words beside a real rejection do not hide it.
+#[test]
+fn a_real_rejection_beside_a_copilot_feature_refusal_is_still_a_sign_in_failure() {
+    let said = "Error: 403 \"unauthorized: not authorized to use this Copilot feature\"\n401 Unauthorized";
+    assert_eq!(class_of(said), FailureClass::Auth);
 }

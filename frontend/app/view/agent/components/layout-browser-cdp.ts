@@ -51,6 +51,9 @@ export function startBrowser(
         [
             ...(basename(browser).startsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
             "--disable-gpu",
+            // CI's Linux containers give Chrome 64 MB of /dev/shm; without this it can hang or crash on a large
+            // page (the CI shard-2 layout flake, Kanban #49705).
+            "--disable-dev-shm-usage",
             "--no-sandbox",
             "--no-first-run",
             ...extraArgs,

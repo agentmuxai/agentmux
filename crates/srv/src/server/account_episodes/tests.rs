@@ -1172,6 +1172,9 @@ async fn switching_all_limited_agents_moves_each_to_an_account_with_quota() {
 #[path = "failover_tests.rs"]
 mod failover_tests;
 
+#[path = "move_notice_tests.rs"]
+mod move_notice_tests;
+
 #[cfg(test)]
 #[path = "login_expiry_tests.rs"]
 mod login_expiry_tests;

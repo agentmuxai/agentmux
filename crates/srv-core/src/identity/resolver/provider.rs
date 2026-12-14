@@ -84,7 +84,7 @@ pub fn provider_class(provider: &str) -> Option<ProviderClass> {
         // `oauth_class_matches_frontend_authtype_oauth_set` below,
         // which pins this set staying in sync with the frontend going
         // forward so this doesn't silently drift again.
-        "claude" | "codex" | "gemini" | "copilot" | "grok" | "muse" => {
+        "claude" | "codex" | "gemini" | "copilot" | "grok" | "muse" | "agy" => {
             crate::backend::providers::get_provider(provider).map(|cfg| {
                 ProviderClass::OAuth {
                     config_dir_env_var: cfg.auth_config_dir_env_var,
@@ -95,9 +95,26 @@ pub fn provider_class(provider: &str) -> Option<ProviderClass> {
     }
 }
 
+/// Providers whose account is optional: an agent with none bound still starts, on the machine's own sign-in, as it did before
+/// the provider took accounts. Today only Antigravity CLI (`agy`): its sign-in lives in the operating system's credential store,
+/// so every agy agent already has a login without a bound account, and the unbound-provider gate must not refuse it.
+pub fn account_is_optional(provider: &str) -> bool {
+    let resolved = crate::backend::providers::resolve_provider_alias(provider);
+    (if resolved.is_empty() { provider } else { resolved }) == "agy"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_takes_accounts_and_its_account_is_optional() {
+        assert_eq!(provider_class("agy"), Some(ProviderClass::OAuth { config_dir_env_var: "AGENTMUX_AGY_HOME" }));
+        assert!(account_is_optional("agy"));
+        for p in ["claude", "codex", "gemini", "copilot", "grok", "muse", "github", "pi"] {
+            assert!(!account_is_optional(p), "{p} needs its account");
+        }
+    }
 
     #[test]
     fn provider_class_oauth_providers() {
@@ -150,11 +167,13 @@ mod tests {
         // the SAME change, not as a follow-up.
         const FRONTEND_OAUTH_TYPED: &[&str] = &["claude", "codex", "gemini", "copilot", "grok", "muse"];
         const ALL_KNOWN_PROVIDERS: &[&str] = &[
-            "claude", "codex", "gemini", "copilot", "pi", "opencode", "grok", "dsh", "muse",
+            "claude", "codex", "gemini", "copilot", "pi", "opencode", "grok", "dsh", "muse", "hermes", "agy",
         ];
         for p in ALL_KNOWN_PROVIDERS {
             let is_oauth_class = matches!(provider_class(p), Some(ProviderClass::OAuth { .. }));
-            let is_frontend_oauth_typed = FRONTEND_OAUTH_TYPED.contains(p);
+            // agy takes accounts but keeps `authType: "cli-managed"` in the frontend: its sign-in is also the machine's own, so
+            // the launch flow must not demand a bound account (`account_is_optional`).
+            let is_frontend_oauth_typed = FRONTEND_OAUTH_TYPED.contains(p) || account_is_optional(p);
             assert_eq!(
                 is_oauth_class, is_frontend_oauth_typed,
                 "provider '{p}': backend OAuth-class ({is_oauth_class}) must match \

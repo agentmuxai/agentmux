@@ -21,7 +21,7 @@ import { tabPaint } from "@/app/theme/paint";
 import { currentTabInk } from "@/app/tab/tab-ink";
 import { paneChromeInk } from "@/app/backdrop/meta";
 import { useBackdropSuppressed } from "@/app/backdrop/usePaneBackdrop";
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { atoms, MOS, pushNotification } from "@/app/store/global";
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { readPaneSummary, readPaneSummaryAgeMs } from "@/app/store/swarm-line";
@@ -318,7 +318,7 @@ export function createTabColors(tabIds: Accessor<string[]>, activeBlockId: Acces
     const backdropSuppressed = useBackdropSuppressed();
     return createMemo(() => {
         const isLightTheme = isLightThemeActive();
-        appliedWindowTheme(); // the label colours are the theme's own: read once its attribute is on the document
+        settledWindowTheme(); // the label colours are the theme's own: read once its attribute is on the document
         const ink = currentTabInk();
         const colors = new Map<string, PaneTabColors>();
         // A pane with a backdrop draws its strip in the tab in front's ink: the scope on the pane's root is that tab's, so
@@ -394,7 +394,7 @@ export function createHeaderTailBg(tabIds: Accessor<string[]>): Accessor<string 
 /** What a pill's tooltip adds for an agent tab: the summary line the Swarm row shows, or the browser identity its icon marks. */
 export function tabSummaryOf(id: string, tabInfos: Accessor<Map<string, PaneTabInfo>>): string | undefined {
     const badge = tabInfos().get(id)?.badge;
-    if (badge) return `Browsing as ${badge.label}`;
+    if (badge) return t("paneChrome.browsingAs", { name: badge.label });
     const meta = blockMeta(id);
     if (meta?.view !== "agent") return undefined;
     return readPaneSummary(meta) ?? undefined;
@@ -491,7 +491,7 @@ export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
             });
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: "Rename failed",
+                title: t("paneChrome.renameFailed"),
                 message: e instanceof Error ? e.message : String(e),
                 timestamp: new Date().toISOString(),
                 type: "error",
@@ -512,7 +512,7 @@ export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
 function openPaneTabMenu(e: MouseEvent, layoutModel: NodeModel["layoutModel"], nodeModel: NodeModel, blockId: string, inFront: boolean): void {
     const extra: ContextMenuItem[] = [];
     if (mergeableDocumentPanes(layoutModel, nodeModel.nodeId).length >= 2) {
-        extra.push({ label: "Merge document tabs", icon: "object-group", click: () => void mergeDocumentPanesInStack(layoutModel, nodeModel.nodeId) });
+        extra.push({ label: t("paneChrome.mergeDocumentTabs"), icon: "object-group", click: () => void mergeDocumentPanesInStack(layoutModel, nodeModel.nodeId) });
     }
     const show = () => {
         const vm = nodeModel.activeViewModel?.() ?? null;

@@ -18,10 +18,16 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/services", () => ({ ObjectService: { UpdateObjectMeta: () => Promise.resolve() } }));
 
 // The agent's long-running tool calls, newest first, as the Swarm reads them from the pane's document.
-const longRunning = vi.hoisted(() => ({ rows: [] as Array<{ id: string; title: string; command?: string; startedAt: number }> }));
+const longRunning = vi.hoisted(() => ({
+    rows: [] as Array<{ id: string; title: string; command?: string; startedAt: number }>,
+    calls: 0,
+}));
 vi.mock("./swarm-longrunning", async (importOriginal) => ({
     ...(await importOriginal<typeof import("./swarm-longrunning")>()),
-    longRunningToolRows: () => longRunning.rows,
+    longRunningToolRows: () => {
+        longRunning.calls++;
+        return longRunning.rows;
+    },
 }));
 
 import { AgentStatusChip, chipStatus, type AgentDisplayStatus } from "./swarm-view";
@@ -38,6 +44,7 @@ afterEach(() => {
     cleanup();
     resetQuestionTimersForTests();
     longRunning.rows = [];
+    longRunning.calls = 0;
 });
 
 describe("chipStatus", () => {
@@ -255,5 +262,15 @@ describe("AgentStatusChip: the kind of long-running work", () => {
         const asking = render(() => <AgentStatusChip status="working" awaitingUser blockId="b1" />);
         expect(kind(asking.container)).toBeUndefined();
         expect(asking.container.querySelector(".swarm-status-spinner")).not.toBeNull();
+    });
+
+    // The row already read its long-running calls for the header and the buckets; the chip reusing
+    // them is the census's fix (one classification of the pane's transcript a second, not two).
+    it("uses the row's own rows when it is given them, instead of reading the transcript again", () => {
+        longRunning.rows = [row("t1", "cargo build --release")];
+        const rows = () => longRunning.rows;
+        const { container } = render(() => <AgentStatusChip status="working" blockId="b1" rows={rows} />);
+        expect(kind(container)).toBe("build");
+        expect(longRunning.calls).toBe(0);
     });
 });

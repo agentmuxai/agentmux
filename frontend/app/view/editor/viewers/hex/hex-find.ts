@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+
 /**
  * The hex viewer's find: what a typed pattern means as bytes, and the search
  * over srv (`filesearchbytes`), which reads the file in blocks and hands back
@@ -10,7 +12,7 @@
 export type FindMode = "hex" | "utf-8" | "utf-16";
 
 export const FIND_MODES: ReadonlyArray<{ value: FindMode; label: string }> = [
-    { value: "hex", label: "Hex" },
+    { value: "hex", get label() { return t("viewerChoice.hex"); } },
     { value: "utf-8", label: "UTF-8" },
     { value: "utf-16", label: "UTF-16" },
 ];
@@ -38,17 +40,17 @@ export function patternFor(mode: FindMode, text: string): FindPattern {
     if (mode === "hex") {
         const digits = text.replace(/\s+/g, "");
         if (!digits) return null;
-        if (!/^(?:[0-9a-fA-F?])*$/.test(digits)) return { error: "Hex digits only, ?? for any byte: DE AD ?? EF" };
-        if (digits.length % 2) return { error: "Whole bytes: two hex digits each, or ??" };
+        if (!/^(?:[0-9a-fA-F?])*$/.test(digits)) return { error: t("hexFind.digitsOnly") };
+        if (digits.length % 2) return { error: t("hexFind.wholeBytes") };
         const bytes: string[] = digits.match(/../g) ?? [];
-        if (bytes.some((b) => b.includes("?") && b !== "??")) return { error: "A wildcard is a whole byte: ??" };
-        if (bytes.length > MAX_PATTERN_BYTES) return { error: `At most ${MAX_PATTERN_BYTES} bytes` };
-        if (bytes.every((b) => b === "??")) return { error: "A pattern of only ?? matches everywhere" };
+        if (bytes.some((b) => b.includes("?") && b !== "??")) return { error: t("hexFind.wildcard") };
+        if (bytes.length > MAX_PATTERN_BYTES) return { error: t("hexFind.tooLong", { max: String(MAX_PATTERN_BYTES) }) };
+        if (bytes.every((b) => b === "??")) return { error: t("hexFind.onlyWildcards") };
         return { hex: bytes.map((b) => b.toUpperCase()).join(" "), length: bytes.length };
     }
     if (!text) return null;
     const bytes = mode === "utf-8" ? Array.from(new TextEncoder().encode(text)) : utf16le(text);
-    if (bytes.length > MAX_PATTERN_BYTES) return { error: `At most ${MAX_PATTERN_BYTES} bytes` };
+    if (bytes.length > MAX_PATTERN_BYTES) return { error: t("hexFind.tooLong", { max: String(MAX_PATTERN_BYTES) }) };
     return { hex: hexOfBytes(bytes), length: bytes.length };
 }
 

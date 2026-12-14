@@ -29,6 +29,7 @@ import { ViewerBar, type ViewerBarProps } from "./viewer-bar";
 import { isProgramPath, TEXT_MAX_BYTES, textNeedsSwitch, type ViewerId } from "./viewer-choice";
 import { droppedFileOf, isDroppedPath, neighbourInFolder } from "./viewer-tabs";
 import "./viewers.scss";
+import { t } from "@/app/i18n/i18n";
 
 export function ViewerHost(props: { model: EditorViewModel }): JSX.Element {
     const model = props.model;
@@ -75,7 +76,7 @@ function openWithTheSystemsApp(path: string): void {
     void RpcApi.FsOpenCommand(TabRpcClient, { path }).catch((e) =>
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: "Couldn't open the file",
+            title: t("viewerHost.openFailed"),
             message: withoutAskMarker(e instanceof Error ? e.message : String(e)),
             timestamp: new Date().toISOString(),
             type: "error",

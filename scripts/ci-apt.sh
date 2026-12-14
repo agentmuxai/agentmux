@@ -40,9 +40,42 @@ UBUNTU_FAILED='^(E|Err):.*(archive\.ubuntu\.com|security\.ubuntu\.com)|^W: Faile
 log() { echo "ci-apt: $*"; }
 now() { date +%s; }
 
+# A runner that booted with no Ubuntu source in apt gets one written. On 2026-12-10 one of three runners of Ubuntu 26.04 image
+# 20261207.23.1 had an EMPTY /etc/apt/sources.list.d/ubuntu.sources: `apt-get update` then fetched only packages.microsoft.com,
+# raised no error, and every Ubuntu package was "Unable to locate" (the other two, and every runner of the earlier image,
+# had the file at 3007 bytes). An Ubuntu source is a `deb` or `URIs:` line naming an Ubuntu archive or the runner's mirror list.
+heal_ubuntu_sources() {
+    local list=${CI_APT_SOURCES_LIST:-/etc/apt/sources.list} dir=${CI_APT_SOURCES_DIR:-/etc/apt/sources.list.d}
+    local osr=${CI_APT_OS_RELEASE:-/etc/os-release} codename tmp
+    if grep -rqsE '^(URIs:|deb )[^#]*(ubuntu\.com|apt-mirrors\.txt)' "$list" "$dir"; then return 0; fi
+    codename=$( (. "$osr" 2>/dev/null; echo "${VERSION_CODENAME:-}") )
+    if [ -z "$codename" ]; then
+        log "apt has no Ubuntu source and $osr names no release to write one for"
+        return 0
+    fi
+    log "apt has no Ubuntu source (an empty or missing ubuntu.sources on this runner image): writing one for $codename"
+    tmp=$(mktemp)
+    cat > "$tmp" <<EOF
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu/
+Suites: $codename $codename-updates $codename-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu/
+Suites: $codename-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+    sudo install -m 644 "$tmp" "$dir/ubuntu.sources"
+    rm -f "$tmp"
+}
+
 configure() {
     printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
         | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+    heal_ubuntu_sources
 }
 
 resolves() {

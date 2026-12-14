@@ -53,6 +53,7 @@ pub mod hidden_choices;
 mod hidden_secrets;
 mod icon_hints;
 pub mod key_typing;
+mod layout_note;
 pub mod last_input;
 pub mod locate;
 pub mod nav_settle;
@@ -64,6 +65,7 @@ pub mod page_state;
 pub mod page_probe;
 pub mod file_inputs;
 pub mod page_url;
+pub mod pane_size;
 pub mod press;
 mod read_back_text;
 pub mod ref_tables;
@@ -82,6 +84,7 @@ pub mod signup_probe;
 pub mod snapshot;
 pub mod terminal;
 pub mod text_read;
+pub mod totp_fill;
 pub mod typed_value;
 pub mod types;
 pub mod visibility;
@@ -103,6 +106,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/eval", post(routes::eval))
         .route("/agentmux/browser/file_inputs", post(file_inputs::file_inputs_route))
         .route("/agentmux/browser/page_url", post(page_url::page_url_route))
+        .route("/agentmux/browser/pane_size", post(pane_size::pane_size_route))
         .route("/agentmux/browser/last_input", post(last_input::last_input_route))
         .route("/agentmux/browser/snapshot", post(act::snapshot_route))
         .route("/agentmux/browser/find", post(act::find_route))
@@ -115,6 +119,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/signin_fill", post(signin_fill::signin_fill_route))
         .route("/agentmux/browser/signin_list_clear", post(signin_fill::signin_list_clear_route))
         .route("/agentmux/browser/signup_fill", post(signup_fill::signup_fill_route))
+        .route("/agentmux/browser/totp_fill", post(totp_fill::totp_fill_route))
         .route("/agentmux/browser/signup_probe", post(signup_probe::signup_probe_route))
         .route("/agentmux/browser/capture_value", post(capture::capture_value_route))
         .route("/agentmux/browser/capture_mark", post(capture::capture_mark_route))

@@ -80,43 +80,9 @@ pub const PANE_ENV_KEEP: &[&str] = &[
     "AGENTMUX_INSTANCE_SLUG",
 ];
 
-/// What AppRun's start sets for this AgentMux's own files, which nothing a pane
-/// starts should inherit: `APPIMAGE`, `APPDIR`, `OWD` and `ARGV0` name this
-/// AppImage (another build started from the pane would think it is it, and
-/// `update::install` would take it for this AppImage), and `LD_LIBRARY_PATH`
-/// carries this version's `usr/bin`, whose `libcef.so` any program started
-/// there would load. Both AppRun and the tarball's `agentmux.sh` only *prepend*
-/// to the user's own `LD_LIBRARY_PATH`, so only that entry is removed.
-const APPIMAGE_ENV: &[&str] = &["APPIMAGE", "APPDIR", "OWD", "ARGV0"];
-
-/// The environment changes that take AgentMux's own launch settings out of a
-/// child's: `(key, new value)`, `None` removing the variable. `var` reads this
-/// process's environment; `own_bin` is where its binaries are (`usr/bin`).
-fn launch_env_edits_for(var: &dyn Fn(&str) -> Option<String>, own_bin: &[std::path::PathBuf]) -> Vec<(String, Option<String>)> {
-    let mut edits = Vec::new();
-    if var("APPIMAGE").is_some_and(|v| !v.is_empty()) {
-        edits.extend(APPIMAGE_ENV.iter().map(|k| (k.to_string(), None)));
-    }
-    if let Some(paths) = var("LD_LIBRARY_PATH") {
-        let own: Vec<String> = own_bin.iter().map(|p| p.to_string_lossy().trim_end_matches('/').to_string()).collect();
-        let kept: Vec<&str> = paths.split(':').filter(|e| !own.iter().any(|o| e.trim_end_matches('/') == o)).collect();
-        if kept.len() != paths.split(':').count() {
-            let kept: Vec<&str> = kept.into_iter().filter(|e| !e.is_empty()).collect();
-            edits.push(("LD_LIBRARY_PATH".to_string(), (!kept.is_empty()).then(|| kept.join(":"))));
-        }
-    }
-    edits
-}
-
-/// [`launch_env_edits_for`] for this process: its binaries are in its own
-/// folder, and in `$APPDIR` or AppRun's extraction under `usr/bin`.
-fn launch_env_edits() -> Vec<(String, Option<String>)> {
-    let mut own_bin: Vec<std::path::PathBuf> = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)).into_iter().collect();
-    for root in ["APPDIR", "AGENTMUX_EXTRACTED_RUN"] {
-        own_bin.extend(std::env::var_os(root).filter(|r| !r.is_empty()).map(|r| std::path::PathBuf::from(r).join("usr/bin")));
-    }
-    launch_env_edits_for(&|k| std::env::var(k).ok(), &own_bin)
-}
+// What AppRun's start puts in this process's environment, and the edits that keep it out of a child's, live in
+// `agentmux_common::external_env`: the browser opens (crates/common/src/open_url.rs) need the same edits.
+use agentmux_common::external_env::launch_env_edits;
 
 /// The nesting sentinel. Presence tells a launcher started from a pane to
 /// ignore ambient `AGENTMUX_*` and re-derive from its own exe path
@@ -270,6 +236,129 @@ pub fn sanitize_external_command(cmd: &mut tokio::process::Command) {
     cmd.env(NESTING_SENTINEL_KEY, "1");
 }
 
+/// On a login terminal's block meta: the CLI is not to open a browser on this computer (`no_local_browser`).
+pub const META_KEY_NO_LOCAL_BROWSER: &str = "cmd:nolocalbrowser";
+
+/// The variables a login child loses so that no screen and no desktop session is found (`no_local_browser`).
+const NO_SCREEN: [&str; 6] = [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "DESKTOP_SESSION",
+    "GNOME_DESKTOP_SESSION_ID",
+    "KDE_FULL_SESSION",
+];
+
+/// What a login child is given so that it opens no browser on a headless server's own desktop, where nobody sees it and a sign-in
+/// page is left open in the server user's default profile. The person signs in from the link AgentMux shows in their own browser.
+/// `(set, remove)`: `BROWSER` is a command that does nothing and succeeds (`opener`: `true` where there is one, a program of
+/// AgentMux's own on Windows, which has no `true`), so a CLI that runs `BROWSER` instead of a browser starts nothing. On Linux the
+/// display variables are gone too, so a CLI that looks for a screen finds none, and the desktop-session variables: with one set,
+/// `xdg-open` takes the desktop's own route (a D-Bus call that starts the default browser on the server's screen) and never reads
+/// `BROWSER`; without them it falls back to `BROWSER`. (`DBUS_SESSION_BUS_ADDRESS` stays: a CLI stores its sign-in through it.)
+/// Nothing for a desktop AgentMux, whose person is at the screen; on Windows, with no `opener` (no such program beside the server),
+/// nothing.
+pub fn no_local_browser(hostless: bool, windows: bool, opener: Option<&str>) -> (Vec<(&'static str, String)>, Vec<&'static str>) {
+    if !hostless {
+        return (Vec::new(), Vec::new());
+    }
+    if windows {
+        return (opener.map(|o| vec![("BROWSER", o.to_string())]).unwrap_or_default(), Vec::new());
+    }
+    (vec![("BROWSER", opener.unwrap_or("true").to_string())], NO_SCREEN.to_vec())
+}
+
+/// The program `BROWSER` names on Windows: `agentmuxw.exe` in this server's own folder, which exits 0 at once when it is given a web
+/// address (a batch file would hand the address to `cmd`, where `&` in a sign-in link starts another command). `None` where there
+/// is no such program beside the server.
+#[cfg(windows)]
+fn windows_no_op_opener() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let opener = exe.parent()?.join("agentmuxw.exe");
+    opener.is_file().then(|| opener.to_string_lossy().into_owned())
+}
+
+#[cfg(not(windows))]
+fn windows_no_op_opener() -> Option<String> {
+    None
+}
+
+fn local_browser_kept() -> (Vec<(&'static str, String)>, Vec<&'static str>) {
+    let windows = cfg!(windows);
+    let hostless = agentmux_common::server_kind::server_kind().is_hostless();
+    let opener = if windows && hostless { windows_no_op_opener() } else { None };
+    no_local_browser(hostless, windows, opener.as_deref())
+}
+
+/// The sign-in commands that print their link (and code) and open no browser: `(provider, the command the catalog gives, the
+/// command to run in its place)`. One row per harness. A server with no screen of its own, and sign-in test mode, run the second
+/// command, so the page opens only where the person sees it.
+const NO_BROWSER_LOGINS: [(&str, &[&str], &[&str]); 1] = [("codex", &["login"], &["login", "--device-auth"])];
+
+/// Whether this server has no screen of its own (a headless or web server).
+pub fn is_headless_server() -> bool {
+    agentmux_common::server_kind::server_kind().is_hostless()
+}
+
+/// The login command to run in place of `args` for `provider`, when the table has one and `args` is the command the catalog
+/// gives; `None` when `args` is to run as it is.
+pub fn no_browser_login_args(provider: &str, args: &[String]) -> Option<Vec<String>> {
+    NO_BROWSER_LOGINS
+        .iter()
+        .find(|(p, from, _)| *p == provider && args.iter().map(String::as_str).eq(from.iter().copied()))
+        .map(|(_, _, to)| to.iter().map(|a| a.to_string()).collect())
+}
+
+/// The provider a login program is, by its file name without the folder and the `.cmd`, `.bat` or `.exe` of Windows.
+pub(crate) fn provider_of_program(program: &str) -> String {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    for ext in [".cmd", ".bat", ".exe"] {
+        if let Some(stem) = name.strip_suffix(ext) {
+            return stem.to_string();
+        }
+    }
+    name
+}
+
+/// [`no_browser_login_args`] for a sign-in terminal (a block whose meta asks for `META_KEY_NO_LOCAL_BROWSER`) on a server with no
+/// screen of its own: the program is `cmd`, the args `cmd:args`.
+pub fn no_browser_login_args_for_block(program: &str, args: &[String], block_meta: &crate::backend::obj::MetaMapType) -> Option<Vec<String>> {
+    if !is_headless_server() || !crate::backend::obj::meta_get_bool(block_meta, META_KEY_NO_LOCAL_BROWSER, false) {
+        return None;
+    }
+    no_browser_login_args(&provider_of_program(program), args)
+}
+
+/// [`no_local_browser`] for a login child run with tokio.
+pub fn apply_no_local_browser(cmd: &mut tokio::process::Command) {
+    let (set, remove) = local_browser_kept();
+    for (k, v) in set {
+        cmd.env(k, v);
+    }
+    for k in remove {
+        cmd.env_remove(k);
+    }
+}
+
+/// [`no_local_browser`] for a PTY command (the login's own, or the sign-in terminal's).
+pub fn apply_no_local_browser_pty(c: &mut portable_pty::CommandBuilder) {
+    let (set, remove) = local_browser_kept();
+    for (k, v) in set {
+        c.env(k, v);
+    }
+    for k in remove {
+        c.env_remove(k);
+    }
+}
+
+/// [`apply_no_local_browser_pty`] for a block whose meta asks for it (`META_KEY_NO_LOCAL_BROWSER`, a sign-in terminal made by a
+/// browser page); any other block is left as it is.
+pub fn apply_no_local_browser_for_block(c: &mut portable_pty::CommandBuilder, block_meta: &crate::backend::obj::MetaMapType) {
+    if crate::backend::obj::meta_get_bool(block_meta, META_KEY_NO_LOCAL_BROWSER, false) {
+        apply_no_local_browser_pty(c);
+    }
+}
+
 /// `sanitize_external_command` for a PTY command.
 pub fn sanitize_external_pty_command(c: &mut portable_pty::CommandBuilder) {
     for key in all_agentmux_keys() {
@@ -358,6 +447,29 @@ pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     cmd
 }
 
+/// [`make_cli_cmd`] for a program that is third-party to us (a provider's sign-in, an MCP server's command): the strict
+/// policy, which drops the in-pane helpers' keep-set too. Same shim resolution and `CREATE_NO_WINDOW`.
+pub fn make_external_cli_cmd(cli_path: &str) -> tokio::process::Command {
+    let mut cmd = agentmux_common::make_cli_cmd(cli_path);
+    sanitize_external_command(&mut cmd);
+    cmd
+}
+
+/// [`make_external_cli_cmd`] for a program that is given its own PATH after this call (an MCP server's config `env`): a bare
+/// name is looked for on that PATH first.
+pub fn make_external_cli_cmd_in(cli_path: &str, path_var: Option<&str>) -> tokio::process::Command {
+    let mut cmd = agentmux_common::make_cli_cmd_in(cli_path, path_var);
+    sanitize_external_command(&mut cmd);
+    cmd
+}
+
+/// [`make_external_cli_cmd`] for a start on a thread that waits for the output (a `--version` probe).
+pub fn make_external_cli_std_cmd(cli_path: &str) -> std::process::Command {
+    let mut cmd = agentmux_common::make_cli_std_cmd(cli_path);
+    sanitize_external_std_command(&mut cmd);
+    cmd
+}
+
 #[cfg(test)]
 mod spawn_site_coverage {
     //! Invariant I7: an instance's identity must not be inheritable by the
@@ -407,6 +519,10 @@ mod spawn_site_coverage {
     const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
         ("src/identity/gh_agent_token.rs", "&exe", 3,
          "sanitized: the host's `gh-agent token` for a container agent's repository, sanitize_external_command (it is told only the agent id); and its `scan-push`, which judges a container's push from data on stdin, sanitize_external_command, run in a temp directory with fixed arguments; and its `pr merge`, which srv runs for a container agent with arguments it builds itself, sanitize_external_command, run in a temp directory"),
+        ("src/backend/disk_encryption.rs", "FDESETUP", 1,
+         "probe: macOS only: `/usr/bin/fdesetup status` says whether FileVault is on, for the disk-encryption notice; no input, output parsed then discarded, and no agent code runs through it"),
+        ("src/identity/secret_sealing.rs", "program", 1,
+         "sanitized: `systemd-creds` (--version, encrypt, decrypt) for the headless file store, sanitize_external_std_command; the value goes by standard input and output, never an argument"),
         ("src/identity/aws_broker/mint.rs", "&spec.program", 1,
          "sanitized: the host program that mints a container agent's AWS session (aws configure export-credentials, or a grant's own recipe), sanitize_external_command, then only an allowlist of the environment is passed on"),
         ("src/backend/app_version.rs", "\"/usr/bin/plutil\"", 1,
@@ -415,8 +531,10 @@ mod spawn_site_coverage {
          "sanitized: `agentmux-srv open` starts the person's browser (macOS) at the sign-in line, sanitize_external_std_command"),
         ("src/open_cli.rs", "\"rundll32\"", 1,
          "sanitized: `agentmux-srv open` starts the person's browser (Windows) at the sign-in line, sanitize_external_std_command"),
-        ("src/agentmux_cli/main.rs", "&srv", 3,
-         "own-exe: `agentmux` runs the server program of its own install (`migrate --prepare`, the `open` and `logout` sign-in client, and `update --offline` when no server runs); the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
+        ("src/agentmux_cli/main.rs", "&srv", 2,
+         "own-exe: `agentmux` runs the server program of its own install (the `run` that becomes it, and `update --offline` when no server runs); the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
+        ("src/agentmux_cli/client.rs", "&srv", 1,
+         "own-exe: `agentmux` runs the server program of its own install for the `open`, `logout` and `sessions` client, with the channel's port and key file; the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
         ("src/agentmux_cli/main.rs", "srv", 1,
          "own-exe: `agentmux run` becomes the server program of its own install (exec), with the channel's own folders in its environment; the shell's AGENTMUX_* variables were dropped first"),
         ("src/agentmux_cli/keyring_probe.rs", "srv", 1,
@@ -435,6 +553,12 @@ mod spawn_site_coverage {
          "own-exe: Windows only: `agentmux upgrade-apply` ends the `run` it started itself and what that started (`taskkill /T /F` on its own process id), when the new version did not come up; no input, nothing of the environment is added"),
         ("src/agentmux_cli/upgrade_apply.rs", "\"launchctl\"", 1,
          "own-exe: macOS only: `agentmux upgrade-apply` removes the one-shot launchd job it was started in when it has finished; no input, nothing of the environment is added"),
+        ("src/agentmux_cli/launchd_app.rs", "\"launchctl\"", 1,
+         "own-exe: macOS only: `agentmux` drives the person's own launchd for its own service (print, bootout, bootstrap) when it installs, upgrades or names the AgentMux Headless app in the service's file; fixed arguments, no input, nothing of the environment is added"),
+        ("src/agentmux_cli/launchd_app.rs", "\"ditto\"", 1,
+         "own-exe: macOS only: copies the AgentMux Headless app, from the folder of the package that holds it to the install folder, with the system's `ditto` (keeps its signature); both paths are the install's own, no input, nothing of the environment is added"),
+        ("src/agentmux_cli/launchd_app.rs", "lsregister", 1,
+         "own-exe: macOS only: tells Launch Services the AgentMux Headless app is in the install folder (`lsregister -f <app>`), so the system finds it by its identifier; one path of the install's own, no input, output discarded"),
         ("src/agentmux_cli/upgrade_apply.rs", "program", 1,
          "own-exe: `agentmux upgrade-apply` starts the new version's `run` of its own install, detached; no agent code runs through it, and nothing of the environment is added"),
         ("src/backend/update/handover.rs", "&args[0]", 1,
@@ -445,12 +569,12 @@ mod spawn_site_coverage {
          "own-exe: `agentmux uninstall` on Windows starts a hidden `cmd` that waits a few seconds and removes the install folder this command ran from, after the command has ended (a running program's own file cannot be deleted); the path was checked to be the install folder and to hold no character `cmd` acts on, and no input or environment is passed on"),
         ("src/agentmux_cli/doctor.rs", "\"node\"", 1,
          "probe: `agentmux doctor` asks the installed Node.js its version (`node --version`) to compare it with the least the new-agent panel needs; no input, output parsed then discarded, no agent code runs through it"),
+        ("src/agentmux_cli/doctor.rs", "\"systemd-analyze\"", 1,
+         "probe: `agentmux doctor` asks whether this machine has a TPM2 (`systemd-analyze has-tpm2`), to say how well `systemd-creds` can seal the secrets; no input, output parsed then discarded, no agent code runs through it"),
         ("src/agentmux_cli/first_run.rs", "program", 1,
          "probe: `agentmux setup --check` asks each program a first run needs (git, node, npm, the container engine's command) for its version (`<program> --version`), to say what a fresh machine still lacks; no input, output parsed then discarded, no agent code runs through it"),
         ("src/agentmux_cli/process.rs", "\"ps\"", 1,
          "probe: names the program of one process id on macOS (`ps -o comm= -p <pid>`), to check it is the server before it is signalled; no input but the id, no environment passed on"),
-        ("src/open_cli.rs", "\"xdg-open\"", 1,
-         "sanitized: `agentmux-srv open` starts the person's browser (Linux) at the sign-in line, sanitize_external_std_command"),
         ("src/server/files_root.rs", "\"cmd\"", 1,
          "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a pane opened is refused"),
         ("src/server/agent_folder_open.rs", "\"cmd\"", 1,
@@ -459,8 +583,6 @@ mod spawn_site_coverage {
          "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a message's file was found is not followed"),
         ("src/backend/blockcontroller/subprocess/container_spawn.rs", "&argv[0]", 1,
          "test: Unix only; runs the container turn launcher on the host to prove an exported function reaches the provider"),
-        ("src/agents/runner.rs", "bin", 1,
-         "sanitized: agent CLI subprocess, sanitize_process_command"),
         ("src/backend/skill_import.rs", "\"git\"", 1,
          "sanitized: a shallow clone of a skill repository to import, sanitize_external_command (third-party network program, needs no instance identity)"),
         ("src/backend/attachments/extract.rs", "exe", 1,
@@ -553,8 +675,8 @@ mod spawn_site_coverage {
          "sanitized: a container agent's drawer shell, `docker exec` on a PTY, sanitize_pty_command here, then only the shell's own identity env and DOCKER_HOST added"),
         ("src/backend/blockcontroller/shell/tests.rs", "\"sleep\"", 1,
          "test: disposable `sleep 30` made its own process-group leader, to prove a group-kill reaches an isolated group"),
-        ("src/bootstrap/watchers.rs", "\"sleep\"", 1,
-         "test: disposable `sleep 60` the launcher-watcher test waits on through a pidfd, to prove a signal doesn't end the wait"),
+        ("src/bootstrap/watchers.rs", "\"sleep\"", 2,
+         "test: disposable `sleep 60` the launcher-watcher tests wait on (a pidfd on Linux, a kqueue on macOS), to prove a signal doesn't end the wait"),
         ("src/backend/claude_layout.rs", "\"git\"", 1,
          "test: builds a throwaway repository with a linked worktree in a temp dir, to check the CLI's memory-folder rule"),
         ("src/backend/gh_guard.rs", "\"git\"", 1,
@@ -567,6 +689,12 @@ mod spawn_site_coverage {
          "test: Unix only; runs the container download and uv install scripts against a fake curl in a temp dir, to prove the hash check, the size cap and the marker-last order"),
         ("src/backend/container/cli_release_tests.rs", "\"tar\"", 2,
          "test: Unix only; builds throwaway tarballs in a temp dir (one with a `..` member) as the download script tests' fixtures"),
+        ("src/backend/container/acp_channel_tests.rs", "\"sh\"", 1,
+         "test: Linux only; runs the ACP stop script against real processes, to prove it signals only the session it was started for"),
+        ("src/backend/container/acp_channel_tests.rs", "\"setsid\"", 1,
+         "test: Linux only; starts a throwaway session the way the container channel does, as the stop script test's fixture"),
+        ("src/backend/container/shared_cli_tests.rs", "\"sh\"", 1,
+         "test: Linux only; runs the shared-CLI install script against a stand-in uv in a temp dir, to prove what a complete and a failed install leave"),
         ("src/backend/container_task_probe.rs", "\"sh\"", 1,
          "test: Linux only; runs the probe's script against this test's own pid and a pid no process has, to prove what it prints"),
         ("src/backend/lsp/supervisor.rs", "&resolved", 1,
@@ -575,8 +703,6 @@ mod spawn_site_coverage {
          "test: Windows only; a disposable `ping -n 120 127.0.0.1` stands for a running language server, to prove the last client to stop ends the process"),
         ("src/backend/lsp/supervisor.rs", "\"sleep\"", 1,
          "test: Unix only; a disposable `sleep 120` stands for a running language server, to prove the last client to stop ends the process"),
-        ("src/backend/mcp_probe.rs", "command", 1,
-         "sanitized: MCP server probe, sanitize_process_command"),
         ("src/backend/process_tracker/windows.rs", "\"cmd\"", 3,
          "test: a short-lived child placed in a Job Object, to check the below-normal priority limit applies to it, that the memory limit is reported once a process has used it, and that listing the job reads its parent, path and memory"),
         ("src/backend/container/keychain_credentials.rs", "\"/usr/bin/security\"", 1,
@@ -643,12 +769,6 @@ mod spawn_site_coverage {
          "sanitized: a downloaded Headless package's own `agentmux version --json`, run once in its staging folder to check it starts and names the version it should, sanitize_external_command, no input, output parsed then discarded"),
         ("src/backend/update/download.rs", "tar_exe(", 2,
          "sanitized: the system tar unpacks a downloaded Linux release, sanitize_external_command (a Windows release is decoded in srv, update::unpack); the other is the Linux test that builds its tarball"),
-        ("src/backend/tool_store.rs", "\"where\"", 2,
-         "probe: Windows PATH lookup for a tool; output parsed for a path, never executed"),
-        ("src/backend/tool_store.rs", "\"which\"", 2,
-         "probe: Unix PATH lookup for a tool; output parsed for a path, never executed"),
-        ("src/backend/tool_store.rs", "cmd", 1,
-         "sanitized: probe_version runs a third-party binary, strict policy (this PR)"),
         ("src/crash_monitor.rs", "&exe", 1,
          "own-exe: re-spawns OUR OWN binary as the crash monitor; it must stay this instance, so inheritance is the requirement here, not the defect"),
         ("src/crash_monitor.rs", "std::env::current_exe(", 1,
@@ -657,12 +777,10 @@ mod spawn_site_coverage {
          "sanitized: shell wrapper for npm install, sanitize_external_std_command"),
         ("src/backend/cli_install.rs", "\"npm\"", 1,
          "sanitized: npm runs arbitrary postinstall scripts, sanitize_external_std_command"),
+        ("src/backend/cli_uv.rs", "self.uv", 1,
+         "sanitized: the pinned uv downloads and installs Python and wheels, sanitize_external_command"),
         ("src/backend/cli_prune.rs", "\"ps\"", 1,
          "sanitized: lists running command lines to see which installed CLI is in use, sanitize_external_std_command"),
-        ("src/server/cli_handlers.rs", "\"where\"", 2,
-         "probe: Windows availability check for npm before install; runs nothing else"),
-        ("src/server/cli_handlers.rs", "\"which\"", 2,
-         "probe: Unix availability check for npm before install; runs nothing else"),
         ("src/backend/fs_ops/git.rs", "\"git\"", 6,
          "mixed: git_command (Files pane git markers, agents' work facts) is sanitize_external_command'd, and set to fetch nothing and allow no transport; five are this file's own #[cfg(test)] module"),
         ("src/backend/work_facts/git.rs", "\"git\"", 1,
@@ -695,8 +813,8 @@ mod spawn_site_coverage {
          "sanitized: file manager, strict policy (I7 fix, this PR)"),
         ("src/server/identity_auth_spawn_steps.rs", "&spawn_program", 1,
          "sanitized: provider OAuth CLI under a PTY (the resolved npm shim), strict policy"),
-        ("src/server/identity_auth_spawn_steps.rs", "cli_path", 1,
-         "sanitized: provider OAuth CLI, strict policy"),
+        ("src/server/identity_auth_container_tests.rs", "\"sh\"", 2,
+         "test: unix only; runs the container sign-in's input wrapper and its seed script against stand-ins in a temp dir, to prove what each leaves"),
         ("src/server/install_task.rs", "if cfg!(windows", 1,
          "sanitized: installer shell, sanitize_external_command"),
         ("src/server/shell_handlers.rs", "&shell", 1,
@@ -718,8 +836,6 @@ mod spawn_site_coverage {
         ("src/util.rs", "\"cmd\"", 3,
          "mixed: one is open_browser's sanitized Windows branch; two are in this file's own #[cfg(test)] module"),
         ("src/util.rs", "\"open\"", 1,
-         "sanitized: browser launch, strict policy (I7 fix, this PR)"),
-        ("src/util.rs", "\"xdg-open\"", 1,
          "sanitized: browser launch, strict policy (I7 fix, this PR)"),
     ];
 
@@ -882,6 +998,7 @@ mod spawn_site_coverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmux_common::external_env::launch_env_edits_for;
 
     fn edits(env: &[(&str, &str)], own: &[&str]) -> Vec<(String, Option<String>)> {
         let own: Vec<std::path::PathBuf> = own.iter().map(std::path::PathBuf::from).collect();
@@ -1083,5 +1200,57 @@ mod tests {
         std::env::set_var("AGENTMUX_TEST_ONLY_LEAK", "1");
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
+    }
+}
+
+#[cfg(test)]
+mod no_browser_login_tests {
+    use super::{no_browser_login_args, provider_of_program};
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn codex_runs_its_device_code_sign_in_and_nothing_else_changes() {
+        assert_eq!(no_browser_login_args("codex", &args(&["login"])), Some(args(&["login", "--device-auth"])));
+        assert_eq!(no_browser_login_args("codex", &args(&["login", "--device-auth"])), None, "already the command to run");
+        assert_eq!(no_browser_login_args("codex", &args(&["login", "status"])), None, "another command of the CLI");
+        assert_eq!(no_browser_login_args("codex", &args(&[])), None);
+        for other in ["claude", "grok", "copilot", "gemini", "hermes", "agy"] {
+            assert_eq!(no_browser_login_args(other, &args(&["login"])), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_the_provider_by_its_name() {
+        for program in ["codex", "codex.cmd", "C:\\Users\\a\\AppData\\Roaming\\npm\\Codex.CMD", "/usr/local/bin/codex", "C:\\x\\codex.exe"] {
+            assert_eq!(provider_of_program(program), "codex", "{program}");
+        }
+        assert_eq!(provider_of_program("claude"), "claude");
+    }
+}
+
+#[cfg(test)]
+mod no_local_browser_tests {
+    use super::no_local_browser;
+
+    #[test]
+    fn a_headless_server_gives_a_login_no_browser_and_no_screen_and_a_desktop_gives_it_nothing() {
+        let (set, remove) = no_local_browser(true, false, None);
+        assert_eq!(set, vec![("BROWSER", "true".to_string())]);
+        assert!(remove.contains(&"DISPLAY") && remove.contains(&"WAYLAND_DISPLAY"));
+        assert!(remove.contains(&"XDG_CURRENT_DESKTOP"), "xdg-open's desktop route ignores BROWSER");
+        assert!(!remove.contains(&"DBUS_SESSION_BUS_ADDRESS"), "a CLI stores its sign-in through the session bus");
+        assert_eq!(no_local_browser(false, false, None), (Vec::new(), Vec::new()), "the person at a desktop sees its browser");
+        assert_eq!(no_local_browser(false, true, Some("C:\\x.cmd")), (Vec::new(), Vec::new()), "a Windows desktop likewise");
+    }
+
+    #[test]
+    fn a_headless_windows_server_names_a_program_that_does_nothing_and_nothing_else() {
+        let (set, remove) = no_local_browser(true, true, Some("C:\\data\\agentmuxw.exe"));
+        assert_eq!(set, vec![("BROWSER", "C:\\data\\agentmuxw.exe".to_string())]);
+        assert!(remove.is_empty(), "Windows has no display variable to remove");
+        assert_eq!(no_local_browser(true, true, None), (Vec::new(), Vec::new()), "no program, no change");
     }
 }

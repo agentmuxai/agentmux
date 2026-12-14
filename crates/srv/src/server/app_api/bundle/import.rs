@@ -1032,7 +1032,7 @@ async fn install_bundle_widgets(
     }
     if !asking.is_empty() {
         let packages = wp::refresh_off_thread(&app.config_watcher, &app.event_bus, &app.broker).await;
-        let asker = format!("The bundle \u{201c}{name}\u{201d}");
+        let asker = format!("The instruction set \u{201c}{name}\u{201d}");
         for pkg in packages.iter().filter(|p| asking.contains(&p.id) && p.state != WidgetState::Approved) {
             // Nobody waits on the answer: the prompt is the user's, and the
             // widget stays in Settings → Widgets until they answer.

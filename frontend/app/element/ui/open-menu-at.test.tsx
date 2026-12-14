@@ -53,6 +53,24 @@ describe("menuEntriesFrom", () => {
         expect(click).toHaveBeenCalledTimes(1);
     });
 
+    it("leaves no divider at the top or bottom, and never two in a row, once hidden rows are gone", () => {
+        const entries = menuEntriesFrom([
+            { type: "separator" },
+            { label: "Find" },
+            { type: "separator" },
+            { label: "Hidden", visible: false },
+            { type: "separator" },
+            { label: "Copy" },
+            { type: "separator" },
+            { type: "separator" },
+            { label: "More" },
+            { type: "separator" },
+            { label: "Gone", visible: false },
+        ]);
+        expect(entries.map((e) => (e.divider ? "-" : e.label))).toEqual(["Find", "-", "Copy", "-", "More"]);
+        expect(menuEntriesFrom([{ type: "separator" }])).toEqual([]);
+    });
+
     it("carries a description through to the kit row", () => {
         const [row] = menuEntriesFrom([{ label: "Steady", description: "Keep it going." }]);
         expect(row.description).toBe("Keep it going.");
@@ -72,13 +90,14 @@ describe("menuEntriesFrom", () => {
     it("maps a submenu, a swatch and a sublabel, and treats an empty submenu as a plain row", () => {
         const pick = vi.fn();
         const [colour, plain] = menuEntriesFrom([
-            { label: "Colour", sublabel: "red", submenu: [{ label: "Red", swatchColor: "#f00", click: pick }, { type: "separator" }, { label: "Hidden", visible: false }] },
+            { label: "Colour", sublabel: "red", submenu: [{ label: "Red", swatchColor: "#f00", click: pick }, { type: "separator" }, { label: "Blue" }, { type: "separator" }, { label: "Hidden", visible: false }] },
             { label: "Empty", submenu: [] },
         ]);
         expect(colour.sublabel).toBe("red");
         expect(colour.submenu?.map((e) => [e.label, !!e.divider, e.swatchColor])).toEqual([
             ["Red", false, "#f00"],
             ["", true, undefined],
+            ["Blue", false, undefined],
         ]);
         colour.submenu![0].onSelect?.();
         expect(pick).toHaveBeenCalledTimes(1);

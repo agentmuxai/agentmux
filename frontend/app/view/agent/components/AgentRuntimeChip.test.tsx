@@ -52,7 +52,7 @@ describe("AgentRuntimeChip", () => {
         expect(chip().textContent).toBe("working");
         expect(chip().getAttribute("title")).toBe("Out of usage until it resets");
         setState("limited");
-        expect(chip().textContent).toBe("limited");
+        expect(chip().textContent).toBe("Out of quota");
         expect(chip().className).toContain("agent-runtime-chip--limited");
     });
 });

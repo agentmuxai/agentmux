@@ -123,7 +123,7 @@ declare global {
         tray: boolean;
         /** Detect and install provider CLIs on this machine. */
         localCliInstall: boolean;
-        /** Run a provider CLI's login itself (`runCliLogin`, `openLoginTerminal`).
+        /** Run a provider CLI's login itself (`runCliLogin`).
          *  Without it, logins run through srv (`auth.*`):
          *  docs/specs/SPEC_PROVIDER_LOGIN_THROUGH_SRV_2026_10_09.md. */
         hostLogin: boolean;
@@ -147,6 +147,8 @@ declare global {
         decideCredential(approvalId: string, approve: boolean): Promise<void>;
         /** Questions still open for a pane, drawn if the view mounts after the event. */
         pendingCredential?(blockId: string): Promise<unknown>;
+        /** SSH questions still open in panes, drawn by a window that loads while one waits. */
+        pendingSsh?(): Promise<unknown>;
         /** Answer an SSH approval: consent, or ssh's own prompt (`text` for a secret one). */
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval
@@ -230,6 +232,11 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
+        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
+         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+         *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
+         *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
+        vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
         /** A Google account panel's operation (`account`, `set`), relayed to srv as the host so no agent can grant itself access. */
         google?(op: string, args?: Record<string, unknown>): Promise<unknown>;
         /** One of the pairing panels' actions (list, ask, accept, code, share, unpair, ...), made by the person: the host relays it to srv, which
@@ -713,11 +720,6 @@ declare global {
         ) => Promise<string | null>;
         cancelCliLogin: () => Promise<void>;
         getCliLoginStatus: () => Promise<{ active: boolean; credential_changed: boolean; generation: number }>;
-        openLoginTerminal: (
-            cliPath: string,
-            loginArgs: string[],
-            authEnv: Record<string, string>
-        ) => Promise<{ opened: boolean }>;
         listen: <T = any>(event: string, callback: (payload: T) => void) => Promise<() => void>;
         startCrossDrag: (
             dragType: "pane" | "tab",
@@ -1174,6 +1176,9 @@ declare global {
         /** A view whose content takes right-clicks itself (a terminal while a program asked for mouse reports): true keeps
          *  the pane menu closed for this click. Omitted: the pane menu opens, as for every other view. */
         keepsRightClick?: (e: MouseEvent) => boolean;
+        /** How this view's body right-click menu differs from the shared pane menu: `omit` names pane sections it leaves
+         *  out (a `PaneMenuSection`), `tail` is its last rows, below the pane's Pin entry. */
+        bodyMenuLayout?: () => { omit?: string[]; tail?: ContextMenuItem[] };
         /** `browserCtx` is populated only for a browser pane's synthetic
          *  context menu (its native overlay content has no real DOM
          *  `contextmenu` event to carry this info — see

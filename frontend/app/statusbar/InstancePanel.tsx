@@ -43,6 +43,7 @@ import {
 } from "./instance-panel-state";
 import { WindowSlotList } from "./InstancePanelRows";
 import { AboutSection, FloatingPanesSection, PanelFooter, WorkspaceTitle } from "./InstancePanelSections";
+import { t } from "@/app/i18n/i18n";
 
 interface InstancePanelProps {
     /** The status bar's version chip. */
@@ -79,8 +80,8 @@ export const OpacityControl = (p: {
                 max={1.0}
                 step={0.05}
                 value={p.currentOpacity()}
-                title="Opacity"
-                aria-label="Opacity"
+                title={t("instancePanelParts.opacity")}
+                aria-label={t("instancePanelParts.opacity")}
                 // The AgentMux logo's Opacity sets the same value through
                 // the same setter (SPEC_PER_WINDOW_THEME_AND_OPACITY §4.2).
                 onInput={(e) =>
@@ -173,7 +174,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
             onDismiss={props.onClose}
             class="instance-panel"
             role="dialog"
-            aria-label="AgentMux instance panel"
+            aria-label={t("instancePanelParts.aria")}
             style={{ width: `${POPOVER_WIDTH}px` }}
         >
             <AboutSection about={about} />

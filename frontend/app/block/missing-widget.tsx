@@ -17,6 +17,7 @@ import { widgetPackages } from "@/app/store/widget-packages-store";
 import { widgetLoadErrors } from "./widget-loader";
 
 import "./missing-widget.scss";
+import { t } from "@/app/i18n/i18n";
 
 export function MissingWidget(props: { blockId: string; view: string }): JSX.Element {
     const packages = widgetPackages();
@@ -27,19 +28,19 @@ export function MissingWidget(props: { blockId: string; view: string }): JSX.Ele
         packages().find((p) => p.panes.some((pane) => pane.view === props.view)) ?? packages().find((p) => p.id === idOfView);
     const why = (): string => {
         const p = pkg();
-        if (!p) return "This widget isn't installed.";
+        if (!p) return t("missingWidget.notInstalled");
         switch (p.state) {
             case "needs_approval":
-                return `${p.name} is waiting for your approval.`;
+                return t("missingWidget.needsApproval", { name: p.name });
             case "changed":
-                return `${p.name} changed since you approved it, and waits for you to approve the new version.`;
+                return t("missingWidget.changed", { name: p.name });
             case "disabled":
-                return `${p.name} is turned off.`;
+                return t("missingWidget.disabled", { name: p.name });
             case "invalid":
-                return `${p.name} can't be loaded: ${p.error ?? "its widget.json has an error"}.`;
+                return t("missingWidget.invalid", { name: p.name, error: p.error ?? t("missingWidget.invalidFallback") });
             default: {
                 const err = widgetLoadErrors()[p.id];
-                return err ? `${p.name} didn't load: ${err}` : `Loading ${p.name}…`;
+                return err ? t("missingWidget.didntLoad", { name: p.name, error: err }) : t("missingWidget.loading", { name: p.name });
             }
         }
     };
@@ -50,7 +51,7 @@ export function MissingWidget(props: { blockId: string; view: string }): JSX.Ele
             <div class="missing-widget-text">{why()}</div>
             <Show when={pkg()?.state !== "approved" || widgetLoadErrors()[pkg()?.id ?? ""]}>
                 <Button icon="puzzle-piece" onClick={openSettings}>
-                    Open Settings → Widgets
+                    {t("missingWidget.openSettings")}
                 </Button>
             </Show>
         </div>

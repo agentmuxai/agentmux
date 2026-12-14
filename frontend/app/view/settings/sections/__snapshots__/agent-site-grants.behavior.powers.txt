@@ -17,8 +17,7 @@ BrowserGrantsPowersCommand {"id":"r1","powers":["terminal","terminal_ask"]}
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" disabled="" checked=true>
@@ -39,8 +38,7 @@ BrowserGrantsPowersCommand {"id":"r1","powers":["terminal","terminal_ask"]}
           <span class="agent-site-grant-site">
             "example.com"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Agent1 may do on example.com">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Agent1 on example.com" disabled="" checked=true>
@@ -133,8 +131,7 @@ store.set {"grants":{"rows":[{"id":"r9","agent":"naki-2","origins":["https://she
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -228,8 +225,7 @@ BrowserGrantsPowersCommand {"id":"r9","powers":[]}
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=false>
@@ -324,8 +320,7 @@ BrowserGrantsRevokeCommand {"id":"r9"}
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=false>

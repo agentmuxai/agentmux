@@ -14,15 +14,9 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use super::super::{reagent_sig_is_fresh, REAGENT_SIG_MAX_AGE_SECS};
+use agentmux_common::jekt_windows::{REAGENT_SIG_MAX_AGE_SECS, RELAY_CLOCK_SKEW_SECS, SIG_MAX_HOLD_SECS};
 
-/// The longest a signed notice may have been held, from signing to delivery, in seconds: the longest hold a sender
-/// uses for a host that is off (6 hours today; a sender's hold must not exceed this) plus the 10 minutes a notice
-/// may take to be accepted. A signature older than this is never a notice still inside its own hold.
-pub(super) const SIG_MAX_HOLD_SECS: i64 = 6 * 60 * 60 + REAGENT_SIG_MAX_AGE_SECS;
-
-/// How far the relay's clock and the signer's may differ.
-const CLOCK_SKEW_SECS: i64 = 60;
+use super::super::reagent_sig_is_fresh;
 
 /// Delivered signed messages remembered at most.
 const MAX_SEEN: usize = 4096;
@@ -38,7 +32,7 @@ pub(super) fn age_ok(ts_secs: i64, accepted_secs: Option<i64>, now: i64) -> bool
         return true;
     }
     let Some(accepted) = accepted_secs else { return false };
-    if ts_secs <= 0 || accepted > now + CLOCK_SKEW_SECS || accepted < ts_secs - CLOCK_SKEW_SECS {
+    if ts_secs <= 0 || accepted > now + RELAY_CLOCK_SKEW_SECS || accepted < ts_secs - RELAY_CLOCK_SKEW_SECS {
         return false;
     }
     accepted - ts_secs <= REAGENT_SIG_MAX_AGE_SECS && now - ts_secs <= SIG_MAX_HOLD_SECS
@@ -119,9 +113,9 @@ mod tests {
     #[test]
     fn a_relay_time_that_cannot_be_true_falls_back_to_the_delivery_time_rule() {
         let now = TS + 3600;
-        assert!(!age_ok(TS, Some(now + CLOCK_SKEW_SECS + 1), now), "accepted in the future");
-        assert!(!age_ok(TS, Some(TS - CLOCK_SKEW_SECS - 1), now), "accepted before it was signed");
-        assert!(age_ok(TS, Some(TS - CLOCK_SKEW_SECS), now), "within skew of the signing time");
+        assert!(!age_ok(TS, Some(now + RELAY_CLOCK_SKEW_SECS + 1), now), "accepted in the future");
+        assert!(!age_ok(TS, Some(TS - RELAY_CLOCK_SKEW_SECS - 1), now), "accepted before it was signed");
+        assert!(age_ok(TS, Some(TS - RELAY_CLOCK_SKEW_SECS), now), "within skew of the signing time");
         assert!(!age_ok(TS, None, now), "no time at all (an older relay)");
         assert!(!age_ok(0, Some(0), 3600) && !age_ok(-5, Some(-5), 3600), "no signing time is never fresh");
     }

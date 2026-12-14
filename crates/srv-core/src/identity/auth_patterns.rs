@@ -89,7 +89,12 @@ fn patterns_for(provider_id: &str) -> &'static [LineMatcher] {
         // API-key providers don't OAuth — these patterns never match.
         // Listed here so the dispatch is exhaustive and adding a new
         // provider always lands a code edit in this table.
-        "pi" => &[],
+        // Pi fronts other companies' sign-ins: Claude and ChatGPT print an OAuth link, GitHub Copilot (and ChatGPT
+        // without a browser) a link and a code on one line. Any other link it prints is still not read as OAuth
+        // (`is_api_key_provider`).
+        "pi" => &[match_pi_device_code, match_pi_url],
+        // `hermes auth add nous --no-browser`: the link (with the code in it) on one line, the code on the next.
+        "hermes" => &[match_hermes_device_code, match_hermes_url],
         _ => &[],
     }
 }
@@ -153,26 +158,15 @@ fn match_grok_url(line: &str) -> Option<AuthPatternMatch> {
 
 /// Grok prints one of these, then the device code on a later line (`grok login --device-auth`).
 pub(crate) fn grok_device_prompt(line: &str) -> bool {
-    let clean = agentmux_common::login_pty::strip_terminal_codes(line).text;
-    clean.contains("Confirm this code in your browser:") || clean.contains("Then enter this code:")
+    agentmux_common::login_pty::is_device_code_prompt(line)
 }
 
 /// The code on `line`: capitals, digits and hyphens, 4 to 32 of them. The whole line, not a token inside prose.
 pub(crate) fn grok_device_code(line: &str) -> Option<String> {
-    let clean = agentmux_common::login_pty::strip_terminal_codes(line).text;
-    let code = clean.trim();
-    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
-    shaped.then(|| code.to_string())
+    agentmux_common::login_pty::device_code_line(line)
 }
 
-/// `url` with the code in the query when the URL does not already carry it, so the page opens with the code filled in.
-pub(crate) fn url_with_user_code(url: &str, code: &str) -> String {
-    if url.contains("user_code=") || url.contains(code) {
-        return url.to_string();
-    }
-    let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{sep}user_code={code}")
-}
+pub(crate) use agentmux_common::login_pty::url_with_user_code;
 
 fn match_copilot_device_code(line: &str) -> Option<AuthPatternMatch> {
     // GitHub device flow output:
@@ -196,6 +190,36 @@ fn match_copilot_device_code(line: &str) -> Option<AuthPatternMatch> {
         });
     }
     None
+}
+
+/// `pi auth login github-copilot` and `pi auth login openai-codex --no-browser` print
+/// "Open https://github.com/login/device and enter code: ABCD-1234" (ChatGPT's code is `ABCD-12345`).
+fn match_pi_device_code(line: &str) -> Option<AuthPatternMatch> {
+    let verification_url = extract_first_https_url(line)?;
+    let (_, after) = line.split_once("enter code")?;
+    let code = after.trim_start_matches(':').split_whitespace().next()?.trim_end_matches(['.', ',']);
+    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+    shaped.then(|| AuthPatternMatch::DeviceCode { code: code.to_string(), verification_url })
+}
+
+/// `pi auth login anthropic` and `openai-codex` print "Open this URL to sign in:" and the provider's OAuth link.
+fn match_pi_url(line: &str) -> Option<AuthPatternMatch> {
+    let url = extract_first_https_url(line)?;
+    url.contains("/oauth/authorize").then(|| AuthPatternMatch::OAuthUrl(url))
+}
+
+/// `hermes auth add nous --type oauth --no-browser` prints "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=ABCD-1234".
+fn match_hermes_url(line: &str) -> Option<AuthPatternMatch> {
+    let url = extract_first_https_url(line)?;
+    url.contains("user_code=").then(|| AuthPatternMatch::OAuthUrl(url))
+}
+
+/// ...and on the next line "  2. If prompted, enter code: ABCD-1234". The link is the line before's, which the session pairs it with.
+fn match_hermes_device_code(line: &str) -> Option<AuthPatternMatch> {
+    let (_, after) = line.split_once("enter code")?;
+    let code = after.trim_start_matches(':').split_whitespace().next()?.trim_end_matches(['.', ',']);
+    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+    shaped.then(|| AuthPatternMatch::DeviceCode { code: code.to_string(), verification_url: String::new() })
 }
 
 fn match_logged_in_as(line: &str) -> Option<AuthPatternMatch> {
@@ -227,25 +251,7 @@ fn match_logged_in_as(line: &str) -> Option<AuthPatternMatch> {
 // ────────────────────────────────────────────────────────────────────
 
 fn extract_first_https_url(line: &str) -> Option<String> {
-    let start = line.find("https://")?;
-    let tail = &line[start..];
-    // URL ends at whitespace, quote, backtick, or closing bracket.
-    // Keeps ports, paths, query strings, fragments.
-    let end = tail
-        .find(|c: char| c.is_whitespace() || c == '\'' || c == '"' || c == '`' || c == ')')
-        .unwrap_or(tail.len());
-    let url = &tail[..end];
-    // Trim trailing sentence punctuation that a CLI message might
-    // append (e.g. "Authorize at https://...?state=xyz."). The
-    // browser would otherwise see an invalid URL. Be conservative —
-    // only strip end-of-sentence chars, not anything that could be
-    // part of a legitimate URL token. (reagent P1 on PR #840.)
-    let trimmed = url.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | '!' | '?'));
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+    agentmux_common::login_pty::first_https_url(line)
 }
 
 fn looks_like_oauth_url(url: &str) -> bool {
@@ -423,6 +429,26 @@ mod tests {
     }
 
     #[test]
+    fn pi_sign_in_links_and_codes_are_matched() {
+        let claude = "  https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz";
+        assert_eq!(match_line("pi", claude), Some(AuthPatternMatch::OAuthUrl(claude.trim().to_string())));
+        let openai = "  https://auth.openai.com/oauth/authorize?response_type=code&client_id=abc&originator=pi";
+        assert_eq!(match_line("pi", openai), Some(AuthPatternMatch::OAuthUrl(openai.trim().to_string())));
+        assert_eq!(
+            match_line("pi", "Open https://github.com/login/device and enter code: B3FC-8DA8"),
+            Some(AuthPatternMatch::DeviceCode { code: "B3FC-8DA8".to_string(), verification_url: "https://github.com/login/device".to_string() })
+        );
+        assert_eq!(
+            match_line("pi", "Open https://auth.openai.com/codex/device and enter code: ABCD-12345"),
+            Some(AuthPatternMatch::DeviceCode { code: "ABCD-12345".to_string(), verification_url: "https://auth.openai.com/codex/device".to_string() })
+        );
+        // The prompts around them are not matches.
+        assert_eq!(match_line("pi", "Open this URL to sign in:"), None);
+        assert_eq!(match_line("pi", "Waiting for authentication..."), None);
+        assert_eq!(match_line("pi", "and enter code please"), None);
+    }
+
+    #[test]
     fn url_extraction_trims_trailing_punctuation() {
         // Period, comma, semicolon, !, ? at the END of a URL are
         // almost certainly sentence terminators, not URL chars.
@@ -544,6 +570,13 @@ mod tests {
     }
 
     #[test]
+    fn a_grok_link_with_the_next_words_glued_on_gives_the_clean_code_link() {
+        // The link's line ended with an escape sequence, not a space, so "Confirm this code" ran into it (#49960).
+        let m = match_line("grok", "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM\u{1b}[0mConfirm this code in your browser:");
+        assert!(matches!(&m, Some(AuthPatternMatch::OAuthUrl(u)) if u == "https://accounts.x.ai/oauth2/device?user_code=NKWS-98BM"), "{m:?}");
+    }
+
+    #[test]
     fn grok_device_prompt_and_code_match_the_printed_lines() {
         assert!(grok_device_prompt("Confirm this code in your browser:"));
         assert!(grok_device_prompt("\x1b[1;32mThen enter this code:\x1b[0m"));
@@ -553,6 +586,32 @@ mod tests {
         for text in ["", "abcd-efgh", "enter ABCD-EFGH", "https://auth.x.ai/device"] {
             assert!(grok_device_code(text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn hermes_link_and_code_are_read_from_its_two_lines() {
+        let url = "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=G2WL-BA5T";
+        assert!(matches!(match_line("hermes", url), Some(AuthPatternMatch::OAuthUrl(u)) if u.ends_with("user_code=G2WL-BA5T")));
+        let code = "  2. If prompted, enter code: G2WL-BA5T";
+        assert!(matches!(match_line("hermes", code), Some(AuthPatternMatch::DeviceCode { code, verification_url }) if code == "G2WL-BA5T" && verification_url.is_empty()));
+        // Its other lines are neither: the portal address with no code, and the wait.
+        for other in ["Starting Hermes login via Nous Portal...", "Portal: https://portal.nousresearch.comTo continue:", "Waiting for approval (polling every 1s)..."] {
+            assert!(match_line("hermes", other).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn hermes_code_waits_for_its_link_in_the_session() {
+        let mgr = crate::identity::auth_session::AuthSessionManager::new();
+        let s = mgr.start_session("hermes".to_string(), None);
+        mgr.record_line(&s.session_id, "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=G2WL-BA5T");
+        mgr.record_line(&s.session_id, "  2. If prompted, enter code: G2WL-BA5T");
+        let polled = mgr.poll_session(&s.session_id).expect("session");
+        assert!(matches!(
+            polled.status,
+            crate::identity::auth_session::AuthSessionStatus::CodeEmitted { ref device_code, ref verification_url }
+                if device_code == "G2WL-BA5T" && verification_url.contains("portal.nousresearch.com")
+        ));
     }
 
     #[test]

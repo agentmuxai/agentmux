@@ -35,7 +35,7 @@ describe("pinnedMenuOmit", () => {
 
 describe("pinMenuItems", () => {
     it("offers Unpin for a pinned pane and Pin for any other", () => {
-        expect(pinMenuItems("a")[0].label).toBe("Unpin from window");
-        expect(pinMenuItems("b")[0].label).toBe("Pin to window");
+        expect(pinMenuItems("a")[0].label).toBe("Unpin from window tab");
+        expect(pinMenuItems("b")[0].label).toBe("Pin to window tab");
     });
 });

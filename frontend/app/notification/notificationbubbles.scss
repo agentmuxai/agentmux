@@ -22,7 +22,8 @@
 
 // The stack's own row, above the toasts: "+N more" (the toasts past the first few, shown on click) and
 // "Dismiss all". A card like the toasts, so its text sits on the toast surface and not on whatever the
-// stack floats over, where "+N more" could not be read.
+// stack floats over, where "+N more" could not be read. It is the same inverted surface as the toast
+// (#49797), and its two controls read the inverse tokens, as the toasts' content does.
 .notification-stack-bar {
     // In an expanded stack that scrolls, the row stays at the top edge and the toasts pass under it.
     position: sticky;
@@ -36,17 +37,22 @@
     gap: var(--space-3);
     min-height: 36px;
     padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
-    border: 0.5px solid var(--tint-4);
-    background: var(--modal-bg-color);
-    color: var(--main-text-color);
+    border: 0.5px solid color-mix(in srgb, var(--inverse-text-color) 14%, transparent);
+    background: var(--inverse-bg-color);
+    color: var(--inverse-text-color);
     box-shadow: 0px 8px 32px 0px rgba(0, 0, 0, 0.25);
     font-size: var(--text-base);
+    --main-text-color: var(--inverse-text-color);
+    --secondary-text-color: var(--inverse-secondary-text-color);
+    // As on the toasts: the line buttons keep the tone on the line and the label, not a tint of it.
+    --ui-tint-rest: 0%;
+    --ui-tint-hover: 0%;
 
     .notification-more {
         // The row's label, in the toast title's size and weight; its padding is taken back so the text
         // lines up with the toasts' icons.
         margin-left: calc(-1 * var(--ui-pad-x));
-        color: var(--main-text-color);
+        color: var(--inverse-text-color);
         font-size: var(--text-base);
         font-weight: 500;
     }

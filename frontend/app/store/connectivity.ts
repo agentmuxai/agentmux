@@ -9,6 +9,7 @@
  * docs/specs/SPEC_OFFLINE_RESILIENCE_2026_10_20.md §4.1.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal } from "solid-js";
 
 import { WpsEvent } from "@/app/store/mps-events";
@@ -76,12 +77,12 @@ export interface ConnectivityIndicator {
 
 /** "the Anthropic API", "MuxBus". */
 function displayName(s: ServiceStatus): string {
-    return s.service.startsWith("model_api:") ? `the ${s.label}` : s.label;
+    return s.service.startsWith("model_api:") ? t("connectivity.theService", { name: s.label }) : s.label;
 }
 
 /** "the Anthropic API since 03:12; MuxBus since 03:14". */
 function sinceList(services: ServiceStatus[]): string {
-    return services.map((s) => `${displayName(s)} since ${clockTime(s.since_ms)}`).join("; ");
+    return services.map((s) => t("connectivity.since", { service: displayName(s), time: clockTime(s.since_ms) })).join("; ");
 }
 
 /**
@@ -101,13 +102,13 @@ export function connectivityIndicator(
     const degraded = others.filter((svc) => svc.state === "degraded" && nowMs - svc.since_ms >= DEGRADED_QUIET_MS);
     if (offline.length === 0 && degraded.length === 0) return null;
     const parts: string[] = [];
-    if (internet?.state === "offline") parts.push(`No internet connection since ${clockTime(internet.since_ms)}.`);
-    if (offline.length > 0) parts.push(`Can't reach ${sinceList(offline)}.`);
-    if (degraded.length > 0) parts.push(`Some requests to ${sinceList(degraded)} are failing.`);
-    parts.push("AgentMux keeps checking and clears this when they answer.");
+    if (internet?.state === "offline") parts.push(t("connectivity.noInternet", { time: clockTime(internet.since_ms) }));
+    if (offline.length > 0) parts.push(t("connectivity.cantReach", { list: sinceList(offline) }));
+    if (degraded.length > 0) parts.push(t("connectivity.failing", { list: sinceList(degraded) }));
+    parts.push(t("connectivity.keepsChecking"));
     return {
         tone: offline.length > 0 ? "error" : "warn",
-        label: offline.length > 0 ? "Offline" : "Connection issues",
+        label: offline.length > 0 ? t("backendStatus.offline") : t("connectivity.issues"),
         tip: parts.join(" "),
         services: [...offline, ...degraded].map((svc) => svc.service),
     };

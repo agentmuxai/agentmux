@@ -74,6 +74,20 @@ fn downgrade_untrusted_reagent(req: &mut InjectionRequest) {
     }
 }
 
+/// The tier of a service this machine's registry admitted (Jekt v2 part 4, section 4): `coord` by default, `info` when its entry
+/// says so, and `sensitive` only when the envelope declared it, never from a keyword in its words. A service is no proven agent, so
+/// a sensitive one stops the receiving agent like any sender no one has proven.
+fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
+    use jekt_core::envelope::Tier;
+    let admitted = req.v2.as_ref()?.service.as_deref()?;
+    let effective_tier = match admitted.tier {
+        Tier::Info => "info",
+        Tier::Coord => "coord",
+        Tier::Sensitive => "sensitive",
+    };
+    Some(TierDecision { effective_tier, requires_stop: effective_tier == "sensitive" })
+}
+
 // Determine effective jekt tier.
 // Escalation rules (spec §5.2, extended by
 // SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2, by
@@ -131,6 +145,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     if req.chat.is_some() {
         return TierDecision { effective_tier: "info", requires_stop: false };
     }
+    if let Some(decision) = service_tier(req) {
+        return decision;
+    }
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let is_network_tier = delivery_tier == "wan" || delivery_tier == "lan";
@@ -156,11 +173,7 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // chain, record match, signature or replay), or one from an instance
     // its owner has revoked — the key is known to be out of its owner's
     // control — is forced sensitive, like `SIG=invalid`.
-    let wan_instance_status = req.wan_instance.as_ref().map(|i| i.status);
-    let is_wan_sig_invalid = delivery_tier == "wan"
-        && (req.wan_verified == Some(false)
-            || (req.wan_verified == Some(true)
-                && wan_instance_status == Some(crate::backend::reactive::types::WanInstanceStatus::Revoked)));
+    let is_wan_sig_invalid = delivery_tier == "wan" && req.wan_check().forces_sensitive();
     // SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md rule 1: a
     // transcript_request (muxspect Phase B/C's LAN/WAN conversation-
     // visibility protocol) is forced sensitive unconditionally, on any
@@ -210,8 +223,7 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
 }
 
 /// Whether this message's sender is verified on some tier, with no failed verdict anywhere.
-fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
-    let wan_instance_status = req.wan_instance.as_ref().map(|i| i.status);
+pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
     // Whether TIER=sensitive should actually STOP the receiving agent and
     // require human confirmation, vs. just carry the tag for visual
     // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,
@@ -234,18 +246,13 @@ fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) ->
     // above, but it still blocks the relaxation. A revoked install is
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
-    let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified].contains(&Some(false));
+    let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
     !any_failed
         && (req.sig_verified == Some(true)
         || req.reagent_verified == Some(true)
         || req.lan_verified == Some(true)
         || req.channel_verified == Some(true)
-        || (delivery_tier == "wan"
-            && req.wan_verified == Some(true)
-            && matches!(
-                wan_instance_status,
-                Some(crate::backend::reactive::types::WanInstanceStatus::Approved | crate::backend::reactive::types::WanInstanceStatus::New)
-            )))
+        || (delivery_tier == "wan" && req.wan_check().proves_sender()))
 }
 
 impl Handler {

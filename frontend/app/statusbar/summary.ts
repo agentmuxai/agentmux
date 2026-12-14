@@ -12,6 +12,7 @@
  * closed is still found. A request that belongs to no pane has a row: it plays the tone, so it has somewhere to be found.
  */
 
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AttentionItem } from "@/app/notification/attention-list";
 import type { EndedAsk } from "@/app/notification/ended-asks";
 import type { WaitingApp } from "@/app/notification/waiting-for-you";
@@ -19,7 +20,6 @@ import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { JektHeldAgent } from "@/types/rpc/JektHeldAgent";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
-import { resetLabel } from "@/util/reset-label";
 import { KIND_PLACES, type PartId } from "./summary-kinds";
 
 /** Where a row's button goes. */
@@ -78,6 +78,8 @@ export interface SummaryInput {
     tasks: number;
     /** The asks that ended in the last two minutes. */
     ended?: EndedAsk[];
+    /** The clock the illustrative times are worded against; now when absent. */
+    now?: number;
 }
 
 /** Whether a pane waits only on Vault requests: the Vault's own lists count those, so it is not also an agent waiting. */
@@ -140,10 +142,10 @@ function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: Attentio
 
 /** What an agent that is held by its account wants of the person: a sign-in, or a wait for its quota to come back. */
 const SIGNED_OUT_WHAT = "needs you to sign in again";
-const limitedWhat = (resetsAt?: number) => (resetsAt ? `is out of quota until ${resetLabel(resetsAt)}` : "is out of quota");
+const limitedWhat = (resetsAt?: number, now: number = Date.now()) => (resetsAt ? `is out of quota until ${formatResetTime(resetsAt, now)}` : "is out of quota");
 
 /** The agents that srv says are signed out or out of quota. A pane that already has a row as an ask is not listed twice. */
-function accountRows(agents: AgentRuntime[], items: AttentionItem[]): SummaryRow[] {
+function accountRows(agents: AgentRuntime[], items: AttentionItem[], now: number): SummaryRow[] {
     const asked = new Set(items.map((i) => i.blockId));
     const rows: SummaryRow[] = [];
     for (const a of agents) {
@@ -158,7 +160,7 @@ function accountRows(agents: AgentRuntime[], items: AttentionItem[]): SummaryRow
             part: a.state === "signed_out" ? "signedout" : "quota",
             name: a.name || "An agent",
             color: a.color,
-            what: a.state === "signed_out" ? SIGNED_OUT_WHAT : limitedWhat(a.resets_at),
+            what: a.state === "signed_out" ? SIGNED_OUT_WHAT : limitedWhat(a.resets_at, now),
             // How long it has been held is not known here, so the row shows no age.
             since: 0,
             click,
@@ -183,11 +185,12 @@ function heldRows(held: JektHeldAgent[]): SummaryRow[] {
 }
 
 export function summarize(input: SummaryInput): Summary {
+    const now = input.now ?? Date.now();
     const rows = [
         ...paneRows(input.items),
         ...appRows(input.apps),
         ...vaultRows(input.uses, input.requests, input.items),
-        ...accountRows(input.agents ?? [], input.items),
+        ...accountRows(input.agents ?? [], input.items, now),
         ...heldRows(input.held ?? []),
     ];
     // Oldest wait first; the agents held by an account have no age, so they keep srv's order (a stable sort).

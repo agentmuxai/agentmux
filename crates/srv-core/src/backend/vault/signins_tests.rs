@@ -366,3 +366,30 @@ fn a_remembered_list_shows_the_sign_in_a_later_challenge_fills() {
     assert!(!approved_use(&s.vault_get(&older).unwrap().unwrap()));
     assert!(!approved_use(&s.vault_get(&kept).unwrap().unwrap()));
 }
+
+#[test]
+fn a_save_from_a_page_can_be_undone_whether_it_made_the_entry_or_replaced_a_password() {
+    let s = store();
+    let sp = space(PERSONAL, "");
+    // A new sign-in: Undo takes the entry away.
+    let made = save_undoable(&s, &sp, "alex", "correct horse").unwrap();
+    assert!(made.created && made.replaced_seq.is_none());
+    assert_eq!(saved_as(&s, &sp, "alex", "correct horse").unwrap(), Some(true));
+    undo_saved(&s, &made).unwrap();
+    assert_eq!(saved_as(&s, &sp, "alex", "correct horse").unwrap(), None);
+    undo_saved(&s, &made).unwrap();
+
+    // A new password for the same user: Undo puts the earlier one back.
+    save(&s, &sp, "alex", "correct horse").unwrap();
+    let replaced = save_undoable(&s, &sp, "alex", "battery staple").unwrap();
+    assert!(!replaced.created && replaced.replaced_seq.is_some());
+    assert_eq!(saved_as(&s, &sp, "alex", "battery staple").unwrap(), Some(true));
+    undo_saved(&s, &replaced).unwrap();
+    assert_eq!(saved_as(&s, &sp, "alex", "correct horse").unwrap(), Some(true));
+
+    // The same password again changes nothing, and so has nothing to undo.
+    let same = save_undoable(&s, &sp, "alex", "correct horse").unwrap();
+    assert!(!same.created && same.replaced_seq.is_none());
+    undo_saved(&s, &same).unwrap();
+    assert_eq!(saved_as(&s, &sp, "alex", "correct horse").unwrap(), Some(true));
+}

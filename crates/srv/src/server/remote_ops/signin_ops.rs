@@ -152,6 +152,7 @@ pub(super) async fn start(state: &AppState, caller: &RemoteCaller, params: Value
         cli_path: cli.path,
         auth_login_args: login.login.iter().map(|a| a.to_string()).collect(),
         auth_check_args: login.check.iter().map(|a| a.to_string()).collect(),
+        container_block_id: None,
         auth_env: HashMap::new(),
         requires_tty: login.requires_tty,
     };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PaneReadiness } from "@/app/store/pane-readiness";
+import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 
 /**
@@ -21,7 +22,7 @@ export function historyStillLoading(readiness: Pick<PaneReadiness, "phase" | "pe
 export const HistoryLoadingRow = (props: { readiness: PaneReadiness }): JSX.Element => (
     <Show when={historyStillLoading(props.readiness)}>
         <div class="agent-history-loading" role="status">
-            Loading conversation…
+            {t("historyLoading.row")}
         </div>
     </Show>
 );

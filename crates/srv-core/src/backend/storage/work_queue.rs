@@ -40,6 +40,10 @@ use super::StoreError;
 pub const LEASE_EXPIRED_MERGED: &str =
     "lease expired after every claim was used, but a pull request of this task merged: check what is left, then complete it or take it back";
 
+/// The same, for a task with a linked pull request or its holder's progress and no merge recorded.
+pub const LEASE_EXPIRED_STARTED: &str =
+    "lease expired after every claim was used, but this task has a pull request or progress on it: check what is left, then complete it or take it back";
+
 /// Lifecycle state of a queue item. Stored as TEXT.
 pub mod work_state {
     /// Claimable.
@@ -584,8 +588,8 @@ impl Store {
     }
 
     /// Reclaim every item whose lease expired: back to `open`, or once
-    /// `attempts >= max_attempts` to `held` when one of its pull requests has
-    /// merged (the work shipped; a person decides what is left, and the card says
+    /// `attempts >= max_attempts` to `held` when it has a pull request or its
+    /// holder's progress (a person decides what is left, and the card says
     /// why), else to `failed`.
     ///
     /// Returns `(reopened, failed)`. Safe to call on any interval; it is
@@ -595,26 +599,32 @@ impl Store {
         // Park the poison items FIRST — otherwise the reopen below would put a
         // row that has already exhausted its attempts back into the pool for
         // one more doomed round-trip.
-        // A task that ran out of claims because its holder was not running, but whose work merged, is not a failure:
+        // A task that ran out of claims because its holder was not running, but that has work on it, is not a failure:
         // held, with the reason on the card. One attempt is added, never taken back (the attempt number fences a claim's own calls), so lifting the hold lets someone claim it again.
-        conn.execute(
-            &format!(
-                "UPDATE db_work_queue
-                    SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
-                        result = CASE WHEN result = '' THEN '{why}' ELSE result END,
-                        max_attempts = MAX(max_attempts, attempts + 1),
-                        updated_at = ?1
-                  WHERE state = '{c}' AND claim_expires IS NOT NULL
-                    AND claim_expires <= ?1 AND attempts >= max_attempts
-                    AND (EXISTS (SELECT 1 FROM db_work_card_prs p
-                                  WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL AND p.unlinked = 0)
-                         OR EXISTS (SELECT 1 FROM db_work_prs p WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL))",
-                held = work_state::HELD,
-                why = LEASE_EXPIRED_MERGED,
-                c = work_state::CLAIMED
-            ),
-            params![now_ms],
-        )?;
+        let merged = "EXISTS (SELECT 1 FROM db_work_card_prs p
+                               WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL AND p.unlinked = 0)
+                      OR EXISTS (SELECT 1 FROM db_work_prs p WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL)";
+        // A merge may never be recorded (a pull request linked after it merged), so the link alone counts too.
+        let started = "EXISTS (SELECT 1 FROM db_work_card_prs p WHERE p.work_id = db_work_queue.id AND p.unlinked = 0)
+                       OR EXISTS (SELECT 1 FROM db_work_cards c
+                                   WHERE c.work_id = db_work_queue.id AND (c.note <> '' OR c.checklist NOT IN ('', '[]')))";
+        for (has_work, why) in [(merged, LEASE_EXPIRED_MERGED), (started, LEASE_EXPIRED_STARTED)] {
+            conn.execute(
+                &format!(
+                    "UPDATE db_work_queue
+                        SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            result = CASE WHEN result = '' THEN '{why}' ELSE result END,
+                            max_attempts = MAX(max_attempts, attempts + 1),
+                            updated_at = ?1
+                      WHERE state = '{c}' AND claim_expires IS NOT NULL
+                        AND claim_expires <= ?1 AND attempts >= max_attempts
+                        AND ({has_work})",
+                    held = work_state::HELD,
+                    c = work_state::CLAIMED
+                ),
+                params![now_ms],
+            )?;
+        }
         let failed = conn.execute(
             &format!(
                 "UPDATE db_work_queue

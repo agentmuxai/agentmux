@@ -407,13 +407,23 @@ fn no_endpoint_preload_proxy_or_other_credential_name_became_settable() {
 
 #[test]
 fn a_project_and_a_region_are_plain_settings_with_a_fixed_shape() {
-    for name in ["GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "CLOUD_ML_REGION"] {
+    for name in ["GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "CLOUD_ML_REGION", "GOOGLE_CLOUD_QUOTA_PROJECT"] {
         assert_eq!(name_problem(name), None, "{name}");
         assert_eq!(value_problem(name, "example-project-1"), None);
         assert_eq!(value_problem(name, "global"), None);
         for bad in ["", "Has Space", "a;b", "-lead", "UPPER", "https://x.example", "a23456789012345678901234567890123456789012345678901234567890123456"] {
             assert!(value_problem(name, bad).is_some(), "{name}={bad:?}");
         }
+    }
+}
+
+#[test]
+fn antigravity_on_application_default_credentials_is_a_true_or_false_an_agent_may_set() {
+    assert_eq!(name_problem("AGY_ADC_AUTH"), None);
+    assert_eq!(value_problem("AGY_ADC_AUTH", "true"), None);
+    assert_eq!(value_problem("AGY_ADC_AUTH", "false"), None);
+    for bad in ["", "1", "yes", "True", "true;rm"] {
+        assert!(value_problem("AGY_ADC_AUTH", bad).is_some(), "{bad:?}");
     }
 }
 

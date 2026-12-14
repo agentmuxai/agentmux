@@ -26,6 +26,7 @@ import { PreviewLines } from "./PreviewLines";
 import { previewBox } from "./scroll-handoff";
 import { tip } from "@/app/element/tip";
 import { Tag } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 interface ContextDeliveryCardProps {
     node: ContextDeliveryNode;
@@ -43,26 +44,32 @@ const ITEM_ICON: Record<ContextItem["kind"], string> = {
     startup_file: "📄",
 };
 
-const OWNER_CHIP: Record<NonNullable<ContextItem["owner"]>, { text: string; title: string }> = {
-    agentmux: { text: "AgentMux", title: "Written by AgentMux; regenerated at launch" },
-    user: { text: "Yours", title: "In the agent's workspace, not managed by AgentMux" },
-    external: { text: "Hand-maintained", title: "Outside the workspace and not written by AgentMux" },
-};
+/** The chip text and its hover detail for who maintains an item's file. */
+function ownerChip(owner: NonNullable<ContextItem["owner"]>): { text: string; title: string } {
+    switch (owner) {
+        case "agentmux":
+            return { text: "AgentMux", title: t("contextDelivery.ownerAgentmuxTitle") };
+        case "user":
+            return { text: t("contextDelivery.ownerUser"), title: t("contextDelivery.ownerUserTitle") };
+        case "external":
+            return { text: t("contextDelivery.ownerExternal"), title: t("contextDelivery.ownerExternalTitle") };
+    }
+}
 
 /** The chip after an item's name, or null. */
 function chip(item: ContextItem): string | null {
-    if (item.tier === "system") return "AgentMux system";
-    if (item.tier === "workspace") return "Workspace";
-    if (item.kind === "personal_memory") return "Personal";
-    if (item.owner) return OWNER_CHIP[item.owner].text;
+    if (item.tier === "system") return t("contextDelivery.tierSystem");
+    if (item.tier === "workspace") return t("contextDelivery.tierWorkspace");
+    if (item.kind === "personal_memory") return t("contextDelivery.tierPersonal");
+    if (item.owner) return ownerChip(item.owner).text;
     return null;
 }
 
 /** What the size column says: a count for the skill and MCP listings, which carry no file text. */
 function sizeText(item: ContextItem): string {
-    if (item.count != null) return `${item.count} listed`;
-    if (item.via === "startup_file") return "in startup file";
-    return `${fmt(item.sizeBytes)} B · ~${fmt(item.tokens)} tok (est.)`;
+    if (item.count != null) return t("contextDelivery.listed", { n: String(item.count) });
+    if (item.via === "startup_file") return t("contextDelivery.inStartupFile");
+    return t("contextDelivery.size", { bytes: fmt(item.sizeBytes), tokens: fmt(item.tokens) });
 }
 
 /** A long body scrolls inside its own box and hands scroll to the pane at its edges. */
@@ -93,18 +100,18 @@ const ItemHead = (props: { item: ContextItem; globalSentTwice: boolean }): JSX.E
             {props.item.name}
         </span>
         <Show when={chip(props.item)}>
-            <Tag detail={props.item.owner ? OWNER_CHIP[props.item.owner].title : undefined}>{chip(props.item)}</Tag>
+            <Tag detail={props.item.owner ? ownerChip(props.item.owner).title : undefined}>{chip(props.item)}</Tag>
         </Show>
         <Show when={props.item.contains?.includes("global_memory")}>
             <Tag
                 class={props.globalSentTwice ? "agent-context-delivery-item-dup" : undefined}
                 detail={
                     props.globalSentTwice
-                        ? "This file also carries the Global Memory, so a new session gets it twice"
-                        : "The Global Memory reached the agent through this file"
+                        ? t("contextDelivery.globalTwiceDetail")
+                        : t("contextDelivery.globalOnceDetail")
                 }
             >
-                + Global Memory
+                {t("contextDelivery.plusGlobal")}
             </Tag>
         </Show>
         <Show when={rowBadge(props.item)}>
@@ -131,7 +138,7 @@ export const ContextDeliveryCard = (props: ContextDeliveryCardProps): JSX.Elemen
         <>
             <span class="agent-context-delivery-icon">{summaryCard() ? ITEM_ICON[props.node.items[0].kind] : "📥"}</span>
             <span class="agent-context-delivery-title">{contextDeliveryTitle(props.node)}</span>
-            <span class="agent-context-delivery-size">~{fmt(totalTokens(props.node))} tok (est.)</span>
+            <span class="agent-context-delivery-size">{t("contextDelivery.totalTokens", { tokens: fmt(totalTokens(props.node)) })}</span>
             <Show when={summaryCard() && props.collapsed && props.node.items[0]?.excerpt}>
                 <span class="agent-context-delivery-excerpt">{props.node.items[0].excerpt}</span>
             </Show>
@@ -145,8 +152,7 @@ export const ContextDeliveryCard = (props: ContextDeliveryCardProps): JSX.Elemen
             </Show>
             <Show when={bigMemory()}>
                 <div class="agent-context-delivery-advice">
-                    Personal memory has grown large. Consider consolidating it (Memory list, then write; check its
-                    history first), or handing the next piece of work to another agent (Tasks enqueue).
+                    {t("contextDelivery.advice")}
                 </div>
             </Show>
         </>

@@ -196,8 +196,9 @@ pub enum SrvCommand {
         #[arg(long, hide = true)]
         offline: bool,
     },
-    /// Print how many browsers are open on a headless srv that serves its own UI: one number. Proves the
-    /// key to the server the way `open` does. Run by the same user; `agentmux status` shows it.
+    /// Print the browsers signed in to a headless srv that serves its own UI: one number, then one line per live session (its
+    /// label, when it was signed in, when it was last used and when it ends), then the recent confirms. Proves the key to the
+    /// server the way `open` does. Run by the same user; `agentmux sessions` and `agentmux status` show it.
     Sessions {
         /// The server's web port (`--web-port`). By default read from the file the server writes
         /// beside its key file.
@@ -206,6 +207,9 @@ pub enum SrvCommand {
         /// The server's key file (default: `srv-auth-key` in its data folder).
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
+        /// End the one live session this label names (from a `sessions` listing), instead of listing them.
+        #[arg(long, value_name = "LABEL")]
+        end: Option<String>,
     },
     /// Try the operating system's keychain the way the server would use it: store, read back and delete one test entry, waiting
     /// a few seconds at most and showing no prompt. Prints one word (`works`, `absent`, `no-answer` or `failed`), then

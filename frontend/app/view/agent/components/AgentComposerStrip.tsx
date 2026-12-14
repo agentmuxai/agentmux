@@ -66,6 +66,7 @@ import { useStatsZone } from "./composer-stats-zone";
 import { isContainerAgentMode, parseRuntimeKind } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { accountKindLabel } from "../failure/google-account-kind";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -174,6 +175,7 @@ interface AgentComposerStripProps {
     onCompact?: () => void;
     /** Compacts the conversation, then moves the agent to the model on the route: the model panel's rows for a model too small for it. */
     onCompactThenSwitch?: (route: string, model: string) => Promise<void>;
+    onMovedToRoute?: () => void;
     /** The pane's view when it is not the plain Full one ("Standard", "Replies · this pane"), which the eye names and is tinted for; none while the pane shows everything. */
     viewChip?: string | null;
     /** The View popover is open, for the eye's expanded state. */
@@ -316,6 +318,7 @@ function runtimeSlot(props: AgentComposerStripProps): Slot {
                 contextTokens={props.contextTokens}
                 conversationImages={props.conversationImages}
                 compactThenSwitch={props.onCompactThenSwitch}
+                onMovedToRoute={props.onMovedToRoute}
             />
         ),
     };
@@ -380,10 +383,12 @@ function authSlot(props: AgentComposerStripProps): Slot {
             };
             const title = () => {
                 if (!authed() && !accountKnown(props)) return hasOthers() ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
+                const kind = accountKindLabel(props.providerId, props.authEmail, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
+                const withKind = (text: string) => (kind ? t("composerStrip.withKind", { text, kind }) : text);
                 const base = accountKnown(props)
-                    ? (props.authEmail ? t("composerStrip.accountEmail", { email: props.authEmail }) : t("composerStrip.noAccount"))
+                    ? (props.authEmail ? withKind(t("composerStrip.accountEmail", { email: props.authEmail })) : t("composerStrip.noAccount"))
                     : props.authEmail
-                    ? t("composerStrip.signedInAs", { email: props.authEmail })
+                    ? withKind(t("composerStrip.signedInAs", { email: props.authEmail }))
                     : t("composerStrip.signedInProvider");
                 if (props.prepCountdown) {
                     return t("composerStrip.switchingPrep", { base, to: props.pendingAccountLabel ?? t("composerStrip.anotherAccount"), countdown: props.prepCountdown });

@@ -54,7 +54,7 @@ export function ProposalCard(props: ProposalCardProps): JSX.Element {
     const c = () => props.change;
     const p = () => c().proposal!;
     const nothing = () => t("vault.changes.nothing");
-    const isSite = () => p().field === "site";
+    const isSite = () => p().field === "site" || p().field === "also_sites";
     const title = () => t("vault.proposalCard.title", { agent: clip(c().agent, CLIP.name), field: p().field, label: clip(c().entry_label, CLIP.label) });
     return (
         <section class="vault-request-card" aria-label={title()} data-testid="vault-proposal-card">

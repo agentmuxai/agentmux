@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { LATE_PROMPT_LIMIT, POWER_LABELS, powerChecklist, sitesLabel } from "./agent-site-grants-model";
+import { latePromptLimit, POWER_LABELS, powerChecklist, sitesLabel } from "./agent-site-grants-model";
 
 describe("sitesLabel", () => {
     it("names a row by its site without the scheme", () => {
@@ -28,9 +28,9 @@ describe("powerChecklist", () => {
     });
 });
 
-describe("LATE_PROMPT_LIMIT", () => {
+describe("latePromptLimit", () => {
     it("tells the person the 2.6 second limit where the terminal is granted", () => {
-        expect(LATE_PROMPT_LIMIT).toMatch(/2\.6 seconds/);
-        expect(LATE_PROMPT_LIMIT).toMatch(/password or code prompt/);
+        expect(latePromptLimit()).toMatch(/2\.6 seconds/);
+        expect(latePromptLimit()).toMatch(/password or code prompt/);
     });
 });

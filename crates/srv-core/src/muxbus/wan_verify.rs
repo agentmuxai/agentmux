@@ -70,6 +70,8 @@ pub(crate) struct CarriedRow {
     pub wan_source_channel: Option<String>,
     pub wan_key_fp: Option<String>,
     pub sender_same_account: Option<bool>,
+    /// The row's `priority`, as the relay passed it on (a v2 signature covers it).
+    pub priority: Option<String>,
 }
 
 /// The §2.3 outcome, ready to copy onto the `InjectionRequest`.
@@ -82,21 +84,25 @@ pub(crate) struct WanVerdict {
     /// reading (the directory's HTTP status, a transport or parse error).
     /// Diagnostics only: logged and audited, never part of the verdict.
     pub detail: Option<String>,
+    /// The sending agent's public key, when its signature verified: what a Jekt v2 envelope in the message is checked against.
+    pub agent_key: Option<[u8; 32]>,
+    /// The public key of the instance that made the record, for a verified one (boxed: it rides in a future that is already large).
+    pub instance_key: Option<Box<[u8; 32]>>,
 }
 
 impl WanVerdict {
     fn none(reason: &'static str) -> Self {
-        Self { verified: None, instance: None, reason: Some(reason), detail: None }
+        Self { verified: None, instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 
     /// "Couldn't check", with the cause. For the receiver's own setup
     /// failures too, which happen before [`verify`] can run.
     pub(crate) fn unchecked(reason: &'static str, detail: impl Into<String>) -> Self {
-        Self { verified: None, instance: None, reason: Some(reason), detail: Some(detail.into()) }
+        Self { verified: None, instance: None, reason: Some(reason), detail: Some(detail.into()), agent_key: None, instance_key: None }
     }
 
     fn failed(reason: &'static str) -> Self {
-        Self { verified: Some(false), instance: None, reason: Some(reason), detail: None }
+        Self { verified: Some(false), instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 
     fn from_failure(f: WanCheckFailure) -> Self {
@@ -107,7 +113,7 @@ impl WanVerdict {
             WanCheckFailure::RecordMismatch => "wan_record_mismatch",
             WanCheckFailure::BadSignature => "wan_sig_invalid",
         };
-        Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None }
+        Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 }
 
@@ -537,6 +543,8 @@ pub(crate) async fn verify(
         source_host,
         source_channel,
         key_fp,
+        priority: row.priority.as_deref().unwrap_or("normal"),
+        reply: "",
     };
     if let Err(f) = jekt_sign::check_wan_envelope(&carried, row_source_agent, polled_agent_id, now) {
         return WanVerdict::from_failure(f);
@@ -589,6 +597,8 @@ pub(crate) async fn verify(
         }),
         reason: None,
         detail: None,
+        agent_key: jekt_sign::decode_public_key_b64(&record.agent_pubkey),
+        instance_key: jekt_sign::decode_public_key_b64(&record.instance_pubkey).map(Box::new),
     }
 }
 
@@ -656,7 +666,7 @@ pub(crate) fn record_delivered(wan: &WanIdentityStore, verdict: &WanVerdict, row
     if verdict.verified != Some(true) {
         return;
     }
-    if let Err(e) = wan.seen_sig_record(&instance.id, agent, msg_id, ts.saturating_add(jekt_sign::WAN_SIG_MAX_AGE_SECS), now) {
+    if let Err(e) = wan.seen_sig_record(&instance.id, agent, msg_id, ts.saturating_add(agentmux_common::jekt_windows::WAN_SIG_MAX_AGE_SECS), now) {
         tracing::warn!(error = %e, "wan verify: could not record a delivered signature — a replay of it would verify");
     }
 }

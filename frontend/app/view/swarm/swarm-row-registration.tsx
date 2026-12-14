@@ -21,6 +21,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RegistrationFlag } from "@/types/rpc/RegistrationFlag";
 import { createContext, createEffect, createMemo, createSignal, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 export type { RegistrationFlag };
 
@@ -42,14 +43,14 @@ export async function readRegistrationFlags(): Promise<RegistrationFlag[]> {
 
 /** The badge's words: the claim first, since it is the one a person can act on. */
 export function registrationText(flag: RegistrationFlag): string {
-    return flag.remote.length > 0 ? "Another instance claims this agent" : "A message to it was refused: identity mismatch";
+    return flag.remote.length > 0 ? t("swarm.registration.claimed") : t("swarm.registration.refused");
 }
 
 function agoText(at: number, now: number): string {
     const s = Math.max(0, Math.round((now - at) / 1000));
-    if (s < 60) return "just now";
-    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-    return `${Math.floor(s / 3600)} h ago`;
+    if (s < 60) return t("swarm.registration.agoNow");
+    if (s < 3600) return t("swarm.registration.agoMin", { n: String(Math.floor(s / 60)) });
+    return t("swarm.registration.agoHour", { n: String(Math.floor(s / 3600)) });
 }
 
 /** The detail behind the badge, one line per fact. */
@@ -57,14 +58,19 @@ export function registrationDetail(flag: RegistrationFlag, now: number): string 
     const lines: string[] = [];
     if (flag.remote.length > 0) {
         lines.push(
-            "Also claimed by another instance on this host. A message for this agent may go to whichever instance registered last."
+            t("swarm.registration.alsoClaimed")
         );
-        for (const r of flag.remote) lines.push(`  channel ${r.channel} (pid ${r.pid}), updated ${agoText(r.updated_at, now)}`);
+        for (const r of flag.remote)
+            lines.push(t("swarm.registration.remoteLine", { channel: r.channel, pid: String(r.pid), ago: agoText(r.updated_at, now) }));
     }
     const m = flag.recent_mismatch;
     if (m) {
-        lines.push("A recent message to it was refused because the block it resolved to reported a different live identity.");
-        lines.push(`  ${agoText(m.timestamp, now)}, block ${m.block_id.slice(0, 8)}${m.error_message ? `: ${m.error_message}` : ""}`);
+        lines.push(t("swarm.registration.mismatch"));
+        lines.push(
+            m.error_message
+                ? t("swarm.registration.mismatchLineError", { ago: agoText(m.timestamp, now), block: m.block_id.slice(0, 8), error: m.error_message })
+                : t("swarm.registration.mismatchLine", { ago: agoText(m.timestamp, now), block: m.block_id.slice(0, 8) })
+        );
     }
     return lines.join("\n");
 }
@@ -123,7 +129,7 @@ export function RegistrationBadge(props: { flag: Accessor<RegistrationFlag | und
 /** The row-menu entry for a flagged row; there is none for a healthy one. */
 export function stopReceivingItems(flag: RegistrationFlag | undefined): ContextMenuItem[] {
     if (!flag) return [];
-    return [{ label: "Stop receiving messages", click: () => setStopRequest(flag) }];
+    return [{ label: t("swarm.registration.menu"), click: () => setStopRequest(flag) }];
 }
 
 /** The answer a person gives before an agent's routing entry is removed. */
@@ -132,9 +138,9 @@ function StopReceivingConfirm(props: { onDone: () => void }): JSX.Element {
         <ConfirmModal
             open={stopRequest() !== null}
             scope="pane"
-            title="Stop receiving messages?"
-            description="Messages for this agent stop being delivered to it from this instance."
-            confirmLabel="Stop receiving"
+            title={t("swarm.registration.title")}
+            description={t("swarm.registration.description")}
+            confirmLabel={t("swarm.registration.confirm")}
             destructive
             onCancel={() => setStopRequest(null)}
             onConfirm={async () => {
@@ -148,8 +154,7 @@ function StopReceivingConfirm(props: { onDone: () => void }): JSX.Element {
             }}
         >
             <p>
-                The session keeps running, and it may register again on its next heartbeat. This only removes the
-                routing entry it holds now.
+                {t("swarm.registration.note")}
             </p>
         </ConfirmModal>
     );

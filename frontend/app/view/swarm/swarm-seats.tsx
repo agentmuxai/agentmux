@@ -11,6 +11,7 @@ import { createMemo, For, Show, untrack, type Accessor, type JSX } from "solid-j
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { SegmentedControl } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { MOS } from "@/app/store/global";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
 import { SeatTag } from "@/app/agent-model/seat-tag";
@@ -51,9 +52,9 @@ export function SwarmSeatPill(props: { seat: SeatSummary | null | undefined }): 
     );
 }
 
-const GROUP_BY_OPTIONS: { value: SwarmGroupBy; label: string; title: string }[] = [
-    { value: "none", label: "None", title: "One list: working agents first, then by last activity" },
-    { value: "lead", label: "Lead", title: "Under the operator and each lead, by whom each agent reports to" },
+const groupByOptions = (): { value: SwarmGroupBy; label: string; title: string }[] => [
+    { value: "none", label: t("swarm.groupBy.none"), title: t("swarm.groupBy.noneTip") },
+    { value: "lead", label: t("swarm.groupBy.lead"), title: t("swarm.groupBy.leadTip") },
 ];
 
 /**
@@ -65,11 +66,11 @@ export function SwarmGroupByControl(props: { seats: SwarmSeats }): JSX.Element {
     return (
         <Show when={shown()}>
             <div class="swarm-group-by">
-                <span class="swarm-group-by__label">Group by</span>
+                <span class="swarm-group-by__label">{t("swarm.groupBy.label")}</span>
                 <SegmentedControl<SwarmGroupBy>
                     density="compact"
-                    ariaLabel="Group by"
-                    options={GROUP_BY_OPTIONS}
+                    ariaLabel={t("swarm.groupBy.label")}
+                    options={groupByOptions()}
                     value={props.seats.groupBy()}
                     onChange={props.seats.setGroupBy}
                 />

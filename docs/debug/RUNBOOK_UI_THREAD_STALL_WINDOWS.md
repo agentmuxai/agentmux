@@ -15,10 +15,10 @@ One thread of the host runs the window, every browser pane's callbacks, the inpu
 The host log says so directly:
 
 ```
-[ui-stall] the UI thread took no message for 2191 ms
+[ui-stall] the UI thread took no message for 2191 ms (ping posted again: false)
 ```
 
-A watcher thread posts a message to the UI thread every 200 ms, and a hook on that thread's queue notes when it is taken off. 250 ms or more without that is logged, at most twice a second. It is always on, in every build, and it changes nothing the UI thread does.
+A watcher thread posts a message to the UI thread every 200 ms, and a hook on that thread's queue notes when it is taken off. 150 ms or more without that is logged, at most twice a second. A ping not taken off after a second is posted again, and the line says so (`ping posted again: true`). It is always on, in every build, and it changes nothing the UI thread does.
 
 ## 2. Find what it is stuck in
 

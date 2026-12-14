@@ -1,0 +1,42 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-app-event",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: start a drone when AgentMux does something",
+  "description": "After AgentMux has been upgraded, a message tells the agent you name which version is running. It shows the AgentMux event trigger.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "event",
+    "source": "app_event",
+    "filter": {
+      "event": "app.started",
+      "upgraded": true
+    },
+    "delay": 5,
+    "max_per_hour": 4
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

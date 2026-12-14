@@ -41,6 +41,7 @@
  * emits these, so both intercept them before the translator.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { formatBytes } from "@/util/format-bytes";
 import { PROVIDERS } from "./providers/catalog";
 import { cpuText, memoryText } from "./container-limits";
@@ -275,33 +276,32 @@ function mcpLeftOutNode(e: Record<string, unknown>, provider: string, timestamp:
  *  settings, instructions and skills were kept to AgentMux's own (no `folderFiles`) names the servers alone. */
 function mcpLeftOutText(node: CliNoticeNode): { label: string; detail: string | null; tone: CliNoticeTone } {
     const servers = node.servers ?? [];
-    const some = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
     if (!node.folderFiles) {
         return {
-            label: `${some(servers.length, "MCP server", "MCP servers")} of this folder not started: ${servers.join(", ")}`,
-            detail: "A container agent can write in this folder, so this agent starts only the MCP servers set in AgentMux. To use one of these, add it in the agent's own settings",
+            label: t("cliNotice.leftOut.serversNotStarted", { servers: t("cliNotice.leftOut.mcpServers", { count: servers.length }), names: servers.join(", ") }),
+            detail: t("cliNotice.leftOut.serversDetail"),
             tone: "warn",
         };
     }
     const f = node.folderFiles;
     const parts = [
-        servers.length > 0 ? `${some(servers.length, "MCP server", "MCP servers")} (${servers.join(", ")})` : "",
-        f.settings > 0 ? some(f.settings, "settings file", "settings files") : "",
-        f.instructions > 0 ? some(f.instructions, "instruction file", "instruction files") : "",
-        f.skills > 0 ? some(f.skills, "skill", "skills") : "",
-        f.commands > 0 ? some(f.commands, "command", "commands") : "",
-        f.agents > 0 ? some(f.agents, "subagent", "subagents") : "",
-        f.other > 0 ? some(f.other, "other file", "other files") : "",
+        servers.length > 0 ? `${t("cliNotice.leftOut.mcpServers", { count: servers.length })} (${servers.join(", ")})` : "",
+        f.settings > 0 ? t("cliNotice.leftOut.settingsFiles", { count: f.settings }) : "",
+        f.instructions > 0 ? t("cliNotice.leftOut.instructionFiles", { count: f.instructions }) : "",
+        f.skills > 0 ? t("bundleImport.confirm.skills", { count: f.skills }) : "",
+        f.commands > 0 ? t("cliNotice.leftOut.commands", { count: f.commands }) : "",
+        f.agents > 0 ? t("cliNotice.leftOut.subagents", { count: f.agents }) : "",
+        f.other > 0 ? t("cliNotice.leftOut.otherFiles", { count: f.other }) : "",
     ].filter((part) => part.length > 0);
     const noPath = node.serversWithNoPath ?? [];
     const detail = [
-        "A container agent can write in this folder, so this agent takes its settings, hooks, instructions, skills and MCP servers from AgentMux only. To keep one of these, add it in the agent's own settings",
-        noPath.length > 0 ? `Not started, because its command is no program found outside this folder: ${noPath.join(", ")}. Give it by its full path, in a folder no container agent can write` : "",
-        "/loop and CronCreate are off here, because a scheduled prompt can be kept in the folder",
-        "What the agent itself runs in this folder, such as git and build scripts, still comes from the folder",
+        t("cliNotice.leftOut.folderDetail"),
+        noPath.length > 0 ? t("cliNotice.leftOut.noPath", { names: noPath.join(", ") }) : "",
+        t("cliNotice.leftOut.loopOff"),
+        t("cliNotice.leftOut.stillRuns"),
     ].filter((sentence) => sentence.length > 0);
     return {
-        label: parts.length > 0 ? `Not loaded from this folder: ${parts.join(", ")}` : "Nothing of this folder's own settings is loaded",
+        label: parts.length > 0 ? t("cliNotice.leftOut.notLoaded", { parts: parts.join(", ") }) : t("cliNotice.leftOut.nothingLoaded"),
         detail: detail.join(". "),
         tone: "warn",
     };
@@ -314,11 +314,16 @@ function cliDisplayName(provider: string): string {
 
 export type CliNoticeTone = "info" | "warn" | "error";
 
+/** How long it took, in whole seconds (at least 1), or null when the frame doesn't say. */
+function tookSeconds(node: CliNoticeNode): string | null {
+    return node.seconds != null ? String(Math.max(1, Math.round(node.seconds))) : null;
+}
+
 /** What the row says: a short label, an optional detail line, and its tone. */
 export function cliNoticeText(node: CliNoticeNode, appVersion?: string): { label: string; detail: string | null; tone: CliNoticeTone } {
     const name = cliDisplayName(node.provider);
     if (node.kind === "compaction_failed") {
-        return { label: `${name} couldn't compact the conversation`, detail: node.error ?? null, tone: "error" };
+        return { label: t("cliNotice.compactFailed", { name }), detail: node.error ?? null, tone: "error" };
     }
     if (node.kind === "mcp_health") return mcpHealthText(node);
     if (node.kind === "mcp_left_out") return mcpLeftOutText(node);
@@ -327,31 +332,34 @@ export function cliNoticeText(node: CliNoticeNode, appVersion?: string): { label
     if (node.kind === "container_limit") return containerLimitText(node);
     if (node.kind === "container_caches") {
         return {
-            label: `This agent's build caches hold ${formatBytes(node.cacheBytes ?? 0)}`,
-            detail: "They stay in Docker until cleared, and are removed with the agent. Clear them in the agent's container settings; the next build is cold",
+            label: t("cliNotice.caches.label", { size: formatBytes(node.cacheBytes ?? 0) }),
+            detail: t("cliNotice.caches.detail"),
             tone: "warn",
         };
     }
     if (node.kind === "agent_ready") {
-        const took = node.seconds != null ? ` (${Math.max(1, Math.round(node.seconds))} s)` : "";
-        return { label: `Ready${took}: send a message to start`, detail: `${name} is installed and the container is running`, tone: "info" };
+        const seconds = tookSeconds(node);
+        const label = seconds ? t("cliNotice.ready.labelTook", { seconds }) : t("cliNotice.ready.label");
+        return { label, detail: t("cliNotice.ready.detail", { name }), tone: "info" };
     }
     if (node.kind === "install") {
         switch (node.state) {
             case "installing":
-                return { label: `Installing ${name} ${node.version}…`, detail: "The agent starts once it's installed", tone: "info" };
+                return { label: t("cliNotice.install.installing", { name, version: String(node.version) }), detail: t("cliNotice.install.startsAfter"), tone: "info" };
             case "installed": {
-                const took = node.seconds != null ? ` (${Math.max(1, Math.round(node.seconds))} s)` : "";
-                return { label: `Installed ${name} ${node.version}${took}`, detail: null, tone: "info" };
+                const seconds = tookSeconds(node);
+                const version = String(node.version);
+                const label = seconds ? t("cliNotice.install.installedTook", { name, version, seconds }) : t("cliNotice.install.installed", { name, version });
+                return { label, detail: null, tone: "info" };
             }
             default:
-                return { label: `Couldn't install ${name} ${node.version}`, detail: node.error ?? null, tone: "error" };
+                return { label: t("cliNotice.install.failed", { name, version: String(node.version) }), detail: node.error ?? null, tone: "error" };
         }
     }
     const offPin = node.pinned != null && node.pinned !== node.to;
     return {
-        label: `${name} updated: ${node.from} → ${node.to}`,
-        detail: offPin ? `Not the version AgentMux pins (${node.pinned})` : null,
+        label: t("cliNotice.updated.label", { name, from: String(node.from), to: String(node.to) }),
+        detail: offPin ? t("cliNotice.updated.offPin", { pinned: String(node.pinned) }) : null,
         tone: offPin ? "warn" : "info",
     };
 }
@@ -360,22 +368,25 @@ export function cliNoticeText(node: CliNoticeNode, appVersion?: string): { label
 function containerImageText(node: CliNoticeNode, appVersion?: string): { label: string; detail: string | null; tone: CliNoticeTone } {
     if (node.imageState === "auto_updated") {
         return {
-            label: `Updated the container to the ${node.current} image`,
-            detail: `It was on the ${node.running ?? "older"} image. Tools installed inside it are installed again; the workspace and memory are kept`,
+            label: t("cliNotice.image.autoUpdated", { image: String(node.current) }),
+            detail:
+                node.running != null
+                    ? t("cliNotice.image.wasOn", { image: node.running })
+                    : t("cliNotice.image.wasOnOlder"),
             tone: "info",
         };
     }
     if (node.imageState === "updated") {
         return {
-            label: "Container removed",
-            detail: `The next message starts it from the ${node.current} image`,
+            label: t("cliNotice.image.removed"),
+            detail: t("cliNotice.image.nextStarts", { image: String(node.current) }),
             tone: "info",
         };
     }
     return {
-        label: `This container uses the ${node.running ?? "older"} image`,
+        label: node.running != null ? t("cliNotice.image.uses", { image: node.running }) : t("cliNotice.image.usesOlder"),
         // The row is kept in the conversation; the AgentMux that wrote it may be an older one than the one showing it.
-        detail: `This AgentMux runs ${appVersion || node.current}. Updating resets tools installed inside the container; the workspace and memory are kept`,
+        detail: t("cliNotice.image.runs", { version: appVersion || String(node.current) }),
         tone: "warn",
     };
 }
@@ -386,47 +397,48 @@ function containerLimitText(node: CliNoticeNode): { label: string; detail: strin
     if (node.limitState === "oom") {
         return {
             label: memory
-                ? `A process in this container was stopped: it ran out of its ${memory} memory limit`
-                : "A process in this container was stopped: it ran out of memory",
+                ? t("cliNotice.limit.oomOf", { memory })
+                : t("cliNotice.limit.oom"),
             detail: memory
-                ? "Reduce what runs at once (for a build, fewer parallel jobs), or raise the limit"
-                : "Docker's own memory may be too small: raise it in Docker Desktop's resource settings, or reduce what runs at once",
+                ? t("cliNotice.limit.reduce")
+                : t("cliNotice.limit.dockerSmall"),
             tone: "warn",
         };
     }
     if (node.limitState === "failed") {
-        return { label: "Docker did not take the new container limits", detail: node.error ?? null, tone: "error" };
+        return { label: t("cliNotice.limit.failed"), detail: node.error ?? null, tone: "error" };
     }
     const parts = [
-        memory ? `Memory limit ${memory}` : "Memory unlimited",
-        node.cpus != null ? cpuText(node.cpus) : "CPUs unlimited",
+        memory ? t("cliNotice.limit.memory", { memory }) : t("cliNotice.limit.memoryUnlimited"),
+        node.cpus != null ? cpuText(node.cpus) : t("cliNotice.limit.cpusUnlimited"),
     ];
-    return { label: `Container limits: ${parts.join(", ")}${node.by ? `, set by ${node.by}` : ""}`, detail: null, tone: "info" };
+    const limits = parts.join(", ");
+    const label = node.by ? t("cliNotice.limit.setBy", { limits, by: node.by }) : t("cliNotice.limit.limits", { limits });
+    return { label, detail: null, tone: "info" };
 }
 
 /** A container agent's start-up, one row per start. */
 function containerStartText(node: CliNoticeNode): { label: string; detail: string | null; tone: CliNoticeTone } {
     switch (node.startState) {
         case "pulling": {
-            const percent = node.percent != null ? ` ${Math.round(node.percent)}%` : "";
+            const percent = node.percent != null ? String(Math.round(node.percent)) : null;
             return {
-                label: `Downloading the agent image…${percent}`,
-                detail: "First start only. The agent answers once it's downloaded",
+                label: percent != null ? t("cliNotice.start.downloadingPercent", { percent }) : t("cliNotice.start.downloading"),
+                detail: t("cliNotice.start.firstOnly"),
                 tone: "info",
             };
         }
         case "starting":
-            return { label: "Starting the container…", detail: null, tone: "info" };
+            return { label: t("cliNotice.start.starting"), detail: null, tone: "info" };
         case "ready": {
-            const took = node.seconds != null ? ` (${Math.max(1, Math.round(node.seconds))} s)` : "";
-            return { label: `Container ready${took}`, detail: null, tone: "info" };
+            const seconds = tookSeconds(node);
+            const label = seconds ? t("cliNotice.start.readyTook", { seconds }) : t("cliNotice.start.ready");
+            return { label, detail: null, tone: "info" };
         }
         default:
-            return { label: "Couldn't start the container", detail: node.error ?? null, tone: "error" };
+            return { label: t("cliNotice.start.failed"), detail: node.error ?? null, tone: "error" };
     }
 }
-
-const SAFE_PROFILE_DETAIL = "Running without the shell prefix until AgentMux restarts";
 
 /** The repair of the agent's AgentMux MCP server, one row per episode. */
 function mcpHealthText(node: CliNoticeNode): { label: string; detail: string | null; tone: CliNoticeTone } {
@@ -436,27 +448,27 @@ function mcpHealthText(node: CliNoticeNode): { label: string; detail: string | n
             return {
                 label:
                     (node.step ?? 1) > 2
-                        ? "AgentMux tools didn't connect. Repairing their config and reconnecting…"
-                        : `AgentMux tools didn't connect. Reconnecting (try ${node.step ?? 1} of 2)…`,
+                        ? t("cliNotice.mcp.repairing")
+                        : t("cliNotice.mcp.reconnecting", { step: String(node.step ?? 1) }),
                 detail: error,
                 tone: "warn",
             };
         case "restarting":
             return {
-                label: "AgentMux tools still aren't connected. Restarting the agent without the shell prefix…",
+                label: t("cliNotice.mcp.restarting"),
                 detail: error,
                 tone: "warn",
             };
         case "ok":
             return {
-                label: "AgentMux tools are connected again",
-                detail: node.safeProfile ? SAFE_PROFILE_DETAIL : null,
+                label: t("cliNotice.mcp.ok"),
+                detail: node.safeProfile ? t("cliNotice.mcp.safeProfile") : null,
                 tone: "info",
             };
         default:
             return {
-                label: "AgentMux tools aren't connected, and AgentMux couldn't repair them",
-                detail: [error, "The agent was told to run `agentmux-mcp doctor`."].filter(Boolean).join(". "),
+                label: t("cliNotice.mcp.gaveUp"),
+                detail: [error, t("cliNotice.mcp.doctor")].filter(Boolean).join(". "),
                 tone: "error",
             };
     }

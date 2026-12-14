@@ -26,6 +26,7 @@
  */
 
 import { Index, Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { AddOverrideButton, InstructionRow, KnownProviders } from "./bundle-provider-instructions-parts";
 import { createProviderInstructions, type BundleProviderInstructionsSectionProps } from "./bundle-provider-instructions-state";
 
@@ -46,10 +47,7 @@ export const BundleProviderInstructionsSection = (
                     // untouched, so an export/re-import or a manual fix
                     // recovers it.
                     <div class="bundle-view-provider-instructions-malformed">
-                        This bundle's per-provider instructions are not readable as a JSON
-                        object of provider → text, so they cannot be edited here. The stored
-                        value is preserved exactly as-is and will survive saving this form —
-                        nothing is lost. Export the bundle to inspect or repair it.
+                        {t("bundleProv.malformed")}
                     </div>
                 }
             >

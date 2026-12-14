@@ -8,6 +8,7 @@
  * that pane, which brings its workspace back, as a click in the Swarm does, instead of opening a second pane.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { openAgentInActiveTab } from "@/app/store/agent-runtime-live";
 import { MOS, pushNotification } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
@@ -34,7 +35,7 @@ export async function attachRunningAgent(row: RecentSessionRow, runtime: { block
     if (!why) return;
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: `Couldn't open ${name}`,
+        title: t("attachTarget.openFailed", { name }),
         message: why,
         timestamp: new Date().toISOString(),
         type: "error",

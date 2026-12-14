@@ -556,19 +556,19 @@ impl Default for FeedTiming {
 }
 
 /// The state of the agent in a block, if it has one.
-type StatusProbe = Box<dyn Fn(&str) -> Option<crate::backend::agent_state::AgentStatus> + Send>;
+type StatusProbe = Box<dyn Fn(&str) -> Option<crate::backend::agent_state::AgentStatus> + Send + Sync>;
 
 /// What a feed asks about its agent while it runs: the block it runs in now,
 /// whether it has been hidden from paired devices, its state, and the
 /// provider of a block it moves to, who it is for each snapshot, and what
 /// waits in it (its controller's `pending_for_devices`).
 pub(crate) struct AgentProbe {
-    pub block: Box<dyn Fn() -> Option<String> + Send>,
-    pub hidden: Box<dyn Fn(&str) -> bool + Send>,
+    pub block: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    pub hidden: Box<dyn Fn(&str) -> bool + Send + Sync>,
     pub status: StatusProbe,
-    pub provider: Box<dyn Fn(&str) -> String + Send>,
-    pub identity: Box<dyn Fn() -> serde_json::Value + Send>,
-    pub pending: Box<dyn Fn(&str) -> PendingFacts + Send>,
+    pub provider: Box<dyn Fn(&str) -> String + Send + Sync>,
+    pub identity: Box<dyn Fn() -> serde_json::Value + Send + Sync>,
+    pub pending: Box<dyn Fn(&str) -> PendingFacts + Send + Sync>,
 }
 
 impl AgentProbe {
@@ -868,6 +868,173 @@ fn status_event(status: Option<crate::backend::agent_state::AgentStatus>) -> Byt
     )
 }
 
+/// What one turn of a feed decided: the events to send, in order; whether the feed ends after them; and
+/// a reason to start over from a fresh snapshot.
+#[derive(Default)]
+struct Turn {
+    out: Vec<Bytes>,
+    end: bool,
+    resync: Option<String>,
+}
+
+impl Turn {
+    fn events(out: Vec<Bytes>) -> Self {
+        Self { out, ..Self::default() }
+    }
+
+    /// `reset` with `reason`, and the feed ends.
+    fn end_with(reason: &str) -> Self {
+        Self { out: vec![reset_event(reason)], end: true, resync: None }
+    }
+
+    fn resync(reason: String) -> Self {
+        Self { resync: Some(reason), ..Self::default() }
+    }
+}
+
+/// What a feed starts with, after `retry`, and where it stands: for a reconnect whose `Last-Event-ID` still
+/// holds, the lines it missed and what waits; otherwise a snapshot and the agent's facts; `reset` when
+/// neither can be read.
+async fn open_feed(
+    source: &FeedSource,
+    provider: &str,
+    last_event_id: Option<&str>,
+    shown: &mut Shown,
+    probe: &AgentProbe,
+) -> (Option<Cursor>, Vec<Bytes>) {
+    let mut out = Vec::new();
+    let resumed = match last_event_id.and_then(feed::parse_event_id) {
+        Some((gen, line)) => source.resume(&gen, line).await,
+        None => None,
+    };
+    let cursor = match resumed {
+        Some((cursor, lines)) => {
+            if !lines.is_empty() {
+                let line = cursor.next_line - lines.len() as u64;
+                out.push(append_event(&cursor, line, lines));
+            }
+            out.push(pending_on_resume(&mut shown.pending, (probe.pending)(&source.block_id)));
+            Some(cursor)
+        }
+        None => match source.snapshot().await {
+            Some(snapshot) => {
+                let cursor = snapshot.cursor.clone();
+                out.push(snapshot_event(snapshot, provider, (probe.identity)()));
+                out.extend(facts_events(shown, probe, &source.block_id, true));
+                Some(cursor)
+            }
+            None => None,
+        },
+    };
+    if cursor.is_none() {
+        out.push(reset_event("unavailable"));
+    }
+    (cursor, out)
+}
+
+/// The turn for one step of a transcript append the hub published; `placed` is whether it had a position in
+/// the feed's stream.
+fn append_turn(step: AppendStep, placed: bool, current: &Cursor, source: &FeedSource, probe: &AgentProbe) -> Turn {
+    match step {
+        AppendStep::Send { line, mut lines } => {
+            // Checked before anything new leaves: the agent may have been hidden, or the device
+            // shut out, since the last tick.
+            if (probe.hidden)(&source.block_id) {
+                return Turn::end_with("hidden");
+            }
+            source.vet(&mut lines);
+            Turn::events(vec![append_event(current, line, lines)])
+        }
+        AppendStep::Skip => {
+            if !placed {
+                // Not placed in the feed's stream; the follow
+                // poll brings these lines if they reached it.
+                tracing::debug!(block = %source.block_id, stream = %current.stream, "viewer feed: an append without a position in the feed's stream");
+            }
+            Turn::default()
+        }
+        AppendStep::Resync(reason) => Turn::resync(reason.to_string()),
+    }
+}
+
+/// The turn for the follow poll: move to the block the agent runs in now, and read the lines of its shared
+/// transcript that no event brought.
+async fn follow_turn(
+    source: &mut FeedSource,
+    probe: &AgentProbe,
+    current: &mut Cursor,
+    sub: &mut feed::FeedSubscription,
+    provider: &mut String,
+) -> Turn {
+    let moved = (probe.block)().filter(|b| *b != source.block_id);
+    // Checked before anything is subscribed to or read: the
+    // block followed to, or the shared transcript read below,
+    // may belong to an agent hidden from paired devices.
+    if (probe.hidden)(moved.as_deref().unwrap_or(&source.block_id)) {
+        return Turn::end_with("hidden");
+    }
+    let mut turn = Turn::default();
+    if let Some(block) = moved {
+        tracing::info!(from = %source.block_id, to = %block, "viewer feed: the agent moved to another block; following it");
+        // Subscribed before the catch-up read below, as at
+        // the start, so nothing published in between is missed.
+        *sub = source.hub.subscribe(&block);
+        // Its snapshots are labelled with its own provider.
+        *provider = (probe.provider)(&block);
+        source.block_id = block;
+        if current.stream.starts_with("b:") {
+            // The old block's own transcript: the new one is
+            // another stream.
+            turn.resync = Some("moved".to_string());
+        }
+    }
+    if turn.resync.is_none() {
+        match source.catch_up(current).await {
+            CatchUp::Nothing => {}
+            CatchUp::Lines { line, lines } => turn.out.push(append_event(current, line, lines)),
+            CatchUp::Resync(reason) => turn.resync = Some(reason.to_string()),
+        }
+    }
+    turn
+}
+
+/// The turn for the heartbeat of a quiet stream.
+fn heartbeat_turn(source: &FeedSource, probe: &AgentProbe) -> Turn {
+    if (probe.hidden)(&source.block_id) {
+        return Turn::end_with("hidden");
+    }
+    Turn::events(vec![Bytes::from_static(HEARTBEAT)])
+}
+
+/// The turn that starts a feed over: `reset` with `reason`, then a fresh snapshot, which `cursor` moves to.
+async fn resync_turn(
+    source: &FeedSource,
+    probe: &AgentProbe,
+    provider: &str,
+    shown: &mut Shown,
+    reason: &str,
+    cursor: &mut Option<Cursor>,
+) -> Turn {
+    // A fresh snapshot is new content too: checked as an append is.
+    if (probe.hidden)(&source.block_id) {
+        return Turn::end_with("hidden");
+    }
+    tracing::info!(block = %source.block_id, %reason, "viewer feed: reset; sending a fresh snapshot");
+    let mut out = vec![reset_event(reason)];
+    match source.snapshot().await {
+        Some(snapshot) => {
+            *cursor = Some(snapshot.cursor.clone());
+            out.push(snapshot_event(snapshot, provider, (probe.identity)()));
+            out.extend(facts_events(shown, probe, &source.block_id, true));
+            Turn::events(out)
+        }
+        None => {
+            out.push(reset_event("unavailable"));
+            Turn { out, end: true, resync: None }
+        }
+    }
+}
+
 /// One feed: `retry`, then a `snapshot` (or, for a reconnect whose
 /// `Last-Event-ID` still holds, the lines it missed as one `append`), then an
 /// `append` per published transcript append, `reset` + `snapshot` when the
@@ -902,33 +1069,9 @@ pub(crate) fn feed_stream(
         let mut sub = source.hub.subscribe(&source.block_id);
         yield Ok(Bytes::from_static(RETRY_PREAMBLE));
 
-        let resumed = match last_event_id.as_deref().and_then(feed::parse_event_id) {
-            Some((gen, line)) => source.resume(&gen, line).await,
-            None => None,
-        };
-        let mut cursor = match resumed {
-            Some((cursor, lines)) => {
-                if !lines.is_empty() {
-                    let line = cursor.next_line - lines.len() as u64;
-                    yield Ok(append_event(&cursor, line, lines));
-                }
-                yield Ok(pending_on_resume(&mut shown.pending, (probe.pending)(&source.block_id)));
-                Some(cursor)
-            }
-            None => match source.snapshot().await {
-                Some(snapshot) => {
-                    let cursor = snapshot.cursor.clone();
-                    yield Ok(snapshot_event(snapshot, &provider, (probe.identity)()));
-                    for event in facts_events(&mut shown, &probe, &source.block_id, true) {
-                        yield Ok(event);
-                    }
-                    Some(cursor)
-                }
-                None => None,
-            },
-        };
-        if cursor.is_none() {
-            yield Ok(reset_event("unavailable"));
+        let (mut cursor, opening) = open_feed(&source, &provider, last_event_id.as_deref(), &mut shown, &probe).await;
+        for event in opening {
+            yield Ok(event);
         }
 
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.heartbeat, timing.heartbeat);
@@ -938,104 +1081,36 @@ pub(crate) fn feed_stream(
         let mut follow_tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.follow_poll, timing.follow_poll);
         follow_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         while let Some(current) = cursor.as_mut() {
-            // What to do after this event: keep going, resync from a fresh
-            // snapshot after a `reset`, or stop.
-            let mut resync: Option<String> = None;
-            tokio::select! {
+            let turn = tokio::select! {
                 biased;
                 _ = lease.token.cancelled() => break,
                 event = sub.recv() => match event {
                     None => break,
-                    Some(HubEvent::Behind) => {
-                        yield Ok(reset_event("behind"));
-                        break;
+                    Some(HubEvent::Behind) => Turn::end_with("behind"),
+                    Some(HubEvent::Rewritten { fileop }) => Turn::resync(fileop),
+                    Some(HubEvent::Append { pos, records, .. }) => {
+                        let step = feed::apply_append(current, &pos, &records);
+                        let placed = pos.iter().any(|p| p.stream == current.stream);
+                        append_turn(step, placed, current, &source, &probe)
                     }
-                    Some(HubEvent::Rewritten { fileop }) => resync = Some(fileop),
-                    Some(HubEvent::Append { pos, records, .. }) => match feed::apply_append(current, &pos, &records) {
-                        AppendStep::Send { line, mut lines } => {
-                            // Checked before anything new leaves: the agent may have been hidden, or the device
-                            // shut out, since the last tick.
-                            if (probe.hidden)(&source.block_id) {
-                                yield Ok(reset_event("hidden"));
-                                break;
-                            }
-                            source.vet(&mut lines);
-                            yield Ok(append_event(current, line, lines))
-                        }
-                        AppendStep::Skip => {
-                            if !pos.iter().any(|p| p.stream == current.stream) {
-                                // Not placed in the feed's stream; the follow
-                                // poll brings these lines if they reached it.
-                                tracing::debug!(block = %source.block_id, stream = %current.stream, "viewer feed: an append without a position in the feed's stream");
-                            }
-                        }
-                        AppendStep::Resync(reason) => resync = Some(reason.to_string()),
-                    },
                 },
-                _ = status_tick.tick() => {
-                    for event in facts_events(&mut shown, &probe, &source.block_id, false) {
-                        yield Ok(event);
-                    }
-                }
-                _ = follow_tick.tick() => {
-                    let moved = (probe.block)().filter(|b| *b != source.block_id);
-                    // Checked before anything is subscribed to or read: the
-                    // block followed to, or the shared transcript read below,
-                    // may belong to an agent hidden from paired devices.
-                    if (probe.hidden)(moved.as_deref().unwrap_or(&source.block_id)) {
-                        yield Ok(reset_event("hidden"));
-                        break;
-                    }
-                    if let Some(block) = moved {
-                        tracing::info!(from = %source.block_id, to = %block, "viewer feed: the agent moved to another block; following it");
-                        // Subscribed before the catch-up read below, as at
-                        // the start, so nothing published in between is missed.
-                        sub = source.hub.subscribe(&block);
-                        // Its snapshots are labelled with its own provider.
-                        provider = (probe.provider)(&block);
-                        source.block_id = block;
-                        if current.stream.starts_with("b:") {
-                            // The old block's own transcript: the new one is
-                            // another stream.
-                            resync = Some("moved".to_string());
-                        }
-                    }
-                    if resync.is_none() {
-                        match source.catch_up(current).await {
-                            CatchUp::Nothing => {}
-                            CatchUp::Lines { line, lines } => yield Ok(append_event(current, line, lines)),
-                            CatchUp::Resync(reason) => resync = Some(reason.to_string()),
-                        }
-                    }
-                }
-                _ = tick.tick() => {
-                    if (probe.hidden)(&source.block_id) {
-                        yield Ok(reset_event("hidden"));
-                        break;
-                    }
-                    yield Ok(Bytes::from_static(HEARTBEAT));
-                }
+                _ = status_tick.tick() => Turn::events(facts_events(&mut shown, &probe, &source.block_id, false)),
+                _ = follow_tick.tick() => follow_turn(&mut source, &probe, current, &mut sub, &mut provider).await,
+                _ = tick.tick() => heartbeat_turn(&source, &probe),
+            };
+            for event in turn.out {
+                yield Ok(event);
             }
-            if let Some(reason) = resync {
-                // A fresh snapshot is new content too: checked as an append is.
-                if (probe.hidden)(&source.block_id) {
-                    yield Ok(reset_event("hidden"));
-                    break;
+            if turn.end {
+                break;
+            }
+            if let Some(reason) = turn.resync {
+                let turn = resync_turn(&source, &probe, &provider, &mut shown, &reason, &mut cursor).await;
+                for event in turn.out {
+                    yield Ok(event);
                 }
-                tracing::info!(block = %source.block_id, %reason, "viewer feed: reset; sending a fresh snapshot");
-                yield Ok(reset_event(&reason));
-                match source.snapshot().await {
-                    Some(snapshot) => {
-                        cursor = Some(snapshot.cursor.clone());
-                        yield Ok(snapshot_event(snapshot, &provider, (probe.identity)()));
-                        for event in facts_events(&mut shown, &probe, &source.block_id, true) {
-                            yield Ok(event);
-                        }
-                    }
-                    None => {
-                        yield Ok(reset_event("unavailable"));
-                        break;
-                    }
+                if turn.end {
+                    break;
                 }
             }
         }

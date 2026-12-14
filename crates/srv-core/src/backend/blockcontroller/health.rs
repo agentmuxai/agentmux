@@ -651,6 +651,9 @@ pub struct TurnActivityTracker {
     /// without the lock.
     spawned_ms: AtomicU64,
     output_ms: AtomicU64,
+    /// When the harness last answered a prompt with something (ms; 0 = not yet): a reply, a thought, a tool call or the
+    /// prompt's own result. Not the commands or options it announces. `first_answer_watch` reads it.
+    answer_ms: AtomicU64,
     /// When the user's answer to a parked request was delivered (ms; 0 = not
     /// yet): the time spent waiting for it is not idleness.
     reply_ms: AtomicU64,
@@ -695,6 +698,7 @@ impl TurnActivityTracker {
             clock,
             spawned_ms: AtomicU64::new(0),
             output_ms: AtomicU64::new(0),
+            answer_ms: AtomicU64::new(0),
             reply_ms: AtomicU64::new(0),
         }
     }
@@ -1046,6 +1050,23 @@ impl TurnActivityTracker {
     /// The agent wrote output just now: a stdout line or a protocol frame.
     pub fn note_output(&self) {
         self.output_ms.store((self.clock)(), Ordering::Relaxed);
+    }
+
+    /// The harness answered a prompt with something just now (see `answer_ms`).
+    pub fn note_answer(&self) {
+        self.answer_ms.store((self.clock)(), Ordering::Relaxed);
+    }
+
+    /// A new prompt takes the place of ones the harness never answered: the pass is timed from it, so the silence
+    /// watch (`first_answer_watch`) waits for an answer to this prompt, not the old ones.
+    pub fn restart_pass_clock(&self) {
+        let now = (self.clock)();
+        self.inner.lock().unwrap().pass_started_ms = now;
+    }
+
+    /// When the harness last answered a prompt with something (unix ms), if it has.
+    pub fn last_answer_ms(&self) -> Option<i64> {
+        stamp_ms(self.answer_ms.load(Ordering::Relaxed))
     }
 
     /// The user's answer to a parked question or permission request was

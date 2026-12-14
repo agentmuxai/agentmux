@@ -10,6 +10,7 @@
 
 import type { ActivityStatus } from "./activity-types";
 import type { ToolNode } from "./types";
+import { t } from "@/app/i18n/i18n";
 
 export interface ToolStatusInfo {
     /** The row's status glyph. */
@@ -25,13 +26,13 @@ export interface ToolStatusInfo {
 }
 
 export const TOOL_STATUS: Record<ToolNode["status"], ToolStatusInfo> = {
-    running: { icon: "⏳", label: "running", activity: "running", active: true, dismissed: false },
+    running: { icon: "⏳", get label() { return t("swarm.background.running"); }, activity: "running", active: true, dismissed: false },
     // Cut off or never actually ran long: not a failure signal, the same
     // bucket as subagent-adapter.ts's "abandoned" → "stopped".
-    pending_approval: { icon: "⚠", label: "awaiting approval", activity: "stopped", active: true, dismissed: false },
-    awaiting_answer: { icon: "❓", label: "awaiting answer", activity: "stopped", active: false, dismissed: false },
-    success: { icon: "✓", label: "ok", activity: "done", active: false, dismissed: false },
-    failed: { icon: "✗", label: "failed", activity: "error", active: false, dismissed: false },
-    denied: { icon: "⊘", label: "denied", activity: "stopped", active: false, dismissed: true },
-    canceled: { icon: "⏹", label: "canceled", activity: "stopped", active: false, dismissed: true },
+    pending_approval: { icon: "⚠", get label() { return t("toolStatus.awaitingApproval"); }, activity: "stopped", active: true, dismissed: false },
+    awaiting_answer: { icon: "❓", get label() { return t("toolStatus.awaitingAnswer"); }, activity: "stopped", active: false, dismissed: false },
+    success: { icon: "✓", get label() { return t("toolStatus.ok"); }, activity: "done", active: false, dismissed: false },
+    failed: { icon: "✗", get label() { return t("swarm.background.failed"); }, activity: "error", active: false, dismissed: false },
+    denied: { icon: "⊘", get label() { return t("toolStatus.denied"); }, activity: "stopped", active: false, dismissed: true },
+    canceled: { icon: "⏹", get label() { return t("toolStatus.canceled"); }, activity: "stopped", active: false, dismissed: true },
 };

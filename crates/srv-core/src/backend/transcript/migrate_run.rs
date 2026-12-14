@@ -55,9 +55,15 @@ pub fn history_proved() -> bool {
 /// it could not prove, takes the mark away; a dry run never sets it. An empty store (a new install)
 /// settles at its first pass.
 pub fn record_pass(summary: &Summary, copies: Option<&copies::Summary>) {
+    record_pass_in(&PROVED, summary, copies, super::damage::damaged_count());
+}
+
+/// [`record_pass`] against a mark and a damaged-zone count of the caller's own, so a test of the rule does not depend on
+/// the process-wide mark or on what other tests have marked damaged.
+fn record_pass_in(mark: &AtomicBool, summary: &Summary, copies: Option<&copies::Summary>, damaged_zones: usize) {
     // `None` is "no shared store to compare with" (the copy is then the only record), never a pass that could not run:
     // a pass that could not list the blocks or was stopped reports that in its summary (see `copies::pass`).
-    PROVED.store(proves(summary, copies, super::damage::damaged_count()), Ordering::Relaxed);
+    mark.store(proves(summary, copies, damaged_zones), Ordering::Relaxed);
 }
 
 /// Whether a pass proves the history. A zone marked damaged is one the store could not be read or written for:
@@ -248,18 +254,19 @@ mod tests {
     #[test]
     fn the_mark_follows_the_latest_pass() {
         let clean = Summary { zones: 1, already_compact: 1, ..Summary::default() };
-        record_pass(&Summary { failed: 1, ..clean.clone() }, None);
-        assert!(!history_proved());
-        record_pass(&clean, None);
-        assert!(history_proved());
+        let mark = AtomicBool::new(false);
+        record_pass_in(&mark, &Summary { failed: 1, ..clean.clone() }, None, 0);
+        assert!(!mark.load(Ordering::Relaxed));
+        record_pass_in(&mark, &clean, None, 0);
+        assert!(mark.load(Ordering::Relaxed));
         let copies_failed = copies::Summary { failed: 1, ..copies::Summary::default() };
-        record_pass(&clean, Some(&copies_failed));
-        assert!(!history_proved(), "a copy that failed its check takes the mark away");
+        record_pass_in(&mark, &clean, Some(&copies_failed), 0);
+        assert!(!mark.load(Ordering::Relaxed), "a copy that failed its check takes the mark away");
         let copies_waiting = copies::Summary { blocks: 2, waiting: 1, ..copies::Summary::default() };
-        record_pass(&clean, Some(&copies_waiting));
-        assert!(!history_proved(), "a copy left for later (damaged, stopped, in use) takes the mark away");
-        record_pass(&clean, Some(&copies::Summary { blocks: 2, deleted: 2, ..copies::Summary::default() }));
-        assert!(history_proved(), "settled copies leave it set");
+        record_pass_in(&mark, &clean, Some(&copies_waiting), 0);
+        assert!(!mark.load(Ordering::Relaxed), "a copy left for later (damaged, stopped, in use) takes the mark away");
+        record_pass_in(&mark, &clean, Some(&copies::Summary { blocks: 2, deleted: 2, ..copies::Summary::default() }), 0);
+        assert!(mark.load(Ordering::Relaxed), "settled copies leave it set");
     }
 
     #[test]
@@ -268,8 +275,9 @@ mod tests {
         assert!(proves(&clean, None, 0));
         assert!(!proves(&clean, None, 1), "a zone marked damaged proves nothing, whatever the pass found");
         assert!(!proves(&clean, Some(&copies::Summary { waiting: 1, ..copies::Summary::default() }), 0));
-        record_pass(&Summary { dry_run: true, ..clean }, None);
-        assert!(!history_proved(), "a dry run never sets it");
+        let mark = AtomicBool::new(true);
+        record_pass_in(&mark, &Summary { dry_run: true, ..clean }, None, 0);
+        assert!(!mark.load(Ordering::Relaxed), "a dry run never sets it, and takes a mark away");
     }
 
     #[test]

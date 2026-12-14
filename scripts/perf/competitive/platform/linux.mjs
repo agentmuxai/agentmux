@@ -21,7 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(here, "linux", "probe.py");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts. */
-export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
+export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "agy", "opencode", "copilot", "hermes"];
 
 /** Clock ticks a second in /proc (USER_HZ), 100 on every mainstream Linux build. */
 const CLK_TCK = 100;
@@ -156,7 +156,7 @@ export function createLinuxDriver({ proc = realProc, exec = execProgram, now = (
                 before = after;
             }
             const busy = busyReason(samples, maxLoadPct);
-            return busy ? { ok: false, reason: busy } : { ok: true, reason: null };
+            return busy ? { ok: false, reason: busy, retry: true } : { ok: true, reason: null };
         },
 
         /** Runs the host's own cold-start step (`coldCommand`: a program and its arguments, set by the custodian), or throws when it has none. */

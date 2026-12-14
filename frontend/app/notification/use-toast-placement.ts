@@ -34,13 +34,15 @@ export function naturalHeight(stack: HTMLElement): number {
 
 /**
  * Whether a marked block is on screen, where a toast could cover it. A window tab that is not the displayed one stays
- * laid out and hides with `visibility` (workspace/window-tab-visibility.ts), as does a pane's tab that is not in front:
- * the composer of an agent pane there has a place in the window and nothing to cover. Counted, it lifted the stack
- * clear of blocks nobody could see, up to the middle of the window.
+ * laid out and hides with `opacity: 0` (workspace/window-tab-visibility.ts), and a pane's tab that is not in front
+ * with `visibility`: the composer of an agent pane there has a place in the window and nothing to cover. Counted, it
+ * lifted the stack clear of blocks nobody could see, up to the middle of the window.
  */
 export function isShown(el: Element): boolean {
-    if (typeof el.checkVisibility === "function") return el.checkVisibility({ checkVisibilityCSS: true });
-    return getComputedStyle(el).visibility !== "hidden";
+    if (typeof el.checkVisibility === "function") {
+        return el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true, visibilityProperty: true, opacityProperty: true } as CheckVisibilityOptions);
+    }
+    return getComputedStyle(el).visibility !== "hidden" && el.closest("[data-window-tab-hidden]") == null;
 }
 
 /** The stack's distance from the window's right edge, in real pixels. */

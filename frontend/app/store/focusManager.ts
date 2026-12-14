@@ -180,17 +180,6 @@ class FocusManager {
     }
 }
 
-/**
- * Put the caret in `blockId`'s default focus target — the view's
- * `giveFocus()`, else the block's hidden dummy input — UNLESS the user
- * already put it in a text-entry control inside that block. The single
- * implementation behind every "focus this pane" path (`refocusNode()` above,
- * block-component-registry's `refocusNode(blockId)`, block.tsx's click
- * handler) so they can't drift apart again: the reducer-driven path added by
- * #3519 was missing the "already focused within" check the click handler
- * had, and ate the first click on any input in an unselected pane
- * (SPEC_PANE_CLICK_THROUGH_INPUT_FOCUS_2026_09_23.md).
- */
 /** Bumped by every focus action, so a focus deferred past a frame can tell that a later one already ran. */
 let focusActionEpoch = 0;
 
@@ -216,6 +205,17 @@ export function focusBlockAfterShown(blockId: string, stillThere: () => boolean)
     };
 }
 
+/**
+ * Put the caret in `blockId`'s default focus target — the view's
+ * `giveFocus()`, else the block's hidden dummy input — UNLESS the user
+ * already put it in a text-entry control inside that block. The single
+ * implementation behind every "focus this pane" path (`refocusNode()` above,
+ * block-component-registry's `refocusNode(blockId)`, block.tsx's click
+ * handler) so they can't drift apart again: the reducer-driven path added by
+ * #3519 was missing the "already focused within" check the click handler
+ * had, and ate the first click on any input in an unselected pane
+ * (SPEC_PANE_CLICK_THROUGH_INPUT_FOCUS_2026_09_23.md).
+ */
 export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
     focusActionEpoch++;
     cancelFocusRetry();

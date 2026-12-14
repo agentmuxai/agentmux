@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { Block, resolveEffectiveViewType } from "@/app/block/block";
 import { PaneLeafChrome } from "@/app/tab/pane-leaf-chrome";
 import { PinnedPaneDisplayed } from "@/app/workspace/pinned-pane-displayed";
@@ -65,7 +66,7 @@ const paneCloseProbe: PaneCloseProbe = {
         (await RpcApi.AgentProcessListCommand(TabRpcClient, { block_id: blockId })).processes.length,
     name: (blockId) => {
         const meta = MOS.getObjectValue<MuxObj>(MOS.makeORef("block", blockId))?.meta;
-        return (meta?.["agentName"] as string) || (meta?.["agentId"] as string) || "An agent";
+        return (meta?.["agentName"] as string) || (meta?.["agentId"] as string) || t("browser.attention.anAgent");
     },
 };
 
@@ -73,7 +74,7 @@ const paneCloseProbe: PaneCloseProbe = {
 function notKept(why: string): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Not closed",
+        title: t("tabContent.notClosed"),
         message: why,
         timestamp: new Date().toISOString(),
         type: "info",
@@ -122,7 +123,7 @@ async function onNodeDelete(data: TabLayoutData) {
         pushFlashError({
             id: "",
             icon: "triangle-exclamation",
-            title: "Couldn't fully close the pane",
+            title: t("tabContent.closeFailed"),
             message: String(err),
             expiration: Date.now() + 10_000,
         });
@@ -263,7 +264,7 @@ function TabContent(props: { tabId: string }): JSX.Element {
             <TmuxLinkBanner meta={s.tabData()?.meta} />
             <Show
                 when={s.tabData() != null}
-                fallback={<CenteredDiv>Tab Not Found</CenteredDiv>}
+                fallback={<CenteredDiv>{t("tabContent.notFound")}</CenteredDiv>}
             >
                 <Show
                     when={s.isEmpty()}
@@ -315,7 +316,7 @@ function EmptyTabIdentity(): JSX.Element {
                 <div>{getUserName()}@{getHostName()}</div>
                 <Show when={version}>
                     <div>
-                        v{version}
+                        {t("tabContent.version", { version })}
                         <Show when={buildLabel}>{" "}({buildLabel})</Show>
                     </div>
                 </Show>

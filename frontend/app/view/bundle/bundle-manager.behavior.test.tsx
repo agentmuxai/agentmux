@@ -122,7 +122,7 @@ function view(label: string) {
     const rail = document.querySelector(".bundle-view-rail");
     const detail = document.querySelector(".bundle-view-detail");
     log(`  showing: ${detail ? "detail" : rail ? "list" : "nothing"}${document.querySelector("[aria-label]") ? "" : ""}`);
-    const back = Array.from(document.querySelectorAll("button")).find((b) => /Bundles/.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+    const back = Array.from(document.querySelectorAll("button")).find((b) => /Instruction sets/.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     log(`  back: ${back ? `"${back.textContent}"` : "-"}`);
     const err = document.querySelector(".bundle-view-error");
     if (err) log(`  error: ${err.textContent}`);
@@ -177,11 +177,11 @@ describe("BundleManager behavior", () => {
         view("list");
         click(item("Blank"));
         view("the blank bundle");
-        click(button(/^Bundles$|Bundles/));
+        click(button(/^Instruction sets$|Instruction sets/));
         view("back");
         click(item("Global kit"));
         view("the global bundle");
-        click(button(/^Bundles$|Bundles/));
+        click(button(/^Instruction sets$|Instruction sets/));
         click(item("Review kit"));
         view("a normal bundle");
         await snapshot("list-detail");
@@ -189,7 +189,7 @@ describe("BundleManager behavior", () => {
 
     it("creates a bundle: the fields, the provider hint, validation and save", async () => {
         await mount();
-        click(button(/New Bundle/));
+        click(button(/New instruction set/));
         view("new form");
         type(field("bundle-view-input", 0), "  ");
         view("blank name: Save and Validate disabled");
@@ -232,10 +232,10 @@ describe("BundleManager behavior", () => {
         click(button(/^Cancel$/));
         view("cancelled: the read-only view is back");
         click(button(/^Edit$/));
-        click(button(/Bundles/));
+        click(button(/Instruction sets/));
         view("back from the form");
-        click(button(/New Bundle/));
-        click(button(/Bundles/));
+        click(button(/New instruction set/));
+        click(button(/Instruction sets/));
         view("back from a new form");
         click(item("Blank"));
         log(`edit button for blank: ${button(/^Edit$/) ? "present" : "-"}`);
@@ -256,7 +256,7 @@ describe("BundleManager behavior", () => {
         click(Array.from(document.querySelectorAll("button")).filter((b) => /^Delete$/.test(b.textContent ?? "")).at(-1));
         await flush();
         view("after confirming");
-        click(button(/Import Bundle/));
+        click(button(/Import instruction set/));
         await flush();
         log(`opened kind=${opened?.kind}`);
         opened.onPreviewed("/tmp/a.abf", { content_digest: "abc" });

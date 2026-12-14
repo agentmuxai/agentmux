@@ -7,6 +7,7 @@
 // committing clicks along (crates/srv/src/server/browser_site_permissions.rs).
 
 import { Button, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -43,13 +44,13 @@ function KindBoxes(props: { kinds: readonly string[]; on: readonly string[]; dis
 
 function PermissionRow(props: { s: AgentSiteGrantsState; d: Grants; row: SitePermissionRow }): JSX.Element {
     const { s, d, row } = props;
-    const who = () => `${s.nameOfSlug(row.agent)} on ${siteLabel(row.site)}`;
+    const who = () => t("settingsPermissions.who", { agent: s.nameOfSlug(row.agent), site: siteLabel(row.site) });
     return (
         <li class="agent-site-grant">
             <div class="agent-site-grant-who">
                 <span class="agent-site-grant-agent">{s.nameOfSlug(row.agent)}</span>
                 <span class="agent-site-grant-site">{siteLabel(row.site)}</span>
-                <span class="agent-site-grant-when">allowed {ago(Math.floor(row.granted_at_ms / 1000), s.now())}</span>
+                <span class="agent-site-grant-when">{t("settingsPermissions.allowed", { when: ago(Math.floor(row.granted_at_ms / 1000), s.now()) })}</span>
             </div>
             <KindBoxes
                 kinds={d().permission_kinds}
@@ -70,10 +71,10 @@ function PermissionRow(props: { s: AgentSiteGrantsState; d: Grants; row: SitePer
             />
             <Button
                 disabled={s.busy()}
-                aria-label={`Revoke the page permissions of ${who()}`}
+                aria-label={t("settingsPermissions.revokeAria", { who: who() })}
                 onClick={() => s.run("revoke it", () => RpcApi.BrowserGrantsPermissionRevokeCommand(TabRpcClient, { id: row.id }))}
             >
-                Revoke
+                {t("settingsPermissions.revoke")}
             </Button>
         </li>
     );
@@ -99,7 +100,7 @@ function AddPermission(props: { s: AgentSiteGrantsState; d: Grants }): JSX.Eleme
         <div class="agent-site-grants-add">
             <TextInput
                 detached
-                aria-label="Site for page permissions"
+                aria-label={t("settingsPermissions.siteAria")}
                 placeholder="meet.example.com"
                 value={site()}
                 onInput={(e) => setSite(e.currentTarget.value)}
@@ -110,14 +111,14 @@ function AddPermission(props: { s: AgentSiteGrantsState; d: Grants }): JSX.Eleme
             <KindBoxes
                 kinds={d().permission_kinds}
                 on={kinds()}
-                label="the new site"
+                label={t("settingsPermissions.newSite")}
                 onToggle={(kind, on) => setKinds((k) => withKind(k, kind, on))}
             />
             <Button disabled={!ready()} onClick={() => add()}>
-                Allow on this site
+                {t("settingsPermissions.allowHere")}
             </Button>
             <Show when={!s.picked()}>
-                <span class="setting-devices-empty">Choose an agent above first.</span>
+                <span class="setting-devices-empty">{t("settingsPermissions.chooseAbove")}</span>
             </Show>
         </div>
     );
@@ -127,22 +128,14 @@ function AddPermission(props: { s: AgentSiteGrantsState; d: Grants }): JSX.Eleme
 export function PermissionsBody(props: { s: AgentSiteGrantsState; d: Grants }): JSX.Element {
     return (
         <div class="agent-site-permissions">
-            <h4 class="agent-site-permissions-title">Page permissions</h4>
-            <div class="setting-devices-description">
-                Sites where a page may use the camera, the microphone, the location or notifications in a pane an agent drives, without a
-                countdown each time, until you revoke it. Each is a row of its own: it does not let the agent make committing clicks. Every
-                first use in a pane is in the Audit view. Without a row, the page's request is held and filed for you to veto.
-            </div>
-            <div class="setting-devices-description">
-                Make accounts lets the agent create an account on the site with a password the Vault makes, without asking each time. The
-                ten-second countdown with Stop still shows, every account is in the Vault's Activity, and you set it by answering Always
-                when the agent asks.
-            </div>
+            <h4 class="agent-site-permissions-title">{t("settingsPermissions.title")}</h4>
+            <div class="setting-devices-description">{t("settingsPermissions.description")}</div>
+            <div class="setting-devices-description">{t("settingsPermissions.makeAccounts")}</div>
             <Show
                 when={props.d().permissions.length > 0}
-                fallback={<div class="setting-devices-empty">No site has a standing page permission. Each request is asked in the pane.</div>}
+                fallback={<div class="setting-devices-empty">{t("settingsPermissions.none")}</div>}
             >
-                <ul class="agent-site-grants-list" aria-label="Page permissions">
+                <ul class="agent-site-grants-list" aria-label={t("settingsPermissions.listAria")}>
                     <For each={props.d().permissions}>{(row) => <PermissionRow s={props.s} d={props.d} row={row} />}</For>
                 </ul>
             </Show>

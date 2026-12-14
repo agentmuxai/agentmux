@@ -21,7 +21,7 @@ focusWhenRendered input ""
       <div class="bundle-view-provider-instruction-warn">
         "Provider key cannot be empty."
         "This row will not be saved until you name it."
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="">
     <datalist id="abf-known-providers">
       <option value="alpha">
       <option value="mid">
@@ -38,7 +38,7 @@ onChange {"claude":" be brief \n"}
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="  claude ">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value=" be brief \n">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value=" be brief \n">
     <datalist id="abf-known-providers">
       <option value="alpha">
       <option value="mid">
@@ -58,13 +58,13 @@ onChange {"claude":" be brief \n","codex":"be thorough"}
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="  claude ">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value=" be brief \n">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value=" be brief \n">
     <div class="bundle-view-provider-instruction-row">
       <div class="bundle-view-provider-instruction-head">
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="codex">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="be thorough">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="be thorough">
     <datalist id="abf-known-providers">
       <option value="alpha">
       <option value="mid">
@@ -83,7 +83,7 @@ onChange {"codex":"be thorough"}
         <input data-stand="TextInput" data-variant="plain" class="bundle-view-input" list="abf-known-providers" placeholder="Provider (e.g. claude)" data-value="codex">
         <span data-stand="Button" class="bundle-view-provider-instruction-remove" data-title="Remove this provider override">
           "Remove"
-      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this bundle runs on this provider." data-value="be thorough">
+      <textarea data-stand="TextArea" data-variant="plain" class="bundle-view-textarea" rows="5" placeholder="Instructions used only when this instruction set runs on this provider." data-value="be thorough">
     <datalist id="abf-known-providers">
       <option value="alpha">
       <option value="mid">

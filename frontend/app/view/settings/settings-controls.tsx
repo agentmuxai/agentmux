@@ -11,6 +11,7 @@ import { reportSave, saveResult } from "./settings-saved";
 import { DESCRIPTION_KEYS } from "./settings-model";
 import { placeText } from "@/app/deeplinks/place-markup";
 import { PlaceText } from "@/app/element/PlaceLink";
+import { hasSettingMarkup, plainSettingText, SettingText } from "./settings-markup";
 
 // Settings' controls, built on the shared line-style set in element/ui/
 // (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md §8, PR 2). The names
@@ -48,7 +49,10 @@ function SavedFlag(p: { settingKey: string }): JSX.Element {
 /** A setting's own description with its place links drawn (R17), when it is the one its index entry gives. */
 function linkedDescription(id: string | undefined, description: string | undefined): JSX.Element | undefined {
     const key = id ? DESCRIPTION_KEYS.get(id) : undefined;
-    if (!key || description === undefined || !t(key).includes("<place")) return description;
+    if (!key || description === undefined) return description;
+    // Its marked values and cautions (settings-markup.tsx), drawn as such; the plain text is what the index holds.
+    if (hasSettingMarkup(t(key))) return description === plainSettingText(placeText(key)) ? <SettingText text={t(key)} /> : description;
+    if (!t(key).includes("<place")) return description;
     return description === placeText(key) ? <PlaceText k={key} /> : description;
 }
 
@@ -265,10 +269,10 @@ export function MaskedKeyField(p: {
                     />
                     <div class="setting-masked-key-actions">
                         <Show when={hasValue()}>
-                            <Button onClick={cancel}>Cancel</Button>
+                            <Button onClick={cancel}>{t("settingsControls.cancel")}</Button>
                         </Show>
                         <Button tone="accent" disabled={p.disabled || !draft().trim()} onClick={save}>
-                            Save
+                            {t("settingsControls.save")}
                         </Button>
                     </div>
                 </div>
@@ -277,7 +281,7 @@ export function MaskedKeyField(p: {
             <div class="setting-masked-key setting-masked-key--locked">
                 <span class="setting-masked-key-dots">••••••••</span>
                 <Button disabled={p.disabled} onClick={() => setReplacing(true)}>
-                    Replace
+                    {t("settingsControls.replace")}
                 </Button>
             </div>
         </Show>
@@ -308,15 +312,15 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
             <For each={keys()}>
                 {(k) => (
                     <div class="setting-kv-row">
-                        <TextInput detached class="setting-kv-key" aria-label="Name" value={k} disabled />
+                        <TextInput detached class="setting-kv-key" aria-label={t("settingsControls.envName")} value={k} disabled />
                         <TextInput
                             detached
                             class="setting-kv-val"
-                            aria-label={`Value of ${k}`}
+                            aria-label={t("settingsControls.envValueOf", { name: k })}
                             value={p.value[k] ?? ""}
                             onBlur={(e) => updateEntry(k, e.currentTarget.value)}
                         />
-                        <CloseButton label={`Remove ${k}`} tooltip={false} onClick={() => removeEntry(k)} />
+                        <CloseButton label={t("settingsControls.envRemove", { name: k })} tooltip={false} onClick={() => removeEntry(k)} />
                     </div>
                 )}
             </For>
@@ -324,7 +328,7 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                 <TextInput
                     detached
                     class="setting-kv-key"
-                    aria-label="New variable name"
+                    aria-label={t("settingsControls.envNewName")}
                     placeholder="KEY"
                     value={newKey()}
                     onInput={(e) => setNewKey(e.currentTarget.value)}
@@ -332,13 +336,13 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                 <TextInput
                     detached
                     class="setting-kv-val"
-                    aria-label="New variable value"
-                    placeholder="value"
+                    aria-label={t("settingsControls.envNewValue")}
+                    placeholder={t("settingsControls.envValuePlaceholder")}
                     value={newVal()}
                     onInput={(e) => setNewVal(e.currentTarget.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") addEntry(); }}
                 />
-                <IconButton icon="plus" tone="accent" label="Add environment variable" tooltip={false} onClick={addEntry} />
+                <IconButton icon="plus" tone="accent" label={t("settingsControls.envAdd")} tooltip={false} onClick={addEntry} />
             </div>
         </div>
     );

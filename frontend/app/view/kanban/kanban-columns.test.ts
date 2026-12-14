@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import {
     backlogGroups,
     checklistProgress,
@@ -146,6 +147,7 @@ describe("which column a task is in", () => {
 
 describe("a holder that can't work (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §4.3)", () => {
     const RESETS = new Date(2026, 9, 25, 19, 0).getTime();
+    const NOW = new Date(2026, 9, 24, 10, 0).getTime();
     const limited = (over: Partial<KanbanTask> = {}) =>
         task(1, "claimed", {
             holder: agent("Naki-2", "limited"),
@@ -158,8 +160,8 @@ describe("a holder that can't work (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §4.3
     it("says out of quota until the reset, or just out of quota with none, and puts the card in Needs you", () => {
         const t = limited();
         expect(columnOf(t)).toBe("needs");
-        expect(needsReason(t)).toMatch(/^out of quota until .*7:00/);
-        expect(needsReason(t)).toBe(quotaReason(RESETS));
+        expect(needsReason(t, NOW)).toBe(`out of quota until ${formatResetTime(RESETS, NOW)}`);
+        expect(needsReason(t, NOW)).toBe(quotaReason(RESETS, NOW));
         const noTime = limited({ holder_unavailable: { state: "limited", title: "", since_ms: 1 } });
         expect(needsReason(noTime)).toBe("out of quota");
         expect(quotaReason(null)).toBe("out of quota");

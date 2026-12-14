@@ -330,6 +330,18 @@ impl BindingInjector<'_> {
         };
         self.refuse_unisolated_dir(binding, &dir)?;
         env_vars.insert(config_dir_env_var.to_string(), dir.clone());
+        if resolve_provider_alias(&binding.provider) == "codex" {
+            // The sign-in is sealed at rest; unseal it for this run (and migrate a
+            // plaintext file from before this change). A failure never blocks the
+            // spawn: the CLI runs signed out and says so.
+            if let Err(e) = crate::identity::signin_seal::materialize(self.identity_store, "codex", &account.id, std::path::Path::new(&dir)) {
+                tracing::warn!(target: "identity", account = %account.id, error = %e, "sign-in: the sealed Codex sign-in could not be materialized");
+            }
+        }
+        if crate::identity::resolver::provider::account_is_optional(&binding.provider) {
+            // agy keeps its sign-in in the OS credential store unless told to use a file: with this the account's folder holds it.
+            env_vars.insert(crate::backend::agy_signin::FILE_STORAGE_VAR.to_string(), "1".to_string());
+        }
         // Canonicalized (#2377) — see `definition_provider`;
         // its provider is now canonical too, so
         // this must match it on the same terms.
@@ -606,6 +618,7 @@ pub(super) fn gate_unbound_provider(
     // so this only fires for the genuinely-unbound case (no double logs).
     if let Some(p) = def_provider {
         if matches!(provider_class(&p), Some(ProviderClass::OAuth { .. }))
+            && !crate::identity::resolver::provider::account_is_optional(&p)
             && !injected_oauth.contains(&p)
             // Canonicalized (codex P1 on PR #2377): `b.provider` is the raw
             // DB value and may still be a legacy alias even though `p` is
@@ -650,8 +663,13 @@ mod tests {
 
     /// A Claude agent in a pane, with an instance and no account bound.
     fn unbound_claude_agent(store: &Store, block_id: &str) -> AgentInstance {
+        unbound_agent(store, block_id, "claude")
+    }
+
+    /// An agent of `provider` in a pane, with an instance and no account bound.
+    fn unbound_agent(store: &Store, block_id: &str, provider: &str) -> AgentInstance {
         use crate::backend::obj::{Block, MetaMapType};
-        let mut def = crate::backend::storage::agents::test_agent_def("def-route", "Routed", "claude", "host", 1, "");
+        let mut def = crate::backend::storage::agents::test_agent_def("def-route", "Routed", provider, "host", 1, "");
         store.agent_def_insert(&mut def).unwrap();
         let mut meta = MetaMapType::new();
         meta.insert("view".to_string(), serde_json::json!("agent"));
@@ -661,6 +679,17 @@ mod tests {
         let instance = crate::backend::storage::agents::test_agent_instance("inst-route", "def-route", block_id, 0);
         store.instance_create(&instance).unwrap();
         instance
+    }
+
+    /// agy takes accounts, but an agent with none bound still starts on the machine's own sign-in (task #49920).
+    #[test]
+    fn an_agy_agent_with_no_account_is_not_stopped_by_the_gate_and_gets_nothing_injected() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        unbound_agent(&store, "block-agy-gate", "agy");
+        let mut env = HashMap::new();
+        let gated = super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-agy-gate", &mut env);
+        assert_eq!(gated, Ok(()), "no account is needed: {gated:?}");
+        assert!(env.is_empty(), "nothing of an account is set, so agy keeps the machine's sign-in: {env:?}");
     }
 
     #[test]

@@ -9,6 +9,7 @@
 
 import { CloseButton } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 import { createMemo, Show, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
 import { containerLine } from "./atlas-card-facts";
@@ -52,15 +53,15 @@ function OrphanNode(props: {
             data-testid="atlas-orphan"
             data-container={o().state}
             {...hostAttrs(props.host, props.ring)}
-            aria-label={`${o().name}, ${o().helper ?? "a container no agent uses"}, ${o().state}${onHost(props.host)}`}
-            {...tip(`${o().helper ?? "A container no agent uses"}, ${containerLine(o())}${onHost(props.host)}`)}
+            aria-label={`${o().name}, ${o().helper ?? t("atlas.orphan.ariaNoAgent")}, ${o().state}${onHost(props.host)}`}
+            {...tip(`${o().helper ?? t("atlas.orphan.tipNoAgent")}, ${containerLine(o())}${onHost(props.host)}`)}
         >
             <span class="atlas-node__top">
                 <i class="fa-solid fa-box atlas-node__kind" aria-hidden="true" />
                 <span class="atlas-node__name">{o().name}</span>
                 <HostLabel style={props.host} />
             </span>
-            <span class="atlas-node__sub">{o().helper ?? "No agent"} · {o().state}</span>
+            <span class="atlas-node__sub">{o().helper ?? t("atlas.orphan.noAgent")} · {o().state}</span>
         </div>
     );
 }
@@ -101,12 +102,12 @@ export function ExtraNodes(props: {
 function OrphanRows(props: { orphan: AtlasOrphan }): JSX.Element {
     return (
         <>
-            <dt>State</dt>
+            <dt>{t("atlas.card.state")}</dt>
             <dd>{containerLine(props.orphan)}</dd>
-            <dt>Image</dt>
+            <dt>{t("atlas.card.image")}</dt>
             <dd>{props.orphan.image}</dd>
-            <dt>Agent</dt>
-            <dd>{props.orphan.helper ?? "None: no agent of this machine uses it."}</dd>
+            <dt>{t("atlas.card.agent")}</dt>
+            <dd>{props.orphan.helper ?? t("atlas.orphan.noneUses")}</dd>
         </>
     );
 }
@@ -118,7 +119,7 @@ export function ExtraCard(props: { graph: AtlasGraph; selected: string | null; o
     return (
         <Show when={name()}>
             {(title) => (
-                <aside class="atlas-card" data-testid="atlas-card" aria-label={`${title()} details`}>
+                <aside class="atlas-card" data-testid="atlas-card" aria-label={t("atlas.card.aria", { name: title() })}>
                     <header class="atlas-card__head">
                         <i class="fa-solid fa-box atlas-node__kind" aria-hidden="true" />
                         <strong class="atlas-card__name">{title()}</strong>

@@ -3,9 +3,8 @@
 //
 // Seats in the Swarm (swarm-seats.tsx; docs/specs/SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4).
 
-// The badge sits right after the name (the row's rule for a name with a badge, in swarm-view.scss, keeps the
-// name from growing). The row lays out the badge's slot; the slot's margin keeps the row's other chips at the
-// row's end.
+// The badge sits right after the name, in the row's chip group (`.swarm-row-chips`, swarm-view.scss): the name
+// and the badges flow on the row's line and wrap only when the row is too narrow for them.
 //
 // The badge fills its slot and is cut with an ellipsis as the slot narrows, down to about three letters.
 // Narrower than that it is not shown at all, never as a stub of its padding: the slot is one line high and
@@ -22,7 +21,6 @@
     // line, `lh` was a few px taller than the tag's line and the pill stretched taller than its label, with a band
     // under it (Kanban #49548). The badge is the row's LAN and OS chips' size, so the three read as one kind of chip.
     height: calc(1lh + 2px);
-    margin-right: auto;
     overflow: hidden;
     font-size: var(--text-2xs);
     line-height: var(--leading-tight);

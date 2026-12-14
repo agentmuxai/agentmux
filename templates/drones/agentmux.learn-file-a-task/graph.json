@@ -1,0 +1,20 @@
+{
+  "nodes": [
+    {
+      "id": "file",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "task",
+        "label": "File the task",
+        "title": "{{param.title}}",
+        "body": "Filed by a drone that you started with the Run button.",
+        "target": "{{param.target}}",
+        "dedupe": "agentmux.learn-file-a-task:{{param.title}}"
+      }
+    }
+  ],
+  "edges": []
+}

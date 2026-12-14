@@ -23,6 +23,7 @@
 
 import { estimateTokenCount } from "@/util/format-count";
 import type { MemoryReinjectionNode } from "../../agent-model/types";
+import { t } from "@/app/i18n/i18n";
 
 export interface MemoryEntryInput {
     label: string;
@@ -233,7 +234,7 @@ export function parseReinjectionMessage(
         // Global sections are joined by `\n\n---\n\n`, Personal entries by `\n---\n`.
         const chunks = match[1].split(/\n\n---\n\n|\n---\n/).filter((c) => c.trim().length > 0);
         return chunks.map((body, i) => ({
-            label: `Entry ${i + 1}`,
+            get label() { return t("memoryReinjection.entry", { n: String(i + 1) }); },
             source: label,
             tokens: estimateTokenCount(body),
             sizeBytes: body.length,

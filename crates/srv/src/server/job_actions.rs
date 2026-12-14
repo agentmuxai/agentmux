@@ -61,7 +61,7 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                 Err(e) => ActionOutcome::Failed(e),
             }
         }
-        Ok(Action::Drone { drone_id }) => {
+        Ok(Action::Drone { drone_id, run_on }) => {
             // A drone run can spend (its Agent blocks) and a timer repeats it. Until
             // an agent's drone job gets a notice with a veto window and run limits,
             // only the person's runs (a temporary gate, not a rule).
@@ -75,6 +75,10 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                 Ok(trigger) => trigger,
                 Err(e) => return ActionOutcome::Failed(e),
             };
+            // On another machine: its own drone of this one's name, followed here (Drone spec §3.3).
+            if let Some(run_on) = run_on {
+                return super::drone_run_on::start(state, &job, run_id, &drone_id, &run_on, trigger).await;
+            }
             let cap = state.cron_scheduler.runs().map(|l| l.run_cap_usd(&job));
             match super::drone_handlers::start_job_drone_run(state, &drone_id, trigger, (run_id, cap)).await {
                 Ok(_) => ActionOutcome::Drone,

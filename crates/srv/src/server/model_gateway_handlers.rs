@@ -11,7 +11,8 @@
 
 use super::model_gateway_bedrock as bedrock_chat;
 use super::*;
-use crate::backend::model_gateway::{bedrock, cap, catalog, launch, request as gw, spend, token, usage::UsageTap};
+use crate::agents::types::TokenCounts;
+use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, null_counts, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
@@ -69,6 +70,19 @@ pub(super) fn served_body(request: &[u8], chosen: &str, route: &catalog::Route) 
     gw::with_served_model(request, chosen, |named| route.model(named).is_some())
 }
 
+/// The body a route is sent on `tail` (Bedrock's has its own steps), and the model the answer is counted at.
+fn body_for(route: &'static catalog::Route, tail: &str, chosen: &'static catalog::Model, request: &[u8]) -> (Vec<u8>, &'static catalog::Model) {
+    let serves = |named: &str| route.model(named).is_some();
+    // Chat Completions and Responses: the body is made safe to send, and what is counted is the model it then names.
+    let sent = match tail {
+        gw::CHAT_PATH => gw::chat_body(request, chosen.id, serves),
+        gw::RESPONSES_PATH => gw::responses_body(request, chosen.id, serves),
+        _ => return (served_body(request, chosen.id, route), chosen),
+    };
+    let counted = gw::named_model(&sent).and_then(|named| route.model(&named)).unwrap_or(chosen);
+    (sent, counted)
+}
+
 /// A header value marked sensitive, so no log of the request prints it.
 pub(super) fn sensitive(key: &str) -> header::HeaderValue {
     let mut value = header::HeaderValue::from_str(key).unwrap_or_else(|_| header::HeaderValue::from_static(""));
@@ -120,11 +134,15 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     if let Err(refused) = check_bound_peer(&state, &grant, &parts) {
         return refused;
     }
+    // A container agent's own server has no catalog entry: its address and key are the agent's, kept by srv.
+    if crate::backend::model_gateway::own_endpoint::is_own(&grant.route) {
+        return super::model_gateway_own::forward(&state, &grant, &route_id, &tail, &parts, body).await;
+    }
     let Some(route) = catalog::gateway_route(&route_id).filter(|r| r.id == grant.route) else {
         return denied(Some(&grant), &route_id, StatusCode::FORBIDDEN, "permission_error", "this token is not for that model route");
     };
-    if !gw::path_allowed(route.harness, &tail) {
-        return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the harness's own model paths");
+    if !gw::path_allowed(route.protocols, &tail) {
+        return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the model paths of this route");
     }
     // Bedrock's Messages path has no count call and no models list: a harness's question about either is answered here.
     if route.id == bedrock::ROUTE_ID && bedrock_chat::answered_here(&tail) {
@@ -171,13 +189,13 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             }
             (bedrock::with_profile_model(&served, profile), forwarded)
         }
-        Some(m) => (gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), m),
+        Some(m) => body_for(route, &tail, m, &bytes),
         None => {
             let model = catalog::key_route_price(&super::model_gateway_key::requested_model(&bytes));
             (bytes.to_vec(), model)
         }
     };
-    let request = gateway_client().request(parts.method, gw::upstream_url(route, &region, &tail, parts.uri.query())).headers(gw::forwarded_headers(&parts.headers));
+    let request = gateway_client().request(parts.method, gw::upstream_url(route, &region, &tail, parts.uri.query())).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), &tail));
     let request = if route.key_in_x_api_key() { request.header("x-api-key", sensitive(&key)) } else { request.bearer_auth(key.as_str()) };
     let upstream = request.body(bytes).send().await;
     let price_factor = if route.id == bedrock::ROUTE_ID { profile.price_factor() } else { 1.0 };
@@ -190,6 +208,13 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             Ok(response) => relay(response, &grant, model, price_factor),
             Err(answer) => answer,
         },
+        // A free model that has used its requests: one sentence that names the limit, not the provider's bare 429.
+        Ok(response) if model.is_free() && response.status() == StatusCode::TOO_MANY_REQUESTS => {
+            let reset = response.headers().get("x-ratelimit-reset").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<i64>().ok());
+            let said = free_limit::refusal(model.label, reset, agentmux_common::time::now_ms());
+            tracing::info!(agent = %grant.agent, model = model.id, "model gateway: a free model's request limit is reached");
+            refuse(StatusCode::TOO_MANY_REQUESTS, said.kind, &said.message)
+        }
         Ok(response) => relay(response, &grant, model, price_factor),
         Err(e) => {
             tracing::warn!(agent = %grant.agent, route = route.id, error = %e.without_url(), "model gateway: upstream unreachable");
@@ -200,7 +225,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
 
 /// The upstream's answer, streamed through a meter that reads its usage. `price_factor` is what the route's listed prices are
 /// multiplied by when the response has no charge of its own to count (Bedrock's `us` profile costs more).
-fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+pub(super) fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
     let status = response.status();
     let mut headers = HeaderMap::new();
     for (name, value) in response.headers() {
@@ -209,7 +234,46 @@ fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static cata
         }
     }
     let streaming = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
-    relay_body(status, headers, Box::pin(response.bytes_stream()), streaming, grant, model, price_factor)
+    let body: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>> = if streaming && null_counts::applies_to(&grant.route) {
+        Box::pin(WithoutNullCounts { inner: Box::pin(response.bytes_stream()), lines: null_counts::NullCounts::default(), ended: false })
+    } else {
+        Box::pin(response.bytes_stream())
+    };
+    relay_body(status, headers, body, streaming, grant, model, price_factor)
+}
+
+/// An OpenRouter stream with the `null` token counts of its `usage` taken out, which Grok refuses (`null_counts`).
+struct WithoutNullCounts {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
+    lines: null_counts::NullCounts,
+    ended: bool,
+}
+
+impl Stream for WithoutNullCounts {
+    type Item = Result<Bytes, reqwest::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            if self.ended {
+                return Poll::Ready(None);
+            }
+            match self.inner.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Ok(chunk))) => {
+                    let out = self.lines.push(&chunk);
+                    if !out.is_empty() {
+                        return Poll::Ready(Some(Ok(Bytes::from(out))));
+                    }
+                }
+                Poll::Ready(None) => {
+                    self.ended = true;
+                    let rest = self.lines.finish();
+                    return Poll::Ready((!rest.is_empty()).then(|| Ok(Bytes::from(rest))));
+                }
+                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
 }
 
 /// A body (the upstream's, or one made here from it) sent on through the meter. `streaming`: it is `text/event-stream`.
@@ -243,22 +307,38 @@ struct Metered {
 impl Metered {
     fn settle(&mut self) {
         let Some(tap) = self.tap.take() else { return };
-        let (tokens, answered, mut actual, split) = tap.finish_with_split();
-        if actual.is_none() && catalog::counts_like_key_route(&self.grant.route) {
-            // No provider charge on this route: count it at the real cache-write rates, never under.
-            actual = Some(catalog::key_route_cost(self.model, &tokens, split) * self.price_factor);
-        }
+        let (tokens, answered, actual) = used(&self.grant.route, self.model, self.price_factor, tap);
         if tokens.input + tokens.output + tokens.cache_read + tokens.cache_creation == 0 {
             return;
         }
-        let cost = spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, agentmux_common::time::now_ms());
-        crate::server::spend_watch::settled(&self.grant);
+        // An agent's own server has no bill AgentMux counts: its tokens are recorded at no price whatever the server reports as a
+        // charge, in the agent's day and not its session, and no cap is checked for it.
+        let own = crate::backend::model_gateway::own_endpoint::is_own(&self.grant.route);
+        let now = agentmux_common::time::now_ms();
+        let cost = if own {
+            spend::record_call(&self.grant.agent, &self.grant.route, self.model, &tokens, Some(0.0), now)
+        } else {
+            spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, now)
+        };
+        if !own {
+            crate::server::spend_watch::settled(&self.grant);
+        }
         tracing::info!(
             agent = %self.grant.agent, model = self.model.id, answered = answered.as_deref().unwrap_or(""),
             input = tokens.input, output = tokens.output, cache_read = tokens.cache_read, cost_usd = cost,
             "model gateway: response"
         );
     }
+}
+
+/// What a response used, the model that answered it, and what it is counted at where the price table is not enough: the
+/// provider's own charge, or on a route priced like the key route the real cache-write rates, never under.
+pub(super) fn used(route: &str, model: &catalog::Model, price_factor: f64, tap: UsageTap) -> (TokenCounts, Option<String>, Option<f64>) {
+    let (tokens, answered, mut actual, split) = tap.finish_with_split();
+    if actual.is_none() && catalog::counts_like_key_route(route) {
+        actual = Some(catalog::key_route_cost(model, &tokens, split) * price_factor);
+    }
+    (tokens, answered, actual)
 }
 
 impl Stream for Metered {

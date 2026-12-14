@@ -13,6 +13,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { PaneRow } from "../components/PaneRow";
 import { countdownText, dropCountdown, secondsLeft, useSensitiveCountdowns } from "./sensitive-pending";
+import { t } from "@/app/i18n/i18n";
 
 export const SensitiveBanner = (): JSX.Element => {
     const { open, release } = useSensitiveCountdowns();
@@ -45,14 +46,14 @@ export const SensitiveBanner = (): JSX.Element => {
                     actions={[
                         {
                             label: c.cancel_label,
-                            title: "Stop this from happening",
+                            title: t("sensitiveBanner.stopTitle"),
                             primary: true,
                             disabled: deciding() !== null,
                             onClick: () => decide(c.request_id, "veto"),
                         },
                         {
                             label: c.now_label,
-                            title: "Let it happen now, without waiting",
+                            title: t("sensitiveBanner.nowTitle"),
                             disabled: deciding() !== null,
                             onClick: () => decide(c.request_id, "approve_now"),
                         },

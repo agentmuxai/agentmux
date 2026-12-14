@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { failureToRow, isTransient, type FailureActions, type FailureViewState } from "./failure-accessory";
+import { failureToRow, isTransient, NOT_SIGNED_IN_TITLE, type FailureActions, type FailureViewState } from "./failure-accessory";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 
@@ -321,6 +321,13 @@ describe("auth row: pre-launch vs post-turn (PLAN_LOGIN_CTA_SURFACE_CONSOLIDATIO
 
     const authAction = (view: Partial<FailureViewState>) =>
         failureToRow(authFailure(), mkView(view), mkActions()).actions.find((a) => a.glyph === "🔑");
+
+    it('labels it "Log in" for a turn refused because the agent has no sign-in at all (Hermes with no provider), though a turn ran', () => {
+        const row = failureToRow(mkFailure({ code: "auth", title: NOT_SIGNED_IN_TITLE, retryable: false }), mkView({ turnAttempted: true }), mkActions());
+        expect(action(row, "Log in")).toBeDefined();
+        expect(action(row, "Login Again")).toBeUndefined();
+        expect(row.accent).toBe("active");
+    });
 
     it('labels the primary action "Login Again" when a turn was attempted', () => {
         expect(authAction({ turnAttempted: true })?.label).toBe("Login Again");

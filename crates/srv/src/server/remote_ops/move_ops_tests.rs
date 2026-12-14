@@ -543,7 +543,7 @@ async fn a_paid_route_the_offer_names_is_shown_to_the_person_and_kept_only_when_
     assert!(why.contains("not available here"), "{why}");
     // A route of the catalog whose key this computer does not hold is dropped and names the key to add.
     let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
-    let named = RouteRef { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string() };
+    let named = RouteRef { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string() };
     let RouteCall::Drop(why) = route_call(&state, Some(&named)) else { panic!("a route without its key is dropped") };
     assert!(why.contains(first.key_label), "the key to add is named: {why}");
     // Only a route the catalog has, short of its key, has a key to ask the person for.

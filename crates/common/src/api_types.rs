@@ -507,6 +507,10 @@ pub struct InjectRequest {
     /// an answer to a message that asked for none. Not part of any signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// What the sender asked of the message beyond its words (`Message` `kind`, `reply_within`, `expires_in`, `task`,
+    /// `thread`); absent when it asked for none. Boxed so a request that carries none stays small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Box<crate::message_terms::MessageTerms>>,
 }
 
 // ── Pane ──────────────────────────────────────────────────────────────────────

@@ -42,13 +42,14 @@ mod host_spawn;
 mod incidents;
 mod ipc;
 mod job_object;
-mod lan_firewall;
 mod logging;
 mod mem_supervisor;
 // OS toast presenter (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24). Started by the
 // Windows and Linux supervisors; macOS has no backend yet (§6.2).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod notify;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod old_appimages;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod old_versions;
 mod start_at_login;
@@ -92,6 +93,7 @@ mod splash_linux;
 mod splash_font;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod splash_text;
+mod logo_flip;
 mod splash_config;
 mod splash_core;
 mod splash_info;
@@ -145,7 +147,7 @@ fn suppress_os_crash_dialogs() {}
 fn main() {
     // `--version`/`-V` prints the version; `--verify-update`: the root helper of a .deb/.rpm upgrade
     // asks for a package to be checked against the signed manifest; `--updating-window`: see `updating_window`. Nothing else starts.
-    if let Some(code) = version_flag::run_if_requested(&launch_link::own_args()).or_else(|| verify_update::run_if_requested(&launch_link::own_args())).or_else(|| lan_firewall::run_if_requested(&launch_link::own_args())).or_else(|| updating_window::early(&launch_link::own_args())) {
+    if let Some(code) = version_flag::run_if_requested(&launch_link::own_args()).or_else(|| verify_update::run_if_requested(&launch_link::own_args())).or_else(|| agentmux_lan_firewall::run_if_requested(&launch_link::own_args())).or_else(|| updating_window::early(&launch_link::own_args())) {
         std::process::exit(code);
     }
     agentmux_common::dev_home_guard::refuse_or_continue_current_exe(); // a dev build by hand has no isolated home
@@ -185,7 +187,7 @@ fn main() {
     // Windows: the launcher keeps the handles CreateProcess gave it for srv and the host, so its
     // own access list matters as much as theirs. Linux and macOS have no such handle to take.
     #[cfg(windows)]
-    agentmux_common::process_hardening::deny_memory_access(false);
+    agentmux_common::process_hardening::deny_memory_access();
 
     // macOS: paint the splash FIRST, on the main thread, before any heavy work
     // — this is the whole reason the splash lives in the small fast launcher
@@ -527,6 +529,8 @@ fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_dir: &std::path::P
         agentmux_common::srv_binary::VERSION,
         data_dir,
     );
+    #[cfg(target_os = "linux")]
+    old_appimages::prune_when_healthy(agentmux_common::srv_binary::VERSION);
 }
 
 /// Show a modal error dialog before the launcher exits. Used for

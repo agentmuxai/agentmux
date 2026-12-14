@@ -12,24 +12,21 @@ import { isStopping } from "@/app/store/agent-pane-state/types";
 import { plausibleReading } from "@/app/store/agent-pane-state/context-reading";
 import { readPaneSummary } from "@/app/store/swarm-line";
 import { useTick } from "@/app/hook/useTick";
-import { clockTime } from "@/store/muxbus-delivery";
 import { Show, type JSX } from "solid-js";
 import { SensitiveBanner } from "../sensitive/SensitiveBanner";
 import { ShutdownPendingBanner } from "../shutdown/ShutdownPendingBanner";
-import { HeldInputPanel } from "../offline/HeldInputPanel";
+import { OfflineNotices } from "../offline/OfflineNotices";
 import { PaneRequestDock } from "../pane-requests/PaneRequestDock";
 import { compactionModelKey } from "../compaction-estimate";
 import { ActivityDock } from "./ActivityDock";
-import { AgentCredentialsRevokedChip } from "./AgentCredentialsRevokedChip";
 import { AgentDecisionPanel } from "./AgentDecisionPanel";
 import { AgentDisconnectedBanner } from "./AgentDisconnectedBanner";
 import { DesktopDrivingBar } from "./DesktopDrivingBar";
 import { AgentAuthPanel } from "./AgentDocumentView";
+import { AgentUnavailablePanel } from "../unavailable/AgentUnavailablePanel";
 import { AgentWorkingRow } from "./working-row";
-import { ApiRetryRow } from "./ApiRetryRow";
 import { AgentQuestionPanel } from "./AgentQuestionPanel";
 import { AgentSessionNotices } from "./AgentSessionNotices";
-import { AgentStoppedBanner } from "./AgentStoppedBanner";
 import { BackgroundSessionsStrip } from "./BackgroundSessionsStrip";
 import { ForkProviderFallbackBanner } from "./ForkProviderFallbackBanner";
 import { HistoryLoadFailedBanner } from "./HistoryLoadFailedBanner";
@@ -143,11 +140,16 @@ export function PendingQueue(part: Part): JSX.Element {
     );
 }
 
-/** The chips and banners for a revoked or stopped session, the failure row, a dropped stream, a fork's fallback and a history that did not load. */
+/** The panel for what the agent can't do, the failure row, a dropped stream, a fork's fallback and a history that did not load. */
 export function RecoveryBanners(part: Part): JSX.Element {
     const { p, t } = part;
     return (
         <>
+            {/* Something other than the user asked to shut this agent down:
+                30 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). */}
+            <ShutdownPendingBanner blockId={p.blockId} agentId={p.agentId} agentName={p.agentName} />
+            {/* A sensitive operation the super agent approved: the person can veto it. */}
+            <SensitiveBanner />
             {/* PR F — Disconnected banner. Visible when the stream
                 tore down while a turn was in flight (kind=Disconnected).
                 Sits above the status line so the working spinner (which
@@ -157,22 +159,19 @@ export function RecoveryBanners(part: Part): JSX.Element {
                 `StreamSubscribe` arm clears the phase to Idle. Spec
                 docs/specs/SPEC_AGENT_PANE_STATE_MACHINE_2026_05_23.md
                 §6.4. */}
-            {/* Credentials-revoked disclosure chip — appears when an identity
-                account this agent was linked to is deleted (or unlinked)
-                while the pane is live. Honest wording: the running process
-                still holds working tokens until restarted; enforcement lands
-                at the next spawn (layer 3).
-                SPEC_ACCOUNT_DELETE_DEAUTH_LAYERS_2_4_2026_07_14.md §3. */}
-            <AgentCredentialsRevokedChip agentId={p.agentId} flowRunning={p.status.flowRunning} />
-            {/* Something other than the user asked to shut this agent down:
-                30 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). */}
-            <ShutdownPendingBanner blockId={p.blockId} agentId={p.agentId} agentName={p.agentName} />
-            {/* A sensitive operation the super agent approved: the person can veto it. */}
-            <SensitiveBanner />
+            {/* The one "agent can't run" panel (SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md): it answers
+                no account / signed out / needs sign-in, out of quota, a refused route, a daily spend cap,
+                the API being down, an account removed, a move, and a start that is blocked or stopped.
+                One of it is ever on screen, and it replaces the old stopped banner, spend card, retry row,
+                held-input zone and credentials chip. */}
+            <Show when={p.unavailable.view()}>
+                {(view) => <AgentUnavailablePanel view={view()} />}
+            </Show>
             {/* Failure-recovery row — per-error-class actions + auto-retry,
-                rendered through the shared PaneRow accessory primitive.
+                rendered through the shared PaneRow accessory primitive. The panel owns the account
+                causes (auth, usage_limit, route_refused), so their rows are not drawn beside it.
                 SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16. */}
-            <Show when={p.failureRow()}>
+            <Show when={p.unavailable.view() || p.unavailable.absorbedRow() ? null : p.failureRow()}>
                 {(row) => (
                     <PaneRow
                         sigil={row().sigil}
@@ -290,21 +289,14 @@ export function TurnStatus(part: Part): JSX.Element {
                 looking={t.looking}
                 busy={p.workingRowLoading}
             />
-            <ApiRetryRow retry={p.offline.apiRetry()} onStop={p.onStop} />
-            <HeldInputPanel
-                held={p.offline.held()}
-                notices={p.offline.notices()}
-                onSendNow={() => void p.offline.sendNow()}
-                onCancel={p.offline.cancel}
-                onDismissNotice={p.offline.dismissNotice}
-                clockTime={clockTime}
-            />
+            {/* What the pane did with the messages it held while the model API was unreachable. */}
+            <OfflineNotices notices={p.offline.notices()} onDismissNotice={p.offline.dismissNotice} />
             <WorkingRowAnchor p={p} t={t} />
         </>
     );
 }
 
-/** The session banners and the note that the agent was stopped. */
+/** The session banners. */
 export function SessionBanners(part: Part): JSX.Element {
     const { p } = part;
     return (
@@ -319,8 +311,6 @@ export function SessionBanners(part: Part): JSX.Element {
                 blockAtom={p.block}
                 providerId={p.providerId}
             />
-            {/* An agent that was stopped keeps its pane and conversation; Start runs it again. */}
-            <AgentStoppedBanner block={p.block} agentId={p.agentId} />
         </>
     );
 }

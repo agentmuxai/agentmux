@@ -68,6 +68,61 @@ describe("useSettleOnShow", () => {
     });
 });
 
+// `window:lighttabshow`: the show's layout reads wait for the shown frame, only for a pane that is still at its bottom.
+describe("useSettleOnShow with the light show", () => {
+    function mountLight(light: boolean, withCover = true) {
+        const [dormant, setDormant] = createSignal(false);
+        const [changes, setChanges] = createSignal(0);
+        const flow = { settleOnShow: vi.fn() };
+        const deps: ShowCoverDeps = {
+            frame: () => 0,
+            cancelFrame: () => {},
+            now: () => 0,
+            observer: () => null,
+            light: () => light,
+        };
+        const Probe = () => {
+            useSettleOnShow(flow, () => true, withCover ? { changes, observe: () => [] } : undefined, deps);
+            return null;
+        };
+        render(() => (
+            <AgentDormancyProvider dormant={dormant}>
+                <Probe />
+            </AgentDormancyProvider>
+        ));
+        return { flow, setDormant, setChanges };
+    }
+
+    it("defers the reads when the transcript is what it was when hidden", () => {
+        const p = mountLight(true);
+        p.setDormant(true);
+        p.setDormant(false);
+        expect(p.flow.settleOnShow).toHaveBeenLastCalledWith({ deferReads: true });
+    });
+
+    it("keeps the reads in the show's task when the transcript changed while hidden", () => {
+        const p = mountLight(true);
+        p.setDormant(true);
+        p.setChanges(1);
+        p.setDormant(false);
+        expect(p.flow.settleOnShow).toHaveBeenLastCalledWith({ deferReads: false });
+    });
+
+    it("keeps the reads in the show's task when the setting is off", () => {
+        const p = mountLight(false);
+        p.setDormant(true);
+        p.setDormant(false);
+        expect(p.flow.settleOnShow).toHaveBeenLastCalledWith({ deferReads: false });
+    });
+
+    it("keeps the reads in the show's task for a pane with no cover to tell what changed", () => {
+        const p = mountLight(true, false);
+        p.setDormant(true);
+        p.setDormant(false);
+        expect(p.flow.settleOnShow).toHaveBeenLastCalledWith({ deferReads: false });
+    });
+});
+
 /** A pane with a cover, driven frame by frame. */
 function mountCovered(following = true) {
     const [dormant, setDormant] = createSignal(false);

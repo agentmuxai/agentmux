@@ -8,6 +8,7 @@
  * mirrors to block meta (`agent:context`). It is never guessed.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { contextReadingFromMeta, plausibleReading } from "@/app/store/agent-pane-state/context-reading";
 import { compactionThreshold } from "@/app/store/agent-pane-state/context-window";
 import { DEFAULT_MEMORY_SIZE_FRACTION, memorySizeBand, type SizeBand } from "@/app/view/agent/memory-reinjection";
@@ -18,11 +19,15 @@ import { shareLabel } from "./memory-tokens";
 
 /** The bar's groups, in launch order. */
 export const LAUNCH_GROUPS: { key: string; label: string; kinds: string[] }[] = [
-    { key: "operator", label: "Operator Config", kinds: ["operator_config"] },
-    { key: "workspace", label: "Workspace", kinds: ["workspace_global"] },
-    { key: "bundles", label: "Bundles", kinds: ["bundle"] },
-    { key: "agent", label: "Agent", kinds: ["soul", "agentmd", "agent_memory", "skills_index", "formatting"] },
-    { key: "personal", label: "Personal Memory", kinds: ["personal"] },
+    { key: "operator", get label() { return t("globalMemory.strip.operatorConfig"); }, kinds: ["operator_config"] },
+    { key: "workspace", get label() { return t("globalMemory.strip.workspace"); }, kinds: ["workspace_global"] },
+    { key: "bundles", get label() { return t("deeplinks.places.memory.bundles"); }, kinds: ["bundle"] },
+    {
+        key: "agent",
+        get label() { return t("history.agents.colAgent"); },
+        kinds: ["soul", "agentmd", "agent_memory", "skills_index", "formatting"],
+    },
+    { key: "personal", get label() { return t("launchCost.group.personal"); }, kinds: ["personal"] },
 ];
 
 /** The parts a launch actually delivers: none of the startup file's when the
@@ -50,11 +55,11 @@ export function launchGroups(cost: LaunchCost): { key: string; label: string; to
 export function viaLabel(part: Pick<LaunchCostPart, "via">): string {
     switch (part.via) {
         case "session_hook":
-            return "Session hook";
+            return t("launchCost.via.sessionHook");
         case "cli":
-            return "Loaded by Claude Code";
+            return t("launchCost.via.cli");
         default:
-            return "Startup file";
+            return t("launchCost.via.startupFile");
     }
 }
 
@@ -76,8 +81,8 @@ export function windowFromMetas(metas: (Record<string, unknown> | null | undefin
 
 /** The words a budget band warrants beside its bar; the colour only adds to them. */
 export function bandWords(band: SizeBand): string {
-    if (band === "critical") return "very large: trim it or split it";
-    if (band === "high") return "large";
+    if (band === "critical") return t("launchCost.band.critical");
+    if (band === "high") return t("launchCost.band.high");
     return "";
 }
 
@@ -89,7 +94,10 @@ export function launchBudget(
     window: number
 ): { share: string; band: SizeBand; fill: number; room: number } {
     return {
-        share: `${shareLabel(total, window) || "0%"} of ${formatCompactNumber(window)}`,
+        share: t("launchCost.shareOf", {
+            share: shareLabel(total, window) || "0%",
+            window: formatCompactNumber(window),
+        }),
         band: memorySizeBand(total, window),
         fill: Math.min(1, total / (window * DEFAULT_MEMORY_SIZE_FRACTION)),
         room: Math.max(0, compactionThreshold(window) - total),

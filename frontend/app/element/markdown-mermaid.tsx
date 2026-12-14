@@ -1,6 +1,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { themePolarity, type ThemePolarity } from "./theme-polarity";
 
@@ -97,7 +98,7 @@ const Mermaid = ({ chart }: { chart: string }) => {
             fallback={
                 <div class="mermaid error">
                     <div style={{ color: "var(--error-text-color)", "margin-bottom": "8px" }}>
-                        Failed to render diagram
+                        {t("mermaid.failed")}
                     </div>
                     <pre style={{ "white-space": "pre-wrap", opacity: 0.7, "font-size": "0.85em" }}>{chart}</pre>
                 </div>
@@ -105,7 +106,7 @@ const Mermaid = ({ chart }: { chart: string }) => {
         >
             <Show
                 when={svgContent()}
-                fallback={<div class="mermaid">Loading diagram...</div>}
+                fallback={<div class="mermaid">{t("mermaid.loading")}</div>}
             >
                 <div class="mermaid" ref={ref} innerHTML={svgContent()} />
             </Show>
@@ -115,7 +116,7 @@ const Mermaid = ({ chart }: { chart: string }) => {
 
 const MermaidErrorFallback = ({ error, chart }: { error?: Error; chart: string }) => (
     <div class="mermaid error">
-        <div style={{ color: "var(--error-text-color)", "margin-bottom": "8px" }}>Failed to render diagram</div>
+        <div style={{ color: "var(--error-text-color)", "margin-bottom": "8px" }}>{t("mermaid.failed")}</div>
         <pre style={{ "white-space": "pre-wrap", opacity: 0.7, "font-size": "0.85em" }}>{chart}</pre>
     </div>
 );

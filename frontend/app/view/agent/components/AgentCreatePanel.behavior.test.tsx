@@ -133,6 +133,7 @@ vi.mock("./AgentCreateForm", async (importOriginal) => ({
             data-runtime={props.draft.runtime()}
             data-deciding={String(props.runtime.deciding())}
         >
+            {props.footer?.()}
             <button onClick={() => props.onCancel()}>form-cancel</button>
             <button onClick={() => props.onBusyChange(true)}>form-busy</button>
             <button

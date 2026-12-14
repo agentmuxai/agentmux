@@ -164,6 +164,9 @@ pub(crate) fn persist_session_id(
         }
         Ok(_) => {
             sync_instance_session_id(store, block_id, sid);
+            // A harness other than Claude records the session as a segment of its agent's conversation, as
+            // Claude's controller does at its spawn: the record the provider-file proof starts from.
+            super::launch_note::record_session(store, block_id, sid);
 
             let Some(ref event_bus) = event_bus else {
                 return;

@@ -27,7 +27,7 @@ function open(list: Partial<PairingList>, fail?: string) {
 describe("Paired machines", () => {
     it("says so when none is paired, and shows the name this machine's person pairs with", async () => {
         open({});
-        expect(await screen.findByText("No machines paired by code yet.")).toBeTruthy();
+        expect(await screen.findByText("No computers paired by code yet.")).toBeTruthy();
         expect((screen.getByLabelText("The name other people see when you pair") as HTMLInputElement).value).toBe("Sam");
     });
 

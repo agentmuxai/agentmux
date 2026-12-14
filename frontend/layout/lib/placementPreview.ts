@@ -38,7 +38,7 @@ import {
     type LayoutTreeStayAction,
 } from "./types";
 import { GUIDE_GRACE_MS, activeFor, guideSpotsFor, hideAllGuides, hideGuide, markGuideActive, onGuidesShown, showGuide, spotAt, wideSpotsFor, wideZoneAt, withWideSpots } from "./dropGuides";
-import { computeFor, dropOptionsOf, dropsBySplit, layoutShape, resetDropOptions, splitFor, wideOptionsOf, type DropSubject } from "./dropOptions";
+import { computeFor, dropOptionsOf, dropsBySplit, layoutShape, resetDropOptions, splitFor, tallOptionsOf, wideOptionsOf, type DropSubject } from "./dropOptions";
 
 export { layoutShape, sideOfDirection, type PlacementSide } from "./dropOptions";
 
@@ -64,9 +64,10 @@ export function placementDirection(model: LayoutModel, input: PlacementInput): D
         hideGuide(model);
         return chip;
     }
-    // At the layout top centre or bottom centre, the wide guides show beside the hovered pane's own: a band across the layout.
+    // At the layout's top or bottom centre, the wide guides show beside the hovered pane's own (a band across the layout); at its
+    // left or right middle, the tall ones (a full-height column).
     const zone = inTree ? wideZoneAt(model, input.offset) : undefined;
-    const wide = zone ? wideOptionsOf(model, input) : [];
+    const wide = zone ? (zone === "left" || zone === "right" ? tallOptionsOf : wideOptionsOf)(model, input) : [];
     const own = guideSpotsFor(model, input.rect, input.targetId, dropOptionsOf(model, input));
     const spots = zone && wide.length ? withWideSpots(own, wideSpotsFor(model, zone, input.targetId, wide)) : own;
     const direction = spotAt(spots, input.offset)?.direction;

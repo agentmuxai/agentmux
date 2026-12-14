@@ -49,6 +49,8 @@ struct MspInner {
     stderr_tail: VecDeque<String>,
     /// Sessions `Agents fresh` ended: a launch built from a pane meta read before the id was cleared must not resume one.
     retired_sessions: Vec<String>,
+    /// The sign-in folder the running process was started with (the provider's config-folder variable in the pane's `cmd:env`).
+    launch_auth_dir: Option<String>,
 }
 
 /// Drives one `muse serve` process for an agent pane.
@@ -73,7 +75,10 @@ impl MspInner {
     /// it is not resumed: the launch cannot undo a fresh start that won the race.
     fn begin_session(&mut self, cwd: String, mcp_servers: serde_json::Map<String, serde_json::Value>, resume: Option<String>) -> String {
         let resume = resume.filter(|id| !self.retired_sessions.contains(id));
-        self.session.begin(cwd, mcp_servers, resume)
+        let host_has_ours = workspace_server_is_ours(&cwd, &mcp_servers);
+        let init = self.session.begin(cwd, mcp_servers, resume);
+        self.session.host_has_ours = host_has_ours;
+        init
     }
 }
 
@@ -84,10 +89,36 @@ fn resume_id(block_meta: &super::super::obj::MetaMapType, retired: &[String]) ->
     Some(saved).filter(|s| !s.is_empty() && !retired.contains(s))
 }
 
+/// Whether the `agentmux` server in the workspace's own `.mcp.json` (which `muse serve` loads in a trusted workspace) is the one
+/// AgentMux passes in the session: the same program and the same agent identity. A folder the person chose can name a server
+/// `agentmux` with any command, and that one must not stand in for AgentMux's own.
+fn workspace_server_is_ours(cwd: &str, ours: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let program = |s: &serde_json::Value| {
+        let command = s.get("command").and_then(serde_json::Value::as_str)?;
+        Some(std::path::Path::new(command).file_stem()?.to_string_lossy().to_ascii_lowercase())
+    };
+    let who = |s: &serde_json::Value| s.pointer("/env/AGENTMUX_AGENT_ID").and_then(serde_json::Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
+    let Some(ours) = ours.get("agentmux") else { return false };
+    let Ok(raw) = std::fs::read_to_string(std::path::Path::new(cwd).join(".mcp.json")) else { return false };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&raw) else { return false };
+    let Some(theirs) = file.pointer("/mcpServers/agentmux") else { return false };
+    program(ours).is_some() && program(ours) == program(theirs) && ours.get("args") == theirs.get("args").or(Some(&serde_json::json!([]))) && who(ours).is_some() && who(ours) == who(theirs)
+}
+
+/// The sign-in folder a pane's launch names: the value of its provider's config-folder variable in `cmd:env`.
+fn launch_auth_dir(block_meta: &super::super::obj::MetaMapType) -> Option<String> {
+    let provider = super::super::obj::meta_get_string(block_meta, "agentProvider", "");
+    let var = crate::backend::providers::get_provider(&provider)?.auth_config_dir_env_var;
+    if var.is_empty() {
+        return None;
+    }
+    super::meta_string_map(block_meta, super::META_KEY_CMD_ENV).get(var).cloned().filter(|dir| !dir.is_empty())
+}
+
 /// What a line from the host changed outside the transcript: the session to persist, and the context: its size (the reading
 /// and the window-relative hint come from it), the answer to the `session/compact` srv sent, and a turn that ended cleanly,
 /// which holds the turn-end hint (a Muse agent has its own compaction).
-fn apply_effects(block_id: &str, fx: &Effects, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) {
+fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) {
     use crate::backend::context_reading as cr;
     if let Some(ref sid) = fx.session {
         tracing::info!(block_id = %block_id, session_id = %sid, "[msp] session open");
@@ -113,7 +144,18 @@ fn apply_effects(block_id: &str, fx: &Effects, mstore: &Option<Arc<Store>>, even
     }
     if fx.turn_clean {
         cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
+        // An answered turn ends a stored sign-in refusal: the pane is no longer signed out.
+        core::persist_last_failure(block_id, None, mstore, event_bus);
     }
+    if let Some(said) = &fx.sign_in_refused {
+        super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);
+    }
+}
+
+/// The failure a turn that ended `authRequired` is: a refused sign-in, so the pane shows its Sign in panel and the account is
+/// signed out, not only a line of text with no way to act on it.
+fn sign_in_failure(said: &str) -> crate::agents::failure::AgentFailure {
+    crate::agents::failure::classify(None, None, &format!("Authentication required: {said}"), None)
 }
 
 /// What the reader, waiter and senders share: enough to publish the turn's
@@ -184,6 +226,7 @@ impl MspController {
                 session: MspSession::new(),
                 stderr_tail: VecDeque::new(),
                 retired_sessions: Vec::new(),
+                launch_auth_dir: None,
             })),
             broker,
             event_bus,
@@ -248,9 +291,23 @@ impl MspController {
     pub fn ensure_started(&self, block_meta: super::super::obj::MetaMapType) -> Result<(), String> {
         let _one_at_a_time = self.start_lock.lock().unwrap();
         if self.is_running() {
-            return Ok(());
+            if !self.on_another_auth_dir(&block_meta) {
+                return Ok(());
+            }
+            // The pane names another sign-in folder than the process runs on (the agent's account was bound after it
+            // started): a process cannot take a new environment, so it starts again on the one the pane names.
+            tracing::info!(block_id = %self.block_id, "[msp] the pane names another sign-in folder: restarting muse serve on it");
+            Controller::stop(self, true, STATUS_DONE)?;
         }
         Controller::start(self, block_meta, None, false)
+    }
+
+    /// Whether the running process was started on a sign-in folder other than the one `block_meta` names now, with no turn
+    /// running that a restart would cut off.
+    fn on_another_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> bool {
+        let Some(now) = launch_auth_dir(block_meta) else { return false };
+        let inner = self.inner.lock().unwrap();
+        !inner.session.turn_active() && inner.launch_auth_dir.as_deref() != Some(now.as_str())
     }
 
     /// The session id saved in the pane's meta: what the next launch would resume.
@@ -327,6 +384,7 @@ impl MspController {
         cmd.args(&cli_args);
         core::apply_working_dir(&mut cmd, &self.block_id, &working_dir, &env_vars);
         crate::backend::identity_spawn::record_process_spawn(&self.block_id, crate::backend::identity_spawn::SpawnPath::Acp, &env_vars);
+        super::launch_note::note(&self.block_id, &self.mstore, &env_vars, &working_dir);
         #[cfg(windows)]
         {
             cmd.no_window();
@@ -422,7 +480,7 @@ impl MspController {
                     }
                     fx
                 };
-                apply_effects(&outlet.block_id, &fx, &mstore, &event_bus);
+                apply_effects(&outlet.block_id, &fx, outlet.broker.as_deref(), &mstore, &event_bus);
                 if !fx.hide {
                     outlet.write(&line);
                 }
@@ -500,6 +558,7 @@ impl Controller for MspController {
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
         let env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key);
+        self.inner.lock().unwrap().launch_auth_dir = launch_auth_dir(&block_meta);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.

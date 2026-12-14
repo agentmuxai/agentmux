@@ -14,6 +14,7 @@
  */
 
 import { IconButton } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { takeFloatRequest } from "@/app/store/float-modifier";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -96,7 +97,7 @@ export function OpenInEditorButton(props: { path: string }): JSX.Element {
                 <IconButton
                     class="agent-tool-open-in-editor"
                     icon="file-lines"
-                    label="Open in editor"
+                    label={t("agentOpenInEditor.label")}
                     density="compact"
                     onClick={(e: MouseEvent) => {
                         // Inside the tool's panel: a click here isn't a click on the tool.

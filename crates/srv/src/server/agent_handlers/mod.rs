@@ -21,7 +21,7 @@ mod fork_history;
 pub(crate) mod fork_slugs;
 // Builds a fork's and a worker's definition ("Fork, spawn and worker" above).
 pub(crate) use template::{copy_definition, name_available};
-pub(crate) use template_create::create_from_template;
+pub(crate) use template_create::{create_from_template, create_from_template_linked, AccountLink};
 // The image a created container agent runs in (`Agents create` checks the same choices as the picker).
 pub(crate) use template_image::chosen_container_image;
 // Deletes an agent definition and what belongs to it (the `deleteagent` RPC and `Agents delete`).
@@ -138,6 +138,10 @@ pub(crate) fn purge_identity_store_rows(
     // forgets the shares).
     if let Err(e) = crate::backend::vault::agent_grants::forget_agent(identity_store, agent_id) {
         tracing::warn!(agent_id, caller, error = %e, "standing grants of a deleted agent left in place");
+    }
+    // The leases it held to sign in without being asked.
+    if let Err(e) = identity_store.vault_leases_end_agent(agent_id, agentmux_common::time::now_ms()) {
+        tracing::warn!(agent_id, caller, error = %e, "leases of a deleted agent left in place");
     }
     match identity_store.agent_dependents_purge(agent_id) {
         Ok(0) => {}

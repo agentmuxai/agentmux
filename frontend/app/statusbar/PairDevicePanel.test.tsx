@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * "Pair a device" in the host popover: the QR carries a one-time
+ * The mobile device pairing in the host popover: the QR carries a one-time
  * `agentmux://pair` URL from `viewer.pair-start`, never the instance key.
  */
 
@@ -46,15 +46,15 @@ describe("PairDevicePanel", () => {
 
     it("explains that pairing needs LAN discovery while it is off", () => {
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => false} />);
-        expect(screen.getByRole("button", { name: "Pair a device" })).toBeDisabled();
-        expect(screen.getByText(/Turn on LAN discovery to pair a device/)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Show the QR code" })).toBeDisabled();
+        expect(screen.getByText(/Turn on LAN discovery to pair a mobile device/)).toBeInTheDocument();
         expect(pairStart).not.toHaveBeenCalled();
     });
 
     it("shows the pairing URL as a QR with a countdown", async () => {
         pairStart.mockResolvedValue({ url: URL_, expires_ms: Date.now() + 120_000 });
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         await waitFor(() => expect(toCanvas).toHaveBeenCalled());
         expect(toCanvas.mock.calls[0][1]).toBe(URL_);
         expect(String(toCanvas.mock.calls[0][1])).not.toContain("agentmux://connect");
@@ -66,7 +66,7 @@ describe("PairDevicePanel", () => {
         writeText.mockResolvedValue(undefined);
         pairStart.mockResolvedValue({ url: URL_, expires_ms: Date.now() + 120_000 });
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
         expect(writeText).toHaveBeenCalledWith(URL_);
         expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
@@ -76,7 +76,7 @@ describe("PairDevicePanel", () => {
         writeText.mockRejectedValue(new Error("denied"));
         pairStart.mockResolvedValue({ url: URL_, expires_ms: Date.now() + 120_000 });
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
         expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't copy the link");
     });
@@ -84,7 +84,7 @@ describe("PairDevicePanel", () => {
     it("New code asks for another", async () => {
         pairStart.mockResolvedValue({ url: URL_, expires_ms: Date.now() + 120_000 });
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         await screen.findByRole("button", { name: "New code" });
         fireEvent.click(screen.getByRole("button", { name: "New code" }));
         await waitFor(() => expect(pairStart).toHaveBeenCalledTimes(2));
@@ -93,7 +93,7 @@ describe("PairDevicePanel", () => {
     it("says when the code has expired instead of showing a dead QR", async () => {
         pairStart.mockResolvedValue({ url: URL_, expires_ms: Date.now() - 1 });
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         expect(await screen.findByText(/This code expired/)).toBeInTheDocument();
         expect(screen.queryByLabelText("Pairing QR code")).not.toBeInTheDocument();
     });
@@ -101,7 +101,7 @@ describe("PairDevicePanel", () => {
     it("shows why there is no QR when the server refuses", async () => {
         pairStart.mockRejectedValue(new Error("The viewer isn't listening on this network."));
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         expect(await screen.findByRole("alert")).toHaveTextContent("The viewer isn't listening on this network.");
         expect(toCanvas).not.toHaveBeenCalled();
     });
@@ -109,7 +109,7 @@ describe("PairDevicePanel", () => {
     it("takes the QR down once a device pairs", async () => {
         pairStart.mockResolvedValue({ url: URL_, expires_ms: Date.now() + 120_000 });
         render(() => <PairDevicePanel lanDiscoveryEnabled={() => true} />);
-        fireEvent.click(screen.getByRole("button", { name: "Pair a device" }));
+        fireEvent.click(screen.getByRole("button", { name: "Show the QR code" }));
         await screen.findByLabelText("Pairing QR code");
         setPaired({ deviceId: "d1", deviceName: "Pixel 9" });
         expect(await screen.findByText(/Paired Pixel 9/)).toBeInTheDocument();

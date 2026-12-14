@@ -215,6 +215,9 @@ const ALLOWED_NAMES: &[&str] = &[
     "GOOGLE_CLOUD_LOCATION",
     "CLOUD_ML_REGION",
     "GOOGLE_GENAI_USE_VERTEXAI",
+    // Antigravity CLI on Google Cloud's Application Default Credentials: on or off, and the project that is billed.
+    "AGY_ADC_AUTH",
+    "GOOGLE_CLOUD_QUOTA_PROJECT",
 ];
 
 /// The provider key variables an agent may set, each only to a Vault reference (`vault:<entry id>`),
@@ -401,10 +404,10 @@ pub fn value_problem(name: &str, value: &str) -> Option<String> {
     if is_vault_key_name(name) {
         return vault_key_value_problem(name, value);
     }
-    if matches!(name.to_ascii_uppercase().as_str(), "GOOGLE_CLOUD_PROJECT" | "GOOGLE_CLOUD_LOCATION" | "CLOUD_ML_REGION") {
+    if matches!(name.to_ascii_uppercase().as_str(), "GOOGLE_CLOUD_PROJECT" | "GOOGLE_CLOUD_LOCATION" | "CLOUD_ML_REGION" | "GOOGLE_CLOUD_QUOTA_PROJECT") {
         return provider_setting_problem(name, value);
     }
-    if name.eq_ignore_ascii_case("GOOGLE_GENAI_USE_VERTEXAI") {
+    if name.eq_ignore_ascii_case("GOOGLE_GENAI_USE_VERTEXAI") || name.eq_ignore_ascii_case("AGY_ADC_AUTH") {
         return (!matches!(value, "true" | "false")).then(|| format!("{name}: true or false"));
     }
     if looks_like_secret(value) {

@@ -11,6 +11,7 @@
 
 import { resolveEffectiveViewType } from "@/app/block/block";
 import { getPaneTab, isKeepAliveView } from "@/app/store/pane-tab-registry";
+import { setBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { setBlockMinimized } from "@/app/block/pane-minimized";
 import { agentMountForgotten, agentMountSettled, expectAgentMount } from "@/app/tab/agent-mount-watch";
 import { MOS } from "@/app/store/global";
@@ -445,18 +446,41 @@ export function useAgentMountWatch(nodeModel: NodeModel, activeBlockId: () => st
 }
 
 /**
- * A minimized pane is not on screen, whichever of its tabs is in front: every member is
- * dormant in the visibility signal, so a row of minimized agents stops doing the work of
- * visible ones. Restoring the pane makes the front member active again.
+ * What a pane's members are on screen in: nothing here is `active` in the visibility signal.
+ *
+ * - A minimized pane is not on screen, whichever of its tabs is in front: every member is dormant, so a row of
+ *   minimized agents stops doing the work of visible ones. Restoring the pane makes the front member active again.
+ * - A pane behind a maximized one is not on screen either. Its content keeps its layout (`visibility: hidden` on its
+ *   tile-leaf, `tilelayout.scss`), so it must be dormant too: a browser pane's native page would otherwise draw over
+ *   the maximized pane. The maximized pane itself stays on screen: its leaf is drawn in the magnify overlay. So does a
+ *   pinned pane drawn in the pin layer: its leaf is moved there while another pane of its tab is maximized
+ *   (`drawnInLayer`, pin-layer.tsx), so it is on screen and stays active.
+ *
+ * Restoring the maximized pane therefore only turns visibility back on: nothing behind it is laid out again, which is
+ * what made the restore's frame long (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md §5.4).
  */
-export function useMinimizedMembers(nodeModel: NodeModel, stackBlockIds: Accessor<string[]>): void {
+export function useOffscreenMembers(nodeModel: NodeModel, stackBlockIds: Accessor<string[]>): void {
+    const magnifiedNodeId = (): string | undefined =>
+        (nodeModel.layoutModel?.localTreeStateAtom?.() as { magnifiedNodeId?: string } | undefined)?.magnifiedNodeId;
+    // The pin layer holds this pane's leaf while another tab shows, or while another pane of its own tab is maximized:
+    // it is on screen there, so the maximize does not hide it (`useLeafMount` moved the leaf out of its tile).
+    const drawnInPinLayer = (): boolean => nodeModel.layoutModel?.pinMount?.()?.nodeId === nodeModel.nodeId;
     createEffect(() => {
         // A maximized pane shows its content in the overlay, so it is on screen even while its flag stays minimized.
-        const minimized = (nodeModel.isMinimized?.() ?? false) && !(nodeModel.isMagnified?.() ?? false);
-        for (const id of stackBlockIds()) setBlockMinimized(id, minimized);
+        const maximized = nodeModel.isMagnified?.() ?? false;
+        const minimized = (nodeModel.isMinimized?.() ?? false) && !maximized;
+        // Another pane is maximized: this pane's layout is kept but its content is hidden — unless the pin layer draws it.
+        const magnifyHidden = !maximized && !drawnInPinLayer() && !!magnifiedNodeId();
+        for (const id of stackBlockIds()) {
+            setBlockMinimized(id, minimized);
+            setBlockMagnifyHidden(id, magnifyHidden);
+        }
     });
     onCleanup(() => {
-        for (const id of stackBlockIds()) setBlockMinimized(id, false);
+        for (const id of stackBlockIds()) {
+            setBlockMinimized(id, false);
+            setBlockMagnifyHidden(id, false);
+        }
     });
 }
 

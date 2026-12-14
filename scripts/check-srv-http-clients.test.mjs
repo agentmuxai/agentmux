@@ -61,9 +61,10 @@ describe("check-srv-http-clients", () => {
         expect(lines("crates/srv/src/y.rs", "#![cfg(test)]\nfn t() { reqwest::Client::new(); }\n")).toEqual([]);
     });
 
+    // It reads every Rust file in the tree: about 3 s here, and over vitest's 5 s default on a busy CI runner.
     it("finds none in the tree today", () => {
         expect(collect()).toEqual([]);
-    });
+    }, 30_000);
 
     describe("a helper build that ends in a panic, in srv", () => {
         const chain = (end) => `fn c() -> Client {\n    crate::http_client::builder()\n        .timeout(t)\n        .build()\n        ${end}\n}\n`;

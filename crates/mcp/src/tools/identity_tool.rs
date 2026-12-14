@@ -20,6 +20,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "signin", tool: "IdentitySignin", rename: &[] },
     Act { action: "aws_grants", tool: "IdentityAwsGrants", rename: &[] },
     Act { action: "aws_grant", tool: "IdentityAwsGrant", rename: &[] },
+    Act { action: "install_card", tool: "IdentityInstallCard", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

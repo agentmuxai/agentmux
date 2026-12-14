@@ -481,10 +481,35 @@ async fn stop_container(
             publish_shutdown(state, block_id, "container", format!("stopped container {name}"), ShutdownExtra::default());
             Some(name)
         }
+        // The name is reserved when the agent is made, but the container is created only after its sign-in: an agent that was
+        // never signed in has none, and stopping nothing is not a failure.
+        Err(e) if container_is_missing(&e) => {
+            tracing::info!(block_id = %block_id, container = %name, "agent_teardown: no such container (never created, or already gone); nothing to stop");
+            None
+        }
         Err(e) => {
             tracing::warn!(block_id = %block_id, container = %name, error = %e, "agent_teardown: container stop failed");
             None
         }
+    }
+}
+
+/// Whether the daemon answered that the container does not exist.
+fn container_is_missing(e: &crate::backend::container::ContainerError) -> bool {
+    matches!(e, crate::backend::container::ContainerError::Docker(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }))
+}
+
+#[cfg(test)]
+mod container_missing_tests {
+    use super::container_is_missing;
+    use crate::backend::container::ContainerError;
+
+    #[test]
+    fn only_a_404_from_the_daemon_means_the_container_is_not_there() {
+        let docker = |status_code| ContainerError::Docker(bollard::errors::Error::DockerResponseServerError { status_code, message: "No such container: agentmux-x".to_string() });
+        assert!(container_is_missing(&docker(404)));
+        assert!(!container_is_missing(&docker(500)));
+        assert!(!container_is_missing(&ContainerError::NotAvailable("no daemon".to_string())));
     }
 }
 
@@ -631,7 +656,7 @@ async fn close_cli(
     // 5c. What still carries the agent's env tag got out of its tracker
     //     (started through systemd or launchd, or a best-effort miss).
     //     Reported, not killed: it may be an app the agent opened for the user.
-    for p in escaped(block_id, &survivors).await {
+    for p in escaped(block_id, &survivors, before.container.is_some()).await {
         publish_shutdown(
             state,
             block_id,
@@ -708,7 +733,13 @@ async fn terminate_members(state: &AppState, block_id: &str, deadline: std::time
 /// Live processes tagged with `block_id` (`process_tracker::scan`) that
 /// aren't already in `known`. Two scans [`ESCAPE_SETTLE`] apart: one the
 /// tracker's kill is still ending shows in the first only.
-async fn escaped(block_id: &str, known: &[agent_resources::ProcessEntry]) -> Vec<agent_resources::ProcessEntry> {
+///
+/// A container agent has none on the host: its processes carry the same tag, and Linux shows them to this scan under host
+/// pids until the container is stopped, which is what ends them (a later step), so they are no survivors to report.
+async fn escaped(block_id: &str, known: &[agent_resources::ProcessEntry], in_container: bool) -> Vec<agent_resources::ProcessEntry> {
+    if in_container {
+        return Vec::new();
+    }
     let scan = |id: String| async move {
         tokio::task::spawn_blocking(move || crate::backend::process_tracker::scan::tagged(&id))
             .await
@@ -749,7 +780,7 @@ async fn verify_gone(before: &[agent_resources::ProcessEntry]) -> Vec<agent_reso
     for p in &left {
         tracing::warn!(pid = p.pid, command = %p.command, "agent_teardown: forcing a survivor");
         let (pid, started) = (p.pid, p.started_at_ms);
-        let _ = tokio::task::spawn_blocking(move || agent_resources::force_kill_tree(pid, started)).await;
+        let _ = tokio::task::spawn_blocking(move || agent_resources::kill_tree_if_same_process(pid, started)).await;
     }
     left = wait_gone(left).await;
     left

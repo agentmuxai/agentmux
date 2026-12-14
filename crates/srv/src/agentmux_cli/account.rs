@@ -5,7 +5,8 @@
 //! signing out. The server does it (`agentmux-srv account`, which asks the running server and proves its key): this program
 //! only hands the request on. Whether the run is the person's own is decided by the server, not here.
 
-use crate::{cmd_client, run_client, DataPaths};
+use crate::client::{cmd_client, run_client};
+use crate::DataPaths;
 
 #[derive(clap::Args, Debug)]
 pub struct AccountArgs {

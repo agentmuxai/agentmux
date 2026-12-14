@@ -34,6 +34,8 @@ use crate::backend::storage::error::StoreError;
 
 #[path = "shared_guard_follow.rs"]
 mod follow;
+#[path = "shared_guard_one.rs"]
+mod one;
 
 /// How long a srv waits for an earlier srv of another version to exit before it runs without the
 /// shared folder.
@@ -104,6 +106,9 @@ pub(super) enum Claim {
     Owner,
     /// An earlier srv of another version has it; this one runs without.
     Deferred(Writer),
+    /// A srv of the other kind (a Headless for a desktop, a desktop for a Headless) is running: one AgentMux per machine, so this
+    /// one does not start (`one`). It is not registered.
+    Refused(Writer),
 }
 
 /// A registered srv: its place in the order of registration, and who it is.
@@ -361,8 +366,33 @@ fn others_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool
 pub fn beside_refusal(version: &str) -> Option<String> {
     let writers = writers_beside(version);
     let text = refusal_text(&labels_of(&writers), version)?;
-    // A desktop that moves first brings a Headless that is behind it along when it starts (`follow`), so that is the order to say.
-    Some(if writers.iter().any(|w| !w.headless) { format!("{text} (a desktop that is updated first brings AgentMux Headless to its version when it starts)") } else { text })
+    Some(match desktop_hint(&writers, version, env!("CARGO_PKG_VERSION")) {
+        Some(hint) => format!("{text} ({hint})"),
+        None => text,
+    })
+}
+
+/// What to say about a desktop beside, if there is one, for a move from `mine` to `version`. A desktop that starts later brings a
+/// Headless that is behind it up to its own version (`follow`), so "update the desktop first" is only right for an upgrade, and only
+/// for a desktop that is behind `version`. Going back is the other way round: a desktop on a newer version would bring the Headless
+/// forward again, so both must be on `version`. A desktop already ahead of `version` has nothing to update.
+fn desktop_hint(writers: &[Writer], version: &str, mine: &str) -> Option<String> {
+    let desktops: Vec<&Writer> = writers.iter().filter(|w| !w.headless).collect();
+    if desktops.is_empty() {
+        return None;
+    }
+    if follow::older(version, mine) {
+        return Some(format!(
+            "going back to {version} needs every AgentMux on {version}: a desktop on a newer version brings AgentMux Headless forward again when it starts, so close the desktop, or take it back to {version} too"
+        ));
+    }
+    if let Some(ahead) = desktops.iter().find(|w| follow::older(version, &w.version)) {
+        return Some(format!(
+            "the desktop is on {}, which is newer than {version}, so updating it changes nothing: close it first",
+            ahead.version
+        ));
+    }
+    Some("a desktop that is updated first brings AgentMux Headless to its version when it starts".to_string())
 }
 
 /// [`beside_refusal`], as it was a few seconds ago when it was asked just then: the status is read every second while an upgrade is
@@ -395,6 +425,13 @@ pub fn claim_at_boot(version: &str) {
     let Some((me, claim)) = claim_this_process(version, true) else { return };
     match claim {
         Claim::Owner => tracing::info!(version, "shared guard: this srv uses the shared folder"),
+        Claim::Refused(owner) => {
+            tracing::error!(owner_pid = owner.pid, owner_headless = owner.headless, "shared guard: a srv of the other kind is running; not starting");
+            let code = one::refuse(&me, &owner, crate::registry::resolve_global_shared_root().as_deref());
+            // A Headless is supervised by a service that starts it again after any exit but 0, and this refusal does not clear until
+            // the desktop is closed. The desktop's launcher reads the code.
+            std::process::exit(if me.headless { 0 } else { code });
+        }
         Claim::Deferred(owner) => {
             record(&deferred_incident(&me, &owner, FOLLOW_ASKED.load(Ordering::Relaxed)));
             // Without the shared folder this srv cannot prepare its own data either, so it must not
@@ -407,6 +444,22 @@ pub fn claim_at_boot(version: &str) {
             tracing::warn!(owner_pid = owner.pid, owner_version = %owner.version, "shared guard: another version holds the shared folder; running without it");
         }
     }
+}
+
+/// For `agentmux run`, which starts an AgentMux Headless: the label of the desktop srv that runs on this computer and uses the
+/// shared folder `shared_root`, when there is one. Nothing is registered or removed. One AgentMux per computer, so a Headless that
+/// finds one does not start (`one`).
+pub fn desktop_beside_headless(shared_root: &Path) -> Option<String> {
+    if std::env::var_os(one::ALLOW_ENV).is_some() {
+        return None;
+    }
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let me = Writer { headless: true, ..Writer::this(&sys, env!("CARGO_PKG_VERSION")) };
+    let alive = |w: &Writer| {
+        sys.process(sysinfo::Pid::from_u32(w.pid))
+            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+    };
+    one::other_kind(&writers_dir(shared_root), &me, &alive).map(|owner| owner.label())
 }
 
 /// Give up this process's place among the writers of the shared folder; how many places went. Only for a process that is
@@ -469,6 +522,14 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
         }
         _ => None,
     };
+    // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it. Only a srv that
+    // starts as itself: `migrate` is a subcommand that reads as a desktop whatever server it prepares for, so it asks nothing here
+    // (the Headless's `agentmux run` asks before it prepares, `desktop_beside_headless`, and the srv asks again when it starts).
+    if ask_update && std::env::var_os(one::ALLOW_ENV).is_none() {
+        if let Some(owner) = one::other_kind(&writers_dir(&root), &me, &alive) {
+            return Some((me, Claim::Refused(owner)));
+        }
+    }
     let claim = claim_in_with(&writers_dir(&root), &me, &alive, WAIT, POLL, &mut ask);
     Some((me, claim))
 }
@@ -478,8 +539,11 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
 /// claims on its own and tells the person about the same conflict.
 pub(crate) fn claim_for_migrate(data_dir: &Path) -> Option<i32> {
     let version = env!("CARGO_PKG_VERSION");
-    let (_, Claim::Deferred(owner)) = claim_this_process(version, false)? else { return None };
-    Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version)))
+    let (_, claim) = claim_this_process(version, false)?;
+    match claim {
+        Claim::Owner | Claim::Refused(_) => None,
+        Claim::Deferred(owner) => Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version))),
+    }
 }
 
 /// `SHARED_FOLDER_HELD_EXIT` when another version holds the shared folder and this data needs preparing, `0` (nothing to do)

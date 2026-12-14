@@ -253,7 +253,13 @@ body:not(.nohover) .tab.tab-colored.active.dragging {
     flex-direction: column;
     gap: var(--space-1-5);
     padding: var(--space-2);
-    user-select: none;
+    // Its text (the tab's name, ids, paths) is copyable; its buttons are not.
+    user-select: text;
+
+    button,
+    [role="button"] {
+        user-select: none;
+    }
 }
 
 

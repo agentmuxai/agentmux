@@ -8,6 +8,7 @@
 // window.
 
 import { createSignal } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { ObjectService, WorkspaceService, type UserWorkspaceInfo } from "./services";
 import { makeORef } from "./mos";
 import { pushNotification } from "./flash-notifications";
@@ -26,7 +27,7 @@ export function workspaceName(client: Client | null | undefined): string {
 
 /** The status bar panel's heading: "Default Workspace — 3 windows". */
 export function workspaceHeading(name: string, windows: number): string {
-    return `${name} — ${windows} window${windows !== 1 ? "s" : ""}`;
+    return t("userWorkspace.heading", { name, count: windows });
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -34,18 +35,18 @@ const pad = (n: number): string => String(n).padStart(2, "0");
 /** When a closed window closed, for its row in the status bar panel:
  *  "closed 14:02" today, "closed yesterday 22:10", "closed Oct 17" before. */
 export function closedAtLabel(atMs: number, now: Date = new Date()): string {
-    if (!atMs) return "closed";
+    if (!atMs) return t("userWorkspace.closed");
     const at = new Date(atMs);
     const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
     const startOfDay = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const days = Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000);
-    if (days <= 0) return `closed ${time}`;
-    if (days === 1) return `closed yesterday ${time}`;
-    return `closed ${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+    if (days <= 0) return t("userWorkspace.closedToday", { time });
+    if (days === 1) return t("userWorkspace.closedYesterday", { time });
+    return t("userWorkspace.closedOn", { date: at.toLocaleDateString(undefined, { month: "short", day: "numeric" }) });
 }
 
 /** The title of the only open window's disabled delete. */
-export const LAST_WINDOW_TITLE = "The last window; use New Workspace to start over";
+export const lastWindowTitle = (): string => t("userWorkspace.lastWindow");
 
 /** Rename the open workspace. A blank name is no change. */
 export async function renameWorkspace(name: string): Promise<void> {
@@ -84,8 +85,8 @@ export function nextWorkspaceName(names: string[]): string {
 
 /** "2 windows, 1 closed", for a workspace in a list. */
 export function workspaceWindowsLine(w: Pick<UserWorkspaceInfo, "windows" | "closed">): string {
-    const open = `${w.windows} window${w.windows === 1 ? "" : "s"}`;
-    return w.closed > 0 ? `${open}, ${w.closed} closed` : open;
+    const open = t("tower.panes.windows", { count: w.windows });
+    return w.closed > 0 ? t("userWorkspace.openAndClosed", { open, closed: String(w.closed) }) : open;
 }
 
 let flushInstalled = false;
@@ -100,9 +101,9 @@ export function installWorkspaceFlushOnBlur(): void {
     });
 }
 
-const RESTORED_FROM_TEXT: Record<string, string> = {
-    previous: "the last copy that opened cleanly",
-    pre_upgrade: "the copy kept from before the update",
+const RESTORED_FROM_TEXT: Record<string, { textKey: string }> = {
+    previous: { textKey: "userWorkspace.restoredPrevious" },
+    pre_upgrade: { textKey: "userWorkspace.restoredPreUpgrade" },
 };
 
 /** When a launch had to open an older copy of the workspace (srv sets
@@ -113,8 +114,8 @@ export function surfaceWorkspaceRestoreNotice(client: Client | null | undefined)
     pushNotification({
         id: "workspace-restored-from",
         icon: "clock-rotate-left",
-        title: `${workspaceName(client)} opened from an older copy`,
-        message: `Its last save didn't open, so AgentMux used ${RESTORED_FROM_TEXT[from] ?? "an older copy"}. Recent changes to your windows may be missing.`,
+        title: t("userWorkspace.restoredTitle", { name: workspaceName(client) }),
+        message: t("userWorkspace.restoredMessage", { copy: t(RESTORED_FROM_TEXT[from]?.textKey ?? "userWorkspace.restoredOlder") }),
         timestamp: new Date().toISOString(),
         type: "warning",
         expiration: Date.now() + 20000,

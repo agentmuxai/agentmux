@@ -93,8 +93,7 @@ mod tests {
             "term:theme": "solarized-dark",
             "term:scrollback": 5000,
             "window:transparent": true,
-            "window:opacity": 0.85,
-            "telemetry:enabled": true
+            "window:opacity": 0.85
         }"#;
         let s: SettingsType = serde_json::from_str(json_str).unwrap();
         assert_eq!(s.term_font_size, 13.0);
@@ -102,7 +101,6 @@ mod tests {
         assert_eq!(s.term_scrollback, Some(5000));
         assert!(s.window_transparent);
         assert_eq!(s.window_opacity, Some(0.85));
-        assert!(s.telemetry_enabled);
     }
 
     #[test]

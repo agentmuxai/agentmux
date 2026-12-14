@@ -151,6 +151,11 @@ pub fn command_line(pid: u32) -> Option<String> {
     os::command_line(pid)
 }
 
+/// The key of the process running under `pid` now, or `None` when there is none to read.
+pub fn key_of(pid: u32) -> Option<ProcKey> {
+    os::start_key(pid).map(|start_key| ProcKey { pid, start_key })
+}
+
 /// Whether the process `key` names is still the one running under its PID
 /// (it hasn't exited, and no newer process has reused the PID). Check it
 /// before and after reading anything about a process by PID.

@@ -19,6 +19,7 @@ import type { AgentDispatch } from "../../../swarm/swarm-model";
 import type { ToolNode } from "../../../../agent-model/types";
 import { renderAgent, renderTask, renderWorkflow } from "./builtins";
 import { byKind, type ToolRenderContext, type ToolRendererEntry } from "./registry";
+import { t } from "@/app/i18n/i18n";
 
 // No-match fallback must reproduce the SAME per-kind rendering the
 // priority-0 builtins give every OTHER Agent/Task/Workflow call (the report as
@@ -65,10 +66,10 @@ function DispatchCardView(props: { dispatch: AgentDispatch }): JSX.Element {
             <span class="agent-dispatch-card-name">{name()}</span>
             <Show when={isWorkflow()}>
                 <span class="agent-dispatch-card-members">
-                    {props.dispatch.members_done}/{props.dispatch.member_count} done
+                    {t("dispatchCard.membersDone", { done: props.dispatch.members_done, total: props.dispatch.member_count })}
                 </span>
             </Show>
-            <span class="agent-dispatch-card-view-link">View in Swarm →</span>
+            <span class="agent-dispatch-card-view-link">{t("dispatchCard.viewInSwarm")}</span>
         </div>
     );
 }

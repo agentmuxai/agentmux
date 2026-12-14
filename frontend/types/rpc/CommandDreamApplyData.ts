@@ -4,4 +4,8 @@
  * `agent:memory:dream_apply`, `agent:memory:dream_reject` and `agent:memory:dream_revert`: what the person decides
  * about a dream in the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9, build step 3).
  */
-export type CommandDreamApplyData = { id: string, };
+export type CommandDreamApplyData = { id: string, 
+/**
+ * With an operation's id: apply that one operation although a check refused it (recorded as the person).
+ */
+op_id?: string, };

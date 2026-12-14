@@ -11,6 +11,7 @@
  * More, like any other widget.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { movedMeta, paneSectionsOf, sectionKeysIn, sectionMetaOf, sectionOf } from "@/app/store/pane-sections";
 import { resolvePaneTabView } from "@/app/store/pane-tab-registry";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -88,8 +89,8 @@ export function sectionPinMenuItems(meta: Record<string, unknown> | null | undef
     return shownSections(meta).map((section) => {
         const key = sectionEntryKey(section, widgets);
         if (key && pinned.has(pinIdOf(key))) {
-            return { label: `Unpin “${section.label}” from bar`, icon: MENU_ICON.unpin, click: () => fireAndForget(() => setWidgetBarState(key, "more", settings, widgets)) };
+            return { label: t("widgetMenu.unpinNamed", { label: section.label }), icon: MENU_ICON.unpin, click: () => fireAndForget(() => setWidgetBarState(key, "more", settings, widgets)) };
         }
-        return { label: `Pin “${section.label}” to bar`, icon: MENU_ICON.pin, click: () => fireAndForget(() => pinSection(section)) };
+        return { label: t("widgetMenu.pinNamed", { label: section.label }), icon: MENU_ICON.pin, click: () => fireAndForget(() => pinSection(section)) };
     });
 }

@@ -53,11 +53,24 @@ fn does(node: &FlowNode, kind: BlockKind) -> String {
     let text = |key: &str| node.data.get(key).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
     match kind {
         BlockKind::Api => format!("sends {} {}", text("method").to_uppercase().trim_matches('"'), text("url")),
-        BlockKind::Run => format!("runs the command {}", text("command")),
+        BlockKind::Run => format!("runs the command {}{}", text("command"), folders_of(node)),
         BlockKind::Agent => "starts an agent that may run commands".to_string(),
         BlockKind::Drone => format!("calls the drone {}", text("drone")),
         _ => "changes something outside AgentMux".to_string(),
     }
+}
+
+/// The host folders a Run step is given, in words, each with whether the command may write in it: what the person is
+/// shown when they turn the drone on. Empty when it has none.
+fn folders_of(node: &FlowNode) -> String {
+    let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).unwrap_or("?").to_string();
+    let list = |key: &str| node.data.get(key).and_then(Value::as_array).into_iter().flatten();
+    let folders = list("mounts").map(|m| {
+        let mode = if m.get("write").and_then(Value::as_bool) == Some(true) { "it may WRITE there" } else { "read-only" };
+        format!(", with the folder {} as {} ({mode})", text(m, "path"), text(m, "to"))
+    });
+    let pins = list("pin").map(|p| format!(", {} pinned to sha256 {}", text(p, "path"), text(p, "sha256").chars().take(12).collect::<String>()));
+    folders.chain(pins).collect()
 }
 
 /// When the job starts, in words.
@@ -99,6 +112,10 @@ pub(crate) fn prompt_lines(graph: &DroneGraph, def: &JobDefinition) -> Vec<Strin
         if let Some(entry) = node.data.get("auth").and_then(|a| a.get("vault")).and_then(Value::as_str) {
             lines.push(format!("{}: sends the Vault entry {entry}", node.id));
         }
+        // A Run step's `secrets`: the Vault entries its command gets in its environment.
+        if let Some(secrets) = node.data.get("secrets").and_then(Value::as_object) {
+            lines.extend(secrets.iter().map(|(name, entry)| format!("{}: gives the Vault entry {} to the command as {name}", node.id, entry.as_str().unwrap_or("?"))));
+        }
     }
     for id in rule_of_two::agents_reading_outside(graph, &fields_for(def)) {
         let allow = graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.data.get("allow_commands"));
@@ -138,7 +155,7 @@ fn fields_for(def: &JobDefinition) -> Vec<payload_schema::PayloadField> {
 /// `Ok` when `def` may be on, or why not. `prompt` is whether this is a turn-on that asks (a new job, a resume, an edit of
 /// what it runs or when), for an operator who has not yet said yes.
 pub(crate) fn allowed(state: &AppState, def: &JobDefinition, origin: Origin, prompt: bool) -> Result<(), Stop> {
-    let Action::Drone { drone_id } = &def.action else { return Ok(()) };
+    let Action::Drone { drone_id, .. } = &def.action else { return Ok(()) };
     if !def.enabled {
         return Ok(());
     }
@@ -169,7 +186,7 @@ pub(crate) fn graph_allowed(state: &AppState, drone: &DroneDefinition) -> Result
     let load = loader(state, Some(drone));
     for job in &jobs {
         let def = JobDefinition::from_job(job);
-        let Action::Drone { drone_id } = &def.action else { continue };
+        let Action::Drone { drone_id, .. } = &def.action else { continue };
         let Some((_, root)) = load(drone_id, None) else { continue };
         if *drone_id != drone.id && !rule_of_two::calls(&root, &drone.id, &load) {
             continue;
@@ -214,6 +231,38 @@ mod tests {
         assert!(lines.iter().any(|l| l == "merge: sends the Vault entry github-token"), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("sh: runs the command ")), "{lines:?}");
         assert!(!lines.iter().any(|l| l.starts_with("fetch")), "a read is not asked about");
+    }
+
+    #[test]
+    fn a_run_step_is_shown_with_its_folders_and_its_vault_entries() {
+        let g = graph(json!([node(
+            "build",
+            json!({
+                "kind": "run", "command": ["make"],
+                "mounts": [{ "path": "/srv/repo", "to": "/work" }, { "path": "/srv/out", "to": "/out", "write": true }],
+                "secrets": { "TOKEN": "api-key-deploy" },
+            })
+        )]));
+        let lines = prompt_lines(&g, &job(json!({ "kind": "manual" })));
+        let run = lines.iter().find(|l| l.starts_with("build: runs the command ")).expect("the command is listed");
+        assert!(run.contains("the folder /srv/repo as /work (read-only)"), "{run}");
+        assert!(run.contains("the folder /srv/out as /out (it may WRITE there)"), "{run}");
+        assert!(lines.iter().any(|l| l == "build: gives the Vault entry api-key-deploy to the command as TOKEN"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_run_step_shows_the_files_it_is_pinned_to() {
+        let g = graph(json!([node(
+            "build",
+            json!({
+                "kind": "run", "command": ["sh", "/work/build.sh"],
+                "mounts": [{ "path": "/srv/repo", "to": "/work" }],
+                "pin": [{ "path": "/work/build.sh", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }],
+            })
+        )]));
+        let lines = prompt_lines(&g, &job(json!({ "kind": "manual" })));
+        let run = lines.iter().find(|l| l.starts_with("build: runs the command ")).expect("the command is listed");
+        assert!(run.contains("/work/build.sh pinned to sha256 0123456789ab"), "{run}");
     }
 
     #[test]

@@ -497,9 +497,13 @@ export function BlockStatsBadge(props: {
     form?: StatsForm;
     measuring?: boolean;
 }) {
+    // The badge follows the connection, not the whole block record it is read from: a terminal's
+    // meta change (an OSC title, the question timer) replaces the object, and the condition must not
+    // run its branch again when the connection string is the same one.
+    const remote = createMemo(() => isRemoteConnection(props.connection));
     return (
         <Show
-            when={isRemoteConnection(props.connection)}
+            when={remote()}
             fallback={
                 <LocalBadge
                     blockId={props.blockId}

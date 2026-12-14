@@ -132,8 +132,27 @@ pub(super) fn reconcile_registries(mstore_raw: &Store) {
     }
 }
 
-/// Attaches the agent token index and the channel-wide WAN identity store.
-pub(super) fn attach_token_index_and_wan_identity(mstore_raw: &Store) {
+/// Seals the agent identity tokens and agent environments still held in plaintext, then attaches the token index
+/// the tokens are read through. Runs after the identity store is open: the first seals with the Vault key, which
+/// may be made only while that store's Vault has no entries.
+pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &Store) {
+    // First, before anything can make a Vault key: sealed agent data exists, so no new key is made over it.
+    if mstore_raw.note_sealed_agent_data() {
+        tracing::info!("identity: agent data sealed with the Vault key exists; no new Vault key is made while it does");
+    }
+    // The environments agents launch with: a key typed into My Agents is sealed, and the shared definition record is
+    // rewritten with the sealed form, before anything reads an environment. Before the tokens, whose pass rewrites the
+    // database once for both.
+    match crate::boot_timing::time("seal_agent_envs", || mstore_raw.seal_agent_envs(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "identity: agent environments sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "identity: the agent environments could not be sealed; they stay as they are"),
+    }
+    match crate::boot_timing::time("seal_agent_tokens", || mstore_raw.seal_agent_tokens(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "identity: agent tokens sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "identity: the agent tokens could not be sealed; they stay as they are"),
+    }
     // Identity M4a: token → UID for request attribution, on this channel's
     // object store only (spec §6.5.3).
     match crate::boot_timing::time("attach_token_index", || mstore_raw.attach_token_index()) {
@@ -142,6 +161,10 @@ pub(super) fn attach_token_index_and_wan_identity(mstore_raw: &Store) {
             tracing::warn!(error = %e, "identity: agent token index unavailable — requests stay unattributed")
         }
     }
+}
+
+/// Attaches the channel-wide WAN identity store.
+pub(super) fn attach_wan_identity(mstore_raw: &Store) {
     // W3-S (SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md §2.2): the channel-wide
     // WAN identity store. Opened and its instance minted here, once, so srv
     // signs every WAN jekt as the same instance. Best-effort and never
@@ -308,6 +331,7 @@ pub(super) fn open_shared_store() -> Option<Arc<Store>> {
                     Store::open_shared(&path).inspect_err(super::shared_guard::note_open_failure)
                 }) {
                     Ok(s) => {
+                        super::store_boot::owner_only_database(&path);
                         let reason = agentmux_common::isolated_auth_reason();
                         if reason.is_isolated() {
                             tracing::info!(path = %path.display(), reason = reason.as_str(), "shared store: attached (ISOLATED — channel-scoped)");
@@ -401,6 +425,7 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
                                 tracing::warn!(error = %e, "LAN keys: the host key table did not open, this channel keeps its own keys")
                             }
                         }
+                        super::store_boot::owner_only_database(&path);
                         Arc::new(s)
                     }
                     Err(e) => {

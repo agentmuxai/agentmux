@@ -22,6 +22,7 @@ vi.mock("mermaid", () => ({
 }));
 
 import mermaid from "mermaid";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
 import { Mermaid, MERMAID_THEMES, removeMermaidScratch } from "./markdown-mermaid";
 
 const scratchIds = () => [...document.body.children].filter((e) => /^dmermaid-/.test(e.id)).map((e) => e.id);
@@ -74,13 +75,11 @@ describe("removeMermaidScratch", () => {
 
 
 describe("the diagram follows the app's light or dark theme", () => {
-    const setPolarity = (p: "light" | "dark") => {
-        if (p === "light") document.documentElement.setAttribute("data-theme-polarity", "light");
-        else document.documentElement.removeAttribute("data-theme-polarity");
-    };
+    const setPolarity = (p: "light" | "dark") => markWindowThemeSettled(p === "light" ? "omarchy-white" : "omarchy-anduril-bluechip");
     afterEach(() => {
         cleanup();
         document.body.innerHTML = "";
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         document.documentElement.removeAttribute("data-theme-polarity");
     });
 

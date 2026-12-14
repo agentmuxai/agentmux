@@ -6,6 +6,10 @@ export type AgentModelPanelModel = { id: string, label: string, context: number,
  */
 price_in: number, price_out: number, tools: boolean, thinking: boolean, images: boolean, 
 /**
+ * The route serves it at no price, with the provider's own cap on requests: the picker lists it in the Free group.
+ */
+free: boolean, 
+/**
  * The route's default model.
  */
 default: boolean, 

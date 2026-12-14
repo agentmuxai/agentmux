@@ -73,7 +73,7 @@ function formatAgo(ts: number): string {
  * conversation, so these totals grow far faster than the context and are
  * not a context size (the Context row above is).
  */
-const processedTitle = () => t("agent.sessionStats.processedTip");
+const processedTitle = () => `${t("agent.sessionStats.processed")}\n\n${t("agent.sessionStats.processedTip")}`;
 
 /** `$2.41`, or `—` when the provider reports no cost (codex/gemini). */
 function formatCost(usd: number | undefined): string {
@@ -195,10 +195,12 @@ const run = async (busy: () => boolean, setBusy: (v: boolean) => void, what: str
     }
 };
 
-const statRow = (label: string, value: JSX.Element) => (
+const statRow = (label: string, value: JSX.Element, lead = false) => (
     <div class="agent-session-stats-row">
         <span class="agent-session-stats-key">{label}</span>
-        <span class="agent-session-stats-val">{value}</span>
+        <span class="agent-session-stats-val" classList={{ "agent-session-stats-val--lead": lead }}>
+            {value}
+        </span>
     </div>
 );
 
@@ -273,7 +275,8 @@ function ContextRows(props: { s: StatsState }): JSX.Element {
                             t("agent.sessionStats.context"),
                             <span {...tip(s.props.contextNote)}>
                                 {t("agent.sessionStats.windowUnknown", { tokens: formatCompactNumber(s.props.contextTokens ?? 0) })}
-                            </span>
+                            </span>,
+                            true
                         )}
                     </Show>
                 }
@@ -283,7 +286,8 @@ function ContextRows(props: { s: StatsState }): JSX.Element {
                     <span {...tip(s.props.contextNote)}>
                         {formatCompactNumber(s.props.contextTokens ?? 0)} /{" "}
                         {formatCompactNumber(s.props.contextWindow ?? 0)} ({contextPct(s)!.toFixed(0)}%)
-                    </span>
+                    </span>,
+                    true
                 )}
             </Show>
             <Show when={s.props.contextNote}>

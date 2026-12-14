@@ -279,3 +279,39 @@ async fn a_gateway_that_cannot_be_reached_is_an_error_naming_the_connect() {
     let err = run(&url, None).await.0.err().expect("the connect fails");
     assert!(err.starts_with("ws connect: "), "{err}");
 }
+
+// A MESSAGE_CREATE only marks the connection as active when a person wrote it in the configured channel; a bot's,
+// another channel's, one that doesn't parse and one with no data change nothing. With no target agent, nothing is
+// injected.
+#[test]
+fn only_a_persons_message_in_the_configured_channel_marks_the_connection_active() {
+    let message = |channel: &str, bot: Option<bool>| {
+        json!({ "id": "m1", "channel_id": channel, "content": "hi", "author": { "id": "u1", "username": "alice", "bot": bot } })
+    };
+    let last_event = |data: Option<Value>| {
+        let health = Arc::new(Mutex::new(BridgeHealth::connecting("discord")));
+        handle_dispatch(Some("MESSAGE_CREATE"), data, "chan", &None, &mut None, &health);
+        let at = health.lock().unwrap().last_event_at;
+        at
+    };
+    assert!(last_event(Some(message("chan", Some(true)))).is_none(), "a bot's message");
+    assert!(last_event(Some(message("elsewhere", None))).is_none(), "another channel");
+    assert!(last_event(Some(json!({ "id": 7 }))).is_none(), "one that doesn't parse");
+    assert!(last_event(None).is_none(), "no data");
+    assert!(last_event(Some(message("chan", None))).is_some(), "a person's message in the channel");
+}
+
+// RESUMED says the connection is back: connected, with no error.
+#[test]
+fn resumed_marks_the_connection_connected_and_clears_its_error() {
+    let health = Arc::new(Mutex::new(BridgeHealth::connecting("discord")));
+    {
+        let mut h = health.lock().unwrap();
+        h.status = BridgeStatus::Error;
+        h.error = Some("dropped".to_string());
+    }
+    handle_dispatch(Some("RESUMED"), None, "chan", &None, &mut None, &health);
+    let h = health.lock().unwrap();
+    assert!(matches!(h.status, BridgeStatus::Connected));
+    assert!(h.error.is_none());
+}

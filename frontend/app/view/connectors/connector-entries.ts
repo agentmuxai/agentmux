@@ -7,7 +7,7 @@
 import { t } from "@/app/i18n/i18n";
 import type { StatusTone } from "@/app/element/ui";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
-import { accountSearchText, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
+import { accountSearchText, accountStatus, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
 import { SERVICE_CATALOG, type ServiceTile } from "@/app/view/accounts/accounts-catalog";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
 import { SERVICES, serviceState, type GoogleService } from "@/app/view/accounts/google-services";
@@ -100,7 +100,7 @@ export function accountState(a: Pick<Account, "id" | "kind" | "status">): { tone
         case "warn":
             return { tone: "warn", word: t("connectors.state.needsSignIn") };
         case "error":
-            return { tone: "error", word: s.label === "Invalid" ? t("connectors.state.failed") : t("connectors.state.blocked") };
+            return { tone: "error", word: s.label === accountStatus("invalid").label ? t("connectors.state.failed") : t("connectors.state.blocked") };
         case "busy":
             return { tone: "busy", word: t("connectors.state.checking") };
         default:

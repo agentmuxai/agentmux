@@ -47,6 +47,9 @@ pub struct VaultRequest {
     pub fields: Option<BTreeMap<String, String>>,
 }
 
+/// What an agent is told when its request found entries it may already use, and nobody was asked.
+pub const FOUND_MESSAGE: &str = "The Vault already holds what you asked for, so nobody was asked. Use one: Browser signin (a login with shared_with_you true), Browser fill with vault, or a Terminal secrets rule. A login that is not shared with your browser profile needs Vault share (the person is asked once). To ask for a different entry anyway, make the request name it apart from these: for a login, give the user name the new account is for in fields.username; for anything else, put the words that tell it apart in the label (a request fits an entry only when every word of its label is in the entry's label or tags)";
+
 /// The plain details a request may start an entry with: where it is used and who it is for, never a value.
 const REQUEST_FIELDS: [&str; 4] = ["site", "username", "realm", "proxy"];
 /// Longest one detail an agent gives a request.

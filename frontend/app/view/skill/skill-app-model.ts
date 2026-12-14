@@ -6,6 +6,7 @@
  * from the manifest and the pass records srv sends with the skill. Pure: no RPC, no signals.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { AppSkillCatalogEntry } from "@/types/rpc/AppSkillCatalogEntry";
 import type { AppSkillCatalogItem } from "@/types/rpc/AppSkillCatalogItem";
 import type { AppSkillHere } from "@/types/rpc/AppSkillHere";
@@ -25,7 +26,7 @@ export interface AppStatus {
 }
 
 /** What an installed skill says when it is exactly what the AgentMux catalog listed (the widget catalog's line, for skills). */
-export const FROM_CATALOG_LINE = "From the AgentMux catalog: its files and its publisher's key are the ones the catalog lists.";
+export const fromCatalogLine = (): string => t("skillModel.fromCatalog");
 
 /** The manifest's platform name for this machine. */
 export function appPlatform(): "windows" | "macos" | "linux" {
@@ -37,7 +38,7 @@ const OS_NAMES: Record<string, string> = { windows: "Windows", macos: "macOS", l
 
 /** The platforms as a person names them ("Windows or macOS"). */
 export function osNames(platforms: string[]): string {
-    return platforms.map((p) => OS_NAMES[p] ?? p).join(" or ");
+    return platforms.map((p) => OS_NAMES[p] ?? p).join(` ${t("skillModel.or")} `);
 }
 
 /** A catalog entry that lists platforms and not this one: it is for another OS, so there is nothing to install here. */
@@ -67,21 +68,31 @@ export function recordsFor(app: SkillApp, platform: string): VerifiedRecord[] {
 export function appStatus(app: SkillApp, platform: string, onThisComputer?: AppSkillHere): AppStatus {
     // A skill for another platform's app is not "untested here": it does not apply here.
     if (app.platforms.length > 0 && !app.platforms.includes(platform)) {
-        return { tone: "idle", label: `for ${osNames(app.platforms)} only` };
+        return { tone: "idle", label: t("skillModel.status.otherOs", { platforms: osNames(app.platforms) }) };
     }
     const here = recordsFor(app, platform);
     const last = here[here.length - 1];
     if (last) {
         if (last.result !== "pass") {
-            return { tone: "error", label: `failed on ${last.appVersion}` };
+            return { tone: "error", label: t("skillModel.status.failed", { version: last.appVersion }) };
         }
         // Drift: the app here is not the version the last pass was run against. Whether it still works is untested.
         return onThisComputer?.found && onThisComputer.version && !isBuildOf(onThisComputer.version, last.appVersion)
-            ? { tone: "warn", label: `tested on ${last.appVersion}, installed ${onThisComputer.version}` }
-            : { tone: "ok", label: `verified ${last.appVersion}` };
+            ? {
+                  tone: "warn",
+                  label: t("skillModel.status.drift", { version: last.appVersion, installed: onThisComputer.version }),
+              }
+            : { tone: "ok", label: t("skillModel.status.verified", { version: last.appVersion }) };
     }
     const elsewhere = app.verified.find((r) => r.skillVersion === app.version && r.result === "pass");
-    return { tone: "idle", label: elsewhere ? `tested on ${osNames([elsewhere.platform])} only` : "not tested yet" };
+    return { tone: "idle", label: elsewhereLabel(elsewhere?.platform) };
+}
+
+/** What a skill with no test on this platform says: where it did pass, if anywhere. */
+function elsewhereLabel(platform: string | undefined): string {
+    return platform
+        ? t("skillModel.status.testedElsewhere", { platforms: osNames([platform]) })
+        : t("skillModel.status.untested");
 }
 
 /** The app version the newest pass on this platform was run against, if any. */
@@ -102,7 +113,8 @@ export function referenceDrift(app: SkillApp, platform: string, installed?: stri
     const older = here.filter((r) => !isBuildOf(current, r.appVersion));
     if (older.length === 0) return null;
     const versions = [...new Set(older.map((r) => r.appVersion))].join(", ");
-    return `${older.length} of ${here.length} references were taken on ${versions}; ${installed ? `${app.name} here is` : "the last pass was on"} ${current}`;
+    const counts = { older: String(older.length), total: String(here.length), versions, current };
+    return installed ? t("skillModel.drift.installed", { ...counts, app: app.name }) : t("skillModel.drift.lastPass", counts);
 }
 
 /** The route the skill tries first ("api", "mcp", "shortcuts" or "desktop"), as a card fact. */
@@ -117,7 +129,7 @@ export function fileSize(bytes: number): string {
 
 /** A script's state in the detail: a script is never given to an agent until a person approves it. */
 export function scriptState(f: { script: boolean; approved: boolean }): string | null {
-    return f.script ? (f.approved ? "approved" : "not approved") : null;
+    return f.script ? t(f.approved ? "kanban.flow.approved" : "skillModel.script.notApproved") : null;
 }
 
 /** The tone a pill takes for a status (a status dot says "idle" where a pill says "neutral"). */
@@ -155,9 +167,11 @@ export function testTask(app: SkillApp, skillId: string, platform: string, here:
  */
 export function appHereFact(app: SkillApp, here: AppSkillHere | undefined, long: boolean): string | null {
     if (!here) return null;
-    if (!here.found) return long ? `${app.name} is not found on this computer.` : "not found here";
-    if (!here.version) return long ? `${app.name} is on this computer; its version could not be read.` : "found here";
-    return long ? `${app.name} on this computer: version ${here.version}.` : `installed ${here.version}`;
+    if (!here.found) return long ? t("skillModel.here.notFoundLong", { app: app.name }) : t("skillModel.here.notFound");
+    if (!here.version) return long ? t("skillModel.here.noVersionLong", { app: app.name }) : t("skillModel.here.found");
+    return long
+        ? t("skillModel.here.versionLong", { app: app.name, version: here.version })
+        : t("skillModel.here.version", { version: here.version });
 }
 
 /**
@@ -168,18 +182,18 @@ export function describeSignature(sig: WidgetSignatureInfo): { text: string; ton
     const who = sig.publisher;
     switch (sig.state) {
         case "signed":
-            return { tone: "ok", text: `Signed by ${who} · ${sig.fingerprint} (the key you approved ${who}'s scripts under)` };
+            return { tone: "ok", text: t("skillModel.sig.signed", { who, fingerprint: String(sig.fingerprint) }) };
         case "signed_new":
-            return { tone: "neutral", text: `Signed by ${who} · ${sig.fingerprint}. Nothing from ${who} is approved here yet: check the key with its author if it matters.` };
+            return { tone: "neutral", text: t("skillModel.sig.signedNew", { who, fingerprint: String(sig.fingerprint) }) };
         case "key_changed":
             return {
                 tone: "warn",
                 text: sig.fingerprint
-                    ? `Signed by ${sig.fingerprint}, not the key ${who} is pinned to (${sig.pinned}). It may not be from the same author.`
-                    : `Not signed, though ${who}'s other skills are (${sig.pinned}). It may not be from the same author.`,
+                    ? t("skillModel.sig.keyChanged", { who, fingerprint: sig.fingerprint, pinned: String(sig.pinned) })
+                    : t("skillModel.sig.unsignedNow", { who, pinned: String(sig.pinned) }),
             };
         default:
-            return { tone: "neutral", text: "Not signed: AgentMux can't tell who made it." };
+            return { tone: "neutral", text: t("skillModel.sig.none") };
     }
 }
 
@@ -189,7 +203,7 @@ export function describeSignature(sig: WidgetSignatureInfo): { text: string; ton
  */
 export function catalogStatus(entry: AppSkillCatalogEntry, platform: string): AppStatus {
     if (forAnotherOs(entry, platform)) {
-        return { tone: "idle", label: `for ${osNames(entry.platforms)} only` };
+        return { tone: "idle", label: t("skillModel.status.otherOs", { platforms: osNames(entry.platforms) }) };
     }
     const mine = entry.verification.filter((r) => r.skillVersion === entry.version);
     const here = mine
@@ -199,10 +213,13 @@ export function catalogStatus(entry: AppSkillCatalogEntry, platform: string): Ap
         .map(({ r }) => r);
     const last = here[here.length - 1];
     if (last) {
-        return last.result === "pass" ? { tone: "ok", label: `verified ${last.appVersion}` } : { tone: "error", label: `failed on ${last.appVersion}` };
+        const version = { version: last.appVersion };
+        return last.result === "pass"
+            ? { tone: "ok", label: t("skillModel.status.verified", version) }
+            : { tone: "error", label: t("skillModel.status.failed", version) };
     }
     const elsewhere = mine.find((r) => r.result === "pass");
-    return { tone: "idle", label: elsewhere ? `tested on ${osNames([elsewhere.platform])} only` : "not tested yet" };
+    return { tone: "idle", label: elsewhereLabel(elsewhere?.platform) };
 }
 
 /** Whether `found` ("16.0.18227.20162") is the tested version `tested` ("16.0") or a build of it: whole parts only, a missing trailing part of `found` counting as 0 ("16" is a build of "16.0"). */
@@ -222,18 +239,18 @@ export function appHereLine(item: AppSkillCatalogItem, platform: string): string
         return null;
     }
     if (!item.app_found) {
-        return `${item.entry.name} is not found on this computer.`;
+        return t("skillModel.here.notFoundLong", { app: item.entry.name });
     }
     if (!item.app_version) {
-        return `${item.entry.name} is on this computer; its version could not be read.`;
+        return t("skillModel.here.noVersionLong", { app: item.entry.name });
     }
-    const here = `${item.entry.name} on this computer: version ${item.app_version}`;
+    const here = { app: item.entry.name, version: item.app_version };
     const passes = item.entry.verification.filter((r) => r.skillVersion === item.entry.version && r.platform === platform && r.result === "pass");
     const last = passes.reduce<(typeof passes)[number] | undefined>((a, r) => (!a || r.date >= a.date ? r : a), undefined);
     if (!last) {
-        return `${here}.`;
+        return t("skillModel.here.versionLong", here);
     }
     return isBuildOf(item.app_version, last.appVersion)
-        ? `${here}, the version it was tested on.`
-        : `${here}. The last test passed on ${last.appVersion}: check before trusting it.`;
+        ? t("skillModel.here.versionTested", here)
+        : t("skillModel.here.versionOther", { ...here, tested: last.appVersion });
 }

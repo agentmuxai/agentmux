@@ -6,12 +6,12 @@
  *
  * Step 10 of docs/specs/SPEC_AGENT_VIEW_MODULARIZATION_2026_04_13.md.
  *
- * Installs a window-level keydown handler on mount and removes it
- * on cleanup. The handler early-exits unless the key belongs to THIS pane
- * (`eventBelongsToBlock`: the pane the key came from, else the selected pane),
- * so only one agent pane responds when several are open. It used
- * `focusedBlockId()`, whose text-selection fallback sent a Ctrl+F typed in
- * pane B to pane A whenever text was left selected in A.
+ * Installs this pane's handler on the shared document keydown listener on mount
+ * and removes it on cleanup. The listener works out once per key which pane it
+ * belongs to (the pane the key came from, else the selected pane — the rule
+ * `eventBelongsToBlock` documents), so only one agent pane responds when several
+ * are open. It used `focusedBlockId()`, whose text-selection fallback sent a
+ * Ctrl+F typed in pane B to pane A whenever text was left selected in A.
  *
  * Ctrl+F — open the search bar, or put the caret in its field when it is open (the caller's `onToggleSearch`).
  * F3     — next match while the bar is open; Shift+F3 the previous one.
@@ -20,8 +20,8 @@
  */
 
 import { onCleanup, onMount } from "solid-js";
-import { eventBelongsToBlock } from "@/util/focusutil";
 import { isModKey } from "@/util/platformutil";
+import { onPaneKeyDown } from "@/util/pane-keydown";
 
 export interface UseAgentKeyboardOptions {
     blockId: string;
@@ -39,9 +39,9 @@ export interface UseAgentKeyboardOptions {
 
 export function useAgentKeyboard(opts: UseAgentKeyboardOptions): void {
     onMount(() => {
+        // The shared document listener already worked out which pane the key
+        // belongs to, so this runs only for this pane's keys (#49721).
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (!eventBelongsToBlock(e, opts.blockId)) return;
-
             if (isModKey(e) && e.key === "f") {
                 e.preventDefault();
                 opts.onToggleSearch();
@@ -57,7 +57,6 @@ export function useAgentKeyboard(opts: UseAgentKeyboardOptions): void {
                 (e.shiftKey ? opts.onFollowDefaultView : opts.onCycleView)?.();
             }
         };
-        window.addEventListener("keydown", handleKeyDown);
-        onCleanup(() => window.removeEventListener("keydown", handleKeyDown));
+        onCleanup(onPaneKeyDown(opts.blockId, handleKeyDown));
     });
 }

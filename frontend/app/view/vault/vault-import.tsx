@@ -38,11 +38,13 @@ import { vaultChoices, VaultField } from "./vault-vaults";
 const KNOWN_NOT_KEEPASS = /\.(vault|json)$/i;
 
 /** The kinds a row of an unknown CSV can become, each with what its main column is called. */
-const MAPPABLE = VAULT_KINDS.filter((k) => k.name !== "card" && k.name !== "bank-account").map((k) => ({
-    value: k.name,
-    label: k.label,
-    main: k.parts[0].label,
-}));
+// Built when drawn, so a change of language shows.
+const mappable = () =>
+    VAULT_KINDS.filter((k) => k.name !== "card" && k.name !== "bank-account").map((k) => ({
+        value: k.name,
+        label: k.label,
+        main: k.parts[0].label,
+    }));
 
 // Built when drawn, so a change of language shows.
 const duplicateChoices = (): { value: Duplicates; label: string }[] => [
@@ -390,13 +392,13 @@ function MappingStep(props: { s: ImportState; cur: Accessor<Step<"needs_mapping"
                 <Select
                     value={s.mapKind()}
                     onChange={s.setMapKind}
-                    options={MAPPABLE.map((k) => ({ value: k.value, label: k.label }))}
+                    options={mappable().map((k) => ({ value: k.value, label: k.label }))}
                 />
             </Field>
             <Field label={t("vault.import.labelColumn")} layout="stacked">
                 <Select value={s.mapLabel()} onChange={s.setMapLabel} options={columns()} />
             </Field>
-            <Field label={MAPPABLE.find((k) => k.value === s.mapKind())?.main ?? t("vault.import.valueColumn")} layout="stacked">
+            <Field label={mappable().find((k) => k.value === s.mapKind())?.main ?? t("vault.import.valueColumn")} layout="stacked">
                 <Select value={s.mapValue()} onChange={s.setMapValue} options={columns()} />
             </Field>
             <Show when={s.mapKind() === "login"}>

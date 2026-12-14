@@ -80,6 +80,7 @@ import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { afterPaint } from "@/perf/instant-path";
 import { holdFloatersBelowModal } from "@/app/platform/modal-floaters";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 
 import { nudgeDismissControl } from "./modal-dismiss-nudge";
 import { fadeOutBackdrop } from "./modal-exit-fade";
@@ -469,10 +470,12 @@ export const Modal: Component<ModalProps> = (props) => {
                         <div
                             ref={(el) => {
                                 rootRef = el;
+                                setThemeScopeActive(el, true);
                                 props.rootRef?.(el);
                                 onCleanup(() => props.rootRef?.(null));
                             }}
                             class="modal-root"
+                            data-theme-scope
                             data-scope={resolvedScope()}
                             data-scope-fallback={fellBackFrom() ?? undefined}
                             data-placement={props.placement ?? "center"}

@@ -204,7 +204,7 @@ pub(crate) fn output_withheld(state: &AppState, agent: &str, drone: &DroneDefini
 }
 
 /// `fire`: starts the run, or asks the person first, as `stand` decides.
-async fn fire(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
+pub(crate) async fn fire(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
     let stand = stand(state, who, &drone)?;
     let input = input_of(body)?;
@@ -287,7 +287,8 @@ pub(crate) fn vault_refusal(state: &AppState, graph: &crate::drone::types::Drone
     let entries = tree_entries(state, graph);
     entries
         .iter()
-        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, entry, Some(agent)), Ok(true)))
+        // A step may name a part (`entry.part`); the entry is what the agent must be able to use.
+        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, crate::backend::vault::slots::split(entry).0, Some(agent)), Ok(true)))
         .then(|| "a Vault key this drone reads is not available to this agent".to_string())
 }
 
@@ -310,7 +311,7 @@ fn find(state: &AppState, body: &Value) -> Result<DroneDefinition, String> {
 }
 
 /// What a fire starts the run with: an object, at most the input limit. Left out means none.
-fn input_of(body: &Value) -> Result<Value, String> {
+pub(crate) fn input_of(body: &Value) -> Result<Value, String> {
     let input = match body.get("input") {
         None | Some(Value::Null) => return Ok(Value::Null),
         Some(v) => v.clone(),

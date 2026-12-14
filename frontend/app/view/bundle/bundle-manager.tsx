@@ -12,6 +12,7 @@
 // BundleViewModel) plus the `memories:changed` MPS event, so two live
 // instances stay consistent for free.
 
+import { t } from "@/app/i18n/i18n";
 import { onCleanup, type JSX } from "solid-js";
 
 import { PrimitiveListDetail } from "@/app/element/primitive-list-detail";
@@ -44,7 +45,7 @@ const BundleManagerBody = (props: BundleManagerBodyProps): JSX.Element => {
     return (
         <PrimitiveListDetail
             showDetail={act.inDetail()}
-            backLabel="Bundles"
+            backLabel={t("deeplinks.places.memory.bundles")}
             onBack={act.handleBack}
             list={listView}
             detail={detailView}

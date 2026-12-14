@@ -14,6 +14,7 @@
  */
 
 import { type JSX, createSignal, onCleanup, onMount } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { For } from "solid-js/web";
 import { eventBelongsToPaneOf } from "@/util/focusutil";
 import type { SlashChoice, SlashPickerSpec } from "../commands/types";
@@ -126,9 +127,9 @@ export function SlashCommandPicker(props: SlashCommandPickerProps): JSX.Element 
                 </For>
             </div>
             <div class="slash-picker__hint">
-                <span>↑↓ navigate</span>
-                <span>↵ select</span>
-                <span>Esc cancel</span>
+                <span>{t("slashPicker.navigate")}</span>
+                <span>{t("slashPicker.select")}</span>
+                <span>{t("slashPicker.cancel")}</span>
             </div>
         </div>
     );

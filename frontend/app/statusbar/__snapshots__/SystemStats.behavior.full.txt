@@ -4,10 +4,8 @@ parseDiskVolumes 4
 -- a busy machine
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-38);" aria-expanded="false">
-      "CPU"
-      "38"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-38);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 38%"
     <span class="stat-separator">
       "|"
     <button style="color: var(--secondary-text-color);" data-tip="GPU use of the busiest adapter. Click for use and memory per adapter and per process." aria-label="GPU use, click for the GPU panel" aria-haspopup="dialog" aria-expanded="false" type="button" class="ui-button--chrome stat-mono stat-gpu stat-gpu-button">
@@ -16,7 +14,7 @@ parseDiskVolumes 4
       "%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "6.3G"
@@ -28,7 +26,7 @@ parseDiskVolumes 4
         "16G"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-commit" style="color: var(--secondary-text-color);" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge">
       "PF"
       <span class="stat-long">
         "9.0G"
@@ -40,7 +38,7 @@ parseDiskVolumes 4
         "24G"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-61.4-true);" data-tip="4 volumes" aria-expanded="false">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-61.4-true);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
       "Disk 61%/120GB free"
     <span class="stat-separator">
       "|"

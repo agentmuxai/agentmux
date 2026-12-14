@@ -10,6 +10,7 @@
 //! docs/reports/REPORT_AMBIENT_FRAMEWORK_REASSESSMENT_2026_10_08.md section 6.1.
 
 use super::reply::FORMAT_RULES;
+use super::suggestion::Requests;
 
 /// Sent as the CLI's system prompt for every ambient call. Replaces Claude
 /// Code's default assistant prompt: left alone, the model answers in the
@@ -118,19 +119,35 @@ pub fn build_session_title_prompt(
 ///
 /// When the assistant's last message plainly waits for the user (a question in
 /// its last paragraph, a tool that asks them), no call is made at all
-/// (`digest::TurnEnding`). The SKIP case for waiting stays as the fallback for a
-/// wait the gate can't see, such as "Tell me which one and I'll start."
-pub fn build_next_prompt_prompt(digest: &str) -> String {
+/// (`digest::TurnEnding`).
+///
+/// The model reads only the person's own requests (`suggestion::Requests`): the
+/// one being worked on, the pane's running goal line and a few earlier ones as
+/// background. Never the assistant's replies or another sender's messages: built
+/// from those, the suggestion offered things the person had never asked about.
+pub fn build_next_prompt_prompt(goal: Option<&str>, requests: &Requests) -> String {
     let instruction = [
-        "Predict the ONE short instruction the user will most likely type next to continue this work, using only the activity below.",
+        "Predict the ONE short instruction the person will most likely type next, using only the requests below. They are the person's own words; the assistant's replies are not shown.",
+        "The current request is what is being worked on now. The goal line and the earlier requests are background only. Suggest a natural follow-up to the current request: its next step, a check of it, or a refinement. Never suggest anything about a topic the requests do not mention.",
         "Write it the way someone types a task into a prompt box: a direct imperative that begins with the action itself (\"Debug the blank preview bug\", not \"Yeah, let's debug the blank preview bug\"). Under 20 words.",
-        "Reply SKIP if the activity doesn't show what the work is, if the work looks finished with nothing obvious left, or if the assistant's last message is waiting for the user to answer or decide something.",
+        "Reply SKIP if the current request doesn't show what the work is (a greeting, a nudge such as \"continue\", a question about status), or if you are not sure.",
         "Never suggest deleting data, force-pushing, or touching credentials.",
         PLAIN_TEXT_RULES,
         FORMAT_RULES,
     ]
     .join(" ");
-    with_material(&instruction, "recent_activity", digest)
+    let mut material = format!("<current_request>\n{}\n</current_request>", requests.last);
+    if let Some(goal) = goal.map(str::trim).filter(|g| !g.is_empty()) {
+        material.push_str(&format!("\n\n<goal>\n{goal}\n</goal>"));
+    }
+    if !requests.earlier.is_empty() {
+        material.push_str("\n\n<earlier_requests>\n");
+        for line in &requests.earlier {
+            material.push_str(&format!("- {line}\n"));
+        }
+        material.push_str("</earlier_requests>");
+    }
+    with_material(&instruction, "requests", &material)
 }
 
 /// Build the prompt for one narration `kind`.
@@ -228,7 +245,7 @@ mod tests {
             build_session_title_prompt("", Some("fix login"), None, 7),
             build_session_title_prompt("Fix the login race", Some("fix login"), None, 7),
             build_session_title_prompt("", None, Some("[user] fix login"), 7),
-            build_next_prompt_prompt("[user] fix login"),
+            build_next_prompt_prompt(None, &Requests::from_texts(&["fix login".to_string()]).unwrap()),
             narration_prompt("background_task", "fix login").unwrap(),
             build_definition_summary_prompt("[user] fix login"),
             build_subagent_name_prompt("fix login"),
@@ -411,22 +428,41 @@ mod title_loop_tests {
 mod build_next_prompt_prompt_tests {
     use super::*;
 
+    fn requests(messages: &[&str]) -> Requests {
+        Requests::from_texts(&messages.iter().map(|m| m.to_string()).collect::<Vec<_>>()).unwrap()
+    }
+
     #[test]
-    fn the_activity_is_tagged_material_after_the_instruction() {
-        let p = build_next_prompt_prompt("[user] fix the login bug");
-        assert!(p.contains("<recent_activity>
-[user] fix the login bug
-</recent_activity>"));
-        assert!(p.find("Predict the ONE").unwrap() < p.find("<recent_activity>").unwrap());
+    fn the_requests_are_tagged_material_after_the_instruction() {
+        let p = build_next_prompt_prompt(None, &requests(&["fix the login bug"]));
+        assert!(p.contains("<current_request>\nfix the login bug\n</current_request>"), "{p}");
+        assert!(p.find("Predict the ONE").unwrap() < p.find("<requests>").unwrap());
+        assert!(!p.contains("<goal>") && !p.contains("<earlier_requests>"), "an absent part is left out: {p}");
+    }
+
+    #[test]
+    fn the_goal_and_earlier_requests_are_background_after_the_current_request() {
+        let p = build_next_prompt_prompt(Some(" Refine the ghost text "), &requests(&["add dark mode", "fix the login bug"]));
+        let current = p.find("<current_request>").unwrap();
+        assert!(current < p.find("<goal>\nRefine the ghost text\n</goal>").unwrap(), "{p}");
+        assert!(p.find("<goal>").unwrap() < p.find("<earlier_requests>\n- add dark mode\n</earlier_requests>").unwrap(), "{p}");
+    }
+
+    /// The assistant's words never reach the model: a digest's assistant entries are not requests.
+    #[test]
+    fn the_assistants_messages_are_never_in_the_prompt() {
+        let r = Requests::from_digest("[user] refine the ghost text\n[assistant] Verify that release 0.60.68 is published.\n[tool] Read").unwrap();
+        let p = build_next_prompt_prompt(None, &r);
+        assert!(!p.contains("0.60.68") && !p.contains("[assistant]") && !p.contains("recent_activity"), "{p}");
     }
 
     /// SKIP is the only way to decline, and the prompt never says "output nothing":
     /// that wording is what the model echoed into the composer.
     #[test]
     fn it_declines_with_skip_in_the_reply_format() {
-        let p = build_next_prompt_prompt("[user] x");
+        let p = build_next_prompt_prompt(None, &requests(&["x"]));
         assert!(p.contains("Reply SKIP if"));
-        assert!(p.contains("looks finished"));
+        assert!(p.contains("not sure"));
         assert!(p.contains(FORMAT_RULES));
         assert!(!p.to_lowercase().contains("output nothing"), "{p}");
         // Gated in code before the call (digest::TurnEnding), not asked of the model.
@@ -434,8 +470,9 @@ mod build_next_prompt_prompt_tests {
     }
 
     #[test]
-    fn it_forbids_risky_suggestions_and_filler() {
-        let p = build_next_prompt_prompt("[user] x");
+    fn it_keeps_to_the_requests_and_forbids_risky_suggestions_and_filler() {
+        let p = build_next_prompt_prompt(None, &requests(&["x"]));
+        assert!(p.contains("Never suggest anything about a topic the requests do not mention"));
         assert!(p.contains("force-pushing"));
         assert!(p.contains("not \"Yeah, let's debug the blank preview bug\""));
     }

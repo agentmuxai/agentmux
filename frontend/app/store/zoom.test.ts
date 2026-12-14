@@ -53,8 +53,12 @@ function defaultSetMetaImpl(..._args: unknown[]): Promise<undefined> {
     return Promise.resolve(undefined);
 }
 const setMetaMock = vi.fn(defaultSetMetaImpl);
+const setConfigMock = vi.fn((..._args: unknown[]) => Promise.resolve(undefined));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { SetMetaCommand: (...args: unknown[]) => setMetaMock(...args) },
+    RpcApi: {
+        SetMetaCommand: (...args: unknown[]) => setMetaMock(...args),
+        SetConfigCommand: (...args: unknown[]) => setConfigMock(...args),
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
@@ -71,6 +75,7 @@ registerPaneTab(stubPaneTab("browser"));
 
 import { setPlatform } from "@/util/platformutil";
 import { chromeZoomAtom } from "./chrome-zoom";
+import { setFullConfigAtom } from "./config-signals";
 import { LOCAL_ZOOM_HOLD_MS, paneZoom, resetPaneZoomForTests } from "./pane-zoom-local";
 import { useZoomAnchor } from "./zoom-anchor";
 import { chromeZoomIn, initChromeZoom, setChromeZoomTo, usePaneZoomWheel, zoomAllPanesIn, zoomAllPanesOut, zoomBlockByWheel, zoomBlockIn, zoomIndicatorTargetAtom, zoomIndicatorTextAtom, setZoomStepRatio } from "./zoom";
@@ -580,6 +585,87 @@ describe("a block with a higher top (a PDF)", () => {
         releaseRatio2();
         releaseRatio();
         release();
+    });
+});
+
+describe("chrome zoom kept across restarts", () => {
+    const saved = (level: number | null) =>
+        setFullConfigAtom((level == null ? { settings: {} } : { settings: { "window:zoom": level } }) as any);
+    beforeEach(() => {
+        sessionStorage.clear();
+        setConfigMock.mockClear();
+        vi.useFakeTimers();
+        saved(null);
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        saved(null);
+    });
+
+    it("starts a window that has no level of its own at the saved one, when settings arrive", () => {
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBe(1);
+        saved(1.3);
+        expect(chromeZoomAtom()).toBe(1.3);
+        expect(document.documentElement.style.getPropertyValue("--zoomfactor")).toBe("1.3");
+    });
+
+    it("starts at the saved level at once when settings are already there, also on a pool boot", () => {
+        saved(0.8);
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBe(0.8);
+        sessionStorage.clear();
+        initChromeZoom({ fresh: true });
+        expect(chromeZoomAtom()).toBe(0.8);
+    });
+
+    it("keeps a reloaded window at its own level, not the saved one", () => {
+        initChromeZoom();
+        chromeZoomIn(0.1);
+        saved(1.5);
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBeCloseTo(1.1);
+        saved(1.7);
+        expect(chromeZoomAtom()).toBeCloseTo(1.1);
+    });
+
+    it("takes the person's own step over the saved level that arrives after it", () => {
+        initChromeZoom();
+        chromeZoomIn(0.2);
+        saved(1.5);
+        expect(chromeZoomAtom()).toBeCloseTo(1.2);
+    });
+
+    it("ignores a saved value that is not a number", () => {
+        setFullConfigAtom({ settings: { "window:zoom": "big" } } as any);
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBe(1);
+    });
+
+    it("saves the level once, after the last step of a gesture", () => {
+        vi.stubGlobal("requestAnimationFrame", undefined);
+        initChromeZoom();
+        chromeZoomIn(0.1);
+        chromeZoomIn(0.1);
+        chromeZoomIn(0.1);
+        expect(setConfigMock).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(600);
+        expect(setConfigMock).toHaveBeenCalledTimes(1);
+        expect((setConfigMock.mock.calls[0][1] as Record<string, number>)["window:zoom"]).toBeCloseTo(1.3);
+        vi.unstubAllGlobals();
+    });
+
+    it("saves a return to 100% too, and does not write what settings already hold", () => {
+        saved(1.3);
+        initChromeZoom();
+        setChromeZoomTo(1);
+        vi.advanceTimersByTime(600);
+        expect(setConfigMock).toHaveBeenCalledWith(expect.anything(), { "window:zoom": 1 });
+        setConfigMock.mockClear();
+        saved(1);
+        setChromeZoomTo(1);
+        vi.advanceTimersByTime(600);
+        expect(setConfigMock).not.toHaveBeenCalled();
     });
 });
 

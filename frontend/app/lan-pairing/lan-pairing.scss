@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The pairing panels (Swarm and Settings > Devices): in the flow, covering nothing. Line style, square corners, tokens only.
+// The pairing panels (the status bar's network panel and Settings > Devices): in the flow, covering nothing. Line style, square corners, tokens only.
 
 .lan-pair-section {
     display: flex;
@@ -124,4 +124,33 @@
 
 .lan-pair-refused {
     color: var(--secondary-text-color);
+}
+
+// The machines that can be asked: one line each, with room between them.
+.lan-pair-ask-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+// In the network panel the block lines up with the panel's own rows and has no rule of its own under it.
+.host-popover .lan-pair-section {
+    padding-inline: 0;
+    border-bottom: 0;
+}
+
+// "My own computer" / "Another person's computer": each choice with the one line saying what it allows under it.
+.lan-pair-choices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.lan-pair-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
 }

@@ -121,13 +121,9 @@ pub(super) async fn forward_inject_to_peer(
     }
 }
 
-/// Max age (seconds) of a signed jekt's `ts_secs` for it to verify
-/// (SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2, anti-replay, #2565). Without the check a
-/// captured valid signature verified forever. Wide enough for same-machine latency and clock skew,
-/// narrow enough to bound replay.
-const JEKT_SIG_MAX_AGE_SECS: i64 = 300;
-
 use agentmux_common::{time::now_secs as now_unix_secs, AUTH_KEY_HEADER};
+// The windows a signature's time is checked against (`agentmux_common::jekt_windows`).
+use agentmux_common::jekt_windows::{within, CHANNEL_SIG_MAX_AGE_SECS, JEKT_SIG_MAX_AGE_SECS, LAN_SIG_MAX_AGE_SECS, REAGENT_SIG_MAX_AGE_SECS};
 
 /// Host-tier jekt sender verification (SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2): sets
 /// `req.sig_verified` by checking `req.jekt_sig` against the claimed `source_agent`'s stored
@@ -161,8 +157,7 @@ pub(super) fn verify_jekt_signature(state: &AppState, req: &mut InjectionRequest
     crate::backend::agent_resolve::record_uid_fallback("m4d.host_hmac_by_name");
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
-    let within_freshness_window =
-        ts > 0 && (now_unix_secs() - ts).abs() <= JEKT_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts, now_unix_secs(), JEKT_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && req.jekt_sig.as_deref().map_or(false, |sig| {
             agentmux_common::jekt_sign::verify_jekt(
@@ -172,11 +167,6 @@ pub(super) fn verify_jekt_signature(state: &AppState, req: &mut InjectionRequest
     if !verified { tracing::warn!(agent_id = %claimed, fresh = within_freshness_window, "host jekt signature missing or did not verify"); }
     req.sig_verified = Some(verified);
 }
-
-/// Anti-replay window for `req.reagent_ts_secs`: WAN-scoped, so wider than host-tier's 300 s
-/// because it covers real network latency. Same value as
-/// `cloud_subscriber::REAGENT_SIG_MAX_AGE_SECS`.
-const REAGENT_SIG_MAX_AGE_SECS: i64 = 600;
 
 /// WAN-tier reagent-signature check for the HTTP `/agentmux/reactive/inject` path, mirroring
 /// `cloud_subscriber::sync_agent_reactive` for the WS path. Before it, nothing on this path read
@@ -199,7 +189,7 @@ pub(super) fn verify_reagent_signature(req: &mut InjectionRequest, now: i64) {
     else {
         return;
     };
-    let within_freshness_window = ts_secs > 0 && (now - ts_secs).abs() <= REAGENT_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts_secs, now, REAGENT_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && agentmux_common::jekt_sign::verify_trusted_reagent_jekt(
             key_id,
@@ -212,10 +202,6 @@ pub(super) fn verify_reagent_signature(req: &mut InjectionRequest, now: i64) {
         );
     req.reagent_verified = Some(verified);
 }
-
-/// Anti-replay window for `lan_sig`: the WAN value, since LAN crosses a real network hop (mDNS plus
-/// an HTTP round trip), not a same-machine call.
-const LAN_SIG_MAX_AGE_SECS: i64 = REAGENT_SIG_MAX_AGE_SECS;
 
 /// LAN-tier per-agent Ed25519 signature check (docs/specs/SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md
 /// §2.4). Async because the claimed sender's public key lives on whichever peer hosts that agent: a
@@ -250,7 +236,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
 
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
-    let within_freshness_window = ts > 0 && (now_unix_secs() - ts).abs() <= LAN_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts, now_unix_secs(), LAN_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && agentmux_common::jekt_sign::verify_lan_jekt(
             &observed_key,
@@ -263,6 +249,9 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
         );
     if !verified { tracing::warn!(agent_id = %claimed, fresh = within_freshness_window, "LAN jekt signature did not verify"); }
     req.lan_verified = Some(verified);
+    if verified {
+        req.lan_signer_key = Some(observed_key.clone()); // the key a Jekt v2 envelope in the message is checked with
+    }
     lan_v2::claim_uid(state, req, &claimed, &observed_key).await;
 }
 
@@ -274,17 +263,15 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
+mod lan_v2_open;
+use lan_v2_open::{open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
-pub(super) mod replay;
+pub(crate) mod replay;
 mod register;
 pub(super) use register::handle_reactive_register;
 #[cfg(test)]
 use register::RegisterRequest;
-
-/// Anti-replay window for `channel_sig` (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D6):
-/// host-tier's tight one, since a cross-channel forward is a same-machine call to `127.0.0.1`.
-const CHANNEL_SIG_MAX_AGE_SECS: i64 = JEKT_SIG_MAX_AGE_SECS;
 
 /// Cross-channel (same machine, other AgentMux instance) per-agent Ed25519 signature check
 /// (docs/specs/SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D2, Phase B). Like
@@ -353,7 +340,7 @@ pub(super) fn verify_cross_channel_signature_in(
 
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
-    let within_freshness_window = ts > 0 && (now_secs - ts).abs() <= CHANNEL_SIG_MAX_AGE_SECS;
+    let within_freshness_window = within(ts, now_secs, CHANNEL_SIG_MAX_AGE_SECS);
     let source_channel = req.source_channel.as_deref().unwrap_or("");
     let verified = within_freshness_window
         && req.channel_sig.as_deref().is_some_and(|sig| {
@@ -513,6 +500,7 @@ pub(crate) async fn deliver(
         replay.delivered();
         flow_notes::note_delivered(state, &req);
         echo_local_delivery(state, &req, &resp);
+        super::jekt_receipt_out::delivered(state, &req);
         return super::jekt_files::with_count(serde_json::to_value(&resp).unwrap_or_default(), &req);
     }
 
@@ -572,6 +560,8 @@ async fn admit(
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
+    take_receipt(req)?; // a Jekt v2 receipt is taken and never delivered
+    open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
@@ -582,6 +572,8 @@ async fn admit(
     if let Err(error) = super::jekt_files::check(req) {
         return Err(super::jekt_files::refused(req, error));
     }
+    // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
+    if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
     // A reply that says nothing starts a turn for nothing (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md §6).
     if let Some(refused) = super::jekt_ack::refuse_empty_reply(state, auth_via, req) {
         return Err(refused);
@@ -773,6 +765,7 @@ pub(super) async fn handle_reactive_agent(
             let mut value = serde_json::to_value(&agent).unwrap_or_default();
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("jekt_features".into(), json!([agentmux_common::jekt_files::FEATURE]));
+                obj.insert("jekt_versions".into(), json!(crate::backend::jekt_v2::VERSIONS));
             }
             if let Ok(Some(pubkey)) = state.mstore.agent_lan_public_key_load(id) {
                 if let Some(obj) = value.as_object_mut() {
@@ -791,11 +784,16 @@ pub(super) async fn handle_reactive_agent(
             former_slug::renamed_lookup(&state, id, &mut value);
             Json(value).into_response()
         }
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "agent not found"})),
-        )
-            .into_response(),
+        None => {
+            // An agent defined here that is not running: this instance holds its messages, so a sender on another
+            // machine is told it is here (and the message is kept for it) rather than that it is nowhere.
+            let mstore = state.mstore.clone();
+            let name = id.to_string();
+            if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
+                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE], "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
+            }
+            (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
+        }
     }
 }
 

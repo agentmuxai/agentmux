@@ -91,6 +91,4 @@ agentPerfStore.snapshot
               "55%"
               "⚠"
       <div style="color:#666;font-size:9px;margin-top:2px">
-        "est-miss = pct measured outside ±"
-        "30%"
-        "of estimate"
+        "est-miss = pct measured outside ±30% of estimate"

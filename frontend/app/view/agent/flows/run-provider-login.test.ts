@@ -24,6 +24,7 @@ const hub = vi.hoisted(() => ({
     getCliLoginStatus: vi.fn(),
     openPane: vi.fn(),
     openLoginTerminal: vi.fn(),
+    getObject: vi.fn(),
     setProviderAuth: vi.fn(),
     ensureAccountDir: vi.fn(),
     upsertIdentityAccount: vi.fn(),
@@ -34,15 +35,23 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/global", () => ({
+    getSettingsKeyAtom: () => () => undefined,
     getApi: () => ({
         runCliLogin: hub.runCliLogin,
         checkCliAuth: hub.checkCliAuth,
         cancelCliLogin: hub.cancelCliLogin,
         getCliLoginStatus: hub.getCliLoginStatus,
-        openLoginTerminal: hub.openLoginTerminal,
         setProviderAuth: hub.setProviderAuth,
     }),
 }));
+// A sign-in terminal is a pane (never a window of the system's terminal): `openLoginTerminal` records what it was asked to run.
+vi.mock("@/app/store/block-layout-actions", () => ({
+    createBlock: async ({ meta }: { meta: Record<string, any> }) => {
+        await hub.openLoginTerminal(meta.cmd, meta["cmd:args"], meta["cmd:env"]);
+        return "blk";
+    },
+}));
+vi.mock("@/app/store/services", () => ({ ObjectService: { GetObject: (...a: unknown[]) => hub.getObject(...a) } }));
 vi.mock("./open-oauth-pane", () => ({ openOAuthBrowserPane: hub.openPane }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -80,6 +89,15 @@ const codex = {
     authCheckCommand: ["auth", "status"],
 } as any;
 
+const agy = {
+    id: "agy",
+    authLoginCommand: ["acp", "--login"],
+    authConfigDirEnvVar: "AGENTMUX_AGY_HOME",
+    authCheckCommand: ["usage"],
+    authType: "cli-managed",
+    requiresLoginTty: true,
+} as any;
+
 const MINTED = { accountId: "acct-new", dir: "C:/agentmux/identities/acct-new/claude" };
 
 beforeEach(() => {
@@ -88,7 +106,8 @@ beforeEach(() => {
     hub.cancelCliLogin.mockReset().mockResolvedValue(undefined);
     hub.getCliLoginStatus.mockReset().mockResolvedValue({ active: false, credential_changed: true });
     hub.openPane.mockReset().mockResolvedValue("pane");
-    hub.openLoginTerminal.mockReset().mockResolvedValue({ opened: true });
+    hub.openLoginTerminal.mockReset().mockResolvedValue(undefined);
+    hub.getObject.mockReset().mockResolvedValue({});
     hub.setProviderAuth.mockReset().mockResolvedValue(undefined);
     hub.ensureAccountDir.mockReset().mockResolvedValue(MINTED);
     hub.upsertIdentityAccount.mockReset().mockResolvedValue({});
@@ -469,6 +488,77 @@ describe("runProviderLogin", () => {
         expect(hub.openPane).not.toHaveBeenCalled();
     });
 
+    it("an OAuth provider with no check command (Grok) is still asked through its credential file, not taken as signed in when its terminal closes", async () => {
+        hub.ensureAccountDir.mockResolvedValue(MINTED);
+        hub.getObject.mockRejectedValue(new Error("block not found"));
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        const grok = { id: "grok", authType: "oauth", authLoginCommand: ["login"], authConfigDirEnvVar: "GROK_HOME", authCheckCommand: [], requiresLoginTty: true } as any;
+
+        const outcome = await runProviderLogin({ provider: grok, cliPath: "grok", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
+
+        expect(outcome).toBe("terminal-closed");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalled();
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("a wizard sign-in with no status command (Hermes setup) is over when its terminal closes, not at once (task #49936)", async () => {
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "", dir: "" });
+        hub.getObject.mockResolvedValueOnce({}).mockRejectedValue(new Error("block not found"));
+        const hermes = {
+            id: "hermes",
+            authType: "cli-managed",
+            authLoginCommand: ["setup"],
+            authConfigDirEnvVar: "HERMES_HOME",
+            authCheckCommand: [],
+            requiresLoginTty: true,
+        } as any;
+        vi.useFakeTimers();
+
+        const done = runProviderLogin({ provider: hermes, cliPath: "hermes", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        // Its terminal closing is all that is known: not a sign-in the CLI confirmed.
+        expect(await done).toBe("terminal-wizard-ended");
+        expect(hub.openLoginTerminal).toHaveBeenCalledWith("hermes", ["setup"], {});
+        expect(hub.checkCliAuthCommand).not.toHaveBeenCalled();
+    });
+
+    it("an agy account's login runs in a folder of its own: the home flag and the file-storage switch go with it (task #49920)", async () => {
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+
+        const outcome = await runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            addAccount: true,
+        });
+
+        expect(outcome).toBe("terminal-success");
+        expect(hub.openLoginTerminal).toHaveBeenCalledWith(
+            "agy",
+            ["acp", "--login", "--gemini-dir=C:/agentmux/identities/acct-agy/agy"],
+            { AGENTMUX_AGY_HOME: "C:/agentmux/identities/acct-agy/agy", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+        );
+    });
+
+    it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {
+        const outcome = await runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+        });
+
+        expect(hub.ensureAccountDir).not.toHaveBeenCalled();
+        expect(outcome).toBe("terminal-cli-signed-in");
+        expect(hub.openLoginTerminal).toHaveBeenCalledWith("agy", ["acp", "--login"], {});
+    });
+
     it("reagent P1: fires onTierChange({tier: 'fallback'}) once tier 1 fails, so a caller's stale URL-capture countdown doesn't freeze while tier 3 (up to 5 more minutes) takes over", async () => {
         hub.runCliLogin.mockResolvedValue(null); // tier 1: no URL captured
         const onTierChange = vi.fn();
@@ -515,6 +605,52 @@ describe("runProviderLogin", () => {
         // that default ever changes, this assertion should move with it.
         expect(deadlineMs).toBeGreaterThanOrEqual(before + 5 * 60 * 1000 - 1000);
         expect(deadlineMs).toBeLessThanOrEqual(before + 5 * 60 * 1000 + 1000);
+    });
+
+    it("ends the wait within seconds when the person closes the sign-in terminal, instead of running out the five minutes", async () => {
+        vi.useFakeTimers();
+        hub.runCliLogin.mockResolvedValue(null);
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        // srv finds the pane open for two looks, then gone.
+        hub.getObject.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockRejectedValue(new Error("block not found"));
+        const onTierChange = vi.fn();
+
+        const promise = runProviderLogin({
+            provider: claude,
+            cliPath: "x",
+            authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            onTierChange,
+        });
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        // Resolved long before the five-minute deadline, and not as a timeout.
+        await expect(promise).resolves.toBe("terminal-closed");
+        // Each look asks srv about the pane this sign-in opened.
+        expect(hub.getObject).toHaveBeenCalledWith("block:blk");
+        expect(hub.openLoginTerminal).toHaveBeenCalledTimes(1);
+    });
+
+    it("a pane srv cannot answer about (any failure but \"not found\") is not taken for closed", async () => {
+        vi.useFakeTimers();
+        hub.runCliLogin.mockResolvedValue(null);
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        hub.getObject.mockRejectedValue(new Error("rpc timed out"));
+
+        const promise = runProviderLogin({
+            provider: claude,
+            cliPath: "x",
+            authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+        let settled = false;
+        void promise.then(() => (settled = true));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await expect(promise).resolves.toBe("terminal-timeout");
     });
 
     it("existingAccountId is threaded through to tier 3's account minting — reconnects the SAME account instead of minting a new one (reagent P1: retries were orphaning a new account every time)", async () => {
@@ -1080,7 +1216,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(4_000);
         await loginBackend().submitCode("claude", "the-code");
         expect(hub.setProviderAuth).toHaveBeenCalledWith("claude", "the-code");
-        await vi.advanceTimersByTimeAsync(58_000);
+        await vi.advanceTimersByTimeAsync(18_000);
         await vi.advanceTimersByTimeAsync(4_000);
         const outcome = await promise;
 
@@ -1096,7 +1232,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         hub.getCliLoginStatus.mockImplementation(async () => ({ active: true, credential_changed: false, generation }));
         // Another window starts its login while the check that would call this one unfinished is away.
         hub.checkCliAuthCommand.mockImplementation(async () => {
-            if (Date.now() - codeSentAt >= 60_000) generation = 2;
+            if (Date.now() - codeSentAt >= 20_000) generation = 2;
             return { authenticated: false };
         });
 
@@ -1104,7 +1240,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(4_000);
         await loginBackend().submitCode("claude", "the-code");
         codeSentAt = Date.now();
-        await vi.advanceTimersByTimeAsync(62_000);
+        await vi.advanceTimersByTimeAsync(22_000);
         const outcome = await promise;
 
         expect(outcome).toBe("inapp-timeout");

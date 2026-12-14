@@ -15,7 +15,7 @@
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 /// Prefix that marks a host agent's grant in logs and bug reports.
@@ -42,6 +42,8 @@ pub struct HostGrant {
 struct Registry {
     by_digest: HashMap<[u8; 32], HostGrant>,
     by_block: HashMap<String, String>,
+    /// The other blocks a block's grant was handed to: its shells and the panes its agent opened.
+    also_held_by: HashMap<String, HashSet<String>>,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -92,12 +94,29 @@ pub fn grant_for(grant: &str) -> Option<HostGrant> {
     registry().lock().unwrap_or_else(|e| e.into_inner()).by_digest.get(&digest(grant)).cloned()
 }
 
+/// Records that the processes of `holder_block` were handed `grant`. Nothing for a value that is no grant.
+pub fn note_holder(grant: &str, holder_block: &str) {
+    let Some(of) = grant_for(grant).map(|g| g.block_id) else { return };
+    if of != holder_block {
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.also_held_by.entry(of).or_default().insert(holder_block.to_string());
+    }
+}
+
+/// The blocks whose processes were handed the grant of `block_id`: that block first.
+pub fn holder_blocks(block_id: &str) -> Vec<String> {
+    let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+    let others = reg.also_held_by.get(block_id).into_iter().flatten().cloned();
+    std::iter::once(block_id.to_string()).chain(others).collect()
+}
+
 /// Ends the block's grant: what still holds it can no longer reach srv.
 pub fn revoke_block(block_id: &str) {
     let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(grant) = reg.by_block.remove(block_id) {
         reg.by_digest.remove(&digest(&grant));
     }
+    reg.also_held_by.remove(block_id);
     crate::backend::transcript::withhold::release(&withhold_owner(block_id));
 }
 
@@ -183,6 +202,17 @@ mod tests {
         revoke_block("hg-block-a");
         assert_eq!(grant_for(&a), None);
         assert_ne!(key_for_block("hg-block-a", "tok-a"), a);
+    }
+
+    #[test]
+    fn the_holders_of_a_grant_are_its_block_and_what_it_was_handed_to() {
+        let grant = key_for_block("hg-held", "tok");
+        note_holder(&grant, "hg-held");
+        note_holder(&grant, "hg-held-shell");
+        note_holder("instance-key", "hg-persons-terminal");
+        assert_eq!(holder_blocks("hg-held"), vec!["hg-held".to_string(), "hg-held-shell".to_string()]);
+        revoke_block("hg-held");
+        assert_eq!(holder_blocks("hg-held"), vec!["hg-held".to_string()]);
     }
 
     #[test]

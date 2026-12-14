@@ -169,6 +169,10 @@ export class OneWayFlow {
     jumpToBottom(commit = false): void {
         const el = this.scroller;
         if (!el) return;
+        // A key typed in a pane that follows and already rests at its bottom: there is nowhere to jump, and the reads
+        // below (and every row's rect) forced a style and layout pass for each frame typed. Growth of the composer or
+        // the content comes through `onResize`, which lands at the bottom.
+        if (!commit && this.restsAtBottom()) return;
         this.follower.stop();
         if (commit) this.commit();
         const ch = el.clientHeight; // perf:allow-layout-read — user-initiated jump
@@ -179,6 +183,14 @@ export class OneWayFlow {
             this.host.wrote({ scrollTop: el.scrollTop, scrollHeight: sh, clientHeight: ch }); // perf:allow-layout-read — after a scrollTop write, which does not invalidate layout
         }
         this.baseline = this.readAllTops(el);
+    }
+
+    /** The pane follows, no frame step is under way, and its last observed geometry has it at the bottom (no layout read). */
+    private restsAtBottom(): boolean {
+        const { scrollHeight, clientHeight } = this.lastGeo;
+        return (
+            scrollHeight > 0 && this.active() && !this.follower.moving && this.follower.position >= scrollHeight - clientHeight - MOVE_EPSILON_PX
+        );
     }
 
     /**
@@ -197,8 +209,14 @@ export class OneWayFlow {
      * motion. Output after that eases in as usual. Callers only use it while
      * the pane follows.
      * SPEC_AGENT_PANE_NO_CATCH_UP_MOTION_2026_10_15.md §3.2.
+     *
+     * With `deferReads` the layout reads (and the scroll write and the row baseline they feed) wait until the
+     * frame that shows the pane has been drawn: they are the first layout read of the show, so made here they
+     * force the whole tab's style and layout inside the click's own task. Callers pass it only when the pane
+     * is already at its bottom (nothing changed while it was hidden); the settle window is armed at once either
+     * way, so a size change in that first frame still lands at the bottom (`onResize`).
      */
-    settleOnShow(): void {
+    settleOnShow(opts: { deferReads?: boolean } = {}): void {
         this.follower.stop();
         const el = this.scroller;
         const acting = !!el && this.active();
@@ -212,6 +230,18 @@ export class OneWayFlow {
         };
         arm();
         if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(arm);
+        if (opts.deferReads && typeof requestAnimationFrame !== "undefined") {
+            // After the shown frame: a frame callback runs before that frame is drawn, so wait one more turn.
+            requestAnimationFrame(() => setTimeout(() => this.landAtBottom(el), 0));
+            return;
+        }
+        this.landAtBottom(el);
+    }
+
+    /** Scroll to the bottom and take the row baseline: the layout reads of a show (`settleOnShow`). */
+    private landAtBottom(el: HTMLElement): void {
+        // The pane may have been hidden, closed, or touched since a deferred call was made.
+        if (this.scroller !== el || !this.active()) return;
         const ch = el.clientHeight; // perf:allow-layout-read — once, when the pane is shown
         const sh = el.scrollHeight; // perf:allow-layout-read — once, when the pane is shown
         const target = Math.max(0, sh - ch);

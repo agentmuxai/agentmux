@@ -193,6 +193,9 @@ pub(super) fn person_only_refusal(name: &str) -> String {
     if name == shares::SHARED {
         return format!("{name} decides where a saved sign-in is offered, and to whom: the person sets it in the Vault pane (an agent asks to be given a login with Vault share)");
     }
+    if name == signins::ALSO {
+        return format!("{name} lists further origins a login may be used on, and only the person accepts one: once the login exists, propose it with update (fields {name}), and the person decides");
+    }
     format!("{name} decides where a saved sign-in is offered: the person sets it in the Vault pane")
 }
 
@@ -203,7 +206,7 @@ fn person_only(field: &str) -> bool {
 
 /// Fields that say where a login is offered. An agent changes them on a login it made, and proposes the change on any other.
 fn is_place(field: &str) -> bool {
-    [signins::SITE, signins::REALM, signins::PROXY, signins::PROFILE].contains(&field)
+    [signins::SITE, signins::REALM, signins::PROXY, signins::PROFILE, signins::ALSO].contains(&field)
 }
 
 /// A site an agent gives: an exact origin (scheme, host, optional port; no path, query, user information or wildcard),
@@ -216,17 +219,23 @@ pub(super) fn agent_origin(site: &str) -> Result<String, String> {
     agentmux_common::allowed_origins::bare_origin(site).ok_or_else(|| format!("a site is one exact origin, like https://example.com (scheme, host and optional port; no path, query or user information): {site:?} is not"))
 }
 
-/// Tags AgentMux itself sets to keep a sign-in from being offered (the site refused it, or it was made on a sign-up
-/// and not yet sent): an agent can neither add nor clear them.
-const RESERVED_TAGS: [&str; 2] = [signins::REFUSED, signups::UNCONFIRMED];
+/// Tags that are the person's or AgentMux's to set, never an agent's: AgentMux keeps a sign-in from being offered (the site
+/// refused it, or it was made on a sign-up and not yet sent), and the person says which logins are test accounts, which a
+/// lease is given on at once, and which are master, which are never leased. An agent can neither add nor clear them.
+const RESERVED_TAGS: [&str; 4] = [signins::REFUSED, signups::UNCONFIRMED, super::leases::TEST_TAG, super::leases::MASTER_TAG];
+
+/// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
+fn reserved(tag: &str) -> bool {
+    RESERVED_TAGS.iter().any(|r| r.eq_ignore_ascii_case(tag.trim()))
+}
 
 /// The tags after `asked` replaces `now`: the reserved ones the entry has stay, and asking for one it lacks is refused.
 fn apply_tags(now: &[String], asked: &[String]) -> Result<Vec<String>, String> {
-    if let Some(tag) = asked.iter().find(|t| RESERVED_TAGS.contains(&t.as_str()) && !now.contains(t)) {
-        return Err(format!("the tag {tag:?} is set by AgentMux, not by an agent"));
+    if let Some(tag) = asked.iter().find(|t| reserved(t) && !now.iter().any(|n| n.trim().eq_ignore_ascii_case(t.trim()))) {
+        return Err(format!("the tag {tag:?} is set by AgentMux or the person, not by an agent"));
     }
-    let mut tags: Vec<String> = asked.iter().filter(|t| !RESERVED_TAGS.contains(&t.as_str())).cloned().collect();
-    tags.extend(now.iter().filter(|t| RESERVED_TAGS.contains(&t.as_str())).cloned());
+    let mut tags: Vec<String> = asked.iter().filter(|t| !reserved(t)).cloned().collect();
+    tags.extend(now.iter().filter(|t| reserved(t)).cloned());
     Ok(tags)
 }
 
@@ -353,12 +362,16 @@ fn settle_place(
         }
         let settled = if value.is_empty() && field != signins::SITE {
             String::new()
+        } else if field == signins::ALSO {
+            signins::settle_also(value)?.join(", ")
         } else if field == signins::SITE {
             agent_origin(value)?
         } else {
             value.to_string()
         };
-        if placed {
+        // The extra origins a login may be used on are never set by an agent, whoever made the login: each change is a
+        // proposal the person accepts (spec: identifier-first sign-ins), so a place the person never saw never gets a login.
+        if placed && field != signins::ALSO {
             rest.insert(field.clone(), settled);
         } else if have.get(field.as_str()).map(String::as_str).unwrap_or("") != settled {
             proposals.push((field.clone(), settled));

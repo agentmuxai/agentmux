@@ -22,6 +22,7 @@
 
 import { Show, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
+import { t } from "@/app/i18n/i18n";
 
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
 import { formatAgoPrecise } from "@/util/format-time";
@@ -61,12 +62,14 @@ export const AgentDisconnectedBanner = (
                         </span>
                         <span class="agent-disconnected-banner-message">
                             <span class="agent-disconnected-banner-title">
-                                Disconnected from stream
+                                {t("agentDisconnected.title")}
                             </span>
                             <span class="agent-disconnected-banner-detail">
-                                {" · "}was {p.lastKind.toLowerCase()}
-                                {", "}
-                                {formatAgoPrecise(p.lastConnectedAt)}
+                                {" · "}
+                                {t("agentDisconnected.detail", {
+                                    kind: p.lastKind.toLowerCase(),
+                                    ago: formatAgoPrecise(p.lastConnectedAt),
+                                })}
                             </span>
                         </span>
                         <Button
@@ -74,9 +77,9 @@ export const AgentDisconnectedBanner = (
                             density="compact"
                             class="agent-disconnected-banner-action"
                             onClick={props.onReconnect}
-                            title="Reconnect to the agent stream"
+                            title={t("agentDisconnected.reconnectTip")}
                         >
-                            Reconnect
+                            {t("agentDisconnected.reconnect")}
                         </Button>
                     </div>
                 );

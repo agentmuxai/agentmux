@@ -40,9 +40,25 @@ export function noteEventsDroppedMessage(
     if (msg?.command === "eventrecv" && msg.data?.event === "ws:eventsdropped") scheduleResync();
 }
 
+let reconnectedBefore = false;
+
 /** Test seam: forget the schedule. */
 export function __resetResync(): void {
     if (timer != null) clearTimeout(timer);
     timer = null;
     lastRunAt = -Infinity;
+    reconnectedBefore = false;
+}
+
+/**
+ * The socket reconnected: whatever it missed while it was closed is not known (the drops of the old
+ * connection went with it), so re-fetch the objects in use. The first open of a page is its start-up,
+ * which loads what it shows itself, so it is not treated as a re-fetch.
+ */
+export function noteWSReconnected(): void {
+    if (!reconnectedBefore) {
+        reconnectedBefore = true;
+        return;
+    }
+    scheduleResync();
 }

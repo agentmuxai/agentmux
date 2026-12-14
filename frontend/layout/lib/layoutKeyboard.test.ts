@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
-import { keyboardResizeOperations } from "./layoutKeyboard";
-import { FlexDirection, NavigateDirection, type LayoutNode } from "./types";
+import { describe, expect, it, vi } from "vitest";
+import { dockFocusedToSide, dockToSide, keyboardResizeOperations } from "./layoutKeyboard";
+import type { LayoutModel } from "./layoutModel";
+import { FlexDirection, LayoutTreeActionType, NavigateDirection, type LayoutNode } from "./types";
 
 function leaf(id: string, size = 1): LayoutNode {
     return { id, size, flexDirection: FlexDirection.Row, data: { blockId: id } };
@@ -52,5 +53,46 @@ describe("keyboardResizeOperations", () => {
     it("stops at the minimum share instead of collapsing a pane", () => {
         const lopsided = split("root", FlexDirection.Row, [leaf("A", 1.85), leaf("B", 0.15)]);
         expect(keyboardResizeOperations(lopsided, "A", NavigateDirection.Right, 0.1)).toEqual([]);
+    });
+});
+
+/** A layout model with just what docking reads: a tree and a reducer that records. */
+function modelOf(root: LayoutNode, focusedNodeId?: string) {
+    const treeReducer = vi.fn();
+    return { model: { treeState: { rootNode: root }, focusedNodeId, treeReducer } as unknown as LayoutModel, treeReducer };
+}
+
+describe("docking a pane to a side", () => {
+    it("moves a pane to the full-height edge by the move a drop on that dock makes", () => {
+        const { model, treeReducer } = modelOf(tree);
+        expect(dockToSide(model, "B", "left")).toBe(true);
+        expect(treeReducer).toHaveBeenCalledWith({ type: LayoutTreeActionType.MoveToEdge, nodeId: "B", edge: "left" });
+        expect(dockToSide(model, "A", "right")).toBe(true);
+        expect(treeReducer).toHaveBeenLastCalledWith({ type: LayoutTreeActionType.MoveToEdge, nodeId: "A", edge: "right" });
+    });
+
+    it("offers no side the pane already is: the first column is the left dock, the last the right", () => {
+        const { model, treeReducer } = modelOf(tree);
+        expect(dockToSide(model, "A", "left")).toBe(false);
+        expect(dockToSide(model, "right", "right")).toBe(false);
+        expect(treeReducer).not.toHaveBeenCalled();
+        expect(dockToSide(model, "A", "right")).toBe(true);
+        expect(treeReducer).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers nothing to a pane that stands alone, or a node the layout does not hold", () => {
+        const { model } = modelOf(leaf("only"));
+        expect(dockToSide(model, "only", "left")).toBe(false);
+        expect(dockToSide(model, "only", "right")).toBe(false);
+        expect(dockToSide(modelOf(tree).model, "gone", "left")).toBe(false);
+    });
+
+    it("the keyboard entry docks the focused pane, and does nothing with none focused", () => {
+        const focused = modelOf(tree, "C");
+        expect(dockFocusedToSide(focused.model, "left")).toBe(true);
+        expect(focused.treeReducer).toHaveBeenCalledWith({ type: LayoutTreeActionType.MoveToEdge, nodeId: "C", edge: "left" });
+        const none = modelOf(tree);
+        expect(dockFocusedToSide(none.model, "left")).toBe(false);
+        expect(none.treeReducer).not.toHaveBeenCalled();
     });
 });

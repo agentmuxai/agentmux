@@ -17,6 +17,7 @@ import { useTick } from "@/app/hook/useTick";
 import { estimateTokenCount, formatCompactNumber } from "@/util/format-count";
 import { formatPeekTime } from "@/util/format-time";
 import { Show, createMemo, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { AttachmentStrip } from "../attachments/AttachmentStrip";
 import { useNodePeek } from "../hooks/useNodePeek";
 import type { UserMessageNode } from "../../../agent-model/types";
@@ -70,7 +71,7 @@ export const UserMessageBlock = (props: UserMessageBlockProps): JSX.Element => {
                 <Show when={props.node.broadcast}>
                     <div
                         class="agent-user-message-broadcast-note"
-                        {...tip("Typed once in Swarm and sent to several agents")}
+                        {...tip(t("userMessage.broadcastTip"))}
                     >
                         <i class="fa-solid fa-bullhorn" aria-hidden="true" />{" "}
                         <span>{broadcastNoteLabel(props.node.broadcast!)}</span>
@@ -80,19 +81,21 @@ export const UserMessageBlock = (props: UserMessageBlockProps): JSX.Element => {
                     {(s) => (
                         <div
                             class="agent-user-message-broadcast-note"
-                            {...tip("Sent by the Swarm Supervisor to keep this agent going")}
+                            {...tip(t("userMessage.supervisorTip"))}
                         >
                             <i class="fa-solid fa-user-shield" aria-hidden="true" />{" "}
                             <span>
-                                Supervisor · {s().mode === "drive" ? "Drive" : "Steady"} · {s().n} of {s().of}
+                                {s().mode === "drive"
+                                    ? t("userMessage.supervisorDrive", { n: String(s().n), of: String(s().of) })
+                                    : t("userMessage.supervisorSteady", { n: String(s().n), of: String(s().of) })}
                             </span>
                         </div>
                     )}
                 </Show>
                 <Show when={props.node.fromDevice}>
-                    <div class="agent-user-message-broadcast-note" {...tip("Sent from a paired device")}>
+                    <div class="agent-user-message-broadcast-note" {...tip(t("userMessage.deviceTip"))}>
                         <i class="fa-solid fa-mobile-screen" aria-hidden="true" />{" "}
-                        <span>From {props.node.fromDevice}</span>
+                        <span>{t("userMessage.fromDevice", { device: props.node.fromDevice })}</span>
                     </div>
                 </Show>
                 <Show when={props.node.attachments?.length}>

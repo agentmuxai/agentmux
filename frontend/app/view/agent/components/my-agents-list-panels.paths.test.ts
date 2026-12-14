@@ -634,7 +634,7 @@ describe("Duplicate", () => {
 describe("the sub-views", () => {
     it.each([
         ["Seat…", "seat"],
-        ["Bundles…", "bundles"],
+        ["Advanced", "advanced"],
         ["Environment…", "env"],
         ["Spend cap…", "spend"],
         ["Delete", "delete"],
@@ -999,7 +999,7 @@ describe("the actions", () => {
         expect(names).not.toContain("Move to computer…");
     });
 
-    it("are Rename, Duplicate, View History, Seat, Bundles, Environment, Spend cap and Delete", () => {
+    it("are Rename, Duplicate, View History, Seat, Advanced, Environment, Spend cap and Delete", () => {
         const { panels } = build();
         const actions = panels.rowActions(A, true);
         expect(labels(actions)).toEqual([
@@ -1007,7 +1007,7 @@ describe("the actions", () => {
             "Duplicate",
             "View History",
             "Seat…",
-            "Bundles…",
+            "Advanced",
             "Environment…",
             "Spend cap…",
             "Delete",
@@ -1017,7 +1017,7 @@ describe("the actions", () => {
             "clone",
             "clock-rotate-left",
             "chair",
-            "layer-group",
+            "sliders",
             "terminal",
             "dollar-sign",
             "trash-can",
@@ -1027,7 +1027,7 @@ describe("the actions", () => {
             undefined,
             undefined,
             "agent-my-agents-seat",
-            "agent-my-agents-bundles",
+            "agent-my-agents-advanced",
             "agent-my-agents-env",
             "agent-my-agents-spend",
             "agent-my-agents-delete",

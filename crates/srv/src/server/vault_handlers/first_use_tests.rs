@@ -102,24 +102,36 @@ async fn the_realm_is_written_once_nothing_asked_again_and_the_login_then_answer
 }
 
 #[tokio::test]
-async fn a_site_that_asks_again_records_no_realm_and_its_401_does_not_mark_the_login_refused() {
+async fn a_site_that_asks_again_records_no_realm_and_marks_the_login_refused_so_it_is_not_asked_about_again() {
     prompt_realm::set_commit_after_for_tests(WAIT);
     let (app, state) = setup().await;
     let _t = agent(&state, "vid-fu-c");
+    // Each way the host reports a repeated prompt, on a site of its own: a refusal marks the login the site was just given.
+    for (n, repeat) in ["Rechallenged", "Delete"].into_iter().enumerate() {
+        let site = format!("https://staging{n}.example.com");
+        let id = login_at(&app, &site, "alice", json!({})).await;
+        share(&state, &id, "vid-fu-c");
+        let sp = space("vid-fu-c", &site, REALM);
+        assert_eq!(lookup(&state, &sp).await["first_use"], true, "{repeat}: asked once");
+        assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
+        assert!(broker(&state, repeat, &sp, Some(HOST_SECRET)).await.success, "{repeat}");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(fields_of(&state, &id).get("realm").is_none(), "{repeat}: a repeated prompt records nothing");
+        let tags = state.identity_store.vault_get(&id).unwrap().unwrap().tags;
+        assert!(tags.contains("refused"), "{repeat}: a site's second 401 marks the login the site refused: {tags}");
+        assert_eq!(lookup(&state, &sp).await["found"], false, "{repeat}: the question does not come back");
+    }
+    // A new question alone (the site was not heard from) records nothing and marks nothing.
     let site = "https://staging.example.com";
     let id = login_at(&app, site, "alice", json!({})).await;
     share(&state, &id, "vid-fu-c");
     let sp = space("vid-fu-c", site, REALM);
-    for repeat in ["Rechallenged", "Delete", "Lookup"] {
-        lookup(&state, &sp).await;
-        assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
-        assert!(broker(&state, repeat, &sp, Some(HOST_SECRET)).await.success, "{repeat}");
-        tokio::time::sleep(Duration::from_millis(900)).await;
-        let f = fields_of(&state, &id);
-        assert!(f.get("realm").is_none(), "{repeat}: a repeated prompt records nothing");
-        let tags = state.identity_store.vault_get(&id).unwrap().unwrap().tags;
-        assert!(!tags.contains("refused"), "{repeat}: a site's 401 never disables the person's login: {tags}");
-    }
+    lookup(&state, &sp).await;
+    assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
+    lookup(&state, &sp).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(fields_of(&state, &id).get("realm").is_none());
+    assert!(!state.identity_store.vault_get(&id).unwrap().unwrap().tags.contains("refused"));
     // A caller without the host's secret ends nothing.
     lookup(&state, &sp).await;
     assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);

@@ -16,7 +16,8 @@
         "crates/srv/src/bootstrap/store_attach.rs",
         "crates/srv/src/bootstrap/stores.rs",
         "crates/srv/src/bootstrap/shared_root.rs",
-        "crates/srv-core/src/registry/shared_guard.rs"
+        "crates/srv-core/src/registry/shared_guard.rs",
+        "crates/srv/src/agentmux_cli/main.rs"
       ]
     },
     {
@@ -98,6 +99,7 @@
         "crates/srv/src/server/http_health.rs",
         "crates/srv/src/server/jekt_start.rs",
         "crates/srv/src/server/muxspect_conversations.rs",
+        "crates/srv/src/server/muxspect_find.rs",
         "crates/srv/src/server/muxspect_handlers.rs",
         "crates/srv/src/server/reactive.rs",
         "crates/srv/src/server/reactive/channel_v2.rs",
@@ -199,6 +201,7 @@
       "lock": "A per-provider version.lock for installs, and one beside the uv folder.",
       "users": [
         "crates/srv-core/src/backend/cli_install.rs",
+        "crates/srv-core/src/backend/cli_uv.rs",
         "crates/srv-core/src/backend/cli_prune.rs",
         "crates/srv/src/server/install_task.rs",
         "crates/srv/src/headless.rs",

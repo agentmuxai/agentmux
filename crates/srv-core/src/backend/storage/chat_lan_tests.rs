@@ -5,6 +5,7 @@
 //! ids and dates a message from another machine keeps, the outbox, and what is refused in a shared conversation.
 
 use super::chat::{NewConversation, NewMessage};
+use crate::backend::chat::{ChatAttachment, ChatAttachmentKind, ChatAttachmentRef};
 use super::chat_lan::{Mirror, MAX_OUTBOX_PER_INSTALL, OUTBOX_KEEP_MS};
 use super::store::Store;
 use crate::backend::chat::{ChatConversationKind, ChatError, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
@@ -96,17 +97,16 @@ fn my_own_message_in_a_copy_waits_for_the_home_and_is_then_delivered_or_failed()
     assert_eq!(stored.state, ChatMessageState::Sending);
     assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Held).unwrap().state, ChatMessageState::Held);
     assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Delivered).unwrap().state, ChatMessageState::Delivered);
+    // Once taken it stays delivered: another machine of the person that does not answer does not undo it.
+    assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Held).unwrap().state, ChatMessageState::Delivered);
+    assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Failed).unwrap().state, ChatMessageState::Delivered);
 }
 
 #[test]
-fn a_shared_conversation_refuses_what_the_other_machines_would_not_follow() {
+fn a_shared_conversation_refuses_a_member_change_a_copy_has_no_say_in() {
     let s = store();
     let bob = person("loc_bob");
     s.chat_mirror_conversation(&mirror("G1", ChatConversationKind::Group, "", &[(&bob, ChatRole::Member), (&me(), ChatRole::Member), (&person("loc_cy"), ChatRole::Member)]), "install-bob", &me(), 100).unwrap();
-    let (m, _) = s.chat_post("G1", &me(), &NewMessage { body: "hi".into(), sending: true, ..Default::default() }, 200).unwrap();
-    assert!(matches!(s.chat_edit(&m.id, &me(), "changed", 300), Err(ChatError::Forbidden(_))));
-    assert!(matches!(s.chat_delete(&m.id, &me(), 300), Err(ChatError::Forbidden(_))));
-    assert!(matches!(s.chat_react(&m.id, &me(), "👍", true, 300), Err(ChatError::Forbidden(_))));
     assert!(matches!(s.chat_add_member("G1", &me(), &person("loc_dee"), 300), Err(ChatError::Forbidden(_))), "only the home changes who is in it");
     assert!(matches!(s.chat_remove_member("G1", &me(), "person:local"), Err(ChatError::Forbidden(_))));
     // A conversation made here with a person of another machine in it is shared too; one with local people only is not.
@@ -114,8 +114,6 @@ fn a_shared_conversation_refuses_what_the_other_machines_would_not_follow() {
     let mine = s.chat_conversation_create(&with_bob, &me(), 400).unwrap().id;
     assert!(s.chat_is_shared(&mine).unwrap());
     assert_eq!(s.chat_home(&mine).unwrap(), None, "this machine is the home of what it started");
-    let (own, _) = s.chat_post(&mine, &me(), &NewMessage { body: "x".into(), ..Default::default() }, 500).unwrap();
-    assert!(matches!(s.chat_edit(&own.id, &me(), "y", 600), Err(ChatError::Forbidden(_))));
     let plain = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![person("a"), person("b")] };
     let local = s.chat_conversation_create(&plain, &me(), 700).unwrap().id;
     assert!(!s.chat_is_shared(&local).unwrap());
@@ -150,4 +148,30 @@ fn the_outbox_keeps_order_per_peer_drops_the_oldest_when_full_and_lets_go_of_wha
     // No longer paired: everything for it goes and its messages are named.
     assert_eq!(s.chat_outbox_forget("peer-c").unwrap().len() as i64, MAX_OUTBOX_PER_INSTALL);
     assert!(s.chat_outbox_installs().unwrap().is_empty() || s.chat_outbox_installs().unwrap() == vec!["peer-a".to_string()]);
+}
+
+#[test]
+fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when_they_joined() {
+    let s = store();
+    let (bob, eve) = (person("loc_bob"), person("loc_eve"));
+    let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![bob.clone(), person("loc_cy")] };
+    let group = s.chat_conversation_create(&new, &me(), 100).unwrap().id;
+    let hash = "ab".repeat(32);
+    let sent = NewMessage {
+        body: "the plan".into(),
+        attachments: vec![ChatAttachmentRef { hash: hash.clone(), name: "plan.pdf".into() }],
+        details: vec![ChatAttachment { hash: hash.clone(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 10, kind: ChatAttachmentKind::File }],
+        ..Default::default()
+    };
+    let (message, _) = s.chat_post(&group, &me(), &sent, 200).unwrap();
+    assert!(s.chat_file_visible(&hash, &bob).unwrap(), "a member reads it");
+    assert!(s.chat_file_visible(&hash, &me()).unwrap());
+    assert!(!s.chat_file_visible(&hash, &eve).unwrap(), "someone who is not in it does not");
+    assert!(!s.chat_file_visible(&"cd".repeat(32), &bob).unwrap(), "nor a file that was never sent here");
+    // Someone added later reads nothing sent before they came.
+    s.chat_add_member(&group, &me(), &eve, 300).unwrap();
+    assert!(!s.chat_file_visible(&hash, &eve).unwrap());
+    // Deleted, the file is no one's to read through the chat.
+    s.chat_delete(&message.id, &me(), 400).unwrap();
+    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
 }

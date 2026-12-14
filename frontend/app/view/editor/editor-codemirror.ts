@@ -18,6 +18,8 @@ import { LspSession } from "./editor-lsp-session";
 import type { EditorViewModel } from "./editor-model";
 import { editorTheme, isLightPolarity } from "./editor-theme";
 import { cursorAtLine } from "./open-at-line";
+import { isLightTheme } from "@/app/menu/base-menus";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 
 // ── Language loader ─────────────────────────────────────────────────────────
 // Lazy-load language extensions to keep initial bundle small.
@@ -111,13 +113,25 @@ export class CodeMirrorSession {
         return editorTheme(isLightPolarity());
     }
 
-    /** Resyncs the theme when the app theme's polarity flips. */
+    /**
+     * Resyncs the theme when the app theme's light/dark side flips, once the theme has settled after its paint (never
+     * in the click that asked for it: SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4).
+     */
     watchPolarity(): void {
-        const polarityObserver = new MutationObserver(() => {
-            this.d.cm.view?.dispatch({ effects: this.themeCompartment.reconfigure(this.themeExtension()) });
-        });
-        polarityObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme-polarity"] });
-        onCleanup(() => polarityObserver.disconnect());
+        // The document's marker is already right when the session is built; the settled theme below is what moves it.
+        let light = isLightPolarity();
+        createEffect(
+            on(
+                settledWindowTheme,
+                (theme) => {
+                    const next = isLightTheme(theme);
+                    if (next === light) return;
+                    light = next;
+                    this.d.cm.view?.dispatch({ effects: this.themeCompartment.reconfigure(this.themeExtension()) });
+                },
+                { defer: true }
+            )
+        );
     }
 
     /** A tab moving to another Editor takes its state from here: the live one for the tab in front, the saved one for the rest. */

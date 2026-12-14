@@ -15,11 +15,16 @@ const setBlockMeta = vi.fn(async (_blockId: string, _meta: Record<string, unknow
 vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: (b: string, m: Record<string, unknown>) => setBlockMeta(b, m) }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
+// The live facts the tab follows, as the runtime store would give them; null by default, so the pane's own meta decides.
+const liveFacts = vi.hoisted(() => ({ value: null as null | { id?: string; label?: string; source?: string } }));
+vi.mock("./icon-facts", () => ({ effectiveModelFacts: () => liveFacts.value, effectiveProvider: () => null, runtimeModelFacts: () => null }));
+
 import { describePaneTab, PaneTabIconView } from "@/element/pane-tab-model";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
 import { agentPaneTab, agentTabIcon } from "./agent-pane-tab";
-import { iconInputFor } from "./pane-icon-input";
+import { iconInputFor, paneIconInput } from "./pane-icon-input";
+import type { ModelFacts } from "@/app/agent-model/model-tag";
 
 // As in block-registry.ts's agent manifest.
 registerPaneTab(stubPaneTab("agent", { label: "Agent", icon: "sparkles", tab: agentPaneTab }));
@@ -110,6 +115,36 @@ describe("agent pane tab", () => {
             provider: "claude",
             vendor: "anthropic",
         });
+    });
+
+    it("badges the runtime's model even when the pane's meta has no route, and follows a switch", () => {
+        liveFacts.value = { id: "deepseek/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash", source: "route" };
+        expect(agentTabIcon({ agentProvider: "claude" })).toEqual({ kind: "provider", provider: "claude", vendor: "deepseek" });
+        expect(describeAgent({ agentProvider: "claude" }).modelLine).toBe("Claude Code harness running on DeepSeek V4.1 Flash");
+        liveFacts.value = { id: "moonshotai/kimi-k3", label: "Kimi K3", source: "route" };
+        expect(agentTabIcon({ agentProvider: "claude" })).toEqual({ kind: "provider", provider: "claude", vendor: "moonshot" });
+        liveFacts.value = null;
+    });
+
+    it("redraws the badge when the live model facts change, with no reload", async () => {
+        const [facts, setFacts] = createSignal<ModelFacts>({
+            id: "deepseek/deepseek-v4.1-flash-1017",
+            label: "DeepSeek V4.1 Flash",
+            source: "route",
+        });
+        const { container } = render(() => (
+            <PaneTabIconView
+                icon={() => {
+                    const shown = paneIconInput({ agentProvider: "claude" }, [], facts());
+                    return shown ? { kind: "provider", provider: shown.harness, vendor: shown.vendor } : undefined;
+                }}
+            />
+        ));
+        const title = () => container.querySelector(".dual-provider-logo-badge svg title")?.textContent;
+        expect(title()).toBe("DeepSeek");
+        setFacts({ id: "moonshotai/kimi-k3", label: "Kimi K3", source: "route" });
+        await Promise.resolve();
+        expect(title()).toBe("MoonshotAI");
     });
 
     it("the pill's tooltip names the harness and the model", () => {

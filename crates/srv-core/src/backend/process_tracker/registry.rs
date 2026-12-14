@@ -276,6 +276,9 @@ fn spawn_target(block_id: &str, create: bool) -> Option<std::path::PathBuf> {
 /// set at spawn ([`place_spawn`], [`place_pty_spawn`]).
 pub const SETTING_AGENT_BELOW_NORMAL_PRIORITY: &str = "agent:belownormalpriority";
 
+/// Settings key: refuse a host agent's credential from a process outside the agent's tree. Default on.
+pub const SETTING_AGENT_HOST_CREDENTIAL_CHECK: &str = "agent:hostcredentialcheck";
+
 /// [`track_spawned`] for an **agent** process: also applies the agent CPU
 /// priority policy to the block's whole tree. Terminal panes a human types in
 /// keep calling [`track_spawned`] and are never deprioritized.
@@ -291,6 +294,19 @@ pub fn track_spawned_agent(block_id: &str, pid: u32) {
     if let Err(e) = registry.ensure_tracker(block_id).set_memory_limit(registry.agent_job_memory_limit()) {
         tracing::warn!(block_id = %block_id, err = %e, "[process-tracker] could not set job memory limit");
     }
+}
+
+/// Where a process stands against the blocks handed one credential ([`AgentProcessRegistry::placement`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// In the tree of one of them.
+    Holder,
+    /// In the tree of a block that is none of them.
+    AnotherBlock,
+    /// In no block's tree, where the system keeps each holder's tree itself (a job object, a cgroup).
+    NoBlock,
+    /// Cannot be said.
+    Unknown,
 }
 
 /// One block's tracked tree, as [`AgentProcessRegistry::members_by_block`]
@@ -311,10 +327,18 @@ pub struct AgentProcessRegistry {
     /// Live settings, read per spawn so a settings.json change applies to the
     /// next agent spawn. `None` in tests and before bootstrap wires it.
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
+    /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
+    limit_hook: Mutex<Option<MemoryLimitHook>>,
 }
+
+/// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
+/// limit, outside the registry's locks. It runs on the poll task, so it must only hand off.
+pub type MemoryLimitHook = Arc<dyn Fn(&str, u64, u64) + Send + Sync>;
 
 struct RegistryEntry {
     tracker: Arc<dyn TrackerHandle>,
+    /// Each process srv started into this block (its CLI or shell, and what it ran for the agent), with its start identity.
+    started: Vec<agentmux_procstats::ProcKey>,
     /// An agent's block (its tree is the agent's), not a terminal a person types in.
     agent: bool,
     /// Last-known PID set from the most recent poll. Used to diff
@@ -337,7 +361,13 @@ impl AgentProcessRegistry {
             inner: Mutex::new(HashMap::new()),
             broker,
             config: Mutex::new(None),
+            limit_hook: Mutex::new(None),
         }
+    }
+
+    /// Set what is told when an agent's processes reach their memory limit (srv: the agent's note and pane line).
+    pub fn set_memory_limit_hook(&self, hook: MemoryLimitHook) {
+        *self.limit_hook.lock() = Some(hook);
     }
 
     /// Attach the live settings (bootstrap).
@@ -352,6 +382,15 @@ impl AgentProcessRegistry {
             .lock()
             .as_ref()
             .and_then(|c| c.get_settings().extra.get(SETTING_AGENT_BELOW_NORMAL_PRIORITY).and_then(|v| v.as_bool()))
+            .unwrap_or(true)
+    }
+
+    /// The `agent:hostcredentialcheck` setting; `true` when unset or when no settings are attached.
+    pub fn host_credential_check(&self) -> bool {
+        self.config
+            .lock()
+            .as_ref()
+            .and_then(|c| c.get_settings().extra.get(SETTING_AGENT_HOST_CREDENTIAL_CHECK).and_then(|v| v.as_bool()))
             .unwrap_or(true)
     }
 
@@ -404,6 +443,7 @@ impl AgentProcessRegistry {
             block_id.to_string(),
             RegistryEntry {
                 tracker: tracker.clone(),
+                started: Vec::new(),
                 agent,
                 last_pids: HashSet::new(),
                 ancestry: super::ancestry::Ancestry::default(),
@@ -425,11 +465,46 @@ impl AgentProcessRegistry {
     /// [`ensure_tracker_kind`](Self::ensure_tracker_kind)).
     pub fn assign_kind(&self, block_id: &str, pid: u32, agent: bool) -> Result<(), String> {
         let tracker = self.ensure_tracker_kind(block_id, agent);
+        // Before the assignment: what srv started here is recorded even when the tracker refuses it.
+        self.note_started(block_id, pid);
         tracker.assign_process(pid)?;
         if let Some(entry) = self.inner.lock().get_mut(block_id) {
             entry.roots.insert(pid);
         }
         Ok(())
+    }
+
+    /// Remember that srv started `pid` into `block_id`, dropping what has exited since.
+    fn note_started(&self, block_id: &str, pid: u32) {
+        let Some(key) = agentmux_procstats::key_of(pid) else { return };
+        if let Some(entry) = self.inner.lock().get_mut(block_id) {
+            entry.started.retain(|k| agentmux_procstats::is_running(*k));
+            entry.started.push(key);
+        }
+    }
+
+    /// Where `chain` (a process and its ancestors) stands against `holders`, the blocks handed one credential, the first of
+    /// them the credential's own. A block holds it through a process srv started there that is still the same process, or one
+    /// its tree holds because of how it was started; never through a process's environment.
+    pub fn placement(&self, holders: &[String], chain: &[u32]) -> Placement {
+        type Tree = (bool, Arc<dyn TrackerHandle>, Vec<agentmux_procstats::ProcKey>);
+        let (trees, own_recorded): (Vec<Tree>, bool) = {
+            let map = self.inner.lock();
+            let trees = map.iter().map(|(id, e)| (holders.contains(id), e.tracker.clone(), e.started.clone())).collect();
+            (trees, holders.first().is_some_and(|own| map.contains_key(own)))
+        };
+        let holds = |(_, tracker, started): &Tree| {
+            started.iter().any(|k| chain.contains(&k.pid) && agentmux_procstats::is_running(*k)) || tracker.holds_by_origin(chain)
+        };
+        if trees.iter().filter(|t| t.0).any(holds) {
+            Placement::Holder
+        } else if trees.iter().filter(|t| !t.0).any(holds) {
+            Placement::AnotherBlock
+        } else if own_recorded && trees.iter().filter(|t| t.0).all(|t| t.1.confidence() == TrackingConfidence::High) {
+            Placement::NoBlock
+        } else {
+            Placement::Unknown
+        }
     }
 
     /// Add `pid` to `block_id`'s tracker if it has one, without marking it a
@@ -439,6 +514,7 @@ impl AgentProcessRegistry {
             Some(e) => e.tracker.clone(),
             None => return Ok(false),
         };
+        self.note_started(block_id, pid);
         tracker.assign_process(pid)?;
         Ok(true)
     }
@@ -599,6 +675,7 @@ impl AgentProcessRegistry {
     pub fn poll_and_emit(&self) {
         #[cfg(unix)]
         super::roots_file::prune();
+        let mut hits: Vec<(String, u64, u64)> = Vec::new();
         let mut map = self.inner.lock();
         for (block_id, entry) in map.iter_mut() {
             let members = entry.tracker.list_members();
@@ -622,7 +699,21 @@ impl AgentProcessRegistry {
             }
 
             entry.last_pids = current_pids;
-            report_memory_limit(block_id, entry);
+            if let Some((peak, limit)) = report_memory_limit(block_id, entry) {
+                if entry.agent {
+                    hits.push((block_id.clone(), peak, limit));
+                }
+            }
+        }
+        drop(map);
+        if hits.is_empty() {
+            return;
+        }
+        let hook = self.limit_hook.lock().clone();
+        if let Some(hook) = hook {
+            for (block_id, peak, limit) in hits {
+                hook(&block_id, peak, limit);
+            }
         }
     }
 
@@ -636,15 +727,16 @@ fn limit_report_due(reported_peak: Option<u64>, peak: u64) -> bool {
 /// How often a block's memory limit being reached is reported.
 const LIMIT_REPORT_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Says in the log, once an hour per agent, that its processes reached their memory limit.
-fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
+/// Says in the log, once an hour per agent, that its processes reached their memory limit, and
+/// returns `(peak, limit)` when it did so the agent can be told too.
+fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) -> Option<(u64, u64)> {
     if entry.limit_reported.is_some_and(|(at, _)| at.elapsed() < LIMIT_REPORT_EVERY) {
-        return;
+        return None;
     }
-    let Some((peak, limit)) = entry.tracker.memory_limit_reached() else { return };
+    let (peak, limit) = entry.tracker.memory_limit_reached()?;
     // The job's peak never goes down: say it again only if it has gone up since.
     if !limit_report_due(entry.limit_reported.map(|(_, p)| p), peak) {
-        return;
+        return None;
     }
     entry.limit_reported = Some((std::time::Instant::now(), peak));
     let gb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0 * 1024.0));
@@ -655,6 +747,7 @@ fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
         "[process-tracker] agent job memory limit reached: past it the agent's own processes are refused memory or ended; the limit is the `{}` setting (0 turns it off)",
         super::memory_limit::SETTING_AGENT_JOB_MEMORY_LIMIT_GB
     );
+    Some((peak, limit))
 }
 
 /// Spawn the polling task. It holds the registry weakly and ends once the
@@ -725,6 +818,31 @@ mod tests {
         #[cfg(not(windows))]
         cmd.arg("30");
         cmd.stdout(std::process::Stdio::null()).spawn().expect("a process to track")
+    }
+
+    #[test]
+    fn a_process_is_placed_against_the_blocks_handed_a_credential() {
+        let reg = AgentProcessRegistry::new(None);
+        let (mut shell, mut other, mut loose) = (sleeper(), sleeper(), sleeper());
+        reg.assign_kind("held-terminal", shell.id(), false).unwrap();
+        reg.assign_kind("held-other", other.id(), false).unwrap();
+        let holders = vec!["held-terminal".to_string()];
+        assert_eq!(reg.placement(&holders, &[shell.id()]), Placement::Holder);
+        assert_eq!(reg.placement(&holders, &[other.id()]), Placement::AnotherBlock);
+        // In no block's tree: said only where the system keeps each holder's tree itself.
+        let kept_by_the_system = reg.confidence_of("held-terminal") == TrackingConfidence::High;
+        let loose_is = if kept_by_the_system { Placement::NoBlock } else { Placement::Unknown };
+        assert_eq!(reg.placement(&holders, &[loose.id()]), loose_is);
+        // A credential whose own block srv has no tree for places nothing outside.
+        assert_eq!(reg.placement(&["never-tracked".to_string()], &[loose.id()]), Placement::Unknown);
+        // A record of an earlier process under the same id does not count for the one running there now.
+        let earlier = agentmux_procstats::ProcKey { pid: loose.id(), start_key: 1 };
+        reg.inner.lock().get_mut("held-terminal").unwrap().started.push(earlier);
+        assert_ne!(reg.placement(&holders, &[loose.id()]), Placement::Holder);
+        for child in [&mut shell, &mut other, &mut loose] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 
     /// A process in an agent's tree is found, with the block it belongs to; one in a terminal a person types in, or in no tree, is not.

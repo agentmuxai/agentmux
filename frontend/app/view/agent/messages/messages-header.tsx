@@ -14,6 +14,7 @@ import type { SignalAtom } from "@/util/util";
 import { makeIconClass } from "@/util/util";
 import { badgeText } from "./messages-select";
 import { publishMessagesHeaderButton, type MessagesPanelControls } from "./messages-state";
+import { t } from "@/app/i18n/i18n";
 
 /** The button's face: the envelope, the unread count and a dot while something waits on the person. */
 function ButtonFace(props: { unread: number; needsYou: boolean }): JSX.Element {
@@ -24,7 +25,7 @@ function ButtonFace(props: { unread: number; needsYou: boolean }): JSX.Element {
                 <Pill tone="accent">{badgeText(props.unread)}</Pill>
             </Show>
             <Show when={props.needsYou}>
-                <span class="messages-header-button__needs" role="img" aria-label="Needs you" />
+                <span class="messages-header-button__needs" role="img" aria-label={t("messagesHeader.needsYou")} />
             </Show>
         </span>
     );

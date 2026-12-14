@@ -169,7 +169,8 @@ fn fall_through_noticed(state: &Arc<AppState>, block_id: &str, request_id: &str,
 /// wrong (CEF gives no "auth succeeded" signal to hook — this is the only observable proxy). In a pane the person uses,
 /// delete it and fall through rather than looping the same bad credential forever. In a pane an agent drives, the entry is
 /// the person's and nobody is there to retype it: it is NOT deleted on one refusal; the agent is told the site refused it
-/// (a stale password), and the site's own 401 shows.
+/// (a stale password), and the site's own 401 shows. In both, srv marks the sign-in refused (it stays in the Vault, not
+/// offered again), so the question does not come back for the same bad password.
 async fn refused_again(
     state: &Arc<AppState>,
     request_id: &str,
@@ -265,13 +266,13 @@ fn is_granted(lookup: &serde_json::Value) -> bool {
 }
 
 /// Whether the Vault's Lookup answer is the login that names no realm yet answering the first prompt it meets: the
-/// approval window then says whose box this is, and offers "Allow once" and "Deny" only.
+/// question then says whose box this is, and offers "Allow once" and "Deny" only.
 fn is_first_use(lookup: &serde_json::Value) -> bool {
     lookup.get("first_use").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// The person already chose "always" for this agent and profile: answer the prompt now, with no window. A request for a
-/// protection space whose approval window is already open rides that window instead of racing it.
+/// protection space whose question is already on screen rides it instead of racing it.
 async fn answer_granted(
     state: &Arc<AppState>,
     identity_id: &str,

@@ -1,0 +1,214 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentUnavailablePanel } from "./AgentUnavailablePanel";
+import type { AgentUnavailableView, UnavailableAction, UnavailableDescriptor } from "./agent-unavailable";
+
+vi.mock("@/app/platform/pane-overlay", () => ({ usePaneOverlay: vi.fn(), useHiddenTabMarker: () => () => undefined }));
+vi.mock("@/app/util/menu-position", () => ({
+    computeMenuPosition: vi.fn(async () => ({ style: { position: "fixed", left: "0px", top: "0px" } })),
+}));
+
+let visualWidth = 800;
+
+// The kit Menu places itself on the first frame; run it so a press shows the rows.
+let frames: FrameRequestCallback[] = [];
+const placed = async (): Promise<void> => {
+    const due = frames;
+    frames = [];
+    for (const cb of due) cb(0);
+    await Promise.resolve();
+    await Promise.resolve();
+};
+
+class TestResizeObserver {
+    constructor(private cb: ResizeObserverCallback) {}
+    observe(el: Element) {
+        this.cb([{ target: el } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+}
+(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = TestResizeObserver;
+
+beforeEach(() => {
+    visualWidth = 800;
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    Element.prototype.getBoundingClientRect = () =>
+        ({ width: visualWidth, height: 100, top: 0, left: 0, bottom: 100, right: visualWidth, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+});
+
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+});
+
+function action(id: UnavailableAction["id"], label: string, extra: Partial<UnavailableAction> = {}): UnavailableAction {
+    return { id, label, onClick: vi.fn(), ...extra };
+}
+
+function view(over: Partial<AgentUnavailableView> = {}, descriptorOver: Partial<UnavailableDescriptor> = {}): AgentUnavailableView {
+    const descriptor: UnavailableDescriptor = {
+        kind: "out_of_quota",
+        tone: "error",
+        sigil: "⏳",
+        title: "Out of quota",
+        sentence: "The weekly limit is used up until 7 PM (in 2 d), so this agent can't take a turn. Messages sent to it are kept and go out then.",
+        resetAtMs: 1_800_000_000_000,
+        resetExact: "Monday, 15 December 2025 at 6:00 PM PST",
+        codeLine: "usage_limit · seven_day · reset 2025-12-15T02:00:00.000Z",
+        detail: "The stored sign-in is used up.",
+        primary: "add_account",
+        secondaries: ["open_accounts", "upgrade_plan", "copy_details", "details", "dismiss"],
+        dismissible: true,
+        waiting: 0,
+        dismissKey: "out_of_quota:1800000000000",
+        ...descriptorOver,
+    };
+    const actions: UnavailableAction[] = [
+        action(descriptor.primary, "Add another account…", { title: "Add another account…" }),
+        ...descriptor.secondaries.map((id) => {
+            const label =
+                id === "dismiss" ? "Dismiss" : id === "details" ? "Details" : id === "copy_details" ? "Copy details" : id === "open_accounts" ? "Open Connectors → Accounts" : "Upgrade plan";
+            return action(id, label, id === "dismiss" ? { close: true } : {});
+        }),
+    ];
+    return {
+        descriptor,
+        actions,
+        primary: actions[0],
+        held: [],
+        waiting: 0,
+        expanded: false,
+        copyState: "idle",
+        startBusy: false,
+        onSendNow: vi.fn(),
+        onCancelHeld: vi.fn(),
+        onDismiss: vi.fn(),
+        ...over,
+    };
+}
+
+describe("AgentUnavailablePanel", () => {
+    it("draws the title, the sentence and every action on a wide pane", () => {
+        render(() => <AgentUnavailablePanel view={view()} />);
+        const panel = document.querySelector(".agent-unavailable-panel") as HTMLElement;
+        expect(panel.getAttribute("role")).toBe("status");
+        expect(panel.getAttribute("aria-live")).toBe("polite");
+        expect(screen.getByText("Out of quota")).toBeTruthy();
+        expect(screen.getByText(/weekly limit is used up/)).toBeTruthy();
+        expect(screen.getByText("Add another account…")).toBeTruthy();
+        expect(screen.getByText("Open Connectors → Accounts")).toBeTruthy();
+        expect(screen.getByText("Details")).toBeTruthy();
+        expect(document.querySelector(".agent-unavailable-more")).toBeNull();
+        expect(document.querySelector(".agent-unavailable-close")).toBeTruthy();
+    });
+
+    it("on a narrow pane keeps the primary and puts every secondary behind More", async () => {
+        visualWidth = 300;
+        const v = view();
+        render(() => <AgentUnavailablePanel view={v} />);
+        expect(screen.queryByText("Open Connectors → Accounts")).toBeNull();
+        const more = document.querySelector(".agent-unavailable-more") as HTMLElement;
+        expect(more).toBeTruthy();
+        expect(more.getAttribute("aria-haspopup")).toBe("menu");
+        expect(more.getAttribute("aria-expanded")).toBe("false");
+        fireEvent.click(more);
+        await placed();
+        expect(more.getAttribute("aria-expanded")).toBe("true");
+        // The kit Menu's rows, in order: every non-primary secondary, and the dismiss stays the title-row close.
+        expect(screen.getByRole("menu")).toBeTruthy();
+        expect(screen.getByTestId("unavailable-more-open_accounts").textContent).toContain("Open Connectors → Accounts");
+        expect(screen.getByTestId("unavailable-more-upgrade_plan").textContent).toContain("Upgrade plan");
+        expect(screen.getByTestId("unavailable-more-copy_details").textContent).toContain("Copy details");
+        expect(screen.getByTestId("unavailable-more-details").textContent).toContain("Details");
+        expect(screen.queryByTestId("unavailable-more-dismiss")).toBeNull();
+        fireEvent.click(screen.getByTestId("unavailable-more-details"));
+        expect(v.actions.find((a) => a.id === "details")?.onClick).toHaveBeenCalledTimes(1);
+        // On a narrow pane the dismiss is the close in the title row, not a More item.
+        expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close")).toBeTruthy();
+    });
+
+    it("hands a More row the button's own position, so a row that opens a picker has an anchor", async () => {
+        visualWidth = 300;
+        const v = view();
+        v.actions.push(action("use_account", "Use an existing account…"));
+        v.descriptor = { ...v.descriptor, secondaries: [...v.descriptor.secondaries, "use_account"] };
+        render(() => <AgentUnavailablePanel view={v} />);
+        fireEvent.click(document.querySelector(".agent-unavailable-more") as HTMLElement);
+        await placed();
+        fireEvent.click(screen.getByTestId("unavailable-more-use_account"));
+        const target = v.actions.find((a) => a.id === "use_account")!;
+        expect(target.onClick).toHaveBeenCalledTimes(1);
+        const e = (target.onClick as unknown as { mock: { calls: Array<[MouseEvent]> } }).mock.calls[0][0];
+        expect(typeof e.clientX).toBe("number");
+        expect(typeof e.clientY).toBe("number");
+    });
+
+    it("measures the layout width, so pane zoom picks the tier", () => {
+        // A 520 px pane at 200% is laid out at 260 px: the narrow row, not the wide one.
+        visualWidth = 520;
+        render(() => (
+            <div class="agent-view" style={{ "--agent-pane-zoom": "2" }}>
+                <AgentUnavailablePanel view={view()} />
+            </div>
+        ));
+        const panel = document.querySelector(".agent-unavailable-panel") as HTMLElement;
+        expect(panel.classList.contains("agent-unavailable-panel--narrow")).toBe(true);
+        expect(document.querySelector(".agent-unavailable-more")).toBeTruthy();
+    });
+
+    it("shows the waiting chip, expands the held list, and sends or cancels", () => {
+        const held = [
+            { id: "h-1", text: "u there?", heldAt: 1 },
+            { id: "h-2", text: "and this", heldAt: 2 },
+        ];
+        const v = view({ waiting: 2, held });
+        render(() => <AgentUnavailablePanel view={v} />);
+        const chip = screen.getByText("2 messages waiting");
+        expect(chip.closest("button")?.getAttribute("aria-expanded")).toBe("false");
+        expect(screen.queryByText("u there?")).toBeNull();
+        fireEvent.click(chip);
+        expect(screen.getByText("u there?")).toBeTruthy();
+        fireEvent.click(screen.getByText("Send now"));
+        expect(v.onSendNow).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getAllByText("Cancel")[0]);
+        expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
+    });
+
+    it("opens Details with the reset, the raw code and what Copy did", () => {
+        const v = view({ expanded: true, copyState: "copied" });
+        render(() => <AgentUnavailablePanel view={v} />);
+        expect(screen.getByText("Monday, 15 December 2025 at 6:00 PM PST")).toBeTruthy();
+        expect(screen.getByText("usage_limit · seven_day · reset 2025-12-15T02:00:00.000Z")).toBeTruthy();
+        expect(screen.getByText("Copied")).toBeTruthy();
+    });
+
+    it("says when a Start was refused", () => {
+        const v = view();
+        v.descriptor = {
+            ...v.descriptor,
+            kind: "stopped",
+            tone: "neutral",
+            title: "Stopped",
+            sentence: "This agent is stopped. Its conversation is kept.",
+            dismissible: false,
+        };
+        v.actions = [action("start", "Start")];
+        v.primary = v.actions[0];
+        v.refused = "the agent could not start: no room";
+        render(() => <AgentUnavailablePanel view={v} />);
+        expect(screen.getByRole("alert").textContent).toContain("no room");
+        expect(document.querySelector(".agent-unavailable-close")).toBeNull();
+    });
+
+    it("is one card for one state, never two", () => {
+        render(() => <AgentUnavailablePanel view={view()} />);
+        expect(document.querySelectorAll(".agent-unavailable-panel")).toHaveLength(1);
+    });
+});

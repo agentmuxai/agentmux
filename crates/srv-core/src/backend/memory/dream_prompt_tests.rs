@@ -168,3 +168,74 @@ fn instructions_that_fill_the_cap_leave_no_prompt() {
     let caps = Caps { max_input_tokens: 50, ..Caps::default() };
     assert_eq!(build(&input(&files, &[], &[]), &caps).unwrap_err(), Refused::HeadTooLarge);
 }
+
+fn head_at(files: &[MemoryFile], caps: &Caps) -> u64 {
+    tokens_at(&instructions(&input(files, &[], &[]), caps, "=====DREAM-d1-0"), caps.bytes_per_token_tenths)
+}
+
+#[test]
+fn a_higher_measured_rate_fits_more_files_under_the_same_cap() {
+    let big = "A line of a note about how the agent works on this machine.\n".repeat(7);
+    let files: Vec<MemoryFile> = std::iter::once(file("MEMORY.md", "h0", "- [Notes](n0.md)\n"))
+        .chain((0..10).map(|i| file(&format!("n{i}.md"), &format!("h{i}"), &big)))
+        .collect();
+    let floor = Caps::default();
+    let fast = Caps { bytes_per_token_tenths: 35, ..Caps::default() };
+    let cap_for = |c: &Caps| Caps { max_input_tokens: head_at(&files, c) + 1_000, ..*c };
+    let (floor, fast) = (cap_for(&floor), cap_for(&fast));
+    let a = build(&input(&files, &[], &[]), &floor).unwrap();
+    let b = build(&input(&files, &[], &[]), &fast).unwrap();
+    assert!(b.included.len() > a.included.len(), "{} vs {}", b.included.len(), a.included.len());
+    assert!(a.input_tokens <= floor.max_input_tokens);
+    assert!(b.input_tokens <= fast.max_input_tokens);
+}
+
+#[test]
+fn the_rate_is_learned_from_the_providers_own_count_and_never_leaves_its_band() {
+    // The first real test: 263,745 bytes counted as 74,835 tokens is 3.5 bytes each; 5% less, averaged with the old rate.
+    assert_eq!(learned_rate_tenths(22, 263_745, 74_835), 27);
+    assert_eq!(learned_rate_tenths(27, 263_745, 74_835), 30);
+    assert_eq!(learned_rate_tenths(30, 100, 1), RATE_CEILING_TENTHS);
+    assert_eq!(learned_rate_tenths(30, 100, 100), RATE_FLOOR_TENTHS);
+    assert_eq!(learned_rate_tenths(30, 100, 0), 30);
+    assert_eq!(learned_rate_tenths(30, 0, 50), 30);
+}
+
+#[test]
+fn the_caps_of_a_model_come_from_its_window_less_what_the_answer_needs() {
+    let c = Caps::for_window(128_000, 12_000, 35);
+    assert_eq!((c.max_input_tokens, c.max_output_tokens, c.bytes_per_token_tenths), (103_200, 12_000, 35));
+    assert_eq!(Caps::for_window(128_000, 12_000, 10).bytes_per_token_tenths, RATE_FLOOR_TENTHS);
+    assert_eq!(Caps::for_window(8_000, 12_000, 30).max_input_tokens, 0);
+}
+
+#[test]
+fn the_index_and_every_conflict_copy_are_carried_before_newer_files() {
+    let big = "A line of a note about how the agent works on this machine.\n".repeat(17);
+    let mut files: Vec<MemoryFile> = (1..=5).map(|i| file(&format!("big{i}.md"), &format!("hb{i}"), &big)).collect();
+    files.push(file("MEMORY.md", "h0", "- [Notes](big1.md)\n"));
+    files.push(file("MEMORY__conflict_9d2eba81.md", "h1", "- [Older](big2.md)\n"));
+    files.push(file("tests__conflict_ab12.md", "h2", "A copy of tests.\n"));
+    let base = Caps::default();
+    let caps = Caps { max_input_tokens: head_at(&files, &base) + 1_300, ..base };
+    let b = build(&input(&files, &[], &[]), &caps).unwrap();
+    let names: Vec<&str> = b.included.iter().map(|f| f.name.as_str()).collect();
+    for pinned in ["MEMORY.md", "MEMORY__conflict_9d2eba81.md", "tests__conflict_ab12.md", "big1.md", "big2.md"] {
+        assert!(names.contains(&pinned), "{pinned} in {names:?}");
+    }
+    assert!(!names.contains(&"big4.md") && !names.contains(&"big5.md"), "{names:?}");
+    assert!(b.caps_hit.iter().any(|h| h == "file omitted: big5.md"), "{:?}", b.caps_hit);
+    assert!(b.input_tokens <= caps.max_input_tokens);
+}
+
+#[test]
+fn session_text_never_takes_the_room_the_pinned_files_need() {
+    let files = [file("MEMORY.md", "h0", &"- [Note](n.md) — about a note\n".repeat(12)), file("MEMORY__conflict_1.md", "h1", &"- [Old](o.md) — about an old note\n".repeat(12))];
+    let sessions = [session(label::PERSON, "s1", &"We always run the gates before a push. ".repeat(300))];
+    let base = Caps::default();
+    let caps = Caps { max_input_tokens: head_at(&files, &base) + 1_100, session_share_pct: 100, ..base };
+    let b = build(&input(&files, &sessions, &[]), &caps).unwrap();
+    assert_eq!(b.included.len(), 2, "{:?}", b.caps_hit);
+    assert!(b.caps_hit.iter().any(|h| h.starts_with("session cut: s1")), "{:?}", b.caps_hit);
+    assert!(b.input_tokens <= caps.max_input_tokens);
+}

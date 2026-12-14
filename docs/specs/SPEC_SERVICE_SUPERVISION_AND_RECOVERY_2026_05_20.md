@@ -291,10 +291,15 @@ and recovery page as a crash, with the reason "renderer stopped responding".
 and unregistered browsers (DevTools) keep CEF's default, which under Alloy is
 to wait.
 
-**Remaining gap:** Chromium only measures while input is pending, so a hang
-nobody interacts with is never reported. That needs an srv-side
-stalled-frontend signal: N consecutive seconds of `ws egress lane full` on a
-connection → event to the host → the same terminate. Not built yet.
+**srv-side half, implemented** in `server/websocket.rs`: every write to a window's socket is
+bounded (60 s). A connection whose write the client has not accepted in that time is ended, so its
+egress lanes stop queueing behind a client that stopped reading, and a window whose renderer is
+still running reconnects and re-syncs.
+
+**Remaining gap:** Chromium only measures while input is pending, so a hang nobody interacts with
+is never reported. srv can tell that a window connection has stopped draining, but it has no
+cross-platform channel to ask the host to terminate that renderer (the srv pipe is Windows-only
+today), so the terminate-and-reload half is still to build. Tracked separately.
 
 ---
 

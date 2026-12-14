@@ -21,7 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROBE_SOURCE = join(here, "macos", "probe.swift");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts (a helper process of one counts too). */
-export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
+export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-srv", "agentmux-launcher", "claude", "codex", "gemini", "agy", "opencode", "copilot", "hermes"];
 
 /**
  * Compiles the helper into a folder named by the source's hash (so a changed helper is a new build and an unchanged one is
@@ -104,7 +104,7 @@ export function createMacosDriver({ exec = execProgram, now = () => Date.now(), 
             if (running.length > 0) return { ok: false, reason: `another agent or AgentMux process is running: ${[...new Set(running.map((p) => p.name))].join(", ")}` };
             const samples = loadFromTop(await exec("top", ["-l", String(Number(seconds) + 1), "-n", "0", "-s", "1"], { timeoutMs: (seconds + 120) * 1000 }));
             const busy = busyReason(samples, maxLoadPct);
-            return busy ? { ok: false, reason: busy } : { ok: true, reason: null };
+            return busy ? { ok: false, reason: busy, retry: true } : { ok: true, reason: null };
         },
 
         /** Runs the host's own cold-start step (`coldCommand`: a program and its arguments, set by the custodian), or throws when it has none. */

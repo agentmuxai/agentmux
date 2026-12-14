@@ -15,6 +15,7 @@
 import { showMediaCopyMenu, sourceFromUrl } from "@/app/element/media-copy";
 import { openMediaInEditor } from "@/app/element/markdown-media";
 import { createSignal, For, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { ResultImage } from "../providers/claude-translator";
 import { tip } from "@/app/element/tip";
 import { mediaForRow, useAgentMedia } from "../agent-media";
@@ -45,8 +46,8 @@ function ResultImageView(props: { image: ResultImage; path?: string; width?: num
             class="agent-tool-image"
             classList={{ "agent-tool-image-full": full() }}
             src={`data:${props.image.mediaType};base64,${props.image.data}`}
-            alt={props.path ? `the image ${props.path}` : "an image the tool returned"}
-            {...tip(props.path ? "Open in the editor" : full() ? "Fit to the pane" : "Show at full size")}
+            alt={props.path ? t("resultImages.altPath", { path: props.path }) : t("resultImages.alt")}
+            {...tip(props.path ? t("resultImages.openEditor") : full() ? t("resultImages.fit") : t("resultImages.full"))}
             // The dimensions, when known, reserve the image's height before it
             // decodes, so the row doesn't grow under the reader.
             style={

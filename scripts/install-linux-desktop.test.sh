@@ -68,5 +68,34 @@ if [ -e "$LINKS" ]; then bad "a dev build wrote the links entry"; else ok; fi
 if [ -s "$TMP/mime.log" ]; then bad "a dev build changed the default: $(cat "$TMP/mime.log")"; else ok; fi
 if [ -f "$TMP/home/.local/share/applications/agentmux-stable-1.2.3.desktop" ]; then ok; else bad "a dev build's app entry is missing"; fi
 
+# 5. An upgrade of an AppImage install: the older version's entry goes, so the launcher lists AgentMux once. Each case
+#    registers entries into one fresh home the way AppRun does, then the new version with the prune on.
+APPS="$TMP/home5/.local/share/applications"
+reg() { # <exec-path> <app-id> [prune]
+  HOME="$TMP/home5" PATH="$TMP/bin:$PATH" XDG_MIME_LOG="$TMP/mime5.log" CHOSEN="" AGENTMUX_REGISTER_LINKS=1 \
+    AGENTMUX_PRUNE_OLD_ENTRIES="${3-}" bash "$SUT" "$1" "$2" >/dev/null 2>&1
+}
+rm -rf "$TMP/home5" "$TMP/other" "$TMP/mime5.log"
+mkdir -p "$TMP/home5" "$TMP/other"
+: >"$TMP/other/AgentMux_0.60.60.AppImage"
+reg /opt/apps/AgentMux_0.60.64_amd64.AppImage agentmux-stable-0.60.64
+reg /opt/apps/AgentMux_dev_amd64.AppImage agentmux-dev-0.60.64
+reg "$TMP/other/AgentMux_0.60.60.AppImage" agentmux-stable-0.60.60
+reg /gone/AgentMux_0.60.50.AppImage agentmux-stable-0.60.50
+reg /opt/apps/AgentMux_0.60.65_amd64.AppImage agentmux-stable-0.60.65 1
+if [ -f "$APPS/agentmux-stable-0.60.65.desktop" ]; then ok; else bad "the new version's entry is missing"; fi
+if [ ! -e "$APPS/agentmux-stable-0.60.64.desktop" ]; then ok; else bad "the older version's entry (same folder) was left behind"; fi
+if [ -f "$APPS/agentmux-dev-0.60.64.desktop" ]; then ok; else bad "another channel's entry was removed"; fi
+if [ -f "$APPS/agentmux-stable-0.60.60.desktop" ]; then ok; else bad "an entry for a file that still exists in another folder was removed"; fi
+if [ ! -e "$APPS/agentmux-stable-0.60.50.desktop" ]; then ok; else bad "an entry for a file that is gone was left behind"; fi
+if [ -f "$APPS/agentmux-links.desktop" ]; then ok; else bad "the links entry went"; fi
+# Without the prune (task dev, a plain run) nothing is removed.
+reg /opt/apps/AgentMux_0.60.66_amd64.AppImage agentmux-stable-0.60.66
+if [ -f "$APPS/agentmux-stable-0.60.65.desktop" ] && [ -f "$APPS/agentmux-stable-0.60.66.desktop" ]; then ok; else bad "an entry was removed without the prune"; fi
+# A path with a space and a quote still matches its folder.
+reg '/opt/My Apps/AgentMux_1.0.0.AppImage' agentmux-stable-1.0.0
+reg '/opt/My Apps/AgentMux_1.0.1.AppImage' agentmux-stable-1.0.1 1
+if [ ! -e "$APPS/agentmux-stable-1.0.0.desktop" ] && [ -f "$APPS/agentmux-stable-1.0.1.desktop" ]; then ok; else bad "a folder with a space was not matched"; fi
+
 echo "install-linux-desktop: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

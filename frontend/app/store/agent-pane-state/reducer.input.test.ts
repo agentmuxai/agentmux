@@ -171,6 +171,17 @@ describe("agent-pane-state reducer", () => {
             expect(r.events[0]).toMatchObject({ type: "pending-waiting", id: "m1", ahead: 2 });
         });
 
+        it("PendingMessageDelivered stamps the entry once, and ignores an unknown id or a second answer", () => {
+            const s0 = update(mk(), { type: "PendingMessageQueued", enqueuedWhileBusy: true, id: "m1", text: "hi", at: 150 }).state;
+            const r = update(s0, { type: "PendingMessageDelivered", id: "m1", at: 400 });
+            expect(r.state.pending[0].delivered).toBe(400);
+            expect(r.events[0]).toMatchObject({ type: "pending-delivered", id: "m1" });
+            expect(update(s0, { type: "PendingMessageDelivered", id: "ghost", at: 400 }).state).toBe(s0);
+            const again = update(r.state, { type: "PendingMessageDelivered", id: "m1", at: 900 });
+            expect(again.state).toBe(r.state);
+            expect(again.events).toEqual([]);
+        });
+
         it("PendingMessageAccepted of a queued message takes one off the ahead of each message still waiting behind it", () => {
             let s = mk();
             for (const id of ["m1", "m2", "m3"]) s = update(s, { type: "PendingMessageQueued", enqueuedWhileBusy: true, id, text: id, at: 150 }).state;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # agentmux-install-update.test.sh -- tests for agentmux-install-update.sh, the root helper that
-# installs an AgentMux .deb or .rpm, with the package tools, curl and /proc replaced by fakes.
+# installs an AgentMux .deb, .rpm or Arch package, with the package tools, curl and /proc replaced by fakes.
 # No network, no root. Run: bash scripts/agentmux-install-update.test.sh (exit 0 = all pass)
 set -uo pipefail
 
@@ -23,6 +23,7 @@ case "$*" in
   if [ -n "${FAKE_SIGNED_FAIL:-}" ]; then printf 503
   elif [ -f "$FAKE_SIGNED_DIR/$name" ]; then cp "$FAKE_SIGNED_DIR/$name" "$out"; printf 200
   else printf 404; fi;;
+*/arch/x86_64/*.sig) [ -z "${FAKE_SIG_MISSING:-}" ] || exit 22; printf "signature bytes";;
 */download/*) case "$*" in *" -L "*" --proto-redir =https "*) cat "$FAKE_DOWNLOAD";; esac;;
 *) cat "$FAKE_LISTING";;
 esac'
@@ -36,6 +37,15 @@ fake rpm 'case "$1" in
   --eval) v=$(echo "$2" | sed "s/.*vercmp(.\(.*\)., .\(.*\).)).*/\1 \2/"); set -- $v
           if [ "$1" = "$2" ]; then echo 0; elif [ "$(printf "%s\n%s\n" "$1" "$2" | sort -V | tail -1)" = "$1" ]; then echo 1; else echo -1; fi;;
 esac'
+# pacman: -Qoq (who owns a file), -Q (the installed version, <version>-<release>), and the install, which keeps the conf it was given.
+fake pacman 'case "$1" in
+  -Qoq) [ "$FAKE_OWNER" = pacman ] && echo agentmux;;
+  -Q) [ -n "$FAKE_INSTALLED" ] && echo "agentmux $FAKE_INSTALLED-1";;
+  --config) echo "pacman $*" >> "$FAKE_LOG"; cp "$2" "$FAKE_LOG.conf";;
+esac'
+fake pacman-key '[ "$1" = --verify ] && [ -z "${FAKE_UNTRUSTED:-}" ] && [ -f "$2" ]'
+fake bsdtar 'printf "pkgname = %s\npkgver = %s-1\narch = %s\n" "$FAKE_NAME" "$FAKE_VERSION" "${FAKE_ARCH:-x86_64}"'
+fake vercmp 'if [ "$1" = "$2" ]; then echo 0; elif [ "$(printf "%s\n%s\n" "$1" "$2" | sort -V | tail -1)" = "$1" ]; then echo 1; else echo -1; fi'
 fake apt-get 'echo "apt-get $*" >> "$FAKE_LOG"'
 fake dnf 'echo "dnf $*" >> "$FAKE_LOG"'
 fake sleep 'exec /bin/sleep 0.05'
@@ -69,7 +79,7 @@ run() { # runs the helper with the fakes; args are the helper's. Output in $TMP/
     : > "$TMP/log"; : > "$TMP/curl.log"
     env -i HOME="$TMP" AGENTMUX_HELPER_TEST=1 AGENTMUX_HELPER_PATH="$BIN" AGENTMUX_QUIT_WAIT="${QUIT_WAIT:-2}" \
         AGENTMUX_CACHE_DIR="$TMP/cache" AGENTMUX_STATE_DIR="$TMP/state" AGENTMUX_INSTALL_ROOT="$TMP/opt" AGENTMUX_PROC_DIR="$TMP/proc" \
-        AGENTMUX_DOWNLOAD_BASE="${DOWNLOAD_BASE:-https://example.test/download}" FAKE_DOWNLOAD="$TMP/download" FAKE_LISTING="$TMP/listing.json" FAKE_LOG="$TMP/log" FAKE_CURL_LOG="$TMP/curl.log" FAKE_SIGNED_DIR="$TMP/signed" FAKE_SIGNED_FAIL="${FAKE_SIGNED_FAIL:-}" AGENTMUX_HELPER_STRICT_BASE="${STRICT_BASE:-}" FAKE_OWNER="${FAKE_OWNER:-deb}" FAKE_INSTALLED="${FAKE_INSTALLED-0.60.1}" \
+        AGENTMUX_DOWNLOAD_BASE="${DOWNLOAD_BASE:-https://example.test/download}" FAKE_DOWNLOAD="$TMP/download" FAKE_LISTING="$TMP/listing.json" FAKE_LOG="$TMP/log" FAKE_CURL_LOG="$TMP/curl.log" FAKE_SIGNED_DIR="$TMP/signed" FAKE_SIGNED_FAIL="${FAKE_SIGNED_FAIL:-}" FAKE_UNTRUSTED="${FAKE_UNTRUSTED:-}" FAKE_SIG_MISSING="${FAKE_SIG_MISSING:-}" AGENTMUX_PACKAGES_BASE="${PACKAGES_BASE:-https://example.test/packages}" AGENTMUX_PACMAN_CONF="$TMP/pacman.conf" AGENTMUX_HELPER_STRICT_BASE="${STRICT_BASE:-}" FAKE_OWNER="${FAKE_OWNER:-deb}" FAKE_INSTALLED="${FAKE_INSTALLED-0.60.1}" \
         FAKE_NAME="${FAKE_NAME:-agentmux}" FAKE_VERSION="${FAKE_VERSION:-0.60.2}" FAKE_ARCH="${FAKE_ARCH:-}" \
         sh "$HELPER" "$@" > "$TMP/out" 2> "$TMP/err"
 }
@@ -200,6 +210,33 @@ FAKE_OWNER=deb FAKE_INSTALLED=0.60.2 FAKE_VERSION=0.60.1 run --go-back 0.60.1; s
 listing "AgentMux-0.60.1-1.x86_64.rpm" "$(sha "$old_rpm")"; cp "$old_rpm" "$TMP/download"
 FAKE_OWNER=rpm FAKE_INSTALLED=0.60.2 FAKE_VERSION=0.60.1 run --go-back 0.60.1 $dead_pid; st=$?
 if [ $st = 0 ] && grep -q '^dnf downgrade -y ' "$TMP/log"; then ok "going back (.rpm): installed through dnf downgrade"; else bad "go back .rpm" "status $st: $(cat "$TMP/out" "$TMP/err" "$TMP/log")"; fi
+# An Arch package, through pacman, with the repository's signature checked against pacman's keyring.
+pkg="$TMP/updates/agentmux-0.60.2-1-x86_64.pkg.tar.zst"; printf 'pkg bytes' > "$pkg"
+printf '[options]\nHoldPkg = pacman\nLocalFileSigLevel = Optional\nSigLevel = Required DatabaseOptional\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n' > "$TMP/pacman.conf"
+listing "agentmux-0.60.2-1-x86_64.pkg.tar.zst" "$(sha "$pkg")"
+FAKE_OWNER=pacman run "$pkg" 0.60.2 $dead_pid; st=$?
+if [ $st = 0 ] && grep -q '^READY$' "$TMP/out" && grep -q '^pacman --config .* -U --noconfirm .*agentmux-0.60.2-1-x86_64.pkg.tar.zst$' "$TMP/log" \
+    && grep -q '^LocalFileSigLevel = Required$' "$TMP/log.conf" && ! grep -q 'LocalFileSigLevel = Optional' "$TMP/log.conf" && grep -q '^\[core\]' "$TMP/log.conf" \
+    && grep -q 'packages/arch/x86_64/agentmux-0.60.2-1-x86_64.pkg.tar.zst.sig$' "$TMP/curl.log" && grep -q 'to=0.60.2' "$TMP/state/last-upgrade"; then
+    ok "a good Arch package: checked, its repository signature fetched and verified, installed through pacman -U with the signature required"
+else bad "a good Arch package" "status $st: $(cat "$TMP/out" "$TMP/err" "$TMP/log" "$TMP/curl.log")"; fi
+FAKE_OWNER=pacman FAKE_UNTRUSTED=1 run "$pkg" 0.60.2 $dead_pid; st=$?; refused "a package whose signature pacman's keyring does not trust"
+grep -q "doesn't trust AgentMux's repository key" "$TMP/err" && ok "...and the person reads what to do" || bad "the untrusted-key message" "$(cat "$TMP/err")"
+FAKE_OWNER=pacman FAKE_SIG_MISSING=1 run "$pkg" 0.60.2 $dead_pid; st=$?; refused "a package the repository has no signature for"
+FAKE_OWNER=pacman FAKE_VERSION=0.60.9 run "$pkg" 0.60.2 $dead_pid; st=$?; refused "an Arch package whose version isn't the one asked for"
+FAKE_OWNER=pacman FAKE_NAME=agentmux-bin run "$pkg" 0.60.2 $dead_pid; st=$?; refused "an Arch package that isn't agentmux"
+FAKE_OWNER=pacman FAKE_ARCH=aarch64 run "$pkg" 0.60.2 $dead_pid; st=$?; refused "an Arch package for another architecture"
+FAKE_OWNER=pacman FAKE_INSTALLED=0.60.2 run "$pkg" 0.60.2 $dead_pid; st=$?; refused "the Arch version that is already installed"
+FAKE_OWNER=pacman FAKE_INSTALLED=0.61.0 run "$pkg" 0.60.2 $dead_pid; st=$?; refused "an older Arch version than the installed one"
+FAKE_OWNER=pacman run "$deb" 0.60.2 $dead_pid; st=$?; refused "a .deb on an install owned by pacman"
+FAKE_OWNER=deb run "$pkg" 0.60.2 $dead_pid; st=$?; refused "an Arch package on an install owned by dpkg"
+printf 'tampered' > "$pkg"; FAKE_OWNER=pacman run "$pkg" 0.60.2 $dead_pid; st=$?; refused "an Arch package that doesn't match GitHub's checksum"
+printf 'pkg bytes' > "$pkg"
+STRICT_BASE=1 PACKAGES_BASE=https://packages.agentmux.ai.evil.test FAKE_OWNER=pacman run "$pkg" 0.60.2 $dead_pid; st=$?; refused "a repository address that is nearly AgentMux's"
+old_pkg="$TMP/old.pkg"; printf 'old pkg bytes' > "$old_pkg"; listing "agentmux-0.60.1-1-x86_64.pkg.tar.zst" "$(sha "$old_pkg")"; cp "$old_pkg" "$TMP/download"
+record 0.60.1 0.60.2
+FAKE_OWNER=pacman FAKE_INSTALLED=0.60.2 FAKE_VERSION=0.60.1 run --go-back 0.60.1 $dead_pid; st=$?
+if [ $st = 0 ] && grep -q '^READY$' "$TMP/out" && grep -q '^pacman --config .* -U --noconfirm .*agentmux-0.60.1-1-x86_64.pkg.tar.zst$' "$TMP/log" && [ ! -e "$TMP/state/last-upgrade" ]; then ok "going back (Arch): downloaded, checked, signature verified, installed through pacman -U, record used up"; else bad "go back Arch" "status $st: $(cat "$TMP/out" "$TMP/err" "$TMP/log")"; fi
 [ -z "$(ls -A "$TMP/cache" 2>/dev/null)" ] && ok "the root-only work folder is removed after every run" || bad "the work folder is left behind" "$(ls "$TMP/cache")"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

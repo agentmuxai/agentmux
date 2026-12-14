@@ -92,7 +92,7 @@ async fn a_message_to_an_agent_of_a_machine_that_is_down_is_held_for_24_hours_un
     let state = test_state();
     listed("Pholdone", "charlie");
     let (req, resp) = request("Pholdone", "req-peer-1");
-    let answer = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.expect("held");
+    let answer = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.expect("held");
     assert_eq!(answer["held"], true, "{answer}");
     assert_eq!(answer["held_reason"], "peer_offline", "{answer}");
     assert_eq!(answer["retry_when"], "peer_online");
@@ -106,7 +106,7 @@ async fn a_message_to_an_agent_of_a_machine_that_is_down_is_held_for_24_hours_un
     assert!(rows[0].expires_at_ms - rows[0].sent_at_ms >= 24 * 3600 * 1000 - 1, "kept for the full 24 h");
 
     // The same message again is not kept twice.
-    let again = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.expect("still answered as held");
+    let again = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.expect("still answered as held");
     assert_eq!(again["held"], true);
     assert_eq!(state.mstore.jekt_held_for_target("peer:pholdone", 10).unwrap().len(), 1);
 }
@@ -116,7 +116,7 @@ async fn the_replay_for_local_agents_never_sees_a_peer_row() {
     let state = test_state();
     listed("Pholdtwo", "charlie");
     let (req, resp) = request("Pholdtwo", "req-peer-2");
-    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.unwrap();
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let outcomes = crate::server::jekt_held::replay_pass(&state).await;
     assert!(outcomes.is_empty(), "{outcomes:?}");
     assert_eq!(state.mstore.jekt_held_for_target("peer:pholdtwo", 10).unwrap().len(), 1);
@@ -126,7 +126,7 @@ async fn the_replay_for_local_agents_never_sees_a_peer_row() {
 async fn nothing_is_held_for_a_name_no_peer_listed() {
     let state = test_state();
     let (req, resp) = request("Pnobody-listed-this", "req-peer-3");
-    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await, None);
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await, None);
     assert!(state.mstore.jekt_held_targets().unwrap().is_empty());
 }
 
@@ -136,13 +136,13 @@ async fn the_hold_follows_the_rules_of_any_hold() {
     listed("Pholdthree", "charlie");
     let (req, resp) = request("Pholdthree", "req-peer-4");
     // A LAN caller never fills the hold.
-    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::LanKey, &req, &resp).await, None);
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::LanKey, &req, &resp, "").await, None);
     // Nor does a periodic cron fire.
     let cron = InjectionRequest { source_agent: Some("cron".into()), ..req.clone() };
-    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &cron, &resp).await, None);
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &cron, &resp, "").await, None);
     // Nor a message with no id to key the row by.
     let no_id = InjectionResponse { request_id: String::new(), ..request("Pholdthree", "").1 };
-    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &no_id).await, None);
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &no_id, "").await, None);
     assert!(state.mstore.jekt_held_targets().unwrap().is_empty());
 }
 
@@ -154,7 +154,7 @@ async fn an_agent_defined_here_is_held_the_old_way_even_when_a_peer_once_listed_
     def.slug = "pholdfour".into();
     state.mstore.agent_def_insert(&mut def).unwrap();
     let (req, resp) = request("Pholdfour", "req-peer-5");
-    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await, None);
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await, None);
 }
 
 #[tokio::test]
@@ -162,7 +162,7 @@ async fn a_replay_with_the_machine_still_down_keeps_the_message() {
     let state = test_state();
     listed("Pholdfive", "charlie");
     let (req, resp) = request("Pholdfive", "req-peer-6");
-    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.unwrap();
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     replay_pass(&state).await;
     assert_eq!(state.mstore.jekt_held_for_target("peer:pholdfive", 10).unwrap().len(), 1, "no peer, no relay: it waits");
 }
@@ -172,7 +172,7 @@ async fn a_refused_message_counts_and_a_taken_one_goes() {
     let state = test_state();
     listed("Pholdsix", "charlie");
     let (req, resp) = request("Pholdsix", "req-peer-7");
-    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.unwrap();
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let row = state.mstore.jekt_held_for_target("peer:pholdsix", 10).unwrap().remove(0);
 
     settle(&state, &row, Sent::Later).await;
@@ -191,7 +191,7 @@ async fn a_message_refused_too_often_is_dropped() {
     let state = test_state();
     listed("Pholdseven", "charlie");
     let (req, resp) = request("Pholdseven", "req-peer-8");
-    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.unwrap();
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let row = state.mstore.jekt_held_for_target("peer:pholdseven", 10).unwrap().remove(0);
     for _ in 0..MAX_REFUSALS {
         settle(&state, &row, Sent::Refused).await;
@@ -245,7 +245,7 @@ async fn a_row_that_ran_out_is_dropped_not_sent_and_a_live_one_waits() {
     let state = test_state();
     listed("Pspenttwo", "charlie");
     let (req, resp) = request("Pspenttwo", "req-spent-2");
-    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.unwrap();
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let mut row = state.mstore.jekt_held_for_target("peer:pspenttwo", 10).unwrap().remove(0);
 
     // No peer and no relay login here, so a live row is not sent: it waits.
@@ -264,10 +264,21 @@ async fn a_row_that_ran_out_is_dropped_not_sent_and_a_live_one_waits() {
 async fn a_message_a_live_peer_did_not_answer_is_held_for_the_replay() {
     let state = test_state();
     let (req, resp) = request("Pholdsilent", "req-silent-1");
-    let answer = hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp).await.expect("held");
+    let answer = hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.expect("held");
     assert_eq!((answer["held"].clone(), answer["held_reason"].as_str()), (serde_json::json!(true), Some("peer_offline")), "{answer}");
     let rows = state.mstore.jekt_held_for_target("peer:pholdsilent", 10).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].request_id, "req-silent-1");
-    assert!(hold_for_silent_peer(&state, ReactiveAuthVia::LanKey, &req, &resp).await.is_none(), "a message that came over the LAN is not held again here");
+    assert!(hold_for_silent_peer(&state, ReactiveAuthVia::LanKey, &req, &resp, "").await.is_none(), "a message that came over the LAN is not held again here");
+}
+
+#[test]
+fn a_message_the_relay_took_and_that_is_also_held_names_the_machine_it_waits_for() {
+    let queued = serde_json::json!({ "success": true, "request_id": "inj-1" });
+    let answer = with_held_copy(queued.clone(), "Area54");
+    assert_eq!(answer["success"], true, "still the relay's answer");
+    assert_eq!(answer["request_id"], "inj-1");
+    assert_eq!(answer["held_copy_host"], "Area54");
+    // Not an object: nothing to add to, nothing lost.
+    assert_eq!(with_held_copy(serde_json::Value::Null, "Area54"), serde_json::Value::Null);
 }

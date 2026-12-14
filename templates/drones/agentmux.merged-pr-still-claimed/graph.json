@@ -8,6 +8,7 @@
       },
       "data": {
         "kind": "condition",
+        "label": "Was the pull request merged?",
         "expr": "exists({{trigger.item.merged_at}})"
       }
     },
@@ -19,6 +20,7 @@
       },
       "data": {
         "kind": "app_query",
+        "label": "Find tasks still claimed",
         "query": "tasks",
         "pr": "{{trigger.item.html_url}}",
         "state": "claimed"
@@ -32,6 +34,7 @@
       },
       "data": {
         "kind": "condition",
+        "label": "Is any task still claimed?",
         "expr": "{{claimed.count}} > 0"
       }
     },
@@ -43,6 +46,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Tell the owner",
         "to": "{{param.steward}}",
         "body": "Pull request {{trigger.item.html_url}} was merged half an hour ago, but task #{{claimed.tasks | json:0.num}} ({{claimed.tasks | json:0.title}}) is still claimed by {{claimed.tasks | json:0.holder}}. Ask them to complete it or say why not. No reply needed."
       }

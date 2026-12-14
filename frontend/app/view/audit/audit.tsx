@@ -7,12 +7,13 @@
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { AUDIT_SECTIONS } from "./audit-sections";
+import { t } from "@/app/i18n/i18n";
 
 /** The Audit as a native pane tab. One per tab: its widget focuses the open one (action-widgets-config.ts). */
 export const auditPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "audit",
-    label: "Audit",
+    get label() { return t("deeplinks.views.audit"); },
     icon: "list-check",
     defaultColor: "amber",
     // Applies `term:zoom` as CSS zoom.

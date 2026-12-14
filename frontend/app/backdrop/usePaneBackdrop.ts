@@ -3,7 +3,7 @@
 
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import { isLightThemeActive } from "../block/pane-identity";
-import { currentWindowTheme, windowHasOwnTheme } from "../store/window-appearance";
+import { settledWindowTheme, windowHasOwnTheme } from "../store/window-appearance";
 import { themeAnsi } from "./ansi";
 import { resolveBackdrop, sameResolved, type ResolvedBackdrop } from "./meta";
 import { registerPaneScope, releasePaneScope, scopeVars } from "./scope";
@@ -32,7 +32,7 @@ function createForcedColors(): Accessor<boolean> {
  */
 export function useBackdropSuppressed(): Accessor<boolean> {
     const forced = createForcedColors();
-    return () => currentWindowTheme() === BACKDROP_SUPPRESSED_THEME || forced();
+    return () => settledWindowTheme() === BACKDROP_SUPPRESSED_THEME || forced();
 }
 
 /** Why backdrops are off now, for the Backdrop menu to say: this window's own theme, the app's default theme, or the system's forced colours. */
@@ -44,7 +44,7 @@ export type BackdropOffReason = "window-theme" | "app-theme" | "forced-colors";
  */
 export function backdropOffReason(): BackdropOffReason | undefined {
     if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(FORCED_COLORS).matches) return "forced-colors";
-    if (currentWindowTheme() !== BACKDROP_SUPPRESSED_THEME) return undefined;
+    if (settledWindowTheme() !== BACKDROP_SUPPRESSED_THEME) return undefined;
     return windowHasOwnTheme() ? "window-theme" : "app-theme";
 }
 

@@ -10,6 +10,7 @@
 
 import type { FileProbeResult } from "@/types/rpc/FileProbeResult";
 import { AUDIO_EXTENSIONS, extOf, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from "@/app/element/local-media";
+import { t } from "@/app/i18n/i18n";
 
 export type ViewerId = "text" | "large" | "table" | "image" | "media" | "pdf" | "hex" | "info";
 
@@ -19,14 +20,14 @@ export const TEXT_MAX_BYTES = 10_000_000;
 export const VIEWER_IDS: readonly ViewerId[] = ["text", "large", "table", "image", "media", "pdf", "hex", "info"];
 
 export const VIEWER_LABELS: Record<ViewerId, { label: string; icon: string }> = {
-    text: { label: "Text", icon: "file-lines" },
-    large: { label: "Large text", icon: "file-lines" },
-    table: { label: "Table", icon: "table-list" },
-    image: { label: "Image", icon: "image" },
-    media: { label: "Audio and video", icon: "film" },
+    text: { get label() { return t("infoCard.kind.text"); }, icon: "file-lines" },
+    large: { get label() { return t("viewerChoice.large"); }, icon: "file-lines" },
+    table: { get label() { return t("viewerChoice.table"); }, icon: "table-list" },
+    image: { get label() { return t("infoCard.kind.image"); }, icon: "image" },
+    media: { get label() { return t("viewerChoice.media"); }, icon: "film" },
     pdf: { label: "PDF", icon: "file-pdf" },
-    hex: { label: "Hex", icon: "table-cells" },
-    info: { label: "File info", icon: "circle-info" },
+    hex: { get label() { return t("viewerChoice.hex"); }, icon: "table-cells" },
+    info: { get label() { return t("infoCard.aria"); }, icon: "circle-info" },
 };
 
 export function isViewerId(v: unknown): v is ViewerId {

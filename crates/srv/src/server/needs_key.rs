@@ -12,12 +12,74 @@ use crate::backend::vault::route_key;
 /// Settles every agent that waits for a route: the ones whose key is here now take their route. Tells the windows when one did, so the
 /// `Needs a key` tag leaves its tile.
 pub(crate) fn settle_all(state: &AppState) {
+    sync_deepseek_keys(state);
     let Ok(defs) = state.mstore.agent_def_list() else { return };
     let (taken, relaunch_these) = settle_each(state, &defs, |label| route_key::present(&state.identity_store, label));
     if taken {
         state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     }
     relaunch_off_the_runtime(state, relaunch_these);
+}
+
+/// A DeepSeek agent's harness signs in with the Vault's DeepSeek key, in its own credential store (`backend::dsh_key`). A pane
+/// already open gets it written now: the harness reloads that file, so a key the person just added reaches the next turn without a
+/// restart. A Vault with no DeepSeek key writes nothing, and a key the harness already had from `dsh web` stays until the Vault has
+/// one to put over it.
+fn sync_deepseek_keys(state: &AppState) {
+    let Ok(defs) = state.mstore.agent_def_list() else { return };
+    for def in &defs {
+        if state.mstore.resolve_effective_provider_id(def) != "dsh" {
+            continue;
+        }
+        for block_id in crate::backend::worker_notes::live_panes_of(&state.mstore, &def.id) {
+            let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(&block_id) else { continue };
+            // A container agent's credential file is in its container's own volume, not a folder srv can write.
+            if let Some(container) = crate::backend::container::container_of_meta(&block.meta) {
+                put_key_in_container(state, container, def.name.clone());
+                continue;
+            }
+            let home = block
+                .meta
+                .get("cmd:env")
+                .and_then(|env| env.get("DSH_HOME"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if home.is_empty() {
+                continue;
+            }
+            match crate::backend::dsh_key::sync(&state.identity_store, std::path::Path::new(&home), &def.name) {
+                Ok(crate::backend::dsh_key::Synced::Written) => {
+                    tracing::info!(agent = %def.id, "the Vault's DeepSeek key is in the harness's credential store");
+                }
+                Ok(crate::backend::dsh_key::Synced::NoKeyInVault) => {}
+                Err(e) => tracing::warn!(agent = %def.id, error = %e, "the Vault's DeepSeek key could not be written"),
+            }
+        }
+    }
+}
+
+/// The Vault's DeepSeek key into the credential file of the running container agent `container`, in the background (the
+/// harness reads that file again while it runs). A Vault with no key, or a container that is not up, writes nothing.
+fn put_key_in_container(state: &AppState, container: String, agent: String) {
+    let identity_store = state.identity_store.clone();
+    // Called from the Vault's change, which may not be on the runtime: then there is no one to wait for the write.
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    runtime.spawn(async move {
+        let Some(key) = crate::backend::dsh_key::vault_key(Some(identity_store.as_ref()), &agent) else { return };
+        let manager = match crate::backend::container::mounts::read_exec::installed_manager().await {
+            Ok(manager) => manager,
+            Err(e) => {
+                tracing::warn!(agent = %agent, error = %e, "the Vault's DeepSeek key could not be put in the agent's container: no container runtime");
+                return;
+            }
+        };
+        match manager.put_dsh_key(&container, key).await {
+            Ok(()) => tracing::info!(agent = %agent, "the Vault's DeepSeek key is in the container agent's credential store"),
+            Err(e) => tracing::warn!(agent = %agent, error = %e, "the Vault's DeepSeek key could not be put in the agent's container"),
+        }
+    });
 }
 
 /// Settles each agent that waits: whether anything changed (the windows are told), and the agents that took their route, the only ones
@@ -87,7 +149,7 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def("needs-key-1", "Waiter", "claude", "host", 1, "");
         state.mstore.agent_def_insert(&mut def).unwrap();
         let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
-        let pending = Pending { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
+        let pending = Pending { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
         pending_route::set_pending(&state.mstore, "needs-key-1", &pending).unwrap();
         settle_all(&state);
         assert_eq!(pending_route::pending_of(&state.mstore, "needs-key-1"), Some(pending), "no key here: it keeps waiting");
@@ -99,7 +161,7 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 1, "");
         state.mstore.agent_def_insert(&mut def).unwrap();
         let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
-        let pending = Pending { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
+        let pending = Pending { harness: first.harnesses()[0].to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
         pending_route::set_pending(&state.mstore, id, &pending).unwrap();
         def
     }
@@ -110,7 +172,7 @@ mod tests {
         let (took, still, chose) = (waiting(&state, "restart-took"), waiting(&state, "restart-still"), waiting(&state, "restart-chose"));
         // The person chose a route of their own for the third meanwhile: its pending one is dropped, not taken.
         let first = crate::backend::model_gateway::catalog::ROUTES.first().unwrap();
-        crate::backend::model_gateway::launch::set_choice(&state.mstore, "restart-chose", first.harness, first.id, first.default_model).unwrap();
+        crate::backend::model_gateway::launch::set_choice(&state.mstore, "restart-chose", first.harnesses()[0], first.id, first.default_model).unwrap();
         let (changed, relaunch) = settle_each(&state, &[took], |_| true);
         assert!(changed);
         assert_eq!(relaunch, vec!["restart-took".to_string()], "taken: its panes restart");

@@ -32,6 +32,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
+      AUR_PUBLISH_ENABLED: ${{ vars.AUR_PUBLISH_ENABLED }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -51,6 +52,7 @@ jobs:
           set -euo pipefail
           off=()
           if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
+          if [ "$AUR_PUBLISH_ENABLED" != true ]; then off+=(--off aur=AUR_PUBLISH_ENABLED); fi
           node scripts/release-watch.mjs --repo "$GH_REPO" "${off[@]}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > body.md
           if [ -s body.md ]; then cat body.md >> "$GITHUB_STEP_SUMMARY"; else echo "Every channel that is on serves the latest release." >> "$GITHUB_STEP_SUMMARY"; fi
 

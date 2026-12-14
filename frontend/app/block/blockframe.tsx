@@ -43,14 +43,13 @@ import { getEffectiveTitle, isUsableFocusRingColor, pickReadableTextColor } from
 import { BlockFrameProps } from "./blocktypes";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
-import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
+import { canTackFloatingPane, FloatingAlwaysOnTopButton, floatingOnTopMenuItems } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
-import { PinToWindowButton } from "./pin-to-window";
 import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
-import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
@@ -184,7 +183,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     });
     const colorItems: ContextMenuItem[] = [
         {
-            label: "Default",
+            label: t("settings.terminal.theme.default"),
             checked: !currentSlot,
             live: () => ({ checked: !pickOf(now()) }),
             keepOpen: true,
@@ -203,7 +202,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
         colorItems.push(
             { type: "separator" as const },
             {
-                label: `Use for all ${paneTabLabelFor(widgetView)} panes`,
+                label: t("blockFrame.useForAll", { name: paneTabLabelFor(widgetView) }),
                 icon: MENU_ICON.paneColorAll,
                 live: () => ({ enabled: !!pickOf(now()) }),
                 keepOpen: true,
@@ -223,7 +222,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     const backdropItems = supportsBackdrop(blockData?.meta?.view) ? [backdropSubmenuItem(blockData, live)] : [];
     return [
         { type: "separator" as const },
-        { label: "Color", icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
+        { label: t("blockFrame.color"), icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
         ...backdropItems,
     ];
 }
@@ -232,8 +231,6 @@ function handleHeaderContextMenu(
     e: MouseEvent,
     blockData: Block,
     viewModel: ViewModel,
-    magnified: boolean,
-    onMagnifyToggle: () => void,
     onClose: () => void,
     onMinimizeToHeader?: () => void,
     extraItems: ContextMenuItem[] = []
@@ -242,14 +239,13 @@ function handleHeaderContextMenu(
     e.stopPropagation();
 
     // The pane type's own actions first (an agent's Find and Messages, a terminal's Restart): they are not buttons in the
-    // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, magnify,
+    // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, minimize,
     // close). No Copy: a right-click on the header never has a selection to copy.
-    const menu: ContextMenuItem[] = paneActionMenuItems(viewModel, e);
+    // A floating window's own row ("Always on Top") comes before all of them, so a short floater shows it unscrolled.
+    const menu: ContextMenuItem[] = joinMenuGroups([floatingOnTopMenuItems(blockData.oid), paneActionMenuItems(viewModel, e)]);
     menu.push(...buildPaneContextMenu(
         blockData,
         {
-            magnified,
-            onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
             pinItems: pinMenuItems(blockData.oid),
@@ -287,7 +283,7 @@ function handleHeaderContextMenu(
 export function showPaneTabMenu(e: MouseEvent, nodeModel: NodeModel, blockId: string, viewModel: ViewModel | null, extraItems: ContextMenuItem[]) {
     const blockData = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))();
     if (blockData == null) return;
-    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.isMagnified(), nodeModel.toggleMagnify, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems);
+    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems);
 }
 
 /** Inline editable name field shown in the pane header when the viewModel provides setViewName. */
@@ -316,14 +312,14 @@ function ViewNameEditor(props: { name: string; onSave: (v: string) => void }): J
                         setEditing(true);
                     }}
                     onDblClick={(e) => e.stopPropagation()}
-                    {...tip("Click to rename")}
+                    {...tip(t("blockFrame.clickToRename"))}
                 >
                     {props.name}
                 </div>
             }
         >
             <input
-                class="block-frame-view-type block-frame-view-type--input" aria-label={`Rename ${props.name}`}
+                class="block-frame-view-type block-frame-view-type--input" aria-label={t("blockFrame.rename", { name: props.name })}
                 data-raw-text-field="the pane header's inline name editor: it replaces the label in place and ends on Enter, Escape or blur, not a form field"
                 value={draft()}
                 onInput={(e) => setDraft(e.currentTarget.value)}
@@ -375,7 +371,7 @@ function OptMinimizeButton(props: { minimized: boolean; toggleMinimize: (opts?: 
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: props.minimized ? <PaneRestoreGlyph /> : "regular@window-minimize",
-        title: props.minimized ? "Restore" : "Minimize",
+        title: props.minimized ? t("paneControls.restore") : t("windowControls.minimize"),
         // Shift keeps today's header chip; a plain click puts the tabs in a neighbouring pane
         // (SPEC_MINIMIZE_MERGES_INTO_EXPANDED_NEIGHBOUR_2026_10_30.md decision 4).
         click: (e) => props.toggleMinimize({ chip: e?.shiftKey === true }),
@@ -388,7 +384,7 @@ function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void
     const magnifyDecl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: props.magnified ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
-        title: props.magnified ? "Restore" : "Maximize",
+        title: props.magnified ? t("paneControls.restore") : t("windowControls.maximize"),
         click: props.toggleMagnify,
         disabled: props.disabled,
     }));
@@ -400,7 +396,6 @@ function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void
 }
 
 function EndIcons(props: {
-    viewModel: ViewModel;
     nodeModel: NodeModel;
     onContextMenu: (e: MouseEvent) => void;
     /** The currently active blockId, reactive — NOT `nodeModel.blockId`
@@ -449,11 +444,9 @@ function EndIcons(props: {
                 hot-reload can pair this (new) header with a pre-canMinimize
                 cached model — degrade to showing the button (the toggle's own
                 countExpandedLeaves guard still enforces the policy). */}
-            {/* The pin tack, first of a docked pane's window controls. Not on a maximized pane, nor on the only pane of its
-                tab: neither can be pinned. A pinned pane always has it, to unpin. */}
-            <Show when={!ephemeral() && !floatingLabel() && (paneIsPinned(props.blockId()) || (numLeafs() > 1 && !magnified()))}>
-                <PinToWindowButton blockId={props.blockId} />
-            </Show>
+            {/* No pin in a docked pane's control area: the operator asked for it to live in the pane's right-click menu
+                (2026-12-11). "Pin to window tab" / "Unpin from window tab" is a menu row (pin-menu.ts); the keyboard
+                shortcut and MuxAPI are unchanged. A floating window keeps its "Always on top" tack (below). */}
 
             <Show when={!ephemeral() && numLeafs() > 1 && (props.nodeModel.canMinimize?.() ?? true)}>
                 <OptMinimizeButton minimized={minimized() && !magnified()} toggleMinimize={props.nodeModel.toggleMinimize} />
@@ -471,8 +464,8 @@ function EndIcons(props: {
                             </>
                         }
                     >
-                        {/* "Always on top" tack, outermost of the window controls
-                        (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). */}
+                        {/* "Always on top" tack, outermost of the window controls: a floater's pin
+                        (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). Docked panes have none (their pin is a menu row). */}
                         <Show when={canTackFloatingPane(floatingLabel())}>
                             <FloatingAlwaysOnTopButton label={floatingLabel()!} blockId={floatingStateBlockId()} />
                         </Show>
@@ -488,14 +481,14 @@ function EndIcons(props: {
                     decl={{
                         elemtype: "iconbutton",
                         icon: "circle-plus",
-                        title: "Add to Layout",
+                        title: t("blockFrame.addToLayout"),
                         click: () => {
                             props.nodeModel.addEphemeralNodeToLayout();
                         },
                     }}
                 />
             </Show>
-            <CloseButton size="header" class="block-frame-default-close" tooltip={false} {...tip("Close")} onClick={props.nodeModel.onClose} />
+            <CloseButton size="header" class="block-frame-default-close" tooltip={false} {...tip(t("windowControls.close"))} onClick={props.nodeModel.onClose} />
         </Show>
     );
 }
@@ -660,8 +653,6 @@ function BlockFrame_Header(
             e,
             blockData(),
             props.viewModel,
-            props.nodeModel.isMagnified(),
-            props.nodeModel.toggleMagnify,
             props.nodeModel.onClose,
             minimizeToHeader(props.nodeModel)
         );
@@ -780,7 +771,7 @@ function BlockFrame_Header(
                 classList={{ "has-more-left": headerScroll.moreLeft(), "has-more-right": headerScroll.moreRight() }}
             >
             <div class="block-frame-header-content">
-            {preIconButtonElem()}
+            <PinnedMark blockId={props.blockId()} preview={props.preview} />{preIconButtonElem()}
             {viewIconControlElem()}
             <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <Show
@@ -822,7 +813,7 @@ function BlockFrame_Header(
                     >
                         <i
                             class="fa-solid fa-triangle-exclamation"
-                            {...tip("Error Rendering View Header: " + props.error.message, { label: true })}
+                            {...tip(t("blockFrame.headerError", { error: props.error.message }), { label: true })}
                         />
                     </div>
                 </Show>
@@ -845,13 +836,23 @@ function BlockFrame_Header(
                     <PaneGrip dragDisabled={props.nodeModel.isMagnified() || props.nodeModel.isEphemeral()} />
                 </Show>
                 <EndIcons
-                    viewModel={props.viewModel}
                     nodeModel={props.nodeModel}
                     onContextMenu={onContextMenu}
                     blockId={props.blockId}
                 />
             </div>
         </div>
+    );
+}
+
+/** The pin lives in the pane's menu only (no tack in the control area), so a pinned pane says so by a mark in its header, not a button. */
+function PinnedMark(props: { blockId: string; preview?: boolean }): JSX.Element {
+    return (
+        <Show when={!props.preview && paneIsPinned(props.blockId)}>
+            <span class="block-frame-pinned-mark" role="img" {...tip(t("pinMenu.pinned"), { label: true })}>
+                <i class="fa-solid fa-thumbtack" aria-hidden="true" />
+            </span>
+        </Show>
     );
 }
 
@@ -989,18 +990,18 @@ function ConnStatusOverlay({
                     <div class={clsx("connstatus-status-icon-wrapper", { "has-error": showError() })}>
                         <i class="fa-solid fa-triangle-exclamation"></i>
                         <div class="connstatus-status ellipsis">
-                            <div class="connstatus-status-text">Disconnected from "{connName()}"</div>
+                            <div class="connstatus-status-text">{t("blockFrame.disconnectedFrom", { name: connName() })}</div>
                             <Show when={showError()}>
                                 <div class="connstatus-error" style={{ "overflow-y": "auto" }}>
-                                    <CopyButton className="copy-button" onClick={handleCopy} title="Copy" />
-                                    <div>error: {connStatus()?.error}</div>
+                                    <CopyButton className="copy-button" onClick={handleCopy} title={t("blockFrame.copy")} />
+                                    <div>{t("blockFrame.connError", { error: connStatus()?.error ?? "" })}</div>
                                 </div>
                             </Show>
                         </div>
                     </div>
                     <div class="connstatus-actions">
                         <Button className={reconClassName()} onClick={handleTryReconnect}>
-                            <Show when={width() && width() < 350} fallback="Reconnect">
+                            <Show when={width() && width() < 350} fallback={t("blockFrame.reconnect")}>
                                 <i class="fa-solid fa-rotate-right"></i>
                             </Show>
                         </Button>

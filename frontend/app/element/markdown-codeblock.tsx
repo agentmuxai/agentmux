@@ -1,6 +1,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { CopyButton } from "@/app/element/copybutton";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import {
@@ -107,7 +108,7 @@ const CodeBlock = ({ children, onClickExecute }: CodeBlockProps) => {
                 {children}
             </div>
             <div class="codeblock-actions">
-                <CopyButton onClick={handleCopy} title="Copy" />
+                <CopyButton onClick={handleCopy} title={t("markdownCodeblock.copy")} />
                 {onClickExecute && (
                     <DeclIconButton
                         decl={{

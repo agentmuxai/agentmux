@@ -692,7 +692,8 @@
     background: var(--block-bg-color);
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
-    user-select: none;
+    // The language server's name, version and error text are text to copy.
+    user-select: text;
 }
 
 .editor-lsp-status-dot {

@@ -17,6 +17,8 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button } from "@/element/button";
 import { RpcApi } from "@/app/store/rpc-api";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { BundleImportSelectionState } from "@/app/element/modal-layer";
 import type { BundleImportCommitResponse } from "@/app/store/rpc-api";
@@ -32,9 +34,9 @@ interface BundleImportConfirmModalPanelProps {
 
 function summaryLine(selection: BundleImportSelectionState): string {
     const parts: string[] = [];
-    if (selection.includeInstructions) parts.push("instructions");
+    if (selection.includeInstructions) parts.push(t("bundleImport.confirm.instructions"));
     if (selection.includeContextFileIds.length > 0) {
-        parts.push(`${selection.includeContextFileIds.length} context file${selection.includeContextFileIds.length === 1 ? "" : "s"}`);
+        parts.push(t("bundleImport.confirm.contextFiles", { count: selection.includeContextFileIds.length }));
     }
     // A colliding-but-blank-rename row still shows as "selected" in the
     // checkbox UI but will be skipped server-side -- the summary counts
@@ -42,11 +44,23 @@ function summaryLine(selection: BundleImportSelectionState): string {
     // server-side outcome (which the result screen reports separately).
     const includedSkills = selection.skills.filter((s) => s.checked);
     if (includedSkills.length > 0) {
-        parts.push(`${includedSkills.length} skill${includedSkills.length === 1 ? "" : "s"}`);
+        parts.push(t("bundleImport.confirm.skills", { count: includedSkills.length }));
     }
     const widgets = selection.includeWidgets?.length ?? 0;
-    if (widgets > 0) parts.push(`${widgets} widget${widgets === 1 ? "" : "s"}, each asking for your approval`);
-    return parts.length > 0 ? `Importing: ${parts.join(", ")}.` : "Nothing selected to import.";
+    if (widgets > 0) parts.push(t("bundleImport.confirm.widgets", { count: widgets }));
+    return parts.length > 0 ? t("bundleImport.confirm.importing", { list: parts.join(", ") }) : t("bundleImport.confirm.nothing");
+}
+
+type WidgetResult = NonNullable<BundleImportCommitResponse["widgets"]>[number];
+
+function widgetResultText(w: WidgetResult): string {
+    if (w.status === "waiting") return t("bundleImport.confirm.widgetWaiting", { id: w.id });
+    if (w.status === "unchanged") return t("bundleImport.confirm.widgetUnchanged", { id: w.id });
+    return t("bundleImport.confirm.widgetFailed", { id: w.id, error: w.error ?? t("bundleImport.confirm.itFailed") });
+}
+
+function WidgetResultLine(props: { w: WidgetResult }): JSX.Element {
+    return <div class={`bundle-import-hint${props.w.status === "failed" ? " bundle-import-hint-warn" : ""}`}>{widgetResultText(props.w)}</div>;
 }
 
 export const BundleImportConfirmModalPanel = (
@@ -98,9 +112,9 @@ export const BundleImportConfirmModalPanel = (
     return (
         <>
             <header class="modal-panel-header">
-                <h2 class="modal-panel-title">Confirm Import</h2>
+                <h2 class="modal-panel-title">{t("bundleImport.confirm.title")}</h2>
                 <p class="modal-panel-description">
-                    Importing as <strong>{props.bundleDisplayName}</strong>.
+                    <Rich k="bundleImport.confirm.importingAs" params={{ name: props.bundleDisplayName }} />
                 </p>
             </header>
             <div class="modal-panel-body bundle-import-confirm-body">
@@ -108,23 +122,13 @@ export const BundleImportConfirmModalPanel = (
                     when={!result()}
                     fallback={
                         <div class="bundle-import-result">
-                            <p>Bundle imported.</p>
+                            <p>{t("bundleImport.confirm.imported")}</p>
                             <Show when={result()!.skipped_skills.length > 0}>
                                 <div class="bundle-import-hint bundle-import-hint-warn">
-                                    Skipped skill(s): {result()!.skipped_skills.join(", ")}
+                                    {t("bundleImport.confirm.skipped", { list: result()!.skipped_skills.join(", ") })}
                                 </div>
                             </Show>
-                            <For each={result()!.widgets ?? []}>
-                                {(w) => (
-                                    <div class={`bundle-import-hint${w.status === "failed" ? " bundle-import-hint-warn" : ""}`}>
-                                        {w.status === "waiting"
-                                            ? `${w.id}: installed, waiting for your approval.`
-                                            : w.status === "unchanged"
-                                              ? `${w.id}: already installed.`
-                                              : `${w.id}: not installed: ${w.error ?? "it failed"}`}
-                                    </div>
-                                )}
-                            </For>
+                            <For each={result()!.widgets ?? []}>{(w) => <WidgetResultLine w={w} />}</For>
                             <Show when={result()!.warnings.length > 0}>
                                 <div class="bundle-import-warnings-banner">
                                     <For each={result()!.warnings}>
@@ -140,7 +144,7 @@ export const BundleImportConfirmModalPanel = (
 
                 <Show when={digestMismatch()}>
                     <div class="bundle-import-error">
-                        The file changed since it was previewed. Please cancel and re-select it.
+                        {t("bundleImport.confirm.changed")}
                     </div>
                 </Show>
                 <Show when={error()}>
@@ -152,15 +156,15 @@ export const BundleImportConfirmModalPanel = (
                     when={!result()}
                     fallback={
                         <Button onClick={() => props.onImported(result()!)} className="green solid">
-                            Done
+                            {t("bundleImport.confirm.done")}
                         </Button>
                     }
                 >
                     <Button onClick={() => props.onCancel()} disabled={submitting()} data-modal-dismiss>
-                        Cancel
+                        {t("bundleImport.confirm.cancel")}
                     </Button>
                     <Button onClick={() => commit()} className="green solid" disabled={submitting()}>
-                        {submitting() ? "Importing…" : "Import"}
+                        {submitting() ? t("bundleImport.confirm.submitting") : t("bundleImport.confirm.import")}
                     </Button>
                 </Show>
             </footer>

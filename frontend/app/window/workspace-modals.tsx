@@ -3,16 +3,17 @@
 //
 // The dialogs of ☰ → Workspaces (SPEC_WORKSPACES_2026_10_23.md §3.2): a name
 // for a new or renamed workspace, a list to choose one from, the delete
-// confirmation, and what an import opens before it does.
+// confirmation. (What an import opens is shown in Settings → Window → Workspaces.)
 
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import { Button, Field, TextInput } from "@/app/element/ui";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/element/modal";
 import type { ModalCloseProps } from "@/app/store/modalmodel";
-import type { UserWorkspaceInfo, WorkspaceImportPreview } from "@/app/store/services";
+import type { UserWorkspaceInfo } from "@/app/store/services";
 import { WORKSPACE_NAME_MAX_LEN, workspaceWindowsLine } from "@/app/store/user-workspace";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, type JSX } from "solid-js";
 import "./workspace-modals.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** Asks for a workspace's name: New Workspace… and Rename workspace…. */
 export function WorkspaceNameModal(
@@ -36,7 +37,7 @@ export function WorkspaceNameModal(
         <Modal open={true} onClose={props.close} size="sm" ariaLabel={props.title}>
             <ModalHeader title={props.title} description={props.description} />
             <ModalBody>
-                <Field label="Name">
+                <Field label={t("workspaceModals.name")}>
                     <TextInput
                         value={name()}
                         autofocus
@@ -55,7 +56,7 @@ export function WorkspaceNameModal(
             </ModalBody>
             <ModalFooter>
                 <Button data-modal-dismiss onClick={props.close}>
-                    Cancel
+                    {t("workspaceModals.cancel")}
                 </Button>
                 <Button tone="accent" disabled={!trimmed()} onClick={submit}>
                     {props.confirmLabel}
@@ -87,7 +88,7 @@ export function WorkspacePickerModal(
                                 role="listitem"
                                 data-testid="workspace-picker-item"
                                 disabled={w.current}
-                                title={w.current ? "The open workspace" : undefined}
+                                title={w.current ? t("workspaceModals.openWorkspace") : undefined}
                                 onClick={() => {
                                     props.close();
                                     props.onPick(w);
@@ -95,7 +96,7 @@ export function WorkspacePickerModal(
                             >
                                 <span class="workspace-picker-name">{w.name}</span>
                                 <span class="workspace-picker-detail">
-                                    {w.current ? "open" : workspaceWindowsLine(w)}
+                                    {w.current ? t("workspaceModals.open") : workspaceWindowsLine(w)}
                                 </span>
                             </Button>
                         )}
@@ -104,7 +105,7 @@ export function WorkspacePickerModal(
             </ModalBody>
             <ModalFooter>
                 <Button data-modal-dismiss onClick={props.close}>
-                    Cancel
+                    {t("workspaceModals.cancel")}
                 </Button>
             </ModalFooter>
         </Modal>
@@ -115,10 +116,8 @@ export function WorkspacePickerModal(
 export function deleteWorkspaceText(w: UserWorkspaceInfo): { title: string; description: string } {
     const windows = w.windows + w.closed;
     return {
-        title: `Delete “${w.name}”?`,
-        description:
-            (windows === 1 ? "Its window and its tabs and panes are deleted. " : `Its ${windows} windows and their tabs and panes are deleted. `) +
-            `Its agents stay in My Agents, with their conversations.`,
+        title: t("workspaceModals.delete.title", { name: w.name }),
+        description: t("workspaceModals.delete.description", { count: windows }),
     };
 }
 
@@ -130,7 +129,7 @@ export function DeleteWorkspaceConfirm(
         <ConfirmModal
             open={true}
             {...deleteWorkspaceText(props.workspace)}
-            confirmLabel="Delete workspace"
+            confirmLabel={t("workspaceModals.delete.confirm")}
             destructive
             onConfirm={async () => {
                 props.close();
@@ -138,85 +137,5 @@ export function DeleteWorkspaceConfirm(
             }}
             onCancel={props.close}
         />
-    );
-}
-
-const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
-
-/** What Import… is about to open, before it opens it: the windows and tabs,
- *  what can't be reproduced here, and every terminal command, which runs only
- *  if "Run these commands" stays ticked (ticked only for a file this
- *  AgentMux saved). `current`: the open workspace, which closes first. */
-export function ImportPreviewModal(
-    props: {
-        preview: WorkspaceImportPreview;
-        current: string;
-        onImport: (runCommands: boolean) => void | Promise<void>;
-    } & ModalCloseProps
-): JSX.Element {
-    const [runCommands, setRunCommands] = createSignal(props.preview.trusted);
-    const windows = () => {
-        const { windows, closed } = props.preview;
-        return closed > 0 ? `${count(windows, "window")} (${closed} closed)` : count(windows, "window");
-    };
-    return (
-        <ConfirmModal
-            open
-            title={`Import “${props.preview.name}”`}
-            description={`Opens ${windows()} and ${count(props.preview.tabs.length, "tab")} as a new workspace. ${props.current} closes first; it keeps its windows.`}
-            confirmLabel="Import"
-            onConfirm={() => {
-                props.close();
-                void props.onImport(runCommands());
-            }}
-            onCancel={props.close}
-        >
-            <div class="workspace-import-preview" data-testid="import-preview">
-                <For each={props.preview.tabs}>
-                    {(tab) => (
-                        <section>
-                            <strong>{tab.name || "Tab"}</strong>
-                            <ul>
-                                <For each={tab.panes}>{(pane) => <li>{pane}</li>}</For>
-                            </ul>
-                        </section>
-                    )}
-                </For>
-                <Show when={props.preview.notes.length > 0}>
-                    <section data-testid="import-preview-notes">
-                        <strong>Can't be reproduced exactly here</strong>
-                        <ul>
-                            <For each={props.preview.notes}>{(note) => <li>{note}</li>}</For>
-                        </ul>
-                    </section>
-                </Show>
-                <Show when={props.preview.commands.length > 0}>
-                    <section data-testid="import-preview-commands">
-                        <strong>Terminal commands</strong>
-                        <Show when={!props.preview.trusted}>
-                            <p>This file wasn't saved by this AgentMux. Check these commands before running them.</p>
-                        </Show>
-                        <ul>
-                            <For each={props.preview.commands}>
-                                {(cmd) => (
-                                    <li>
-                                        <code>{cmd}</code>
-                                    </li>
-                                )}
-                            </For>
-                        </ul>
-                        <label>
-                            <input
-                                type="checkbox"
-                                data-testid="import-preview-run-commands"
-                                checked={runCommands()}
-                                onChange={(e) => setRunCommands(e.currentTarget.checked)}
-                            />{" "}
-                            Run these commands
-                        </label>
-                    </section>
-                </Show>
-            </div>
-        </ConfirmModal>
     );
 }

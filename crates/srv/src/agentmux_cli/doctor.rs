@@ -67,6 +67,8 @@ pub struct Facts {
     pub windows_service: Option<WindowsService>,
     /// The version folders of the install this program is in (`<base>/<version>/bin/agentmux` beside a `current` link), when it is one.
     pub install_folders: Option<InstallFolders>,
+    /// Where the Windows Firewall rules that let other computers reach AgentMux stand (`None` where they are not asked about).
+    pub lan_firewall: Option<agentmux_lan_firewall::Status>,
 }
 
 /// What `doctor` says of the install's version folders (spec 6.5 and 8.1).
@@ -177,6 +179,29 @@ fn windows_service_check(w: &WindowsService, installed_version: &str) -> Check {
     }
 }
 
+/// The LAN firewall rules, on Windows. A missing rule is said here, with the one command that makes it: without it the server
+/// keeps its LAN listener off and says nothing else.
+fn lan_firewall_check(status: &agentmux_lan_firewall::Status) -> Option<Check> {
+    use agentmux_lan_firewall::Status;
+    match status {
+        Status::NotWindows => None,
+        Status::Open => Some(check("lan firewall", Level::Ok, "the two Windows Firewall rules on AgentMux's ports are in place (a new version keeps them); a setting such as \"block all incoming connections\" would still override them, and the LAN status in the app says whether peers can reach it", None)),
+        Status::NeedsSetup => Some(check(
+            "lan firewall",
+            Level::Warn,
+            "Windows Firewall's rules for AgentMux are not as the setup makes them (a port rule is missing, or an old version's rule is left), so other computers on your private networks may not reach AgentMux (this computer's own use is not affected)",
+            Some("run `agentmux --configure-lan-firewall` once: Windows asks for administrator permission, and no version change asks again"),
+        )),
+        Status::Managed => Some(check(
+            "lan firewall",
+            Level::Warn,
+            "a policy decides this computer's firewall rules, so AgentMux cannot open its LAN ports",
+            Some("ask the administrator to allow AgentMux's ports (TCP 29700-29799, UDP 5353, 29700 and 47891) on private networks"),
+        )),
+        Status::Unknown(why) => Some(check("lan firewall", Level::Warn, format!("the firewall's rules could not be read: {why}"), None)),
+    }
+}
+
 const MIB: u64 = 1024 * 1024;
 
 /// `agentmux doctor [--port N]`: the checks, for the port asked, else the one `setup` kept (a running server is judged on the
@@ -187,7 +212,10 @@ pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
         (None, Ok(s)) => s.port,
         (None, Err(e)) => return crate::fail(&e),
     };
-    let checks = crate::said(evaluate(&crate::facts(paths, port, None, None)));
+    let mut checks = evaluate(&crate::facts(paths, port, None, None));
+    let store = crate::settings::read(&paths.instance_dir).map_or(crate::settings::SecretStore::File, |s| s.secret_store);
+    checks.extend(secrets_check_here(store));
+    let checks = crate::said(checks);
     if json {
         println!("{}", serde_json::json!({ "ok": !failed(&checks), "checks": checks }));
     } else {
@@ -196,6 +224,37 @@ pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
         }
     }
     if failed(&checks) { 1 } else { 0 }
+}
+
+/// How this machine keeps secrets: in the operating system's keychain, or in the file store, which is sealed by `systemd-creds`
+/// (Linux) or protected by Windows DPAPI (Windows) where it can be, and else plain owner-only files, and why.
+fn secrets_check_here(store: crate::settings::SecretStore) -> Option<Check> {
+    if store == crate::settings::SecretStore::Keychain {
+        return Some(check("secrets", Level::Ok, "headless entries are in the operating system's keychain", None));
+    }
+    let sealing = agentmux_srv_core::identity::secret_sealing::probe_this_machine();
+    let tpm2 = if cfg!(target_os = "linux") { tpm2_answer() } else { None };
+    Some(secrets_check(&sealing, tpm2.as_deref()))
+}
+
+/// What `systemd-analyze has-tpm2` prints (yes, partial or no), when it can be run.
+fn tpm2_answer() -> Option<String> {
+    let out = std::process::Command::new("systemd-analyze").arg("has-tpm2").no_window().output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty())
+}
+
+fn secrets_check(sealing: &agentmux_srv_core::identity::secret_sealing::Sealing, tpm2: Option<&str>) -> Check {
+    use agentmux_srv_core::identity::secret_dpapi::Scope;
+    use agentmux_srv_core::identity::secret_sealing::Sealing;
+    let tpm = tpm2.map_or(String::new(), |t| format!(" (TPM2: {t})"));
+    let detail = match sealing {
+        Sealing::Sealed => format!("headless entries are sealed by systemd-creds{tpm}"),
+        Sealing::Dpapi(Scope::User) => "headless entries are protected by Windows DPAPI: only this account on this machine can open them".to_string(),
+        Sealing::Dpapi(Scope::Machine) => "headless entries are protected by Windows DPAPI for this machine: any account on it can open them, a copy elsewhere cannot".to_string(),
+        Sealing::Plain(why) => format!("systemd-creds is not usable ({why}){tpm}: entries are sealed with the Vault key once it is read, and are owner-only files until then"),
+        Sealing::FilesOnly(why) => format!("no system sealing here ({why}): entries are sealed with the Vault key once it is read, and are owner-only files until then"),
+    };
+    check("secrets", Level::Ok, detail, None)
 }
 
 pub fn evaluate(f: &Facts) -> Vec<Check> {
@@ -263,12 +322,19 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(b) = f.blocked.as_ref().filter(|_| f.running.is_none()) {
         // A warning, not a failure: this is the note of an earlier start, which may have cleared since (the other AgentMux
         // closed). `setup` stops on a failure before it starts the server, and the start is what finds out and clears it.
-        out.push(check(
-            "shared folder",
-            Level::Warn,
-            format!("the last start was refused: {} is using it, and this version's data needs preparing first", b.owner),
-            Some(&format!("close {} and run `agentmux start`, or update one of the two so both are the same version", b.owner)),
-        ));
+        // The desktop app running is its own refusal (one AgentMux per computer): nothing about versions or data.
+        let (what, hint) = if b.desktop {
+            (
+                format!("the last start was refused: the AgentMux desktop app ({}) is running on this computer, and there is one AgentMux per computer", b.owner),
+                "quit the desktop app, then run `agentmux start`".to_string(),
+            )
+        } else {
+            (
+                format!("the last start was refused: {} is using it, and this version's data needs preparing first", b.owner),
+                format!("close {} and run `agentmux start`, or update one of the two so both are the same version", b.owner),
+            )
+        };
+        out.push(check("shared folder", Level::Warn, what, Some(&hint)));
     }
     if let Some(s) = &f.running {
         if s.version != f.installed_version {
@@ -281,6 +347,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(w) = &f.windows_service {
         out.push(windows_service_check(w, f.installed_version));
     }
+    out.extend(f.lan_firewall.as_ref().and_then(lan_firewall_check));
     // A computer whose Headless is a Windows service is not told to set up a login service as well.
     if f.windows_service.is_none() || f.service_installed {
         out.push(login_service_check(f));
@@ -440,6 +507,23 @@ pub fn mode_of(path: &Path) -> Option<u32> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_secrets_line_says_which_way_the_file_store_keeps_them() {
+        use agentmux_srv_core::identity::secret_sealing::Sealing;
+        let sealed = secrets_check(&Sealing::Sealed, Some("yes"));
+        assert_eq!((sealed.level, sealed.detail.as_str()), (Level::Ok, "headless entries are sealed by systemd-creds (TPM2: yes)"));
+        let plain = secrets_check(&Sealing::Plain("systemd 255 is older than 256, which added --user".into()), None);
+        assert!(plain.detail.starts_with("systemd-creds is not usable (systemd 255") && plain.detail.contains("sealed with the Vault key"));
+        use agentmux_srv_core::identity::secret_dpapi::Scope;
+        let user = secrets_check(&Sealing::Dpapi(Scope::User), None);
+        assert!(user.detail.starts_with("headless entries are protected by Windows DPAPI: only this account"));
+        let machine = secrets_check(&Sealing::Dpapi(Scope::Machine), None);
+        assert!(machine.detail.contains("any account on it can open them"));
+        let files = secrets_check(&Sealing::FilesOnly("no sealing".into()), None);
+        assert_eq!(files.level, Level::Ok);
+        assert!(files.detail.starts_with("no system sealing here (no sealing)") && files.detail.contains("sealed with the Vault key"));
+    }
+
     fn good() -> Facts {
         Facts {
             os: "linux",
@@ -463,7 +547,24 @@ mod tests {
             service_names_exe: None,
             windows_service: None,
             install_folders: None,
+            lan_firewall: None,
         }
+    }
+
+    #[test]
+    fn a_missing_firewall_rule_is_a_warning_with_the_one_command_and_never_a_failure() {
+        use agentmux_lan_firewall::Status;
+        let with = |status| evaluate(&Facts { lan_firewall: Some(status), ..good() });
+        assert_eq!(level_of(&with(Status::Open), "lan firewall"), vec![Level::Ok]);
+        let missing = with(Status::NeedsSetup);
+        assert_eq!(level_of(&missing, "lan firewall"), vec![Level::Warn]);
+        assert!(!failed(&missing));
+        let fix = missing.iter().find(|c| c.name == "lan firewall").and_then(|c| c.fix.clone()).unwrap_or_default();
+        assert!(fix.contains("--configure-lan-firewall"), "{fix}");
+        assert_eq!(level_of(&with(Status::Managed), "lan firewall"), vec![Level::Warn]);
+        assert_eq!(level_of(&with(Status::Unknown("x".into())), "lan firewall"), vec![Level::Warn]);
+        assert!(level_of(&with(Status::NotWindows), "lan firewall").is_empty(), "nothing to say where there is no Windows Firewall");
+        assert!(level_of(&evaluate(&good()), "lan firewall").is_empty(), "not asked, not said");
     }
 
     fn level_of(checks: &[Check], name: &str) -> Vec<Level> {
@@ -631,7 +732,7 @@ mod tests {
 
     #[test]
     fn a_start_refused_beside_another_version_is_a_warning_that_says_what_to_do_and_never_stops_setup() {
-        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1 };
+        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1, desktop: false };
         let facts = Facts { blocked: Some(blocked.clone()), ..good() };
         let checks = evaluate(&facts);
         assert_eq!(level_of(&checks, "shared folder"), vec![Level::Warn]);
@@ -642,6 +743,17 @@ mod tests {
         // A server that is running again has no refusal to report.
         let up = Facts { blocked: Some(blocked), running: Some(running("0.60.26")), answering: true, ..good() };
         assert!(level_of(&evaluate(&up), "shared folder").is_empty());
+    }
+
+    #[test]
+    fn a_start_refused_beside_the_desktop_app_says_so_and_not_that_data_needs_preparing() {
+        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.65 (stable)".into(), reason: String::new(), version: "0.60.65".into(), since_unix: 1, desktop: true };
+        let checks = evaluate(&Facts { blocked: Some(blocked), ..good() });
+        assert_eq!(level_of(&checks, "shared folder"), vec![Level::Warn]);
+        assert!(!failed(&checks), "a remembered refusal must not stop setup from retrying");
+        let text = lines(&checks).join("\n");
+        assert!(text.contains("the AgentMux desktop app (AgentMux 0.60.65 (stable)) is running on this computer") && text.contains("-> quit the desktop app, then run `agentmux start`"), "{text}");
+        assert!(!text.contains("needs preparing") && !text.contains("same version"), "{text}");
     }
 
     #[test]

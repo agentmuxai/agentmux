@@ -58,13 +58,20 @@ struct Sealed {
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
-struct Counts {
+pub(super) struct Counts {
     /// Wrong answers since the last right one.
     wrong: u32,
     /// No answer is taken before this time (ms since the epoch); 0 when none is waited for.
     until_ms: u64,
     /// When "Forgot it" was pressed (ms since the epoch), or 0.
     forgot_at_ms: u64,
+    /// The login password's own count (password.rs): wrong answers in the current window, when it began, and the pause.
+    #[serde(default)]
+    pub(super) pw_wrong: u32,
+    #[serde(default)]
+    pub(super) pw_window_ms: u64,
+    #[serde(default)]
+    pub(super) pw_until_ms: u64,
 }
 
 /// What came of an answer.
@@ -136,11 +143,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("couldn't save the passphrase: {e}"))
 }
 
-fn counts(dir: &Path) -> Counts {
+pub(super) fn counts(dir: &Path) -> Counts {
     std::fs::read(state_file(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn save_counts(dir: &Path, c: &Counts) -> Result<(), String> {
+pub(super) fn save_counts(dir: &Path, c: &Counts) -> Result<(), String> {
     write_private(&state_file(dir), &serde_json::to_vec(c).map_err(|e| e.to_string())?)
 }
 
@@ -167,8 +174,9 @@ fn write_new(dir: &Path, passphrase: &str) -> Result<(), String> {
         sealed: B64.encode(&buf),
     };
     write_private(&file(dir), &serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?)?;
-    // A new passphrase starts with a clean count and no forgotten-wait.
-    save_counts(dir, &Counts::default())
+    // A new passphrase starts with a clean count and no forgotten-wait; the login password's count is not its to clear.
+    let old = counts(dir);
+    save_counts(dir, &Counts { pw_wrong: old.pw_wrong, pw_window_ms: old.pw_window_ms, pw_until_ms: old.pw_until_ms, ..Counts::default() })
 }
 
 /// The first passphrase. Refused if one is already set (it is changed with [`change`]).

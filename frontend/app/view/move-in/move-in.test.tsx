@@ -1,0 +1,311 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The Move in pane's dry run: the stores it offers, the inventory a run shows, and the totals' formatting.
+
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { formatDay, moveInPaneTab, MoveInView } from "./move-in";
+import { formatBytes } from "@/util/format-bytes";
+
+vi.mock("@/app/store/auth-headers", () => ({ authHeaders: () => ({}) }));
+vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
+
+const STORES = {
+    ok: true,
+    os: "linux",
+    stores: [
+        { id: "claude_code", label: "Claude Code", capability: "full", limitNote: "", found: true, repoLevel: false, paths: ["/home/u/.claude/projects"] },
+        { id: "windsurf", label: "Windsurf", capability: "binary", limitNote: "protobuf with no public schema", found: false, repoLevel: false, paths: ["/home/u/.codeium/windsurf/cascade"] },
+        { id: "aider", label: "Aider", capability: "full", limitNote: "", found: false, repoLevel: true, paths: [] },
+    ],
+};
+
+const INVENTORY = {
+    planId: "1-2",
+    createdMs: 1_700_000_000_000,
+    os: "linux",
+    tools: [
+        {
+            tool: "claude_code",
+            label: "Claude Code",
+            capability: "full",
+            limitNote: "",
+            found: true,
+            paths: ["/home/u/.claude/projects"],
+            sessions: 3,
+            parsed: 2,
+            skipped: 1,
+            bytes: 1536,
+            startedMs: 1_765_000_000_000,
+            endedMs: 1_765_100_000_000,
+            projects: ["/work/site"],
+        },
+    ],
+    sessions: [],
+    problems: [{ tool: "codex", path: "/home/u/.codex/x.jsonl.zst", reason: "truncated" }],
+    summary: { sessions: 3, parsed: 2, duplicates: 1, failed: 1, bytes: 1536, projects: 1 },
+};
+
+const ctx = (): PaneTabHostContext =>
+    ({
+        blockId: "move-in-1",
+        meta: () => ({}),
+        setMeta: () => Promise.resolve(undefined),
+        isFocused: () => true,
+        visibility: () => "active",
+    }) as unknown as PaneTabHostContext;
+
+const DRY_RUN = { ok: true, inventory: INVENTORY, plan: { dir: "/d/p", plan: "/d/p/plan.ndjson", inventory: "/d/p/inventory.json" } };
+
+const TEAM = {
+    ok: true,
+    planId: "1-2",
+    team: {
+        version: 1,
+        planId: "1-2",
+        updatedMs: 1,
+        agents: [
+            {
+                id: "a-1",
+                domainId: "d-1",
+                domainName: "Site",
+                names: ["Webby", "Ada", "Bo"],
+                name: "Webby",
+                workspace: "/work/site",
+                workspaceExists: true,
+                tool: "claude_code",
+                model: "claude",
+                instructions: [{ text: "always use pnpm for installs", sessions: ["s1", "s2"] }],
+                sessions: [
+                    { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/work/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    { tool: "claude_code", sessionId: "s2", path: "/p", cwd: "/work/site", startedMs: 1, endedMs: 2, messages: 3 },
+                ],
+                private: false,
+                included: true,
+            },
+        ],
+    },
+};
+
+const TEAM_WITHOUT_SITE = { ok: true, planId: "1-2", team: { ...TEAM.team, agents: [{ ...TEAM.team.agents[0], included: false }] } };
+
+let status: unknown = { ok: true, inventory: null };
+
+beforeEach(() => {
+    status = { ok: true, inventory: null };
+    vi.stubGlobal("fetch", (url: string) => {
+        const u = String(url);
+        const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : status;
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+    });
+});
+
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("MoveInView dry run", () => {
+    it("lists the stores with their paths and what each can give", async () => {
+        const { getByText, getAllByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Claude Code")).toBeTruthy();
+        expect(getByText("Windsurf")).toBeTruthy();
+        expect(getAllByText("not found on this computer")).toHaveLength(2);
+        expect(container.textContent).toContain("/home/u/.claude/projects");
+        expect(container.textContent).toContain("protobuf with no public schema");
+        expect(container.textContent).toContain("binary");
+        // The one store found here starts checked, so the run can go.
+        const run = getByRole("button", { name: "Run the dry run" }) as HTMLButtonElement;
+        expect(run.disabled).toBe(false);
+    });
+
+    it("runs the dry run and shows the inventory it answers", async () => {
+        const { getByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(getByText("Inventory")).toBeTruthy();
+        expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+        expect(container.textContent).toContain("1 duplicates, each stored once");
+        expect(container.textContent).toContain("1 could not be read");
+        expect(container.querySelector(".move-in-table")).not.toBeNull();
+        expect(container.querySelector(".move-in-table-wrap")).not.toBeNull();
+    });
+
+    it("shows a run from before when the pane opens after one", async () => {
+        status = { ok: true, inventory: INVENTORY };
+        const { getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Inventory")).toBeTruthy();
+        expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+    });
+
+    it("applies the level the pane's zoom gives it", () => {
+        const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
+        expect(scss).toContain("zoom: var(--pane-zoom, 1);");
+        expect(scss).toContain("flex: 1 1 auto;");
+        expect(scss).toContain("white-space: nowrap;");
+        // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
+        expect(scss).toContain("white-space: normal;");
+        expect(scss).toContain("overflow-x: auto;");
+    });
+
+    it("imports the sessions and shows what the run did", async () => {
+        const ingest = {
+            ok: true,
+            planId: "1-2",
+            report: {
+                planId: "1-2",
+                imported: 3,
+                skipped: 1,
+                appended: 0,
+                failed: [],
+                withheld: [{ tool: "claude_code", sessionId: "s1", path: "/p", line: 1 }],
+                bytes: 100,
+            },
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : u.endsWith("/api/v1/move-in/ingest") ? ingest : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        expect(getByText("3 imported · 1 already there · 0 updated · 0 failed")).toBeTruthy();
+        expect(getByText("1 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
+    });
+
+    it("groups the work by folder and keeps an edit", async () => {
+        const domains = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        const edited = { ...domains, domains: [{ ...domains.domains[0], skipped: true }] };
+        let edited_calls = 0;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/domains/edit")
+                    ? (edited_calls += 1, { ok: true, domains: edited })
+                    : u.endsWith("/api/v1/move-in/domains")
+                      ? { ok: true, domains }
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        expect((container.querySelector(".move-in-domain-name") as HTMLInputElement).value).toBe("Site");
+        expect(getByText("1 sessions · 1 folders · 1970-01-01 to 1970-01-01")).toBeTruthy();
+        const include = container.querySelector(".move-in-domain-flag input") as HTMLInputElement;
+        expect(include.checked).toBe(true);
+        fireEvent.click(include);
+        await settle();
+        expect(edited_calls).toBe(1);
+        expect((container.querySelector(".move-in-domain-flag input") as HTMLInputElement).checked).toBe(false);
+    });
+
+    it("proposes the team and keeps the person's choices", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        let sent: { planId?: string; edit?: { op: string; id: string; value?: boolean } } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/team")
+                  ? TEAM
+                  : u.endsWith("/api/v1/move-in/team/edit")
+                    ? ((sent = JSON.parse(init?.body ?? "{}")), TEAM_WITHOUT_SITE)
+                    : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        expect((container.querySelector(".move-in-agent-name") as HTMLInputElement).value).toBe("Webby");
+        expect(container.textContent).toContain("1 of 1 chosen");
+        expect(container.textContent).toContain("2 sessions · 1 corrections");
+        expect(container.textContent).toContain("always use pnpm for installs");
+        expect(container.textContent).toContain("/work/site");
+        const include = container.querySelector(".move-in-agent-flag input") as HTMLInputElement;
+        fireEvent.click(include);
+        await settle();
+        await settle();
+        expect(sent?.planId).toBe("1-2");
+        expect(sent?.edit?.op).toBe("include");
+        expect(sent?.edit?.value).toBe(false);
+        expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
+        expect(container.textContent).toContain("0 of 1 chosen");
+    });
+
+    it("registers as a native pane tab with its label and icon", () => {
+        expect(moveInPaneTab.view).toBe("move-in");
+        expect(moveInPaneTab.label).toBe("Bring your history in");
+        expect(moveInPaneTab.icon).toBe("truck-ramp-box");
+        expect(moveInPaneTab.capabilities?.paneZoom).toEqual({});
+        expect(moveInPaneTab.create).toBeTypeOf("function");
+    });
+});
+
+describe("formatting", () => {
+    it("reads bytes as a person does", () => {
+        expect(formatBytes(0)).toBe("0 B");
+        expect(formatBytes(999)).toBe("999 B");
+        expect(formatBytes(1536)).toBe("1.5 KB");
+        expect(formatBytes(4.4 * 1024 * 1024 * 1024)).toBe("4.4 GB");
+    });
+
+    it("reads a stamp as its day, and nothing as a dash", () => {
+        expect(formatDay(null)).toBe("—");
+        expect(formatDay(0)).toBe("1970-01-01");
+        expect(formatDay(1_765_000_000_000)).toBe("2025-12-06");
+    });
+});

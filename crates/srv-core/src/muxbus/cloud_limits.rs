@@ -9,6 +9,10 @@
 //! - 503 `free_capacity`: free workspaces are paused on the service's side. The allowance is not spent.
 //! - 429 `slow-down`: too many starts from this person or network today. The allowance is not spent.
 //!
+//! A fourth refusal is not a quota envelope: 403 `daily-cap` (a refused hosted-workspace start) carries only `message` and `capCents`, the
+//! person's own daily spending cap. It lifts at the next 00:00 UTC (no field says so, so it is worked out from the clock), or when the
+//! person raises the cap on the Billing page, which an agent cannot do.
+//!
 //! The cloud's own `message` is kept as it is; this adds what the agent should do about it and, for the two that are not
 //! quotas, says so. A body that is not one of these envelopes is left to the caller.
 
@@ -19,6 +23,11 @@ const MAX_MESSAGE_CHARS: usize = 300;
 
 /// The plain-words answer for a refusal of `status` with `body`, or `None` when the body is not one of the three envelopes.
 pub fn plain_refusal(status: u16, body: &str) -> Option<String> {
+    plain_refusal_at(status, body, agentmux_common::time::now_secs())
+}
+
+/// `plain_refusal` as of `now_secs` (Unix seconds), which only the daily cap needs: its lift time is the next UTC midnight.
+pub fn plain_refusal_at(status: u16, body: &str, now_secs: i64) -> Option<String> {
     let v: Value = serde_json::from_str(body.trim()).ok()?;
     let kind = v.get("error")?.as_str()?;
     let message = sentence(&v);
@@ -26,9 +35,16 @@ pub fn plain_refusal(status: u16, body: &str) -> Option<String> {
     match (status, kind) {
         (402, "quota_exceeded") => Some(quota_text(&v, message, reset)),
         (503, "free_capacity") => Some(pause_text(&v, message.unwrap_or("Free workspaces are paused for now."), reset, "This is on the service's side, not your allowance")),
+        (403, "daily-cap") => Some(daily_cap_text(message, now_secs)),
         (429, "slow-down") => Some(pause_text(&v, message.unwrap_or("Too many free workspaces were started."), reset, "This is a pace limit, not your allowance")),
         _ => None,
     }
+}
+
+/// The answer for a message with files that the cloud refused for a limit (`plain` is `plain_refusal`'s): the same wording, and that
+/// neither the message nor its files went.
+pub fn files_not_sent(plain: &str) -> String {
+    format!("files refused: {plain} Nothing was sent: neither the message nor its files.")
 }
 
 /// The cloud's own sentence, trimmed to one line and a sensible length.
@@ -78,6 +94,31 @@ fn pause_text(v: &Value, message: &str, reset: Option<String>, not_a_quota: &str
         (None, None) => "later".to_string(),
     };
     format!("{message} {not_a_quota}. Try once {when}, not in a loop, or tell the person.")
+}
+
+/// The person's own daily spending cap: the cloud's sentence, when it lifts (the next 00:00 UTC) and that an agent cannot raise it.
+fn daily_cap_text(message: Option<&str>, now_secs: i64) -> String {
+    let lifts = utc_midnight_after(now_secs);
+    format!(
+        "{} This is the person's own daily spending cap, not a fault: do not retry before {lifts}, or until the person raises the cap on the Billing page, which an agent cannot do. Wait, or tell the person.",
+        message.unwrap_or("Today's spending has reached the daily cap.")
+    )
+}
+
+/// The next 00:00 UTC after `now_secs`, as `2026-12-09 00:00 UTC`.
+fn utc_midnight_after(now_secs: i64) -> String {
+    let days = now_secs.div_euclid(86_400) + 1;
+    // Civil date from days since 1970-01-01 (proleptic Gregorian).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} 00:00 UTC")
 }
 
 /// A wait in words: minutes under two hours, hours under two days, else days.
@@ -159,6 +200,41 @@ mod tests {
         // The status and the error must agree.
         assert!(plain_refusal(503, RELAY).is_none());
         assert!(plain_refusal(402, CAPACITY).is_none());
+    }
+
+    const DAILY_CAP: &str = r#"{"error":"daily-cap","message":"Today's spending has reached your daily cap of $5.00. You can start again after midnight UTC, or raise the cap on the Billing page.","capCents":500}"#;
+    // 2026-12-08 20:00:00 UTC
+    const EVENING: i64 = 1796760000;
+
+    #[test]
+    fn a_daily_cap_says_it_is_the_persons_own_when_it_lifts_and_that_an_agent_cannot_raise_it() {
+        let t = plain_refusal_at(403, DAILY_CAP, EVENING).unwrap();
+        assert!(t.starts_with("Today's spending has reached your daily cap of $5.00."), "{t}");
+        assert!(t.contains("do not retry before 2026-12-09 00:00 UTC"), "{t}");
+        assert!(t.contains("an agent cannot do"), "{t}");
+        assert!(!t.contains('{') && !t.contains("capCents") && !t.contains("daily-cap"), "{t}");
+        // Only the 403 with its own error value is a daily cap.
+        assert!(plain_refusal_at(402, DAILY_CAP, EVENING).is_none());
+        assert!(plain_refusal_at(403, r#"{"error":"forbidden"}"#, EVENING).is_none());
+    }
+
+    #[test]
+    fn the_next_utc_midnight_is_right_across_a_month_a_year_and_a_leap_day() {
+        assert_eq!(utc_midnight_after(EVENING), "2026-12-09 00:00 UTC");
+        assert_eq!(utc_midnight_after(1798761599), "2027-01-01 00:00 UTC"); // 2026-12-31 23:59:59 UTC
+        assert_eq!(utc_midnight_after(1709082000), "2024-02-29 00:00 UTC"); // 2024-02-28 01:00 UTC
+        assert_eq!(utc_midnight_after(1709168400), "2024-03-01 00:00 UTC"); // 2024-02-29 01:00 UTC
+        assert_eq!(utc_midnight_after(0), "1970-01-02 00:00 UTC");
+    }
+
+    #[test]
+    fn a_message_with_files_says_that_neither_it_nor_its_files_went() {
+        let plain = plain_refusal(402, RELAY).unwrap();
+        let t = files_not_sent(&plain);
+        assert!(t.starts_with("files refused: You have used your 2,000 free messages for December."), "{t}");
+        assert!(t.ends_with("Nothing was sent: neither the message nor its files."), "{t}");
+        assert!(t.contains("do not retry until then"), "{t}");
+        assert!(!t.contains('{') && !t.contains('\n'), "{t}");
     }
 
     #[test]

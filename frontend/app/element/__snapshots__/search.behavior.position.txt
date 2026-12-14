@@ -6,7 +6,7 @@ autoUpdate SECTION search-container
 -- opened over an anchor
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -19,7 +19,7 @@ computePosition top-end offset={"mainAxis":-42,"crossAxis":-10}
 -- after computePosition
 <div class="search-container" style="position: absolute; left: 111px; top: 222px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -43,7 +43,7 @@ requestAnimationFrame
 -- opened with no anchor
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"

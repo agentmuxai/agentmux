@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+
 /**
  * The hex viewer's data inspector: the bytes at the cursor read as each
  * common type, in either byte order. Pure.
@@ -62,8 +64,8 @@ export function inspect(bytes: Uint8Array, littleEndian: boolean): Inspected[] {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const read = (need: number, get: () => string): string => (bytes.length >= need ? get() : "");
     return [
-        { label: "Binary", value: read(1, () => bytes[0].toString(2).padStart(8, "0")) },
-        { label: "Octal", value: read(1, () => bytes[0].toString(8).padStart(3, "0")) },
+        { label: t("hexInspector.binary"), value: read(1, () => bytes[0].toString(2).padStart(8, "0")) },
+        { label: t("hexInspector.octal"), value: read(1, () => bytes[0].toString(8).padStart(3, "0")) },
         { label: "uint8", value: read(1, () => String(view.getUint8(0))) },
         { label: "int8", value: read(1, () => String(view.getInt8(0))) },
         { label: "uint16", value: read(2, () => String(view.getUint16(0, littleEndian))) },

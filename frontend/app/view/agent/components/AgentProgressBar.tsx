@@ -3,6 +3,7 @@
 
 // Split out of agent-view.tsx (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md §3.5 step 3).
 
+import { t } from "@/app/i18n/i18n";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 
@@ -38,7 +39,7 @@ export const AgentProgressBar = (props: {
                     "agent-pane-progress-bar--stopping": props.stopping,
                 }}
                 role="progressbar"
-                aria-label="Agent working"
+                aria-label={t("agentProgressBar.label")}
                 aria-valuemin={0}
                 aria-valuemax={100}
             />

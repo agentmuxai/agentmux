@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use super::install_presence::{text_in_bounds, InstallPresence, MAX_PRESENCE_NAME_CHARS, MAX_PRESENCE_VERSION_CHARS, PRESENCE_VERSION_LINES};
+use super::install_presence::{text_in_bounds, InstallPresence, MAX_PRESENCE_NAME_CHARS, MAX_PRESENCE_VERSION_CHARS, PRESENCE_VERSION_SEAL};
 
 /// A read this old is read again on the next ask.
 const FRESH_MS: u64 = 30_000;
@@ -115,7 +115,7 @@ fn plain(value: &serde_json::Value, key: &str, max_chars: usize) -> Option<Strin
 /// A record of a format newer than this build reads, seen as far as can be told, or `None` when it is not one (a record of a
 /// known version that did not verify is damaged or forged and is left out). The line it logs names the format and the computer.
 fn newer_install(value: &serde_json::Value, received_at_ms: u64, seen_at_ms: u64) -> Option<NewerInstall> {
-    let record_version = value.get("v").and_then(serde_json::Value::as_u64).filter(|v| *v > u64::from(PRESENCE_VERSION_LINES))?;
+    let record_version = value.get("v").and_then(serde_json::Value::as_u64).filter(|v| *v > u64::from(PRESENCE_VERSION_SEAL))?;
     let instance_id = plain(value, "instance_id", 64).filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))?;
     let hostname = plain(value, "hostname", MAX_PRESENCE_NAME_CHARS)?;
     let channel = plain(value, "channel", MAX_PRESENCE_NAME_CHARS).unwrap_or_default();

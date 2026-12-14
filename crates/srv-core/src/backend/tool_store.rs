@@ -5,8 +5,6 @@
 //! subprocesses. Reads a bundled catalog JSON, checks system/bundled/managed
 //! install paths, and can download + verify tools on demand.
 
-#[cfg(windows)]
-use agentmux_common::win32::NoWindow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -233,50 +231,13 @@ pub fn current_platform() -> Result<&'static str, String> {
 
 /// Returns true if `name` can be found on the system PATH.
 fn probe_system_path(name: &str) -> bool {
-    #[cfg(windows)]
-    {
-        std::process::Command::new("where")
-            .arg(name)
-            .no_window()
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("which")
-            .arg(name)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
+    system_path_of(name).is_some()
 }
 
-/// Returns the system PATH location of `name`, or None.
+/// Returns the system PATH location of `name`, or None: the one lookup every tool uses
+/// ([`agentmux_common::find_cli`], on the PATH as it is now).
 fn system_path_of(name: &str) -> Option<String> {
-    #[cfg(windows)]
-    let output = {
-        std::process::Command::new("where")
-            .arg(name)
-            .no_window()
-            .output()
-            .ok()?
-    };
-    #[cfg(not(windows))]
-    let output = std::process::Command::new("which").arg(name).output().ok()?;
-
-    if output.status.success() {
-        let path = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if !path.is_empty() {
-            return Some(path);
-        }
-    }
-    None
+    agentmux_common::find_cli(name).map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Run `cmd --version-arg` and extract the first version-looking token.
@@ -301,17 +262,13 @@ pub(crate) fn probe_version_when_it_runs(cmd: &str, version_arg: &Option<String>
 
 fn probe_version_inner(cmd: &str, version_arg: &Option<String>, env: &[(&str, &str)], must_succeed: bool) -> Option<String> {
     let arg = version_arg.as_deref()?;
-    let mut command = std::process::Command::new(cmd);
     // `cmd` is a third-party binary, so it gets the strict policy for the same
     // reason `open_browser` does (invariant I7) — short-lived and output-parsed
-    // is a weaker argument than "does not need our identity at all".
-    crate::backend::pane_env::sanitize_external_std_command(&mut command);
+    // is a weaker argument than "does not need our identity at all". Through the one
+    // factory, so an npm `.cmd` shim is resolved and CREATE_NO_WINDOW is set.
+    let mut command = crate::backend::pane_env::make_external_cli_std_cmd(cmd);
     command.arg(arg);
     command.envs(env.iter().copied());
-    #[cfg(windows)]
-    {
-        command.no_window();
-    }
     let output = command.output().ok()?;
     if must_succeed && !output.status.success() {
         return None;

@@ -175,6 +175,42 @@ describe("placementDirection at the top and the bottom centre of the layout", ()
     });
 });
 
+describe("placementDirection at the left and the right middle of the layout", () => {
+    const TALL = [DropDirection.WideLeft, DropDirection.WideRight];
+
+    it("shows the tall guides there beside the hovered pane's own, and none for a tab pill", () => {
+        const m = threeInARow();
+        // `b` over `a`'s left middle: a column down the left or down the right, and the pane's own guide with it.
+        expect(placementDirection(m, over(m, "a", { x: 12, y: 400 }, { draggedId: "b" }))).toBeUndefined();
+        const directions = guideIn(m)!.spots.map((s) => s.direction);
+        expect(directions.slice(0, 2)).toEqual(TALL);
+        for (const direction of TALL) {
+            expect(placementDirection(m, over(m, "a", spot(m, direction), { draggedId: "b" }))).toBe(direction);
+            expect(guideIn(m)!.active).toBe(direction);
+        }
+        // Over the right middle the same set stands there.
+        placementDirection(m, over(m, "c", { x: 1188, y: 400 }, { draggedId: "b" }));
+        expect(guideIn(m)!.spots[0].x).toBeGreaterThan(1000);
+        // Out of the zone, the hovered pane's own guide is all there is.
+        placementDirection(m, over(m, "b", { x: 600, y: 400 }, { draggedId: "c" }));
+        expect(guideIn(m)!.spots.map((s) => s.direction)).not.toContain(DropDirection.WideLeft);
+        // A tab pill lands beside a pane: its guide is the pane's, at the left middle too.
+        const stand = pillStandIn("x");
+        placementDirection(m, over(m, "a", { x: 12, y: 400 }, { draggedId: stand.id, foreignNode: stand, pill: true }));
+        expect(guideIn(m)!.spots.map((s) => s.direction)).not.toContain(DropDirection.WideLeft);
+    });
+
+    it("shows the column the pointer is on, as the move that makes it", () => {
+        const m = threeInARow();
+        placementDirection(m, over(m, "a", { x: 12, y: 400 }, { draggedId: "b" }));
+        const treeReducer = vi.spyOn(m, "treeReducer");
+        const { direction, compute } = previewPlacement(m, over(m, "a", spot(m, DropDirection.WideRight), { draggedId: "b" }));
+        expect(direction).toBe(DropDirection.WideRight);
+        expect(compute.direction).toBe(DropDirection.WideRight);
+        expect(treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: LayoutTreeActionType.ComputeMove, direction: DropDirection.WideRight }));
+    });
+});
+
 describe("previewPlacement", () => {
     it("shows a node that is not in the tree as the split of the hovered pane, and says the move it stands for", () => {
         const m = threeInARow();

@@ -16,12 +16,13 @@ import { isFailure } from "@/app/selection/selection-machine";
 import { paneIdentity, staysInItsWindow } from "@/app/util/pane-identity";
 import { loadObject, revealBlock, revealInOtherWindow } from "@/app/util/reveal-block";
 import { goVerdict, type AppRevealDeps, type GoResult, type PaneElsewhere } from "@/app/util/reveal-or-open";
+import { t } from "@/app/i18n/i18n";
 
 /** The pane's own name for the notice: its agent's or title, else the view. */
 function paneName(block: Block): string {
     const meta = block.meta ?? {};
     const name = [meta["agentName"], meta["title"], meta["name"]].find((v) => typeof v === "string" && v.trim());
-    return typeof name === "string" ? name.trim() : String(meta["view"] ?? "That pane");
+    return typeof name === "string" ? name.trim() : String(meta["view"] ?? t("revealElsewhere.thatPane"));
 }
 
 /**
@@ -67,7 +68,7 @@ async function showHere(found: PaneElsewhere): Promise<void> {
     try {
         const myWs = workspace()?.oid;
         const myTab = atoms.activeTabId();
-        if (!myWs || !myTab) throw new Error("this window has no shown tab");
+        if (!myWs || !myTab) throw new Error(t("revealElsewhere.noShownTab"));
         // RedockFloatingPane, as a drop of the pane from another window does: it queues the pane's leaf in the
         // destination tab and its removal from the source, which a plain block move leaves undrawn in both.
         await WorkspaceService.RedockFloatingPane(found.blockId, found.tabId, found.workspaceId, myTab, myWs);
@@ -77,7 +78,7 @@ async function showHere(found: PaneElsewhere): Promise<void> {
     } catch (e) {
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `Couldn't move ${found.name} here`,
+            title: t("revealElsewhere.moveFailed", { name: found.name }),
             message: String((e as Error)?.message ?? e),
             timestamp: new Date().toISOString(),
             type: "error",
@@ -97,12 +98,12 @@ function offerMovedPane(found: PaneElsewhere): void {
     pushNotification({
         id,
         icon: "fa-window-restore",
-        title: `${found.name} moved to this window`,
-        message: "It did not come to the front.",
+        title: t("revealElsewhere.moved", { name: found.name }),
+        message: t("revealElsewhere.notInFront"),
         timestamp: new Date().toISOString(),
         type: "info",
         persistent: true,
-        actions: [{ label: "Show", actionKey: `${id}:show` }],
+        actions: [{ label: t("browserPopups.show"), actionKey: `${id}:show` }],
     });
 }
 
@@ -112,8 +113,8 @@ async function goThereAgain(found: PaneElsewhere): Promise<void> {
     if (go.shown === "failed" && (go.reason === "not-found" || go.reason === "gone")) {
         pushNotification({
             icon: "fa-window-restore",
-            title: `${found.name} is no longer open`,
-            message: "It was closed in the other window.",
+            title: t("revealElsewhere.gone", { name: found.name }),
+            message: t("revealElsewhere.closedThere"),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 6000,
@@ -128,19 +129,16 @@ async function goThereAgain(found: PaneElsewhere): Promise<void> {
 export function offerPaneElsewhere(found: PaneElsewhere, why: "refused" | "unknown"): void {
     const id = `reveal-elsewhere:${found.blockId}`;
     setNotificationAction(`${id}:go`, () => void goThereAgain(found));
-    const actions: NotificationActionType[] = [{ label: "Go there", actionKey: `${id}:go` }];
+    const actions: NotificationActionType[] = [{ label: t("revealElsewhere.goThere"), actionKey: `${id}:go` }];
     if (!found.immovable) {
         setNotificationAction(`${id}:show`, () => void showHere(found));
-        actions.push({ label: "Show here", actionKey: `${id}:show` });
+        actions.push({ label: t("revealElsewhere.showHere"), actionKey: `${id}:show` });
     }
     pushNotification({
         id,
         icon: "fa-window-restore",
-        title: `${found.name} is open in another window`,
-        message:
-            why === "refused"
-                ? "The system kept that window behind this one."
-                : "AgentMux could not confirm that window came forward.",
+        title: t("revealElsewhere.openElsewhere", { name: found.name }),
+        message: why === "refused" ? t("revealElsewhere.keptBehind") : t("revealElsewhere.unconfirmed"),
         timestamp: new Date().toISOString(),
         type: "info",
         persistent: true,

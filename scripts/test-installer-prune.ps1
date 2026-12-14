@@ -4,12 +4,13 @@
   Checks what setup.exe removes from runtime\ when it upgrades an install (packaging/windows/prune-old-versions.iss).
 
 .DESCRIPTION
-  An all-users install cannot be run without a UAC prompt, so the check builds the installer from a stub portable
-  folder twice, from copies of agentmux.iss with a throwaway AppId, and installs each per-user into a throwaway folder:
-    1. as shipped: a per-user install must leave every old file alone (the launcher prunes those itself);
-    2. with the `IsAdminInstallMode` condition removed from the post-install step, which is what an all-users install
-       runs: versions older than the previous one must go, the previous version, the version installed, a newer
-       one and every other file must stay, and a file that is in use must be skipped without failing setup.
+  An all-users install cannot be run without a UAC prompt, and setup runs the same post-install step for it as for a
+  per-user one, so the check builds the installer from a stub portable folder from a copy of agentmux.iss with a
+  throwaway AppId, and installs it per-user into a throwaway folder over an old install:
+    1. versions older than the previous one are removed (their .exe, .dll and srv .exe); the previous version, the
+       version installed, a newer one and every other file stay; a file that is in use is skipped without failing setup;
+    2. nothing outside runtime\ is touched (data, channels\...\versions\<v>), and the frontend of an earlier version goes;
+    3. a second setup, with nothing held open, removes the file that was skipped the first time.
   It touches nothing but its own temp folder and one HKCU uninstall key it removes again.
 
   Needs Inno Setup 6 (ISCC.exe). Run: pwsh scripts/test-installer-prune.ps1
@@ -48,6 +49,11 @@ foreach ($n in 'libcef.dll', 'agentmux-cef.exe', "agentmux-$version.exe", "agent
   Set-Content -Path (Join-Path $src "runtime\$n") -Value 'stub'
 }
 
+# The frontend: this version's bundle, and (in the installs) an earlier version's that setup must remove.
+New-Item -ItemType Directory -Force -Path (Join-Path $src 'runtime\frontend\assets') | Out-Null
+Set-Content -Path (Join-Path $src 'runtime\frontend\index.html') -Value 'new'
+Set-Content -Path (Join-Path $src 'runtime\frontend\assets\index-NEWHASH.js') -Value 'new'
+
 function Versioned([string]$v) { @("agentmux-$v.exe", "agentmux-$v.dll", "agentmux-srv-$v-windows.x64.exe") }
 
 # What a long-lived install holds before this setup runs. 0.60.9 vs 0.60.10 pins the numeric order; 0.61.0 is newer
@@ -57,14 +63,11 @@ $previous = '0.60.30'
 $newer = '0.61.0'
 $others = 'libcef.dll', 'agentmux-cef.exe', 'agentmux-0.60.28.txt', 'agentmux-srv-0.60.29-linux.x64'
 $locked = 'agentmux-srv-0.60.28-windows.x64.exe'
+# Files beside runtime\ that carry a versioned name or are data: the prune reads runtime\ only.
+$outside = 'data\settings.json', 'channels\stable\versions\0.60.10\data\agentmux-0.60.10.exe', 'runtime\sub\agentmux-0.60.9.exe'
 
-function Build-Installer([string]$label, [bool]$adminGateOff) {
+function Build-Installer([string]$label) {
   $text = (Get-Content -Raw $issPath).Replace('8654EA96-8EAA-4845-ADE9-352ADA712BC0', $appId)
-  if ($adminGateOff) {
-    $gated = $text.Replace(' and IsAdminInstallMode', '')
-    if ($gated -eq $text) { throw 'the post-install step no longer has the IsAdminInstallMode condition this test removes' }
-    $text = $gated
-  }
   $copy = Join-Path $winDir ("agentmux-prune-test-$label.iss")
   $copies.Add($copy)
   Set-Content -Path $copy -Value $text -NoNewline
@@ -74,12 +77,25 @@ function Build-Installer([string]$label, [bool]$adminGateOff) {
   Join-Path $out "AgentMux-$version-x64-setup.exe"
 }
 
-function Install-Over([string]$setup, [string]$label, [bool]$lockOne) {
+# Seeds a long-lived install folder: earlier versions' files, other files, data that is not runtime\, an old frontend.
+function Seed-Install([string]$label) {
   $dir = Join-Path $work "install-$label"
   $runtime = Join-Path $dir 'runtime'
   New-Item -ItemType Directory -Force -Path $runtime | Out-Null
   foreach ($v in $old + $previous + $newer) { foreach ($n in Versioned $v) { Set-Content -Path (Join-Path $runtime $n) -Value 'old' } }
   foreach ($n in $others) { Set-Content -Path (Join-Path $runtime $n) -Value 'other' }
+  New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend\assets') | Out-Null
+  Set-Content -Path (Join-Path $runtime 'frontend\index.html') -Value 'old'
+  Set-Content -Path (Join-Path $runtime 'frontend\assets\index-OLDHASH.js') -Value 'old'
+  foreach ($f in $outside) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $dir $f)) | Out-Null
+    Set-Content -Path (Join-Path $dir $f) -Value 'data'
+  }
+  $dir
+}
+
+function Run-Setup([string]$setup, [string]$dir, [string]$label, [bool]$lockOne) {
+  $runtime = Join-Path $dir 'runtime'
   $hold = $null
   if ($lockOne) { $hold = [IO.File]::Open((Join-Path $runtime $locked), 'Open', 'Read', 'None') }
   try {
@@ -89,31 +105,43 @@ function Install-Over([string]$setup, [string]$label, [bool]$lockOne) {
   } finally {
     if ($hold) { $hold.Dispose() }
   }
-  $dir
 }
 
 function Present([string]$dir, [string]$name) { Test-Path (Join-Path $dir "runtime\$name") }
 
+# After any install: the earlier version's bundle is gone, this version's frontend is whole, and the other runtime files stay.
+function Check-Frontend([string]$dir, [string]$label) {
+  Check (-not (Present $dir 'frontend\assets\index-OLDHASH.js')) "${label}: an earlier version's frontend bundle is removed"
+  Check (Present $dir 'frontend\assets\index-NEWHASH.js') "${label}: this version's frontend bundle is installed"
+  Check ((Get-Content -Raw (Join-Path $dir 'runtime\frontend\index.html')).Trim() -eq 'new') "${label}: index.html is this version's"
+}
+
 try {
   Write-Host "work folder: $work"
+  $setup = Build-Installer 'prune'
+  $dir = Seed-Install 'prune'
 
-  Write-Host "`n1. per-user install, installer as shipped"
-  $dir = Install-Over (Build-Installer 'shipped' $false) 'shipped' $false
-  foreach ($v in $old + $previous + $newer) { foreach ($n in Versioned $v) { Check (Present $dir $n) "$n is still there" } }
-  foreach ($n in Versioned $version) { Check (Present $dir $n) "$n was installed" }
-
-  Write-Host "`n2. the all-users path (admin condition removed), one old file held open"
-  $dir = Install-Over (Build-Installer 'adminpath' $true) 'adminpath' $true
+  Write-Host "`n1. per-user upgrade, one old file held open"
+  Run-Setup $setup $dir 'upgrade' $true
   foreach ($v in $old) {
     foreach ($n in Versioned $v) {
       if ($n -eq $locked) { Check (Present $dir $n) "$n is skipped while in use" } else { Check (-not (Present $dir $n)) "$n is removed" }
     }
   }
   foreach ($n in (Versioned $previous) + (Versioned $newer) + (Versioned $version) + $others) { Check (Present $dir $n) "$n is untouched" }
-  Check ((Get-Content -Raw (Join-Path $work 'setup-adminpath.log')) -match 'old versions: removed 11 files') 'setup log says 11 files removed (4 old versions x 3 files, minus the one held open)'
+  foreach ($f in $outside) { Check (Test-Path (Join-Path $dir $f)) "$f is untouched" }
+  Check-Frontend $dir 'upgrade'
+  Check ((Get-Content -Raw (Join-Path $work 'setup-upgrade.log')) -match 'old versions: removed 11 files') 'setup log says 11 files removed (4 old versions x 3 files, minus the one held open)'
+
+  Write-Host "`n2. setup again, nothing held open"
+  Run-Setup $setup $dir 'again' $false
+  Check (-not (Present $dir $locked)) "$locked is removed once it is free"
+  foreach ($n in (Versioned $previous) + (Versioned $newer) + (Versioned $version) + $others) { Check (Present $dir $n) "$n is still untouched" }
+  foreach ($f in $outside) { Check (Test-Path (Join-Path $dir $f)) "$f is still untouched" }
+  Check ((Get-Content -Raw (Join-Path $work 'setup-again.log')) -match 'old versions: removed 1 files') 'setup log says 1 file removed'
 }
 finally {
-  foreach ($label in 'shipped', 'adminpath') {
+  foreach ($label in 'prune') {
     $un = Join-Path $work "install-$label\unins000.exe"
     if (Test-Path $un) { Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null }
   }

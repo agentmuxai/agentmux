@@ -684,6 +684,7 @@ const MAX_TREE_DEPTH: usize = 32;
 /// Views that need no config to open, beyond their type.
 const PLAIN_VIEWS: &[&str] = &[
     "swarm", "kanban", "help", "drone", "workflows", "toolchain", "launcher", "shortcuts", "identity", "tower", "atlas",
+    "move-in",
 ];
 
 /// The sections of the Audit pane, as `frontend/app/view/audit/audit-sections.ts` has them.
@@ -1165,14 +1166,14 @@ impl PlanBuilder<'_> {
                 if let Some(sub) = sub {
                     meta.insert("vault:section".into(), Value::String(sub.to_string()));
                 }
-                self.summary.push(pane.to_string());
+                self.summary.push(pane_label(pane));
             }
             "reviews" => fold_reviews_meta(view, &mut meta, &mut self.summary),
             // The History pane is the Audit pane's Conversations section now; an Audit pane's file names its section.
             "history" | "audit" => fold_audit_meta(kind == "history", view, &mut meta, &mut self.summary),
             k if PLAIN_VIEWS.contains(&k) => {
                 meta.insert("view".into(), Value::String(k.to_string()));
-                self.summary.push(k.to_string());
+                self.summary.push(pane_label(k));
             }
             other => {
                 // Keep the type so the pane's header names it; the body shows
@@ -1185,6 +1186,13 @@ impl PlanBuilder<'_> {
         }
         Value::Object(meta)
     }
+}
+
+/// A pane's name in the import preview: the view id with a capital ("swarm" is "Swarm"), as the other panes' lines
+/// read ("Browser", "Files", "System info").
+fn pane_label(view: &str) -> String {
+    let mut chars = view.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
 }
 
 /// The pane, section and Vault sub-section a Warden, Settings or Vault file entry opens: Warden's sections that are panes of
@@ -1217,7 +1225,7 @@ fn fold_audit_meta(history: bool, view: &LayoutView, meta: &mut Map<String, Valu
     if let Some(section) = section {
         meta.insert("audit:section".into(), Value::String(section.to_string()));
     }
-    summary.push("audit".to_string());
+    summary.push(pane_label("audit"));
 }
 
 /// A block saved on a pane or section that has moved is written as the pane that holds it now.
@@ -1245,7 +1253,7 @@ fn fold_moved_panes(view_type: &mut String, config: &mut Map<String, Value>, met
 /// The Reviews pane is part of the Kanban now: an old file's Reviews pane opens the Kanban on the filter that showed
 /// what it did (cards with open pull requests), and its task, if it named one, is opened.
 fn fold_reviews_meta(view: &LayoutView, meta: &mut serde_json::Map<String, Value>, summary: &mut Vec<String>) {
-    summary.push("kanban".to_string());
+    summary.push(pane_label("kanban"));
     meta.insert("view".into(), Value::String("kanban".to_string()));
     meta.insert("kanban:waits".into(), Value::String("open".to_string()));
     if let Some(task) = cfg_str(view, "task") {

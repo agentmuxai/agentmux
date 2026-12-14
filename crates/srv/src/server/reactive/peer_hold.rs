@@ -72,13 +72,14 @@ pub(super) async fn hold_for_down_peer(
     auth_via: crate::server::ReactiveAuthVia,
     req: &InjectionRequest,
     resp: &InjectionResponse,
+    caller_uid: &str,
 ) -> Option<serde_json::Value> {
     if !hold_applies(auth_via, req, resp) {
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = down_host(seen_agents::lookup(&name), &state.lan_discovery.get_instances(), now_unix_secs().max(0) as u64)?;
-    hold_for_peer(state, req, resp, &name, host).await
+    hold_for_peer(state, req, resp, &name, host, caller_uid).await
 }
 
 /// Hold `req` for an agent of a LAN peer that answers its polls but gave no answer to this message (its
@@ -89,17 +90,37 @@ pub(super) async fn hold_for_silent_peer(
     auth_via: crate::server::ReactiveAuthVia,
     req: &InjectionRequest,
     resp: &InjectionResponse,
+    caller_uid: &str,
 ) -> Option<serde_json::Value> {
     if !hold_applies(auth_via, req, resp) {
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = seen_agents::lookup(&name).map_or_else(|| "its machine".to_string(), |seen| seen.hostname);
-    hold_for_peer(state, req, resp, &name, host).await
+    hold_for_peer(state, req, resp, &name, host, caller_uid).await
+}
+
+/// The answer for a message that went to the relay at once and is also held here: the relay's own answer (queued), and which
+/// machine the held copy waits for.
+fn with_held_copy(mut queued: serde_json::Value, host: &str) -> serde_json::Value {
+    if let Some(obj) = queued.as_object_mut() {
+        obj.insert("held_copy_host".into(), host.into());
+    }
+    queued
+}
+
+/// A copy to the cloud relay at once, for a peer that is not answering while this install is signed in to the relay: the relay
+/// does not always know where the agent runs (its lease may be missing though the machine is up on the cloud), and a hold alone left
+/// such an agent dark for hours. `None` when the relay did not take it (not signed in, a limit, or it said no).
+async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
+    match super::cloud_relay_verdict(state, req, caller_uid).await {
+        super::CloudVerdict::Accepted(queued) => Some(queued),
+        super::CloudVerdict::Limited(_) | super::CloudVerdict::Refused(_) | super::CloudVerdict::Skipped => None,
+    }
 }
 
 /// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`].
-async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String) -> Option<serde_json::Value> {
+async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str) -> Option<serde_json::Value> {
     let mstore = state.mstore.clone();
     let target = req.target_agent.clone();
     if tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok()?.is_some() {
@@ -108,14 +129,23 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     if relay_has_it(state, req.source_agent.as_deref(), name).await {
         return None;
     }
+    // The relay does not know the agent as running, yet the peer may be up on the cloud: send a copy there at once, and keep the
+    // held one for when the peer is back on the LAN (a copy that came by both ways says on the late one that it was sent earlier).
+    let relayed = relay_copy(state, req, caller_uid).await;
     let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     held.target_uid = peer_key(name);
     let mstore = state.mstore.clone();
-    let outcome = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await.ok()?;
+    let Ok(outcome) = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await else {
+        // The relay copy is already sent: answer with it, not with nothing (a `None` here would send it a second time).
+        return relayed;
+    };
     let target = &req.target_agent;
     match outcome {
         Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld) => {
-            tracing::info!(target = %target, host = %host, "peer jekt: the agent's machine is not answering, holding the message");
+            tracing::info!(target = %target, host = %host, relayed = relayed.is_some(), "peer jekt: the agent's machine is not answering, holding the message");
+            if let Some(queued) = relayed {
+                return Some(with_held_copy(queued, &host));
+            }
             Some(serde_json::json!({
                 "success": false,
                 "held": true,
@@ -128,6 +158,8 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
                 ),
             }))
         }
+        // Held nowhere, but the relay has it.
+        Ok(HoldOutcome::Full) if relayed.is_some() => relayed,
         Ok(HoldOutcome::Full) => Some(serde_json::json!({
             "success": false,
             "request_id": resp.request_id,
@@ -135,7 +167,7 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
         })),
         Err(e) => {
             tracing::warn!(error = %e, target = %target, "peer jekt: hold failed");
-            None
+            relayed
         }
     }
 }

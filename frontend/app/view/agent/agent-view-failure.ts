@@ -20,6 +20,8 @@ import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
 import { lastUserMessage, useOfflineInput } from "./offline/useOfflineInput";
+import { createSpendCards } from "./spend-stopped";
+import { useAgentUnavailable } from "./unavailable/useAgentUnavailable";
 
 export function useFailureHandling(p: {
     found: PaneFoundation;
@@ -76,6 +78,28 @@ export function useFailureHandling(p: {
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).
     const failureUI = useFailureRow({ model, paneModel, status, account, offline, retryLastTurn, send: commands.sendWithState, log });
 
+    // The one "agent can't run" panel (SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md): it reads the
+    // failure record and its verdict, srv's runtime row, the account, the spend card, the API's
+    // reachability and the held messages, and owns the old surfaces' jobs in one place.
+    const spend = createSpendCards(() => found.block()?.meta);
+    const unavailable = useAgentUnavailable({
+        blockId: model.blockId,
+        agentId,
+        provider: () => found.provider(),
+        providerId: () => found.provider()?.id,
+        paneModel,
+        block: found.block,
+        status,
+        signedOut: () => loginStatus() === "unauthenticated",
+        account,
+        offline,
+        spendStopped: spend.stopped,
+        verdict: () => failureUI.verdict(),
+        retryLastTurn,
+        onStop: commands.stopAgent,
+        log,
+    });
+
     // Held "send now" messages go out at the next tool call or turn end
     // (hooks/useTurnReconciliation.ts).
     useHeldMessageDelivery({
@@ -85,5 +109,5 @@ export function useFailureHandling(p: {
         flushPendingControllerRefresh: commands.flushPendingControllerRefresh,
     });
 
-    return { offline, account, failureUI };
+    return { offline, account, failureUI, spend, unavailable };
 }

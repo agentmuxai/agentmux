@@ -975,7 +975,12 @@ async function deliverToBackend(
 
     if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return;
 
-    if (!armExpiry) return;
+    if (!armExpiry) {
+        // A held message has no expiry, so nothing else would end its "Sending" row if the acceptance event
+        // never reached the pane: srv's answer is the evidence the pane settles it on.
+        opts.model.dispatchPane({ type: "PendingMessageDelivered", id: messageId, at: Date.now() });
+        return;
+    }
     armPendingExpiry(opts, s, messageId);
 }
 

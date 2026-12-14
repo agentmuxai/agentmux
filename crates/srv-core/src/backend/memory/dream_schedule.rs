@@ -29,6 +29,10 @@ pub struct Signals {
     pub cheaper_route: bool,
     /// The most one agent's passes may spend a day, in millionths of a dollar; `None` is no cap.
     pub daily_cap_micro_usd: Option<u64>,
+    /// The most all agents' passes may spend in a day on the private route, in millionths of a dollar; `None` is no cap.
+    pub fleet_cap_micro_usd: Option<u64>,
+    /// What all agents' passes spent in the last day, in millionths of a dollar.
+    pub fleet_spent_micro_usd: u64,
 }
 
 /// One queued dream and the facts about its memory.
@@ -58,6 +62,10 @@ pub mod hold {
     pub const UNCHANGED: &str = "nothing new since the last pass";
     pub const MID_TURN: &str = "the agent is in a turn";
     pub const DAILY_CAP: &str = "this agent's daily spend cap is reached";
+    /// All agents' passes reached the day's budget on the private route; the rest wait and go first the next day.
+    pub const NIGHTLY: &str = "nightly budget";
+    /// A pass spent its whole budget on the proposer's call, so the check was not made and nothing was applied.
+    pub const PASS_BUDGET: &str = "this pass reached its budget before the check";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +91,9 @@ pub fn verdict(c: &Candidate, s: &Signals) -> Verdict {
     }
     if s.daily_cap_micro_usd.is_some_and(|cap| c.spent_today_micro_usd >= cap) {
         return Verdict::Hold(hold::DAILY_CAP);
+    }
+    if s.fleet_cap_micro_usd.is_some_and(|cap| s.fleet_spent_micro_usd >= cap) {
+        return Verdict::Hold(hold::NIGHTLY);
     }
     if c.dream.trigger_kind == trigger::PERSON {
         return Verdict::Run;

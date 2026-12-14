@@ -131,20 +131,8 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         Filer::Local(c) => (c, None),
         Filer::Remote(actor) => (None, Some(actor.to_string())),
     };
-    if req.title.trim().is_empty() {
-        return err(StatusCode::BAD_REQUEST, "title is required");
-    }
-    if let Some(why) = crate::server::work_tasks::payload_problem(&req.payload) {
-        return err(StatusCode::BAD_REQUEST, why);
-    }
-    // An item targeted at both a specific agent AND a group is ambiguous —
-    // reject rather than silently letting one win, which would look like the
-    // queue quietly ignored half the caller's intent.
-    if !req.target_agent.is_empty() && !req.target_group.is_empty() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "specify target_agent or target_group, not both",
-        );
+    if let Some(refused) = unfileable(&req) {
+        return refused;
     }
 
     // Identity M3: the target's UID is stored only if the caller CARRIED
@@ -170,33 +158,7 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     // Who to tell the filer about if the target can't work now: looked up by the UID it was carried with,
     // else by its name, and named in the note as the filer typed it.
     let target = (if target_agent_uid.is_empty() { req.target_agent.clone() } else { target_agent_uid.clone() }, req.target_agent.clone());
-    let item = WorkItem {
-        id: Uuid::new_v4().to_string(),
-        title: req.title,
-        payload: req.payload,
-        kind: req.kind,
-        target_agent: req.target_agent,
-        target_group: req.target_group,
-        priority: req.priority,
-        // Set by the store: `open`, or `held` when filed on hold (never
-        // claimable, not even between the enqueue and a later hold).
-        state: if req.hold { crate::backend::storage::work_queue::work_state::HELD.into() } else { String::new() },
-        claimed_by: String::new(),
-        target_agent_uid,
-        claimed_by_uid: String::new(),
-        claim_expires: None,
-        attempts: 0,
-        max_attempts: req.max_attempts.unwrap_or(3),
-        created_by: req.created_by,
-        // Identity M4c-1 (§6.5.9): the enqueuer's UID is the request's
-        // `Caller` — its token — never a body field; `""` when Unattributed
-        // (and for an agent of another machine, which has no UID here).
-        created_by_uid: super::caller::attributed_uid(caller),
-        created_at: now,
-        updated_at: now,
-        not_before: req.not_before,
-        result: String::new(),
-    };
+    let item = new_work_item(&req, target_agent_uid, caller, now);
 
     let after = match super::work_tasks::resolve_after(&state, &req.after) {
         Ok(a) => a,
@@ -228,6 +190,53 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         };
     };
     file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await
+}
+
+/// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or
+/// a target that is both an agent and a group (ambiguous: rejected rather than letting one win,
+/// which would look like the queue quietly ignored half the caller's intent).
+fn unfileable(req: &EnqueueRequest) -> Option<(StatusCode, Json<Value>)> {
+    if req.title.trim().is_empty() {
+        return Some(err(StatusCode::BAD_REQUEST, "title is required"));
+    }
+    if let Some(why) = crate::server::work_tasks::payload_problem(&req.payload) {
+        return Some(err(StatusCode::BAD_REQUEST, why));
+    }
+    if !req.target_agent.is_empty() && !req.target_group.is_empty() {
+        return Some(err(StatusCode::BAD_REQUEST, "specify target_agent or target_group, not both"));
+    }
+    None
+}
+
+/// The item a request files, as of `now`.
+fn new_work_item(req: &EnqueueRequest, target_agent_uid: String, caller: Option<&super::caller::Caller>, now: i64) -> WorkItem {
+    WorkItem {
+        id: Uuid::new_v4().to_string(),
+        title: req.title.clone(),
+        payload: req.payload.clone(),
+        kind: req.kind.clone(),
+        target_agent: req.target_agent.clone(),
+        target_group: req.target_group.clone(),
+        priority: req.priority,
+        // Set by the store: `open`, or `held` when filed on hold (never
+        // claimable, not even between the enqueue and a later hold).
+        state: if req.hold { crate::backend::storage::work_queue::work_state::HELD.into() } else { String::new() },
+        claimed_by: String::new(),
+        target_agent_uid,
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: req.max_attempts.unwrap_or(3),
+        created_by: req.created_by.clone(),
+        // Identity M4c-1 (§6.5.9): the enqueuer's UID is the request's
+        // `Caller` — its token — never a body field; `""` when Unattributed
+        // (and for an agent of another machine, which has no UID here).
+        created_by_uid: super::caller::attributed_uid(caller),
+        created_at: now,
+        updated_at: now,
+        not_before: req.not_before,
+        result: String::new(),
+    }
 }
 
 /// Which board a filing goes to, if its filer sees it and the target agent is on its list. An agent

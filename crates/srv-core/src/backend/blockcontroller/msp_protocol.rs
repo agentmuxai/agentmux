@@ -149,6 +149,13 @@ pub(super) fn reply_to_host_request(id: &Value, method: &str) -> String {
 pub(super) const TURN_ENDED_BY_SRV: &str =
     r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turnId":"","terminal":"failed"}}"#;
 
+/// An error line for the pane when the session was refused because the workspace's own `.mcp.json` names an `agentmux` server that
+/// is not the one AgentMux passes.
+pub(super) fn mcp_name_clash_error() -> String {
+    let message = "An \"agentmux\" server in this folder's .mcp.json clashes with AgentMux's own, so Muse Code can't open a session. Rename or remove it there.";
+    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
+}
+
 /// An error line for the pane when `muse serve` exited while it had work:
 /// its exit code and the last of what it wrote to stderr, which is where it
 /// says why (a broken config file, a missing credential store).

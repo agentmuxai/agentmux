@@ -6,6 +6,7 @@
 // section in that same pane, or the one it already has, with the named host's
 // row expanded (SPEC_REMOTES_INTO_CONNECTORS_2026_10_08.md §3.2).
 
+import { t } from "@/app/i18n/i18n";
 import { MOS } from "@/app/store/global";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
@@ -43,6 +44,6 @@ export function remoteSettingsMenuItems(blockId: string, connection: string | nu
     if (!conn || conn === "local") return [];
     return [
         { type: "separator" },
-        { label: "Remote settings…", icon: MENU_ICON.settings, click: () => fireAndForget(() => openRemotesInPane(blockId, conn)) },
+        { label: t("remotes.menu.remoteSettings"), icon: MENU_ICON.settings, click: () => fireAndForget(() => openRemotesInPane(blockId, conn)) },
     ];
 }

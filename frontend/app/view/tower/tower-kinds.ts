@@ -9,6 +9,7 @@
 // coloured kinds take the theme's `--process-kind-*`, the others graded tints
 // of the text colour.
 
+import { t } from "@/app/i18n/i18n";
 import type { TowerProcess, TowerProcessKind } from "@/app/store/rpc-api";
 import type { Sort } from "./tower-util";
 
@@ -23,17 +24,28 @@ export interface KindInfo {
     coloured: boolean;
 }
 
+/** A kind whose words are looked up when read, so they follow the app's language. */
+const worded = (labelKey: string, shortKey: string, look: Omit<KindInfo, "label" | "short">): KindInfo => ({
+    get label() {
+        return t(labelKey);
+    },
+    get short() {
+        return t(shortKey);
+    },
+    ...look,
+});
+
 export const KINDS: Record<TowerProcessKind, KindInfo> = {
-    agents: { label: "Agents & AI", short: "Agents", icon: "robot", coloured: true },
+    agents: worded("towerKinds.agents.label", "towerKinds.agents.short", { icon: "robot", coloured: true }),
     agentmux: { label: "AgentMux", short: "AgentMux", icon: "layer-group", coloured: true },
-    shells: { label: "Shells & commands", short: "Shells", icon: "terminal", coloured: true },
-    builds: { label: "Builds & tools", short: "Builds", icon: "hammer", coloured: true },
-    runtimes: { label: "Runtimes & servers", short: "Runtimes", icon: "server", coloured: true },
-    browsers: { label: "Browsers & web views", short: "Browsers", icon: "globe", coloured: false },
-    containers: { label: "Containers & VMs", short: "VMs", icon: "cube", coloured: false },
-    editors: { label: "Editors & IDEs", short: "Editors", icon: "code", coloured: false },
-    apps: { label: "Apps", short: "Apps", icon: "window-maximize", regular: true, coloured: false },
-    system: { label: "System", short: "System", icon: "microchip", coloured: false },
+    shells: worded("towerKinds.shells.label", "towerKinds.shells.short", { icon: "terminal", coloured: true }),
+    builds: worded("towerKinds.builds.label", "towerKinds.builds.short", { icon: "hammer", coloured: true }),
+    runtimes: worded("towerKinds.runtimes.label", "towerKinds.runtimes.short", { icon: "server", coloured: true }),
+    browsers: worded("towerKinds.browsers.label", "towerKinds.browsers.short", { icon: "globe", coloured: false }),
+    containers: worded("towerKinds.containers.label", "towerKinds.containers.short", { icon: "cube", coloured: false }),
+    editors: worded("towerKinds.editors.label", "towerKinds.editors.short", { icon: "code", coloured: false }),
+    apps: worded("towerKinds.apps", "towerKinds.apps", { icon: "window-maximize", regular: true, coloured: false }),
+    system: worded("towerKinds.system", "towerKinds.system", { icon: "microchip", coloured: false }),
 };
 
 /** The order kinds are listed in: the work an agent runs or is, then the

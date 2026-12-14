@@ -4,13 +4,11 @@ parseDiskVolumes 0
 -- at 90% and 85%
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-0);" aria-expanded="false">
-      "CPU"
-      "0"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-0);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 0%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "14.4G"
@@ -22,7 +20,7 @@ parseDiskVolumes 0
         "16G"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-commit" style="color: var(--secondary-text-color);" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge">
       "PF"
       <span class="stat-long">
         "85.0G"
@@ -55,13 +53,11 @@ parseDiskVolumes 0
 -- over 90% and 85%
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-0);" aria-expanded="false">
-      "CPU"
-      "0"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-0);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 0%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--warning-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--warning-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "14.5G"
@@ -73,7 +69,7 @@ parseDiskVolumes 0
         "16G"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--warning-text-color);">
+    <span class="stat-mono stat-commit" style="color: var(--warning-text-color);" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge">
       "PF"
       <span class="stat-long">
         "85.5G"
@@ -106,13 +102,11 @@ parseDiskVolumes 0
 -- sizes in M, page file over 95%
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-0);" aria-expanded="false">
-      "CPU"
-      "0"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-0);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 0%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "512M"
@@ -124,7 +118,7 @@ parseDiskVolumes 0
         "768M"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--error-text-color);">
+    <span class="stat-mono stat-commit" style="color: var(--error-text-color);" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge">
       "PF"
       <span class="stat-long">
         "96.0G"
@@ -157,13 +151,11 @@ parseDiskVolumes 0
 -- rates in K, K, G, G
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-0);" aria-expanded="false">
-      "CPU"
-      "0"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-0);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 0%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -196,13 +188,11 @@ parseDiskVolumes 0
 -- one way only
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-0);" aria-expanded="false">
-      "CPU"
-      "0"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-0);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 0%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -235,13 +225,11 @@ parseDiskVolumes 0
 -- no memory total
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-0);" aria-expanded="false">
-      "CPU"
-      "0"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-0);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 0%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "3.0G"

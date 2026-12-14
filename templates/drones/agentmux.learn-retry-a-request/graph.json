@@ -1,0 +1,83 @@
+{
+  "nodes": [
+    {
+      "id": "fetch",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "api",
+        "label": "Read the repository, retrying",
+        "method": "GET",
+        "url": "https://api.github.com/repos/{{param.repo}}",
+        "headers": {
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "AgentMux-Drone"
+        },
+        "retry": {
+          "max": 2,
+          "backoff_seconds": 5
+        }
+      }
+    },
+    {
+      "id": "worked",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "condition",
+        "label": "Did it work?",
+        "expr": "{{fetch.status}} == 200"
+      }
+    },
+    {
+      "id": "good",
+      "position": {
+        "x": 560,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Report the result",
+        "to": "{{param.owner}}",
+        "body": "{{fetch.body.full_name}} has {{fetch.body.open_issues_count}} open issues and pull requests."
+      }
+    },
+    {
+      "id": "bad",
+      "position": {
+        "x": 840,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Say it still failed",
+        "to": "{{param.owner}}",
+        "body": "Could not read {{param.repo}} even after trying again: GitHub answered {{fetch.status}}."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "fetch-worked",
+      "source": "fetch",
+      "target": "worked"
+    },
+    {
+      "id": "worked-good",
+      "source": "worked",
+      "target": "good",
+      "sourceHandle": "true"
+    },
+    {
+      "id": "worked-bad",
+      "source": "worked",
+      "target": "bad",
+      "sourceHandle": "false"
+    }
+  ]
+}

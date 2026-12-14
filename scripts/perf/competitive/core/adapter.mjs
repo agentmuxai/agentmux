@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 /** The methods every adapter has, with what each does (the harness calls them in this order for a run). */
 export const ADAPTER_METHODS = {
-    describe: "id, name, kind, the platforms it runs on natively, whether it takes a mock model endpoint, whether it can be scripted",
+    describe: "id, name, kind, the platforms it runs on natively, whether it takes a mock model endpoint, whether it can be scripted, and `agentReadyMarker: false` when it has no agent-ready detector yet (T4 is then not expected of a window launch)",
     locate: "find an existing install the harness may use, or null",
     install: "install the given version into a harness-owned location, never over a person's own install",
     uninstall: "remove the install and its data",

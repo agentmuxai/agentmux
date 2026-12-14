@@ -22,7 +22,6 @@
         "onCancel"
     <div data-stand=PaneRequestDock data-props={"blockId":"\"blk-1\""}>
   <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[{\"id\":\"m-1\",\"text\":\"queued\"}]"}>
-  <div data-stand=AgentCredentialsRevokedChip data-props={"agentId":"\"agent-7\"","flowRunning":"true"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
   <div data-stand=AgentDisconnectedBanner data-props={"onReconnect":"<fn>","phase":"{\"kind\":\"Idle\"}"}>
@@ -32,19 +31,11 @@
   <div data-stand=HistoryLoadFailedBanner data-props={"phase":"\"Ready\""}>
   <div data-stand=ActivityDock data-props={"backgroundTasksAtom":"<fn>","blockId":"\"blk-1\"","documentNodes":"[]"}>
   <div data-stand=TurnAwayDigest data-props={"blockId":"\"blk-1\"","busy":"false","looking":"true"}>
-  <div data-stand=ApiRetryRow data-props={"onStop":"<fn>","retry":"null"}>
-    <span data-cb=onStop>
-      "onStop"
-  <div data-stand=HeldInputPanel data-props={"clockTime":"<fn>","held":"[]","notices":"[]","onCancel":"<fn>","onDismissNotice":"<fn>","onSendNow":"<fn>"}>
-    <span data-cb=onSendNow>
-      "onSendNow"
-    <span data-cb=onCancel>
-      "onCancel"
+  <div data-stand=OfflineNotices data-props={"notices":"[]","onDismissNotice":"<fn>"}>
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
-  <div data-stand=AgentStoppedBanner data-props={"agentId":"\"agent-7\"","block":"{\"meta\":{\"model\":\"sonnet\"}}"}>
 -- cleared
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
@@ -69,7 +60,6 @@
         "onCancel"
     <div data-stand=PaneRequestDock data-props={"blockId":"\"blk-1\""}>
   <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
-  <div data-stand=AgentCredentialsRevokedChip data-props={"agentId":"\"agent-7\"","flowRunning":"true"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
   <div data-stand=AgentDisconnectedBanner data-props={"onReconnect":"<fn>","phase":"{\"kind\":\"Idle\"}"}>
@@ -79,16 +69,8 @@
   <div data-stand=HistoryLoadFailedBanner data-props={"phase":"\"Ready\""}>
   <div data-stand=ActivityDock data-props={"backgroundTasksAtom":"<fn>","blockId":"\"blk-1\"","documentNodes":"[]"}>
   <div data-stand=TurnAwayDigest data-props={"blockId":"\"blk-1\"","busy":"false","looking":"true"}>
-  <div data-stand=ApiRetryRow data-props={"onStop":"<fn>","retry":"null"}>
-    <span data-cb=onStop>
-      "onStop"
-  <div data-stand=HeldInputPanel data-props={"clockTime":"<fn>","held":"[]","notices":"[]","onCancel":"<fn>","onDismissNotice":"<fn>","onSendNow":"<fn>"}>
-    <span data-cb=onSendNow>
-      "onSendNow"
-    <span data-cb=onCancel>
-      "onCancel"
+  <div data-stand=OfflineNotices data-props={"notices":"[]","onDismissNotice":"<fn>"}>
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
-  <div data-stand=AgentStoppedBanner data-props={"agentId":"\"agent-7\"","block":"{\"meta\":{\"model\":\"sonnet\"}}"}>

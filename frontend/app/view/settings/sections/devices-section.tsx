@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Paired devices: every device paired with this computer's viewer (the host
-// popover's "Pair a device"), when it paired and was last seen, whether it may
+// popover's "Pair a mobile device"), when it paired and was last seen, whether it may
 // send messages to agents as you (off until turned on here; agentmux-mobile's
 // SPEC_SEND_FROM_THE_PHONE_2026_10_13 §4), and Revoke, which stops its token
 // working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow other
@@ -14,14 +14,18 @@ import { Show, type JSX } from "solid-js";
 
 import { pairingAvailable } from "@/app/lan-pairing/lan-pairing-state";
 
+import { DiskEncryptionNotice } from "@/app/element/disk-encryption-notice";
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
-import { settingsAtom } from "@/app/store/global";
+import { LanLocalNetworkNotice } from "@/app/statusbar/LanLocalNetworkNotice";
+import { lanDiscoverabilityAtom, settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import { CLOUD_GATEWAY_SETTING, CloudGateway } from "./cloud-gateway";
 import { CLOUD_PRESENCE_SETTING, CloudPresence } from "./cloud-presence";
 import { createDevices } from "./devices-section-state";
 import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
+import { JEKT_CARD_SETTING, JektInstallCard } from "./jekt-install-card";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
 import { PAIRED_MACHINES_SETTING, PairedMachines } from "./paired-machines";
@@ -32,6 +36,13 @@ export { ago } from "./devices-section-state";
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const DEVICES_SETTINGS = {
+    thisComputer: settingEntry({
+        id: "devices.this_computer",
+        labelKey: "settings.devices.thisComputer.label",
+        descriptionKey: "settings.devices.thisComputer.description",
+        section: "devices",
+        keywords: ["this computer", "disk encryption", "bitlocker", "filevault", "luks", "encrypted disk", "sign-ins"],
+    }),
     pairedDevices: settingEntry({
         id: "devices.paired",
         labelKey: "settings.devices.pairedDevices.label",
@@ -73,7 +84,9 @@ export const DEVICES_SETTINGS = {
     hiddenAgents: HIDDEN_AGENTS_SETTING,
     muxbus: MUXBUS_SIGN_IN_SETTING,
     cloudPresence: CLOUD_PRESENCE_SETTING,
+    cloudGateway: CLOUD_GATEWAY_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
+    jektCard: JEKT_CARD_SETTING,
     pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
         id: "devices.publish_presence",
@@ -157,8 +170,16 @@ export function DevicesSection(): JSX.Element {
 
     return (
         <div class="settings-section-body settings-section-body--single">
+            <SettingRow
+                id={DEVICES_SETTINGS.thisComputer.id}
+                label={DEVICES_SETTINGS.thisComputer.label}
+                description={DEVICES_SETTINGS.thisComputer.description}
+                stacked
+                control={<DiskEncryptionNotice />}
+            />
             <SectionHeader label={DEVICES_SETTINGS.pairedDevices.label} />
             <LanFirewallNotice />
+            <LanLocalNetworkNotice lanOn={!!settingsAtom()?.["network:lan_discovery"]} health={lanDiscoverabilityAtom()} />
             <PairedDevices
                 s={s}
                 id={DEVICES_SETTINGS.pairedDevices.id}
@@ -209,11 +230,15 @@ export function DevicesSection(): JSX.Element {
             <HiddenAgents />
             <SectionHeader label={DEVICES_SETTINGS.muxbus.label} />
             <MuxBusSignIn />
+            <SectionHeader label={DEVICES_SETTINGS.cloudGateway.label} />
+            <CloudGateway />
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
             <PairedMachinesBlock />
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
+            <SectionHeader label={DEVICES_SETTINGS.jektCard.label} />
+            <JektInstallCard />
             <CloudToggles />
         </div>
     );

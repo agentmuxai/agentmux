@@ -96,3 +96,22 @@ fn a_retry_after_a_take_back_places_the_memory_again() {
     let head = h.files.get("notes.md").expect("live again");
     assert_eq!(head.sha256.as_deref(), Some(crate::backend::memory::record::sha256_hex(b"second").as_str()));
 }
+
+#[test]
+fn the_parts_of_a_long_conversation_name_their_zone_and_are_placed_in_order_into_one() {
+    assert_eq!(session_zone("a1", "history/current.part-0001.jsonl").as_deref(), Some("agent:a1:current"));
+    assert_eq!(session_zone("a1", "history/archive-1700000000000.part-0012.jsonl").as_deref(), Some("agent:a1:archive:1700000000000"));
+    for no in ["history/current.part-1.jsonl", "history/current.part-00a1.jsonl", "history/archive-x.part-0001.jsonl", "history/other.part-0001.jsonl"] {
+        assert_eq!(session_zone("a1", no), None, "{no}");
+    }
+    assert_eq!(whole_name("history/current.part-0003.jsonl").as_deref(), Some("history/current.jsonl"));
+    assert_eq!(whole_name("history/current.jsonl").as_deref(), Some("history/current.jsonl"));
+
+    let fs = FileStore::open_in_memory().unwrap();
+    let zone = "agent:a1:current";
+    place_session(&fs, zone, b"{\"n\":1}\n{\"n\":2}\n").unwrap();
+    append_session(&fs, zone, b"{\"n\":3}\n").unwrap();
+    append_session(&fs, zone, b"{\"n\":4}\n{\"n\":5}\n").unwrap();
+    let all = fs.read_file(zone, OUTPUT_FILE).unwrap().unwrap();
+    assert_eq!(String::from_utf8(all).unwrap(), "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":4}\n{\"n\":5}\n");
+}

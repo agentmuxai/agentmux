@@ -27,7 +27,7 @@ use crate::backend::storage::store::Store;
 pub const SHARED: &str = "shared";
 /// In [`SHARED`]: every agent.
 pub const EVERY_AGENT: &str = "*";
-const MAX_SHARES: usize = 32;
+pub(super) const MAX_SHARES: usize = 32;
 
 /// Whether `name` is the share field of a `kind` entry. It is not among the kind's listed fields, which are what the
 /// Vault pane's forms offer: a share is made with the Share button, never typed as a field.

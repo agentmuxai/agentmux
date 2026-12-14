@@ -37,7 +37,6 @@ vi.mock("@/store/global", () => ({
     getApi: () => ({
         toggleDevtools: () => log("toggleDevtools"),
         openExternal: (url: string) => log(`openExternal ${url}`),
-        reloadWindow: () => log("reloadWindow"),
     }),
 }));
 vi.mock("@/store/tab-actions", () => ({ createTab: () => log("createTab") }));
@@ -57,7 +56,6 @@ vi.mock("@/app/store/command-registry", () => {
         "tab:new": { label: "New Tab", execute: () => log("createTab") },
         "window:new": { label: "New Window", execute: () => log("openNewWindowFromHere") },
         "view:command-palette": { label: "Command Palette", execute: () => log("openCommandPalette") },
-        "window:reload": { label: "Reload Window", execute: () => log("reloadWindow") },
     };
     return {
         commandRegistry: {
@@ -71,7 +69,7 @@ vi.mock("@/app/store/window-appearance", () => ({
     currentWindowOpacity: () => h.opacity[0](),
     currentWindowTheme: () => h.theme[0](),
     openNewWindowFromHere: () => (log("openNewWindowFromHere"), Promise.resolve()),
-    setCurrentWindowTheme: (id: string) => (log(`setCurrentWindowTheme ${id}`), Promise.resolve()),
+    applyTheme: (id: string) => log(`applyTheme ${id}`),
 }));
 vi.mock("@/app/store/window-opacity-store", () => ({
     liveWindowOpacity: (label: string) => h.live[0]()[label],
@@ -94,8 +92,6 @@ vi.mock("@/app/store/user-workspace", () => ({
 vi.mock("./workspaces", () => ({
     switchWorkspace: (w: { id: string }) => log(`switchWorkspace ${w.id}`),
     newWorkspace: () => log("newWorkspace"),
-    importWorkspace: () => log("importWorkspace"),
-    exportWorkspace: () => log("exportWorkspace"),
     renameWorkspacePrompt: () => log("renameWorkspacePrompt"),
     deleteWorkspacePrompt: () => log("deleteWorkspacePrompt"),
 }));
@@ -192,6 +188,8 @@ afterEach(() => {
 describe("LogoMenu, pinned", () => {
     it("builds its menu in order: the new tab and window, the theme and opacity, the workspaces, the palette, the docs and the exit", () => {
         mount();
+        // Reload Window is a palette command, not a menu item.
+        expect(host.textContent).not.toContain("Reload Window");
         look("left, default host");
         return snapshot("layout");
     });
@@ -244,10 +242,8 @@ describe("LogoMenu, pinned", () => {
         await press("6.1.1");
         await press("6.1.0");
         await press("6.0");
-        await press("6.2");
         await press("6.3");
-        await press("6.5");
-        await press("6.6");
+        await press("6.4");
         return snapshot("workspaces");
     });
 
@@ -259,8 +255,7 @@ describe("LogoMenu, pinned", () => {
         await press("8");
         await press("9");
         await press("10");
-        await press("11");
-        await press("13");
+        await press("12");
         return snapshot("actions");
     });
 });

@@ -32,6 +32,8 @@ export interface ChatRailProps {
     selected: string | null;
     onSelect: (id: string) => void;
     onOpenInPane: (id: string) => void;
+    /** Starts a new conversation (the plus above the list). */
+    onNew?: () => void;
 }
 
 function unreadLabel(c: ChatConversation): string {
@@ -45,6 +47,13 @@ function unreadLabel(c: ChatConversation): string {
 export function ChatRail(props: ChatRailProps): JSX.Element {
     return (
         <nav class="chat-rail" aria-label={t("chat.rail.aria")}>
+            <Show when={props.onNew}>
+                <div class="chat-rail-tools">
+                    <Button density="compact" icon="plus" onClick={() => props.onNew?.()}>
+                        {t("chat.rail.new")}
+                    </Button>
+                </div>
+            </Show>
             <Show when={props.conversations.length > 0} fallback={<p class="chat-rail-empty">{t("chat.rail.empty")}</p>}>
                 <For each={RAIL_SECTIONS}>
                     {(section) => {

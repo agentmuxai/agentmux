@@ -24,6 +24,7 @@ import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 import type { ProviderDefinition } from "../providers";
 import { installPackageField } from "../providers/install-request";
 import type { NotStoredWhy } from "@/app/agent-model/login-store-notice";
+import { loginBackend } from "./login-backend";
 import { persistAndLinkAccount, runProviderLogin, type RunProviderLoginParams } from "./run-provider-login";
 
 /** How long a login page or terminal is given to finish: the same window
@@ -99,16 +100,33 @@ export async function pollUntilAuthenticated(p: {
     return null;
 }
 
+/** A container agent's sign-in is over when srv's session for it is: signed in when the harness's own sign-in finished and it says so. */
+async function confirmContainerSignIn(isCancelled: () => boolean, deadlineMs: number): Promise<LoginConfirmation> {
+    // The sign-in slot is shared: a newer login (another pane's) replaces this one, and its result is not this pane's.
+    const mine = (await loginBackend().status().catch(() => undefined))?.generation;
+    while (!isCancelled() && Date.now() < deadlineMs) {
+        await sleep(2000);
+        try {
+            const status = await loginBackend().status();
+            if (mine !== undefined && status.generation !== mine) return { kind: "not-detected", stage: "inapp" };
+            if (!status.active) return status.credential_changed ? { kind: "signed-in", email: null } : { kind: "not-detected", stage: "inapp" };
+        } catch {
+            // keep polling on transient RPC errors
+        }
+    }
+    return { kind: "not-detected", stage: "inapp" };
+}
+
 export type LoginConfirmation =
     /** The credential landed and its account is saved and linked (or the
      *  CLI keeps its own login and has no account). */
-    | { kind: "signed-in"; email: string | null }
+    | { kind: "signed-in"; email: string | null; unconfirmed?: true }
     /** The credential landed, but its account row couldn't be saved: the
      *  next spawn would still be blocked. */
     | { kind: "save-failed" }
     /** Nothing signed in before the window closed, or the user cancelled.
      *  `stage`: what was open at the time. */
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
     /** The sign-in got as far as it could, but could not be kept (see login-store-notice.ts). Not "too slow". */
     | { kind: "not-stored"; why: NotStoredWhy }
     /** No login could even be started on this platform. */
@@ -142,6 +160,7 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             p.log("auth", "waiting for login to complete...");
             const deadlineMs = Date.now() + LOGIN_COMPLETION_TIMEOUT_MS;
             p.onTierChange?.({ tier: "polling", deadlineMs });
+            if (p.containerBlockId) return confirmContainerSignIn(p.isCancelled, deadlineMs);
             const authed = await pollUntilAuthenticated({
                 cliPath: p.cliPath,
                 authCheckArgs: p.provider.authCheckCommand,
@@ -149,9 +168,12 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
                 isCancelled: p.isCancelled,
                 deadlineMs,
             });
+            if (!authed) return { kind: "not-detected", stage: "link" };
+            // A harness that keeps its own login (Pi) has no account to save: the check passing is the sign-in.
+            if (!account && p.provider.authType === "cli-managed") return { kind: "signed-in", email: authed.email };
             // No minted account (its dir mint failed) means nothing to save:
             // reported as not detected, as both callers always did.
-            if (!authed || !account) return { kind: "not-detected", stage: "link" };
+            if (!account) return { kind: "not-detected", stage: "link" };
             const persisted = await persistAndLinkAccount(
                 {
                     provider: p.provider,
@@ -171,6 +193,9 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             return account ? { kind: "signed-in", email: null } : { kind: "save-failed" };
         case "terminal-cli-signed-in":
             return { kind: "signed-in", email: null };
+        case "terminal-wizard-ended":
+            // The wizard closed; no check says it configured anything, so this is not a confirmed sign-in.
+            return { kind: "signed-in", email: null, unconfirmed: true };
         case "inapp-timeout":
         case "inapp-ended":
             return { kind: "not-detected", stage: "inapp" };
@@ -180,6 +205,8 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             return { kind: "not-stored", why: "unfinished" };
         case "terminal-timeout":
             return { kind: "not-detected", stage: "terminal" };
+        case "terminal-closed":
+            return { kind: "not-detected", stage: "terminal-closed" };
         case "terminal-unavailable":
             return { kind: "unavailable" };
     }

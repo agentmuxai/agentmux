@@ -155,6 +155,15 @@ pub struct InjectionRequest {
     #[serde(skip)]
     pub marker_target: Option<String>,
     pub message: String,
+    /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
+    /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
+    /// can claim it and it never travels or is held.
+    #[serde(skip)]
+    pub v2: Option<crate::backend::jekt_v2::Delivery>,
+    /// The public key a LAN signature was checked against, kept so the envelope in the message can be checked with it. srv sets
+    /// it; `skip` as for `v2`.
+    #[serde(skip)]
+    pub lan_signer_key: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +176,10 @@ pub struct InjectionRequest {
     /// The MSGID this message answers; a reply to a `reply: none` message is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// What the sender asked of the message beyond its words (kind, reply-by, lifetime, task, thread), settled by the sender's
+    /// srv (`jekt_v2::settle`). Boxed: it is mostly absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Box<agentmux_common::message_terms::MessageTerms>>,
     /// Sensitivity tier declared by the sender. When absent, defaults to `Coord`.
     /// The handler may escalate to `Sensitive` based on keyword scanning.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tier")]
@@ -565,6 +578,16 @@ pub struct FilesDelivery {
 }
 
 impl InjectionRequest {
+    /// What srv's check of the WAN sender came to: the one reading of `wan_verified` and `wan_instance`, which everything that
+    /// decides on a WAN verdict (the marker, the tier, the stop rule, files, holding) asks.
+    pub fn wan_check(&self) -> WanCheck {
+        WanCheck { checked: self.wan_verified, status: self.wan_instance.as_ref().map(|i| i.status) }
+    }
+    /// Set the WAN verdict of a request rebuilt from a held message: proven only when the stored check held and named its instance.
+    pub fn restore_wan(&mut self, verified: bool, instance: Option<WanInstanceInfo>) {
+        self.wan_verified = (verified && instance.is_some()).then_some(true);
+        self.wan_instance = instance;
+    }
     /// Whether this jekt came from another person's paired install (see [`LanPerson`]).
     pub fn person_other(&self) -> bool {
         self.lan_person.as_ref().is_some_and(LanPerson::is_other)
@@ -756,6 +779,46 @@ impl WanInstanceStatus {
             Self::New => "new",
             Self::Revoked => "revoked",
         }
+    }
+}
+
+/// A request's WAN verdict: whether srv's check held (`Some(true)`), was made and failed (`Some(false)`) or was not made (`None`),
+/// and the status of the instance the request names. [`InjectionRequest::wan_check`] makes one; its methods are the only reading
+/// of the pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WanCheck {
+    pub checked: Option<bool>,
+    pub status: Option<WanInstanceStatus>,
+}
+
+impl WanCheck {
+    /// A check was made and failed.
+    pub fn failed(self) -> bool {
+        self.checked == Some(false)
+    }
+    /// The check held.
+    pub fn held(self) -> bool {
+        self.checked == Some(true)
+    }
+    /// The check held and named the instance: what the marker and the trust label call `wan-verified`.
+    pub fn proves_instance(self) -> bool {
+        self.held() && self.status.is_some()
+    }
+    /// The named instance is one its owner revoked, whatever the check came to.
+    pub fn revoked(self) -> bool {
+        self.status == Some(WanInstanceStatus::Revoked)
+    }
+    /// Held, from an approved or a new instance: the sender is proven for this message, so a sensitive tier does not stop.
+    pub fn proves_sender(self) -> bool {
+        self.held() && matches!(self.status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New))
+    }
+    /// Held, from an approved instance.
+    pub fn approved(self) -> bool {
+        self.held() && self.status == Some(WanInstanceStatus::Approved)
+    }
+    /// A failed check, or a check that held for a revoked instance: the message is forced sensitive.
+    pub fn forces_sensitive(self) -> bool {
+        self.failed() || (self.held() && self.revoked())
     }
 }
 

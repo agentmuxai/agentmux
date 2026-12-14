@@ -274,11 +274,33 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14`](SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14.md) | SPEC: The headless Vault key is protected by the machine where it can be | active | 2026-12-14 |  |
+| [`SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14`](SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14.md) | SPEC: The Vault key against other programs of the same user | active | 2026-12-14 |  |
+| [`SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's environment is sealed at rest | active | 2026-12-13 |  |
+| [`SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's identity token is sealed at rest | active | 2026-12-13 |  |
+| [`SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13`](SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13.md) | Spec: a container agent on a model server of its own | active | 2026-12-13 |  |
+| [`SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13`](SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md) | SPEC: Every harness's sign-in is sealed at rest (Codex first) | active | 2026-12-13 |  |
+| [`SPEC_KANBAN_PERFORMANCE_2026_12_13`](SPEC_KANBAN_PERFORMANCE_2026_12_13.md) | Spec: Kanban performance, very snappy, efficient, and no slowdown anywhere else | active | 2026-12-13 |  |
+| [`SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12`](SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md) | Spec: agent sign-in autonomy: a built-in authenticator, leases for real accounts, and tests that sign in only through the AgentMux browser | active | 2026-12-12 |  |
+| [`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12`](SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md) | Spec: one "agent can't run" panel in the agent pane | active | 2026-12-12 |  |
+| [`SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12`](SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md) | SPEC: Antigravity (agy) agents get accounts, as Claude Code's do | active | 2026-12-12 |  |
+| [`SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12`](SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12.md) | Spec: "bundles" leave the everyday UI and become "Instruction sets" under Advanced | implemented | 2026-12-12 |  |
+| [`SPEC_MOVE_IN_MIGRATION_2026_12_11`](SPEC_MOVE_IN_MIGRATION_2026_12_11.md) | Spec: Move in — bring a person's scattered agent history into AgentMux | active | 2026-12-11 |  |
+| [`SPEC_HOST_GRANT_HOLDERS_2026_12_10`](SPEC_HOST_GRANT_HOLDERS_2026_12_10.md) | A host agent's credential works from that agent's processes | draft | 2026-12-10 |  |
+| [`SPEC_INSTANT_THEME_SWITCH_2026_12_10`](SPEC_INSTANT_THEME_SWITCH_2026_12_10.md) | SPEC: A theme click paints the window at once; the rest of the theme work follows | active | 2026-12-10 |  |
+| [`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09`](SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md) | Spec: ACP agents run in containers (Hermes first, then the other ACP harnesses) | active | 2026-12-09 |  |
+| [`SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09`](SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09.md) | Spec: A new agent's first reply says it is an AgentMux agent and gives three or four pointers (task #49636) | active | 2026-12-09 |  |
+| [`SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09`](SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md) | Dreams v2: autonomous passes with a cross-provider check, a layer over conversation history, and a private hosted model | active | 2026-12-09 |  |
+| [`SPEC_HERMES_AGENT_HARNESS_2026_12_09`](SPEC_HERMES_AGENT_HARNESS_2026_12_09.md) | Spec: Hermes Agent (Nous Research) as an agent harness over ACP | active | 2026-12-09 |  |
+| [`SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09`](SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09.md) | Spec: model routes (OpenRouter, Bedrock) on every harness that can use them | active | 2026-12-09 |  |
+| [`SPEC_OMARCHY_NATIVE_AGENTS_2026_12_09`](SPEC_OMARCHY_NATIVE_AGENTS_2026_12_09.md) | Spec: Omarchy's own agents work inside AgentMux | active | 2026-12-09 |  |
+| [`SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09`](SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09.md) | Spec: Vault: agents find credentials themselves, saving asks nobody, agents tidy the Vault, no full-window cards | active | 2026-12-09 |  |
 | [`SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08`](SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md) | Spec: a signed pacman repository for Arch and Omarchy, next to apt and dnf | draft | 2026-12-08 |  |
 | [`SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07`](SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md) | Spec: Chat, conversations in the People pane: channels, private messages and group messages | active | 2026-12-07 |  |
 | [`SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07`](SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md) | Competitive benchmark: a standing harness for memory and load time, AgentMux against other agent apps, on Windows, macOS and Linux | active | 2026-12-07 |  |
 | [`SPEC_DEPENDENCY_UPGRADES_BEFORE_BETA_2026_12_07`](SPEC_DEPENDENCY_UPGRADES_BEFORE_BETA_2026_12_07.md) | Dependency upgrades before beta: CEF, security libraries, toolchains, agent CLIs, and the majors | active | 2026-12-07 |  |
 | [`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07`](SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md) | Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849) | active | 2026-12-07 |  |
+| [`SPEC_PANE_DROP_FULL_HEIGHT_SIDE_DOCKS_2026_12_07`](SPEC_PANE_DROP_FULL_HEIGHT_SIDE_DOCKS_2026_12_07.md) | Spec: Pane drop, full-height left and right docks | active | 2026-12-07 |  |
 | [`SPEC_PEOPLE_2026_12_07`](SPEC_PEOPLE_2026_12_07.md) | Spec: People, one place for the people you know and what you share with each of them | active | 2026-12-07 |  |
 | [`SPEC_DRONE_AGENT_FIRST_2026_12_05`](SPEC_DRONE_AGENT_FIRST_2026_12_05.md) | SPEC: Drone, agent-first: agents build, check, run and repair drones through MuxAPI | active | 2026-12-05 |  |
 | [`SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05`](SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md) | A small panel over a browser page: the size tag, as a reusable "pane-attached panel" | active | 2026-12-05 |  |
@@ -310,6 +332,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25`](SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25.md) | Spec: tear-off, the host arms the pane's picture at the press (#48707) | active | 2026-11-25 |  |
 | [`SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25`](SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md) | Spec: An agent adds or edits a Vault entry without asking the person; the history line is the record | active | 2026-11-25 |  |
 | [`SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24`](SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md) | Spec: a message the person types reaches the agent marked as theirs; agent messages and notes are never presented as theirs | active | 2026-11-24 |  |
+| [`SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24`](SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24.md) | Spec: a browser pane the agent opened that is not on screen, or too small to use | active | 2026-11-24 |  |
 | [`SPEC_MUXAPI_ZOOM_2026_11_24`](SPEC_MUXAPI_ZOOM_2026_11_24.md) | Spec: MuxAPI zoom: an agent reads and sets pane and chrome zoom by value, fits a pane to its content, checks what is cut off, and does the same on another AgentMux instance | active | 2026-11-24 |  |
 | [`SPEC_PIN_PANE_TO_WINDOW_2026_11_23`](SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md) | Spec: Pin a pane to the window: it stays on screen, in the same place, in every window tab | superseded | 2026-11-23 | replaced by [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02`](SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md) |
 | [`SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22`](SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md) | Spec: Agents place their panes: open floating (browser included), with a size and position, then resize, move and dock them | active | 2026-11-22 |  |

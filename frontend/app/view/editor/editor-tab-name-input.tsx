@@ -15,6 +15,7 @@
 import { createSignal, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { nameStemEnd, nextNameSelection } from "./editor-rename-names";
 import type { TabRename } from "./editor-tab-rename";
+import { t } from "@/app/i18n/i18n";
 
 /** How far the box starts from the left edge of its column, in the column's own pixels (the Editor can be zoomed). */
 function leftInColumn(input: HTMLElement): number {
@@ -68,7 +69,7 @@ export function TabNameInput(props: {
             ref={input}
             class="editor-tab-saveas-input editor-tab-name-input"
             data-raw-text-field="the file name box in the editor tab: it replaces the tab's name in place and ends on Enter, Escape or blur, not a form field"
-            aria-label="File name"
+            aria-label={t("editorTabName.aria")}
             aria-describedby={props.lineId}
             aria-invalid={props.rename.line()?.kind === "error"}
             type="text"

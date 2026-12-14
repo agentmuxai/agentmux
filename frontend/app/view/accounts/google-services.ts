@@ -9,6 +9,7 @@
 import { getApi } from "@/util/app-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { t } from "@/app/i18n/i18n";
 
 const PREFIX = "https://www.googleapis.com/auth/";
 
@@ -31,7 +32,9 @@ export const SERVICES: ServiceInfo[] = [
     {
         service: "calendar",
         label: "Calendar",
-        line: "Agents you allow can read your calendars, events and free/busy times.",
+        get line() {
+            return t("googleServices.calendarLine");
+        },
         readScopes: ["calendar.calendarlist.readonly", "calendar.events.readonly", "calendar.events.freebusy"].map(
             (s) => PREFIX + s
         ),
@@ -39,17 +42,25 @@ export const SERVICES: ServiceInfo[] = [
     {
         service: "drive",
         label: "Drive",
-        line: "Agents you allow can read the files you pick for them in Google's file picker, and the ones AgentMux makes. Never the rest of your Drive.",
+        get line() {
+            return t("googleServices.driveLine");
+        },
         readScopes: [PREFIX + "drive.file"],
     },
     {
         service: "gmail",
         label: "Gmail",
-        line: "Agents you allow can search and read your mail.",
+        get line() {
+            return t("googleServices.gmailLine");
+        },
         readScopes: [PREFIX + "gmail.readonly"],
         write: {
-            label: "Drafts, labels and sending",
-            line: "Agents you allow to write can write drafts, put labels on threads and take them off. To send a mail, or move a thread to the trash, an agent has to ask you: a window shows you the mail as it will go, and nothing happens until you approve it.",
+            get label() {
+                return t("googleServices.gmailWriteLabel");
+            },
+            get line() {
+                return t("googleServices.gmailWriteLine");
+            },
             scopes: [PREFIX + "gmail.compose", PREFIX + "gmail.modify"],
         },
     },
@@ -107,10 +118,10 @@ export interface PanelAgent {
  *  level, Read and write. */
 export function levelOptions(info: ServiceInfo): { value: GrantLevel | "off"; label: string }[] {
     const base: { value: GrantLevel | "off"; label: string }[] = [
-        { value: "off", label: "Off" },
-        { value: "read", label: "Read" },
+        { value: "off", label: t("googleServices.stateOff") },
+        { value: "read", label: t("googleServices.levelRead") },
     ];
-    return info.write ? [...base, { value: "write", label: "Read and write" }] : base;
+    return info.write ? [...base, { value: "write", label: t("googleServices.levelWrite") }] : base;
 }
 
 export interface GoogleCall {
@@ -131,7 +142,7 @@ export interface GooglePanel {
 
 /** One log line in words: "Naki: list_events (primary)". */
 export function callLine(c: GoogleCall): string {
-    const who = c.agent_name || c.agent_id || "An agent";
+    const who = c.agent_name || c.agent_id || t("browser.attention.anAgent");
     return `${who}: ${c.action}${c.ids ? ` (${c.ids})` : ""}`;
 }
 
@@ -146,7 +157,7 @@ export function canManageGrants(): boolean {
 
 export async function loadGooglePanel(accountId: string): Promise<GooglePanel> {
     const r = relay();
-    if (!r) throw new Error("Open AgentMux's desktop app to choose which agents use this account.");
+    if (!r) throw new Error(t("googleServices.openDesktop"));
     const data = (await r("account", { account_id: accountId })) as Partial<GooglePanel> | null;
     return { agents: data?.agents ?? [], calls: data?.calls ?? [], services: data?.services ?? [] };
 }
@@ -158,7 +169,7 @@ export async function setGoogleGrant(
     level: GrantLevel | "off"
 ): Promise<void> {
     const r = relay();
-    if (!r) throw new Error("Open AgentMux's desktop app to choose which agents use this account.");
+    if (!r) throw new Error(t("googleServices.openDesktop"));
     await r("set", { account_id: accountId, agent_id: agentId, service, level });
 }
 
@@ -174,10 +185,10 @@ const PICK_WAIT_MS = 6 * 60 * 1000;
  */
 export async function pickDriveFiles(accountId: string, cancelled: () => boolean = () => false): Promise<string[]> {
     const r = relay();
-    if (!r) throw new Error("Open AgentMux's desktop app to give agents files from Drive.");
+    if (!r) throw new Error(t("googleServices.needDesktopDrive"));
     const started = (await r("pick", { account_id: accountId })) as { session_id?: string } | null;
     const sessionId = started?.session_id;
-    if (!sessionId) throw new Error("Google's file picker didn't open.");
+    if (!sessionId) throw new Error(t("googleServices.pickerNotOpen"));
     const until = Date.now() + PICK_WAIT_MS;
     while (Date.now() < until) {
         if (cancelled()) {
@@ -186,9 +197,9 @@ export async function pickDriveFiles(accountId: string, cancelled: () => boolean
         }
         const s = (await RpcApi.AccountOAuthPollCommand(TabRpcClient, { sessionId })) as { status: string; fileIds?: string[]; error?: string };
         if (s.status === "picked") return s.fileIds ?? [];
-        if (s.status === "failed") throw new Error(s.error || "Google's file picker failed.");
+        if (s.status === "failed") throw new Error(s.error || t("googleServices.pickerFailed"));
         await new Promise((resolve) => setTimeout(resolve, PICK_POLL_MS));
     }
     void RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId });
-    throw new Error("Nothing was picked in time. Try again.");
+    throw new Error(t("googleServices.pickerTimeout"));
 }

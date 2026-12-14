@@ -30,6 +30,7 @@ import {
     type ServiceInfo,
 } from "./google-services";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
+import { t } from "@/app/i18n/i18n";
 
 /** Log lines shown before "Show all". */
 const CALLS_SHOWN = 10;
@@ -66,20 +67,20 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
 
     return (
         <>
-            <div class="identity-detail-section">Services</div>
+            <div class="identity-detail-section">{t("googleServices.services")}</div>
             <For each={SERVICES}>{(info) => <ServiceRow account={a()} info={info} />}</For>
 
-            <div class="identity-detail-section">Agents</div>
+            <div class="identity-detail-section">{t("googleServices.agents")}</div>
             <Show
                 when={canManageGrants()}
-                fallback={<div class="identity-detail-hint">Open AgentMux's desktop app to choose which agents use this account.</div>}
+                fallback={<div class="identity-detail-hint">{t("googleServices.openDesktop")}</div>}
             >
                 <Show
                     when={agents().length > 0}
                     fallback={
                         <Show when={panel()}>
                             <div class="identity-detail-hint">
-                                No agent is bound to this account. Bind one to an agent, then choose what it may use here.
+                                {t("googleServices.noAgentBound")}
                             </div>
                         </Show>
                     }
@@ -94,7 +95,7 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
                                         </span>
                                         <SegmentedControl
                                             density="compact"
-                                            ariaLabel={`${info.label} for ${agent.name || agent.agentId}`}
+                                            ariaLabel={t("googleServices.levelFor", { service: info.label, agent: agent.name || agent.agentId })}
                                             options={levelOptions(info)}
                                             value={agent.levels[info.service] ?? "off"}
                                             onChange={(v) => void setLevel(agent, info.service, v)}
@@ -113,8 +114,8 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
                     )}
                 </Show>
 
-                <div class="identity-detail-section">Activity</div>
-                <Show when={calls().length > 0} fallback={<div class="identity-detail-hint">No agent has used it yet.</div>}>
+                <div class="identity-detail-section">{t("googleServices.activity")}</div>
+                <Show when={calls().length > 0} fallback={<div class="identity-detail-hint">{t("googleServices.noActivity")}</div>}>
                     <For each={allCalls() ? calls() : calls().slice(0, CALLS_SHOWN)}>
                         {(c) => (
                             <div class="identity-detail-field">
@@ -129,7 +130,7 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
                     <Show when={!allCalls() && calls().length > CALLS_SHOWN}>
                         <div class="identity-key-actions">
                             <Button density="compact" onClick={() => setAllCalls(true)}>
-                                Show all {calls().length}
+                                {t("googleServices.showAll", { count: String(calls().length) })}
                             </Button>
                         </div>
                     </Show>
@@ -166,19 +167,19 @@ function DrivePicker(props: { account: Account }): JSX.Element {
                     when={picking()}
                     fallback={
                         <Button density="compact" onClick={() => void pick()}>
-                            Give agents files from Drive…
+                            {t("googleServices.giveFiles")}
                         </Button>
                     }
                 >
-                    <span class="identity-detail-hint">Choose files in the window that opened in your browser…</span>
+                    <span class="identity-detail-hint">{t("googleServices.choosingFiles")}</span>
                     <Button density="compact" onClick={() => (cancelled = true)}>
-                        Cancel
+                        {t("googleServices.cancel")}
                     </Button>
                 </Show>
             </div>
             <Show when={gave() !== null}>
                 <div class="identity-detail-hint">
-                    {gave() === 0 ? "No files were picked." : `Gave agents ${gave()} ${gave() === 1 ? "file" : "files"}. Agents you allow can find them with Drive.`}
+                    {gave() === 0 ? t("googleServices.noFilesPicked") : t("googleServices.gaveFiles", { count: gave() ?? 0 })}
                 </div>
             </Show>
             <Show when={error()}>
@@ -197,7 +198,7 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
     // What AgentMux's own client may ask for in this build: the rest are "Coming soon" (Phase B spec §8).
     const [offered] = createResource(loadOfferedServices);
     const state = () => serviceState(props.info, props.account.context.granted_scopes ?? []);
-    const stateText = () => ({ on: "On", partly: "Partly granted", off: "Off" })[state()];
+    const stateText = () => ({ on: t("googleServices.stateOn"), partly: t("googleServices.statePartly"), off: t("googleServices.stateOff") })[state()];
     // A service Google hasn't approved for AgentMux's own client yet has no switch.
     const comingSoon = () =>
         state() !== "on" && !serviceOffered(props.info, props.account.context.oauth_client?.mode, offered() ?? null);
@@ -212,7 +213,7 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
                 <DrivePicker account={props.account} />
             </Show>
             <Show when={comingSoon()}>
-                <div class="identity-detail-hint">Coming soon.</div>
+                <div class="identity-detail-hint">{t("googleServices.comingSoon")}</div>
             </Show>
             <Show when={props.info.write && state() === "on"}>
                 <WriteRow account={props.account} info={props.info} />
@@ -223,7 +224,7 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
                     <Show when={state() !== "on" && !comingSoon()}>
                         <div class="identity-key-actions">
                             <Button density="compact" tone="accent" onClick={() => setTurningOn(true)}>
-                                {state() === "off" ? `Turn on ${props.info.label}` : `Ask again for ${props.info.label}`}
+                                {state() === "off" ? t("googleServices.turnOn", { service: props.info.label }) : t("googleServices.askAgain", { service: props.info.label })}
                             </Button>
                         </div>
                     </Show>
@@ -248,7 +249,7 @@ function WriteRow(props: { account: Account; info: ServiceInfo }): JSX.Element {
     const [turningOn, setTurningOn] = createSignal(false);
     const write = () => props.info.write!;
     const state = () => scopesState(write().scopes, props.account.context.granted_scopes ?? []);
-    const stateText = () => ({ on: "On", partly: "Partly granted", off: "Off" })[state()];
+    const stateText = () => ({ on: t("googleServices.stateOn"), partly: t("googleServices.statePartly"), off: t("googleServices.stateOff") })[state()];
     return (
         <>
             <div class="identity-detail-field">
@@ -262,7 +263,7 @@ function WriteRow(props: { account: Account; info: ServiceInfo }): JSX.Element {
                     <Show when={state() !== "on"}>
                         <div class="identity-key-actions">
                             <Button density="compact" tone="accent" onClick={() => setTurningOn(true)}>
-                                {state() === "off" ? `Allow ${write().label.toLowerCase()}` : `Ask again for ${write().label.toLowerCase()}`}
+                                {state() === "off" ? t("googleServices.allowWrite", { service: write().label.toLowerCase() }) : t("googleServices.askAgain", { service: write().label.toLowerCase() })}
                             </Button>
                         </div>
                     </Show>

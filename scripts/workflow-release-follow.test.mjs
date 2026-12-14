@@ -91,7 +91,7 @@ describe("release-core.yml: the follow job", () => {
 describe("release-core.yml: what waits for the follow job, and what does not", () => {
     it("the channel check starts after it and still runs when it did not succeed", () => {
         const channels = job("channels");
-        expect(channels).toMatch(/\n {4}needs: \[gate, publish, publish-linux-repo, follow\]\n/);
+        expect(channels).toMatch(/\n {4}needs: \[gate, publish, publish-linux-repo, publish-aur, follow\]\n/);
         expect(channels).toContain("if: ${{ !cancelled() && needs.publish.result == 'success' }}");
     });
 

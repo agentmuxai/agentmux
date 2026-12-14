@@ -214,11 +214,12 @@ fn definition_of(s: &Segment) -> Option<String> {
 /// The agent's ended sessions whose file is there, from its segments (oldest first). The newest session is
 /// ended when it has been idle for the limit; whether the agent is running now is for the lease to say.
 pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &Policy, now_ms: i64) -> Vec<Ended> {
-    let Some(newest) = segments.iter().rev().find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
+    // Claude's sessions only: a later session of another harness (recorded as provenance) does not replace them.
+    let Some(newest) = segments.iter().rev().filter(|s| segs::in_resume_chain(s)).find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
     // A segment with no end event is not proof that the agent runs: a crash, a kill or a power loss never
     // writes one. Whether the agent runs is the lease's to say, which the sweep holds before it removes
     // anything and looks at again under the removal. An unclosed segment counts from the time it started.
-    let last_seen = segments.last().map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
+    let last_seen = segments.iter().rfind(|s| segs::in_resume_chain(s)).map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
     let mut seen = HashSet::new();
     let mut deleted: HashMap<String, bool> = HashMap::new();
     let mut out = Vec::new();
@@ -421,12 +422,16 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
     // deleted is not extracted again.
     let mut unchecked = false;
     for uid in agent_uids(fs) {
-        for s in segs::segments(fs, &uid).iter() {
+        let segments = segs::segments(fs, &uid);
+        // Only the session an agent would resume next can still name a cache: an older session of another provider is
+        // never resumed, so it does not keep every cache in the store.
+        let newest = segments.iter().rposition(|s| s.start.provider_session_id.is_some());
+        for (i, s) in segments.iter().enumerate() {
             if ended.is_empty() {
                 return 0;
             }
             if s.start.provider != "claude" {
-                unchecked |= s.start.provider_session_id.is_some();
+                unchecked |= Some(i) == newest;
                 continue;
             }
             let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };

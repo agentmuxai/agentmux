@@ -55,6 +55,13 @@
  * hook... one ControllerStatus subscription per pane") for a benefit that
  * doesn't exist today — reagentx P2 on #2515 (second re-review).
  *
+ * What it is built from: the person's own requests only (`personRequests`: their last message and a
+ * few earlier ones) and the pane's running goal line, which srv reads from the block. Never the
+ * assistant's words, a jekt or a note: built from those it offered things nobody had asked about.
+ * `activity` still goes with the request, for the one check that needs the whole conversation
+ * (did the turn end on a question). `previous` reports how the last suggestion ended
+ * (`next-prompt-feedback.ts`), for the counts beside the call outcomes.
+ *
  * Unlike the read-only activity summary (which persists across turns), a
  * stale suggestion here is a correctness bug, not a cosmetic one — it can
  * put words in the user's mouth. Four independent guards:
@@ -101,7 +108,8 @@ import { ObjectService } from "@/app/store/services";
 import { fireAndForget } from "@/util/util";
 import { AMBIENT_PULL_TIMEOUT_MS } from "./ambient-rpc";
 import { hasPendingStreamFlushForBlock } from "../stream-scheduler";
-import { recentActivityEntries } from "../ambient-activity";
+import { personRequests, recentActivityEntries } from "../ambient-activity";
+import { noteSuggestionEnded, noteSuggestionShown, takeUnreportedEnding } from "./next-prompt-feedback";
 import { CATCH_UP_TURN_PLACEHOLDER_CONTENT } from "../memory-reinjection-controller";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
@@ -130,6 +138,7 @@ export interface UseNextPromptSuggestionOptions {
 let suggestionGenCounter = 0;
 
 function writeSuggestionMeta(blockId: string, suggestion: string | null): void {
+    if (suggestion) noteSuggestionShown(blockId);
     fireAndForget(() =>
         ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
             [META_SUGGESTION]: suggestion,
@@ -214,6 +223,7 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
             // automatic compaction's fallback starts right as that turn ends).
             if (!lastTurnWasHidden) {
                 activeTurnId++;
+                noteSuggestionEnded(blockId); // taken with Tab, or dismissed: counted with the next request
                 clearSuggestion(blockId); // guard 1 — see module doc comment
             }
         }
@@ -237,7 +247,15 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
     function requestSuggestion(myTurnId: number): void {
         RpcApi.NextPromptSuggestionCommand(
             TabRpcClient,
-            { block_id: blockId, generation: Date.now(), activity: opts.document && recentActivityEntries(opts.document()) },
+            {
+                block_id: blockId,
+                generation: Date.now(),
+                // The turn's shape (did it end on a question) is read from the whole conversation; what the
+                // suggestion is built from is only what the person typed (`requests`).
+                activity: opts.document && recentActivityEntries(opts.document()),
+                requests: opts.document && personRequests(opts.document()),
+                previous: takeUnreportedEnding(blockId),
+            },
             { timeout: AMBIENT_PULL_TIMEOUT_MS },
         ).then((result) => {
             if (activeTurnId !== myTurnId) return; // superseded by a newer turn

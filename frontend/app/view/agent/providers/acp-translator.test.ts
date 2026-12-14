@@ -101,6 +101,21 @@ describe("AcpTranslator — standard session/update", () => {
         }
     });
 
+    it("a call still open when the turn ends is ended with it (Hermes sends no update for a patch, write_file or read_file call)", () => {
+        const t = new AcpTranslator();
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h1", title: "patch: a.ts", kind: "edit", status: "pending" }));
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h2", title: "read: b.ts", kind: "read", status: "pending" }));
+        t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "h2", status: "completed" }));
+        const ev = t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } });
+        expect(ev.map((e) => e.type)).toEqual(["tool_result", "session_end"]);
+        expect(ev[0]).toMatchObject({ type: "tool_result", id: "h1", status: "success" });
+        // Ended once: the same turn's end again adds nothing, and a cancelled turn's open call has failed.
+        expect(t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } }).map((e) => e.type)).toEqual(["session_end"]);
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h3", title: "patch: c.ts", kind: "edit", status: "pending" }));
+        const [cancelled] = t.translate({ jsonrpc: "2.0", id: 3, result: { stopReason: "cancelled" } });
+        expect(cancelled).toMatchObject({ type: "tool_result", id: "h3", status: "failed" });
+    });
+
     it("an update that fills in the input or a better title re-emits the same call", () => {
         const t = new AcpTranslator();
         t.translate(update({ sessionUpdate: "tool_call", toolCallId: "c6", title: "Read", kind: "read", status: "pending" }));
@@ -183,6 +198,27 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         ]);
     });
 
+    it("says what to do when DeepSeek Harness has no API key, not where its store and web page are", () => {
+        const t = new AcpTranslator();
+        expect(
+            t.translate({
+                jsonrpc: "2.0",
+                id: 9,
+                error: {
+                    code: -32603,
+                    message:
+                        'Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment',
+                },
+            }),
+        ).toEqual([
+            {
+                type: "text",
+                content:
+                    '**DeepSeek needs an API key.** Add the "DeepSeek API key" in the card in this pane (in the AgentMux app, also in [the Vault\'s API keys](agentmux://vault/api-keys)), then send your message again. It is kept in the Vault, never in the agent\'s environment.',
+            },
+        ]);
+    });
+
     it("adds the error's data when it says more than the message", () => {
         const t = new AcpTranslator();
         const err = (data: unknown, message = "Internal error") =>
@@ -201,6 +237,12 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         );
         expect(err("Internal error")).toEqual(text("**Error:** Internal error"));
         expect(err({ details: 1 })).toEqual(text("**Error:** Internal error"));
+        // Hermes with no provider configured: the reason is the object's `details`.
+        // The pane's "Not signed in" row offers the sign-in, so the transcript does not repeat the harness's raw error.
+        expect(err({ details: "No LLM provider configured. Run `hermes model` to select a provider." })).toEqual(
+            text("**Not signed in.** This agent has no model provider yet: use Log in below.")
+        );
+        expect(err({ details: "Internal error" })).toEqual(text("**Error:** Internal error"));
     });
 
     it("says how to sign in when the agent needs it (ACP's auth_required)", () => {

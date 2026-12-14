@@ -13,17 +13,20 @@ export interface SigninOffer {
     user: string;
     /** The profile holds another password for this user. */
     update: boolean;
+    /** Already kept in the Vault as the strip shows: the strip says so, and Undo puts it back. */
+    saved: boolean;
 }
 
 export function readSigninOffer(meta: Record<string, unknown> | undefined): SigninOffer | undefined {
     const v = meta?.["browser:signin_offer"] as Partial<SigninOffer> | null | undefined;
     return v && typeof v === "object" && typeof v.id === "string" && typeof v.origin === "string"
-        ? { id: v.id, origin: v.origin, user: typeof v.user === "string" ? v.user : "", update: v.update === true }
+        ? { id: v.id, origin: v.origin, user: typeof v.user === "string" ? v.user : "", update: v.update === true, saved: v.saved === true }
         : undefined;
 }
 
 export function signinOfferQuestion(o: SigninOffer): string {
     const who = o.user ? ` (${o.user})` : "";
+    if (o.saved) return o.update ? `Updated the saved password for ${o.origin}${who}.` : `Saved the sign-in for ${o.origin}${who} to the Vault.`;
     return o.update ? `Update the saved password for ${o.origin}${who}?` : `Save the sign-in for ${o.origin}${who} to the Vault?`;
 }
 

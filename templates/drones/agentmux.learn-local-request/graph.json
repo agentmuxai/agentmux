@@ -1,0 +1,18 @@
+{
+  "nodes": [
+    {
+      "id": "tell",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Pass the request on",
+        "to": "{{param.owner}}",
+        "body": "A request arrived: {{trigger.body.text}}"
+      }
+    }
+  ],
+  "edges": []
+}

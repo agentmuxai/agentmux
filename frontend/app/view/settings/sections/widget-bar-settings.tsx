@@ -7,6 +7,7 @@
 // in widgets.json or in settings.json shows here at once, and a change here shows on the bar.
 // docs/specs/SPEC_WIDGET_BAR_VISIBILITY_SETTINGS_2026_10_12.md §4.
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, IconButton, SegmentedControl, type SegmentedOption } from "@/app/element/ui";
@@ -55,24 +56,24 @@ export const WIDGET_BAR_SETTINGS = {
 
 function topLevelOptions(entry: WidgetBarEntry): SegmentedOption<WidgetBarState>[] {
     return [
-        { value: "pinned", label: "Pinned" },
-        { value: "more", label: "More" },
-        { value: "hidden", label: "Hidden", disabled: !entry.canHide },
+        { value: "pinned", label: t("settingsWidgetBar.pinned") },
+        { value: "more", label: t("settingsWidgetBar.more") },
+        { value: "hidden", label: t("settingsWidgetBar.hidden"), disabled: !entry.canHide },
     ];
 }
 
 function childOptions(entry: WidgetBarEntry): SegmentedOption<WidgetBarState>[] {
     return [
-        { value: "group", label: "In group" },
-        { value: "pinned", label: "Pinned" },
-        { value: "hidden", label: "Hidden", disabled: !entry.canHide },
+        { value: "group", label: t("settingsWidgetBar.inGroup") },
+        { value: "pinned", label: t("settingsWidgetBar.pinned") },
+        { value: "hidden", label: t("settingsWidgetBar.hidden"), disabled: !entry.canHide },
     ];
 }
 
 /** "from package acme.board" for an installed widget's entry (`ext@acme.board/main`). */
 function sourceNote(key: string): string | null {
     const m = /^ext@([^/]+)\//.exec(key);
-    return m ? `from package ${m[1]}` : null;
+    return m ? t("settingsWidgetBar.fromPackage", { name: m[1] }) : null;
 }
 
 /** What's wrong with an entry's `"section"` (widgets.json), or null: a section its pane doesn't
@@ -113,7 +114,7 @@ export function WidgetBarSettings(): JSX.Element {
                 {p.entry.widget.label ?? p.entry.shortName}
                 <Show when={sourceNote(p.entry.key)}>{(note) => <span class="widget-bar-row-note">{note()}</span>}</Show>
                 <Show when={!p.entry.canHide}>
-                    <span class="widget-bar-row-note">always available</span>
+                    <span class="widget-bar-row-note">{t("settingsWidgetBar.alwaysAvailable")}</span>
                 </Show>
                 <Show when={sectionNote(p.entry.widget)}>
                     {(note) => (
@@ -128,13 +129,13 @@ export function WidgetBarSettings(): JSX.Element {
                 <Show when={p.entry.state === "pinned"}>
                     <IconButton
                         icon="arrow-up"
-                        label="Move left on the bar"
+                        label={t("settingsWidgetBar.moveLeft")}
                         disabled={p.entry.pinIndex === 0}
                         onClick={() => write(() => movePinnedWidget(p.entry.shortName, -1, settings(), wmap()))}
                     />
                     <IconButton
                         icon="arrow-down"
-                        label="Move right on the bar"
+                        label={t("settingsWidgetBar.moveRight")}
                         disabled={p.entry.pinIndex === (p.entry.pinCount ?? 0) - 1}
                         onClick={() => write(() => movePinnedWidget(p.entry.shortName, 1, settings(), wmap()))}
                     />
@@ -142,7 +143,7 @@ export function WidgetBarSettings(): JSX.Element {
             </span>
             <SegmentedControl
                 density="compact"
-                ariaLabel={`${p.entry.widget.label ?? p.entry.shortName} on the widget bar`}
+                ariaLabel={t("settingsWidgetBar.entryAria", { name: p.entry.widget.label ?? p.entry.shortName })}
                 options={p.child ? childOptions(p.entry) : topLevelOptions(p.entry)}
                 value={p.entry.state}
                 onChange={(state) => setState(p.entry, state)}
@@ -155,7 +156,7 @@ export function WidgetBarSettings(): JSX.Element {
             <SectionHeader label={WIDGET_BAR_SETTINGS.bar.label} />
             <div id={`setting-${WIDGET_BAR_SETTINGS.bar.id}`} class="setting-row widget-bar-settings">
                 <div class="setting-devices-description">{WIDGET_BAR_SETTINGS.bar.description}</div>
-                <div class="widget-bar-list" role="list" aria-label="Widget bar entries">
+                <div class="widget-bar-list" role="list" aria-label={t("settingsWidgetBar.listAria")}>
                     <For each={model()}>
                         {(entry) => (
                             <div role="listitem">
@@ -191,7 +192,7 @@ export function WidgetBarSettings(): JSX.Element {
                 description={WIDGET_BAR_SETTINGS.reset.description}
                 control={
                     <Button icon="rotate-left" onClick={() => write(resetWidgetBar)}>
-                        Reset
+                        {t("settingsWidgetBar.reset")}
                     </Button>
                 }
             />

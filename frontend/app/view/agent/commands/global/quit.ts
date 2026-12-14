@@ -17,6 +17,7 @@
  * a one-letter command that ends an agent is too easy to hit by accident.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { beginShutdownLog, endShutdownLog } from "@/app/view/agent/shutdown/shutdown-log";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -36,36 +37,24 @@ export type QuitSummary = {
     containers_left?: string[];
 };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** The notice shown after the tab is gone (spec §5.3). */
 export function quitNoticeMessage(s: QuitSummary): string {
-    return ["Conversation kept — reopen the agent to resume it.", ...quitNoticeDetails(s)].join(" ");
+    return [t("quitNotice.kept"), ...quitNoticeDetails(s)].join(" ");
 }
 
 /** What the quit left behind or did, as sentences: the part of the notice that differs per agent. */
 export function quitNoticeDetails(s: QuitSummary): string[] {
     const parts: string[] = [];
-    if (s.released_claims > 0) parts.push(`Released ${plural(s.released_claims, "work claim", "work claims")}.`);
-    if (s.stopped_shells > 0) parts.push(`Stopped ${plural(s.stopped_shells, "shell", "shells")}.`);
+    if (s.released_claims > 0) parts.push(t("quitNotice.released", { count: s.released_claims }));
+    if (s.stopped_shells > 0) parts.push(t("quitNotice.stopped", { count: s.stopped_shells }));
     if (s.survivors?.length) {
-        parts.push(
-            `${plural(s.survivors.length, "process is", "processes are")} still running ` +
-                `(${s.survivors.join(", ")}); end ${s.survivors.length === 1 ? "it" : "them"} from Task Manager or \`kill\`.`
-        );
+        parts.push(t("quitNotice.survivors", { count: s.survivors.length, list: s.survivors.join(", ") }));
     }
     if (s.containers_left?.length) {
-        parts.push(
-            `${plural(s.containers_left.length, "Docker container", "Docker containers")} from its folder still ` +
-                `${s.containers_left.length === 1 ? "runs" : "run"} (${s.containers_left.join(", ")}); ` +
-                `\`docker compose down\` there if you're done with ${s.containers_left.length === 1 ? "it" : "them"}.`
-        );
+        parts.push(t("quitNotice.containers", { count: s.containers_left.length, list: s.containers_left.join(", ") }));
     }
     if (s.crons_targeting.length > 0) {
-        parts.push(
-            `${plural(s.crons_targeting.length, "cron job still targets", "cron jobs still target")} it ` +
-                `(${s.crons_targeting.join(", ")}); pause or delete them if you meant to stop everything.`
-        );
+        parts.push(t("quitNotice.crons", { count: s.crons_targeting.length, list: s.crons_targeting.join(", ") }));
     }
     return parts;
 }
@@ -74,7 +63,9 @@ export const quitCommand: SlashCommand = {
     name: "shutdown",
     aliases: ["quit", "exit"],
     category: "session",
-    description: "Shut this agent down and close its tab (it stops; the conversation is kept)",
+    get description() {
+        return t("slashCmd.shutdown.description");
+    },
     arg: { kind: "none" },
     availability: "any-agent",
     handler: async (ctx): Promise<SlashResult> => {
@@ -85,14 +76,14 @@ export const quitCommand: SlashCommand = {
             summary = (await RpcApi.AgentQuitCommand(TabRpcClient, { blockid: ctx.blockId })) as QuitSummary;
         } catch (e) {
             endShutdownLog(ctx.blockId);
-            return { kind: "error", message: `Couldn't shut down: ${e instanceof Error ? e.message : String(e)}` };
+            return { kind: "error", message: t("slashCmd.shutdown.failed", { error: e instanceof Error ? e.message : String(e) }) };
         }
         if (summary?.status === "already_quitting") {
-            return { kind: "ok", message: "already quitting" };
+            return { kind: "ok", message: t("slashCmd.shutdown.alreadyQuitting") };
         }
         pushNotification({
             icon: "fa-right-from-bracket",
-            title: `${summary?.agent || "Agent"} shut down`,
+            title: t("slashCmd.shutdown.title", { name: summary?.agent || t("deeplinks.views.agent") }),
             message: quitNoticeMessage(summary),
             timestamp: new Date().toISOString(),
             type: "info",

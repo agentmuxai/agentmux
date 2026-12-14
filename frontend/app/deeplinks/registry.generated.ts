@@ -311,9 +311,7 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "global",
                 "personal",
                 "memory",
-                "skills",
-                "bundles",
-                "abf"
+                "skills"
             ],
             group: "views",
             places: [
@@ -339,10 +337,6 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                 {
                                     id: "skills",
                                     labelKey: "deeplinks.places.memory.skills"
-                                },
-                                {
-                                    id: "bundles",
-                                    labelKey: "deeplinks.places.memory.bundles"
                                 }
                             ]
                         }
@@ -670,6 +664,30 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             surfaces: [
                 "desktop",
                 "web"
+            ],
+            group: "views",
+            places: []
+        },
+        {
+            id: "move-in",
+            labelKey: "deeplinks.views.moveIn",
+            icon: "truck-ramp-box",
+            build: 1,
+            effect: "none",
+            sensitivity: "private",
+            agent: "yes",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            keywords: [
+                "history",
+                "import",
+                "migrate",
+                "export",
+                "claude",
+                "codex",
+                "cursor"
             ],
             group: "views",
             places: []

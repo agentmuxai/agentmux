@@ -5,6 +5,7 @@
 // Export copies the `keybindings` array; Import takes pasted text, says what it would change, and merges it or
 // replaces the setting with it. The rules are in keyboard-transfer-state.ts.
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, TextArea } from "@/app/element/ui";
@@ -23,15 +24,15 @@ function ImportPanel(p: { edit: KeyboardEdit; onDone: (note: string) => void; on
     });
     const imported = (usable: unknown[], next: unknown[]) => {
         p.edit.save(next);
-        p.onDone(`Imported ${usable.length} ${usable.length === 1 ? "entry" : "entries"}.`);
+        p.onDone(t("settingsTransfer.imported", { count: usable.length }));
     };
     return (
-        <div class="kb-import" role="group" aria-label="Import keybindings">
+        <div class="kb-import" role="group" aria-label={t("settingsTransfer.importAria")}>
             <TextArea
                 mono
                 rows={6}
-                aria-label="Keybindings to import"
-                placeholder="Paste the exported keybindings (JSON)"
+                aria-label={t("settingsTransfer.importFieldAria")}
+                placeholder={t("settingsTransfer.importPlaceholder")}
                 value={text()}
                 onInput={(e) => {
                     setConfirming(false);
@@ -43,12 +44,12 @@ function ImportPanel(p: { edit: KeyboardEdit; onDone: (note: string) => void; on
             </p>
             <Show when={preview() && preview()!.unusable.length > 0}>
                 <ul class="kb-import-unusable" role="list">
-                    <For each={preview()!.unusable.slice(0, 5)}>{(u) => <li>Entry {u.index + 1}: {u.message}</li>}</For>
+                    <For each={preview()!.unusable.slice(0, 5)}>{(u) => <li>{t("settingsTransfer.entryIssue", { n: String(u.index + 1), message: u.message })}</li>}</For>
                 </ul>
             </Show>
             <div class="kb-import-actions">
                 <Button tone="accent" disabled={!preview() || preview()!.usable.length === 0} onClick={() => imported(preview()!.usable, mergeImport(p.edit.entries(), preview()!.usable))}>
-                    Merge
+                    {t("settingsTransfer.merge")}
                 </Button>
                 <Button
                     tone={confirming() ? "danger" : undefined}
@@ -56,9 +57,9 @@ function ImportPanel(p: { edit: KeyboardEdit; onDone: (note: string) => void; on
                     onClick={() => (confirming() ? imported(preview()!.usable, preview()!.usable) : setConfirming(true))}
                     onBlur={() => setConfirming(false)}
                 >
-                    {confirming() ? "Click again to replace all" : "Replace all"}
+                    {confirming() ? t("settingsTransfer.replaceAllConfirm") : t("settingsTransfer.replaceAll")}
                 </Button>
-                <Button onClick={p.onCancel}>Cancel</Button>
+                <Button onClick={p.onCancel}>{t("settingsTransfer.cancel")}</Button>
             </div>
         </div>
     );
@@ -80,19 +81,19 @@ export function KeyboardTransfer(p: { edit: KeyboardEdit }): JSX.Element {
     const exportNow = () => {
         const entries = p.edit.entries();
         setManual(null);
-        if (entries.length === 0) return setNote("Nothing to export: you have no changes.");
+        if (entries.length === 0) return setNote(t("settingsTransfer.nothingToExport"));
         const text = exportText(entries);
         void writeText(text).then(
-            () => setNote(`Copied ${entries.length} ${entries.length === 1 ? "entry" : "entries"}.`),
+            () => setNote(t("settingsTransfer.copied", { count: entries.length })),
             () => {
                 setManual(text);
-                setNote(`Could not copy to the clipboard (on Linux it needs wl-clipboard, xclip or xsel). The ${entries.length === 1 ? "entry is" : "entries are"} selected below: copy from there.`);
+                setNote(t("settingsTransfer.copyFailed", { count: entries.length }));
             }
         );
     };
     return (
         <>
-            <Button onClick={exportNow}>Export</Button>
+            <Button onClick={exportNow}>{t("settingsTransfer.export")}</Button>
             <Button
                 aria-expanded={open()}
                 onClick={() => {
@@ -100,13 +101,13 @@ export function KeyboardTransfer(p: { edit: KeyboardEdit }): JSX.Element {
                     setOpen(!open());
                 }}
             >
-                Import…
+                {t("settingsTransfer.import")}
             </Button>
             <span class="kb-transfer-note" role="status" aria-live="polite">
                 {note()}
             </span>
             <Show when={manual() != null}>
-                <TextArea ref={manualBox} mono readOnly rows={6} aria-label="Exported keybindings" value={manual() ?? ""} />
+                <TextArea ref={manualBox} mono readOnly rows={6} aria-label={t("settingsTransfer.exportedAria")} value={manual() ?? ""} />
             </Show>
             <Show when={open()}>
                 <ImportPanel

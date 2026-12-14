@@ -65,7 +65,9 @@ import { formatErrorReport } from "@/app/errors/error-report";
 import { sourceOf } from "@/app/store/agent-pane-state/failure-precedence";
 import type { FailureClearReason } from "@/app/store/agent-pane-state/types";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
+import { watchNoAnswerRow } from "../failure/no-answer-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
+import { t } from "@/app/i18n/i18n";
 
 /** How long an armed Take over waits for its confirming click. */
 export const TAKEOVER_CONFIRM_MS = 5000;
@@ -151,7 +153,7 @@ export interface UseAgentFailureOptions {
      * there is no failed turn to re-run, and re-running anyway makes a
      * successful login silently re-send that agent's last OLD message.
      */
-    onLoginAgain: (turnAttempted: boolean) => void;
+    onLoginAgain: (turnAttempted: boolean, event?: MouseEvent) => void;
     /**
      * Open a real terminal window for browser-based OAuth (Claude v2.1.x).
      *
@@ -514,7 +516,7 @@ function copyError(s: FailureHookState) {
     if (f.detail) detailParts.push(f.detail);
     if (f.stderrTail) detailParts.push(f.stderrTail);
     const report = formatErrorReport({
-        title: f.title || "Agent run failed",
+        title: f.title || t("failureRow.runFailed"),
         message: metaParts.join(" · "),
         where: `Agent failure · pane ${opts.blockId.slice(0, 8)}`,
         details: detailParts.length > 0 ? detailParts.join("\n\n") : undefined,
@@ -562,7 +564,7 @@ function watchFailureCleared(s: FailureHookState) {
 
 // First click arms, the second (within TAKEOVER_CONFIRM_MS) runs `run`: both Take over and Move here stop
 // the agent where it is running, so neither fires on one click.
-function confirmed(s: FailureHookState, run: () => Promise<void>, failedTitle: string, alreadyChosen = false) {
+function confirmed(s: FailureHookState, run: () => Promise<void>, failedTitle: () => string, alreadyChosen = false) {
     const { opts } = s;
     if (s.takingOver()) return;
     if (!alreadyChosen && !s.takeoverArmed()) {
@@ -588,7 +590,7 @@ function confirmed(s: FailureHookState, run: () => Promise<void>, failedTitle: s
                 source: sourceOf(pf),
                 failure: {
                     ...pf.data,
-                    title: failedTitle,
+                    get title() { return failedTitle(); },
                     detail: err instanceof Error ? err.message : String(err),
                 },
                 at: Date.now(),
@@ -599,12 +601,12 @@ function confirmed(s: FailureHookState, run: () => Promise<void>, failedTitle: s
 
 function takeOver(s: FailureHookState, turnAttempted: boolean) {
     const onTakeOver = s.opts.onTakeOver;
-    if (onTakeOver) confirmed(s, () => onTakeOver(turnAttempted), "Could not take over");
+    if (onTakeOver) confirmed(s, () => onTakeOver(turnAttempted), () => t("agentFailure.takeOverFailed"));
 }
 
 function moveHere(s: FailureHookState, alreadyChosen = false) {
     const onMoveHere = s.opts.onMoveHere;
-    if (onMoveHere) confirmed(s, onMoveHere, "Could not move it here", alreadyChosen);
+    if (onMoveHere) confirmed(s, onMoveHere, () => t("agentFailure.moveHereFailed"), alreadyChosen);
 }
 
 // The agent was opened here from the picker: that was the choice Move here asks a second click for.
@@ -667,7 +669,7 @@ function watchUsageReset(s: FailureHookState) {
 /** The usage limit's row in plain words, or undefined when the reset is not known or has passed. */
 export function quotaLine(f: AgentFailure, now: number): string | undefined {
     if (f.code !== "usage_limit" || f.resetsAtMs == null || f.resetsAtMs <= now) return undefined;
-    return `Out of quota until ${formatResetTime(f.resetsAtMs, now)}, ${inLabel(f.resetsAtMs, now)}`;
+    return t("agentFailure.outOfQuota", { time: formatResetTime(f.resetsAtMs, now), in: inLabel(f.resetsAtMs, now) });
 }
 
 // Nothing is sent while a usage limit holds. When its reset has passed, the message the limit stopped is sent once,
@@ -754,7 +756,7 @@ function rowActions(s: FailureHookState, pf: PaneFailure): FailureActions {
         // the button's label and its relogin() argument can never
         // disagree about which case this is (a never-started agent must
         // not have an old message re-sent after a successful login).
-        loginAgain: () => opts.onLoginAgain(pf.turnAttempted ?? true),
+        loginAgain: (event) => opts.onLoginAgain(pf.turnAttempted ?? true, event),
         // Same single-source forwarding as loginAgain above.
         loginViaTerminal: () => opts.onLoginViaTerminal(pf.turnAttempted ?? true),
         openAccounts: opts.onOpenAccounts,
@@ -794,6 +796,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
     });
 
     watchFailureCleared(s);
+    watchNoAnswerRow(opts.blockId, opts.model, opts.failure);
     watchMoveHereAtOnce(s);
     watchAccount(s);
     watchUsageResend(s);

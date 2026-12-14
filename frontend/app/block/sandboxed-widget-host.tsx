@@ -14,8 +14,9 @@
  * granted permissions (and again by srv for what reaches srv).
  */
 
-import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createRoot, createSignal, on, onCleanup, Show } from "solid-js";
 import { getPaneScope } from "@/app/backdrop/scope";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { Button } from "@/app/element/ui";
 import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
 import { pushNotification } from "@/app/store/flash-notifications";
@@ -36,6 +37,7 @@ import { setStatusLook, type CommandSource } from "./widget-panes";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
 
 import "./sandboxed-widget.scss";
+import { t } from "@/app/i18n/i18n";
 
 const PROTOCOL = 1;
 const HELLO_TIMEOUT_MS = 10_000;
@@ -57,14 +59,17 @@ export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPa
 }
 
 /**
- * Calls `send` when the app's theme changes and when the pane's backdrop does (set, changed, cleared, or re-derived for
- * a new app theme), once the frame has the new properties. The observer is the caller's to disconnect.
+ * Calls `send` once the app's theme has settled after its paint (never in the click that asked for it: the theme's JS
+ * consumers follow the settled theme, SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4), and when the pane's backdrop does
+ * (set, changed, cleared, or re-derived for a new app theme), once the frame has the new properties. Returns the stop.
  */
-function followTheme(blockId: string, send: () => void): MutationObserver {
-    const observer = new MutationObserver(send);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+function followTheme(blockId: string, send: () => void): () => void {
+    const stopTheme = createRoot((dispose) => {
+        createEffect(on(settledWindowTheme, () => send(), { defer: true }));
+        return dispose;
+    });
     createEffect(on(getPaneScope(blockId), () => setTimeout(send, 0), { defer: true }));
-    return observer;
+    return stopTheme;
 }
 
 /** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
@@ -245,7 +250,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         own.start();
         iframe!.contentWindow?.postMessage({ type: "agentmux:connect", protocols: [PROTOCOL] }, "*", [channel.port2]);
         setTimeout(() => {
-            if (state === session && !state.ready && port && !disposed && generation() === started) stop(`${pkg.name} didn't start (no hello within ${HELLO_TIMEOUT_MS / 1000} s).`);
+            if (state === session && !state.ready && port && !disposed && generation() === started) stop(t("sandboxedWidget.didNotStart", { name: pkg.name, seconds: String(HELLO_TIMEOUT_MS / 1000) }));
         }, HELLO_TIMEOUT_MS);
     };
 
@@ -267,7 +272,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
     const unsubscribeStorage = onMuxEvent(WpsEvent.WidgetStorage, (data) => {
         if (state.ready && data.id === pkg.id && pkg.granted.includes("storage")) notify("storage", { keys: data.keys });
     });
-    const themeObserver = followTheme(ctx.blockId, () => state.ready && notify("theme", bridgeTheme(pkg, host.themeScope?.())));
+    const stopTheme = followTheme(ctx.blockId, () => state.ready && notify("theme", bridgeTheme(pkg, host.themeScope?.())));
 
     const src = (): string =>
         `${getWebServerEndpoint()}${pkg.files_url}${pane.entry}?pane=${encodeURIComponent(crypto.randomUUID())}`;
@@ -303,7 +308,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                         src={src()}
                     />
                 ) as HTMLIFrameElement;
-                onFrameLoads(el, connect, () => stop(`${pkg.name} left its page and was stopped.`));
+                onFrameLoads(el, connect, () => stop(t("sandboxedWidget.leftPage", { name: pkg.name })));
                 iframe = el;
                 return el;
             };
@@ -318,7 +323,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                                 <i class="fa fa-solid fa-puzzle-piece" aria-hidden="true" />
                                 <div class="sandboxed-widget-failure-text">{reason()}</div>
                                 <Button icon="rotate-right" onClick={restart}>
-                                    Restart
+                                    {t("sandboxedWidget.restart")}
                                 </Button>
                             </div>
                         )}
@@ -330,7 +335,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
             disposed = true;
             unsubscribeStorage();
             void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
-            themeObserver.disconnect();
+            stopTheme();
             notify("dispose", {});
             const p = port;
             setTimeout(() => p?.close(), 1000);

@@ -16,7 +16,7 @@ import { Menu, type MenuEntry } from "./Menu";
 
 /** The kit's rows for a `ContextMenuItem[]`: a hidden item is left out, `enabled: false` disables, `click` selects. */
 export function menuEntriesFrom(items: ContextMenuItem[]): MenuEntry[] {
-    return items
+    return withoutStrayDividers(items
         .filter((item) => item.visible !== false)
         .map((item): MenuEntry => {
             if (item.type === "separator") return { label: "", divider: true };
@@ -41,7 +41,18 @@ export function menuEntriesFrom(items: ContextMenuItem[]): MenuEntry[] {
                 onSelect: item.click,
                 keepOpen: item.keepOpen,
             };
-        });
+        }));
+}
+
+/** No divider at the top or bottom of a menu, and never two in a row: whatever a hidden or empty group leaves behind goes. */
+export function withoutStrayDividers(entries: MenuEntry[]): MenuEntry[] {
+    const out: MenuEntry[] = [];
+    for (const entry of entries) {
+        if (entry.divider && (out.length === 0 || out[out.length - 1].divider)) continue;
+        out.push(entry);
+    }
+    if (out.length > 0 && out[out.length - 1].divider) out.pop();
+    return out;
 }
 
 /**

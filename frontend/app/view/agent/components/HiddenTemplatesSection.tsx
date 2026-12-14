@@ -49,6 +49,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 
 import { WpsEvent } from "@/app/store/mps-events";
+import { t } from "@/app/i18n/i18n";
 export const HiddenTemplatesSection = (): JSX.Element => {
     const [hidden, setHidden] = createSignal<AgentDefinition[]>([]);
     const [expanded, setExpanded] = createSignal(false);
@@ -122,7 +123,7 @@ export const HiddenTemplatesSection = (): JSX.Element => {
                     <span class="agent-picker-hidden-templates-caret">
                         {expanded() ? "▾" : "▸"}
                     </span>
-                    <span>Hidden templates ({count()})</span>
+                    <span>{t("hiddenTemplates.header", { n: String(count()) })}</span>
                 </Button>
                 <Show when={expanded()}>
                     <div
@@ -133,7 +134,7 @@ export const HiddenTemplatesSection = (): JSX.Element => {
                             when={!loading()}
                             fallback={
                                 <div class="agent-picker-hidden-templates-loading">
-                                    Loading…
+                                    {t("hiddenTemplates.loading")}
                                 </div>
                             }
                         >
@@ -141,7 +142,7 @@ export const HiddenTemplatesSection = (): JSX.Element => {
                                 when={count() > 0}
                                 fallback={
                                     <div class="agent-picker-hidden-templates-empty">
-                                        No hidden templates.
+                                        {t("hiddenTemplates.none")}
                                     </div>
                                 }
                             >
@@ -164,9 +165,9 @@ export const HiddenTemplatesSection = (): JSX.Element => {
                                                 class="agent-picker-hidden-template-unhide-btn"
                                                 onClick={() => handleUnhide(agent)}
                                                 data-testid={`agent-hidden-template-unhide-${agent.id}`}
-                                                aria-label={`Unhide template ${agent.name}`}
+                                                aria-label={t("hiddenTemplates.unhideAria", { name: agent.name })}
                                             >
-                                                Unhide
+                                                {t("hiddenTemplates.unhide")}
                                             </Button>
                                         </div>
                                     )}

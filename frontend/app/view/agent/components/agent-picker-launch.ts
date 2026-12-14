@@ -22,6 +22,7 @@ import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
 import { copyForkHistory } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
+import { createdAgentStub } from "./created-agent-stub";
 import { isContainerAgentType } from "@/util/runtime-kind";
 import { attachRunningAgent } from "./attach-target";
 import type { HeldLaunch } from "../agent-model";
@@ -273,26 +274,7 @@ export function createPickerLaunch(
     const launchCreated = async (template: AgentDefinition, created: CreatedAgent) => {
         setLaunching(created.definitionId);
         try {
-            // A stub good enough for the launch flow (it reads `id`, `name`,
-            // `agent_type`; the pipeline re-fetches the row). It must not
-            // spread the template's `slug` or `working_directory`: the backend
-            // leaves them empty on the new row so per-agent values are derived
-            // server-side (#1011). The slug is the one the backend gave the new
-            // row, not one derived from the name (#3573).
-            const stubAgent: AgentDefinition = {
-                ...template,
-                id: created.definitionId,
-                name: created.name,
-                is_seeded: 0,
-                parent_id: template.id,
-                slug: created.slug,
-                working_directory: "",
-                // The runtime the user picked; the template is runtime-agnostic
-                // and the backend persisted the choice on the new row.
-                agent_type: created.agentType,
-                environment: isContainerAgentType(created.agentType) ? "docker" : "local",
-            };
-            await props.model.launchAgentDefinition(stubAgent, {
+            await props.model.launchAgentDefinition(createdAgentStub(template, created), {
                 instanceName: created.name,
                 agentType: created.agentType,
                 environment: isContainerAgentType(created.agentType) ? "docker" : "local",

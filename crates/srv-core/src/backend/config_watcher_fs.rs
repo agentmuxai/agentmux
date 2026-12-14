@@ -397,6 +397,8 @@ pub fn broadcast_full_config(config_watcher: &Arc<ConfigState>, event_bus: &Arc<
     // Every settings change passes here: the presence publisher reads
     // "Publish this computer to my devices" again.
     crate::muxbus::wan_presence::settings_changed();
+    // The AgentMux Cloud gateway named in the file: noted, and applied when srv starts again.
+    crate::muxbus::gateway::settings_changed(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
     let config = config_watcher.get_full_config();
     let client_count = event_bus.connection_count();
     if let Ok(mut config_val) = serde_json::to_value(config.as_ref()) {

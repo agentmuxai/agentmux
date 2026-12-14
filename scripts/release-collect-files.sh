@@ -12,6 +12,7 @@
 #   windows-msix              *.msix
 #   windows-frontend-maps     *.tar.xz
 #   macos-frontend-maps       *.tar.xz
+#   server-web-maps-*         AgentMux_*_headless-*-frontend-maps.tar.xz
 #   linux-appimage            *.AppImage
 #   linux-deb                 *.deb
 #   linux-rpm                 *.rpm
@@ -36,6 +37,7 @@ windows-installer *.exe
 windows-msix *.msix
 windows-frontend-maps *.tar.xz
 macos-frontend-maps *.tar.xz
+server-web-maps-* AgentMux_*_headless-*-frontend-maps.tar.xz
 linux-appimage *.AppImage
 linux-deb *.deb
 linux-rpm *.rpm

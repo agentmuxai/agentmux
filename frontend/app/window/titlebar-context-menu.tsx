@@ -3,6 +3,7 @@
 
 import { PopoverMenu, type PopoverMenuItem } from "@/app/element/popover-menu";
 import { hostHas } from "@/util/host-caps";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -77,7 +78,7 @@ const TitleBarContextMenu = (props: TitleBarContextMenuProps): JSX.Element => {
 
         items.push({
             type: "checkbox",
-            label: "Show Icons Only",
+            label: t("widgetMenu.iconsOnly"),
             checked: iconOnly(),
             click: () => {
                 toggleIconOnly();
@@ -103,7 +104,7 @@ const TitleBarContextMenu = (props: TitleBarContextMenuProps): JSX.Element => {
             items.push({ type: "separator" });
             items.push({
                 type: "section",
-                label: "Pin Widgets",
+                label: t("widgetMenu.pinWidgets"),
                 // A heading for the list below, not a fold: always open.
                 collapsible: false,
                 items: widgetEntries.map(([key, cfg]: [string, any]) => {

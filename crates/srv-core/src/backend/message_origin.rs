@@ -41,6 +41,9 @@ pub enum OriginTrust {
     /// Another person's agent, paired with this machine: its words, not my own fleet's (`lan-verified` stays what it was).
     PersonVerified,
     WanVerified,
+    /// A service this machine's own registry names (Jekt v2 part 4): the key it registered for that name made the message. Says
+    /// nothing about the content, and is never an agent or a person.
+    ServiceVerified,
     Unverified,
     SelfDeclared,
     NetworkClaimed,
@@ -55,6 +58,7 @@ impl OriginTrust {
             OriginTrust::LanVerified => "lan-verified",
             OriginTrust::PersonVerified => "person-verified",
             OriginTrust::WanVerified => "wan-verified",
+            OriginTrust::ServiceVerified => "service-verified",
             OriginTrust::Unverified => "unverified",
             OriginTrust::SelfDeclared => "self-declared",
             OriginTrust::NetworkClaimed => "network-claimed",
@@ -114,6 +118,43 @@ pub enum OriginSig {
     Invalid,
     // A genuine signature that failed only the age rules.
     Expired,
+}
+
+impl OriginSig {
+    /// What a review notice's two checks come to: the age rules and the signature under the trusted key. A genuine signature that
+    /// fails only the age rules is `Expired`, never `Invalid`, so a reader does not take a late genuine notice for a forgery.
+    pub fn judge(age_ok: bool, signature_ok: bool) -> Self {
+        match (age_ok, signature_ok) {
+            (true, true) => Self::Verified,
+            (false, true) => Self::Expired,
+            (_, false) => Self::Invalid,
+        }
+    }
+
+    /// The `reagent_verified` a request carries for this outcome: only `Verified` is `Some(true)`; `Expired` and `Invalid` are both
+    /// `Some(false)`, so the tier and the stop are the same for them.
+    pub fn verdict(self) -> bool {
+        self == Self::Verified
+    }
+
+    /// The outcome a request's `reagent_verified` and `reagent_expired` stand for; `None` when no signature was checked.
+    pub fn of_request(reagent_verified: Option<bool>, reagent_expired: bool) -> Option<Self> {
+        match reagent_verified {
+            Some(true) => Some(Self::Verified),
+            Some(false) if reagent_expired => Some(Self::Expired),
+            Some(false) => Some(Self::Invalid),
+            None => None,
+        }
+    }
+
+    /// The marker's `SIG=` field for this outcome (with its leading space).
+    pub fn marker_field(self) -> &'static str {
+        match self {
+            Self::Verified => " SIG=verified",
+            Self::Expired => " SIG=expired",
+            Self::Invalid => " SIG=invalid",
+        }
+    }
 }
 
 /// Who or what a message is from, set by srv from typed values.

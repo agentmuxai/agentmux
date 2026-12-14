@@ -1,0 +1,79 @@
+{
+  "nodes": [
+    {
+      "id": "look",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "api",
+        "label": "Look the repository up",
+        "method": "GET",
+        "url": "https://api.github.com/repos/{{param.repo}}",
+        "headers": {
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "AgentMux-Drone"
+        }
+      }
+    },
+    {
+      "id": "found",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "condition",
+        "label": "Was it found?",
+        "expr": "{{look.status}} == 200"
+      }
+    },
+    {
+      "id": "yes",
+      "position": {
+        "x": 560,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Say it was found",
+        "to": "{{param.owner}}",
+        "body": "{{param.repo}} was found."
+      }
+    },
+    {
+      "id": "no",
+      "position": {
+        "x": 840,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "label": "Say it was not found",
+        "to": "{{param.owner}}",
+        "body": "{{param.repo}} was not found: GitHub answered {{look.status}}."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "look-found",
+      "source": "look",
+      "target": "found"
+    },
+    {
+      "id": "found-yes",
+      "source": "found",
+      "target": "yes",
+      "sourceHandle": "true"
+    },
+    {
+      "id": "found-no",
+      "source": "found",
+      "target": "no",
+      "sourceHandle": "false"
+    }
+  ]
+}

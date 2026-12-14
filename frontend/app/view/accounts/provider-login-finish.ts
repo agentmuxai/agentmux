@@ -108,11 +108,14 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
             s.setError(notStoredNotice(outcome === "inapp-no-keychain" ? "no-keychain" : "unfinished"));
             break;
         case "terminal-timeout":
-            s.setError("Opened a terminal window, but no login was detected within 5 minutes.");
+            s.setError("Opened the Sign in pane, but no login was detected within 5 minutes.");
+            break;
+        case "terminal-closed":
+            s.setError("The Sign in pane was closed before a login was detected. Try again.");
             break;
         case "terminal-unavailable":
             s.setError(
-                "Couldn't start a browser login or open a terminal window. The provider's CLI may also not be installed correctly (see the host log).",
+                "Couldn't start a browser login or open the Sign in pane. The provider's CLI may also not be installed correctly (see the host log).",
             );
             break;
     }

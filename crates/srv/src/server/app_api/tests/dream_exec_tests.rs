@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::server::app_api::{memory_read_impl, memory_write_impl};
+use crate::server::app_api::{memory_read_impl, memory_write_impl, SelfOwner};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{op, trigger, DreamOp};
 
@@ -269,4 +269,140 @@ async fn an_apply_and_a_reject_at_once_leave_the_files_and_the_state_agreeing() 
             other => panic!("the dream is {other}"),
         }
     }
+}
+
+// ---- passes that check themselves (SPEC_DREAMS_V2 §2) ----
+
+use crate::backend::storage::dreams::OpCheck;
+
+/// Record what the checks said of `four_ops`: the ids in `refused` were refused, the rest approved.
+fn checked(state: &AppState, refused: &[&str]) {
+    let checks: Vec<OpCheck> = ["o1", "o2", "o3", "o4"]
+        .iter()
+        .map(|id| if refused.contains(id) { OpCheck::refused(id, "checker", "the checker rejected it", "[]", "gpt-oss") } else { OpCheck::approved(id, "[]", "gpt-oss") })
+        .collect();
+    state.id_store.dream_checks_insert("d1", &checks).unwrap();
+}
+
+/// A `checking` dream: its operations recorded and its checks decided.
+fn checking_dream(refused: &[&str]) -> (tempfile::TempDir, AppState) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent(tmp.path());
+    seed(&state, &[("a.md", "A"), ("b.md", "B"), ("m.md", "M"), ("m__conflict_1.md", "M!")]);
+    let d = Dream::queued("d1", memory_kind::PERSONAL, AGENT, trigger::NIGHTLY, NOW);
+    state.id_store.dream_insert(&d).unwrap();
+    for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::CHECKING)] {
+        assert!(state.id_store.dream_move("d1", from, to, "", "", NOW).unwrap());
+    }
+    state.id_store.dream_ops_insert("d1", &four_ops()).unwrap();
+    checked(&state, refused);
+    (tmp, state)
+}
+
+#[tokio::test]
+async fn a_pass_that_passed_every_check_is_applied_on_its_own() {
+    let (_tmp, state) = checking_dream(&[]);
+    assert_eq!(dream_apply_checked_impl(&state, "d1", NOW).unwrap(), Ran::Done { steps: 5 });
+    let d = state.id_store.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::APPLIED, AUTO));
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A2"));
+}
+
+#[tokio::test]
+async fn a_refused_operation_is_left_alone_and_the_dream_is_partly_applied() {
+    let (_tmp, state) = checking_dream(&["o3"]);
+    assert_eq!(dream_apply_checked_impl(&state, "d1", NOW).unwrap(), Ran::Done { steps: 4 });
+    assert_eq!(dream_state(&state), dstate::PARTLY);
+    assert_eq!(read(&state, "b.md").as_deref(), Some("B"), "the refused removal did not run");
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A2"));
+    let ops = state.id_store.dream_ops("d1").unwrap();
+    assert!(ops[2].applied_version_id.is_empty(), "a refused operation is never noted as applied");
+    assert!(!ops[0].applied_version_id.is_empty());
+}
+
+#[tokio::test]
+async fn a_partly_applied_dream_can_be_reverted() {
+    let (_tmp, state) = checking_dream(&["o3"]);
+    dream_apply_checked_impl(&state, "d1", NOW).unwrap();
+    assert_eq!(dream_revert_impl(&state, "d1", "person", NOW + 1).unwrap(), Ran::Done { steps: 4 });
+    assert_eq!(dream_state(&state), dstate::REVERTED);
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A"));
+    assert_eq!(read(&state, "c.md"), None);
+    assert_eq!(read(&state, "b.md").as_deref(), Some("B"));
+    assert_eq!(read(&state, "m__conflict_1.md").as_deref(), Some("M!"));
+}
+
+#[tokio::test]
+async fn a_file_that_changed_since_the_pass_read_it_refuses_an_autonomous_pass() {
+    let (_tmp, state) = checking_dream(&[]);
+    memory_write_impl(&state, AGENT, "a.md", "A, edited meanwhile", None).unwrap();
+    assert_eq!(dream_apply_checked_impl(&state, "d1", NOW).unwrap(), Ran::Stale(vec!["a.md".into()]));
+    let d = state.id_store.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, dstate::REFUSED);
+    assert!(d.error.contains("a.md"), "{}", d.error);
+    assert_eq!(read(&state, "c.md"), None, "nothing was written");
+}
+
+#[tokio::test]
+async fn a_person_applying_a_ready_dream_skips_the_refused_operations_too() {
+    let (_tmp, state) = checking_dream(&["o1"]);
+    assert!(state.id_store.dream_move("d1", dstate::CHECKING, dstate::READY, "", "", NOW).unwrap());
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 4 });
+    assert_eq!(dream_state(&state), dstate::PARTLY);
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A"), "the refused rewrite did not run");
+}
+
+#[tokio::test]
+async fn a_dream_whose_every_operation_was_refused_has_nothing_to_apply() {
+    let (_tmp, state) = checking_dream(&["o1", "o2", "o3", "o4"]);
+    assert!(state.id_store.dream_move("d1", dstate::CHECKING, dstate::READY, "", "", NOW).unwrap());
+    assert!(dream_apply_impl(&state, "d1", "person", NOW).unwrap_err().contains("no operation"));
+    assert_eq!(dream_state(&state), dstate::READY);
+}
+
+#[tokio::test]
+async fn an_autonomous_apply_needs_a_checking_dream() {
+    let (_tmp, state) = seeded();
+    assert!(dream_apply_checked_impl(&state, "d1", NOW).unwrap_err().contains("not checking"));
+}
+
+#[tokio::test]
+async fn an_automatic_apply_that_fails_before_writing_ends_the_dream_failed_not_checking() {
+    let (_tmp, state) = checking_dream(&[]);
+    // A record apply cannot plan from: an operation it does not know.
+    let mut ops = four_ops();
+    ops[0].op = "bogus".into();
+    let d = Dream::queued("d2", memory_kind::PERSONAL, AGENT, trigger::NIGHTLY, NOW);
+    state.id_store.dream_insert(&d).unwrap();
+    for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::CHECKING)] {
+        assert!(state.id_store.dream_move("d2", from, to, "", "", NOW).unwrap());
+    }
+    for o in &mut ops {
+        o.id = format!("x-{}", o.id);
+    }
+    state.id_store.dream_ops_insert("d2", &ops).unwrap();
+    let checks: Vec<OpCheck> = ops.iter().map(|o| OpCheck::approved(&o.id, "[]", "gpt-oss")).collect();
+    state.id_store.dream_checks_insert("d2", &checks).unwrap();
+    assert!(dream_apply_checked_impl(&state, "d2", NOW).unwrap_err().contains("unknown operation"));
+    let after = state.id_store.dream_get("d2").unwrap().unwrap();
+    assert_eq!(after.state, dstate::FAILED);
+    assert!(after.error.contains("unknown operation"), "{}", after.error);
+    assert_eq!(read(&state, "c.md"), None, "nothing was written");
+}
+
+#[tokio::test]
+async fn an_automatic_apply_with_nothing_it_may_apply_ends_the_dream_failed() {
+    let (_tmp, state) = checking_dream(&["o1", "o2", "o3", "o4"]);
+    assert!(dream_apply_checked_impl(&state, "d1", NOW).unwrap_err().contains("no operation"));
+    assert_eq!(dream_state(&state), dstate::FAILED);
+}
+
+#[tokio::test]
+async fn a_flagged_operation_left_unchecked_in_review_mode_is_applied_by_the_person() {
+    // Review mode records a flagged operation as unchecked, not refused: the person who applies it decides.
+    let (_tmp, state) = seeded();
+    let unchecked: Vec<OpCheck> = ["o1", "o2", "o3", "o4"].iter().map(|id| OpCheck::unchecked(id, "flagged (risky:url): only a person applies it")).collect();
+    state.id_store.dream_checks_insert("d1", &unchecked).unwrap();
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 5 });
+    assert_eq!(dream_state(&state), dstate::APPLIED, "unchecked is not refused");
 }

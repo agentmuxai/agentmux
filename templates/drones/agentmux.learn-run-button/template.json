@@ -1,0 +1,35 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-run-button",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: start a drone with the Run button",
+  "description": "The smallest drone: one step, started by hand. Press Run and one message goes to the agent you name. Start here to see what a drone is.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

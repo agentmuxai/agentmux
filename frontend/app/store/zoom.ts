@@ -34,8 +34,11 @@ import { paneTabCapability } from "@/app/store/pane-tab-registry";
 import { getAllBlockComponentModelEntries, getBlockComponentModel, getFocusedBlockId } from "@/app/store/block-component-registry";
 import { MOS } from "@/app/store/global";
 import { fireAndForget } from "@/util/util";
+import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import { isModKey } from "@/util/platformutil";
-import { batch, createSignal, onCleanup, onMount } from "solid-js";
+import { batch, createEffect, createRoot, createSignal, onCleanup, onMount } from "solid-js";
 import { chromeZoomAtom, setChromeZoomSignal } from "./chrome-zoom";
 import { heldPaneZoom, holdPaneZoom, paneZoom, settlePaneZoom } from "./pane-zoom-local";
 import { captureZoomAnchor, lastPointer, type ZoomPoint } from "./zoom-anchor";
@@ -374,10 +377,31 @@ export function zoomPaneReset(): void {
 
 // ── Chrome zoom (title bar + status bar) ──────────────────────────
 
-// Kept in sessionStorage, so a reload of the window (a recycle, a version-skew
-// reload) keeps it, and an app restart starts at 100% as before
-// (docs/specs/SPEC_RENDERER_RECYCLE_WHEN_IDLE_2026_10_13.md §2).
+// Two places keep it. sessionStorage holds the window's own level, so a reload of the window (a recycle, a
+// version-skew reload) comes back at once, with no wait for settings
+// (docs/specs/SPEC_RENDERER_RECYCLE_WHEN_IDLE_2026_10_13.md section 2). The `window:zoom` setting holds the last level
+// the person set, in any window: a window that has none of its own (a new tab, a restart, an upgrade, a pool window)
+// starts there, so the level survives all of them. An app restart used to start at 100%; it no longer does.
 const CHROME_ZOOM_KEY = "agentmux:chrome-zoom";
+const CHROME_ZOOM_SETTING = "window:zoom";
+/** The steps of one gesture are saved once, this long after the last. */
+const SAVE_CHROME_ZOOM_DELAY_MS = 500;
+
+/** True from init until this window has a level of its own: the saved one still applies when settings arrive. */
+let followSavedChromeZoom = false;
+let stopFollowingSaved: (() => void) | null = null;
+let saveChromeZoomTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveChromeZoom(level: number): void {
+    if (saveChromeZoomTimer) clearTimeout(saveChromeZoomTimer);
+    saveChromeZoomTimer = setTimeout(() => {
+        saveChromeZoomTimer = null;
+        if (getSettingsKeyAtom(CHROME_ZOOM_SETTING)() === level) return;
+        fireAndForget(async () => {
+            await RpcApi.SetConfigCommand(TabRpcClient, { [CHROME_ZOOM_SETTING]: level } as SettingsType);
+        });
+    }, SAVE_CHROME_ZOOM_DELAY_MS);
+}
 
 function applyChromeZoomCSS(factor: number): void {
     // Only set --zoomfactor. Width compensation is pure CSS on every
@@ -402,6 +426,9 @@ export function chromeZoomOut(step: number = WHEEL_STEP): void {
 
 function showChromeZoom(clamped: number): void {
     wantedChromeZoom = null;
+    // The person's own level now: the saved one no longer applies to this window, and this one becomes the saved level.
+    followSavedChromeZoom = false;
+    saveChromeZoom(clamped);
     if (clamped === chromeZoomAtom()) return;
     setChromeZoomSignal(clamped);
     applyChromeZoomCSS(clamped);
@@ -452,10 +479,9 @@ function holdChromeZoomFrame(): void {
 }
 
 /**
- * The chrome zoom this window had before a reload, or the default. `fresh`
- * (a pool boot) forgets the stored value: a pool renderer keeps its
- * sessionStorage when a window is demoted back to it, and the next window
- * promoted from it is a different one.
+ * The chrome zoom this window had before a reload, else the last level the person saved (`window:zoom`, applied when
+ * settings arrive), else the default. `fresh` (a pool boot) forgets the stored value: a pool renderer keeps its
+ * sessionStorage when a window is demoted back to it, and the next window promoted from it is a different one.
  */
 export function initChromeZoom(opts?: { fresh?: boolean }): void {
     let stored = NaN;
@@ -471,6 +497,28 @@ export function initChromeZoom(opts?: { fresh?: boolean }): void {
     chromeZoomFrame = 0;
     setChromeZoomSignal(factor);
     applyChromeZoomCSS(factor);
+    followSavedChromeZoom = !Number.isFinite(stored);
+    followSavedLevel();
+}
+
+/** Until the window has a level of its own, takes the saved one as soon as settings have it. */
+function followSavedLevel(): void {
+    stopFollowingSaved?.();
+    stopFollowingSaved = null;
+    if (!followSavedChromeZoom) return;
+    stopFollowingSaved = createRoot((dispose) => {
+        const saved = getSettingsKeyAtom(CHROME_ZOOM_SETTING);
+        createEffect(() => {
+            const level = saved();
+            if (!followSavedChromeZoom || typeof level !== "number" || !Number.isFinite(level)) return;
+            followSavedChromeZoom = false;
+            const factor = clampZoom(level);
+            wantedChromeZoom = null;
+            setChromeZoomSignal(factor);
+            applyChromeZoomCSS(factor);
+        });
+        return dispose;
+    });
 }
 
 // ── Shared helpers ────────────────────────────────────────────────

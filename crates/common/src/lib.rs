@@ -36,6 +36,8 @@ pub mod ipc;
 pub mod jekt_files;
 pub mod jekt_local;
 pub mod jekt_sign;
+pub mod jekt_windows;
+pub mod message_terms;
 pub mod lan_firewall_rules;
 pub mod lan_install_binding;
 pub mod layout_intent;
@@ -67,6 +69,7 @@ pub mod pii_mask;
 pub mod quit_question;
 pub mod record_events;
 pub mod redact;
+pub mod sign_in;
 pub mod runtime_mode;
 pub mod test_offscreen;
 #[cfg(target_os = "macos")]
@@ -95,6 +98,9 @@ pub mod time;
 pub mod tls_provider;
 pub mod tokens;
 pub mod toolchain_path;
+pub mod external_env;
+pub mod fresh_path;
+pub mod open_url;
 pub mod update_manifest;
 pub mod user_path;
 pub mod win32;
@@ -102,7 +108,7 @@ pub mod x11_liveness;
 #[cfg(target_os = "linux")]
 pub mod xauthority;
 
-pub use cli::{make_cli_cmd, resolve_cli_spawn_target};
+pub use cli::{find_cli, find_on_path, make_cli_cmd, make_cli_cmd_in, make_cli_std_cmd, resolve_cli_spawn_target, resolve_cli_spawn_target_in};
 pub use data_paths::{
     ensure_history_link, isolated_auth_enabled, isolated_auth_reason,
     isolated_muxbus_reconnect_enabled, isolated_muxbus_reconnect_reason, isolated_settings_enabled,
@@ -118,10 +124,11 @@ pub use layout_types::{
     StackMovePosition,
 };
 pub use runtime_mode::{is_dev_build_exe, is_dev_self, RuntimeMode};
+pub use fresh_path::{effective_path, refresh_path, refreshed_path, Refreshed};
 #[cfg(unix)]
 pub use toolchain_path::refresh_login_path_cache;
 pub use toolchain_path::{
-    enrich_current_process_path, enrich_current_process_path_cached, looks_like_launchd_default,
+    enrich_current_process_path, enrich_current_process_path_cached, last_resolved_login_path, looks_like_launchd_default,
     resolve_login_path, EnrichOutcome, EnrichedPath, PathSource,
 };
 

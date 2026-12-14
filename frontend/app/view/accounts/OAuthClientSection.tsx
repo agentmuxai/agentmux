@@ -15,6 +15,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AccountOAuthClientInfo } from "@/types/rpc/AccountOAuthClientInfo";
 import { clientModeLabel } from "./oauth-account-state";
 import { byoSecretRequired, needsByo, type OAuthServiceInfo } from "./oauth-catalog";
+import { t } from "@/app/i18n/i18n";
 
 type ClientMode = "byo" | "workspace";
 
@@ -149,7 +150,7 @@ export function ConnectRow(props: {
         <>
             <OAuthClientSection client={props.client} />
             <Show when={props.unavailable}>
-                <div class="oauth-byo-note">ⓘ {props.label} isn't available in this version of AgentMux yet.</div>
+                <div class="oauth-byo-note">ⓘ {t("oauthClient.unavailable", { label: props.label })}</div>
             </Show>
             <div class="identity-key-actions">
                 <Show when={!props.unavailable}>
@@ -159,12 +160,12 @@ export function ConnectRow(props: {
                         disabled={props.busy || !props.client.state.loaded()}
                         onClick={props.onConnect}
                     >
-                        {props.busy ? "Starting…" : props.reconnect ? "Reconnect" : `Connect ${props.label}`}
+                        {props.busy ? t("oauthClient.starting") : props.reconnect ? t("oauthClient.reconnect") : t("oauthClient.connect", { label: props.label })}
                     </Button>
                 </Show>
                 <Show when={props.onCancel}>
                     <Button class="identity-btn identity-btn-secondary" onClick={() => props.onCancel?.()}>
-                        Cancel
+                        {t("oauthClient.cancel")}
                     </Button>
                 </Show>
             </div>
@@ -176,22 +177,22 @@ export function OAuthClientSection(props: { client: ReturnType<typeof createOAut
     const s = props.client.state;
     const v: ClientView = props.client.view;
     return (
-        <Show when={s.loaded()} fallback={<div class="oauth-waiting">Checking for a saved client…</div>}>
+        <Show when={s.loaded()} fallback={<div class="oauth-waiting">{t("oauthClient.checking")}</div>}>
             <Show when={v.error()}>
                 <div class="identity-form-error">{v.error()}</div>
             </Show>
             <Show when={v.saved() && !v.changing() && !v.svc.hidesClient && !v.builtinOnly}>
                 <div class="oauth-saved-client">
-                    <span>Using your saved client</span>
+                    <span>{t("oauthClient.usingSaved")}</span>
                     <code class="oauth-client-id">{s.info()?.clientId}</code>
                     <Pill>{clientModeLabel(s.info()?.mode)}</Pill>
                 </div>
                 <div class="identity-key-actions">
                     <Button density="compact" onClick={() => v.setChanging(true)}>
-                        Use a different client
+                        {t("oauthClient.useDifferent")}
                     </Button>
                     <Button density="compact" tone="danger" busy={v.forgetting()} onClick={() => v.forget()}>
-                        Forget this client
+                        {t("oauthClient.forget")}
                     </Button>
                 </div>
             </Show>
@@ -210,7 +211,7 @@ function ByoFields(props: { view: ClientView }): JSX.Element {
             <div class="oauth-byo-note">
                 <Show
                     when={svc.consoleSteps}
-                    fallback={<>ⓘ {svc.byoHint ?? "Supply your own OAuth app's client id."}</>}
+                    fallback={<>ⓘ {svc.byoHint ?? t("oauthClient.byoHint")}</>}
                 >
                     {(steps) => (
                         <ol class="oauth-steps">
@@ -228,33 +229,32 @@ function ByoFields(props: { view: ClientView }): JSX.Element {
                             openLink(svc.consoleUrl!);
                         }}
                     >
-                        Open developer console ↗
+                        {t("oauthClient.openConsole")}
                     </a>
                 </Show>
             </div>
             <Show when={svc.workspaceMode}>
                 <div class="identity-form-field">
-                    <label class="identity-form-label">Client type</label>
+                    <label class="identity-form-label">{t("oauthClient.clientType")}</label>
                     <SegmentedControl<ClientMode>
-                        ariaLabel="Client type"
+                        ariaLabel={t("oauthClient.clientType")}
                         density="compact"
                         value={v.mode()}
                         onChange={v.setMode}
                         options={[
-                            { value: "byo", label: "Your own client" },
-                            { value: "workspace", label: "Workspace internal" },
+                            { value: "byo", label: t("oauthClient.modeByo") },
+                            { value: "workspace", label: t("oauthClient.modeWorkspace") },
                         ]}
                     />
                 </div>
                 <Show when={v.mode() === "workspace"}>
                     <div class="oauth-waiting">
-                        An Internal app of your Workspace organization: no Google review, for people in your
-                        organization only.
+                        {t("oauthClient.workspaceNote")}
                     </div>
                 </Show>
             </Show>
             <div class="identity-form-field">
-                <label class="identity-form-label">Client ID</label>
+                <label class="identity-form-label">{t("oauthClient.clientId")}</label>
                 <TextInput
                     class="identity-input"
                     type="text"
@@ -265,21 +265,21 @@ function ByoFields(props: { view: ClientView }): JSX.Element {
             </div>
             <Show when={byoSecretRequired(svc)}>
                 <div class="identity-form-field">
-                    <label class="identity-form-label">Client secret</label>
+                    <label class="identity-form-label">{t("oauthClient.clientSecret")}</label>
                     <TextInput
                         class="identity-input"
                         type="password"
                         autocomplete="off"
                         value={v.clientSecret()}
                         onInput={(e) => v.setClientSecret(e.currentTarget.value)}
-                        placeholder="stored in your OS keychain — never in plaintext"
+                        placeholder={t("oauthClient.secretPlaceholder")}
                     />
                 </div>
             </Show>
             <Show when={v.saved()}>
                 <div class="identity-key-actions">
                     <Button density="compact" onClick={() => v.setChanging(false)}>
-                        Use the saved client
+                        {t("oauthClient.useSaved")}
                     </Button>
                 </div>
             </Show>

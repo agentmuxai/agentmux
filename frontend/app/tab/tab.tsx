@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { atoms } from "@/app/store/global";
 import { refocusNode } from "@/app/store/block-component-registry";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -17,7 +18,7 @@ import { flashElement, onActivityFlash } from "@/app/notification/activity-flash
 import { isLightThemeActive } from "../block/pane-identity";
 import { tabPaint, tabSample, type TabInk } from "../theme/paint";
 import { currentTabInk } from "./tab-ink";
-import { appliedWindowTheme } from "../store/window-appearance";
+import { settledWindowTheme } from "../store/window-appearance";
 import { slotOf } from "../theme/palette";
 import { ObjectService } from "../store/services";
 import { makeORef, useMuxObjectValue } from "../store/mos";
@@ -50,7 +51,7 @@ export function windowTabToneVars(hex: string, isLightTheme: boolean, ink?: TabI
 // theme's attribute is on the document.
 function windowTabToneNow(hex: string | null | undefined): Record<string, string> | undefined {
     if (!hex) return undefined;
-    appliedWindowTheme();
+    settledWindowTheme();
     return windowTabToneVars(hex, isLightThemeActive(), currentTabInk());
 }
 
@@ -77,17 +78,17 @@ const TabContextPanel = (props: TabContextPanelProps): JSX.Element => (
         onDismiss={() => props.onClose()}
     >
         <PaletteSwatches
-            label="Tab color"
+            label={t("tabMenu.color")}
             value={props.currentColor ?? null}
-            noneLabel="No color"
+            noneLabel={t("tabMenu.noColor")}
             sample={(slot) => tabSample(slot, isLightThemeActive(), currentTabInk())}
             onSelect={(slot) => props.onColorSelect(slot ? slot.hex : null)}
         />
         <div class="tab-context-actions">
             <UiButton density="compact" icon="pen" class="tab-context-btn" onClick={() => { props.onRename(); props.onClose(); }}>
-                Rename
+                {t("tabMenu.rename")}
             </UiButton>
-            <CloseButton size="sm" text="Close menu" class="tab-context-btn-close" onClick={() => props.onClose()} />
+            <CloseButton size="sm" text={t("tabMenu.closeMenu")} class="tab-context-btn-close" onClick={() => props.onClose()} />
         </div>
     </AnchoredPopover>
 );
@@ -310,9 +311,9 @@ function Tab(props: TabProps): JSX.Element {
                     <CloseButton
                         size="tab"
                         class="close"
-                        label="Close tab"
+                        label={t("tabItem.closeTab")}
                         tooltip={false}
-                        {...tip("Close Tab")}
+                        {...tip(t("tabItem.closeTip"))}
                         onClick={handleCloseClick}
                         onMouseDown={handleMouseDownOnClose}
                         draggable={false}

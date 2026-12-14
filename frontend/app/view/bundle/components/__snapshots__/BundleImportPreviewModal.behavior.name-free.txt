@@ -11,7 +11,7 @@
   <div class="modal-panel-body bundle-import-preview-body">
     <label class="bundle-import-field">
       <span class="bundle-import-field-label">
-        "Bundle name"
+        "Instruction set name"
       <input type="text" class="bundle-import-input" value="Release kit">
     <section class="bundle-import-section">
       <label class="bundle-import-checkbox-row">
@@ -158,7 +158,7 @@
       <h3 class="bundle-import-section-title">
         "Not imported: MCP servers"
       <div class="bundle-import-hint">
-        "Bundles don't carry MCP servers. Add these in Connectors and bind them to the agents that need them."
+        "Instruction sets don't carry MCP servers. Add these in Connectors and bind them to the agents that need them."
       <div class="bundle-import-checkbox-row">
         <span class="bundle-import-item-name">
           "github"

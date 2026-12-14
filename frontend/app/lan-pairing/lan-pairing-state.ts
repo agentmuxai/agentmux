@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// What the pairing panels (the Swarm's and Settings > Devices) read and do: the sessions, the pairings, the machines that tried to reach this one
+// What the pairing panels (the status bar's network panel and Settings > Devices) read and do: the sessions, the pairings, the machines that tried to reach this one
 // and the ones pinned before pairing existed, all from srv's one `lan_pairing` list, and the person's actions on them
 // (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4, 6, 8 and 10). Only the person's own window can make these
 // calls: the host relays them (the browser sends its own session), and an agent's key is refused.
@@ -23,6 +23,8 @@ export interface PairSession {
     person_id: string;
     name: string;
     host: string;
+    /** The other computer proved it holds this computer's account (a proof only that account has, not the public person id). */
+    same_account: boolean;
     mode: "type" | "compare";
     /** Set only where the person is meant to read it off this screen. */
     code: string | null;

@@ -38,7 +38,7 @@ chrono = "0.4"
 # the tree through chrono, so this adds nothing new.
 iana-time-zone = "0.1"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
-rusqlite = { version = "0.43", features = ["bundled", "backup", "blob"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "blob"] }
 # TypeScript type generation for the RPC bindings (backend/rpc/schema.rs, and
 # the export_bindings_rpc_schema test that feeds scripts/gen-rpc-stubs.mjs).
 # serde-json-impl gives serde_json::Value a TS impl (JsonValue), which
@@ -96,6 +96,7 @@ encoding_rs = "0.8"
 chardetng = "0.1"
 flate2 = "1"
 sha2 = "0.10"
+sha1 = "0.10"
 # Compressed frames of the shared transcript store
 # (SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md §4).
 zstd = "0.13"
@@ -122,6 +123,8 @@ calamine = { version = "0.39", default-features = false }
 lopdf = { version = "0.45", default-features = false }
 hex = "0.4"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+# The Jekt v2 envelope: canonical bytes, signing and verification (backend/jekt_v2.rs). A git revision until a release exists.
+jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "d3f9ad450c08bc54849a2004b9a316a96e5c9d15" }
 # X25519 for sealing a cloud file's key to its receiver (backend/jekt_seal.rs);
 # already in the build through ed25519-dalek.
 curve25519-dalek = { version = "5", default-features = false }
@@ -205,6 +208,10 @@ windows = { version = "0.61", features = [
     # The system's own file icons for the Files pane (backend/file_icons): the shell's image
     # lists by file type, their bitmaps, and the registry's file associations.
     "Win32_UI_Shell",
+    # The shell property that says whether the volume is BitLocker-encrypted,
+    # read without elevation (backend/disk_encryption.rs): the property key by
+    # name, and the shell item it is read from.
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
@@ -221,6 +228,8 @@ windows = { version = "0.61", features = [
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
+    # The file store's entries protected by DPAPI (identity/secret_dpapi.rs): CryptProtectData and CryptUnprotectData.
+    "Win32_Security_Cryptography",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",

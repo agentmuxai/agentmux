@@ -40,7 +40,7 @@ setTemplateMenu {"x":10,"y":20,"agent":{"id":"c1","name":"","slug":"c1","is_seed
         "Each card is a"
         <strong>
           "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
+        "(the CLI that runs the agent, e.g. Claude Code, Codex CLI) — you'll pick which"
         <strong>
           "model"
         "it uses next."
@@ -102,7 +102,7 @@ setTemplateMenu {"x":1,"y":2,"agent":{"id":"c1","name":"","slug":"","is_seeded":
         "Each card is a"
         <strong>
           "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
+        "(the CLI that runs the agent, e.g. Claude Code, Codex CLI) — you'll pick which"
         <strong>
           "model"
         "it uses next."
@@ -163,7 +163,7 @@ setTemplateMenu null
         "Each card is a"
         <strong>
           "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
+        "(the CLI that runs the agent, e.g. Claude Code, Codex CLI) — you'll pick which"
         <strong>
           "model"
         "it uses next."

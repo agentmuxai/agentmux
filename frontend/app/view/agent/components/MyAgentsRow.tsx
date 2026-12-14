@@ -10,6 +10,7 @@ import { Button, IconButton, Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { hasProcess } from "@/app/store/agent-runtime";
 import { DualProviderLogo } from "@/element/DualProviderLogo";
+import { ProviderLogo } from "@/element/ProviderLogo";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { formatTimeAgo } from "@/util/format-time";
 import { parseRuntimeKind } from "@/util/runtime-kind";
@@ -17,8 +18,9 @@ import clsx from "clsx";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-format";
 import { SeatTag } from "../../../agent-model/seat-tag";
-import { resolveEffectiveVendor } from "../providers/catalog";
-import { retiredProviderReason } from "../providers/retired-providers";
+import { retiredProviderReason, supersededProvider } from "../providers/retired-providers";
+import { iconInputForHarness } from "../pane-icon-input";
+import { runtimeModelFacts } from "../icon-facts";
 import { RemovedHarnessActions } from "./RemovedHarnessActions";
 import { AgentRuntimeChip } from "./AgentRuntimeChip";
 import { handoverDetail, handoverLabel } from "./my-agents-computer";
@@ -65,6 +67,7 @@ function createRowState(props: MyAgentsRowProps): RowState {
 export const MyAgentsRow = (props: MyAgentsRowProps): JSX.Element => {
     const s = createRowState(props);
     const { row } = s;
+    const runtime = () => s.list.runtimeOf?.(row.definition_id);
 
     return (
         <li
@@ -77,12 +80,24 @@ export const MyAgentsRow = (props: MyAgentsRowProps): JSX.Element => {
             }}
             data-definition-id={row.definition_id}
         >
-            <DualProviderLogo
-                harness={row.provider}
-                vendor={resolveEffectiveVendor(row.provider, row.model_vendor_base_url)}
-                size={40}
-                class="agent-recent-sessions-icon"
-            />
+            <Show
+                when={iconInputForHarness(
+                    runtime()?.provider || row.provider,
+                    runtimeModelFacts(runtime()),
+                    row.model_vendor_base_url
+                )}
+                fallback={<ProviderLogo provider={row.provider} size={40} class="agent-recent-sessions-icon" />}
+            >
+                {(input) => (
+                    <DualProviderLogo
+                        harness={input().harness}
+                        vendor={input().vendor}
+                        vendorLabel={input().modelText}
+                        size={40}
+                        class="agent-recent-sessions-icon"
+                    />
+                )}
+            </Show>
             <span class="agent-recent-sessions-body">
                 <span class="agent-recent-sessions-line1">
                     <RowEntry s={s} />
@@ -168,14 +183,14 @@ function RowBadges({ s }: { s: RowState }) {
                 )}
             </Show>
             <Show when={s.noPane()}>
-                <Tag class="agent-no-pane-tag">no pane</Tag>
+                <Tag class="agent-no-pane-tag">{t("myAgentsList.noPane")}</Tag>
             </Show>
             <Show when={s.isActive()}>
                 <Tooltip
                     content={s.openWhere().charAt(0).toUpperCase() + s.openWhere().slice(1)}
                     divClassName="agent-active-badge-anchor"
                 >
-                    <span class="agent-active-badge" aria-label="Active" />
+                    <span class="agent-active-badge" aria-label={t("myAgentsList.active")} />
                 </Tooltip>
             </Show>
             <Show when={parseRuntimeKind(row.agent_type) !== undefined}>
@@ -232,6 +247,9 @@ function RowDetails({ s }: { s: RowState }) {
             <Show when={retiredProviderReason(row.provider)}>
                 <RemovedHarnessActions agentId={row.definition_id} name={row.instance_name || row.definition_name} />
             </Show>
+            <Show when={supersededProvider(row.provider)}>
+                {(replacedBy) => <RemovedHarnessActions agentId={row.definition_id} name={row.instance_name || row.definition_name} replacedBy={replacedBy()} />}
+            </Show>
             <Show
                 when={row.preview}
                 fallback={
@@ -246,8 +264,7 @@ function RowDetails({ s }: { s: RowState }) {
             <Show when={row.node_count > 0}>
                 <span class="agent-recent-sessions-line3">
                     <span class="agent-recent-sessions-nodes">
-                        {row.node_count} message
-                        {row.node_count === 1 ? "" : "s"}
+                        {t("myAgentsList.messages", { count: row.node_count })}
                     </span>
                 </span>
             </Show>
@@ -268,19 +285,19 @@ function RowTimestamps({ s }: { s: RowState }) {
         <span class="agent-recent-sessions-timestamps">
             <Show when={row.has_snapshot && row.started_at > 0 && row.last_active_at > row.started_at}>
                 <span class="agent-recent-sessions-ts">
-                    <span class="agent-recent-sessions-ts-label">Last Active</span>
+                    <span class="agent-recent-sessions-ts-label">{t("myAgentsList.lastActive")}</span>
                     <span class="agent-recent-sessions-ts-value">{formatTimeAgo(row.last_active_at, props.now())}</span>
                 </span>
             </Show>
             <Show when={row.started_at > 0}>
                 <span class="agent-recent-sessions-ts">
-                    <span class="agent-recent-sessions-ts-label">Last Launch</span>
+                    <span class="agent-recent-sessions-ts-label">{t("myAgentsList.lastLaunch")}</span>
                     <span class="agent-recent-sessions-ts-value">{formatTimeAgo(row.started_at, props.now())}</span>
                 </span>
             </Show>
             <Show when={row.agent_created_at > 0}>
                 <span class="agent-recent-sessions-ts">
-                    <span class="agent-recent-sessions-ts-label">Created</span>
+                    <span class="agent-recent-sessions-ts-label">{t("myAgentsList.created")}</span>
                     <span class="agent-recent-sessions-ts-value">
                         {formatTimeAgo(row.agent_created_at, props.now())}
                     </span>
@@ -298,7 +315,7 @@ function RowChevron({ s }: { s: RowState }) {
     return (
         <IconButton
             icon="chevron-down"
-            label={`Actions for ${row.instance_name || row.definition_name}`}
+            label={t("myAgentsList.actionsFor", { name: row.instance_name || row.definition_name })}
             tooltip={false}
             density="compact"
             class={clsx("agent-recent-sessions-menu-toggle", props.isExpanded() && "is-open")}

@@ -15,6 +15,7 @@ import { InputHistorySearch } from "./InputHistorySearch";
 import { acceptCompletion, composerUndoItems, handleInput, setComposerValue, updateAutocomplete } from "./composer-actions";
 import { handleKeyDown } from "./composer-keys";
 import type { AgentFooterProps, AgentFooterState } from "./agent-footer-state";
+import { t } from "@/app/i18n/i18n";
 
 /** The attachment tray, the send hint, the history search and the slash dropdown, above the textarea. */
 export function FooterOverlays(props: { s: AgentFooterState }): JSX.Element {
@@ -60,7 +61,7 @@ export function FooterTextarea(props: { s: AgentFooterState }): JSX.Element {
     return (
         <textarea
             ref={s.setTextarea} data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field"
-            class={`agent-input${s.isBangCmd() ? " bang-command" : ""}`} aria-label="Message the agent"
+            class={`agent-input${s.isBangCmd() ? " bang-command" : ""}`} aria-label={t("agentFooter.messageAria")}
             placeholder={s.placeholder()}
             spellcheck={false}
             onKeyDown={(e) => handleKeyDown(c, e)}

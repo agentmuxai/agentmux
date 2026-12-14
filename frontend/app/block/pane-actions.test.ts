@@ -35,8 +35,6 @@ const termBlock = { oid: "b1", meta: { view: "term" } } as unknown as Block;
 const agentBlock = { oid: "b2", meta: { view: "agent" } } as unknown as Block;
 
 const opts = (over: Record<string, unknown> = {}) => ({
-    magnified: false,
-    onMagnifyToggle: () => {},
     onClose: () => {},
     ...over,
 });
@@ -45,6 +43,13 @@ const opts = (over: Record<string, unknown> = {}) => ({
 const shape = (items: ContextMenuItem[]) => items.map((i) => (i.type === "separator" ? "-" : i.label));
 
 const ALL_SECTIONS: PaneMenuSection[] = ["clipboard", "split", "magnify", "close", "inspect"];
+
+describe("buildPaneContextMenu — what the menu does not offer", () => {
+    it("has no Dock Left / Dock Right and no Magnify Pane: those are on the keyboard, the palette and the control bar", () => {
+        const labels = shape(buildPaneContextMenu(termBlock, opts({ inspectAt: { x: 1, y: 2 } })));
+        for (const gone of ["Dock Left", "Dock Right", "Magnify Pane", "Un-Magnify Pane"]) expect(labels).not.toContain(gone);
+    });
+});
 
 describe("buildPaneContextMenu — baseline (no omit)", () => {
     it("term pane, with Inspect", () => {
@@ -56,7 +61,6 @@ describe("buildPaneContextMenu — baseline (no omit)", () => {
             "Split Right",
             "Split Down",
             "-",
-            "Magnify Pane",
             "Close Pane",
             "-",
             "Inspect Element",
@@ -67,7 +71,7 @@ describe("buildPaneContextMenu — baseline (no omit)", () => {
         devMode.on = false;
         try {
             const menu = buildPaneContextMenu(termBlock, opts({ inspectAt: { x: 1, y: 2 } }));
-            expect(shape(menu)).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "-", "Magnify Pane", "Close Pane"]);
+            expect(shape(menu)).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "-", "Close Pane"]);
             const only = buildPaneContextMenu(termBlock, opts({ inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["clipboard", "split", "magnify", "close"]) }));
             expect(shape(only)).toEqual([]);
         } finally {
@@ -75,17 +79,9 @@ describe("buildPaneContextMenu — baseline (no omit)", () => {
         }
     });
 
-    it("agent pane has no Paste; magnified pane offers Un-Magnify; no inspectAt means no Inspect", () => {
-        const menu = buildPaneContextMenu(agentBlock, opts({ magnified: true }));
-        expect(shape(menu)).toEqual([
-            "Copy",
-            "-",
-            "Split Right",
-            "Split Down",
-            "-",
-            "Un-Magnify Pane",
-            "Close Pane",
-        ]);
+    it("agent pane has no Paste; no inspectAt means no Inspect", () => {
+        const menu = buildPaneContextMenu(agentBlock, opts());
+        expect(shape(menu)).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Close Pane"]);
     });
 });
 
@@ -99,37 +95,31 @@ describe("buildPaneContextMenu — icons (SPEC_CONTEXT_MENU_ICONS_2026_10_25.md 
             Paste: "paste",
             "Split Down": "table-rows",
             "Split Right": "table-columns",
-            "Magnify Pane": "regular@window-maximize",
             "Close Pane": "xmark",
             "Inspect Element": "bug",
         });
-    });
-
-    it("swaps the Magnify icon when the pane is magnified", () => {
-        const menu = buildPaneContextMenu(agentBlock, opts({ magnified: true }));
-        expect(icons(menu)["Un-Magnify Pane"]).toBe("regular@window-restore");
     });
 });
 
 describe("buildPaneContextMenu — omit", () => {
     it("omitting only Copy keeps Paste: the header menu has no selection to copy", () => {
         const menu = buildPaneContextMenu(termBlock, opts({ omit: new Set<PaneMenuSection>(["copy"]) }));
-        expect(shape(menu)).toEqual(["Paste", "-", "Split Right", "Split Down", "-", "Magnify Pane", "Close Pane"]);
+        expect(shape(menu)).toEqual(["Paste", "-", "Split Right", "Split Down", "-", "Close Pane"]);
         const agent = buildPaneContextMenu(agentBlock, opts({ omit: new Set<PaneMenuSection>(["copy"]) }));
-        expect(shape(agent)).toEqual(["Split Right", "Split Down", "-", "Magnify Pane", "Close Pane"]);
+        expect(shape(agent)).toEqual(["Split Right", "Split Down", "-", "Close Pane"]);
     });
 
-    it("drops Clipboard and Split, keeping Magnify/Close/Inspect grouped correctly", () => {
+    it("drops Clipboard and Split, keeping Close/Inspect grouped correctly", () => {
         const menu = buildPaneContextMenu(
             agentBlock,
             opts({ inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["clipboard", "split"]) })
         );
-        expect(shape(menu)).toEqual(["Magnify Pane", "Close Pane", "-", "Inspect Element"]);
+        expect(shape(menu)).toEqual(["Close Pane", "-", "Inspect Element"]);
     });
 
     it("omitting only Split leaves no dangling separator", () => {
         const menu = buildPaneContextMenu(agentBlock, opts({ omit: new Set<PaneMenuSection>(["split"]) }));
-        expect(shape(menu)).toEqual(["Copy", "-", "Magnify Pane", "Close Pane"]);
+        expect(shape(menu)).toEqual(["Copy", "-", "Close Pane"]);
     });
 
     it("omitting everything yields an empty menu", () => {
@@ -149,6 +139,38 @@ describe("buildPaneContextMenu — omit", () => {
                 expect(s[i] === "-" && s[i - 1] === "-", label).toBe(false);
             }
         }
+    });
+});
+
+describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conversation)", () => {
+    const pin = [{ label: "Pin to window tab" }] as ContextMenuItem[];
+    const tail = [{ label: "More" }] as ContextMenuItem[];
+
+    it("without a tail, Pin sits among the pane actions, as it always did", () => {
+        const s = shape(buildPaneContextMenu(termBlock, opts({ pinItems: pin })));
+        expect(s).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "-", "Pin to window tab", "Close Pane"]);
+    });
+
+    it("with a tail, Pin is directly above it as the menu's last two rows, and Close can be left out", () => {
+        const s = shape(
+            buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, onMinimizeToHeader: () => {}, omit: new Set<PaneMenuSection>(["close"]) }))
+        );
+        expect(s).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Minimize to Header", "-", "Pin to window tab", "More"]);
+    });
+
+    it("keeps More the very last row, below Inspect Element", () => {
+        const s = shape(buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["close"]) })));
+        expect(s.slice(-4)).toEqual(["Inspect Element", "-", "Pin to window tab", "More"]);
+    });
+
+    it("`magnify` drops Minimize to Header, and no separator is left before Close Pane", () => {
+        const withMinimize = (omit: PaneMenuSection[]) => shape(buildPaneContextMenu(agentBlock, opts({ onMinimizeToHeader: () => {}, omit: new Set(omit) })));
+        expect(withMinimize([])).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Minimize to Header", "Close Pane"]);
+        expect(withMinimize(["magnify"])).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Close Pane"]);
+    });
+
+    it("a pane that can't be pinned (no pin rows) still ends with the tail", () => {
+        expect(shape(buildPaneContextMenu(agentBlock, opts({ tail, omit: new Set<PaneMenuSection>(["clipboard", "split", "magnify", "close"]) })))).toEqual(["More"]);
     });
 });
 

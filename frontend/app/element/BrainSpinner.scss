@@ -4,9 +4,11 @@
 @use "../mixins.scss";
 @use "logo-flip";
 
-// The loading animation: each of the four blocks flips on its own axis, with a short wind-up first. The stops are generated
-// (scripts/gen-logo-flip.mjs makes _logo-flip.scss and the same animation in index.html's #startup-loading); keep them in
-// sync by running that script, which a test checks.
+// The mark is fixed: its normal colours at full opacity, nothing moving. The loading animation, each of the four blocks
+// flipping on its own axis with a short wind-up first, is `.is-flipping` (BrainSpinner's `flip` prop), which only the
+// window-tab switch cover sets; the startup splash draws the same turn in index.html. The stops are generated
+// (scripts/gen-logo-flip.mjs makes _logo-flip.scss and the splash's copy); keep them in sync by running that script,
+// which a test checks.
 
 .brain-spinner {
     @include mixins.flex-center;
@@ -14,8 +16,21 @@
     height: 100%;
 
     svg {
-        width: 64px;
-        height: 64px;
+        // Fits the box the spinner was given, up to the normal 64px: a spinner in a small slot (the browser bar's 20px mark,
+        // a chip or a row) keeps its mark inside that slot and centred, instead of drawing a 64px mark that spills over
+        // whatever surrounds it (task #49770: a pane's sleep card was showing the mark at the pane's left edge, over its
+        // text, because its 18px slot held the 64px mark). In a pane-sized cover the box is the pane, so the mark stays
+        // 64px as before.
+        width: 100%;
+        height: 100%;
+        max-width: 64px;
+        max-height: 64px;
+        opacity: 1;
+        overflow: hidden;
+    }
+
+    // The turning mark (the window-tab switch cover only).
+    &.is-flipping svg {
         opacity: 0.9;
         // A block turning in perspective reaches past its resting box for a moment; the svg does not crop it.
         overflow: visible;

@@ -7,7 +7,7 @@ ListBundlesCommand
   - Review kit / Reviews / claude {ui-card bundle-card}
 -- the blank bundle
   showing: detail
-  back: "Bundles"
+  back: "Instruction sets"
   readonly: Blank | ignored for blank | -
   instructions: (none) / 0 characters
   actions: - skills=-
@@ -19,13 +19,13 @@ ListBundlesCommand
   - Review kit / Reviews / claude {ui-card bundle-card}
 -- the global bundle
   showing: detail
-  back: "Bundles"
+  back: "Instruction sets"
   readonly: Global kit | For all | GlobalInjected into all agents at launch — injected into every agent at launch
   instructions: Be kind / 7 characters
   actions: Edit | Delete skills=skills for g1
 -- a normal bundle
   showing: detail
-  back: "Bundles"
+  back: "Instruction sets"
   readonly: Review kit | Reviews | -
   instructions: Review it / 9 characters
   actions: Edit | Delete skills=skills for b1

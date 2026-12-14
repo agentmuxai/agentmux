@@ -80,7 +80,7 @@ export function NavButtons(props: {
                     openMenuAt(
                         [
                             {
-                                label: "Set this page as Home",
+                                label: t("browserNav.setHome"),
                                 icon: MENU_ICON.home,
                                 enabled: !!model.urlAtom() && model.urlAtom() !== browserStartPageAtom(),
                                 click: () => void props.setCurrentAsStartPage(),
@@ -273,8 +273,11 @@ export function AddressInput(props: {
  * shift while a page loads) and the mark fades in and out with the model's loading flag.
  */
 export function LoadMark(props: { model: BrowserViewModel }): JSX.Element {
+    const loading = (): boolean => props.model.loadingAtom() || props.model.answeringAtom();
+    // The mark is the fixed logo, never turning: the turn cost a style recalculation per frame while a page loaded, and only
+    // the startup splash and the window-tab switch cover turn it (#49953).
     return (
-        <div class="browser-load-mark" classList={{ "is-loading": props.model.loadingAtom() || props.model.answeringAtom() }} aria-hidden="true">
+        <div class="browser-load-mark" classList={{ "is-loading": loading() }} aria-hidden="true">
             <BrainSpinner />
         </div>
     );

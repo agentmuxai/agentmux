@@ -168,7 +168,7 @@ fn a_drone_action_needs_a_drone_and_takes_no_other_field() {
     let mut ok = with(example(), "/action", json!({ "kind": "drone", "drone_id": "d-1" }));
     ok["policy"] = json!({ "overlap": "skip" });
     let def = JobDefinition::parse(&ok, create()).unwrap();
-    assert_eq!(def.action, Action::Drone { drone_id: "d-1".into() });
+    assert_eq!(def.action, Action::Drone { drone_id: "d-1".into(), run_on: None });
     assert!(def.action.starts_an_agent(), "a drone can run Agent blocks: the caps and the 15-minute floor apply");
     // The example's policy asks for retries, which a drone run can't have yet.
     let drone = with(example(), "/action", json!({ "kind": "drone", "drone_id": "d-1" }));
@@ -316,4 +316,32 @@ fn the_published_schema_matches_the_definition() {
     assert_eq!(keys("/$defs/policy/properties"), sorted(POLICY_KEYS));
     assert_eq!(keys("/$defs/caps/properties"), sorted(CAPS_KEYS));
     assert_eq!(schema["$defs"]["policy"]["properties"]["retries"]["maximum"], 3);
+}
+
+fn drone_on(run_on: Value, owner: &str) -> Value {
+    let mut job = with(example(), "/action", json!({ "kind": "drone", "drone_id": "d-1", "run_on": run_on }));
+    job["policy"] = json!({ "overlap": "skip" });
+    with(job, "/owner", json!(owner))
+}
+
+/// A drone action can run on another machine, by name or by operating system, when an agent owns the job to sign for it.
+#[test]
+fn a_drone_action_can_run_on_another_machine_by_name_or_operating_system() {
+    let by_name = JobDefinition::parse(&drone_on(json!({ "host": "charlie" }), "agent-uid-1"), create()).unwrap();
+    assert_eq!(by_name.action, Action::Drone { drone_id: "d-1".into(), run_on: Some(RunOn { host: "charlie".into(), label: String::new() }) });
+    let by_os = JobDefinition::parse(&drone_on(json!({ "label": "os:linux" }), "agent-uid-1"), create()).unwrap();
+    assert_eq!(by_os.action, Action::Drone { drone_id: "d-1".into(), run_on: Some(RunOn { host: String::new(), label: "os:linux".into() }) });
+    // It is written back as it was read, and an action without it writes no key.
+    assert_eq!(serde_json::to_value(&by_name.action).unwrap()["run_on"], json!({ "host": "charlie" }));
+    let local = serde_json::to_value(Action::Drone { drone_id: "d-1".into(), run_on: None }).unwrap();
+    assert!(local.get("run_on").is_none(), "{local}");
+}
+
+#[test]
+fn a_run_on_needs_exactly_one_target_and_an_agent_owner() {
+    assert!(refused(drone_on(json!({}), "agent-uid-1")).contains("needs a host or a label"));
+    assert!(refused(drone_on(json!({ "host": "charlie", "label": "os:linux" }), "agent-uid-1")).contains("not both"));
+    assert!(refused(drone_on(json!({ "label": "tag:nightly" }), "agent-uid-1")).contains("os:<windows|macos|linux>"));
+    assert!(refused(drone_on(json!({ "label": "os:" }), "agent-uid-1")).contains("os:<windows|macos|linux>"));
+    assert!(refused(drone_on(json!({ "host": "charlie" }), "")).contains("owner to be an agent"));
 }

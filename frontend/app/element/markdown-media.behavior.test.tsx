@@ -38,6 +38,9 @@ vi.mock("@/app/element/local-media", async () => {
             log(`fetchMediaBlob ${path} max=${opts?.maxBytes} type=${opts?.type} aborted=${opts?.signal?.aborted}`),
             h.blob()
         ),
+        fetchMediaBlobResult: (path: string, opts: { maxBytes?: number; type?: string; signal?: AbortSignal }) =>
+            (log(`fetchMediaBlob ${path} max=${opts?.maxBytes} type=${opts?.type} aborted=${opts?.signal?.aborted}`),
+            Promise.resolve({ blob: h.blob(), etag: null, notModified: false })),
         describeMediaError: (el: HTMLMediaElement | undefined) => `media error on ${el?.tagName?.toLowerCase()}`,
     };
 });
@@ -66,6 +69,7 @@ vi.mock("@/element/ui", () => ({
 }));
 
 import { MarkdownImg } from "./markdown-media";
+import { __resetImageBlobCache } from "./markdown-media-images";
 
 const SNAP = (name: string) => `./__snapshots__/markdown-media.behavior.${name}.txt`;
 const snapshot = (name: string) => expect(T.join("\n") + "\n").toMatchFileSnapshot(SNAP(name));
@@ -135,6 +139,7 @@ function mount(src: string) {
 
 beforeEach(() => {
     T.length = 0;
+    __resetImageBlobCache();
     urls = 0;
     h.io = null;
     h.range = async () => ({ blob: blobOf(8), total: 5_000_000 });

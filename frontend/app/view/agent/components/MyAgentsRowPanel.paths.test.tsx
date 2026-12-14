@@ -49,6 +49,9 @@ vi.mock("./AgentBundlesTab", () => ({
         </div>
     ),
 }));
+vi.mock("./MyAgentsAdvancedView", () => ({
+    MyAgentsAdvancedView: (p: { row: { definition_id: string } }) => <div data-testid="advanced-view" data-agent-id={p.row.definition_id} />,
+}));
 vi.mock("./AgentEnvPanel", () => ({
     AgentEnvPanel: (p: { agentId: string; agentName: string; draft: { tag: string }; onClose?: () => void }) => (
         <div data-testid="env-editor" data-agent-id={p.agentId} data-agent-name={p.agentName} data-draft={p.draft.tag}>
@@ -116,6 +119,7 @@ function mount(opts: Setup = {}) {
         seatFormOf: vi.fn((id: string) => ({ tag: `seat-form:${id}` })),
         envDraftOf: vi.fn((id: string) => ({ tag: `env-draft:${id}` })),
         setOpenMenuId: vi.fn(),
+        openSubView: vi.fn(),
         getRenameState: vi.fn(() => rename()),
         setRenameState: vi.fn((_id: string, state: RenameState | null) => setRename(state)),
         getForkState: vi.fn(() => fork()),
@@ -182,7 +186,8 @@ describe("MyAgentsRowPanel: the frame", () => {
             [{ rename: { label: "n", loading: false, error: null } }, "rename", "Rename"],
             [{ fork: { kind: "naming", label: "s", loading: false, error: null } }, "fork-name", "New session"],
             [{ sub: { id: ID, kind: "seat" } }, "seat", "Seat"],
-            [{ sub: { id: ID, kind: "bundles" } }, "bundles", "Bundles"],
+            [{ sub: { id: ID, kind: "advanced" } }, "advanced", "Advanced"],
+            [{ sub: { id: ID, kind: "bundles" } }, "bundles", "Instruction sets"],
             [{ sub: { id: ID, kind: "env" } }, "env", "Environment"],
             [{ sub: { id: ID, kind: "delete" } }, "delete", "Delete"],
         ];
@@ -533,15 +538,22 @@ describe("MyAgentsRowPanel: Seat, Bundles and Environment", () => {
         expect(panels.setOpenMenuId).toHaveBeenCalledWith(ID);
     });
 
-    it("opens the Bundles tab for the agent", () => {
-        const { panels } = mount({ sub: { id: ID, kind: "bundles" } });
+    it("opens the Advanced view for the agent", () => {
+        mount({ sub: { id: ID, kind: "advanced" } });
+        expect(screen.getByTestId("advanced-view")).toHaveAttribute("data-agent-id", ID);
+        expect(screen.queryByTestId("bundles-editor")).toBeNull();
+    });
+
+    it("opens the instruction sets tab for the agent, and goes back to Advanced from it", () => {
+        const { panels, row } = mount({ sub: { id: ID, kind: "bundles" } });
         const editor = screen.getByTestId("bundles-editor");
         expect(editor).toHaveAttribute("data-agent-id", ID);
         expect(editor.parentElement).toHaveClass("agent-row-panel-embed");
         expect(screen.queryByTestId("seat-editor")).toBeNull();
         fireEvent.click(screen.getByTestId("bundles-editor-close"));
-        expect(panels.closePanels).toHaveBeenCalledWith();
-        expect(panels.setOpenMenuId).toHaveBeenCalledWith(ID);
+        expect(panels.openSubView).toHaveBeenLastCalledWith(row, "advanced");
+        fireEvent.click(screen.getByTestId("frame-back"));
+        expect(panels.openSubView).toHaveBeenLastCalledWith(row, "advanced");
     });
 
     it("opens the Environment editor for the agent, with its draft kept by id", () => {
@@ -564,7 +576,7 @@ describe("MyAgentsRowPanel: the delete confirmation", () => {
         mount({ sub: { id: ID, kind: "delete" } });
         const confirm = screen.getByTestId("agent-delete-confirm");
         expect(confirm.querySelector(".agent-row-panel-note")?.textContent?.replace(/\s+/g, " ")).toBe(
-            "This permanently deletes the agent and its credentials, skills, and activity history. Its bundle and any manually-saved transcripts are not affected. This cannot be undone."
+            "This permanently deletes the agent and its credentials, skills, and activity history. Its instruction set and any manually-saved transcripts are not affected. This cannot be undone."
         );
         const yes = within(confirm).getByTestId("agent-delete-confirm-yes");
         expect(yes).toHaveTextContent("Delete Nickname");

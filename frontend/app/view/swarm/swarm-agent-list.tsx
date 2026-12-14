@@ -22,6 +22,7 @@ import { collectClearableRows, type AgentTreeNode, type SwarmViewModel } from ".
 import type { SwarmOrderItem } from "./swarm-order";
 import { useSwarmOrder } from "./swarm-order-hold";
 import { LOCAL_PART_ID, localPartLabel, partsByOrigin } from "./swarm-origin-parts";
+import { stableAgentTree } from "./swarm-node-identity";
 import { NeedsNewerNotes } from "./swarm-needs-newer";
 import { remoteChip, remoteRows, remoteSections, type RemoteRow } from "./swarm-remote";
 import { agentsWithoutRow } from "./swarm-runtime";
@@ -87,7 +88,10 @@ export function useSwarmAgents(model: SwarmViewModel, ctx: PaneTabHostContext): 
     let last: Listing = NOTHING_LISTED;
     const listing = createFrameMemo<Listing>(() => {
         if (ctx.visibility() !== "active") return last;
-        last = oneRowPerAgent(model.buildTree());
+        const built = oneRowPerAgent(model.buildTree());
+        // A rebuild for one agent's event leaves every other row's node object alone, so those rows
+        // do not re-run their memos and effects on each frame while panes stream (swarm-node-identity.ts, #49720).
+        last = { rows: stableAgentTree(last.rows, built.rows), hidden: built.hidden };
         selectTrace.rebuilt();
         return last;
     });

@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { Button } from "@/element/button";
 import { TextInput } from "@/app/element/ui";
 import { Markdown } from "@/element/markdown";
@@ -166,7 +167,7 @@ const UserInputModal = (props: UserInputProps) => {
             onClose={() => sendErrResponse(s)}
             size="md"
         >
-            <ModalHeader title={`${props.title} (${s.countdown()}s)`} />
+            <ModalHeader title={t("userInput.title", { title: props.title, seconds: s.countdown() })} />
             <ModalBody>
                 <div class="userinput-body">
                     <QueryText s={s} />
@@ -176,10 +177,10 @@ const UserInputModal = (props: UserInputProps) => {
             </ModalBody>
             <ModalFooter>
                 <Button onClick={() => negativeResponse(s)}>
-                    {props.cancellabel ?? "Cancel"}
+                    {props.cancellabel ?? t("userInput.cancel")}
                 </Button>
                 <Button onClick={() => submit(s)}>
-                    {props.oklabel ?? "Ok"}
+                    {props.oklabel ?? t("userInput.ok")}
                 </Button>
             </ModalFooter>
         </Modal>

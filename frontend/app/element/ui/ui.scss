@@ -564,8 +564,17 @@
     line-height: var(--leading-normal);
 }
 
+// Two sizes, as in the tips written with a title (anchored-popover.scss): the title bold and larger, the explanation
+// a step smaller in the secondary colour.
 .ui-field-tip-title {
-    font-weight: var(--font-weight-medium);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+// With no title the description is the tip's one line, in the main colour.
+.ui-field-tip-title + .ui-field-tip-text {
+    margin-top: var(--space-1);
+    color: var(--secondary-text-color);
 }
 
 // ── TextInput / NumberInput / Select ────────────────────────────────────────

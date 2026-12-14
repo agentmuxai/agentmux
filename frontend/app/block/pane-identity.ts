@@ -10,7 +10,7 @@
 
 import { isLightTheme } from "@/app/menu/base-menus";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
-import { currentWindowTheme } from "@/app/store/window-appearance";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { identitySlot, paneRoleColor, type PaneColorRole } from "./pane-color-scheme";
 import type { PaletteSlot } from "@/app/theme/palette";
 import { getPaneTab, type PaneTabManifest } from "@/app/store/pane-tab-registry";
@@ -130,8 +130,8 @@ export function widgetRoleColor(
     return color === undefined ? undefined : paneRoleColor(...colorArgs(color), isLightTheme, role);
 }
 
-/** Whether the current theme is a light one. Reactive. */
+/** Whether the current theme is a light one. Reactive; flips once the theme has settled after its paint. */
 export function isLightThemeActive(): boolean {
-    const themeId = currentWindowTheme();
+    const themeId = settledWindowTheme();
     return isLightTheme(themeId);
 }

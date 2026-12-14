@@ -4,10 +4,10 @@
 // The pure parts of Settings, Agents on sites: how a row says what it
 // covers, and which powers a row's checkboxes offer.
 
-import { LATE_PROMPT_LIMIT, siteLabel } from "@/app/view/browser/bypass";
+import { latePromptLimit, siteLabel } from "@/app/view/browser/bypass";
 import type { BrowserGrantsResult } from "@/types/rpc/BrowserGrantsResult";
 
-export { LATE_PROMPT_LIMIT };
+export { latePromptLimit };
 
 /**
  * srv's list with every field the screen reads present. An srv older than this build (an upgrade in

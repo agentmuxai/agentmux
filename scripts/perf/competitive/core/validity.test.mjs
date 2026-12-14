@@ -20,6 +20,11 @@ describe("invalidReasons", () => {
         expect(invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 1200, t3Ms: 1500, t4Ms: 1000 } }))).toEqual([]);
         expect(invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 1200, t3Ms: 1500, t4Ms: 800 } }))).toEqual(["the markers are out of order"]);
     });
+    it("does not expect T4 of a product with no agent-ready detector, but still wants T1 to T3", () => {
+        const noReady = { agentReadyMarker: false };
+        expect(invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 1200, t3Ms: 1500, t4Ms: null } }), noReady)).toEqual([]);
+        expect(invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 1200, t3Ms: null, t4Ms: null } }), noReady)).toEqual(["marker t3Ms was not reached"]);
+    });
     it("names a quiet-check failure, a cap overrun and tree gaps", () => {
         const r = invalidReasons(sampleRun(), { quiesced: false, withinCap: false, processGaps: 2 });
         expect(r).toHaveLength(3);

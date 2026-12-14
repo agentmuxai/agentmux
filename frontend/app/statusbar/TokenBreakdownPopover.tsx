@@ -17,6 +17,7 @@ import { type JSX } from "solid-js";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { BreakdownFooter, BreakdownHeader, BreakdownRows } from "./token-breakdown-parts";
 import { createTokenBreakdown, type TokenBreakdownPopoverProps } from "./token-breakdown-state";
+import { t } from "@/app/i18n/i18n";
 
 // Opens upward, right-aligned to the indicator (it sits at the right of
 // the status bar). Positioning, zoom, dismiss and the airspace cut are
@@ -35,7 +36,7 @@ export const TokenBreakdownPopover = (props: TokenBreakdownPopoverProps): JSX.El
                 onDismiss={props.onClose}
                 class="token-usage-breakdown"
                 role="dialog"
-                aria-label="Token usage breakdown"
+                aria-label={t("tokenUsage.breakdownAria")}
                 style={{ width: `${POPOVER_WIDTH}px` }}
             >
                 <BreakdownHeader />

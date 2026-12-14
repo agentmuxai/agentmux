@@ -30,6 +30,17 @@ pub(super) const SSE: &str = concat!(
     "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2000}}\n\n",
 );
 
+const CHAT_SSE: &str = concat!(
+    "data: {\"model\":\"deepseek/deepseek-v4.1-flash-1017\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":20,\"cost\":0.004}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+const RESPONSES_SSE: &str = concat!(
+    "event: response.completed\n",
+    "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"deepseek/deepseek-v4.1-flash-1017\",\"usage\":{\"input_tokens\":300,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":10,\"cost\":0.001}}}\n\n",
+);
+
 #[derive(Default)]
 pub(super) struct Seen {
     pub(super) authorization: Option<String>,
@@ -45,7 +56,17 @@ pub(super) async fn upstream(seen: Arc<Mutex<Seen>>) -> String {
         *seen.lock().unwrap() = Seen { authorization: text("authorization"), x_api_key: text("x-api-key"), path: "/v1/messages".into(), body: serde_json::from_str(&body).unwrap_or_default() };
         ([(header::CONTENT_TYPE, "text/event-stream")], SSE)
     }
-    let app = axum::Router::new().route("/v1/messages", post(messages)).with_state(seen);
+    async fn chat(State(seen): State<Arc<Mutex<Seen>>>, headers: HeaderMap, body: String) -> impl IntoResponse {
+        let text = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+        *seen.lock().unwrap() = Seen { authorization: text("authorization"), x_api_key: text("x-api-key"), path: "/v1/chat/completions".into(), body: serde_json::from_str(&body).unwrap_or_default() };
+        ([(header::CONTENT_TYPE, "text/event-stream")], CHAT_SSE)
+    }
+    async fn responses(State(seen): State<Arc<Mutex<Seen>>>, headers: HeaderMap, body: String) -> impl IntoResponse {
+        let text = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+        *seen.lock().unwrap() = Seen { authorization: text("authorization"), x_api_key: text("x-api-key"), path: "/v1/responses".into(), body: serde_json::from_str(&body).unwrap_or_default() };
+        ([(header::CONTENT_TYPE, "text/event-stream")], RESPONSES_SSE)
+    }
+    let app = axum::Router::new().route("/v1/messages", post(messages)).route("/v1/chat/completions", post(chat)).route("/v1/responses", post(responses)).with_state(seen);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -126,6 +147,63 @@ async fn a_request_the_gateway_should_not_forward_is_refused_before_anything_lea
     token::revoke("uid-gw-refused", "openrouter");
     let (status, _) = call(&state, Some(&token), "/api/v1/model/openrouter/v1/messages", body).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "a revoked token stops at once");
+}
+
+#[tokio::test]
+async fn a_chat_completions_harness_reaches_the_upstream_with_the_key_and_is_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone()).await);
+    crate::backend::vault::seal::use_test_key();
+    let mut def = test_agent_def("uid-gw-chat", "gw-chat", "hermes", "agent", 1, "");
+    def.slug = "gw-chat".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    launch::set_choice(&state.mstore, "uid-gw-chat", "hermes", "openrouter", "").unwrap();
+    let entry: NewEntry = serde_json::from_value(json!({ "kind": "api-key", "label": "OpenRouter API key", "parts": { "value": KEY } })).unwrap();
+    vault::create(&state.identity_store, entry).unwrap();
+    let token = token::token_for("gw-chat", "uid-gw-chat", "openrouter");
+
+    let body = json!({ "model": "some/other-model", "models": ["a/b"], "stream": true, "messages": [{ "role": "user", "content": "hi" }] });
+    let (status, answer) = call(&state, Some(&token), "/api/v1/model/openrouter/v1/chat/completions", body).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, CHAT_SSE, "the stream passes through unchanged");
+    let seen = seen.lock().unwrap();
+    assert_eq!((seen.path.as_str(), seen.authorization.as_deref()), ("/v1/chat/completions", Some(&format!("Bearer {KEY}")[..])));
+    assert_eq!(seen.body["model"], "deepseek/deepseek-v4.1-flash-1017");
+    assert_eq!(seen.body["stream_options"]["include_usage"], true);
+    assert!(seen.body.get("models").is_none());
+    let used = spend::today("gw-chat", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 500, 20));
+    assert!((used.cost_usd - 0.004).abs() < 1e-12, "the provider's own charge");
+}
+
+#[tokio::test]
+async fn a_responses_harness_reaches_the_upstream_with_the_key_and_is_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone()).await);
+    crate::backend::vault::seal::use_test_key();
+    let mut def = test_agent_def("uid-gw-resp", "gw-resp", "codex", "agent", 1, "");
+    def.slug = "gw-resp".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    launch::set_choice(&state.mstore, "uid-gw-resp", "codex", "openrouter", "").unwrap();
+    let entry: NewEntry = serde_json::from_value(json!({ "kind": "api-key", "label": "OpenRouter API key", "parts": { "value": KEY } })).unwrap();
+    vault::create(&state.identity_store, entry).unwrap();
+    let token = token::token_for("gw-resp", "uid-gw-resp", "openrouter");
+
+    let body = json!({ "model": "gpt-5", "stream": true, "input": [] });
+    let (status, answer) = call(&state, Some(&token), "/api/v1/model/openrouter/v1/responses", body).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, RESPONSES_SSE, "the stream passes through unchanged");
+    let seen = seen.lock().unwrap();
+    assert_eq!((seen.path.as_str(), seen.authorization.as_deref()), ("/v1/responses", Some(&format!("Bearer {KEY}")[..])));
+    assert_eq!(seen.body["model"], "deepseek/deepseek-v4.1-flash-1017");
+    let used = spend::today("gw-resp", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.cache_read, used.tokens.output), (1, 200, 100, 10));
 }
 
 #[tokio::test]

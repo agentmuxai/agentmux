@@ -22,6 +22,7 @@ import { pushNotification } from "@/app/store/global";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { writeImage, writeText } from "@/util/clipboard";
 import { fetchMediaBlob, INLINE_IMAGE_MAX_BYTES, MediaTooLargeError } from "./local-media";
+import { t } from "@/app/i18n/i18n";
 
 /** The most a copied image may weigh as a PNG: the host takes no more (crates/cef clipboard_image.rs). */
 export const IMAGE_COPY_MAX_BYTES = 25 * 1024 * 1024;
@@ -60,7 +61,7 @@ export function copiesAsImage(source: MediaSource): boolean {
 
 async function bytesOf(source: MediaSource): Promise<Blob> {
     if (source.bytes) return source.bytes();
-    if (!source.path) throw new Error("there is no file to read");
+    if (!source.path) throw new Error(t("mediaCopy.noFile"));
     return fetchMediaBlob(source.path, { maxBytes: INLINE_IMAGE_MAX_BYTES });
 }
 
@@ -80,21 +81,21 @@ async function decode(blob: Blob, mime: string): Promise<HTMLImageElement> {
 
 function toPng(canvas: HTMLCanvasElement): Promise<Blob> {
     return new Promise((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("the browser could not make a PNG of it"))), "image/png")
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t("mediaCopy.noPng")))), "image/png")
     );
 }
 
 /** Draw `picture` at `w` x `h` and return its PNG, or why not: a size the browser can't take is refused. */
 async function draw(picture: CanvasImageSource, w: number, h: number): Promise<Blob | string> {
-    if (w < 1 || h < 1) return "it has no size to draw";
+    if (w < 1 || h < 1) return t("mediaCopy.noSize");
     if (w * h > IMAGE_COPY_MAX_PIXELS) {
-        return `it is ${w} x ${h} px, more than the ${Math.floor(IMAGE_COPY_MAX_PIXELS / 1e6)} million this copies`;
+        return t("mediaCopy.tooManyPixels", { width: String(w), height: String(h), max: String(Math.floor(IMAGE_COPY_MAX_PIXELS / 1e6)) });
     }
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return "the browser gave no canvas to draw it on";
+    if (!ctx) return t("mediaCopy.noCanvas");
     ctx.drawImage(picture, 0, 0, w, h);
     return toPng(canvas);
 }
@@ -113,26 +114,26 @@ async function pngOfImage(source: MediaSource): Promise<{ png: Blob | string; fi
 
 function pngOfFrame(source: MediaSource): Promise<Blob | string> | string {
     const el = source.element?.();
-    if (!(el instanceof HTMLVideoElement)) return "the video is not on show";
-    if (!el.videoWidth) return "the video has no frame to copy yet";
+    if (!(el instanceof HTMLVideoElement)) return t("mediaCopy.videoNotShown");
+    if (!el.videoWidth) return t("mediaCopy.videoNoFrame");
     return draw(el, el.videoWidth, el.videoHeight);
 }
 
 function describe(e: unknown): string {
-    if (e instanceof MediaTooLargeError) return `the file is ${Math.round(e.size / (1024 * 1024))} MB, more than the ${INLINE_IMAGE_MAX_BYTES / (1024 * 1024)} MB this copies`;
+    if (e instanceof MediaTooLargeError) return t("mediaCopy.fileTooLarge", { size: String(Math.round(e.size / (1024 * 1024))), max: String(INLINE_IMAGE_MAX_BYTES / (1024 * 1024)) });
     const m = e instanceof Error ? e.message : String(e);
-    return m || "unknown error";
+    return m || t("errorCatalog.unknownError");
 }
 
 /** Put the picture of `source` on the clipboard as an image. Never throws: the outcome says what happened. */
 export async function copyMediaImage(source: MediaSource): Promise<CopyResult> {
-    if (!copiesAsImage(source)) return fail("only an image or a video frame can be copied as a picture");
+    if (!copiesAsImage(source)) return fail(t("mediaCopy.onlyPictures"));
     try {
         const video = source.kind === "video";
         const { png, firstFrame } = video ? { png: await pngOfFrame(source), firstFrame: false } : await pngOfImage(source);
         if (typeof png === "string") return fail(png);
         if (png.size > IMAGE_COPY_MAX_BYTES) {
-            return fail(`as a PNG it is ${Math.round(png.size / (1024 * 1024))} MB, more than the ${IMAGE_COPY_MAX_BYTES / (1024 * 1024)} MB this copies`);
+            return fail(t("mediaCopy.pngTooLarge", { size: String(Math.round(png.size / (1024 * 1024))), max: String(IMAGE_COPY_MAX_BYTES / (1024 * 1024)) }));
         }
         await writeImage(png);
         return { ok: true, what: video ? "frame" : firstFrame ? "first frame" : "image" };
@@ -141,11 +142,18 @@ export async function copyMediaImage(source: MediaSource): Promise<CopyResult> {
     }
 }
 
+/** The note's title for each thing a copy can put on the clipboard. */
+const COPIED_KEYS = {
+    image: { titleKey: "mediaCopy.copiedImage" },
+    "first frame": { titleKey: "mediaCopy.copiedFirstFrame" },
+    frame: { titleKey: "mediaCopy.copiedFrame" },
+} as const;
+
 /** What the note says after a copy: what went on the clipboard, or why nothing did. */
 export function copyNote(result: CopyResult): { title: string; message: string; type: "info" | "error" } {
     return "reason" in result
-        ? { title: "Couldn't copy the image", message: `${result.reason[0].toUpperCase()}${result.reason.slice(1)}.`, type: "error" }
-        : { title: `Copied the ${result.what}`, message: "", type: "info" };
+        ? { title: t("mediaCopy.imageFailed"), message: `${result.reason[0].toUpperCase()}${result.reason.slice(1)}.`, type: "error" }
+        : { title: t(COPIED_KEYS[result.what].titleKey), message: "", type: "info" };
 }
 
 function note(result: CopyResult): void {
@@ -171,9 +179,9 @@ export async function copyMediaWithNote(source: MediaSource): Promise<CopyResult
 export async function copyPathWithNote(path: string): Promise<void> {
     try {
         await writeText(path);
-        pushNotification({ icon: "fa-circle-check", title: "Copied the path", message: "", timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 2500 });
+        pushNotification({ icon: "fa-circle-check", title: t("mediaCopy.copiedPath"), message: "", timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 2500 });
     } catch (e) {
-        pushNotification({ icon: "fa-triangle-exclamation", title: "Couldn't copy the path", message: describe(e), timestamp: new Date().toISOString(), type: "error", expiration: Date.now() + 8000 });
+        pushNotification({ icon: "fa-triangle-exclamation", title: t("mediaCopy.pathFailed"), message: describe(e), timestamp: new Date().toISOString(), type: "error", expiration: Date.now() + 8000 });
     }
 }
 
@@ -197,7 +205,7 @@ export function showMediaCopyMenu(e: MouseEvent, source: MediaSource): void {
 
 /** The label of the picture item for a kind. */
 export function copyLabel(kind: MediaKind): string {
-    return kind === "video" ? "Copy frame" : "Copy";
+    return kind === "video" ? t("mediaCopy.copyFrame") : t("blockFrame.copy");
 }
 
 /**
@@ -210,10 +218,10 @@ export function mediaCopyMenuItems(source: MediaSource, selection = ""): Context
     if (copiesAsImage(source)) {
         items.push({ label: copyLabel(source.kind), icon: MENU_ICON.copy, click: () => void copyMediaWithNote(source) });
     } else if (selection) {
-        items.push({ label: "Copy", icon: MENU_ICON.copy, click: () => void writeText(selection).catch(() => {}) });
+        items.push({ label: t("blockFrame.copy"), icon: MENU_ICON.copy, click: () => void writeText(selection).catch(() => {}) });
     }
     if (source.path) {
-        items.push({ label: "Copy path", icon: MENU_ICON.copy, click: () => void copyPathWithNote(source.path!) });
+        items.push({ label: t("infoCard.copyPath"), icon: MENU_ICON.copy, click: () => void copyPathWithNote(source.path!) });
     }
     return items;
 }

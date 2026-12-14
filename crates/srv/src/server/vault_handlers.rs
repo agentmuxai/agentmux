@@ -209,6 +209,13 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
     Ok(json!({ "shares": shares, "agents": agents }))
 }
 
+/// The picture file as base64 PNG, read only by a name `audit_shot` wrote.
+fn audit_shot_json(file: &str) -> Result<Value, String> {
+    use base64::Engine as _;
+    let png = super::screenshot_redact::audit_shot::read(file)?;
+    Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
+}
+
 /// The host ops on Vaults and on an entry's earlier values.
 fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let store: &crate::backend::storage::store::Store = &state.identity_store;
@@ -266,6 +273,8 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({ "history": vault::history::history_for(store, &s("id"), vault::history::Asker::Person, limit)? }), false))
         }
         "history_check" => Ok((json!({ "chain": vault::history::check(store)? }), false)),
+        // The picture a sign-in step left, for the person's History view only: a file name this module wrote, never a path.
+        "audit_shot" => Ok((audit_shot_json(&s("file"))?, false)),
         // What agents changed that the person has not looked at, one entry's or all (spec: the strip and the History tab), and
         // what the person does about each: marks it seen, undoes it, accepts or dismisses a proposal.
         "agent_changes" => {
@@ -283,6 +292,11 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
         }
         "change_undo" => {
             vault::agent_changes::undo(store, body.get("seq").and_then(Value::as_i64).ok_or("undo needs the change's seq")?)?;
+            Ok((json!({}), true))
+        }
+        // The person puts an entry an agent archived back (the Recently archived list).
+        "restore_archived" => {
+            vault::tidy::restore(store, &s("id"))?;
             Ok((json!({}), true))
         }
         "proposal_accept" => {
@@ -367,7 +381,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
         "answer_use" => op_answer_use(&body),
@@ -390,6 +404,35 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
             Ok((json!({}), false))
         }
+        // The person turns off a lease (the list "Accounts agents can use without asking").
+        "lease_end" => {
+            let ended = vault::leases::end(store, &text_arg(&body, "id"), vault::PERSON)?;
+            Ok((json!({ "ended": ended.is_some() }), true))
+        }
+        // The person adds one-time code keys from QR codes, links or a pasted key (Add one-time code): what the pane
+        // read comes in, the accounts it holds go back without any key, and the person's picks attach the keys.
+        "code_inspect" => {
+            let texts: Vec<String> = body.get("texts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            Ok((json!(vault::code_import::inspect(store, &texts)?), false))
+        }
+        "code_commit" => {
+            let picks: Vec<vault::code_import::Pick> = body.get("picks").and_then(|v| serde_json::from_value(v.clone()).ok()).ok_or_else(|| shape_error("code picks"))?;
+            Ok((json!(vault::code_import::commit(store, &text_arg(&body, "token"), &picks)?), true))
+        }
+        "code_cancel" => {
+            vault::code_import::cancel(&text_arg(&body, "token"));
+            Ok((json!({}), false))
+        }
+        // The person's answer to an agent's request for a lease on a real account (the card in the Vault pane).
+        "lease_allow" => {
+            let limits = (body.get("hours").and_then(Value::as_i64).unwrap_or(0), body.get("cap").and_then(Value::as_i64).unwrap_or(0));
+            let issued = vault::lease_card::allow(store, &text_arg(&body, "id"), limits, agentmux_common::time::now_ms())?;
+            Ok((json!({ "lease": issued.lease.id }), true))
+        }
+        "lease_decline" => {
+            let declined = vault::lease_card::decline(store, &text_arg(&body, "id"), agentmux_common::time::now_ms())?;
+            Ok((json!({ "declined": declined }), true))
+        }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
 }
@@ -404,6 +447,9 @@ fn op_list(store: &Store) -> OpResult {
             "problem": problem,
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
+            "archived": vault::tidy::list(store)?,
+            "leases": vault::leases::listed(store, agentmux_common::time::now_ms()),
+            "lease_asks": vault::lease_card::waiting(agentmux_common::time::now_ms()),
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,
@@ -754,6 +800,21 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
             }
         }
     };
+    // Nothing is asked of the person when the Vault already holds what the agent asks for: it is told which entries fit.
+    let found = {
+        let store = state.identity_store.clone();
+        let proven = pane.is_some();
+        let uid = proven.then(|| state.reactive_handler.get_agent(&agent).and_then(|a| a.uid)).flatten();
+        let (who, kind, label, asked, in_vault) = (agent.clone(), body.kind.clone(), label.clone(), fields.clone(), vault_id.clone());
+        match tokio::task::spawn_blocking(move || vault::request_match::find(&store, proven.then_some(who.as_str()), uid.as_deref(), &in_vault, &kind, &label, &asked)).await {
+            Ok(Ok(found)) => found,
+            Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    };
+    if !found.is_empty() {
+        return Json(json!({ "status": "found", "matches": found, "message": requests::FOUND_MESSAGE })).into_response();
+    }
     let req = requests::VaultRequest {
         vault: vault_id,
         id: uuid::Uuid::new_v4().to_string(),

@@ -263,6 +263,16 @@
         }
     }
 
+    // `window:lighttabshow` (window-tab-visibility.ts): the live tail's rows that are off screen skip style and
+    // layout, so showing a tab does not restyle them. Only the tail: the virtualizer's head rows are already
+    // mounted by the virtualizer's own range, and `content-visibility: auto` there fought that range
+    // (workspace.tsx). The remembered size (`auto`) keeps a skipped row at the height it last had, so the
+    // observers see no change. Paint containment clips what a row draws outside its box.
+    @at-root :root[data-light-tab-show] .agent-view .agent-document-streaming-buffer .agent-document-row {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 96px;
+    }
+
     // === New-message enter animation ===
     // Uses transition + @starting-style (not @keyframes — @keyframes fires on
     // ANY selector-match change, including adding [data-animate] to a parent).

@@ -110,6 +110,9 @@ pub(super) fn echo_jekt_to_sender_with_files(
     priority: &str,
     files: Option<&crate::backend::reactive::types::FilesDelivery>,
 ) {
+    if message.starts_with(crate::backend::jekt_receipts::PREFIX) {
+        return; // a receipt is for the machine, not for a pane
+    }
     let EchoTrust {
         delivery_tier,
         sig_verified,
@@ -128,11 +131,12 @@ pub(super) fn echo_jekt_to_sender_with_files(
     };
 
     let sanitized = crate::backend::reactive::sanitize::sanitize_message(message);
-    let wrapped = crate::backend::reactive::sanitize::wrap_jekt_message_with_files(
-        &sanitized,
-        Some(&sender_reg.agent_id),
+    use crate::backend::reactive::sanitize::Marker;
+    let wrapped = Marker {
+        msg: &sanitized,
+        source_agent: Some(&sender_reg.agent_id),
         target_agent,
-        effective_tier.unwrap_or("coord"),
+        effective_tier: effective_tier.unwrap_or("coord"),
         delivery_tier,
         sig_verified,
         // reagentx P1 on PR #2623: these used to be hardcoded `None, None`
@@ -147,24 +151,21 @@ pub(super) fn echo_jekt_to_sender_with_files(
         // verification signals the original decision was made from keeps
         // the echoed marker internally consistent with its own `ESCALATE=`.
         reagent_verified,
-        // The echo does not carry the late-signature word: a late genuine notice echoes as `SIG=invalid`.
-        false,
         lan_verified,
         channel_verified,
-        // The sender-side echo never has a WAN verdict: WAN verification
-        // happens only at the receiving install (W3-S §2.3), after the echo.
-        None,
         // Defaults to `true` (STOP) when the caller couldn't tell us —
         // matches `effective_tier` defaulting to the more-cautious "coord"
         // rather than assuming "info" above; never silently downgrades a
         // sensitive echo to tag-only just because this hop lost the signal.
-        requires_stop.unwrap_or(true),
-        msgid,
+        requires_stop: requires_stop.unwrap_or(true),
+        msg_id: msgid,
         priority,
-        None,
         files,
-        false,
-    );
+        // The echo does not carry the late-signature word (a late genuine notice echoes as `SIG=invalid`) and never has a WAN
+        // verdict: WAN verification happens only at the receiving install (W3-S §2.3), after the echo.
+        ..Default::default()
+    }
+    .wrap();
     let line = serde_json::json!({
         "type": "user",
         "message": { "role": "user", "content": wrapped }

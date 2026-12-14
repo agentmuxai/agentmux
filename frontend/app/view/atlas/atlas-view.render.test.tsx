@@ -213,6 +213,30 @@ describe("AtlasView", () => {
         expect(nodes.map((n) => n.querySelector(".atlas-node__host")?.textContent)).toEqual(["desk", "desk", "lab-1"]);
     });
 
+    it("draws every agent node with the harness-and-model pair, and leaves a non-agent node plain", () => {
+        const orphans = [{ key: "container:agentmux-x", machine: "local", name: "agentmux-x", state: "stopped" as const, image: "i:1", sinceMs: 0 }];
+        const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Bo", "local", { provider: "codex" }), agent("Cy", "lab")], {}, [], {
+            orphans,
+        });
+        const nodes = getAllByTestId("atlas-node");
+        expect(nodes).toHaveLength(3);
+        for (const node of nodes) {
+            expect(node.querySelector(".dual-provider-logo")).not.toBeNull();
+            expect(node.querySelector(".dual-provider-logo-badge")).not.toBeNull();
+        }
+        // The non-agent node (a container nobody uses) is unchanged.
+        expect(getByTestId("atlas-orphan").querySelector(".dual-provider-logo")).toBeNull();
+    });
+
+    it("redraws an agent node's pair when its harness changes live", async () => {
+        const { getAllByTestId, setAgents } = rig([agent("Ann", "local", { provider: "claude" })]);
+        const artwork = () => getAllByTestId("atlas-node")[0].querySelector(".dual-provider-logo > .provider-logo")!.innerHTML;
+        const before = artwork();
+        setAgents([agent("Ann", "local", { provider: "codex" })]);
+        await Promise.resolve();
+        expect(artwork()).not.toBe(before);
+    });
+
     it("rings the nodes of one host alike and the nodes of two hosts apart, and sets each host's ring beside its name", () => {
         const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Bo", "local"), agent("Cy", "lab")]);
         const [ann, bo, cy] = getAllByTestId("atlas-node");

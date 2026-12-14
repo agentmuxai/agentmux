@@ -40,6 +40,7 @@
  * below — rather than relying on remount to clear them.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { CloseButton } from "@/app/element/ui";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -121,7 +122,7 @@ function useBtwStream(props: BtwOverlayProps): BtwStream {
     // no input in the window is stuck.
     onCleanup(
         registerRecycleBlocker(
-            () => (!done() && !props.error && !streamError() ? "a /btw answer is still coming in" : null),
+            () => (!done() && !props.error && !streamError() ? t("btwOverlay.stillComing") : null),
             IN_FLIGHT_BLOCKER
         )
     );
@@ -214,7 +215,7 @@ function BtwBody(props: { overlay: BtwOverlayProps; stream: BtwStream }): JSX.El
                 {(err) => <div class="btw-overlay__error">{err}</div>}
             </Show>
             <Show when={!props.overlay.error && !props.stream.streamError()}>
-                <Show when={props.overlay.requestId != null} fallback={<div class="btw-overlay__loading">Asking…</div>}>
+                <Show when={props.overlay.requestId != null} fallback={<div class="btw-overlay__loading">{t("btwOverlay.asking")}</div>}>
                     <div class="btw-overlay__answer">
                         {props.stream.answer()}
                         <Show when={!props.stream.done()}>
@@ -233,17 +234,17 @@ export function BtwOverlay(props: BtwOverlayProps): JSX.Element {
     useBtwDismiss(props, () => rootRef);
 
     return (
-        <div class="btw-overlay" role="dialog" aria-label="Side question" ref={rootRef}>
+        <div class="btw-overlay" role="dialog" aria-label={t("btwOverlay.label")} ref={rootRef}>
             <div class="btw-overlay__header">
                 <span class="btw-overlay__title">/btw</span>
-                <CloseButton size="sm" label="Close side question" onClick={() => props.onClose()} />
+                <CloseButton size="sm" label={t("btwOverlay.close")} onClick={() => props.onClose()} />
             </div>
             <div class="btw-overlay__question">{props.question}</div>
             <div class="btw-overlay__body">
                 <BtwBody overlay={props} stream={stream} />
             </div>
             <div class="btw-overlay__hint">
-                <span>{stream.done() ? "Done · Esc to close" : "Esc to close"}</span>
+                <span>{stream.done() ? t("btwOverlay.doneHint") : t("btwOverlay.hint")}</span>
             </div>
         </div>
     );

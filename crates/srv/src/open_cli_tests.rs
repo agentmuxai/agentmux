@@ -361,7 +361,7 @@ async fn flooded_srv(lose: usize) -> (u16, std::sync::Arc<std::sync::atomic::Ato
     let port = listener.local_addr().unwrap().port();
     let channels = std::sync::Arc::new(Mutex::new(Channels::default()));
     let hellos = std::sync::Arc::new(AtomicUsize::new(0));
-    let (c1, h1, c2, c3, c4) = (channels.clone(), hellos.clone(), channels.clone(), channels.clone(), channels.clone());
+    let (c1, h1, c2, c3, c4, c5) = (channels.clone(), hellos.clone(), channels.clone(), channels.clone(), channels.clone(), channels.clone());
     let app = axum::Router::new()
         .route(
             "/auth/hello",
@@ -388,7 +388,32 @@ async fn flooded_srv(lose: usize) -> (u16, std::sync::Arc<std::sync::atomic::Ato
         }))
         .route("/auth/sessions", axum::routing::post(move |headers: HeaderMap, body: Bytes| {
             let channels = c4.clone();
-            async move { admit_and_answer(&channels, "/auth/sessions", &headers, &body, serde_json::json!({ "sessions": 2 })) }
+            async move {
+                admit_and_answer(
+                    &channels,
+                    "/auth/sessions",
+                    &headers,
+                    &body,
+                    serde_json::json!({
+                        "sessions": 2,
+                        "live": [
+                            { "id": "3f9a1c2b", "confirmed_unix": 1700000000u64, "last_used_unix": 1700000900u64, "ends_unix": 1700043200u64 },
+                            { "id": "8c2d4e5f", "confirmed_unix": 1699900000u64, "last_used_unix": 1700001000u64, "ends_unix": 1700015400u64 }
+                        ],
+                        "confirms": []
+                    }),
+                )
+            }
+        }))
+        .route("/auth/sessions/end", axum::routing::post(move |headers: HeaderMap, body: Bytes| {
+            let channels = c5.clone();
+            async move {
+                let label = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v["session"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                admit_and_answer(&channels, "/auth/sessions/end", &headers, &body, serde_json::json!({ "ended": label == "3f9a1c2b" }))
+            }
         }));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (port, hellos)
@@ -409,13 +434,22 @@ async fn open_begins_again_once_when_its_first_request_is_refused() {
     assert_eq!(hellos.load(std::sync::atomic::Ordering::SeqCst), 2, "one more hello, no more");
 }
 
-/// `sessions` proves the key like `open` and asks how many browsers are open.
+/// `sessions` proves the key like `open`, asks how many browsers are open and which ones they are.
 #[tokio::test]
 async fn sessions_asks_how_many_browsers_are_signed_in() {
     let (port, _) = flooded_srv(0).await;
     let server = HttpServer::connect(&target(port, None)).await.unwrap();
-    assert_eq!(sessions(&server).await, 0);
+    assert_eq!(sessions(&server, None).await, 0);
     assert_eq!(server.post("/auth/sessions", serde_json::json!({})).await.unwrap()["sessions"], 2);
+}
+
+/// `sessions --end` ends the one session its label names, and says so when no live session has that label.
+#[tokio::test]
+async fn sessions_ends_the_one_label_it_is_given() {
+    let (port, _) = flooded_srv(0).await;
+    let server = HttpServer::connect(&target(port, None)).await.unwrap();
+    assert_eq!(sessions(&server, Some("3f9a1c2b")).await, 0);
+    assert_eq!(sessions(&server, Some("00000000")).await, 1, "no live session has that label");
 }
 
 /// `logout` proves the key like `open` and reports how many sessions the server ended.

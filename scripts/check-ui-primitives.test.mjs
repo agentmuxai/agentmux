@@ -791,8 +791,6 @@ describe("closeControls (rule 17)", () => {
             "frontend/app/view/browser/browser-reload-button.ts",
             "frontend/app/view/settings/sections/recording-section.tsx",
             "frontend/app/view/term/termViewModel.ts",
-            "frontend/app/window/window-controls.darwin.tsx",
-            "frontend/app/window/window-controls.win32.tsx",
         ]);
         for (const entry of Object.values(CLOSE_CONTROLS_ALLOWLIST)) expect(entry.reason.length).toBeGreaterThan(30);
         expect(hardZeroViolations({ closeControls: { "frontend/app/view/x/x.tsx": 1 } }, { closeControls: {} })).toEqual([

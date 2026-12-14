@@ -4,40 +4,32 @@
 // The Tower toolbar's view tabs: which views this machine has.
 
 import type { TabItem } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { TowerViewModel } from "./tower-model";
 import type { TowerView as TowerViewKind } from "./tower-util";
 
 type ViewTab = TabItem<TowerViewKind>;
 
-const MEMORY: ViewTab = {
-    id: "memory",
-    label: "Memory",
-    icon: "memory",
-    tooltip: "AgentMux's memory, and what it is made of",
-};
-const AGENTS: ViewTab = { id: "agents", label: "Agents", icon: "robot", tooltip: "Each agent and what it runs" };
-const PROCESSES: ViewTab = {
-    id: "processes",
-    label: "Processes",
-    icon: "server",
-    tooltip: "Every process on this machine",
-};
-const PANES: ViewTab = {
-    id: "panes",
-    label: "Panes",
-    icon: "table-columns",
-    tooltip: "Each window, tab and pane, and what it costs",
-};
+/** A tab whose words are looked up when read, so they follow the app's language. */
+const tab = (id: TowerViewKind, icon: string, labelKey: string, tooltipKey: string): ViewTab => ({
+    id,
+    get label() {
+        return t(labelKey);
+    },
+    icon,
+    get tooltip() {
+        return t(tooltipKey);
+    },
+});
 
-const TOKENS: ViewTab = {
-    id: "tokens",
-    label: "Tokens",
-    icon: "coins",
-    tooltip: "Where the tokens went, by task",
-};
+const MEMORY = tab("memory", "memory", "tower.view.memory", "towerTabs.memoryTip");
+const AGENTS = tab("agents", "robot", "towerTabs.agents", "towerTabs.agentsTip");
+const PROCESSES = tab("processes", "server", "tower.view.tableAria", "towerTabs.processesTip");
+const PANES = tab("panes", "table-columns", "tower.panes.aria", "towerTabs.panesTip");
+const TOKENS = tab("tokens", "coins", "tower.tokens.tab", "towerTabs.tokensTip");
 
 export function towerViewTabs(m: TowerViewModel): ViewTab[] {
-    if (!m.hasTasks()) return [{ ...PROCESSES, tooltip: "Every process on that machine" }];
+    if (!m.hasTasks()) return [{ ...PROCESSES, tooltip: t("towerTabs.processesThereTip") }];
     // Memory and Panes are this computer's AgentMux only (SPEC_TOWER_PANES_VIEW_2026_10_21.md §6.4).
     return m.remote() ? [AGENTS, PROCESSES] : [MEMORY, AGENTS, PROCESSES, PANES, TOKENS];
 }

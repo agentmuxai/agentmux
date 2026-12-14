@@ -8,6 +8,7 @@
  */
 
 import { sectionKeyOf, type PaneSections } from "@/app/store/pane-sections";
+import { t } from "@/app/i18n/i18n";
 import { openDestination } from "@/app/deeplinks/open";
 
 export const CONNECTORS_VIEW = "connectors";
@@ -18,15 +19,15 @@ export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 export const MEMORY_AGENT_KEY = "memory:agent";
 
 export type ConnectorsSection = "accounts" | "mcp" | "remotes";
-export type MemorySection = "global" | "personal" | "dreams" | "skills" | "bundles";
+export type MemorySection = "global" | "personal" | "dreams" | "skills";
 
 /** Connectors' sections, as its manifest declares them; the instance adds each one's component. */
 export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
     default: "accounts",
     items: [
-        { id: "accounts", label: "Accounts", icon: "key", tooltip: "Sign-ins to providers and services, bound to agents" },
-        { id: "mcp", label: "MCP servers", icon: "plug" },
-        { id: "remotes", label: "Remotes", icon: "server", tooltip: "Remote machines (SSH, WSL)" },
+        { id: "accounts", get label() { return t("deeplinks.places.connectors.accounts"); }, icon: "key", get tooltip() { return t("sections.connectors.accountsTip"); } },
+        { id: "mcp", get label() { return t("deeplinks.places.connectors.mcp"); }, icon: "plug" },
+        { id: "remotes", get label() { return t("deeplinks.places.connectors.remotes"); }, icon: "server", get tooltip() { return t("sections.connectors.remotesTip"); } },
     ],
 };
 
@@ -34,16 +35,10 @@ export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
 export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
     default: "global",
     items: [
-        { id: "global", label: "Global", icon: "globe", tooltip: "Instructions composed into every agent's startup file" },
-        { id: "personal", label: "Personal", icon: "brain", tooltip: "What each agent writes in its own memory, with history" },
-        { id: "dreams", label: "Dreams", icon: "moon", tooltip: "The record of the passes that tidy what agents remember" },
-        { id: "skills", label: "Skills", icon: "wand-magic-sparkles" },
-        {
-            id: "bundles",
-            label: "Bundles",
-            icon: "layer-group",
-            tooltip: "Bundles: instructions and skills to give any agent; imports Agent Bundle Format (ABF) files",
-        },
+        { id: "global", get label() { return t("deeplinks.places.memory.global"); }, icon: "globe", get tooltip() { return t("sections.memory.globalTip"); } },
+        { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "brain", get tooltip() { return t("sections.memory.personalTip"); } },
+        { id: "dreams", get label() { return t("deeplinks.places.memory.dreams"); }, icon: "moon", get tooltip() { return t("sections.memory.dreamsTip"); } },
+        { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "wand-magic-sparkles" },
     ],
 };
 
@@ -59,6 +54,14 @@ export async function openConnectors(section: ConnectorsSection = "accounts"): P
 export async function openMemory(section: MemorySection = "global", opts?: { agentId?: string }): Promise<void> {
     const params = opts?.agentId ? { agent: opts.agentId } : undefined;
     await openDestination({ view: MEMORY_VIEW, place: "section", values: { section }, params }, PERSON);
+}
+
+/** The Settings row that holds the instruction sets (agents.instruction_sets in instruction-sets.tsx). */
+export const INSTRUCTION_SETS_ANCHOR = "agents.instruction_sets";
+
+/** Opens Settings > Agents at its Advanced group, where the instruction sets (the stored "bundles") are made, ordered, imported and exported. */
+export async function openInstructionSets(): Promise<void> {
+    await openDestination({ view: "settings", place: "section", values: { section: "agents" }, anchor: INSTRUCTION_SETS_ANCHOR }, PERSON);
 }
 
 const PERSON = { source: { kind: "person", via: "click" } } as const;

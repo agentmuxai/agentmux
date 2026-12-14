@@ -9,6 +9,7 @@ import { Show, createSignal, type Accessor, type JSX } from "solid-js";
 import { Button } from "../../../element/ui/Button";
 import { CloseButton } from "../../../element/ui/CloseButton";
 import { tip } from "../../../element/tip";
+import { t } from "@/app/i18n/i18n";
 import { modelUndoneText, type ModelUndone } from "../model-undone";
 
 export interface AgentModelUndoneCardProps {
@@ -52,9 +53,9 @@ export function AgentModelUndoneCard(props: AgentModelUndoneCardProps): JSX.Elem
                     </div>
                     <div class="agent-model-undone-actions">
                         <Button disabled={busy()} onClick={() => run(card())}>
-                            {busy() ? "Compacting…" : "Compact, then switch"}
+                            {busy() ? t("agentModelUndone.compacting") : t("agentModelUndone.compact")}
                         </Button>
-                        <CloseButton text="Dismiss" disabled={busy()} onClick={() => props.onDismiss()} />
+                        <CloseButton text={t("agentModelUndone.dismiss")} disabled={busy()} onClick={() => props.onDismiss()} />
                     </div>
                 </div>
             )}

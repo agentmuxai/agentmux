@@ -8,6 +8,7 @@
  * soon as the view mounts.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/app/store/global";
 import { Button } from "@/app/element/ui";
 import { Show, type JSX } from "solid-js";
@@ -17,9 +18,9 @@ export function AgentStalledBanner(props: { blockId: string }): JSX.Element {
     return (
         <Show when={agentMountStalled(props.blockId)}>
             <div class="agent-stalled-banner" role="status">
-                <span>The agent is running; its history is loading. If this stays, reload the window.</span>
+                <span>{t("agentStalled.text")}</span>
                 <Button tone="accent" density="compact" icon="rotate-right" onClick={() => getApi().reloadWindow()}>
-                    Reload
+                    {t("agentStalled.reload")}
                 </Button>
             </div>
         </Show>

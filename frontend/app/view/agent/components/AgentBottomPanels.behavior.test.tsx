@@ -25,9 +25,6 @@ const h = vi.hoisted(() => ({
 vi.mock("../sensitive/SensitiveBanner", async () => ({ SensitiveBanner: await h.stand("SensitiveBanner") }));
 vi.mock("../shutdown/ShutdownPendingBanner", async () => ({ ShutdownPendingBanner: await h.stand("ShutdownPendingBanner") }));
 vi.mock("./ActivityDock", async () => ({ ActivityDock: await h.stand("ActivityDock") }));
-vi.mock("./AgentCredentialsRevokedChip", async () => ({
-    AgentCredentialsRevokedChip: await h.stand("AgentCredentialsRevokedChip", { read: ["flowRunning"] }),
-}));
 vi.mock("./AgentDecisionPanel", async () => ({
     AgentDecisionPanel: await h.stand("AgentDecisionPanel", { read: ["pending"], call: { onDecide: ["tool-1", "allow"], onDefer: [] } }),
 }));
@@ -42,9 +39,11 @@ vi.mock("./AgentDocumentView", async () => ({
     }),
 }));
 vi.mock("./working-row", async () => ({ AgentWorkingRow: await h.stand("AgentWorkingRow", { call: { onCancelLogin: [] } }) }));
-vi.mock("./ApiRetryRow", async () => ({ ApiRetryRow: await h.stand("ApiRetryRow", { call: { onStop: [] } }) }));
-vi.mock("../offline/HeldInputPanel", async () => ({
-    HeldInputPanel: await h.stand("HeldInputPanel", { call: { onSendNow: [], onCancel: [], onDismissNotice: ["n-1"] } }),
+vi.mock("../unavailable/AgentUnavailablePanel", async () => ({
+    AgentUnavailablePanel: await h.stand("AgentUnavailablePanel", { read: ["view"] }),
+}));
+vi.mock("../offline/OfflineNotices", async () => ({
+    OfflineNotices: await h.stand("OfflineNotices", { call: { onDismissNotice: ["n-1"] } }),
 }));
 vi.mock("./AgentQuestionPanel", async () => ({
     AgentQuestionPanel: await h.stand("AgentQuestionPanel", { read: ["pending"], call: { onAnswer: ["q-1", "yes"], onCancel: ["q-1"] } }),
@@ -52,7 +51,6 @@ vi.mock("./AgentQuestionPanel", async () => ({
 vi.mock("../pane-requests/PaneRequestDock", async () => ({ PaneRequestDock: await h.stand("PaneRequestDock") }));
 vi.mock("./ModelChoicePanel", async () => ({ ModelChoicePanel: await h.stand("ModelChoicePanel") }));
 vi.mock("./AgentSessionNotices", async () => ({ AgentSessionNotices: await h.stand("AgentSessionNotices", { read: ["blockAtom"] }) }));
-vi.mock("./AgentStoppedBanner", async () => ({ AgentStoppedBanner: await h.stand("AgentStoppedBanner", { read: ["block"] }) }));
 vi.mock("./ForkProviderFallbackBanner", async () => ({ ForkProviderFallbackBanner: await h.stand("ForkProviderFallbackBanner", { read: ["meta"] }) }));
 vi.mock("./HistoryLoadFailedBanner", async () => ({ HistoryLoadFailedBanner: await h.stand("HistoryLoadFailedBanner", { read: ["phase"] }) }));
 vi.mock("./PaneRow", async () => ({ PaneRow: await h.stand("PaneRow", { children: true }) }));
@@ -113,6 +111,8 @@ function mount(initial: Record<string, any> = {}) {
     const [questions, setQuestions] = createSignal<any[]>(initial.questions ?? []);
     const [pendingMessages, setPendingMessages] = createSignal<any[]>(initial.pendingMessages ?? []);
     const [failureRow, setFailureRow] = createSignal<any>(initial.failureRow ?? null);
+    const [unavailable, setUnavailable] = createSignal<any>(initial.unavailable ?? null);
+    const [absorbed, setAbsorbed] = createSignal<boolean>(initial.absorbed ?? false);
     const [visible, setVisible] = createSignal<boolean>(initial.visible ?? false);
     const [loading, setLoading] = createSignal<boolean>(initial.loading ?? false);
     const [block, setBlock] = createSignal<any>(initial.block ?? { meta: { model: "sonnet" } });
@@ -167,6 +167,11 @@ function mount(initial: Record<string, any> = {}) {
         onCancel: (...a: unknown[]) => log(`onCancel ran ${JSON.stringify(a)}`),
         pendingMessages,
         failureRow,
+        unavailable: {
+            view: unavailable,
+            rawKind: () => "none",
+            absorbedRow: absorbed,
+        },
         backgroundTasksAtom: () => [],
         workingRowVisible: visible,
         workingRowLoading: loading,
@@ -182,7 +187,7 @@ function mount(initial: Record<string, any> = {}) {
     } as any;
     const view = render(() => <AgentBottomPanels {...props} />);
     host = view.container;
-    return { setDecisions, setQuestions, setPendingMessages, setFailureRow, setVisible, setLoading, setBlock, setAuthUrl, setAuthNotice, setLaunchPhase, setFlowRunning, setApiRetry, setHeld, setNotices, setState };
+    return { setDecisions, setQuestions, setPendingMessages, setFailureRow, setUnavailable, setAbsorbed, setVisible, setLoading, setBlock, setAuthUrl, setAuthNotice, setLaunchPhase, setFlowRunning, setApiRetry, setHeld, setNotices, setState };
 }
 
 beforeEach(() => {
@@ -217,10 +222,7 @@ describe("Agent bottom panels: what is docked, in order", () => {
             ["AgentQuestionPanel", "onAnswer"],
             ["AgentQuestionPanel", "onCancel"],
             ["AgentDisconnectedBanner", "onReconnect"],
-            ["ApiRetryRow", "onStop"],
-            ["HeldInputPanel", "onSendNow"],
-            ["HeldInputPanel", "onCancel"],
-            ["HeldInputPanel", "onDismissNotice"],
+            ["OfflineNotices", "onDismissNotice"],
         ] as const) {
             press(stand, cb);
         }
@@ -367,16 +369,52 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         return snapshot("digest");
     });
 
-    it("hands the retry, the held input, its notices and the clock to the offline panels", () => {
+    it("the panel answers an account cause, and the failure row is not drawn beside it", () => {
+        const row = {
+            sigil: "!",
+            title: "Out of quota",
+            meta: "usage_limit",
+            accent: "error",
+            actions: [],
+            expanded: false,
+            detail: "The weekly limit is used up",
+        };
+        const c = mount({ failureRow: row });
+        look("a failure row alone");
+        c.setUnavailable({ descriptor: { kind: "out_of_quota" } });
+        c.setAbsorbed(true);
+        look("the panel owns it");
+        c.setUnavailable(null);
+        c.setAbsorbed(false);
+        look("the row again");
+        return snapshot("panel-owns-the-row");
+    });
+
+    it("the panel hides a failure row it does not absorb, so one state never shows twice", () => {
+        const row = {
+            sigil: "!",
+            title: "Can't reach the API",
+            meta: "network",
+            accent: "error",
+            actions: [],
+            expanded: false,
+            detail: "The connection dropped",
+        };
+        const c = mount({ failureRow: row });
+        const failureRows = () =>
+            Array.from(document.querySelectorAll("[data-stand=PaneRow]")).map((n) => n.getAttribute("data-props") ?? "");
+        expect(failureRows().some((p) => p.includes("Can't reach the API"))).toBe(true);
+        c.setUnavailable({ descriptor: { kind: "api_offline" } });
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).not.toBeNull();
+        expect(failureRows().some((p) => p.includes("Can't reach the API"))).toBe(false);
+    });
+
+    it("hands the recovery notices to their own line", () => {
         const c = mount();
-        c.setApiRetry({ attempt: 2, at: 1_700_000_010_000 });
-        c.setHeld([{ id: "h-1", text: "held message" }]);
         c.setNotices([{ id: "n-1", text: "sent after reconnect" }]);
-        look("retrying, holding");
-        c.setApiRetry(null);
-        c.setHeld([]);
+        look("a notice");
         c.setNotices([]);
-        look("back online");
-        return snapshot("offline");
+        look("none");
+        return snapshot("offline-notices");
     });
 });

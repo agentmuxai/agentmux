@@ -5,6 +5,7 @@
 // §7.6): the durable sessions AgentMux's helper holds on an SSH host, so a
 // session no pane holds any more (an orphan) can be opened again or ended.
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { createBlock } from "@/app/store/block-layout-actions";
@@ -40,20 +41,20 @@ export function buildHostSessionsMenu(
         ];
     }
     if (typeof sessions === "string") {
-        return [{ label: `Could not list sessions on ${conn}: ${sessions}`, enabled: false }];
+        return [{ label: t("hostSessions.listFailed", { conn, error: sessions }), enabled: false }];
     }
     if (sessions.length === 0) {
-        return [{ label: `No durable sessions on ${conn}`, enabled: false }];
+        return [{ label: t("hostSessions.none", { conn }), enabled: false }];
     }
     return sessions.map((s) => {
         const where =
             s.exited != null
-                ? `ended (exit ${s.exited})`
+                ? t("hostSessions.ended", { code: String(s.exited) })
                 : s.blockid === ownBlockId
-                  ? "this pane"
+                  ? t("hostSessions.thisPane")
                   : s.blockid
-                    ? "another pane"
-                    : "no pane";
+                    ? t("hostSessions.anotherPane")
+                    : t("myAgentsList.noPane");
         // A tmux session reports no output size: it is marked instead (§4.1, §4.4).
         const held = s.backend === "tmux" ? "tmux" : formatBytes(s.bytes);
         const label = `${s.id.slice(0, 12)} · ${held} · ${where}`;
@@ -65,12 +66,12 @@ export function buildHostSessionsMenu(
         const backend: HostSessionBackend = s.backend === "tmux" ? "tmux" : "helper";
         if (!s.blockid) {
             submenu.push({
-                label: "Open in a New Pane",
+                label: t("hostSessions.openInNewPane"),
                 icon: MENU_ICON.open,
                 click: () => actions.open(s.id, backend),
             });
         }
-        submenu.push({ label: "End Session (stops its shell)", icon: MENU_ICON.endSession, click: () => actions.end(s.id) });
+        submenu.push({ label: t("hostSessions.end"), icon: MENU_ICON.endSession, click: () => actions.end(s.id) });
         return { label, submenu };
     });
 }
@@ -113,8 +114,8 @@ export async function showHostSessions(conn: string, blockId: string, notice?: s
                 { connname: conn, sessionid: id, blockid: blockId },
                 { timeout: 300_000 }
             )
-                .then((ended) => (ended ? `Ended ${id}` : `${id} was already gone`))
-                .catch((e) => `Did not end ${id}: ${String((e as Error)?.message ?? e)}`)
+                .then((ended) => t(ended ? "hostSessions.endedId" : "hostSessions.alreadyGone", { id }))
+                .catch((e) => t("hostSessions.endFailed", { id, error: String((e as Error)?.message ?? e) }))
                 .then((outcome) => showHostSessions(conn, blockId, outcome));
         },
     }, notice);

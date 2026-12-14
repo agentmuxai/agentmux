@@ -153,6 +153,7 @@ pub fn use_launcher_endpoints(
         // Config dir is now known — materialize settings.json (see the
         // helper's doc comment for why this can't wait for the Settings pane).
         seed_settings_file(state);
+        warm_login_path();
 
         let version = env!("CARGO_PKG_VERSION").to_string();
         Ok(BackendSpawnResult {
@@ -212,6 +213,15 @@ fn resolve_spawn_paths() -> Result<agentmux_common::DataPaths, String> {
 /// so they agree on whose srv, and whose settings file, this host has (#1903).
 pub(crate) fn may_adopt_launcher_backend(host_exe_dir: &std::path::Path) -> bool {
     !agentmux_common::is_dev_build_exe(host_exe_dir) || crate::launcher_is_genuine_parent()
+}
+
+/// Build the user's login-shell PATH in the background when the app was opened from Finder or the Dock (launchd's bare
+/// PATH), so a sign-in started later gets it at once instead of waiting for a login shell. `spawn_backend` builds one
+/// itself; this is for the host that adopts the launcher's srv, which never calls it.
+pub(crate) fn warm_login_path() {
+    if agentmux_common::looks_like_launchd_default(&std::env::var("PATH").unwrap_or_default()) {
+        std::thread::spawn(|| drop(agentmux_common::resolve_login_path()));
+    }
 }
 
 /// The `settings.json` this host's srv reads: the launcher's paths when the
@@ -475,7 +485,7 @@ pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, 
         let payload = serde_json::json!({
             "pid": pid,
         });
-        crate::events::emit_event_from_state(
+        crate::events::emit_event_to_top_level_windows(
             &state_for_monitor,
             "backend-terminated",
             &payload,

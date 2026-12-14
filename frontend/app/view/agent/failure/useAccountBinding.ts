@@ -26,6 +26,7 @@ import { computeAccountBindCandidates } from "./bind-account-candidates";
 import { boundLabel, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
 import { usePrepWindow, type PrepMeta } from "./prep-window";
 import { switchNotice } from "./switch-notice";
+import { t } from "@/app/i18n/i18n";
 
 /** Where the hook reads accounts and links from, and how it shows its picker; real ones by default. */
 export interface AccountBindingDeps {
@@ -41,7 +42,7 @@ export interface AccountBindingDeps {
     quotaNote: (accountId: string) => string | undefined;
     notify: (type: "info" | "warning" | "error", title: string, message?: string) => void;
     /** Run a fresh sign-in that adds an account, in the pane `blockId`; `onSignedIn` gets the new account's id. */
-    signInAnother: (blockId: string, onSignedIn: (accountId: string) => void) => void;
+    signInAnother: (blockId: string, onSignedIn: (accountId: string) => void, providerId?: string) => void;
 }
 
 const defaultDeps: AccountBindingDeps = {
@@ -53,8 +54,8 @@ const defaultDeps: AccountBindingDeps = {
         RpcApi.AgentAccountSwitchCommand(TabRpcClient, { agent_id: agentId, account: accountId, when: "after_turn" }),
     prepNow: (agentId) => RpcApi.AgentPrepNowCommand(TabRpcClient, { agent_id: agentId }),
     quotaNote: () => undefined,
-    signInAnother: (blockId, onSignedIn) =>
-        void openPaneModal(blockId, AnotherAccountLogin, { onSignedIn }, { source: "signin", waits: false, operatorOnly: true }),
+    signInAnother: (blockId, onSignedIn, providerId) =>
+        void openPaneModal(blockId, AnotherAccountLogin, { onSignedIn, providerId }, { source: "signin", waits: false, operatorOnly: true }),
     notify: (type, title, message = "") =>
         pushNotification({
             icon: type === "info" ? "fa-check" : "fa-triangle-exclamation",
@@ -69,6 +70,16 @@ const defaultDeps: AccountBindingDeps = {
 export interface AccountBinding {
     /** The bound account's login email, for the composer's sign-in chip. */
     authEmail: Accessor<string | undefined>;
+    /** The account linked for this agent's provider, if any. */
+    currentAccount: Accessor<Account | undefined>;
+    /** Other signed-in accounts this agent could switch to, outside an open limit episode. */
+    switchCandidates: Accessor<Account[]>;
+    /** Switch to a named account (the panel's one-candidate primary). */
+    switchToAccount: (account: Account) => void;
+    /** Whether the in-app sign-in can add an account for this provider. */
+    canSignInAnother: Accessor<boolean>;
+    /** Add an account through the in-app sign-in, then move the agent to it. */
+    signInAnother: () => void;
     /** Accounts this agent could bind to: valid OAuth accounts for its provider, not the linked one. */
     bindCandidates: Accessor<Account[]>;
     /** The failure row's "adopt": binds a lone candidate at once, else opens the picker. */
@@ -105,6 +116,68 @@ export interface AccountBindingOptions {
     signedOut?: Accessor<boolean>;
     onLogin?: () => void;
     deps?: Partial<AccountBindingDeps>;
+}
+
+/**
+ * The two account lists the panel and the switch menu read: the one the pane is on, and the ones it may
+ * move to (signed in, same provider, not the current one, not in an open limit episode).
+ */
+function accountChoices(
+    opts: AccountBindingOptions,
+    accounts: Accessor<Account[]>,
+    linked: Accessor<string | undefined>,
+    openEpisodeIds: Accessor<Set<string>>
+) {
+    const currentAccount = createMemo(() => accounts().find((a) => a.id === linked()));
+    const switchCandidates = createMemo(() => {
+        const providerId = opts.providerId();
+        if (!providerId) return [];
+        return computeAccountBindCandidates(providerId, accounts(), linked()).filter((a) => !openEpisodeIds().has(a.id));
+    });
+    return { currentAccount, switchCandidates };
+}
+
+/** Moving the pane to another account: the switch, the post-sign-in move, and the sign-in itself. */
+function accountSwitching(args: {
+    opts: AccountBindingOptions;
+    deps: AccountBindingDeps;
+    accounts: Accessor<Account[]>;
+    linked: Accessor<string | undefined>;
+    refreshLinked: () => Promise<void>;
+    canSignInAnother: Accessor<boolean>;
+}) {
+    const { opts, deps, accounts, linked } = args;
+    const switchToId = async (accountId: string, label: string) => {
+        const agentId = opts.agentDefinitionId();
+        if (!agentId) return;
+        try {
+            const r = await deps.switchAccount(agentId, accountId);
+            // Connectors' account cards and open detail list agents from the links.
+            notifyLinksChanged();
+            const notice = switchNotice(r, label);
+            if (notice) deps.notify(...notice);
+            await args.refreshLinked();
+        } catch (e: any) {
+            deps.notify("error", t("accountBinding.switchFailed", { name: label }), String(e?.message ?? e));
+        }
+    };
+    const switchTo = async (account: Account) => {
+        // Picking the account it is on cancels a queued switch; with none queued there is nothing to do.
+        if (account.id === linked() && !opts.pendingAccountId?.()) return;
+        await switchToId(account.id, chipLabel(account, accounts()));
+    };
+    // A sign-in that just added an account: the agent moves to it (now, or after its turn).
+    const switchToNewAccount = (accountId: string) => {
+        const all = deps.loadAccounts();
+        const account = accounts().find((a) => a.id === accountId) ?? all.find((a) => a.id === accountId);
+        void switchToId(accountId, account ? chipLabel(account, all) : t("accountBinding.newAccount"));
+    };
+    const signInAnother = () => {
+        if (args.canSignInAnother()) {
+            deps.signInAnother(opts.blockId, switchToNewAccount, resolveProviderAlias(opts.providerId() ?? ""));
+        }
+    };
+    return { switchTo, switchToNewAccount, signInAnother };
 }
 
 export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
@@ -166,6 +239,11 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         return computeAccountBindCandidates(providerId, accountCache(), opts.signedOut?.() ? undefined : linkedAccountId());
     });
 
+    // The account the pane is on, and the ones it could move to: signed in, for the same provider,
+    // not the current one, and not already in an open limit episode (the account strip's own source).
+    const openEpisodeIds = createMemo(() => new Set((episodes?.() ?? []).map((e) => e.account_id)));
+    const { currentAccount, switchCandidates } = accountChoices(opts, accountCache, linkedAccountId, openEpisodeIds);
+
     // A flat picker of accounts to bind, anchored at the click — same
     // ContextMenuModel primitive Connectors → Accounts' Bind-to-Agent menu uses
     // (SPEC_ARMORY_BIND_TO_AGENT_CONTEXT_MENU_2026_08_09.md), just a flat
@@ -200,8 +278,8 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         const providerId = opts.providerId();
         return providerId ? menuChoices(accountCache(), providerId) : [];
     });
-    // Signing in a new account is the in-app Claude login; other providers have no such panel yet.
-    const canSignInAnother = createMemo(() => resolveProviderAlias(opts.providerId() ?? "") === "claude");
+    // Signing in a new account is the in-app Claude login, or Antigravity CLI's own Google sign-in; other providers have no such panel yet.
+    const canSignInAnother = createMemo(() => ["claude", "agy"].includes(resolveProviderAlias(opts.providerId() ?? "")));
     const canLogIn = () => !!opts.signedOut?.() && !!opts.onLogin;
     const canSwitchAccount = createMemo(
         () => switchChoices().some((a) => a.id !== linkedAccountId()) || canSignInAnother() || canLogIn(),
@@ -212,38 +290,21 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         return a ? chipLabel(a, accountCache()) : undefined;
     });
     const { prepCountdown, onSwitchNow } = usePrepWindow(opts, deps);
-    const switchTo = async (account: Account) => {
-        // Picking the account it is on cancels a queued switch; with none queued there is nothing to do.
-        if (account.id === linkedAccountId() && !opts.pendingAccountId?.()) return;
-        await switchToId(account.id, chipLabel(account, accountCache()));
-    };
-    const switchToId = async (accountId: string, label: string) => {
-        const agentId = opts.agentDefinitionId();
-        if (!agentId) return;
-        try {
-            const r = await deps.switchAccount(agentId, accountId);
-            // Connectors' account cards and open detail list agents from the links.
-            notifyLinksChanged();
-            const notice = switchNotice(r, label);
-            if (notice) deps.notify(...notice);
-            await refreshLinkedAccountId();
-        } catch (e: any) {
-            deps.notify("error", `Couldn't switch to ${label}`, String(e?.message ?? e));
-        }
-    };
-    // A sign-in that just added an account: the agent moves to it (now, or after its turn).
-    const switchToNewAccount = (accountId: string) => {
-        const all = deps.loadAccounts();
-        const account = accountCache().find((a) => a.id === accountId) ?? all.find((a) => a.id === accountId);
-        void switchToId(accountId, account ? chipLabel(account, all) : "the new account");
-    };
+    const { switchTo, signInAnother } = accountSwitching({
+        opts,
+        deps,
+        accounts: accountCache,
+        linked: linkedAccountId,
+        refreshLinked: refreshLinkedAccountId,
+        canSignInAnother,
+    });
     const onSwitchAccount = (e: MouseEvent) => {
         const current = linkedAccountId();
         const items: ContextMenuItem[] = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
         const actions: ContextMenuItem[] = [];
-        if (canLogIn()) actions.push({ label: "Log in", click: () => opts.onLogin?.() });
+        if (canLogIn()) actions.push({ label: t("failureRow.logIn"), click: () => opts.onLogin?.() });
         if (canSignInAnother()) {
-            actions.push({ label: "Sign in with another account\u2026", click: () => deps.signInAnother(opts.blockId, switchToNewAccount) });
+            actions.push({ label: t("accountBinding.signInAnother"), click: () => signInAnother() });
         }
         if (items.length > 0 && actions.length > 0) items.push({ type: "separator" });
         items.push(...actions);
@@ -253,6 +314,11 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
 
     return {
         authEmail,
+        currentAccount,
+        switchCandidates,
+        switchToAccount: (account: Account) => void switchTo(account),
+        canSignInAnother,
+        signInAnother,
         bindCandidates,
         onBindAccount,
         onSwitchAccount,

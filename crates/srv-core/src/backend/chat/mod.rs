@@ -10,6 +10,7 @@
 
 pub mod attachments;
 pub mod bridge;
+pub mod cloud;
 pub mod presence;
 pub mod rules;
 pub mod types;

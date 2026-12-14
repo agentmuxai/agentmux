@@ -7,23 +7,25 @@ import { Show, type Accessor, type JSX } from "solid-js";
 import { MessagesUnreadChip } from "@/app/block/MessagesUnreadChip";
 import { UnseenTurnsDot } from "@/app/block/UnseenTurnsDot";
 import { Tag } from "@/app/element/ui/Tag";
+import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 import { HeldTaskChip } from "@/app/view/kanban/kanban-held";
 import { formatCompactNumber } from "@/util/format-count";
 import { awaitsBrowserAnswer, formatLineAge, isAwaitingUser, isMutedLine, lineAt, swarmLineTooltip, type SwarmLine } from "@/app/store/swarm-line";
-import { unavailableLineText, unavailableTitle, type AgentUnavailable } from "@/app/store/agent-unavailable";
+import type { AgentUnavailable } from "@/app/store/agent-unavailable";
+import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 import type { AgentDisplayStatus } from "./swarm-display-status";
 import { Highlight } from "./swarm-filter-bar";
 import { highlightWords } from "./swarm-filter-state";
 import { lastActiveTitle } from "./swarm-last-active";
 import type { LongRunningToolRow } from "./swarm-longrunning";
 import type { AgentTreeNode, SwarmViewModel } from "./swarm-model";
-import { LOCAL_PROVIDER_UNKNOWN, SwarmProviderIcon } from "./swarm-provider-icon";
+import { localProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
 import { SpendChip } from "@/app/view/agent/components/SpendChip";
 import { BuildSlotNote, LongToolNote, RowStateNotes, UnavailableChip } from "./swarm-row-notes";
 import { RegistrationBadge, type RegistrationFlag } from "./swarm-row-registration";
 import type { ModelFacts } from "@/app/agent-model/model-tag";
-import { SwarmTagsLine } from "./swarm-model-tag";
+import { SwarmModelTag } from "./swarm-model-tag";
 import { QuietNote } from "./swarm-quiet-note";
 import { SwarmSeatBadge } from "./swarm-seats";
 import { AgentStatusChip } from "./swarm-status-chip";
@@ -59,9 +61,67 @@ export type AgentCardHeadProps = {
     unavailable: Accessor<AgentUnavailable | null>;
     displayStatus: Accessor<AgentDisplayStatus>;
     rowNow: () => number;
+    /** What the runtime says the agent is running; with none there is no model chip (#49688). */
+    modelFacts?: Accessor<ModelFacts | null>;
     /** The fleet-selection checkbox, drawn for a block that has an id. */
     selectBox: JSX.Element;
 };
+
+/** Who an agent is, and the chips for what it is: its seat and the model it runs, flowing on the row's own line
+ *  (#49688). One group, so a chip moves to the next line only when the row runs out of room. */
+function AgentCardChips(props: {
+    name: string;
+    words: readonly string[];
+    meta: Block["meta"] | undefined;
+    modelFacts?: Accessor<ModelFacts | null>;
+}): JSX.Element {
+    return (
+        <span class="swarm-row-chips">
+            <span class="swarm-agent-label">
+                <Highlight text={props.name} words={props.words} />
+            </span>
+            <SwarmSeatBadge meta={props.meta} />
+            <Show when={props.modelFacts?.()}>{(facts) => <SwarmModelTag facts={facts} />}</Show>
+        </span>
+    );
+}
+
+/** The agent's state at the row's end: its status chip, or why it can't start a turn, with the button that
+ *  checks a lifted limit. */
+function AgentCardState(props: {
+    unavailable: AgentUnavailable | null;
+    displayStatus: AgentDisplayStatus;
+    meta: Block["meta"] | undefined;
+    agentStatus: AgentTreeNode["agentStatus"];
+    blockId: string | null;
+    now: () => number;
+    /** The row's long-running calls, so the status chip reuses them instead of classifying the transcript again. */
+    longRunningRows: Accessor<LongRunningToolRow[]>;
+}): JSX.Element {
+    return (
+        <Show
+            when={props.unavailable}
+            fallback={
+                <AgentStatusChip
+                    status={props.displayStatus}
+                    awaitingUser={isAwaitingUser(props.meta, props.agentStatus)}
+                    browserRequest={awaitsBrowserAnswer(props.meta, props.agentStatus)}
+                    blockId={props.blockId}
+                    rows={props.longRunningRows}
+                />
+            }
+        >
+            {(u) => (
+                <>
+                    <UnavailableChip unavailable={u()} now={props.now} />
+                    <Show when={u().reason === "limited" && !u().routeCredits && props.blockId}>
+                        {(blockId) => <CheckNowButton blockId={blockId()} />}
+                    </Show>
+                </>
+            )}
+        </Show>
+    );
+}
 
 /** The header row of the card. */
 export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
@@ -96,18 +156,20 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                 />
             </Show>
             <span class="swarm-agent-icon">
-                <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={localProviderUnknown()} />
             </span>
-            <span class="swarm-agent-label">
-                <Highlight text={node().agentName} words={highlightWords(model, "name")} />
-            </span>
-            <SwarmSeatBadge meta={blockMeta()} />
+            <AgentCardChips
+                name={node().agentName}
+                words={highlightWords(model, "name")}
+                meta={blockMeta()}
+                modelFacts={props.modelFacts}
+            />
             {/* Running with no pane (closing its pane, tab or window parked it): the same
                 mark My Agents puts on its row; a click on the row opens its pane. */}
             <Show when={isParked()}>
                 <span class="swarm-nopane-slot">
-                    <Tag tone="ok" title="Running with no pane. Click to open.">
-                        No pane
+                    <Tag tone="ok" title={t("swarm.card.noPaneTip")}>
+                        {t("swarm.card.noPane")}
                     </Tag>
                 </span>
             </Show>
@@ -131,26 +193,15 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
             <BuildSlotNote blockId={node().blockId} now={rowNow} />
             <RowStateNotes meta={blockMeta()} />
             <RegistrationBadge flag={props.registrationFlag} />
-            <Show
-                when={props.unavailable()}
-                fallback={
-                    <AgentStatusChip
-                        status={props.displayStatus()}
-                        awaitingUser={isAwaitingUser(blockMeta(), node().agentStatus)}
-                        browserRequest={awaitsBrowserAnswer(blockMeta(), node().agentStatus)}
-                        blockId={node().blockId}
-                    />
-                }
-            >
-                {(u) => (
-                    <>
-                        <UnavailableChip unavailable={u()} now={rowNow} />
-                        <Show when={u().reason === "limited" && !u().routeCredits && node().blockId}>
-                            {(blockId) => <CheckNowButton blockId={blockId()} />}
-                        </Show>
-                    </>
-                )}
-            </Show>
+            <AgentCardState
+                unavailable={props.unavailable()}
+                displayStatus={props.displayStatus()}
+                meta={blockMeta()}
+                agentStatus={node().agentStatus}
+                blockId={node().blockId}
+                now={rowNow}
+                longRunningRows={longRunningRows}
+            />
             <QuietNote meta={blockMeta()} now={rowNow} />
             <Show when={node().blockId}>
                 {(blockId) => (
@@ -172,8 +223,6 @@ export type AgentCardLinesProps = {
     summaryFlash: Accessor<boolean>;
     blockMeta: Accessor<Block["meta"] | undefined>;
     rowNow: () => number;
-    /** What the runtime says the agent is running; with none there is no tags line. */
-    modelFacts?: Accessor<ModelFacts | null>;
 };
 
 /** The lines under the header: the tags line (a known model), the summary, the Kanban task the agent is on, and the call in flight. */
@@ -181,8 +230,6 @@ export function AgentCardLines(props: AgentCardLinesProps): JSX.Element {
     const { node, unavailable, rowNow } = props;
     return (
         <>
-            {/* The model the agent is running, when the runtime knows it: its own line, so the header keeps its width. */}
-            <Show when={props.modelFacts}>{(facts) => <SwarmTagsLine facts={facts()} />}</Show>
             {/* Never empty: the generated title, or a fallback shown muted
                 with a tooltip saying it is one (store/swarm-line.ts). */}
             <div
@@ -191,12 +238,12 @@ export function AgentCardLines(props: AgentCardLinesProps): JSX.Element {
                     "swarm-activity-summary--flash": props.summaryFlash(),
                     "swarm-activity-summary--fallback": isMutedLine(node().line, rowNow()) || unavailable() !== null,
                 }}
-                {...tip(unavailable() ? unavailableTitle(unavailable()!) : swarmLineTooltip(node().line, rowNow()))}
+                {...tip(unavailable() ? projectUnavailable(unavailable()!, rowNow()).tooltip : swarmLineTooltip(node().line, rowNow()))}
             >
                 {/* An agent that can't start a turn says so ahead of any title. Read from the
                     row's tick, like the chip, so the words go when the reset passes. */}
                 {unavailable() ? (
-                    unavailableLineText(unavailable()!, rowNow())
+                    projectUnavailable(unavailable()!, rowNow()).line
                 ) : (
                     <LineText line={node().line} words={highlightWords(props.model, "work")} now={rowNow()} />
                 )}

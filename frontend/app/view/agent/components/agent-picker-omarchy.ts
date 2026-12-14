@@ -36,6 +36,23 @@ export function omarchyEntries(result: OmarchyDetectResult | undefined, template
     return [...entries.filter((e) => e.omarchy.isDefault), ...entries.filter((e) => !e.omarchy.isDefault)];
 }
 
+/** The Omarchy card that opens first: the person's default, when AgentMux can run this computer's copy of it. */
+export function omarchyDefaultEntry(entries: readonly OmarchyEntry[]): OmarchyEntry | undefined {
+    return entries.find((e) => e.omarchy.isDefault && e.omarchy.runsFromPath);
+}
+
+/**
+ * What the group says about the default agent, when the person should know something: they chose none ("none"), or the one
+ * they chose is not an agent AgentMux can run ("unsupported", with Omarchy's name for it). Nothing when a listed agent is it.
+ */
+export type OmarchyDefaultNote = { kind: "none" } | { kind: "unsupported"; name: string };
+
+export function omarchyDefaultNote(result: OmarchyDetectResult | undefined, entries: readonly OmarchyEntry[]): OmarchyDefaultNote | undefined {
+    if (!result?.present || entries.length === 0) return undefined;
+    if (entries.some((e) => e.omarchy.isDefault)) return undefined;
+    return result.defaultAgent ? { kind: "unsupported", name: result.defaultAgent } : { kind: "none" };
+}
+
 /** The chips an Omarchy card carries: the default star, and whether Omarchy's record says it is signed in. */
 export function omarchyTags(agent: OmarchyAgent): TagSpec[] {
     const tags: TagSpec[] = [];
@@ -78,7 +95,12 @@ export function createOmarchy(offered: Accessor<AgentDefinition[]>) {
     const entries = createMemo(() => omarchyEntries(result(), offered()));
     /** The harnesses with an Omarchy card: their New Agent cards say "(AgentMux)" so the two read apart. */
     const providers = createMemo(() => new Set(entries().map((e) => e.omarchy.providerId)));
-    return { entries, providers };
+    /** The card that takes the keyboard when the picker opens, so Enter starts the person's Omarchy default. */
+    const defaultEntry = createMemo(() => omarchyDefaultEntry(entries()));
+    const defaultNote = createMemo(() => omarchyDefaultNote(result(), entries()));
+    /** Omarchy's version, shown beside the group's name when pacman's record of it could be read. */
+    const version = createMemo(() => result()?.version ?? undefined);
+    return { entries, providers, defaultEntry, defaultNote, version };
 }
 
 export type OmarchyState = ReturnType<typeof createOmarchy>;

@@ -807,6 +807,7 @@ declare global {
         "cmd:closeonexitforce"?: boolean;
         "cmd:closeonexitdelay"?: number;
         "cmd:nowsh"?: boolean;
+        "cmd:nolocalbrowser"?: boolean;
         "cmd:args"?: string[];
         "cmd:shell"?: boolean;
         "cmd:allowconnchange"?: boolean;
@@ -950,6 +951,14 @@ declare global {
         "agent:spend_stopped"?: { at: number; scope: "agent" | "route"; cap: number; spent: number; route: string; place: string } | null;
         /** The `at` of the stop whose card the person dismissed (the stop itself stays). */
         "agent:spend_stopped_dismissed"?: number | null;
+        /** The state the person dismissed in the agent pane's one "agent can't run" panel: the state's key
+         *  (kind plus what makes it new, such as the reset), so a different failure, reset or move shows again.
+         *  Written by the pane; a dismissal holds in every window (view/agent/unavailable/). */
+        "agent:unavailable_dismissed"?: { kind?: string; at?: number } | null;
+        /** When this pane last completed a turn (Unix ms). Written by the pane up to the release whose srv ends an
+         *  account move notice itself; only an upgrading install still carries it, and srv clears a move it covers
+         *  at start (view/agent/unavailable/). */
+        "agent:last_completed_turn"?: number | null;
         /** A switch of the agent's account asked for mid-turn, applied by srv when no pane of the agent is in a
          *  turn (agent.account.switch, `after_turn`): the account id, and who asked. */
         "agent:pending_account"?: string;
@@ -957,6 +966,11 @@ declare global {
         /** The window an agent has to reach a safe point and leave a handoff before a switch restarts its session
          *  (srv `prep`): its id, when it ends (epoch ms), whether the agent asked for the longer one and why. Null when none. */
         "agent:prep"?: { id: string; action: string; until_ms: number; extended: boolean; why?: string | null } | null;
+        /** Where the agent moved from and to on its last account switch (`switch.rs`): written on the panes the
+         *  switch restarted, overwritten by the next move. The pane's one "agent can't run" panel reads it to say
+         *  "Moved to {to_label}" for the failover actors (`by` is `failover` or `failover:expired`); an operator's
+         *  own switch is already shown by the composer chip. */
+        "agent:account_move"?: { from: string; from_label: string; to: string; to_label: string; at: number; by: string } | null;
         /** Where this pane's model API is when its CLI was started pointed at an address other than the
          *  default (a proxy or gateway): the connectivity service id, and the address. Written by srv at
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
@@ -1148,7 +1162,6 @@ declare global {
     // wconfig.SettingsType
     type SettingsType = {
         "app:*"?: boolean;
-        "app:dismissarchitecturewarning"?: boolean;
         "app:defaultnewblock"?: string;
         "app:showoverlayblocknums"?: boolean;
         /** Check for a newer release in the background (absent = on). */
@@ -1200,8 +1213,6 @@ declare global {
         "cmd:env"?: {[key: string]: string};
         "blockheader:*"?: boolean;
         "blockheader:showblockids"?: boolean;
-        "preview:showhiddenfiles"?: boolean;
-        "tab:preset"?: string;
         "tab:confirmclose"?: boolean;
         "mouse:sidebuttons"?: boolean;
         "splash:disabled"?: boolean;
@@ -1227,7 +1238,6 @@ declare global {
         "window:opacity"?: number;
         "window:bgcolor"?: string;
         /** @deprecated Ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15). */
-        "window:reducedmotion"?: boolean;
         /** Live reflow while a pane is dragged: the other panes glide to where the drop leaves them (SPEC_LIVE_REFLOW_PANE_DRAG_2026_11_06). Default off. */
         "debug:layoutreadprobe"?: boolean;
         "layout:livereflow"?: boolean;
@@ -1237,6 +1247,12 @@ declare global {
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
         "dreams:maxtokens"?: number;
+        /** Dreams: have a pass checked by a second model. "off" waits for a person with no check, "review" waits for a person with the checker's verdicts, "autonomous" applies a pass that passes. Default empty (autonomous where a second model can check, else off). */
+        "dreams:mode"?: "" | "off" | "review" | "autonomous";
+        /** Where a Dreams pass's model call goes: the agent's sign-in ("cli") or the private cloud route ("bedrock"). Default "cli". */
+        "dreams:route"?: "cli" | "bedrock";
+        /** The model that checks a Dreams pass, from another maker than the proposer. Default openai.gpt-oss-120b-1:0. */
+        "dreams:checkmodel"?: string;
         /** Animations: which choice Settings shows. Absent is "smooth". */
         "animation:preset"?: "system" | "off" | "quick" | "smooth" | "slow" | "custom";
         /** Animation duration, percent of the designed timing, with "custom": 0, or 25 to 300 in steps of 5. */
@@ -1246,29 +1262,34 @@ declare global {
         /** With "custom": replace slides, zooms and bounces with fades. */
         "animation:reducemovement"?: boolean;
         "window:tilegapsize"?: number;
-        "window:showmenubar"?: boolean;
         /** Draw the status bar (absent = on). */
         "window:showstatusbar"?: boolean;
-        "window:nativetitlebar"?: boolean;
-        "window:disablehardwareacceleration"?: boolean;
-        "window:maxtabcachesize"?: number;
         "window:magnifiedblockopacity"?: number;
         "window:magnifiedblocksize"?: number;
         "window:magnifiedblockblurprimarypx"?: number;
         "window:magnifiedblockblursecondarypx"?: number;
         "window:confirmclose"?: boolean;
         "window:confirmcloseworking"?: boolean;
-        "window:savelastwindow"?: boolean;
         "window:keepinactivetabslaidout"?: boolean;
         "window:prewarmagenttabs"?: boolean;
+        "window:lighttabshow"?: boolean;
         "window:drawtabonhover"?: boolean;
         "window:dimensions"?: string;
         "window:zoom"?: number;
         "window:theme"?: string;
         /** Per widget type (`meta.view`): a palette slot id overriding its built-in color, or `null` for none (a number is an older HSL hue, read as its slot). */
         "pane:colors"?: { [view: string]: string | number | null };
+        /** What a person chose and the app remembers (the "Remembered choices" section of the schema). */
+        "palette:recent"?: string[];
+        "agentpicker:sortby"?: string;
+        "agentcreate:lastruntime"?: string;
+        "nativememory:sortby"?: string;
+        "files:pinnedplaces"?: { path: string; connection?: string }[];
+        "files:recentplaces"?: { path: string; connection?: string }[];
+        "memoryeditor:split"?: { [surface: string]: number };
+        "swarm:retiredrows"?: [string, number][];
+        "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
-        "telemetry:enabled"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
         "conn:*"?: boolean;
@@ -1278,7 +1299,9 @@ declare global {
         "network:lan_discovery"?: boolean;
         "network:remote_ops"?: boolean;
         "jekt:tokenless_sends"?: boolean;
+        "jekt:require_sealed"?: boolean;
         "cloud:publishpresence"?: boolean;
+        "cloud:gateway"?: string;
         "swarm:sharesummaries"?: boolean;
         "voice:enabled"?: boolean;
         "voice:engine"?: string;
@@ -1366,6 +1389,8 @@ declare global {
         "agent:outdatedidsnotice"?: boolean;
         "agent:maystartagents"?: boolean;
         "agent:floatbrowsers"?: boolean;
+        "browser:signintestmode"?: boolean;
+        "browser:signintestdrivers"?: string[];
         "desktop:enabled"?: boolean;
         "desktop:blocklist"?: string[];
         "desktop:allowlist"?: string[];

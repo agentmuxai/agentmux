@@ -21,6 +21,10 @@ use crate::server::AppState;
 fn home_and_folder(state: &AppState, def_id: &str) -> Option<(String, String)> {
     worker_notes::live_panes_of(&state.mstore, def_id).into_iter().find_map(|block_id| {
         let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
+        // A container agent's sessions are in its container's volume, not under the host's DSH_HOME its block's environment names.
+        if crate::backend::container::container_of_meta(&block.meta).is_some() {
+            return None;
+        }
         let home = block.meta.get("cmd:env")?.get("DSH_HOME")?.as_str()?.to_string();
         let folder = folder_of(&obj::meta_get_string(&block.meta, "cmd:cwd", ""))?;
         (!home.is_empty()).then_some((home, folder))
@@ -38,6 +42,13 @@ pub(super) fn folder_of(cmd_cwd: &str) -> Option<String> {
 pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefinition, now: i64) {
     let Some((home, folder)) = home_and_folder(state, &def.id) else { return };
     let read = dsh_spend::today(Path::new(&home), &folder, now);
+    // The same logs, call by call, for the Kanban's per-task token tally. Nothing counts this harness's calls as they pass
+    // through the transcript, so this is where they enter it; a call read twice is counted once.
+    // Read only once the ledger's store is open, so that no call is handed out and lost.
+    let found = if crate::backend::work_store_handle::get().is_some() { dsh_spend::found_today(Path::new(&home), &folder, now) } else { Vec::new() };
+    if !found.is_empty() {
+        crate::backend::token_ledger::note_found(&crate::backend::agent_session::agent_current_zone(&def.id), &found);
+    }
     // A log that has since been removed must not take a day the store already holds back to less. Only the harness's own
     // row is compared: the same agent's earlier calls through a gateway route today are another row.
     if read.requests >= spend::today_on(&def.slug, dsh_spend::ROUTE, now).requests && read.requests > 0 {

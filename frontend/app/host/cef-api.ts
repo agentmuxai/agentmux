@@ -499,12 +499,7 @@ function providerApi() {
         // cli_login.rs's get_cli_login_status doc for why credential probing
         // alone isn't enough (present-but-expired tokens false-positive it).
         getCliLoginStatus: async () => {
-            return await invokeCommand<{ active: boolean; credential_changed: boolean; generation: number }>(
-                "get_cli_login_status",
-            );
-        },
-        openLoginTerminal: async (cliPath: string, loginArgs: string[], authEnv: Record<string, string>) => {
-            return await invokeCommand<{ opened: boolean }>("open_login_terminal", { cliPath, loginArgs, authEnv });
+            return await invokeCommand<{ active: boolean; credential_changed: boolean; generation: number }>("get_cli_login_status");
         },
 
         listen: <T = any>(event: string, callback: (payload: T) => void) => listenEvent<T>(event, callback),

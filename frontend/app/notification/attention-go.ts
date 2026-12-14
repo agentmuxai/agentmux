@@ -13,6 +13,7 @@ import { openAgentInActiveTab } from "@/app/store/agent-runtime-live";
 import { MOS, pushNotification } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import type { AttentionItem } from "./attention-list";
+import { t } from "@/app/i18n/i18n";
 
 type Goer = Pick<AttentionItem, "blockId" | "name" | "agentId">;
 
@@ -39,7 +40,7 @@ export async function goToAttention(item: Goer): Promise<void> {
             pushNotification({
                 icon: "triangle-exclamation",
                 type: "error",
-                title: `Couldn't open ${item.name}`,
+                title: t("openFailed.named", { name: item.name }),
                 message: why,
                 timestamp: new Date().toISOString(),
                 expiration: Date.now() + 8000,

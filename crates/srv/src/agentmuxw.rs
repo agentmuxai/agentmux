@@ -19,11 +19,21 @@ fn channel_args(args: &[std::ffi::OsString]) -> Option<Vec<std::ffi::OsString>> 
     }
 }
 
+/// One web address and nothing else: a program that opens a browser was run in place of one (`BROWSER` of a sign-in on a headless
+/// server names this program, so that no browser opens on the server's own desktop).
+#[cfg(any(windows, test))]
+fn is_web_address(args: &[std::ffi::OsString]) -> bool {
+    matches!(args, [url] if url.to_str().is_some_and(|u| u.starts_with("https://") || u.starts_with("http://")))
+}
+
 #[cfg(windows)]
 fn main() {
     use agentmux_common::win32::NoWindow;
     use std::process::Stdio;
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if is_web_address(&args) {
+        std::process::exit(0);
+    }
     let Some(pass_on) = channel_args(&args) else { std::process::exit(2) };
     let Some(agentmux) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("agentmux.exe"))).filter(|p| p.is_file()) else {
         std::process::exit(3)
@@ -48,6 +58,15 @@ mod tests {
 
     fn os(parts: &[&str]) -> Vec<OsString> {
         parts.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_lone_web_address_is_taken_for_a_browser_run_and_nothing_else_is() {
+        assert!(is_web_address(&os(&["https://example.com/auth?a=1&b=2"])));
+        assert!(is_web_address(&os(&["http://127.0.0.1:1455/x"])));
+        for other in [&[][..], &["--channel", "headless"], &["https://a.test", "https://b.test"], &["run"], &["file:///c:/x"], &["ftp://a.test"]] {
+            assert!(!is_web_address(&os(other)), "{other:?}");
+        }
     }
 
     #[test]

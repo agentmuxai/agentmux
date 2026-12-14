@@ -114,6 +114,11 @@ pub(crate) async fn bypassed_click(
         agent_id = %agent, block_id = %block_id, what = %what, origin = %origin, page = %page,
         "[browser-bypass] committing click made without asking"
     );
+    // A stop that landed while this click was being checked ends it too: the grant must still be the one it read.
+    if !bypass::active_for(&pane, agent).is_some_and(|now| now.id == g.id) {
+        tracing::info!(agent_id = %agent, block_id = %block_id, "[browser-bypass] the grant ended first, so the click asks");
+        return None;
+    }
     // The page may confirm it while the click is still running.
     crate::server::browser_dialog::note_click(block_id, what, crate::server::browser_dialog::How::Auto);
     let made = proxy_value(state, route, approved, std::time::Duration::from_secs(20)).await.map(|mut data| {
@@ -121,6 +126,7 @@ pub(crate) async fn bypassed_click(
             o.insert("bypassed".to_string(), json!(true));
             o.insert("bypass_minutes_left".to_string(), json!(g.minutes_left()));
             o.insert("bypass_always".to_string(), json!(g.standing.is_some()));
+            o.insert("bypass_sites".to_string(), json!(g.origins));
         }
         data
     });
@@ -168,6 +174,113 @@ fn is_browser_pane(state: &AppState, block_id: &str) -> bool {
     block.is_some_and(|b| b.meta.get("view").and_then(|v| v.as_str()) == Some("browser"))
 }
 
+/// What the checks before a banner settled: where it shows, the page it is about, and why the agent asks.
+struct Screened {
+    banner_at: String,
+    in_window: Option<String>,
+    url: String,
+    reason: String,
+}
+
+/// The checks before a banner. `Err` is the answer to send now: a grant or standing row that already
+/// covers the request, or a refusal.
+async fn screen_request(
+    state: &AppState,
+    pane: &str,
+    block_id: &str,
+    agent: &str,
+    req: &agentmux_common::api_types::UiBrowserRequestBypassRequest,
+    powers: &[Power],
+) -> Result<Screened, Response> {
+    // A grant already there answers a request for what it carries. One that
+    // lacks a power the agent now asks for is not widened by asking: the
+    // person is shown the banner for the larger set.
+    if let Some(g) = bypass::active_for(pane, agent).filter(|g| powers.iter().all(|p| g.satisfies(*p))) {
+        return Err(granted_asked_for(state, pane, agent, req.minutes, g));
+    }
+    let (banner_at, in_window) = banner_for(block_id);
+    if !is_browser_pane(state, &banner_at) || crate::server::browser_owner::owner_of(pane).is_none() {
+        return Err(err_response(
+            StatusCode::BAD_REQUEST,
+            "Browser's request_auto_approve action needs a browser pane you opened: pass the `pane` its open action returned".to_string(),
+        ));
+    }
+    let url = page_url(state, block_id).await.map_err(|e| err_response(StatusCode::BAD_GATEWAY, e))?;
+    // The person's standing grant for this agent on this site answers at once,
+    // with no banner, and a No from before doesn't count against it.
+    if let Some(g) = crate::server::browser_standing::activate_at(state, pane, agent, &url).filter(|g| powers.iter().all(|p| g.satisfies(*p))) {
+        return Err(granted(&g));
+    }
+    if let Some(left) = bypass::cooling_down(pane) {
+        return Err(err_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "the user said No to auto-approve on this pane; don't ask again for {} more minutes. Carry on with \
+                 per-click approvals, or ask them in chat",
+                left.as_secs().div_ceil(60)
+            ),
+        ));
+    }
+    let reason: String = req.reason.trim().chars().take(300).collect();
+    if reason.is_empty() {
+        return Err(err_response(StatusCode::BAD_REQUEST, "say what you need it for (`reason`)".to_string()));
+    }
+    crate::server::app_api::connections::host_to_ask_user(state).await.map_err(|e| err_response(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    Ok(Screened { banner_at, in_window, url, reason })
+}
+
+/// What a banner for a bypass asked, kept to settle the person's answer.
+struct BypassAsked {
+    pane: String,
+    agent: String,
+    origins: Vec<String>,
+    powers: Vec<Power>,
+    minutes: u64,
+}
+
+/// Turn the person's answer into a response: a grant, a refusal, or the `declined` / `timed_out` answer.
+/// `Err` is the response to send now; `Ok` is the answer to record.
+fn settle_answer(
+    state: &AppState,
+    asked: BypassAsked,
+    answer: crate::server::browser_attention::Answer,
+    owner_before: Option<String>,
+) -> Result<&'static str, Response> {
+    use crate::server::browser_attention::Answer;
+    let BypassAsked { pane, agent, origins, powers, minutes } = asked;
+    match answer {
+        // A Take over while the banner was up wins over an Allow after it.
+        Answer::Yes | Answer::YesAlways | Answer::YesAsking if crate::server::browser_owner::owner_of(&pane) != owner_before => {
+            Err(err_response(StatusCode::FORBIDDEN, "the user took over this pane, so auto-approve wasn't turned on".to_string()))
+        }
+        Answer::Yes => {
+            crate::server::browser_standing::resume(&pane);
+            Err(granted(&bypass::grant(state, &pane, &agent, origins, powers, minutes, How::Approved)))
+        }
+        // Allowed for the time, but each terminal line asks first.
+        Answer::YesAsking => {
+            crate::server::browser_standing::resume(&pane);
+            let powers = browser_powers::asking_each_line(&powers);
+            Err(granted(&bypass::grant(state, &pane, &agent, origins, powers, minutes, How::Approved)))
+        }
+        // "Always for this agent on this site": the sites the banner named
+        // become a standing row; the pane grant is made from it.
+        Answer::YesAlways => {
+            let names: Vec<String> = browser_powers::names(&powers).iter().map(|n| n.to_string()).collect();
+            let row = crate::server::browser_standing::add_powers(state, &agent, &origins, &names)
+                .map_err(|e| err_response(StatusCode::BAD_REQUEST, e))?;
+            crate::server::browser_standing::resume(&pane);
+            Err(granted(&bypass::grant_standing(state, &pane, &agent, row.origins.clone(), row.powers(), &row.id)))
+        }
+        Answer::Cancelled => {
+            bypass::note_declined(&pane);
+            tracing::info!(agent_id = %agent, pane = %pane, "[browser-bypass] the user said No");
+            Ok("declined")
+        }
+        Answer::TimedOut => Ok("timed_out"),
+    }
+}
+
 /// `POST /api/v1/ui/browser/request_bypass` — backs Browser's `request_bypass`
 /// (SPEC_BROWSER_PANE_BYPASS_2026_10_16.md §6): a banner asks the person to
 /// let this agent act without asking first, on the site the pane shows, for a
@@ -188,45 +301,10 @@ pub(crate) async fn handle_ui_browser_request_bypass(
         Ok(p) => p,
         Err(e) => return err_response(StatusCode::BAD_REQUEST, e),
     };
-    // A grant already there answers a request for what it carries. One that
-    // lacks a power the agent now asks for is not widened by asking: the
-    // person is shown the banner for the larger set.
-    if let Some(g) = bypass::active_for(&pane, &agent).filter(|g| powers.iter().all(|p| g.satisfies(*p))) {
-        return granted_asked_for(&state, &pane, &agent, req.minutes, g);
-    }
-    let (banner_at, in_window) = banner_for(&block_id);
-    if !is_browser_pane(&state, &banner_at) || crate::server::browser_owner::owner_of(&pane).is_none() {
-        return err_response(
-            StatusCode::BAD_REQUEST,
-            "Browser's request_auto_approve action needs a browser pane you opened: pass the `pane` its open action returned".to_string(),
-        );
-    }
-    let url = match page_url(&state, &block_id).await {
-        Ok(u) => u,
-        Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
+    let Screened { banner_at, in_window, url, reason } = match screen_request(&state, &pane, &block_id, &agent, &req, &powers).await {
+        Ok(s) => s,
+        Err(response) => return response,
     };
-    // The person's standing grant for this agent on this site answers at once,
-    // with no banner, and a No from before doesn't count against it.
-    if let Some(g) = crate::server::browser_standing::activate_at(&state, &pane, &agent, &url).filter(|g| powers.iter().all(|p| g.satisfies(*p))) {
-        return granted(&g);
-    }
-    if let Some(left) = bypass::cooling_down(&pane) {
-        return err_response(
-            StatusCode::TOO_MANY_REQUESTS,
-            format!(
-                "the user said No to auto-approve on this pane; don't ask again for {} more minutes. Carry on with \
-                 per-click approvals, or ask them in chat",
-                left.as_secs().div_ceil(60)
-            ),
-        );
-    }
-    let reason: String = req.reason.trim().chars().take(300).collect();
-    if reason.is_empty() {
-        return err_response(StatusCode::BAD_REQUEST, "say what you need it for (`reason`)".to_string());
-    }
-    if let Err(e) = crate::server::app_api::connections::host_to_ask_user(&state).await {
-        return err_response(StatusCode::SERVICE_UNAVAILABLE, e);
-    }
     let origins = match bypass::origins_for(&pane, &url) {
         Ok(o) => o,
         Err(e) => return err_response(StatusCode::BAD_REQUEST, e),
@@ -250,44 +328,13 @@ pub(crate) async fn handle_ui_browser_request_bypass(
         Ok(a) => a,
         Err(e) => return err_response(e.status(), e.to_string()),
     };
-    use crate::server::browser_attention::Answer;
-    let answer_was = answer;
-    let answer = match answer {
-        // A Take over while the banner was up wins over an Allow after it.
-        Answer::Yes | Answer::YesAlways | Answer::YesAsking if crate::server::browser_owner::owner_of(&pane) != owner_before => {
-            return err_response(StatusCode::FORBIDDEN, "the user took over this pane, so auto-approve wasn't turned on".to_string());
-        }
-        Answer::Yes => {
-            crate::server::browser_standing::resume(&pane);
-            return granted(&bypass::grant(&state, &pane, &agent, origins, powers, minutes, How::Approved));
-        }
-        // Allowed for the time, but each terminal line asks first.
-        Answer::YesAsking => {
-            crate::server::browser_standing::resume(&pane);
-            let powers = browser_powers::asking_each_line(&powers);
-            return granted(&bypass::grant(&state, &pane, &agent, origins, powers, minutes, How::Approved));
-        }
-        // "Always for this agent on this site": the sites the banner named
-        // become a standing row; the pane grant is made from it.
-        Answer::YesAlways => {
-            let names: Vec<String> = browser_powers::names(&powers).iter().map(|n| n.to_string()).collect();
-            let row = match crate::server::browser_standing::add_powers(&state, &agent, &origins, &names) {
-                Ok(r) => r,
-                Err(e) => return err_response(StatusCode::BAD_REQUEST, e),
-            };
-            crate::server::browser_standing::resume(&pane);
-            let g = bypass::grant_standing(&state, &pane, &agent, row.origins.clone(), row.powers(), &row.id);
-            return granted(&g);
-        }
-        Answer::Cancelled => {
-            bypass::note_declined(&pane);
-            tracing::info!(agent_id = %agent, pane = %pane, "[browser-bypass] the user said No");
-            "declined"
-        }
-        Answer::TimedOut => "timed_out",
+    let asked = BypassAsked { pane: pane.clone(), agent: agent.clone(), origins, powers, minutes };
+    let answer_name = match settle_answer(&state, asked, answer, owner_before) {
+        Ok(name) => name,
+        Err(response) => return response,
     };
-    note(&pane, &agent, Kind::AutoApproveOn).detail(&reason).how(How::from_answer(answer_was)).record(&state);
-    (StatusCode::OK, Json(json!({ "ok": true, "data": { "answer": answer } }))).into_response()
+    note(&pane, &agent, Kind::AutoApproveOn).detail(&reason).how(How::from_answer(answer)).record(&state);
+    (StatusCode::OK, Json(json!({ "ok": true, "data": { "answer": answer_name } }))).into_response()
 }
 
 /// `POST /api/v1/ui/browser/end_bypass` — backs Browser's `end_bypass`: an
@@ -303,8 +350,9 @@ pub(crate) async fn handle_ui_browser_end_bypass(
         Err((code, e)) => return err_response(code, e),
     };
     let pane = bypass_pane(&block_id);
-    let ended = bypass::active_for(&pane, &req.auth.agent_id).is_some() && bypass::end(&state, &pane, "the agent turned it off", true, How::Allowed);
-    (StatusCode::OK, Json(json!({ "ok": true, "data": { "ended": ended } }))).into_response()
+    // The person's standing row for this agent would answer the next click: a stop holds it off too.
+    let (ended, held_off) = crate::server::browser_standing::stop_by_agent(&state, &pane, &req.auth.agent_id);
+    (StatusCode::OK, Json(json!({ "ok": true, "data": { "ended": ended, "held_off": held_off } }))).into_response()
 }
 
 /// `POST /api/v1/host/browser_bypass` — the person's Bypass button and End
@@ -377,6 +425,47 @@ pub(crate) async fn handle_host_browser_bypass(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A committing click on `page`, as the act route asks it.
+    fn ask_on(page: &str) -> serde_json::Value {
+        json!({ "what": "Click \"Delete\"", "page": page, "why": "its name says it commits" })
+    }
+
+    fn log_for(pane: &str, agent: &str) -> Note {
+        note(pane, agent, Kind::Click)
+    }
+
+    /// After the agent's stop answers, a committing click asks the person: on the site the grant was for,
+    /// on another site in the same pane, and when the click is made at once after the stop.
+    #[tokio::test]
+    async fn a_committing_click_after_the_agents_stop_asks_the_person() {
+        let state = crate::server::tests::test_state();
+        let (agent, pane) = ("stop-ask-agent", "stop-ask-pane");
+        let row = crate::server::browser_standing::tests_row(agent, "stop-ask.example.com");
+        let (here, elsewhere) = ("https://stop-ask.example.com/app", "https://other-site.example.org/pick");
+        // A grant from the person's standing row answers the click without asking.
+        let first = bypassed_click(&state, pane, agent, &ask_on(here), json!({}), "act", log_for(pane, agent)).await;
+        assert!(first.is_some(), "before the stop the grant answers");
+        // The stop answers; the very next click, on either site, asks.
+        let (ended, held_off) = crate::server::browser_standing::stop_by_agent(&state, pane, agent);
+        assert!(ended && held_off);
+        assert!(bypassed_click(&state, pane, agent, &ask_on(here), json!({}), "act", log_for(pane, agent)).await.is_none());
+        assert!(bypassed_click(&state, pane, agent, &ask_on(elsewhere), json!({}), "act", log_for(pane, agent)).await.is_none());
+        assert!(bypass::active_for(pane, agent).is_none());
+        let _ = crate::server::browser_standing::revoke(&state, &row);
+    }
+
+    /// A grant for one site does not answer a click on another site.
+    #[tokio::test]
+    async fn a_grant_for_one_site_does_not_answer_a_click_on_another() {
+        let state = crate::server::tests::test_state();
+        let (agent, pane) = ("site-bound-agent", "site-bound-pane");
+        bypass::grant(&state, pane, agent, vec!["https://site-bound.example.com".to_string()], vec![Power::Clicks], 15, How::ByUser);
+        let other = ask_on("https://accounts.other.example.org/choose");
+        assert!(bypassed_click(&state, pane, agent, &other, json!({}), "act", log_for(pane, agent)).await.is_none());
+        bypass::end(&state, pane, "test", false, How::ByUser);
+    }
     #[test]
     fn a_pane_holds_its_own_grant() {
         // A popup pane (or any pane) is its own: only a popup window, which

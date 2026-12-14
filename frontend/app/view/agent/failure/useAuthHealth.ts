@@ -15,6 +15,7 @@ import { createEffect, onCleanup, untrack, type Accessor } from "solid-js";
 import { retryRecheckAfterBind } from "./recheck-after-bind";
 import { decideSyntheticRow } from "./synthetic-row";
 import { clearFailure, raiseFailure } from "./failure-writer";
+import { t } from "@/app/i18n/i18n";
 
 type PaneStateAndDispatch = Pick<AgentPaneModel, "state" | "dispatchPane">;
 
@@ -54,10 +55,8 @@ export function useSyntheticAuthRow(opts: { canRetry: Accessor<boolean>; paneMod
                 turnAttempted: false,
                 failure: {
                     code: "auth",
-                    title: "Not signed in",
-                    detail:
-                        "This agent hasn't been signed in to its provider yet, so it never started. " +
-                        "Sign in to launch it — nothing has run, so there's no turn to retry.",
+                    get title() { return t("authHealth.notSignedIn"); },
+                    get detail() { return t("authHealth.notSignedInDetail"); },
                     retryable: true,
                 },
                 system: true,

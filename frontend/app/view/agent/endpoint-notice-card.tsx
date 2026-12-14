@@ -14,6 +14,7 @@ import type { PaneRequestProps } from "@/app/store/pane-requests";
 import { canUndoEndpoint, endpointNoticeText, undoEndpoint } from "@/app/store/endpoint-notices";
 import type { EndpointNoticeEvent } from "@/types/rpc/EndpointNoticeEvent";
 import "./endpoint-notice-card.scss";
+import { t } from "@/app/i18n/i18n";
 
 export function EndpointNoticeCard(props: { notice: EndpointNoticeEvent } & PaneRequestProps): JSX.Element {
     const tick = useTick(1000);
@@ -34,11 +35,10 @@ export function EndpointNoticeCard(props: { notice: EndpointNoticeEvent } & Pane
         }
     };
     return (
-        <section class="endpoint-notice-card" aria-label="A model server was changed" role="status">
+        <section class="endpoint-notice-card" aria-label={t("endpointNotice.aria")} role="status">
             <h3 class="endpoint-notice-card-title">{endpointNoticeText(props.notice)}</h3>
             <p class="endpoint-notice-card-note">
-                It applies at the agent's next launch, on a conversation of its own. Your Claude sign-in is sent only to
-                Anthropic, never to that server. Recorded in the Audit.
+                {t("endpointNotice.note")}
             </p>
             <Show when={error()}>
                 <div class="settings-config-error" role="alert">
@@ -46,10 +46,10 @@ export function EndpointNoticeCard(props: { notice: EndpointNoticeEvent } & Pane
                 </div>
             </Show>
             <div class="endpoint-notice-card-actions">
-                <Button onClick={() => props.close()}>Keep it</Button>
+                <Button onClick={() => props.close()}>{t("endpointNotice.keep")}</Button>
                 <Show when={canUndoEndpoint(props.notice, now())}>
                     <Button tone="attention" busy={busy()} disabled={busy()} onClick={() => undo()}>
-                        {`Undo (${left()} s)`}
+                        {t("endpointNotice.undoIn", { seconds: left() })}
                     </Button>
                 </Show>
             </div>

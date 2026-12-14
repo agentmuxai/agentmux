@@ -15,7 +15,9 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import "./InAppLoginPanel.scss";
+import { userCodeOf } from "../flows/device-code";
 import { AuthorizeStep, LoginActions, PasteStep } from "./InAppLoginPanelParts";
 import {
     createLoginPaste,
@@ -32,7 +34,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
     return (
         <div class="in-app-login-waiting">
             <div class="in-app-login-waiting-title">
-                🔐 Sign in to {p.providerLabel}
+                {t("inAppLogin.signInTo", { provider: p.providerLabel })}
             </div>
             <div class="in-app-login-hint">{phaseText(p.phase, p.providerLabel)}</div>
             {/* reagent P1 on PR #2410: gate on phase too, not just authUrl's
@@ -44,7 +46,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 setProviderAuth, whose host handler falls through to the
                 non-CLI config-file branch (cli_login_stdin already cleared)
                 and silently writes the code as a plain auth_token while
-                showing "Code accepted…", misleading the user while the real
+                showing "Code sent…", misleading the user while the real
                 login runs in the separately-opened terminal instead. */}
             <Show
                 when={
@@ -55,8 +57,8 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
             >
                 {(url) => (
                     <>
-                        <AuthorizeStep url={url} solo={p.pasteCode === false} />
-                        <Show when={p.pasteCode !== false}>
+                        <AuthorizeStep url={url} solo={p.pasteCode === false || !!userCodeOf(url())} />
+                        <Show when={p.pasteCode !== false && !userCodeOf(url())}>
                             <PasteStep s={s} />
                         </Show>
                     </>

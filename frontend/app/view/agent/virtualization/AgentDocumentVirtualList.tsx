@@ -85,6 +85,7 @@ import {
     TURN_TAIL_MAX_NODES,
     turnScopedFrontier,
 } from "../../../agent-model/streaming-buffer";
+import { t } from "@/app/i18n/i18n";
 
 /** The three numbers the scroll logic works from, in unzoomed CSS px. */
 interface ScrollGeometry {
@@ -1362,7 +1363,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
                             s.fillOlder();
                         }}
                     >
-                        Load earlier messages
+                        {t("agentDocumentList.loadEarlier")}
                     </Button>
                 </div>
             </Show>

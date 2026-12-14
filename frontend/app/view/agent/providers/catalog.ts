@@ -1,7 +1,8 @@
 // Copyright 2025, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ProviderDefinition, SystemPrereq } from "./types";
+import { t } from "@/app/i18n/i18n";
+import type { LoginChoice, ProviderDefinition, SystemPrereq } from "./types";
 
 /** Shared git prereq — claude-code calls `git` from session-start
  *  (issue anthropics/claude-code#29898), and other CLIs use git for
@@ -15,9 +16,9 @@ const GIT_PREREQ: SystemPrereq = {
         linux: "https://git-scm.com/download/linux",
     },
     installLinkText: {
-        windows: "Install Git for Windows",
-        macos: "Install Git for macOS",
-        linux: "Install Git",
+        get windows() { return t("providerCatalog.installGitWindows"); },
+        get macos() { return t("providerCatalog.installGitMac"); },
+        get linux() { return t("providerCatalog.installGit"); },
     },
 };
 
@@ -41,9 +42,9 @@ export const NODE_PREREQ: SystemPrereq = {
         linux: "https://nodejs.org/",
     },
     installLinkText: {
-        windows: "Install Node.js",
-        macos: "Install Node.js",
-        linux: "Install Node.js",
+        get windows() { return t("providerCatalog.installNode"); },
+        get macos() { return t("providerCatalog.installNode"); },
+        get linux() { return t("providerCatalog.installNode"); },
     },
 };
 
@@ -62,9 +63,9 @@ const NPM_PREREQ: SystemPrereq = {
         linux: "https://nodejs.org/",
     },
     installLinkText: {
-        windows: "Install Node.js (includes npm)",
-        macos: "Install Node.js (includes npm)",
-        linux: "Install Node.js (includes npm)",
+        get windows() { return t("providerCatalog.installNodeNpm"); },
+        get macos() { return t("providerCatalog.installNodeNpm"); },
+        get linux() { return t("providerCatalog.installNodeNpm"); },
     },
 };
 
@@ -176,9 +177,9 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // exactly what users saw — a row reading "Fable 5.1" above the text
         // "Claude Fable 5". Keep version numbers in `label` only.
         models: [
-            { value: "opus", label: "Opus 5.5", description: "Highest quality", aliases: ["claude-opus"] },
-            { value: "sonnet", label: "Sonnet 5.5", default: true, description: "Balanced speed and quality", aliases: ["claude-sonnet"] },
-            { value: "haiku", label: "Haiku 5.5", description: "Fastest", aliases: ["claude-haiku"] },
+            { value: "opus", label: "Opus 5.5", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
+            { value: "sonnet", label: "Sonnet 5.5", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
+            { value: "haiku", label: "Haiku 5.5", get description() { return t("providerCatalog.fastest"); }, aliases: ["claude-haiku"] },
             // No confirmed generic "fable" alias (unlike opus/sonnet/haiku above) —
             // `claude --help` documents `--model` as taking "an alias for the latest
             // model (e.g. 'sonnet' or 'opus') or a model's full name", and lists no
@@ -186,7 +187,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
             // family already relied on by context-window.ts's 1M band. Unlike the
             // alias rows above, a concrete id does NOT self-resolve, so
             // `setProviderModels` refreshes this row's `value` as well as its label.
-            { value: "claude-fable-5-2", label: "Fable 5.2", description: "Long-horizon work" },
+            { value: "claude-fable-5-2", label: "Fable 5.2", get description() { return t("providerCatalog.longHorizon"); } },
         ],
     },
     codex: {
@@ -226,10 +227,10 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // id this catalog offered before (gpt-5.5, gpt-5.4, gpt-5.1-codex-max,
         // gpt-5.3-codex).
         models: [
-            { value: "gpt-6-astra", label: "GPT-6-Astra", default: true, description: "Frontier intelligence for the most demanding work" },
-            { value: "gpt-5.6-sol", label: "GPT-5.6-Sol", description: "Older generation workhorse" },
-            { value: "gpt-5.6-terra", label: "GPT-5.6-Terra", description: "Older, balanced" },
-            { value: "gpt-5.6-luna", label: "GPT-5.6-Luna", description: "Older, fast and efficient" },
+            { value: "gpt-6-astra", label: "GPT-6-Astra", default: true, get description() { return t("providerCatalog.frontier"); } },
+            { value: "gpt-5.6-sol", label: "GPT-5.6-Sol", get description() { return t("providerCatalog.olderWorkhorse"); } },
+            { value: "gpt-5.6-terra", label: "GPT-5.6-Terra", get description() { return t("providerCatalog.olderBalanced"); } },
+            { value: "gpt-5.6-luna", label: "GPT-5.6-Luna", get description() { return t("providerCatalog.olderFast"); } },
         ],
     },
     gemini: {
@@ -247,7 +248,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authCheckCommand: ["auth", "status"],
         authLoginCommand: ["auth", "login"],
         npmPackage: "@google/gemini-cli",
-        pinnedVersion: "0.72.1",
+        pinnedVersion: "0.73.0",
         docsUrl: "https://ai.google.dev/gemini-cli",
         windowsInstallCommand: "npm install -g @google/gemini-cli",
         unixInstallCommand: "npm install -g @google/gemini-cli",
@@ -282,8 +283,17 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         outputFormat: "acp",
         styledOutputFormat: "acp",
         authType: "oauth",
-        authCheckCommand: ["auth", "status"],
-        authLoginCommand: ["auth", "login"],
+        // Copilot 1.0.x has `copilot login` and no `auth` command: `auth login` and `auth status` are read as a
+        // prompt and exit 1 (its own ACP answer names `login`: acp_fixtures/copilot-1.0.122-signed-out.jsonl).
+        // `--device-code` pins the flow that prints a link and a code, so the panel can show them; the default
+        // opens a browser from inside the CLI, which a host-spawned login does not reach. There is no status
+        // command: `--acp` makes srv ask the harness for a session (cli_handlers/acp_sign_in.rs).
+        authCheckCommand: ["--acp"],
+        authLoginCommand: ["login", "--device-code"],
+        // Under a PTY the host reads the code off the line that carries the link (cli_login_device_code.rs).
+        requiresLoginTty: true,
+        // The device flow finishes when the person confirms on the page: there is no code to paste back.
+        pasteLoginCode: false,
         npmPackage: "@github/copilot",
         pinnedVersion: "1.0.122",
         docsUrl: "https://docs.github.com/copilot/concepts/agents/about-copilot-cli",
@@ -292,6 +302,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         icon: "github",
         authConfigDirEnvVar: "COPILOT_HOME",
         authDirName: "copilot",
+        authExtraEnv: { COPILOT_AUTO_UPDATE: "false" },
         supportedVendors: ["github"],
         startupInstructionsFilename: "AGENTS.md",
         launchArgs: ["--acp"],
@@ -325,12 +336,32 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authType: "cli-managed",
         authCheckCommand: ["--list-models"],
         authLoginCommand: ["--terminal-login"],
+        // `pi auth login <provider>` prints a link (and a code for GitHub) on a terminal, so "Log in" offers the
+        // OAuth providers and signs in through the app's panel, as the other harnesses do. `--no-browser` has Pi print
+        // the link and wait, instead of opening a browser of its own beside the app's. Google is not here: Pi asks it
+        // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Login via terminal").
+        get loginChoices() {
+            const choice = (id: string, label: string, enterFirst = false): LoginChoice => ({
+                id,
+                label,
+                program: "pi",
+                loginArgs: ["auth", "login", "--no-browser", id],
+                checkArgs: ["auth", "check", "--provider", id],
+                ...(enterFirst ? { enterFirst } : {}),
+            });
+            return [
+                choice("anthropic", t("providerCatalog.piChoice.anthropic")),
+                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex")),
+                choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), true),
+            ];
+        },
+        get terminalLoginHint() { return t("providerCatalog.piLoginHint"); },
         // A terminal-only login (pi-acp's documented terminal auth method):
         // URL capture would only burn its timeout before the terminal opens.
         headlessLoginUrlUnsupported: true,
         npmPackage: "pi-acp",
-        pinnedVersion: "0.0.35",
-        companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: "1.0.4" }],
+        pinnedVersion: "0.0.36",
+        companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: "1.10.0" }],
         docsUrl: "https://github.com/badlogic/pi-mono",
         windowsInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
         unixInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
@@ -413,7 +444,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         pasteLoginCode: false,
         npmPackage: "",
         managedInstall: true,
-        pinnedVersion: "1.0.92",
+        pinnedVersion: "1.0.112",
         versionSource: { kind: "vendor", url: "https://x.ai/cli/stable" },
         docsUrl: "https://github.com/xai-org/grok-build",
         windowsInstallCommand: "irm https://x.ai/cli/install.ps1 | iex",
@@ -440,6 +471,96 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         supportedVendors: ["xai"],
         startupInstructionsFilename: "AGENTS.md",
         launchArgs: ["agent","stdio"],
+        resumeFlag: null,
+        sessionIdField: "sessionId",
+        controllerType: "acp",
+    },
+    hermes: {
+        id: "hermes",
+        tier: "first_class",
+        displayName: "Hermes Agent",
+        // `hermes acp`: ACP over stdio. Not on npm: AgentMux installs the pinned PyPI wheel and its
+        // hash-locked dependencies into a private Python environment (managedInstall); the install commands
+        // below are the vendor's own, for a copy the person installs on their own. Only `hermes acp` runs:
+        // never the gateway, messaging platforms, cron or Kanban of Hermes. Mirrors
+        // crates/srv-core/src/backend/providers/hermes.rs.
+        cliCommand: "hermes",
+        defaultArgs: [],
+        styledArgs: [],
+        outputFormat: "acp",
+        styledOutputFormat: "acp",
+        // The person's own Nous Portal sign-in or a provider key, kept by Hermes under HERMES_HOME (a folder of
+        // AgentMux's per agent). It has no status command that fits every route (a provider key needs no sign-in), so the launch
+        // runs no check. "Log in" is the Nous Portal sign-in in the app: `hermes auth add nous --type oauth --no-browser` prints
+        // the page and the code and waits (the panel shows them and opens the page), and `hermes auth status nous` says when it
+        // landed. `hermes setup --portal` has no such flag (its sign-in opens a browser and asks for a model in a terminal), so it
+        // is only "Login via terminal"; a provider key or another provider is `hermes model` / `hermes setup`.
+        authType: "cli-managed",
+        authCheckCommand: [],
+        authLoginCommand: ["setup", "--portal"],
+        requiresLoginTty: true,
+        headlessLoginUrlUnsupported: true,
+        pasteLoginCode: false,
+        signInInContainer: true,
+        get loginChoices() {
+            return [{
+                id: "nous",
+                label: t("providerCatalog.hermesChoice.nous"),
+                program: "hermes",
+                loginArgs: ["auth", "add", "nous", "--type", "oauth", "--no-browser"],
+                checkArgs: ["auth", "status", "nous"],
+            }];
+        },
+        npmPackage: "",
+        managedInstall: true,
+        pinnedVersion: "0.19.0",
+        versionSource: { kind: "pypi", package: "hermes-agent" },
+        docsUrl: "https://github.com/NousResearch/hermes-agent",
+        windowsInstallCommand: "iex (irm https://hermes-agent.nousresearch.com/install.ps1)",
+        unixInstallCommand: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+        icon: "terminal",
+        authConfigDirEnvVar: "HERMES_HOME",
+        authDirName: "hermes",
+        authExtraEnv: { HERMES_DISABLE_LAZY_INSTALLS: "1" },
+        supportedVendors: ["hermes"],
+        startupInstructionsFilename: "AGENTS.md",
+        launchArgs: ["acp"],
+        resumeFlag: null,
+        sessionIdField: "sessionId",
+        controllerType: "acp",
+    },
+    agy: {
+        id: "agy",
+        tier: "first_class",
+        displayName: "Antigravity CLI",
+        // `agy acp`: ACP over stdio. A closed binary from Google that AgentMux neither bundles nor pins: the person's own copy,
+        // or one Google's own installer puts in place at their click. Mirrors crates/srv-core/src/backend/providers/agy.rs.
+        cliCommand: "agy",
+        defaultArgs: [],
+        styledArgs: [],
+        outputFormat: "acp",
+        styledOutputFormat: "acp",
+        // The person's own Google account, or a Google Cloud project's credentials AgentMux finds on this computer. srv answers
+        // the check itself (`agy_signin`: agy's own sign-in, else Google Cloud, else the panel); `agy usage` is agy's own
+        // question. The panel runs `agy acp --login`, which signs in in the terminal by pasting a code.
+        authType: "cli-managed",
+        authCheckCommand: ["usage"],
+        authLoginCommand: ["acp", "--login"],
+        requiresLoginTty: true,
+        headlessLoginUrlUnsupported: true,
+        npmPackage: "",
+        pinnedVersion: "",
+        docsUrl: "https://antigravity.google/docs",
+        windowsInstallCommand: "irm https://antigravity.google/cli/install.ps1 | iex",
+        unixInstallCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        // Google's own installer, run at the person's click in a terminal pane they can read.
+        vendorInstallerRunnable: true,
+        icon: "terminal",
+        authConfigDirEnvVar: "AGENTMUX_AGY_HOME",
+        authDirName: "agy",
+        supportedVendors: ["google"],
+        startupInstructionsFilename: "AGENTS.md",
+        launchArgs: ["acp", "--disable-telemetry"],
         resumeFlag: null,
         sessionIdField: "sessionId",
         controllerType: "acp",
@@ -501,8 +622,11 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authType: "oauth",
         authCheckCommand: [],
         authLoginCommand: ["login"],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
+        // Without a terminal `muse login` prints its link (the code is in it) and waits for approval at once; on a terminal it
+        // also asks for Enter to open the browser. So the in-app capture runs it piped (no `requiresLoginTty`), the panel shows
+        // the link with the code, and the app opens the page; Enter belongs to the terminal flow.
+        pasteLoginCode: false,
+        get terminalLoginHint() { return t("providerCatalog.museLoginHint"); },
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "1.4.14-R7309.1",
@@ -538,6 +662,10 @@ const PROVIDER_ALIASES: Record<string, string> = {
     "grok-cli": "grok",
     "deepseek-harness": "dsh",
     "muse-code": "muse",
+    "hermes-agent": "hermes",
+    "hermes-cli": "hermes",
+    "agy-cli": "agy",
+    "antigravity-cli": "agy",
 };
 
 export function resolveProviderAlias(id: string): string {

@@ -75,9 +75,9 @@ export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState
         lines.push(t("swarm.supervisor.chipMenu"));
         return lines.join("\n");
     }
-    const lines = [`Supervisor: ${MODE_LABELS[mode]}`, MODE_DESCRIPTIONS[mode]];
+    const lines = [t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode] }), MODE_DESCRIPTIONS[mode]];
     if (mode !== "off" && state?.reason) lines.push(state.reason);
-    lines.push("Click to change.");
+    lines.push(t("swarm.supervisor.clickToChange"));
     return lines.join("\n");
 }
 
@@ -131,7 +131,7 @@ export function SupervisorChip(props: {
                     !!error() && "swarm-supervisor-chip--error"
                 )}
                 title={error() ?? supervisorChipTitle(mode(), state(), on())}
-                aria-label={on() ? `Supervisor: ${MODE_LABELS[mode()]}` : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
+                aria-label={on() ? t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode()] }) : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
                 onClick={open}
                 onContextMenu={open}
             >
@@ -153,14 +153,23 @@ export function supervisorRows(meta: Meta): SupervisorDecision[] {
     return [...(readSupervisorState(meta)?.history ?? [])].reverse();
 }
 
-const ACTION_LABELS: Record<SupervisorDecision["action"], string> = {
-    continued: "continued",
-    paused: "paused",
-    done: "done",
-    waited: "waiting",
-    no_verdict: "no verdict",
-    mode_set: "set",
-    stopped: "stopped by you",
+const actionLabel = (action: SupervisorDecision["action"]): string => {
+    switch (action) {
+        case "continued":
+            return t("swarm.supervisor.action.continued");
+        case "paused":
+            return t("swarm.supervisor.action.paused");
+        case "done":
+            return t("swarm.supervisor.action.done");
+        case "waited":
+            return t("swarm.supervisor.action.waited");
+        case "no_verdict":
+            return t("swarm.supervisor.action.noVerdict");
+        case "mode_set":
+            return t("swarm.supervisor.action.modeSet");
+        case "stopped":
+            return t("swarm.supervisor.action.stopped");
+    }
 };
 
 function timeOf(ms: number): string {
@@ -172,7 +181,7 @@ export function SupervisorBucket(props: { rows: SupervisorDecision[] }): JSX.Ele
         <Show when={props.rows.length > 0}>
             <div class="swarm-bucket swarm-bucket--supervisor">
                 <div class="swarm-bucket-header">
-                    <span class="swarm-bucket-label">Supervisor</span>
+                    <span class="swarm-bucket-label">{t("swarm.supervisor.bucket")}</span>
                     <span class="swarm-bucket-count">{props.rows.length}</span>
                 </div>
                 <For each={props.rows}>
@@ -184,7 +193,7 @@ export function SupervisorBucket(props: { rows: SupervisorDecision[] }): JSX.Ele
                             }}
                         >
                             <span class="swarm-supervisor-time">{timeOf(row.at_ms)}</span>
-                            <span class="swarm-supervisor-action">{ACTION_LABELS[row.action]}</span>
+                            <span class="swarm-supervisor-action">{actionLabel(row.action)}</span>
                             <span class="swarm-supervisor-reason" {...tip(row.reason ?? "")}>
                                 {row.reason ?? ""}
                             </span>

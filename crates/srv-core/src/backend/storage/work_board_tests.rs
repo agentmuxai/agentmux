@@ -562,3 +562,28 @@ fn a_task_whose_claims_ran_out_after_a_pull_request_merged_is_held_with_the_reas
     assert_eq!(again.id, "shipped");
     assert_eq!(again.attempts, shipped.attempts + 1, "the attempt number only goes up: it fences the claim's own calls");
 }
+
+#[test]
+fn a_task_whose_claims_ran_out_with_work_on_it_but_no_recorded_merge_is_held_not_failed() {
+    use crate::backend::storage::work_queue::LEASE_EXPIRED_STARTED;
+    let (s, _d) = store();
+    let work = [
+        ("linked", CardUpdate { pr_url: Some("https://github.com/o/r/pull/7".into()), ..Default::default() }),
+        ("noted", CardUpdate { note: Some("half done".into()), ..Default::default() }),
+        ("untouched", CardUpdate::default()),
+    ];
+    for (id, update) in &work {
+        s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item(id, 1000) }).unwrap();
+        s.work_card_create(id, &NewCard::default(), 1000).unwrap();
+        s.work_card_update(id, update, 1500).unwrap();
+    }
+    for holder in ["holder-1", "holder-2", "holder-3"] {
+        assert!(claim(&s, holder, "").is_some());
+    }
+    assert_eq!(s.work_queue_reap(1_000_000).unwrap(), (0, 1), "only the untouched one is failed");
+    for id in ["linked", "noted"] {
+        let held = s.work_queue_get(id).unwrap().unwrap();
+        assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, LEASE_EXPIRED_STARTED), "{id}");
+    }
+    assert_eq!(s.work_queue_get("untouched").unwrap().unwrap().state, work_state::FAILED);
+}

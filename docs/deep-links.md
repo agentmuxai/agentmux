@@ -54,7 +54,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://memory` | Memory |
-| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `skills` (Skills), `bundles` (Bundles). An agent may name only itself |
+| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `skills` (Skills). An agent may name only itself |
 
 ## Kanban (`kanban`)
 
@@ -137,6 +137,14 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://shortcuts` | Shortcuts |
+
+## Bring your history in (`move-in`)
+
+Agents: yes. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://move-in` | Bring your history in |
 
 ## System Info (`sysinfo`)
 

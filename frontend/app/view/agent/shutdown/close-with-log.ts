@@ -7,6 +7,7 @@ import * as services from "@/store/services";
 import { removeMovedBlock } from "@/layout/lib/layoutMagnify";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import { beginShutdownLog, endShutdownLog, failShutdownLog } from "./shutdown-log";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Close agent panes in place (§5.5): the pane stays, covered by its shutdown
@@ -43,7 +44,7 @@ export function closeWithShutdownLog(tabId: string, blockIds: string[], isAgent:
             pushFlashError({
                 id: "",
                 icon: "triangle-exclamation",
-                title: "Couldn't close the pane",
+                title: t("closeWithLog.failed"),
                 message: String(err),
                 expiration: Date.now() + 10_000,
             });

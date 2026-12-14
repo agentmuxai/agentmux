@@ -49,6 +49,104 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
     assert_eq!(unknown, None);
 }
 
+/// A program that answers `usage` the way agy does signed in (exit 0 with the quota) or signed out (exit 1, "Please sign in").
+#[cfg(unix)]
+fn fake_agy(dir: &std::path::Path, signed_in: bool) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(if signed_in { "agy-in" } else { "agy-out" });
+    let body = if signed_in { "echo 'Weekly Limit Remaining 99%'" } else { "echo 'Error: Please sign in to view account usage.' >&2; exit 1" };
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// The environment's own answers about Google Cloud, so a runner's do not reach the test.
+#[cfg(unix)]
+fn clear_gcloud_env() {
+    for name in ["CLOUDSDK_CORE_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_CONFIG"] {
+        std::env::remove_var(name);
+    }
+}
+
+/// A gcloud configuration folder, with a project and Application Default Credentials, or neither.
+#[cfg(unix)]
+fn gcloud_dir(project: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    if let Some(project) = project {
+        std::fs::create_dir_all(dir.path().join("configurations")).unwrap();
+        std::fs::write(dir.path().join("configurations").join("config_default"), format!("[core]\nproject = {project}\n")).unwrap();
+        std::fs::write(dir.path().join("application_default_credentials.json"), "{}").unwrap();
+    }
+    dir
+}
+
+/// The three ways an agy agent signs in, in order: agy's own sign-in, Google Cloud's credentials with a project, and neither
+/// (the panel); and a route the person chose by hand is not second-guessed.
+#[cfg(unix)]
+#[tokio::test]
+async fn agy_is_signed_in_by_its_own_account_then_google_cloud_and_otherwise_asks() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (signed_in, signed_out) = (fake_agy(dir.path(), true), fake_agy(dir.path(), false));
+    let (with_cloud, without) = (gcloud_dir(Some("p-found")), gcloud_dir(None));
+    async fn ask(cli: &str, env: &[(&str, &str)]) -> super::CheckCliAuthResult {
+        let auth_env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        super::agy_auth_result(&super::CommandCheckCliAuthData { cli_path: cli.to_string(), auth_check_args: vec![], auth_env }).await
+    }
+    clear_gcloud_env();
+    std::env::set_var("CLOUDSDK_CONFIG", with_cloud.path());
+    let own = ask(&signed_in, &[]).await;
+    let cloud = ask(&signed_out, &[]).await;
+    let by_hand = ask(&signed_out, &[("GOOGLE_CLOUD_PROJECT", "mine")]).await;
+    std::env::set_var("CLOUDSDK_CONFIG", without.path());
+    let asks = ask(&signed_out, &[]).await;
+    std::env::remove_var("CLOUDSDK_CONFIG");
+
+    assert_eq!((own.authenticated, own.auth_method.as_deref()), (true, Some("Google account")));
+    assert_eq!((cloud.authenticated, cloud.auth_method.as_deref()), (true, Some("Google Cloud project p-found")));
+    assert_eq!((by_hand.authenticated, by_hand.auth_method.as_deref()), (true, Some("set in the agent's environment")));
+    assert_eq!((asks.authenticated, asks.auth_method), (false, None), "neither: the person is asked to sign in");
+}
+
+/// Antigravity CLI comes from Google's own installer and AgentMux installs none of it, so the copy on PATH is the one a launch
+/// runs, with no `cli:usepath`; a harness AgentMux does install is still not found on PATH until the person asks.
+#[tokio::test]
+async fn a_harness_agentmux_installs_nothing_of_is_found_on_path_without_the_setting() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let bin = tempfile::tempdir().unwrap();
+    for cli in ["agy", "claude", "grok"] {
+        let file = if cfg!(windows) { bin.path().join(format!("{cli}.cmd")) } else { bin.path().join(cli) };
+        std::fs::write(&file, if cfg!(windows) { "@echo off\r\n" } else { "#!/bin/sh\n" }).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![bin.path().to_path_buf()];
+    dirs.extend(std::env::split_paths(&old_path));
+    std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+
+    let agy = super::locate_provider_cli("agy").await;
+    let claude = super::locate_provider_cli("claude").await;
+    let grok = super::locate_provider_cli("grok").await;
+
+    std::env::set_var("PATH", old_path);
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    let agy = agy.expect("agy on PATH is found");
+    assert_eq!(agy.source, super::CliSource::SystemPath);
+    let found = std::fs::canonicalize(std::path::Path::new(&agy.path).parent().unwrap()).unwrap();
+    assert_eq!(found, std::fs::canonicalize(bin.path()).unwrap(), "{}", agy.path);
+    assert_eq!((claude, grok), (None, None), "AgentMux installs these: a copy on PATH is not theirs until asked for");
+    for (id, person) in [("agy", true), ("claude", false), ("grok", false), ("hermes", false), ("muse", false), ("no-such-provider", false)] {
+        assert_eq!(crate::backend::cli_download::is_person_installed(id), person, "{id}");
+    }
+}
+
 /// An agent made to run the copy on this computer finds the one on PATH whatever `cli:usepath` says, and as the user's own
 /// (never AgentMux's); the same lookup without that choice finds nothing, because AgentMux runs its own copy.
 #[tokio::test]
@@ -81,20 +179,24 @@ async fn locate_system_cli_finds_the_copy_on_path_without_the_global_setting() {
     assert_eq!(unknown, None);
 }
 
-/// `where` lists every match; a `.cmd` shim first must not hide the
-/// `.exe` after it, which the prompt-argument branch then picks.
+/// A `.cmd` shim first must not hide the `.exe` after it, which the prompt-argument branch then picks; the
+/// extensionless script `npm` ships beside its shim is not a candidate at all.
+#[cfg(windows)]
 #[test]
 fn every_spawnable_match_is_kept_in_path_order() {
-    let out = [r"C:\Users\u\bin\mytool", r"C:\Users\u\bin\mytool.cmd", r"D:\tools\mytool.exe", ""].join("\r\n");
-    assert_eq!(
-        super::spawnable_candidates(&out, true),
-        vec![r"C:\Users\u\bin\mytool.cmd".to_string(), r"D:\tools\mytool.exe".to_string()]
-    );
-    let first_real = super::spawnable_candidates(&out, true)
-        .into_iter()
-        .find(|p| !super::is_script_wrapper(p));
-    assert_eq!(first_real.as_deref(), Some(r"D:\tools\mytool.exe"));
-    assert_eq!(super::spawnable_candidates("/usr/bin/mytool\n", false), vec!["/usr/bin/mytool".to_string()]);
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for f in ["mytool", "mytool.cmd"] {
+        std::fs::write(a.path().join(f), b"x").unwrap();
+    }
+    std::fs::write(b.path().join("mytool.exe"), b"x").unwrap();
+    let path = std::env::join_paths([a.path(), b.path()]).unwrap().to_string_lossy().into_owned();
+
+    let found: Vec<String> = agentmux_common::find_on_path("mytool", &path).iter().map(|p| p.to_string_lossy().into_owned()).collect();
+
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].ends_with("mytool.cmd") && found[1].ends_with("mytool.exe"), "{found:?}");
+    let first_real = found.into_iter().find(|p| !super::is_script_wrapper(p));
+    assert!(first_real.is_some_and(|p| p.ends_with("mytool.exe")));
 }
 
 #[test]
@@ -105,6 +207,20 @@ fn pi_is_signed_in_only_when_it_lists_models() {
     assert!(!super::pi_lists_models(false, "", ""));
     assert!(super::pi_lists_models(true, "anthropic/claude-sonnet-4-6
 ", ""));
+}
+
+#[test]
+fn hermes_is_signed_in_to_the_portal_only_when_its_status_says_logged_in() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(super::is_hermes_nous_status(&args(&["auth", "status", "nous"])));
+    assert!(!super::is_hermes_nous_status(&args(&["auth", "status", "spotify"])));
+    assert!(!super::is_hermes_nous_status(&args(&["auth", "status"])));
+    // It exits 0 for both answers, so only the words tell them apart.
+    assert!(super::hermes_nous_logged_in(true, "nous: logged in\n  auth_type: oauth\n"));
+    assert!(!super::hermes_nous_logged_in(true, "nous: logged out\n"));
+    assert!(!super::hermes_nous_logged_in(true, "nous: logged out (token expired)\n"));
+    assert!(!super::hermes_nous_logged_in(false, "nous: logged in\n"));
+    assert!(!super::hermes_nous_logged_in(true, ""));
 }
 
 #[tokio::test]
@@ -618,4 +734,18 @@ async fn resolvecli_without_a_package_does_not_install_an_npm_provider() {
     let resp = call(COMMAND_RESOLVE_CLI, serde_json::to_value(&cmd).unwrap()).await;
     assert!(resp.data.is_none());
     assert!(resp.error.contains("AMX-CLI-001"), "{resp:?}");
+}
+
+#[tokio::test]
+async fn a_sealed_codex_sign_in_reads_as_signed_in_before_its_file_is_materialized() {
+    // A sealed record's marker is all that is in the account home while no run is active; the CLI's
+    // own `login status` would see no auth.json and call the account signed out (spec §4.7).
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("auth.json.sealed"), "{\"sealed\":true}").unwrap();
+    let mut env = std::collections::HashMap::new();
+    env.insert("CODEX_HOME".to_string(), dir.path().to_string_lossy().to_string());
+    let args = vec!["login".to_string(), "status".to_string()];
+    let (signed_in, _email, method, _raw) = super::run_auth_check("codex", &args, &env).await.unwrap();
+    assert!(signed_in, "a sealed sign-in is signed in");
+    assert_eq!(method.as_deref(), Some("sealed sign-in"));
 }

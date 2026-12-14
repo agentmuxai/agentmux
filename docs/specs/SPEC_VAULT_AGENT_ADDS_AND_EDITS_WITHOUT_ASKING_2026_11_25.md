@@ -156,8 +156,9 @@ does; the agent never names one). `capture` of a login with no origin of its own
   call returns at once, saying "recorded as a proposal; it takes effect when the person accepts it", the login keeps its
   old site, realm, proxy and profile in every way (the person's own sign-ins at the old site keep working), and the strip
   shows it first with **Accept** and **Dismiss** (§5.1). A proposal waits 7 days, one per entry and field; a new one
-  replaces the old; Accept applies it only if the entry is as it was when proposed (the compare at the write). It is a
-  record in a small table (`db_vault_proposals`: entry, field, value, agent, reason, time), never a card, and the call
+  replaces the old; Accept applies it only if that field is as it was when proposed (the compare at the write, on the
+  value the proposal recorded then; a change to another field leaves it good). It is a record in a small table
+  (`db_vault_proposals`: entry, field, value, agent, reason, time, the field's value then), never a card, and the call
   never waits.
 
 Origin rules and warnings: a site must pass R7's check. An `http`, loopback, private or look-alike origin is accepted

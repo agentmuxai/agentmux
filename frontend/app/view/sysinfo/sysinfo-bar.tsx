@@ -19,6 +19,7 @@ import type { JSX } from "solid-js";
 import { createEffect, on, onCleanup, onMount, Show, useContext } from "solid-js";
 
 import { IconButton, SegmentedControl } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 import { windowChoices } from "./sysinfo-overview-data";
 import { SysinfoZoomContext } from "./sysinfo-zoom";
@@ -64,14 +65,14 @@ export function SysinfoBar(props: SysinfoBarProps): JSX.Element {
             <Show when={props.controls}>
                 <div class="sysinfo-bar-selectors">
                     <SegmentedControl
-                        ariaLabel="View"
+                        ariaLabel={t("sysinfo.bar.view")}
                         density="compact"
                         options={props.views.map((v) => ({ value: v.value, label: v.label }))}
                         value={props.view}
                         onChange={(v) => props.onView(v)}
                     />
                     <SegmentedControl
-                        ariaLabel="Time window"
+                        ariaLabel={t("sysinfo.bar.window")}
                         density="compact"
                         options={windowChoices(props.intervalSecs, props.windowSecs).map((c) => ({
                             value: String(c.secs),
@@ -84,26 +85,26 @@ export function SysinfoBar(props: SysinfoBarProps): JSX.Element {
             </Show>
             <div class="sysinfo-bar-actions" ref={actions}>
                 <Show when={props.paused}>
-                    <span class="sysinfo-bar-paused">Paused</span>
+                    <span class="sysinfo-bar-paused">{t("sysinfo.bar.paused")}</span>
                 </Show>
                 <IconButton
                     icon={props.controls ? "eye" : "eye-slash"}
                     density="compact"
-                    label={props.controls ? "Hide view buttons" : "Show view buttons"}
+                    label={props.controls ? t("sysinfo.bar.hideViews") : t("sysinfo.bar.showViews")}
                     pressed={props.controls}
                     onClick={() => props.onControls(!props.controls)}
                 />
                 <IconButton
                     icon={props.paused ? "play" : "pause"}
                     density="compact"
-                    label={props.paused ? "Resume" : "Pause"}
+                    label={props.paused ? t("sysinfo.bar.resume") : t("sysinfo.bar.pause")}
                     pressed={props.paused}
                     onClick={() => props.onPause(!props.paused)}
                 />
                 <IconButton
                     icon="table"
                     density="compact"
-                    label={props.table ? "Show charts" : "Show as a table"}
+                    label={props.table ? t("sysinfo.bar.showCharts") : t("sysinfo.bar.showTable")}
                     pressed={props.table}
                     onClick={() => props.onTable(!props.table)}
                 />

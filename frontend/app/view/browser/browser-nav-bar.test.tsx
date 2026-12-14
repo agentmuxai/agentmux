@@ -208,11 +208,25 @@ describe("the Profile and Bookmarks menus", () => {
 describe("the toolbar's grid areas", () => {
     const scss = readFileSync(resolve(process.cwd(), "frontend/app/view/browser/browser-view.scss"), "utf8");
 
-    it("keeps Bookmarks just left of Profile, at the right end, in the wide row and the thin one", () => {
+    it("keeps Bookmarks just left of Profile in the single row, and at the right of the address bar when it has its own row", () => {
         const wide = scss.match(/grid-template-areas:\s*"([^"]+)";/)![1].split(/\s+/);
         expect(wide).toEqual(["nav", "address", "bookmarks", "profile"]);
-        const thin = scss.match(/@container[^{]*\{[\s\S]*?grid-template-areas:\s*"([^"]+)"/)![1].split(/\s+/);
-        expect(thin.slice(-2)).toEqual(["bookmarks", "profile"]);
+        const thinAreas = scss.match(/@container[^{]*\{[\s\S]*?grid-template-areas:([^;]+);/)![1];
+        const rows = [...thinAreas.matchAll(/"([^"]+)"/g)].map((m) => m[1].split(/\s+/));
+        // Buttons and Profile on top (Profile over the last two columns, so the last one is only as wide as
+        // Bookmarks), a line, then the address bar with Bookmarks last on its row.
+        expect(rows).toEqual([
+            ["nav", ".", "profile", "profile"],
+            ["break", "break", "break", "break"],
+            ["address", "address", "address", "bookmarks"],
+        ]);
+    });
+
+    it("takes the grid gap back at the address bar's right, so it meets Bookmarks in both layouts", () => {
+        const wrap = scss.match(/\.browser-address-wrap\s*\{([^}]*)\}/)![1];
+        expect(wrap).toMatch(/margin-inline-end:\s*calc\(-1 \* var\(--space-1\)\)/);
+        // No Bookmarks alignment in the thin layout that would leave the button short of its column's edge.
+        expect(scss).not.toMatch(/\.browser-nav-group--bookmarks\s*\{[^}]*justify-self/);
     });
 });
 

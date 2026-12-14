@@ -2,7 +2,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -21,7 +21,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -37,7 +37,7 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
@@ -54,14 +54,14 @@
 <body>
   <div>
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-placement="center" aria-label="Connect Anthropic">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel accounts-chooser" data-size="md">
         <div class="accounts-chooser-login-body">
           <div class="accounts-chooser-modes">
             <div class="oauth-byo-note">
-              "Opened a terminal window, but no login was detected within 5 minutes."
+              "Opened the Sign in pane, but no login was detected within 5 minutes."
             <div class="identity-key-actions">
               <button type="button" class="ui-button ui-tone-accent identity-btn identity-btn-primary">
                 "Retry"

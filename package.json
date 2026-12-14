@@ -4,9 +4,9 @@
         "name": "AgentMux Corp"
     },
     "productName": "AgentMux",
-    "description": "Open-Source AI-Native Terminal Built for Seamless Workflows",
+    "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
-    "version": "0.60.64",
+    "version": "0.60.76",
     "homepage": "https://github.com/agentmuxai/agentmux",
     "build": {
         "appId": "ai.agentmux.app"
@@ -107,6 +107,7 @@
         "fuse.js": "^7.5.0",
         "hast-util-to-jsx-runtime": "^2.3.6",
         "html-to-image": "^1.11.13",
+        "jsqr": "^1.4.0",
         "linkify-it": "^5.0.1",
         "mermaid": "^12.4.1",
         "pdfjs-dist": "^6.4.299",
@@ -123,6 +124,7 @@
         "solid-transition-group": "^0.3.0",
         "source-map-js": "^1.2.2",
         "throttle-debounce": "^5.0.2",
+        "unbash": "^2.2.0",
         "unified": "^11.0.5",
         "unist-util-visit": "^5.0.0",
         "unist-util-visit-parents": "^6.0.2",
@@ -143,6 +145,9 @@
         },
         "tsconfck": {
             "typescript": "$typescript"
+        },
+        "mermaid": {
+            "katex": "^0.19.1"
         }
     }
 }

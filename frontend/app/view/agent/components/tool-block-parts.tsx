@@ -23,11 +23,13 @@ import { mcpDisplayName, toolNameOf } from "../../../agent-model/tool-descriptor
 import { PeekOverlay } from "./PeekOverlay";
 import { PeekMetaRow } from "./PeekMetaRow";
 import { ShellTokens } from "./shell-highlight/ShellCommand";
+import { prettyCommand } from "./shell-highlight/pretty";
 import { ToolBlockOverlay } from "./ToolBlockOverlay";
 import { hasAuthoredSummary, type ToolHeaderParts } from "./tool-header";
 import { markdownPreviewPath } from "./tool-renderers/builtins";
 import { toolResultPill } from "./tool-result-pill";
 import type { ToolDisclosure, ToolPeek, UnloadedResult } from "./tool-block-state";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Ref callback that plays a one-shot fade-in animation ONLY on a genuine Solid-level mount of the
@@ -64,7 +66,7 @@ function ToolElapsedTicker(props: { startMs: number }): JSX.Element {
     // rather than hiding: a stalled-looking "0s…" is honest about having lost the reference
     // point, where a negative is just wrong.
     const elapsed = createMemo(() => (tick(), Math.max(0, Math.floor((Date.now() - props.startMs) / 1000))));
-    return <>{elapsed()}s…</>;
+    return <>{t("toolBlock.elapsedLive", { seconds: String(elapsed()) })}</>;
 }
 
 export const isBashTool = (node: ToolNode): boolean => node.tool.toLowerCase() === "bash";
@@ -194,7 +196,7 @@ export function ToolSummary(props: ToolSummaryProps): JSX.Element {
                 <span class="agent-tool-status-note">{props.node.statusNote}</span>
             </Show>
             <Show when={props.node.duration}>
-                <span class="agent-tool-duration">({props.node.duration.toFixed(1)}s)</span>
+                <span class="agent-tool-duration">{t("toolBlock.duration", { seconds: props.node.duration.toFixed(1) })}</span>
             </Show>
             <Show when={resultPill() != null}>
                 <span ref={fadeInOnMount} class={`agent-tool-result-pill pill-${resultPill()?.variant}`}>
@@ -218,6 +220,9 @@ export function ToolSummary(props: ToolSummaryProps): JSX.Element {
  */
 export function ToolPeekOverlay(props: { node: ToolNode; header: Accessor<ToolHeaderParts>; peek: ToolPeek }): JSX.Element {
     const cmdText = () => props.header().detail;
+    // A Bash command laid out for reading, when it can be: display only (`shell-highlight/pretty.ts`). It is made when the
+    // card opens, and remembered per command.
+    const laidOut = () => prettyCommand(cmdText()) ?? cmdText();
     // The tool's name in front of its argument ("Bash ls", "Read /a/b.ts"): the row shows an icon
     // instead, so the popover names it. MCP tools read "server · tool", not their raw
     // mcp__server__tool name (SPEC_PEEK_PANEL_META_ROW_AND_MONO_COMMAND_2026_09_27.md §4.3).
@@ -233,7 +238,7 @@ export function ToolPeekOverlay(props: { node: ToolNode; header: Accessor<ToolHe
                     <span class="agent-node-peek-tooltip-tool">{peekToolName()}</span>{" "}
                     <Show when={isBashTool(props.node)} fallback={cmdText()}>
                         <span class="agent-shell-command">
-                            <ShellTokens command={cmdText()} embedded />
+                            <ShellTokens command={laidOut()} embedded />
                         </span>
                     </Show>
                 </div>
@@ -259,7 +264,7 @@ function ToolPanelActions(props: { node: ToolNode; view: ToolDisclosure }): JSX.
                     <IconButton
                         class="agent-tool-panel-height"
                         icon={props.view.tall() ? "compress" : "expand"}
-                        label={props.view.tall() ? "Shorter preview" : "Taller preview"}
+                        label={props.view.tall() ? t("toolBlock.shorterPreview") : t("toolBlock.tallerPreview")}
                         density="compact"
                         // The label says the state; no aria-pressed on top.
                         onClick={(e: MouseEvent) => {
@@ -339,8 +344,8 @@ export function ToolPanel(props: ToolPanelProps): JSX.Element {
                             style={props.unloaded.bodyPx.value > 0 ? { "min-height": `${props.unloaded.bodyPx.value}px` } : undefined}
                         >
                             {props.unloaded.loadState() === "failed"
-                                ? "This result is no longer available in the pane. Open History to see it."
-                                : "Loading result…"}
+                                ? t("toolBlock.resultGone")
+                                : t("toolBlock.loadingResult")}
                         </div>
                     }
                 >

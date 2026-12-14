@@ -19,6 +19,7 @@ import { getApi } from "@/store/global";
 import { requestCloseWindow } from "./window-close";
 import { type JSX } from "solid-js";
 import "./window-controls.darwin.scss";
+import { t } from "@/app/i18n/i18n";
 
 const TrafficLights = (): JSX.Element => {
     const handleClose = (e: MouseEvent) => {
@@ -45,8 +46,8 @@ const TrafficLights = (): JSX.Element => {
             <button
                 class="traffic-btn close-btn"
                 onClick={handleClose}
-                title="Close"
-                aria-label="Close"
+                title={t("windowControls.close")}
+                aria-label={t("windowControls.close")}
                 data-testid="window-close-btn"
             >
                 {/* × glyph */}
@@ -60,8 +61,8 @@ const TrafficLights = (): JSX.Element => {
             <button
                 class="traffic-btn minimize-btn"
                 onClick={handleMinimize}
-                title="Minimize"
-                aria-label="Minimize"
+                title={t("windowControls.minimize")}
+                aria-label={t("windowControls.minimize")}
                 data-testid="window-minimize-btn"
             >
                 {/* – glyph */}
@@ -74,8 +75,8 @@ const TrafficLights = (): JSX.Element => {
             <button
                 class="traffic-btn zoom-btn"
                 onClick={handleZoom}
-                title="Zoom"
-                aria-label="Zoom"
+                title={t("windowControls.zoom")}
+                aria-label={t("windowControls.zoom")}
                 data-testid="window-zoom-btn"
             >
                 {/* ⤢ expand glyph (two inward-pointing arrows) */}

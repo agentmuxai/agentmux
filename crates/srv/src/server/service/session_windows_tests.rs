@@ -234,6 +234,44 @@ async fn a_window_a_quit_left_behind_is_forgotten_at_startup_and_restored() {
     assert_eq!(views(&state, &left_ws), ["memory"]);
 }
 
+/// An upgrade's quit saved the main window and a second one (a subwindow is never in the record), and
+/// closed the main window; the second window and the main window's subwindow stayed in `Client.windowids`.
+/// The subwindow used to be taken by the first window as its own, so the session never restored and
+/// the main window's tabs came back in no window.
+#[tokio::test]
+async fn a_subwindow_a_quit_left_behind_does_not_stop_the_session_restoring() {
+    let state = test_state();
+    no_windows(&state);
+    let (main_id, _) = window(&state, "main", "agent", 0, 0).await;
+    let (second_id, second_ws) = window(&state, "window-2", "memory", 10, 20).await;
+    let (sub_id, sub_ws) = window(&state, "window-3", "sysinfo", 30, 40).await;
+    let mut sub = state.mstore.get::<Window>(&sub_id).unwrap().unwrap();
+    sub.kind = Some("subwindow".into());
+    sub.parent_window_id = Some(main_id.clone());
+    state.mstore.update(&mut sub).unwrap();
+    let record = snapshot_session(&state.mstore, true).unwrap();
+    assert_eq!(record["windows"].as_array().unwrap().len(), 2, "a subwindow is not listed in the record");
+    save_last_session_snapshot(&state.mstore, record);
+    // The quit closed the main window; the other two closes never reached srv.
+    state.mstore.delete::<Window>(&main_id).unwrap();
+    let mut client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    client.windowids.retain(|id| *id != main_id);
+    state.mstore.update(&mut client).unwrap();
+
+    assert_eq!(forget_windows_left_by_quit(&state.mstore), 2);
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    assert!(client.windowids.is_empty(), "no window is left to take the place of the restored ones");
+    assert!(state.mstore.get::<Window>(&second_id).unwrap().is_none());
+    assert!(state.mstore.get::<Window>(&sub_id).unwrap().is_none());
+    assert!(state.mstore.get::<Workspace>(&sub_ws).unwrap().is_some(), "a subwindow's tabs are never deleted");
+    // Both windows of the record come back.
+    let (restored_ws, _) = restore_last_session(&state).await.unwrap().unwrap();
+    assert_eq!(views(&state, &restored_ws), ["agent"]);
+    let take = WebCallType { service: "window".into(), method: "TakeRestoredWindows".into(), args: vec![], uicontext: None };
+    let others = handle_take_restored_windows(&state, &take).data.unwrap();
+    assert_eq!(others[0]["workspaceid"], json!(second_ws));
+}
+
 #[tokio::test]
 async fn windows_are_kept_at_startup_unless_a_quit_saved_them() {
     let state = test_state();

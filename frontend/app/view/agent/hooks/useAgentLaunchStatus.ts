@@ -7,7 +7,7 @@ import type { Accessor } from "solid-js";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { clearFailure } from "../failure/failure-writer";
 import { startupOnReady } from "../startup/startupOnReady";
-import { createSignInNotice } from "../sign-in-notice";
+import { createSignInNotice, loggedInLine } from "../sign-in-notice";
 import { createSystemNotifier } from "../system-notification";
 import { computeTermSizeFromEl } from "./usePtyWidth";
 import { useAgentControllerStatus } from "./useAgentControllerStatus";
@@ -51,8 +51,10 @@ export function useAgentLaunchStatus(p: {
         blockId: p.blockId,
         provider: p.provider,
         log: p.log,
-        onLoginSuccess: (email) => {
-            signIn.answered(email ? `Logged in as **${email}**` : "Login successful");
+        onLoginSuccess: (email, unconfirmed) => {
+            // A setup wizard that just closed (Hermes) has not shown it configured anything: the message sent again will.
+            if (unconfirmed) signIn.answered("Setup closed. Your message is being sent again to check it.", "info");
+            else signIn.answered(email ? loggedInLine(p.provider()?.id ?? p.providerKey(), email) : "Login successful");
         },
         onNotify: (text, style, kind) => (kind === "sign-in" ? signIn.needed(text, style) : postSystemNotification(text, style)),
         onAccountBound: signIn.bound,

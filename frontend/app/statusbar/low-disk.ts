@@ -13,6 +13,7 @@
  */
 
 import levels from "@/app/store/low-disk-levels.json";
+import { t } from "@/app/i18n/i18n";
 
 export type DiskLevel = "normal" | "warn" | "critical";
 
@@ -95,15 +96,12 @@ export interface LowDiskText {
  * points at the one measurement AgentMux has, the history sizes.
  */
 export function lowDiskText(level: Exclude<DiskLevel, "normal">, r: DiskReading, label?: string): LowDiskText {
-    const where = label ? ` on ${label}` : "";
+    const amounts = { free: formatFreeGb(r.freeGb), percent: r.freePct.toFixed(1), total: formatFreeGb(r.totalGb) };
     return {
-        title: level === "critical" ? "Disk space is almost gone" : "Disk space is running low",
-        free: `${formatFreeGb(r.freeGb)} free${where}, ${r.freePct.toFixed(1)}% of ${formatFreeGb(r.totalGb)}.`,
-        why:
-            level === "critical"
-                ? "When the volume is full, saving files fails and so do AgentMux's own saves, agents' included."
-                : "On a nearly full volume, saves slow down and can start to fail.",
-        how: "Delete files you no longer need. If this workspace runs in AgentMux Cloud, you can make the data volume bigger on its card in the Cloud Console.",
-        space: "Agents' history is kept on this volume; the History pane shows how much space it takes.",
+        title: level === "critical" ? t("lowDisk.titleCritical") : t("lowDisk.titleWarn"),
+        free: label ? t("lowDisk.freeOn", { ...amounts, label }) : t("lowDisk.free", amounts),
+        why: level === "critical" ? t("lowDisk.whyCritical") : t("lowDisk.whyWarn"),
+        how: t("lowDisk.how"),
+        space: t("lowDisk.space"),
     };
 }

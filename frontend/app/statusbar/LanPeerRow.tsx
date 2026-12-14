@@ -90,7 +90,7 @@ export function LanPeerRow(props: {
             >
                 <span class="lan-peer-name">{name()}</span>
                 <Show when={props.peer.version}>
-                    <span class="status-bar-popover-mono lan-peer-version">v{props.peer.version}</span>
+                    <span class="status-bar-popover-mono lan-peer-version">{t("versionTag.v", { version: props.peer.version })}</span>
                 </Show>
                 <PeerChips peer={props.peer} showChannel={props.showChannel} />
                 <Show when={refusals().length > 0}>

@@ -37,6 +37,7 @@ import type { AgentTreeNode, SwarmViewModel } from "../swarm/swarm-model";
 import { remoteSections, type RemoteAgentState, type RemoteRow } from "../swarm/swarm-remote";
 import { useSwarmSeats } from "../swarm/swarm-seats";
 import { chipStatus } from "../swarm/swarm-status-chip";
+import { t } from "@/app/i18n/i18n";
 
 /** The key of the machine this window's AgentMux runs on. */
 export const LOCAL_MACHINE = "local";
@@ -201,8 +202,8 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
         const other = model.otherInstancesAtom();
         const local: AtlasMachine = {
             key: LOCAL_MACHINE,
-            title: other?.hostname || "This computer",
-            badge: "this machine",
+            title: other?.hostname || t("statusBar.hostPanel.thisComputer"),
+            badge: t("atlasModel.thisMachine"),
             platform: null,
             stale: false,
             seenAtMs: null,

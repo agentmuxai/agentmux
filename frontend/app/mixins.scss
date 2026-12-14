@@ -288,13 +288,8 @@
         // (`frame:hue`) the accent alone can be hard to see, so the on-state
         // also gets the hover background. Scoped here so the search
         // toggles are unchanged. SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4.
+        // A docked pane has no tack: its pin is a pane-menu row (2026-12-11).
         .block-frame-ontop[aria-pressed="true"] {
-            background: var(--highlight-bg-color);
-        }
-
-        // Docked pane "Pin to window" tack (SPEC_PIN_PANE_TO_WINDOW_2026_11_23 §8): the same thumbtack as the
-        // tack above, always shown, and highlighted while pinned.
-        .block-frame-pin[aria-pressed="true"] {
             background: var(--highlight-bg-color);
         }
 

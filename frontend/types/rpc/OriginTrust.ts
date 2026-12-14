@@ -4,4 +4,4 @@
  * How far a jekt's sender is trusted, as the jekt marker's `TRUST=` says
  * (`reactive::sanitize::jekt_trust`).
  */
-export type OriginTrust = "host-verified" | "channel-verified" | "lan-verified" | "person-verified" | "wan-verified" | "unverified" | "self-declared" | "network-claimed";
+export type OriginTrust = "host-verified" | "channel-verified" | "lan-verified" | "person-verified" | "wan-verified" | "service-verified" | "unverified" | "self-declared" | "network-claimed";

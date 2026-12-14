@@ -66,6 +66,7 @@
 /agentmux/reactive/unregister	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/remote/op	open
 /agentmux/service	refused: this is the generic gateway that writes any object, so a host agent's credential is not accepted on it. Use the specific tool for what you need.
+/agentmux/service/notice	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/stream-file	open
 /agentmux/stream-file/x	open
 /agentmux/stream-local-file	open
@@ -146,6 +147,7 @@
 /api/v1/agent/history/reclaim	open
 /api/v1/agent/identity/accounts	open
 /api/v1/agent/identity/check-limits	open
+/api/v1/agent/identity/install-card	open
 /api/v1/agent/identity/signin/notice	open
 /api/v1/agent/identity/switch	open
 /api/v1/agent/identity/validate	open
@@ -159,6 +161,7 @@
 /api/v1/agent/memory/session-start/ack	open
 /api/v1/agent/memory/session-start/part	open
 /api/v1/agent/memory/write	open
+/api/v1/agent/message-receipt	open
 /api/v1/agent/migrate-ids	open
 /api/v1/agent/move	open
 /api/v1/agent/move_status	open
@@ -168,6 +171,7 @@
 /api/v1/agent/open_view	open
 /api/v1/agent/pane/close	open
 /api/v1/agent/pin-ask	open
+/api/v1/agent/pins	open
 /api/v1/agent/preset/get	open
 /api/v1/agent/preset/list	open
 /api/v1/agent/remote/op	open
@@ -184,6 +188,7 @@
 /api/v1/agent/self/quit	open
 /api/v1/agent/self/ready	open
 /api/v1/agent/self/upgrade	open
+/api/v1/agent/service-ask	open
 /api/v1/agent/shutdown/x	open
 /api/v1/agent/skill	open
 /api/v1/agent/spawn	open
@@ -198,6 +203,7 @@
 /api/v1/agent/watch	open
 /api/v1/agent/workers	open
 /api/v1/app/connectivity	open
+/api/v1/app/disk-encryption	open
 /api/v1/app/health	open
 /api/v1/app/logs	open
 /api/v1/app/record	open
@@ -222,6 +228,7 @@
 /api/v1/github/pr-merge	open
 /api/v1/github/push-scan	open
 /api/v1/github/token	open
+/api/v1/github/workflow-grant	open
 /api/v1/google/calendar	open
 /api/v1/google/connect	open
 /api/v1/google/connect/cancel	open
@@ -265,6 +272,16 @@
 /api/v1/message-flow	open
 /api/v1/message-stats	open
 /api/v1/model/x/x	open
+/api/v1/move-in/	open
+/api/v1/move-in/domains	open
+/api/v1/move-in/domains/edit	open
+/api/v1/move-in/ingest	open
+/api/v1/move-in/inventory	open
+/api/v1/move-in/more	open
+/api/v1/move-in/status	open
+/api/v1/move-in/stores	open
+/api/v1/move-in/team	open
+/api/v1/move-in/team/edit	open
 /api/v1/muxspect/background-tasks	open
 /api/v1/muxspect/browsers	open
 /api/v1/muxspect/conversations	open
@@ -288,6 +305,7 @@
 /api/v1/person/lan_pairing	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/vault_key	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/pr-flow	open
 /api/v1/ptyshell/	open
 /api/v1/ptyshell/create	open
@@ -363,13 +381,16 @@
 /api/v1/ui/zoom/x	open
 /api/v1/vault	open
 /api/v1/vault/	open
+/api/v1/vault/archive	open
 /api/v1/vault/check	open
 /api/v1/vault/generate	open
 /api/v1/vault/health	open
 /api/v1/vault/history	open
 /api/v1/vault/import	open
 /api/v1/vault/import_batch	open
+/api/v1/vault/lease	open
 /api/v1/vault/list	open
+/api/v1/vault/merge	open
 /api/v1/vault/more	open
 /api/v1/vault/on_screen	open
 /api/v1/vault/request	open
@@ -391,6 +412,7 @@
 /api/v1/work-facts/who	open
 /api/v1/workspace/name	open
 /api/v1/workspaces	open
+/apple-touch-icon-180.png	open
 /assets/index-abc.js	open
 /auth/enter	open
 /auth/enter.js	open
@@ -398,7 +420,10 @@
 /auth/sessions	open
 /docsite/	open
 /docsite/x	open
+/favicon-32-dark-mode.png	open
+/favicon-32.png	open
 /favicon.ico	open
+/favicon.svg	open
 /health	open
 /index.html	open
 /nope	open

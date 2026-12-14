@@ -67,7 +67,7 @@ vi.mock("@/app/store/window-appearance", () => ({ opacityFor: (meta?: Record<str
 vi.mock("@/app/store/config-signals", () => ({ settingsAtom: () => ({}) }));
 
 import { InstancePanel } from "./InstancePanel";
-import { LAST_WINDOW_TITLE } from "@/app/store/user-workspace";
+import { lastWindowTitle } from "@/app/store/user-workspace";
 import { DISPLAY_NAME_MAX_LEN } from "@/util/window-title";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -201,7 +201,7 @@ describe("an open window's remove button", () => {
         await renderPanel();
         const button = remove(rows()[0]);
         expect(button.disabled).toBe(true);
-        expect(button.getAttribute("aria-label")).toBe(LAST_WINDOW_TITLE);
+        expect(button.getAttribute("aria-label")).toBe(lastWindowTitle());
         fireEvent.click(button);
         expect(h.removeOpen).not.toHaveBeenCalled();
     });

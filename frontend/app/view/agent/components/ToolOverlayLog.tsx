@@ -16,6 +16,7 @@
  */
 
 import { Match, Show, Switch, createMemo, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 // `Show` retained for fallback ToolOverlayResult sub-tree.
 import type { ToolNode } from "../../../agent-model/types";
 import type { AgentDispatch } from "../../swarm/swarm-model";
@@ -148,7 +149,7 @@ function ToolPlaceholder(): JSX.Element {
             <div class="agent-preview-lines">
                 <div class="agent-preview-line">
                     <span class="agent-preview-text">
-                        <i class="fa fa-solid fa-hourglass-half agent-tool-spinner" aria-hidden="true" /> Thinking...
+                        <i class="fa fa-solid fa-hourglass-half agent-tool-spinner" aria-hidden="true" /> {t("toolOverlay.thinking")}
                     </span>
                 </div>
             </div>

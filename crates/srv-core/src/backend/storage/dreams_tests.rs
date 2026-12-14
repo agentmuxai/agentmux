@@ -402,3 +402,114 @@ fn what_a_merge_read_of_the_files_it_removes_round_trips() {
     let back = s.dream_ops("d1").unwrap();
     assert_eq!(back[0].merged_bases, o.merged_bases);
 }
+
+// ---- v2: the checks' states, verdicts and totals ----
+
+fn run_to(s: &Store, id: &str, to: &str) {
+    assert!(s.dream_move(id, state::QUEUED, state::RUNNING, "", "srv", NOW + 1).unwrap());
+    assert!(s.dream_move(id, state::RUNNING, to, "", "srv", NOW + 2).unwrap());
+}
+
+#[test]
+fn a_checking_dream_goes_on_to_applied_partly_applied_refused_or_ready_and_a_decided_one_is_final() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    for (i, to) in [state::APPLIED, state::PARTLY, state::REFUSED, state::READY, state::FAILED].iter().enumerate() {
+        let id = format!("c{i}");
+        s.dream_insert(&dream(&id, "agent-a", NOW)).unwrap();
+        run_to(&s, &id, state::CHECKING);
+        assert!(s.dream_move(&id, state::CHECKING, to, "why", "auto", NOW + 3).unwrap(), "checking to {to}");
+    }
+    let refused = s.dream_get("c2").unwrap().unwrap();
+    assert_eq!((refused.error.as_str(), refused.decided_by.as_str(), refused.decided_at_ms), ("why", "auto", Some(NOW + 3)));
+    assert_eq!(refused.ended_at_ms, Some(NOW + 3), "leaving checking ends the pass");
+    // A refused dream is final; an applied or partly applied one can only be reverted; a running one never applies.
+    for to in [state::QUEUED, state::RUNNING, state::READY, state::APPLIED, state::HELD, state::REVERTED] {
+        assert!(!state::can_move(state::REFUSED, to), "refused is final");
+    }
+    assert!(!state::can_move(state::PARTLY, state::REJECTED));
+    assert!(state::can_move(state::PARTLY, state::REVERTED) && state::can_move(state::APPLIED, state::REVERTED));
+    assert!(!state::can_move(state::RUNNING, state::PARTLY) && !state::can_move(state::RUNNING, state::REFUSED));
+    assert!(state::can_move(state::READY, state::PARTLY), "a person may apply a dream with refused operations");
+    assert!(state::is_applied(state::PARTLY) && state::is_applied(state::APPLIED) && !state::is_applied(state::READY));
+}
+
+#[test]
+fn what_the_checks_said_is_kept_per_operation_in_the_order_proposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    s.dream_ops_insert("d1", &[op_on("o-b", "b.md"), op_on("o-a", "a.md")]).unwrap();
+    let checks = vec![
+        OpCheck::refused("o-a", verdict::BY_CHECKER, "the checker rejected it", r#"[{"kind":"other"}]"#, "gpt-oss"),
+        OpCheck::approved("o-b", "[]", "gpt-oss"),
+    ];
+    s.dream_checks_insert("d1", &checks).unwrap();
+    let got = s.dream_checks("d1").unwrap();
+    assert_eq!(got.iter().map(|c| c.op_id.as_str()).collect::<Vec<_>>(), ["o-b", "o-a"], "by the operation's place, not by insertion");
+    assert_eq!(got[1], checks[0]);
+    assert!(s.dream_checks_insert("d1", &[OpCheck::unchecked("o-a", "no checker")]).is_err(), "an operation has one decision");
+    assert_eq!(s.dream_checks("nope").unwrap(), vec![]);
+}
+
+#[test]
+fn the_checkers_tokens_are_added_and_the_cost_is_known_only_while_every_call_was_priced() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    s.dream_set_result("d1", &DreamResult { input_tokens: 700, output_tokens: 90, cost: Some(0.01), ..Default::default() }).unwrap();
+    assert!(s.dream_add_usage("d1", 50, 10, Some(0.002)).unwrap());
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.input_tokens, d.output_tokens, d.cost_known), (750, 100, true));
+    assert!((d.cost_usd - 0.012).abs() < 1e-9);
+    assert!(s.dream_add_usage("d1", 5, 1, None).unwrap());
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.input_tokens, d.output_tokens, d.cost_known), (755, 101, false), "an unpriced call makes the total no price");
+    assert!(!s.dream_add_usage("nope", 1, 1, None).unwrap());
+
+    // An unpriced proposer (a login's quota) is not made a price by a priced checker.
+    s.dream_insert(&dream("d2", "agent-a", NOW)).unwrap();
+    s.dream_set_result("d2", &DreamResult { cost: None, ..Default::default() }).unwrap();
+    s.dream_add_usage("d2", 1, 1, Some(0.002)).unwrap();
+    assert!(!s.dream_get("d2").unwrap().unwrap().cost_known);
+}
+
+#[test]
+fn a_decision_is_kept_only_for_an_operation_of_that_dream() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    s.dream_insert(&dream("d2", "agent-a", NOW)).unwrap();
+    s.dream_ops_insert("d1", &[op_on("o1", "a.md")]).unwrap();
+    assert!(s.dream_checks_insert("d2", &[OpCheck::approved("o1", "[]", "m")]).is_err(), "o1 belongs to d1");
+    assert!(s.dream_checks_insert("d1", &[OpCheck::approved("nope", "[]", "m")]).is_err(), "no such operation");
+    assert_eq!(s.dream_checks("d1").unwrap(), vec![]);
+    s.dream_checks_insert("d1", &[OpCheck::approved("o1", "[]", "m")]).unwrap();
+    assert_eq!(s.dream_checks("d1").unwrap().len(), 1);
+}
+
+#[test]
+fn a_line_added_to_the_entry_keeps_what_was_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    assert!(s.dream_note("d1", "first").unwrap() && s.dream_note("d1", "second").unwrap());
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().caps_hit, r#"["first","second"]"#);
+    assert!(!s.dream_note("nope", "x").unwrap());
+}
+
+#[test]
+fn an_undo_is_kept_once_per_operation_and_a_refused_dream_can_become_partly_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    assert!(s.dream_op_set_undone("o1", "d1", "person", false, NOW).unwrap());
+    assert!(s.dream_op_set_undone("o2", "d1", "person", true, NOW).unwrap());
+    assert!(!s.dream_op_set_undone("o1", "d1", "someone else", true, NOW + 1).unwrap(), "one undo per operation");
+    let mut undone = s.dream_undone("d1").unwrap();
+    undone.sort();
+    assert_eq!(undone, ["o1", "o2"]);
+    assert!(s.dream_undone("nope").unwrap().is_empty());
+    assert!(state::can_move(state::REFUSED, state::PARTLY), "a person applying one operation anyway");
+    assert!(!state::can_move(state::REFUSED, state::APPLIED) && !state::can_move(state::REFUSED, state::READY));
+}

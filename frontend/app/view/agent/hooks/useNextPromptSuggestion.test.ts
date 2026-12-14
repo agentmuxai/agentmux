@@ -38,6 +38,7 @@ vi.mock("@/app/store/services", () => ({
 }));
 vi.mock("@/app/store/token-usage", () => ({ recordTurn: vi.fn() }));
 
+import { forgetSuggestionFeedback, noteSuggestionTaken } from "./next-prompt-feedback";
 import { shouldRequestSuggestion, useNextPromptSuggestion } from "./useNextPromptSuggestion";
 
 const BLOCK_ID = "b";
@@ -48,6 +49,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     vi.clearAllMocks();
+    forgetSuggestionFeedback(BLOCK_ID);
 });
 
 function setup(isComposerEmpty: () => boolean = () => true, document?: () => DocumentNode[]) {
@@ -271,6 +273,44 @@ describe("useNextPromptSuggestion — no call when there's nothing to suggest", 
             block_id: BLOCK_ID,
             activity: ["[user] fix it", "[assistant] Fixed."],
         });
+        dispose();
+    });
+
+    it("builds the request from the person's own messages, not the jekts and replies in the conversation", async () => {
+        const nodes = [
+            { type: "user_message", id: "u", message: "fix it" },
+            { type: "jekt_message", id: "j", message: "Verify that release 0.60.68 is published", direction: "incoming" },
+            { type: "markdown", id: "m", content: "Fixed." },
+        ] as unknown as DocumentNode[];
+        const { setPhase, bumpTurnEnded, dispose } = setup(undefined, () => nodes);
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
+        const sent = hub.nextPromptSuggestion.mock.calls[0][1];
+        expect(sent.requests).toEqual(["fix it"]);
+        expect(sent.previous).toBeUndefined();
+        dispose();
+    });
+
+    it("sends no list of requests when the pane has no document, so srv reads the output file instead", async () => {
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
+        expect(hub.nextPromptSuggestion.mock.calls[0][1].requests).toBeUndefined();
+        dispose();
+    });
+
+    it("reports how the last suggestion ended with the next request: dismissed, then taken with Tab", async () => {
+        const nodes = [{ type: "user_message", id: "u", message: "fix it" }] as unknown as DocumentNode[];
+        const { setPhase, bumpTurnEnded, dispose } = setup(undefined, () => nodes);
+        // Turn 1 ends and its suggestion is written to the composer.
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
+        await new Promise((r) => setTimeout(r, 0));
+        // The person sends something else (the next turn starts): dismissed, reported with the next request.
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 4 });
+        expect(hub.nextPromptSuggestion.mock.calls[1][1].previous).toBe("dismissed");
+        await new Promise((r) => setTimeout(r, 0));
+        // Turn 2's suggestion is taken with Tab, then sent (the next turn starts).
+        noteSuggestionTaken(BLOCK_ID);
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 6 });
+        expect(hub.nextPromptSuggestion.mock.calls[2][1].previous).toBe("tab");
         dispose();
     });
 

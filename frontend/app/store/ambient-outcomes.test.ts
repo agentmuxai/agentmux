@@ -26,6 +26,14 @@ describe("summarizeAmbientOutcomes", () => {
         expect(s.unhealthyCount).toBe(0);
     });
 
+    it("shows how the person met the suggestions beside the outcomes, without counting them as requests", () => {
+        const s = summarizeAmbientOutcomes({ next_prompt_suggestion: { accepted: 10, skipped: 5, tab_taken: 4, dismissed: 6 } })!;
+        expect(s.rows[0].text).toBe("10 accepted · 5 kept · 4 taken with Tab · 6 dismissed");
+        expect(s.rows[0].total).toBe(15);
+        expect(s.rows[0].detail).toContain("tab_taken: 4");
+        expect(s.rows[0].unhealthy).toBe(false);
+    });
+
     it("flags a purpose that refuses or fails more than it answers", () => {
         const s = summarizeAmbientOutcomes({ activity_summary: { accepted: 1, "rejected:shape": 2, cli_failed: 2, not_run: 1 } })!;
         expect(s.rows[0].text).toBe("1 accepted · 0 kept · 2 refused · 3 failed");

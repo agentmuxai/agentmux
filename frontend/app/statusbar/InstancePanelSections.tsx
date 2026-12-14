@@ -31,9 +31,9 @@ export const AboutSection = (props: { about: Accessor<AboutDetails> }): JSX.Elem
             <div class="instance-panel-row instance-panel-row-meta">
                 <span class="instance-panel-label">{t("instancePanel.version")}</span>
                 <span class="instance-panel-value">
-                    v{about().version}
+                    {t("versionTag.v", { version: about().version })}
                     <Show when={isDev()}>
-                        <span class="status-version-dev">DEV</span>
+                        <span class="status-version-dev">{t("versionTag.dev")}</span>
                     </Show>
                 </span>
                 <IconButton
@@ -72,7 +72,7 @@ export const AboutSection = (props: { about: Accessor<AboutDetails> }): JSX.Elem
             </Show>
             <Show when={about().cefVersion}>
                 <div class="instance-panel-row instance-panel-row-meta">
-                    <span class="instance-panel-label">CEF</span>
+                    <span class="instance-panel-label">{t("versionTag.cef")}</span>
                     <span class="instance-panel-value instance-panel-mono">{about().cefVersion}</span>
                     <IconButton
                         icon="copy"

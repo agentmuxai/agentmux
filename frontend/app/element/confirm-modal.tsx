@@ -1,6 +1,7 @@
 // Copyright 2024-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { Component, JSX, Show, createSignal } from "solid-js";
 
 import { Modal, type ModalScope } from "./modal";
@@ -73,14 +74,14 @@ export const ConfirmModal: Component<ConfirmModalProps> = (props) => {
                     onClick={() => { if (!pending()) props.onCancel(); }}
                     disabled={pending()}
                 >
-                    {props.cancelLabel ?? "Cancel"}
+                    {props.cancelLabel ?? t("confirmModal.cancel")}
                 </Button>
                 <Button
                     tone={props.destructive ? "danger" : props.attention ? "attention" : "accent"}
                     busy={pending()}
                     onClick={() => void handleConfirm()}
                 >
-                    {props.confirmLabel ?? "OK"}
+                    {props.confirmLabel ?? t("confirmModal.ok")}
                 </Button>
             </ModalFooter>
         </Modal>

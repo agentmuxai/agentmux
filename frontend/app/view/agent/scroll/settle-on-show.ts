@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
+import { lightTabShow } from "@/app/workspace/window-tab-visibility";
 import { useAgentDormant } from "../agent-dormancy";
 
 /**
@@ -34,6 +35,8 @@ export interface ShowCoverDeps {
     cancelFrame: (id: number) => void;
     now: () => number;
     observer: (onResize: () => void) => { observe(el: Element): void; disconnect(): void } | null;
+    /** `window:lighttabshow`: the show's layout reads wait for the shown frame (default: the setting). */
+    light?: () => boolean;
 }
 
 const defaultDeps: ShowCoverDeps = {
@@ -41,6 +44,7 @@ const defaultDeps: ShowCoverDeps = {
     cancelFrame: (id) => cancelAnimationFrame(id),
     now: () => performance.now(),
     observer: (onResize) => (typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize)),
+    light: lightTabShow,
 };
 
 /**
@@ -57,7 +61,7 @@ const defaultDeps: ShowCoverDeps = {
  * content is drawn (§3.7).
  */
 export function useSettleOnShow(
-    flow: { settleOnShow(): void; setHidden?(hidden: boolean): void } | null,
+    flow: { settleOnShow(opts?: { deferReads?: boolean }): void; setHidden?(hidden: boolean): void } | null,
     following: Accessor<boolean>,
     cover?: ShowCover,
     deps: ShowCoverDeps = defaultDeps,
@@ -115,9 +119,12 @@ export function useSettleOnShow(
             if (!wasHidden && cover) atHide = untrack(cover.changes);
             lift();
         } else if (wasHidden && untrack(following)) {
-            flow.settleOnShow();
+            // What the transcript holds is the same as when it was hidden, so it is still at its bottom and the
+            // layout reads of the settle can wait for the shown frame (`window:lighttabshow`). Without a cover
+            // there is no telling, so they stay in this task.
+            const changed = cover ? untrack(cover.changes) !== atHide : true;
+            flow.settleOnShow({ deferReads: !changed && (deps.light ?? lightTabShow)() });
             if (cover) {
-                const changed = untrack(cover.changes) !== atHide;
                 if (changed) coverUntilStill(cover);
                 cover.onShow?.(changed);
             }

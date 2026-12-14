@@ -30,24 +30,27 @@ fold. See docs/specs/SPEC_EARLY_ALPHA_WARNING_2026_06_05.md. -->
 
 # AgentMux
 
-**The agent operating environment**
+**A software factory for people and agents**
 
-Run any agent as a first-class pane — Claude Code, Codex, Gemini, Copilot, and more — each with its own identity, native memory, and a structured view of tool calls and diffs. Agents can drive the workspace itself through a local API. Multi-provider, local-first, with a Rust core. Free and open source.
+AgentMux is a software factory, and more broadly a knowledge factory: people and agents take work from shared boards, write specs, build, check and review, and you see every step and decide what gets made. It is recursive: AgentMux is built inside AgentMux, so if you want to contribute, it is the IDE. It does work that is not software too, such as research, reading, writing and analysis. AgentMux is the premier choice for a developer who wants to promote themselves to software factory manager.
+
+Claude Code, Codex, Gemini, Copilot and more work in it as agents, each with its own seat, identity, native memory, and a structured view of tool calls and diffs. Multi-provider, local-first, with a Rust core. Free and open source.
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Website](https://img.shields.io/badge/Website-agentmux.ai-blue)](https://agentmux.ai)
 
 ## The Problem
 
-Today's agents run inside terminal wrappers — raw stdout, no real identity, no shared context, and no way to talk to each other. You re-onboard a stranger every session, you can't see what an agent is actually doing mid-task, and long-lived provider CLIs sit there hogging memory the whole time.
+A factory needs a line and a person who can see it. Today's agents work in a pile instead: many agents, each in a terminal wrapper with raw stdout, no real identity, no shared context, no queue, no review and no way to talk to each other. You re-onboard a stranger every session, you can't see what an agent is actually doing mid-task, and nothing records who did what.
 
-- **Agents are afterthoughts.** A terminal wrapper hands you raw output, not a structured view of tool calls, reasoning steps, and file diffs.
+- **Work without a queue.** An agent gets a prompt, not a task from a shared board, so nobody can say what is being built, in what order or by whom.
+- **No review, no trace.** A terminal wrapper hands you raw output, not a structured view of tool calls, reasoning steps, and file diffs, and nothing proves who sent a message.
 - **Every provider is a silo.** Claude, Codex, and Gemini each run in isolation — no shared workspace, no interop, no way for one agent to hand off to another.
 - **You're the integration layer.** Copy-pasting between windows, re-explaining the same context, babysitting heavyweight CLI processes.
 
 ## What AgentMux Does
 
-AgentMux is an open-source agent operating environment. Run any agent as a first-class pane — with its own identity, native memory, and a structured view of tool calls and file diffs — and let agents drive the workspace itself through a local API. AgentMux owns the session state, so many provider CLIs run one-shot per turn instead of as long-lived processes, and one Rust core holds many agents at once.
+AgentMux is an open-source software factory. Agents take work from shared Kanban boards and run as first-class panes — each with a seat, its own identity, native memory, and a structured view of tool calls and file diffs — and drive the workspace itself through a local API. AgentMux owns the session state, so many provider CLIs run one-shot per turn instead of as long-lived processes, and one Rust core holds many agents at once.
 
 Cross-platform (Windows, macOS, Linux). Rust backend (Tokio + Axum). CEF host (bundled Chromium). Apache 2.0.
 

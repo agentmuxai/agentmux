@@ -26,6 +26,7 @@ import { compactionCardTokens } from "../compact-boundary";
 import { ContainerLimitButton } from "../components/ContainerLimitButton";
 import { ContainerUpdateButton } from "../components/ContainerUpdateButton";
 import { PeekOverlay } from "../components/PeekOverlay";
+import { isSignInError } from "../failure/sign-in-error";
 
 /** The hover peek the rows share, and the tick that keeps its time-ago current. */
 export interface RowPeek {
@@ -102,7 +103,7 @@ export function AgentErrorRow(props: AgentErrorRowProps): JSX.Element {
                 <Show when={
                     props.onAgentErrorLogin
                     && !(props.node() as Extract<DocumentNode, { type: "agent_error" }>).resolved
-                    && [401, 403].includes((props.node() as Extract<DocumentNode, { type: "agent_error" }>).code)
+                    && isSignInError(props.node() as Extract<DocumentNode, { type: "agent_error" }>)
                 }>
                     <Button tone="danger" density="compact" class="agent-error-login-btn" onClick={() => props.onAgentErrorLogin?.()}>
                         {t("inlineNode.loginAgain")}

@@ -16,6 +16,7 @@ import { atoms, getApi } from "@/store/global";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import type { JSX } from "solid-js";
 import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 /** A window that can take a docked pane: its host label and its backend window id. */
 export interface RedockTarget {
@@ -168,7 +169,7 @@ export function FloatingRedockButton(): JSX.Element {
     const decl: IconButtonDecl = {
         elemtype: "iconbutton",
         icon: <PaneRestoreGlyph />,
-        title: "Redock",
+        get title() { return t("floatingRedock.redock"); },
         click: () => {
             void redockThisFloater().then((ok) => {
                 if (!ok) refresh(); // the target may have gone: hide the button if so

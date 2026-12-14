@@ -11,6 +11,8 @@
  * See `docs/specs/SPEC_ERROR_CATALOG_2026_05_17.md` for the full design.
  */
 
+import { t } from "@/app/i18n/i18n";
+
 export interface ErrorEntry {
     /** Short headline rendered in the banner's bold first line. */
     title: string;
@@ -22,110 +24,110 @@ export interface ErrorEntry {
     retry?: string | ((details: Record<string, unknown>) => string | undefined);
 }
 
-const noPath = (v: unknown): string => (typeof v === "string" && v ? v : "the affected location");
+const noPath = (v: unknown): string => (typeof v === "string" && v ? v : t("errorCatalog.fallback.location"));
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 const num = (v: unknown, fallback = 0): number => (typeof v === "number" ? v : fallback);
 
 export const ERROR_CATALOG: Record<string, ErrorEntry> = {
     // ── Filesystem / I/O ────────────────────────────────────────────
     "AMX-IO-001": {
-        title: "Device out of space",
-        message: (d) => `Couldn't write to ${noPath(d.path)} — no space left on the disk.`,
-        retry: "Free up some space and try again.",
+        get title() { return t("errorCatalog.io001.title"); },
+        message: (d) => t("errorCatalog.io001.message", { path: noPath(d.path) }),
+        get retry() { return t("errorCatalog.io001.retry"); },
     },
     "AMX-IO-002": {
-        title: "Permission denied",
-        message: (d) => `AgentMux can't access ${noPath(d.path)}.`,
-        retry: "Check the folder's permissions, or relaunch as the user that created it.",
+        get title() { return t("errorCatalog.io002.title"); },
+        message: (d) => t("errorCatalog.io002.message", { path: noPath(d.path) }),
+        get retry() { return t("errorCatalog.io002.retry"); },
     },
     "AMX-IO-003": {
-        title: "Path not found",
-        message: (d) => `Couldn't find ${noPath(d.path)}.`,
+        get title() { return t("errorCatalog.io003.title"); },
+        message: (d) => t("errorCatalog.io003.message", { path: noPath(d.path) }),
     },
     "AMX-IO-004": {
-        title: "Path blocked",
-        message: (d) => `Refused to access ${noPath(d.path)} — looks like a path-traversal attempt.`,
+        get title() { return t("errorCatalog.io004.title"); },
+        message: (d) => t("errorCatalog.io004.message", { path: noPath(d.path) }),
     },
 
     // ── Persistence ─────────────────────────────────────────────────
     "AMX-STORE-001": {
-        title: "Database migration failed",
-        message: (d) => `Schema migration ${num(d.from)}→${num(d.to)} failed: ${str(d.message, "unknown error")}.`,
-        retry: "Report this — your data is intact but the new version can't read it yet.",
+        get title() { return t("errorCatalog.store001.title"); },
+        message: (d) => t("errorCatalog.store001.message", { from: String(num(d.from)), to: String(num(d.to)), reason: str(d.message, t("errorCatalog.unknownError")) }),
+        get retry() { return t("errorCatalog.store001.retry"); },
     },
     "AMX-STORE-002": {
-        title: "Concurrent edit detected",
-        message: (d) => `Someone else updated ${str(d.oid, "this item")} between your fetch and save.`,
-        retry: "Reload and try again.",
+        get title() { return t("errorCatalog.store002.title"); },
+        message: (d) => t("errorCatalog.store002.message", { item: str(d.oid, t("errorCatalog.fallback.thisItem")) }),
+        get retry() { return t("errorCatalog.store002.retry"); },
     },
 
     // ── Provider CLI ────────────────────────────────────────────────
     "AMX-CLI-001": {
-        title: "CLI not installed",
-        message: (d) => `${str(d.provider, "This agent")} isn't installed yet.`,
-        retry: "Click Install now in the agent picker.",
+        get title() { return t("errorCatalog.cli001.title"); },
+        message: (d) => t("errorCatalog.cli001.message", { provider: str(d.provider, t("errorCatalog.fallback.thisAgentStart")) }),
+        get retry() { return t("errorCatalog.cli001.retry"); },
     },
     "AMX-CLI-002": {
-        title: "Install failed",
-        message: (d) => `npm install of ${str(d.package, "the package")} failed: ${str(d.message, "unknown error")}.`,
-        retry: "Check your internet connection and try again.",
+        get title() { return t("errorCatalog.cli002.title"); },
+        message: (d) => t("errorCatalog.cli002.message", { name: str(d.package, t("errorCatalog.fallback.thePackage")), reason: str(d.message, t("errorCatalog.unknownError")) }),
+        get retry() { return t("errorCatalog.cli002.retry"); },
     },
     "AMX-CLI-003": {
-        title: "Installation incomplete",
+        get title() { return t("errorCatalog.cli003.title"); },
         message: (d) =>
-            `${str(d.provider, "The CLI")} was installed but the expected binary is missing at ${str(d.expected_path, "the install path")}.`,
-        retry: "Reinstall the agent — the package may be misconfigured.",
+            t("errorCatalog.cli003.message", { provider: str(d.provider, t("errorCatalog.fallback.theCli")), path: str(d.expected_path, t("errorCatalog.fallback.installPath")) }),
+        get retry() { return t("errorCatalog.cli003.retry"); },
     },
     "AMX-CLI-004": {
-        title: "CLI not on PATH",
+        get title() { return t("errorCatalog.cli004.title"); },
         message: (d) =>
-            `${str(d.cli, "The CLI")} isn't on your PATH and ${str(d.provider, "this agent")} can't be auto-installed.`,
+            t("errorCatalog.cli004.message", { cli: str(d.cli, t("errorCatalog.fallback.theCli")), provider: str(d.provider, t("errorCatalog.fallback.thisAgent")) }),
         // Surface the platform-specific install command the provider
         // ships in its catalog entry (e.g. `pip install kimi-cli`)
         // so the user has a copy-pasteable next step.
         retry: (d) => {
             const hint = str(d.install_hint);
-            return hint ? `Install it manually: ${hint}` : "Install the CLI manually and add it to your PATH.";
+            return hint ? t("errorCatalog.cli004.retryHint", { hint }) : t("errorCatalog.cli004.retry");
         },
     },
 
     // ── Auth ────────────────────────────────────────────────────────
     "AMX-AUTH-001": {
-        title: "Interactive login required",
-        message: (d) => `${str(d.provider, "This provider")} needs a real terminal for its OAuth login.`,
-        retry: "Click Log in to try again. If it keeps failing, run the provider's login command in a terminal.",
+        get title() { return t("errorCatalog.auth001.title"); },
+        message: (d) => t("errorCatalog.auth001.message", { provider: str(d.provider, t("errorCatalog.fallback.thisProvider")) }),
+        get retry() { return t("errorCatalog.auth001.retry"); },
     },
     "AMX-AUTH-002": {
-        title: "Login timed out",
-        message: (d) => `${str(d.provider, "Login")} didn't complete within ${num(d.seconds, 300)}s.`,
-        retry: "Try again. Keep the browser window open until the success page appears.",
+        get title() { return t("errorCatalog.auth002.title"); },
+        message: (d) => t("errorCatalog.auth002.message", { provider: str(d.provider, t("errorCatalog.fallback.login")), seconds: String(num(d.seconds, 300)) }),
+        get retry() { return t("errorCatalog.auth002.retry"); },
     },
 
     // ── Network ─────────────────────────────────────────────────────
     "AMX-NET-001": {
-        title: "Network request failed",
+        get title() { return t("errorCatalog.net001.title"); },
         message: (d) => {
             const status = typeof d.status === "number" ? ` (HTTP ${d.status})` : "";
-            return `Request to ${str(d.url, "the server")}${status} failed: ${str(d.message, "unknown error")}.`;
+            return t("errorCatalog.net001.message", { url: str(d.url, t("errorCatalog.fallback.theServer")), status, reason: str(d.message, t("errorCatalog.unknownError")) });
         },
-        retry: "Check your connection and retry.",
+        get retry() { return t("errorCatalog.net001.retry"); },
     },
 
     // ── Lifecycle ───────────────────────────────────────────────────
     "AMX-LIFECYCLE-001": {
-        title: "Backend failed to start",
-        message: (d) => `The sidecar couldn't bind port ${num(d.port)}: ${str(d.message, "unknown error")}.`,
-        retry: "Close other AgentMux instances on that port and relaunch.",
+        get title() { return t("errorCatalog.lifecycle001.title"); },
+        message: (d) => t("errorCatalog.lifecycle001.message", { port: String(num(d.port)), reason: str(d.message, t("errorCatalog.unknownError")) }),
+        get retry() { return t("errorCatalog.lifecycle001.retry"); },
     },
     "AMX-LIFECYCLE-002": {
-        title: "AgentMux is already running",
-        message: (d) => `Another AgentMux instance (pid ${num(d.pid)}) holds the single-instance lock.`,
-        retry: "Close the existing instance or relaunch its window from the tray.",
+        get title() { return t("errorCatalog.lifecycle002.title"); },
+        message: (d) => t("errorCatalog.lifecycle002.message", { pid: String(num(d.pid)) }),
+        get retry() { return t("errorCatalog.lifecycle002.retry"); },
     },
 
     // ── Fallback ────────────────────────────────────────────────────
     "AMX-LEGACY": {
-        title: "Something went wrong",
-        message: (d) => str(d.message, "An unexpected error occurred."),
+        get title() { return t("errorCatalog.legacy.title"); },
+        message: (d) => str(d.message, t("errorCatalog.legacy.message")),
     },
 };

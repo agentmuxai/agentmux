@@ -8,11 +8,11 @@
 
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { resetLabel } from "@/util/reset-label";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 import type { IdentityAccountMoveAgentsResult } from "@/types/rpc/IdentityAccountMoveAgentsResult";
 
@@ -60,17 +60,15 @@ export function useAccountEpisodes(): Accessor<AccountAvailability[]> {
     return episodes;
 }
 
-export { resetLabel };
-
-/** "out of quota until Sun 7:00 PM", "out of quota", or "needs you to sign in again". */
-export function episodeReason(ep: Pick<AccountAvailability, "state" | "resets_at_ms">): string {
+/** "out of quota until Sun 7 PM", "out of quota", or "needs you to sign in again". */
+export function episodeReason(ep: Pick<AccountAvailability, "state" | "resets_at_ms">, now: number = Date.now()): string {
     if (ep.state === "signed_out") return "needs you to sign in again";
-    return ep.resets_at_ms != null ? `out of quota until ${resetLabel(ep.resets_at_ms)}` : "out of quota";
+    return ep.resets_at_ms != null ? `out of quota until ${formatResetTime(ep.resets_at_ms, now)}` : "out of quota";
 }
 
-/** "Account Work: out of quota until Sun 7:00 PM · Naki-2, Loap-3 · holding #163, #140" (spec §6.2). */
-export function episodeLine(ep: AccountAvailability): string {
-    const parts = [`Account ${ep.account_label}: ${episodeReason(ep)}`, ep.agents.map((a) => a.agent_name).join(", ")];
+/** "Account Work: out of quota until Sun 7 PM · Naki-2, Loap-3 · holding #163, #140" (spec §6.2). */
+export function episodeLine(ep: AccountAvailability, now: number = Date.now()): string {
+    const parts = [`Account ${ep.account_label}: ${episodeReason(ep, now)}`, ep.agents.map((a) => a.agent_name).join(", ")];
     if (ep.tasks.length > 0) parts.push(`holding ${ep.tasks.map((t) => t.task_ref).join(", ")}`);
     // A login whose agents already moved has none to name.
     return parts.filter((p) => p !== "").join(" · ");

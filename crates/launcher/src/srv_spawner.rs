@@ -105,6 +105,10 @@ pub enum SrvSpawnError {
     /// (`SHARED_FOLDER_HELD_EXIT`, from srv or from `migrate --prepare`): it does not clear until that AgentMux is
     /// closed. Carries who holds it, empty when srv did not say.
     SharedFolderHeld(String),
+    /// An AgentMux Headless server of this person is running on this computer, and this desktop's srv exited before starting
+    /// (`HEADLESS_RUNNING_EXIT`, from srv or from `migrate --prepare`): one AgentMux per machine. Carries who it is and the address
+    /// it answers on, each empty when srv did not say.
+    HeadlessRunning { owner: String, url: String },
 }
 
 impl std::fmt::Display for SrvSpawnError {
@@ -124,6 +128,7 @@ impl std::fmt::Display for SrvSpawnError {
             Self::NeedsPrepare(s) => write!(f, "srv's data needs preparing: {}", s),
             Self::DataDirHeld => write!(f, "another AgentMux server is already using this data folder"),
             Self::SharedFolderHeld(_) => write!(f, "another version of AgentMux is using the shared folder"),
+            Self::HeadlessRunning { .. } => write!(f, "AgentMux Headless is already running on this computer"),
         }
     }
 }
@@ -141,6 +146,20 @@ pub fn data_dir_held_dialog_body(data_dir: &std::path::Path) -> String {
          browser with `agentmux open`, or stop it with `agentmux stop` and then open AgentMux again. Only \
          one AgentMux can use a data folder at a time.",
         data_dir.display()
+    )
+}
+
+/// Title for the fatal dialog both supervisors show on `HeadlessRunning`.
+pub const HEADLESS_RUNNING_DIALOG_TITLE: &str = "AgentMux Headless is already running";
+
+/// Body for that dialog: one AgentMux per computer, so the desktop app did not start its own. Where to use the one that runs, and
+/// how to switch. Kept here so Windows and Unix say the same words.
+pub fn headless_running_dialog_body(url: &str) -> String {
+    let open = if url.is_empty() { "Open it in your browser with `agentmux open`.".to_string() } else { format!("Open it in your browser at {url} (`agentmux open` gives the sign-in link).") };
+    format!(
+        "AgentMux Headless is already running on this computer, so the desktop app did not start a second AgentMux.\n\n\
+         {open}\n\n\
+         To use the desktop app instead, stop AgentMux Headless first (`agentmux stop`, or stop its service), then open AgentMux again."
     )
 }
 
@@ -312,10 +331,12 @@ async fn run_prepare(
         });
     }
     let mut failure = None;
-    let mut held = None;
+    let (mut held, mut headless) = (None, None);
     let mut handle_line = |line: String| {
         if let Some(reason) = agentmux_common::srv_stderr::parse_migration_failed_line(&line) {
             failure = Some(reason);
+        } else if let Some(running) = agentmux_common::srv_stderr::parse_headless_running_line(&line) {
+            headless = Some(running);
         } else if let Some((owner, _)) = agentmux_common::srv_stderr::parse_shared_folder_held_line(&line) {
             crate::log(&format!("[prepare] the shared folder is held by {owner}"));
             held = Some(owner);
@@ -358,6 +379,9 @@ async fn run_prepare(
         sink.stage_end("prepare", ms, crate::startup_events::StartupStatus::Ok, None);
         crate::log(&format!("prepare: done in {ms} ms"));
         Ok(())
+    } else if headless.is_some() || status.code() == Some(agentmux_common::srv_stderr::HEADLESS_RUNNING_EXIT) {
+        sink.stage_end("prepare", ms, crate::startup_events::StartupStatus::Error, Some("AgentMux Headless is running".into()));
+        Err(headless_running_error(headless))
     } else if held.is_some() || status.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) {
         let why = "another version holds the shared folder";
         sink.stage_end("prepare", ms, crate::startup_events::StartupStatus::Error, Some(why.into()));
@@ -569,7 +593,7 @@ async fn spawn_srv_once(
             {
                 crate::log(&format!("[srv {} MIGRATION FAILED] {}", pid_for_log, reason));
                 let _ = failure_tx.send(reason).await;
-            } else if note_shared_folder_held(&line, pid_for_log) {
+            } else if note_shared_folder_held(&line, pid_for_log) || note_headless_running(&line, pid_for_log) {
             } else if agentmux_common::srv_stderr::is_migrating_line(&line) {
                 crate::log(&format!("[srv {} migrating] {}", pid_for_log, line));
                 let _ = migration_tx.send(()).await;
@@ -669,6 +693,30 @@ fn note_shared_folder_held(line: &str, pid: u32) -> bool {
     true
 }
 
+/// The Headless that is running, as srv's last stderr line said just before it exited `HEADLESS_RUNNING_EXIT`: who, and the address.
+static HEADLESS_RUNNING: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+
+/// Log and remember srv's "Headless is running" line; `false` for any other line.
+fn note_headless_running(line: &str, pid: u32) -> bool {
+    let Some((owner, url)) = agentmux_common::srv_stderr::parse_headless_running_line(line) else { return false };
+    crate::log(&format!("[srv {pid} headless running] {owner} at {url}"));
+    if let Ok(mut running) = HEADLESS_RUNNING.lock() {
+        *running = (owner, url);
+    }
+    true
+}
+
+/// The refusal for a Headless that runs, from what `migrate --prepare` said of it (nothing, when it only exited with the code).
+fn headless_running_error(said: Option<(String, String)>) -> SrvSpawnError {
+    let (owner, url) = said.unwrap_or_default();
+    SrvSpawnError::HeadlessRunning { owner, url }
+}
+
+/// What [`note_headless_running`] recorded, once.
+fn take_headless_running() -> (String, String) {
+    HEADLESS_RUNNING.lock().map(|mut running| std::mem::take(&mut *running)).unwrap_or_default()
+}
+
 /// The holder recorded by [`note_shared_folder_held`], once: the next refusal starts from nothing.
 fn take_shared_folder_holder() -> String {
     SHARED_FOLDER_HOLDER.lock().map(|mut held| std::mem::take(&mut *held)).unwrap_or_default()
@@ -681,6 +729,10 @@ fn failure_before_ready(code: Option<i32>, held_by: &str) -> SrvSpawnError {
     match code {
         Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT) => SrvSpawnError::DataDirHeld,
         Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => SrvSpawnError::SharedFolderHeld(held_by.to_string()),
+        Some(agentmux_common::srv_stderr::HEADLESS_RUNNING_EXIT) => {
+            let (owner, url) = take_headless_running();
+            SrvSpawnError::HeadlessRunning { owner, url }
+        }
         _ => SrvSpawnError::EstartChannelClosed,
     }
 }
@@ -705,6 +757,7 @@ async fn closed_before_ready(
     let why = match error {
         SrvSpawnError::DataDirHeld => "another server holds this data folder",
         SrvSpawnError::SharedFolderHeld(_) => "another version holds the shared folder",
+        SrvSpawnError::HeadlessRunning { .. } => "AgentMux Headless is running",
         _ => "backend exited before it was ready",
     };
     sink.stage_end("backend", elapsed.as_millis() as u64, crate::startup_events::StartupStatus::Error, Some(why.to_string()));
@@ -730,6 +783,10 @@ pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
             // Another version uses the shared folder and this one has to update it first: say who, and to close
             // it, instead of a splash that ends on "interrupted".
             crate::show_fatal_dialog(SHARED_FOLDER_HELD_DIALOG_TITLE, &shared_folder_held_dialog_body(owner));
+        }
+        SrvSpawnError::HeadlessRunning { url, .. } => {
+            // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one. Say where to use it.
+            crate::show_fatal_dialog(HEADLESS_RUNNING_DIALOG_TITLE, &headless_running_dialog_body(url));
         }
         _ => {}
     }
@@ -861,6 +918,22 @@ mod migration_failed_tests {
         assert_eq!(SrvSpawnError::SharedFolderHeld(String::new()).to_string(), "another version of AgentMux is using the shared folder");
         let line = agentmux_common::srv_stderr::shared_folder_held_line("AgentMux 0.60.56 (stable)", "this version has no data yet");
         assert_eq!(agentmux_common::srv_stderr::parse_shared_folder_held_line(&line).unwrap().0, "AgentMux 0.60.56 (stable)");
+    }
+
+    #[test]
+    fn an_srv_refused_because_a_headless_runs_says_so_and_where_to_open_it() {
+        let line = agentmux_common::srv_stderr::headless_running_line("AgentMux 0.60.65 (headless)", "http://127.0.0.1:7380");
+        assert!(note_headless_running(&line, 1));
+        assert!(!note_headless_running("something else", 1));
+        let error = failure_before_ready(Some(agentmux_common::srv_stderr::HEADLESS_RUNNING_EXIT), "");
+        let SrvSpawnError::HeadlessRunning { owner, url } = error else { panic!("a refusal for a running Headless is its own error") };
+        assert_eq!((owner.as_str(), url.as_str()), ("AgentMux 0.60.65 (headless)", "http://127.0.0.1:7380"));
+        // The note is taken once: the next refusal starts from nothing.
+        assert!(matches!(failure_before_ready(Some(agentmux_common::srv_stderr::HEADLESS_RUNNING_EXIT), ""), SrvSpawnError::HeadlessRunning { url, .. } if url.is_empty()));
+        let body = headless_running_dialog_body("http://127.0.0.1:7380");
+        assert!(body.contains("http://127.0.0.1:7380") && body.contains("agentmux stop") && body.contains("did not start a second"), "{body}");
+        assert!(headless_running_dialog_body("").contains("agentmux open"));
+        assert_eq!(SrvSpawnError::HeadlessRunning { owner: String::new(), url: String::new() }.to_string(), "AgentMux Headless is already running on this computer");
     }
 
     #[test]

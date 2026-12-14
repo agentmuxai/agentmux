@@ -182,6 +182,7 @@ impl AppServerController {
             crate::backend::identity_spawn::SpawnPath::AppServer,
             &env_vars,
         );
+        super::launch_note::note(&self.block_id, &self.mstore, &env_vars, &working_dir);
         let mut command = crate::backend::pane_env::make_cli_cmd(&executable);
         command.args(args);
         core::apply_working_dir(&mut command, &self.block_id, &working_dir, &env_vars);

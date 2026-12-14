@@ -14,6 +14,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import type { EditorViewModel } from "./editor-model";
 import { isViewerId, VIEWER_LABELS, type ViewerId } from "./viewers/viewer-choice";
 import { droppedFileOf } from "./viewers/viewer-tabs";
+import { t } from "@/app/i18n/i18n";
 
 /** The menu rows: one submenu, or none when the file has one viewer (or isn't read yet). */
 export function showAsMenuItems(model: Pick<EditorViewModel, "viewerTabs" | "reopenWith">, tab: DocTab<EditorBuffer>): ContextMenuItem[] {
@@ -22,7 +23,7 @@ export function showAsMenuItems(model: Pick<EditorViewModel, "viewerTabs" | "reo
     if (options.length < 2) return [];
     return [
         {
-            label: "Show As",
+            label: t("editorShowAs.label"),
             icon: MENU_ICON.show,
             type: "submenu",
             // Unsaved text would be lost with its buffer: save or discard it first.

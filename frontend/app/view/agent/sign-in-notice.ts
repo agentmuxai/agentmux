@@ -1,6 +1,9 @@
 // Copyright 2024-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+import { accountKindLabel } from "./failure/google-account-kind";
+
 /** The pane line that says the agent needs a sign-in; its answer replaces it in place. */
 export const SIGN_IN_NOTICE_ID = "system_notification_sign_in";
 
@@ -11,6 +14,12 @@ const SIGNED_IN_ID_PREFIX = "system_notification_signed_in_";
 export function isSignedInNotice(n: { type: string; id: string; content?: string }): boolean {
     if (n.type !== "markdown") return false;
     return n.id.startsWith(SIGNED_IN_ID_PREFIX) || (n.id === SIGN_IN_NOTICE_ID && (n.content ?? "").startsWith("✓"));
+}
+
+/** "Logged in as **a@x.com**", and for an Antigravity agent which kind of Google account that is: its plan and its refusals depend on it. */
+export function loggedInLine(providerId: string, email: string): string {
+    const kind = accountKindLabel(providerId, email, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
+    return kind ? `Logged in as **${email}** (${kind})` : `Logged in as **${email}**`;
 }
 
 type Say = (text: string, style: "info" | "warning" | "success", id: string, replaces: boolean) => void;
@@ -37,12 +46,12 @@ export function createSignInNotice(say: Say) {
             put(text, style);
         },
         /** A login finished: its line replaces the one that asked, or stands alone when nothing asked. */
-        answered: (text: string) => {
+        answered: (text: string, style: "info" | "success" = "success") => {
             if (asking) {
                 asking = false;
-                put(text, "success");
+                put(text, style);
             } else {
-                say(text, "success", `${SIGNED_IN_ID_PREFIX}${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, false);
+                say(text, style, `${SIGNED_IN_ID_PREFIX}${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, false);
             }
         },
         /** An account was bound. */

@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Memory: what agents know and carry. Global Memory (instructions composed into
-// every agent's startup file), each agent's Personal Memory, Skills, and the
-// Bundles that package them.
+// every agent's startup file), each agent's Personal Memory, and Skills.
 
+import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
-import { BundleManager } from "@/app/view/bundle/bundle-manager";
 import { DreamsManager } from "@/app/view/dreams/dreams-manager";
 import { GlobalBundleManager } from "@/app/view/global-bundle/global-bundle-manager";
 import { NativeMemoryManager } from "@/app/view/native-memory/native-memory-manager";
@@ -19,7 +18,6 @@ const MEMORY_SPEC = sectionPaneSpec<MemorySection>(MEMORY_VIEW, "Memory section"
     personal: (pane) => <NativeMemoryManager pane={pane} />,
     dreams: () => <DreamsManager />,
     skills: () => <SkillManager />,
-    bundles: () => <BundleManager />,
 });
 
 /** A Memory pane's instance, loaded with the first one (memory.tsx). */
@@ -27,6 +25,6 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const model = new SectionPaneModel(ctx, MEMORY_SPEC);
     return {
         component: () => <SectionPaneView model={model} />,
-        liveTitle: () => ({ text: `Memory · ${model.viewName()}` }),
+        liveTitle: () => ({ text: `${t("deeplinks.views.memory")} · ${model.viewName()}` }),
     };
 }

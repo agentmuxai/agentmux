@@ -441,7 +441,7 @@ function EngineRows(p: {
                     id={RECORDING_SETTINGS.groqApiKey.id}
                     label={RECORDING_SETTINGS.groqApiKey.label}
                     control={
-                        <VaultKeyField value={p.s()["voice:groqApiKey"] as string | undefined} setting="voice:groqApiKey" onChoose={(ref) => set("voice:groqApiKey", ref)} what="Groq key" />
+                        <VaultKeyField value={p.s()["voice:groqApiKey"] as string | undefined} setting="voice:groqApiKey" onChoose={(ref) => set("voice:groqApiKey", ref)} what={t("recording.groqKey")} />
                     }
                     description={RECORDING_SETTINGS.groqApiKey.description}
                 />

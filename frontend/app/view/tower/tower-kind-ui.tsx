@@ -13,8 +13,9 @@ import clsx from "clsx";
 import { createMemo, For, type JSX, Match, Show, Switch } from "solid-js";
 import { type KindGroup, kindGroups, KINDS } from "./tower-kinds";
 import type { TowerViewModel } from "./tower-model";
-import { count, formatMem, type LoadLevel, loadLevel, type LoadScope } from "./tower-util";
+import { formatMem, type LoadLevel, loadLevel, type LoadScope } from "./tower-util";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 /** A kind's icon in its colour; an agent's own process shows its provider's
  *  logo instead, which says which agent it is. Nothing for a row without a
@@ -123,7 +124,7 @@ function KindBar(props: {
     return (
         <div class="tower-kind-bar-row">
             <span class="tower-kind-bar-label">{props.label}</span>
-            <div class="tower-kind-bar" role="img" aria-label={`${props.label} by kind of process: ${props.total}`}>
+            <div class="tower-kind-bar" role="img" aria-label={t("tower.kind.barAria", { label: props.label, total: props.total })}>
                 <For each={props.groups}>
                     {(g) => (
                         <Show when={share(props.value(g)) > 0}>
@@ -163,12 +164,17 @@ export function KindBreakdown(props: { model: TowerViewModel; cpu: (f: number | 
     const listedMem = () => groups().reduce((n, g) => n + (g.mem ?? 0), 0);
     const partial = () => processes().length < (host()?.matched ?? 0);
     const describe = (g: KindGroup) =>
-        `${KINDS[g.kind].label} · ${count(g.processes.length, "process")} · CPU ${props.cpu(g.cpu)} · ${formatMem(g.mem)}`;
+        t("tower.kind.describe", {
+            label: KINDS[g.kind].label,
+            processes: t("tower.view.processes", { count: g.processes.length }),
+            cpu: props.cpu(g.cpu),
+            mem: formatMem(g.mem),
+        });
     return (
         <Show when={processes().some((p) => p.kind)}>
             <div class="tower-kinds" data-testid="tower-kinds">
                 <KindBar
-                    label="Memory"
+                    label={t("tower.kind.memory")}
                     groups={groups()}
                     value={(g) => g.mem}
                     // Of installed memory where the machine says, else of what
@@ -177,11 +183,11 @@ export function KindBreakdown(props: { model: TowerViewModel; cpu: (f: number | 
                     describe={describe}
                     unlisted={partial() ? Math.max(0, (host()?.mem ?? 0) - listedMem()) : undefined}
                     total={
-                        memTotal() ? `${formatMem(host()?.mem)} of ${formatMem(memTotal())}` : formatMem(host()?.mem)
+                        memTotal() ? t("tower.kind.memOf", { used: formatMem(host()?.mem), total: formatMem(memTotal()) }) : formatMem(host()?.mem)
                     }
                 />
                 <KindBar
-                    label="CPU"
+                    label={t("sysinfo.cpu")}
                     groups={groups()}
                     value={(g) => g.cpu}
                     whole={cpuCount()}
@@ -189,7 +195,7 @@ export function KindBreakdown(props: { model: TowerViewModel; cpu: (f: number | 
                     unlisted={partial() ? Math.max(0, (host()?.cpu ?? 0) - listedCpu()) : undefined}
                     total={props.cpu(host()?.cpu)}
                 />
-                <div class="tower-kind-chips" role="group" aria-label="Show one kind of process">
+                <div class="tower-kind-chips" role="group" aria-label={t("tower.kind.chipsAria")}>
                     <For each={groups()}>
                         {(g) => (
                             <Button
@@ -197,7 +203,7 @@ export function KindBreakdown(props: { model: TowerViewModel; cpu: (f: number | 
                                 tone="quiet"
                                 class={clsx("tower-kind-chip", `tower-kind--${g.kind}`)}
                                 pressed={m.kindFilter() === g.kind}
-                                title={`${describe(g)}. ${m.kindFilter() === g.kind ? "Show every kind" : "Show only these"}`}
+                                title={`${describe(g)}. ${m.kindFilter() === g.kind ? t("tower.kind.showEvery") : t("tower.kind.showOnly")}`}
                                 onClick={() => m.setKindFilter(m.kindFilter() === g.kind ? "" : g.kind)}
                                 data-testid={`tower-kind-chip-${g.kind}`}
                             >

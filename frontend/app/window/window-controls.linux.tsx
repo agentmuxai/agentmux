@@ -14,6 +14,7 @@
  */
 
 import { Button } from "@/app/element/ui/Button";
+import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/store/global";
 import { requestCloseWindow } from "./window-close";
 import { useWindowDrag } from "@/app/hook/useWindowDrag.platform";
@@ -103,14 +104,14 @@ function ControlButton(props: { kind: WindowButton; maximized: boolean }): JSX.E
     const spec = () => {
         switch (props.kind) {
             case "minimize":
-                return { title: "Minimize", glyph: <MinimizeGlyph />, click: () => getApi().minimizeWindow() };
+                return { title: t("windowControls.minimize"), glyph: <MinimizeGlyph />, click: () => getApi().minimizeWindow() };
             case "maximize":
                 return props.maximized
-                    ? { title: "Restore", glyph: <RestoreGlyph />, click: () => getApi().maximizeWindow() }
-                    : { title: "Maximize", glyph: <MaximizeGlyph />, click: () => getApi().maximizeWindow() };
+                    ? { title: t("windowControls.restore"), glyph: <RestoreGlyph />, click: () => getApi().maximizeWindow() }
+                    : { title: t("windowControls.maximize"), glyph: <MaximizeGlyph />, click: () => getApi().maximizeWindow() };
             case "close":
                 return {
-                    title: "Close",
+                    title: t("windowControls.close"),
                     glyph: <CloseGlyph />,
                     click: () => void requestCloseWindow().catch(console.error),
                 };

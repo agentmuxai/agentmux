@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The order a Swarm row's parts give way when the pane is too narrow for all of them (#47761): the age, the
- * context size, the "No pane" mark, the seat badge, the name, then the status chip. Who an agent is (name and
- * role) outlasts when it last spoke. jsdom has no layout, so this reads the SCSS source for each part's
- * `flex-shrink`: a bigger weight gives up its width first.
+ * The order a Swarm row's parts give way when the pane is too narrow for all of them (#49688, after #47761): the
+ * name's chip group first, and it gives way by wrapping — a chip moves whole to the next line and the row grows to
+ * the lines they take. Only once a line cannot hold even one chip do the age, the context size, the "No pane"
+ * mark, the seat badge and then the name give up their room. jsdom has no layout, so this reads the SCSS source
+ * for each part's `flex-shrink`: a bigger weight gives up its width first.
  */
 
 import { readFileSync } from "node:fs";
@@ -30,7 +31,14 @@ function shrinkOf(selector: string): number {
 }
 
 describe("Swarm row: the order its parts give way", () => {
-    it("gives up the age first, then the context size, the No pane mark, the seat badge and the name", () => {
+    it("wraps the name's chips before it drops or shrinks any of them", () => {
+        const group = shrinkOf(".swarm-row-chips");
+        for (const part of [".swarm-last-active", ".swarm-ctx-size", ".swarm-nopane-slot", ".swarm-seat-slot", ".swarm-agent-label"]) {
+            expect(group, `${part} gives way before the chips wrap`).toBeGreaterThan(shrinkOf(part));
+        }
+    });
+
+    it("then gives up the age, then the context size, the No pane mark, the seat badge and the name", () => {
         const order = [
             shrinkOf(".swarm-last-active"),
             shrinkOf(".swarm-ctx-size"),

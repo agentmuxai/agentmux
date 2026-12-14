@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
+import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
 import { LoadMark } from "./browser-nav-parts";
 
 const dir = join(process.cwd(), "frontend/app/view/browser");
@@ -50,6 +51,32 @@ describe("LoadMark", () => {
         expect(mark.classList.contains("is-loading")).toBe(true);
         setAnswering(false);
         expect(mark.classList.contains("is-loading")).toBe(false);
+    });
+});
+
+describe("LoadMark: the mark is the fixed logo", () => {
+    it("never turns: loading or not, in a visible tab or a hidden one", () => {
+        const [loading, setLoading] = createSignal(false);
+        const [displayed, setDisplayed] = createSignal(true);
+        const { container } = render(() => (
+            <WindowTabDisplayedProvider value={displayed}>
+                <LoadMark model={{ blockId: "b1", loadingAtom: loading, answeringAtom: () => false } as never} />
+            </WindowTabDisplayedProvider>
+        ));
+        const mark = container.querySelector(".browser-load-mark")!;
+        const spinner = mark.querySelector(".brain-spinner")!;
+        for (const [isLoading, isDisplayed] of [[false, true], [true, true], [true, false]] as const) {
+            setLoading(isLoading);
+            setDisplayed(isDisplayed);
+            expect(spinner.classList.contains("is-flipping")).toBe(false);
+            expect(mark.classList.contains("is-turning")).toBe(false);
+        }
+    });
+
+    it("has no rule that animates its blocks", () => {
+        const base = rule(".browser-load-mark");
+        expect(base).not.toMatch(/animation/);
+        expect(base).not.toMatch(/is-turning/);
     });
 });
 

@@ -8,6 +8,7 @@
  * view and the part is on screen. A pane that declares parts (`paneZoom.parts`) adds a row here.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { CommandEntry } from "./command-registry";
 import { getBlockComponentModel, getFocusedBlockId } from "./block-component-registry";
 import { MAIN_PART, zoomPartElement } from "./zoom-parts";
@@ -16,17 +17,19 @@ import { zoomIn, zoomOut, zoomPaneReset, zoomReset } from "./zoom";
 interface PartRow {
     view: string;
     part: string;
-    /** How the part reads in a command: "Zoom in <noun>". */
-    noun: string;
+    /** Each command's whole name, as a dictionary key: a language may not build it around the part's noun. */
+    inKey: string;
+    outKey: string;
+    resetKey: string;
 }
 
 const ROWS: readonly PartRow[] = [
-    { view: "editor", part: "tree", noun: "file tree" },
-    { view: "editor", part: MAIN_PART, noun: "editor" },
+    { view: "editor", part: "tree", inKey: "zoomCommand.tree.in", outKey: "zoomCommand.tree.out", resetKey: "zoomCommand.tree.reset" },
+    { view: "editor", part: MAIN_PART, inKey: "zoomCommand.editor.in", outKey: "zoomCommand.editor.out", resetKey: "zoomCommand.editor.reset" },
 ];
 
-/** The words after "Reset zoom in" for a view's parts, in order: "file tree and editor". */
-const bothNouns = (view: string): string => ROWS.filter((r) => r.view === view).map((r) => r.noun).join(" and ");
+/** For each view with parts, the name of the command that resets them all. */
+const RESET_BOTH: Record<string, { labelKey: string }> = { editor: { labelKey: "zoomCommand.editor.resetBoth" } };
 
 function selectedPaneShows(view: string, part: string): boolean {
     const blockId = getFocusedBlockId();
@@ -35,19 +38,19 @@ function selectedPaneShows(view: string, part: string): boolean {
 }
 
 export function zoomPartCommands(): CommandEntry[] {
-    const entries: CommandEntry[] = ROWS.flatMap(({ view, part, noun }) => {
+    const entries: CommandEntry[] = ROWS.flatMap(({ view, part, inKey, outKey, resetKey }) => {
         const when = () => selectedPaneShows(view, part);
         const base = { category: "View", when, keywords: "zoom size text" };
         return [
-            { ...base, id: `view:zoom:${view}:${part}:in`, label: `Zoom in ${noun}`, icon: "magnifying-glass-plus", execute: () => zoomIn(undefined, part) },
-            { ...base, id: `view:zoom:${view}:${part}:out`, label: `Zoom out ${noun}`, icon: "magnifying-glass-minus", execute: () => zoomOut(undefined, part) },
-            { ...base, id: `view:zoom:${view}:${part}:reset`, label: `Reset ${noun} zoom`, icon: "magnifying-glass", execute: () => zoomReset(part) },
+            { ...base, id: `view:zoom:${view}:${part}:in`, get label() { return t(inKey); }, icon: "magnifying-glass-plus", execute: () => zoomIn(undefined, part) },
+            { ...base, id: `view:zoom:${view}:${part}:out`, get label() { return t(outKey); }, icon: "magnifying-glass-minus", execute: () => zoomOut(undefined, part) },
+            { ...base, id: `view:zoom:${view}:${part}:reset`, get label() { return t(resetKey); }, icon: "magnifying-glass", execute: () => zoomReset(part) },
         ];
     });
     for (const view of new Set(ROWS.map((r) => r.view))) {
         entries.push({
             id: `view:zoom:${view}:resetBoth`,
-            label: `Reset zoom in ${bothNouns(view)}`,
+            get label() { return t(RESET_BOTH[view].labelKey); },
             category: "View",
             icon: "magnifying-glass",
             keywords: "zoom size actual",

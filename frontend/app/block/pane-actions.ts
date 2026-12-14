@@ -15,6 +15,7 @@ import { readText as clipboardReadText, writeText as clipboardWriteText } from "
 import { shortcutFor } from "@/app/keybindings";
 import { devModeOn } from "@/app/store/dev-mode";
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { t } from "@/app/i18n/i18n";
 
 /** A menu item's shortcut, from the shortcut table; undefined when it has none. */
 const hint = (command: string): string | undefined => shortcutFor(command) || undefined;
@@ -102,20 +103,21 @@ export type PaneMenuSection =
     | "clipboard" // Copy / Paste
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
     | "split" // Split Right / Down
-    | "magnify" // Magnify / Un-Magnify Pane
-    | "pin" // Pin to window / Unpin from window
+    | "magnify" // Minimize to Header
+    | "pin" // Pin to window tab / Unpin from window tab
     | "close" // Close Pane
     | "inspect"; // Inspect Element
 
 export interface PaneContextMenuOpts {
-    magnified: boolean;
-    onMagnifyToggle: () => void;
     /** "Minimize to Header": today's header chip, kept in place, where a plain minimize puts the
      *  pane's tabs into a neighbouring pane. Omit where the pane cannot minimize. */
     onMinimizeToHeader?: () => void;
     onClose: () => void;
-    /** "Pin to window" / "Unpin from window" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
+    /** "Pin to window tab" / "Unpin from window tab" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
     pinItems?: ContextMenuItem[];
+    /** The view's own last rows (the agent's "More"): the menu's final group, with the Pin entry just above them instead of
+     *  among the pane actions. */
+    tail?: ContextMenuItem[];
     /**
      * Right-click coordinates in window-relative pixels. When supplied, the
      * menu adds an "Inspect Element" entry at the bottom that opens DevTools
@@ -136,7 +138,9 @@ export interface PaneContextMenuOpts {
  * them omitted, or nothing applies) are skipped, so no combination can leave a
  * leading, trailing, or doubled separator:
  *
- *   [clipboard] ─ [split] ─ [magnify, close] ─ [inspect]
+ *   [clipboard] ─ [split] ─ [minimize, close] ─ [inspect]
+ *
+ * Magnify and Dock Left / Right are not rows: they are in the control bar and on the keyboard and palette.
  */
 export function buildPaneContextMenu(
     blockData: Block,
@@ -155,7 +159,7 @@ export function buildPaneContextMenu(
         } else {
             // Copy — disabled when nothing is selected
             clipboard.push({
-                label: "Copy",
+                label: t("blockFrame.copy"),
                 icon: MENU_ICON.copy,
                 enabled: selection.length > 0,
                 click: () => {
@@ -170,7 +174,7 @@ export function buildPaneContextMenu(
         // Paste — only shown for input-accepting panes (terminals)
         if (paneAcceptsInput(blockData)) {
             clipboard.push({
-                label: "Paste",
+                label: t("paneMenu.paste"),
                 icon: MENU_ICON.paste,
                 click: () => {
                     void (async () => {
@@ -192,20 +196,20 @@ export function buildPaneContextMenu(
 
     const split: ContextMenuItem[] = has("split")
         ? [
-              { label: "Split Right", icon: MENU_ICON.splitRight, sublabel: hint("split:right"), click: () => void handleSplitPane(blockData, "right") },
-              { label: "Split Down", icon: MENU_ICON.splitDown, sublabel: hint("split:down"), click: () => void handleSplitPane(blockData, "down") },
+              { label: t("paneMenu.splitRight"), icon: MENU_ICON.splitRight, sublabel: hint("split:right"), click: () => void handleSplitPane(blockData, "right") },
+              { label: t("paneMenu.splitDown"), icon: MENU_ICON.splitDown, sublabel: hint("split:down"), click: () => void handleSplitPane(blockData, "down") },
           ]
         : [];
 
+    const pin = has("pin") ? (opts.pinItems ?? []) : [];
+    // With a view tail the pin sits directly above it, at the bottom of the menu.
+    const last = opts.tail?.length ? [...pin, ...opts.tail] : [];
     const paneActions: ContextMenuItem[] = [
-        ...(has("magnify")
-            ? [{ label: opts.magnified ? "Un-Magnify Pane" : "Magnify Pane", icon: opts.magnified ? MENU_ICON.unmagnify : MENU_ICON.magnify, sublabel: hint("pane:magnify"), click: opts.onMagnifyToggle }]
-            : []),
         ...(has("magnify") && opts.onMinimizeToHeader
-            ? [{ label: "Minimize to Header", icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
+            ? [{ label: t("paneMenu.minimizeToHeader"), icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
             : []),
-        ...(has("pin") ? (opts.pinItems ?? []) : []),
-        ...(has("close") ? [{ label: "Close Pane", icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
+        ...(opts.tail?.length ? [] : pin),
+        ...(has("close") ? [{ label: t("paneMenu.closePane"), icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
     ];
 
     // Inspect Element — opens CEF DevTools focused on whatever was
@@ -216,7 +220,7 @@ export function buildPaneContextMenu(
         has("inspect") && opts.inspectAt && devModeOn()
             ? [
                   {
-                      label: "Inspect Element",
+                      label: t("paneMenu.inspectElement"),
                       icon: MENU_ICON.inspect,
                       click: () => {
                           try {
@@ -229,5 +233,5 @@ export function buildPaneContextMenu(
               ]
             : [];
 
-    return joinMenuGroups([clipboard, split, paneActions, inspect]);
+    return joinMenuGroups([clipboard, split, paneActions, inspect, last]);
 }

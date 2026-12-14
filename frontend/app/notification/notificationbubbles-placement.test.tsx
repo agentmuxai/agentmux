@@ -132,7 +132,7 @@ describe("NotificationBubbles placement and blocks that are not shown", () => {
         setNotifications([{ id: "t", icon: "bell", title: "t", message: "", timestamp: "" }]);
         render(() => <NotificationBubbles />);
         vi.advanceTimersByTime(50);
-        expect(checkVisibility).toHaveBeenCalledWith({ checkVisibilityCSS: true });
+        expect(checkVisibility).toHaveBeenCalledWith(expect.objectContaining({ checkVisibilityCSS: true, checkOpacity: true }));
         expect(stackBottom()).toBe("34px");
     });
 });

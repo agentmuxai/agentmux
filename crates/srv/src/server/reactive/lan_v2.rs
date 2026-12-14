@@ -192,6 +192,92 @@ pub(super) fn sign_at_origin_why(
     (req, "signed by srv at the origin")
 }
 
+/// The Jekt versions the LAN peer at `url` says it speaks for `target` (its agent answer's `jekt_versions`), kept for a minute:
+/// `None` when it says none or the question went unanswered, which is a version 1 peer to this sender.
+async fn peer_jekt_versions(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<Vec<u64>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type Seen = Mutex<HashMap<(String, String), (Instant, Option<Vec<u64>>)>>;
+    static SEEN: OnceLock<Seen> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let key = (url.to_string(), target.to_lowercase());
+    if let Some((at, answer)) = seen.lock().ok()?.get(&key) {
+        if at.elapsed() < Duration::from_secs(60) {
+            return answer.clone();
+        }
+    }
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
+    let mut get = state.http_client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
+    if !auth_key.is_empty() {
+        get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
+    }
+    let resp = crate::backend::lan::envelope_send::attach(get, url).send().await.ok().filter(|r| r.status().is_success())?;
+    let body = resp.json::<serde_json::Value>().await.ok()?;
+    let versions = body.get("jekt_versions").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_u64()).collect::<Vec<_>>());
+    if let Ok(mut seen) = seen.lock() {
+        if seen.len() > 512 {
+            seen.clear();
+        }
+        seen.insert(key, (Instant::now(), versions.clone()));
+    }
+    versions
+}
+
+/// A message from an agent here, for the LAN peer at `peer_url`: when the peer says it speaks Jekt v2 and nothing in the request
+/// stops it, the text becomes a signed envelope (`backend::jekt_v2`) and the signatures that covered the old text are dropped, so
+/// [`sign_and_log`] makes them again over the new one. Anything else goes as it came: a peer that says nothing, a message with
+/// files, one this srv did not see the sender's token for, or one the envelope cannot hold.
+pub(super) async fn wrap_for_peer(
+    state: &AppState,
+    caller_uid: &str,
+    mut req: InjectionRequest,
+    peer_url: &str,
+    peer_auth_key: &str,
+) -> InjectionRequest {
+    use crate::backend::jekt_v2;
+    if req.delivery_tier.as_deref() != Some("host") || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
+        return req;
+    }
+    let Some(signer) = crate::server::actor::wan_signer(&state.mstore, caller_uid, &req).map(str::to_string) else {
+        return req;
+    };
+    let versions = peer_jekt_versions(state, peer_url, peer_auth_key, &req.target_agent).await;
+    if !jekt_v2::peer_speaks_v2(versions.as_deref()) {
+        return req;
+    }
+    let Some(seed) = state.mstore.agent_lan_key_ensure(&signer).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
+        return req;
+    };
+    let Some(instance) = crate::backend::storage::wan_identity::global().and_then(|w| w.instance_get().ok().flatten()) else {
+        return req;
+    };
+    let instance_id = instance.instance_id.clone();
+    let (msgid, ts) = msgid_and_ts(&req);
+    let terms = crate::backend::jekt_v2::Terms::of(&req);
+    let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
+    let outgoing = jekt_v2::Outgoing {
+        msgid: &msgid,
+        source: &signer,
+        target: &req.target_agent,
+        instance_id: &instance.instance_id,
+        created: ts,
+        text: &req.message,
+        priority: req.priority.as_deref(),
+        terms: crate::backend::jekt_v2::Terms { quote: quote.as_ref(), ..terms },
+        in_reply_to: req.in_reply_to.as_deref(),
+    };
+    let Some(wire) = jekt_v2::wrap(&outgoing, &seed) else {
+        return req;
+    };
+    let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
+    req.request_id = Some(msgid);
+    req.ts_secs = Some(ts);
+    req.message = wire;
+    (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
+    req
+}
+
 /// The message id and time a signature covers. The MCP sets both; a sender that did not (a shell's
 /// `muxsh agent send`) gets them here, so the signature has something to cover.
 fn msgid_and_ts(req: &InjectionRequest) -> (String, i64) {

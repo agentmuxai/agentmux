@@ -14,12 +14,13 @@ use std::sync::Arc;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
-    DreamDecisionResult, DreamGetResult, DreamNowResult, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
+    DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
 use crate::backend::storage::dreams::trigger;
 use crate::server::app_api::dream_run;
 use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
+use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl};
 
 use super::AppState;
 
@@ -39,7 +40,7 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
         .id_store
         .dream_list(cmd.memory_kind.as_deref(), cmd.agent_id.as_deref(), before, cmd.limit.unwrap_or(PAGE).min(PAGE) as usize)
         .map_err(|e| format!("agent:memory:dreams_list: {e}"))?;
-    Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect() })
+    Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect(), second_model: super::app_api::dream_run::second_model_ready(state) })
 }
 
 fn dream_get(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGetData) -> Result<DreamGetResult, String> {
@@ -50,7 +51,16 @@ fn dream_get(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGetData) -> Re
         .map_err(|e| format!("agent:memory:dream_get: {e}"))?
         .ok_or_else(|| format!("not-found: no dream {}", cmd.id))?;
     let ops = state.id_store.dream_ops(&cmd.id).map_err(|e| format!("agent:memory:dream_get: {e}"))?;
-    Ok(DreamGetResult { dream: dream.into(), ops: ops.into_iter().map(Into::into).collect() })
+    let checks = state.id_store.dream_checks(&cmd.id).map_err(|e| format!("agent:memory:dream_get: {e}"))?;
+    let undone = state.id_store.dream_undone(&cmd.id).map_err(|e| format!("agent:memory:dream_get: {e}"))?;
+    let ops = ops
+        .into_iter()
+        .map(|o| {
+            let (check, gone) = (checks.iter().find(|c| c.op_id == o.id), undone.contains(&o.id));
+            DreamOpView::from(o).with_decision(check, gone)
+        })
+        .collect();
+    Ok(DreamGetResult { dream: dream.into(), ops })
 }
 
 /// What the person decided, from the dream's state after it: the files a plan could not run on, or the new state.
@@ -75,6 +85,23 @@ async fn decide(
     let s = state.clone();
     tokio::task::spawn_blocking(move || {
         let ran = run(&s, &id, trigger::PERSON, agentmux_common::time::now_ms());
+        decision(&s, &id, ran)
+    })
+    .await
+    .map_err(|e| format!("agent:memory:dream: {e}"))?
+}
+
+/// A decision about one operation of a dream: undo it, restore it, or apply it anyway.
+async fn decide_op(
+    state: &AppState,
+    ctx: &RpcContext,
+    id: String,
+    run: impl FnOnce(&AppState, &str, i64) -> Result<Ran, String> + Send + 'static,
+) -> Result<DreamDecisionResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let s = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let ran = run(&s, &id, agentmux_common::time::now_ms());
         decision(&s, &id, ran)
     })
     .await
@@ -118,7 +145,12 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_APPLY, move |cmd: CommandDreamApplyData, ctx| {
         let s = s.clone();
-        async move { decide(&s, &ctx, cmd.id, dream_apply_impl).await }
+        async move {
+            match cmd.op_id {
+                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now)).await,
+                None => decide(&s, &ctx, cmd.id, dream_apply_impl).await,
+            }
+        }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_REJECT, move |cmd: CommandDreamRejectData, ctx| {
@@ -128,7 +160,15 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_REVERT, move |cmd: CommandDreamRevertData, ctx| {
         let s = s.clone();
-        async move { decide(&s, &ctx, cmd.id, dream_revert_impl).await }
+        async move {
+            match cmd.op_id {
+                Some(op) => {
+                    let restore = cmd.restore.unwrap_or(false);
+                    decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now)).await
+                }
+                None => decide(&s, &ctx, cmd.id, dream_revert_impl).await,
+            }
+        }
     });
 }
 

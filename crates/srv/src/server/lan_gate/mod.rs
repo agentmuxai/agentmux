@@ -17,6 +17,7 @@ use std::sync::Arc;
 use crate::server::AppState;
 
 pub(crate) mod classify;
+pub(crate) mod fleet;
 pub(crate) mod jekt;
 pub(crate) mod layer;
 pub(crate) mod origin;
@@ -62,6 +63,19 @@ pub(crate) mod test_support {
         LanOrigin::Install(peer_id(state))
     }
 
+    /// A machine as it is when a phone reads the fleet feed: it has an identity of its own and the grace of the gate (section 10) is running, so a
+    /// caller that holds only the `lan_key` is let through to the minimal feed.
+    pub(crate) fn fleet_state() -> AppState {
+        let state = crate::server::tests::test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+        wan.instance_ensure("test-host").unwrap();
+        state.mstore.set_wan_identity(wan);
+        // The store lives as long as the test process: its folder is not removed under it.
+        std::mem::forget(dir);
+        state
+    }
+
     /// A request builder that carries that peer's envelope.
     pub(crate) trait LanSigned {
         fn lan_signed(self, state: &AppState, method: &str, path_and_query: &str, body: &[u8]) -> Self;
@@ -84,6 +98,7 @@ pub(crate) fn start(state: &AppState) {
         let _ = wan.lan_gate_started_at(now);
         let _ = wan.lan_legacy_snapshot(&classify::pinned_installs(state, &wan), now);
     }
+    crate::server::lan_pairing::presence::start(state);
     let state = state.clone();
     crate::backend::lan::envelope_send::set_outbound_check(Arc::new(move |install_id, surface| {
         let state = state.clone();

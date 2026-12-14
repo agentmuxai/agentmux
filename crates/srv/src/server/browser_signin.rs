@@ -61,6 +61,9 @@ pub(crate) struct SigninRequest {
     /// Why the agent signs in: one line of 8 to 300 characters, required.
     #[serde(default)]
     reason: Option<String>,
+    /// What to type: the login's `password` (the default), or its one-time code, `totp`.
+    #[serde(default)]
+    part: Option<String>,
 }
 
 /// The key "Always for <agent> on this site" is kept under, in the grants table
@@ -86,7 +89,7 @@ pub(crate) fn choose(found: Vec<(String, String, String)>, entry: Option<&str>) 
         });
     }
     match found.len() {
-        0 => Err("no saved sign-in in this tab's profile fits a sign-in form on this page now; the person can save one when they sign in".to_string()),
+        0 => Err("no saved sign-in in this tab's profile fits a sign-in form on this page now; the person can save one when they sign in. A login saved for another origin of the same site is used here only once the person accepts this origin for it: propose it with Vault update (field also_sites, an exact https origin)".to_string()),
         1 => Ok(found.into_iter().next().unwrap_or_default()),
         _ => {
             let listed: Vec<String> = found.iter().map(|(e, o, u)| format!("{e} ({} on {o})", signins::mask(u))).collect();
@@ -95,7 +98,7 @@ pub(crate) fn choose(found: Vec<(String, String, String)>, entry: Option<&str>) 
     }
 }
 
-fn noted(state: &AppState, block_id: &str, agent: &str, how: How) {
+pub(crate) fn noted(state: &AppState, block_id: &str, agent: &str, how: How) {
     note(block_id, agent, Kind::Fill).detail("a saved sign-in from the Vault").how(how).record(state);
 }
 
@@ -202,7 +205,13 @@ struct Refusal {
     how: How,
     code: StatusCode,
     why: String,
+    /// The lease a sign-in was counted against before it was refused (see [`lease_counted`]).
+    lease: Option<Counted>,
 }
+
+/// A sign-in counted against a lease: the lease's id and the day (UTC, in whole days) it was counted on, so that giving the
+/// count back after midnight does not take away another sign-in's place on the new day.
+type Counted = (String, i64);
 
 /// The tab's profile, and whether it is Incognito, which keeps no sign-ins of
 /// its own: it may use Personal's, asked each time.
@@ -258,18 +267,66 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 /// The person's yes: under an "Always" the notice shows and nobody pressed
 /// Stop; otherwise they answered the Vault's prompt, in `agent_pane`. True when
 /// nobody answered it and it went ahead.
-async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<bool, Refusal> {
+async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<(bool, Option<Counted>), Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
     let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
-    let granted = !incognito && !c.grant_agent.is_empty() && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false);
+    let own = !incognito && !c.grant_agent.is_empty();
+    // A lease the person (or a test account's tag) gave this agent for this site takes the question away, up to its cap.
+    let leased = if own { lease_counted(state, agent, c, reason).await } else { None };
+    let granted = leased.is_some() || (own && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false));
     if !granted {
-        return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await;
+        return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await.map(|went_ahead| (went_ahead, None));
     }
     match notice(state, block_id, agent, &c.origin, &c.user, "signin", NOTICE).await {
-        Some(true) => Ok(false),
-        Some(false) => Err(Refusal { outcome: "stopped", how: How::Declined, code: StatusCode::FORBIDDEN, why: "the person stopped the sign-in: nothing was typed".to_string() }),
-        None => Err(Refusal { outcome: "another was showing", how: How::Refused(BUSY.to_string()), code: StatusCode::CONFLICT, why: BUSY.to_string() }),
+        Some(true) => Ok((false, leased)),
+        Some(false) => Err(Refusal { outcome: "stopped", how: How::Declined, code: StatusCode::FORBIDDEN, why: "the person stopped the sign-in: nothing was typed".to_string(), lease: leased }),
+        None => Err(Refusal { outcome: "another was showing", how: How::Refused(BUSY.to_string()), code: StatusCode::CONFLICT, why: BUSY.to_string(), lease: leased }),
     }
+}
+
+/// The lease of the agent that covers this sign-in, with one sign-in counted against it on its day, or `None` (a lease whose
+/// day is used up is a history line, and the person is asked as before). The sign-in is counted before it is typed so two at
+/// once cannot both take the last place; what happened is written by [`lease_outcome`] once it is known.
+async fn lease_counted(state: &AppState, agent: &str, c: &Chosen, reason: &str) -> Option<Counted> {
+    use crate::backend::vault::leases::{self, Use};
+    let (store, entry, uid, origin, who, why) = (state.identity_store.clone(), c.entry.clone(), c.grant_agent.clone(), c.origin.clone(), agent.to_string(), reason.to_string());
+    let now = agentmux_common::time::now_ms();
+    tokio::task::spawn_blocking(move || match leases::use_one(&store, &entry, &uid, &origin, now) {
+        Use::Counted(id) => Some((id, now / leases::DAY_MS)),
+        Use::Capped(id) => {
+            if let Ok(Some(row)) = store.vault_get(&entry) {
+                leases::note(&store, &row, &who, leases::REFUSED, &origin, "daily cap reached", &why, Some(&id));
+            }
+            None
+        }
+        Use::None => None,
+    })
+    .await
+    .unwrap_or(None)
+}
+
+/// The outcome of a leased sign-in whose password may have reached the page: the page refused it after it was typed, or the
+/// browser's answer was lost.
+const MAY_HAVE_TYPED: &str = "may have been typed";
+
+/// What became of a sign-in counted against `lease`: `done` writes the line for a sign-in under a lease; anything else gives
+/// the count back (nothing was typed) and writes the refusal or failure.
+async fn lease_outcome(state: &AppState, agent: &str, c: &Chosen, reason: &str, lease: Option<Counted>, outcome: &str) {
+    use crate::backend::vault::leases;
+    let Some((lease, day)) = lease else { return };
+    let (store, entry, origin, who, why, outcome) = (state.identity_store.clone(), c.entry.clone(), c.origin.clone(), agent.to_string(), reason.to_string(), outcome.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        // A sign-in the page may have had the password of stays counted: only "nothing was typed" gives the count back.
+        let kept = outcome == "done" || outcome == MAY_HAVE_TYPED;
+        let action = if kept { leases::USED } else { leases::REFUSED };
+        if !kept {
+            let _ = store.vault_lease_release_use(&lease, day);
+        }
+        if let Ok(Some(row)) = store.vault_get(&entry) {
+            leases::note(&store, &row, &who, action, &origin, &outcome, &why, Some(&lease));
+        }
+    })
+    .await;
 }
 
 /// The agent may still act on the pane after the wait: the person had time to
@@ -327,7 +384,7 @@ async fn ask(state: &AppState, block_id: &str, agent: &str, agent_pane: String, 
         }
         ended => {
             let (how, code) = if ended == Ended::NoAnswer { (How::TimedOut, StatusCode::REQUEST_TIMEOUT) } else { (How::Declined, StatusCode::FORBIDDEN) };
-            Err(Refusal { outcome: ended.outcome(), how, code, why: ended.refusal("nothing was typed") })
+            Err(Refusal { outcome: ended.outcome(), how, code, why: ended.refusal("nothing was typed"), lease: None })
         }
     }
 }
@@ -356,14 +413,33 @@ pub(crate) async fn handle_signin(
         noted(&state, &block_id, &agent, How::Refused(NO_PERSONAL.to_string()));
         return err_response(StatusCode::FORBIDDEN, NO_PERSONAL.to_string());
     }
+    match req.part.as_deref().map(|p| p.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("password") => {}
+        Some("totp") => {
+            let ask = super::browser_signin_code::Ask {
+                block_id: &block_id,
+                agent: &agent,
+                agent_id: &req.auth.agent_id,
+                pane: req.pane.as_deref(),
+                agent_pane,
+                profile: &profile,
+                incognito,
+                entry: req.entry.as_deref(),
+                reason: &reason,
+            };
+            return super::browser_signin_code::handle(&state, ask).await;
+        }
+        Some(other) => return err_response(StatusCode::BAD_REQUEST, format!("part is password (the default) or totp, not {other:?}")),
+    }
     let c = match chosen(&state, &block_id, &agent, &profile, req.entry.as_deref()).await {
         Ok(c) => c,
         Err(response) => return response,
     };
     tracing::info!(agent = %agent, block_id = %block_id, entry = %c.entry, "[signin] an agent asked to sign in");
-    let went_ahead = match approve(&state, &block_id, &agent, agent_pane, &c, incognito, &reason).await {
+    let (went_ahead, lease) = match approve(&state, &block_id, &agent, agent_pane, &c, incognito, &reason).await {
         Ok(w) => w,
         Err(r) => {
+            lease_outcome(&state, &agent, &c, &reason, r.lease.clone(), r.outcome).await;
             crate::backend::vault::record_line(
                 &state.identity_store,
                 crate::backend::vault::Line { entry_id: &c.entry, label: &c.label, actor: &agent, action: signins::SIGNED_IN, target: &c.origin, outcome: r.outcome, reason: &reason },
@@ -374,11 +450,19 @@ pub(crate) async fn handle_signin(
         }
     };
     if let Err((code, e)) = still_allowed(&state, &req.auth.agent_id, req.pane.as_deref(), &block_id) {
+        lease_outcome(&state, &agent, &c, &reason, lease, "the pane changed").await;
         noted(&state, &block_id, &agent, How::Refused(e.clone()));
         return err_response(code, e);
     }
 
-    match super::browser_signin_fill::fill_as(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await {
+    let filled = super::browser_signin_fill::fill_detail(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
+    let outcome = match &filled {
+        Ok(_) => "done",
+        Err((_, true)) => "failed",
+        Err((_, false)) => MAY_HAVE_TYPED,
+    };
+    lease_outcome(&state, &agent, &c, &reason, lease, outcome).await;
+    match filled {
         Ok((site, username_filled)) => {
             noted(&state, &block_id, &agent, How::Allowed);
             let mut out = json!({ "filled": true, "entry": c.entry, "site": site, "username_filled": username_filled, "password": "[secret: hidden]" });
@@ -387,7 +471,7 @@ pub(crate) async fn handle_signin(
             }
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
-        Err(e) => {
+        Err((e, _)) => {
             noted(&state, &block_id, &agent, How::Refused(e.clone()));
             err_response(StatusCode::BAD_GATEWAY, e)
         }

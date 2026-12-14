@@ -7,6 +7,7 @@
  * docs/specs/SPEC_WIDGET_DEFAULT_PANE_COLORS_2026_10_05.md §3.5.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { For, Show, type JSX } from "solid-js";
 
 import { setWidgetColor } from "@/app/block/pane-color-menu";
@@ -33,7 +34,7 @@ export function WidgetColorsSettings(p: { id: string; label: string; description
                 description={p.description}
                 control={
                     <Show when={Object.keys(chosen() ?? {}).length > 0}>
-                        <Button onClick={() => set("pane:colors", null)}>Reset all</Button>
+                        <Button onClick={() => set("pane:colors", null)}>{t("settingsWidgetColors.resetAll")}</Button>
                     </Show>
                 }
             />
@@ -75,9 +76,9 @@ function WidgetColorRow(p: { manifest: PaneTabManifest }): JSX.Element {
                         {p.manifest.label}
                     </span>
                     <PaletteSwatches
-                        label={`${p.manifest.label} color`}
+                        label={t("settingsWidgetColors.colorAria", { label: p.manifest.label })}
                         value={selected()}
-                        noneLabel="None"
+                        noneLabel={t("settingsWidgetColors.none")}
                         onSelect={pick}
                     />
                     <Button
@@ -85,7 +86,7 @@ function WidgetColorRow(p: { manifest: PaneTabManifest }): JSX.Element {
                         style={{ visibility: stored() === undefined ? "hidden" : "visible" }}
                         onClick={() => change(undefined)}
                     >
-                        Reset
+                        {t("settingsWidgetColors.reset")}
                     </Button>
                 </div>
             }

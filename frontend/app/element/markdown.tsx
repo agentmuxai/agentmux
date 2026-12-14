@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { createContentBlockPlugin } from "@/app/element/markdown-contentblock-plugin";
 import { transformBlocks, type MarkdownContentBlockType } from "@/app/element/markdown-util";
@@ -1055,7 +1056,7 @@ const Markdown = (props: MarkdownProps) => {
             <Show when={s.showToc() && tocItems().length > 0}>
                 <div class="toc mt-1" ref={(el) => (s.tocEl = el)}>
                     <div class="toc-inner">
-                        <h4 class="font-bold">Table of Contents</h4>
+                        <h4 class="font-bold">{t("markdownToc.title")}</h4>
                         {tocItems().map((item) => (
                             <a
                                 class="toc-item"
@@ -1071,9 +1072,9 @@ const Markdown = (props: MarkdownProps) => {
             <Show when={s.showToc() && tocItems().length === 0}>
                 <div class="toc mt-1">
                     <div class="toc-inner">
-                        <h4 class="font-bold">Table of Contents</h4>
+                        <h4 class="font-bold">{t("markdownToc.title")}</h4>
                         <div class="toc-item toc-empty text-secondary" style={{ "--indent-factor": 2 } as any}>
-                            No sub-headings found
+                            {t("markdownToc.empty")}
                         </div>
                     </div>
                 </div>

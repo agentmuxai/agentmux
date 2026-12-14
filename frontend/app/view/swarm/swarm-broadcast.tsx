@@ -125,7 +125,7 @@ function useAutoGrow(draft: Accessor<string>): (el: HTMLTextAreaElement) => void
 
 /** "1 agent", "3 agents". */
 export function agentsOf(n: number): string {
-    return `${n} agent${n === 1 ? "" : "s"}`;
+    return t("swarm.broadcast.agents", { count: n });
 }
 
 /** What the line under the box says: how the last send went, or that agents must be selected first. */
@@ -142,7 +142,7 @@ function BroadcastNoteLine(props: { progress: BroadcastProgress | null; note: Br
                 <Show when={!props.progress && props.note}>{(n) => <span>{n().text}</span>}</Show>
                 <Show when={props.gap}>{(text) => <span class="swarm-fleet-broadcast-gap">{text()}</span>}</Show>
                 <Show when={props.hidden > 0}>
-                    <span class="swarm-fleet-broadcast-gap">{props.hidden} hidden by the filter, not included</span>
+                    <span class="swarm-fleet-broadcast-gap">{t("swarm.hiddenByFilter", { n: String(props.hidden) })}</span>
                 </Show>
             </div>
         </Show>

@@ -22,6 +22,11 @@ import { isContainerAgentMode, isContainerAgentType } from "@/util/runtime-kind"
 export interface RuntimeChoice {
     containerSupported: Accessor<boolean>;
     canPickContainer: Accessor<boolean>;
+    /**
+     * Docker has not given a definite answer yet: the first probe is out, or the last one got no answer at all (a timeout
+     * right after a reload). The Container option says it is checking then, not that Docker is missing.
+     */
+    dockerChecking?: Accessor<boolean>;
     imageAccess: Accessor<ContainerImageState>;
     /** The person chooses: remembered for next time, and the default stops following the probes. */
     pickRuntime: (v: "host" | "container") => void;
@@ -47,6 +52,10 @@ export function useRuntimeChoice(
         return status === "available" || status === "unavailable" ? status : last;
     });
     const dockerUp = () => dockerAnswer() === "available";
+    const dockerChecking = () => {
+        const state = getCapability("docker");
+        return dockerAnswer() === undefined || (dockerAnswer() === "unavailable" && state.probeFailed === true);
+    };
     const canPickContainer = () => containerSupported() && dockerUp();
     // Poll while the panel is open so starting Docker Desktop unlocks it.
     onMount(() => onCleanup(watchCapability("docker")));
@@ -76,6 +85,7 @@ export function useRuntimeChoice(
     const lastRuntime = loadLastRuntime();
     // Where a new agent runs when nobody chose: the setting, as srv's own spawns read it.
     const defaultContainer = () => defaultsToContainer(getSettingsKeyAtom("agents:defaultruntime" as never)());
+    const containerByDefault = () => getCliCatalogEntry(providerId())?.containerByDefault !== false;
     // Default the runtime once the probes land, never to a mode that can't
     // run, until the user chooses.
     createEffect(() => {
@@ -88,10 +98,16 @@ export function useRuntimeChoice(
                 image: imageAccess(),
                 lastChoice: lastRuntime,
                 defaultContainer: defaultContainer(),
+                containerByDefault: containerByDefault(),
             })
                 ? "container"
                 : "host",
         );
+    });
+    // A harness with no container build runs natively, whatever was picked before the harness changed: a person who chose Container
+    // for one harness and then picked another (Antigravity, Gemini, Copilot) would otherwise submit a container agent of it.
+    createEffect(() => {
+        if (!containerSupported() && isContainerAgentMode(draft.runtime())) draft.setRuntime("host");
     });
     const pickRuntime = (v: "host" | "container") => {
         draft.runtimeTouched = true;
@@ -100,16 +116,17 @@ export function useRuntimeChoice(
         storeLastRuntime(v);
     };
 
-    // A container is preferred (last choice, or the template's) but Docker or the image check has not answered:
-    // the host steps would flash up and then be skipped, so they wait.
+    // A container is preferred (a remembered Container on a harness that defaults to one, or the template's) but
+    // Docker or the image check has not answered: the host steps would flash up and then be skipped, so they wait.
+    // A remembered Container does not count for a harness with containerByDefault false.
     const prefersContainer = () =>
-        isContainerAgentMode(lastRuntime) ||
-        (lastRuntime !== "host" && (isContainerAgentType(template.agent_type) || (lastRuntime == null && defaultContainer())));
+        (isContainerAgentMode(lastRuntime) && containerByDefault()) ||
+        (lastRuntime !== "host" && (isContainerAgentType(template.agent_type) || (lastRuntime == null && defaultContainer() && containerByDefault())));
     const deciding = () => {
         if (draft.runtimeTouched || !prefersContainer() || !containerSupported()) return false;
         if (dockerAnswer() === undefined) return true;
         return dockerUp() && imageAccess() === undefined;
     };
 
-    return { containerSupported, canPickContainer, imageAccess, pickRuntime, deciding };
+    return { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime, deciding };
 }

@@ -12,6 +12,7 @@ import "./titlebar.scss";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { focusOnOpen } from "@/util/focusutil";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 interface TitleBarProps {
     blockId: string;
@@ -90,12 +91,12 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                                 onClick={() => setIsEditing(true)}
                                 {...tip(localTitle().length > maxLength() ? localTitle() : undefined)}
                             >
-                                {displayTitle() || "Untitled Pane"}
+                                {displayTitle() || t("titlebar.untitled")}
                             </span>
                         }
                     >
                         <input
-                            class="pane-title-input" aria-label="Pane title"
+                            class="pane-title-input" aria-label={t("titlebar.paneTitle")}
                             data-raw-text-field="the pane header's inline title editor: it replaces the title in place and ends on Enter, Escape or blur, not a form field"
                             value={localTitle()}
                             onInput={(e) => setLocalTitle((e.target as HTMLInputElement).value)}
@@ -103,7 +104,7 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                             onKeyDown={handleKeyDown}
                             maxLength={maxLength()}
                             ref={(el) => focusOnOpen(el, { select: true })}
-                            placeholder="Enter pane title..."
+                            placeholder={t("titlebar.enterTitle")}
                         />
                     </Show>
                     <Show when={isHovered() && !isEditing()}>

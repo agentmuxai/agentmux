@@ -618,14 +618,14 @@ fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_
             && wanted.len() <= 48
             && wanted.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
             && !taken.contains(wanted)
-            && store.vault_get(wanted).map_err(|err| err.to_string())?.is_none()
+            && store.vault_get_any(wanted).map_err(|err| err.to_string())?.is_none()
         {
             wanted.to_string()
         } else {
             let base = new_id(store, e.kind.name, &e.label)?;
             let mut id = base.clone();
             let mut n = 2;
-            while taken.contains(&id) || store.vault_get(&id).map_err(|err| err.to_string())?.is_some() {
+            while taken.contains(&id) || store.vault_get_any(&id).map_err(|err| err.to_string())?.is_some() {
                 id = format!("{base}-{n}");
                 n += 1;
             }

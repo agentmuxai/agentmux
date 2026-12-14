@@ -32,9 +32,13 @@ import { createSignal, getOwner, onCleanup, runWithOwner, Show, untrack } from "
 import type { PaneTabHostContext, PaneTabInstance, PaneTabManifest } from "@/app/store/pane-tab-registry";
 
 import "./lazy-pane-tab.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** An instance member besides `component` and `dispose`, which every stand-in has. */
-export type PaneTabMember = Exclude<keyof PaneTabInstance, "component" | "dispose">;
+export type PaneTabMember = Exclude<keyof PaneTabInstance, "component" | "dispose" | LayoutMember>;
+/** The menu layout is the pane's own from its first frame, so a lazy pane (whose stand-in has no answer yet) does not
+ *  forward it: a view that has it is not lazy. */
+type LayoutMember = "menuLayout";
 
 export interface LazyPaneTab extends Omit<PaneTabManifest, "create"> {
     /** Exactly the members the real instance has. */
@@ -46,7 +50,9 @@ export interface LazyPaneTab extends Omit<PaneTabManifest, "create"> {
 type PaneTabModule = Awaited<ReturnType<LazyPaneTab["load"]>>;
 
 export function lazyPaneTab(spec: LazyPaneTab): PaneTabManifest {
-    const { members, load, ...manifest } = spec;
+    const { members, load } = spec;
+    // Copied by descriptor, not spread: a spread would read a `get label()` once, and the name would not follow the language.
+    const manifest: Omit<PaneTabManifest, "create"> = withoutLoader(spec);
     // One load per pane type, shared by the panes waiting for it; forgotten if
     // it fails, so Try again loads again.
     let loaded: PaneTabModule | undefined;
@@ -59,12 +65,19 @@ export function lazyPaneTab(spec: LazyPaneTab): PaneTabManifest {
                 throw e;
             }
         ));
-    return {
-        ...manifest,
+    return Object.assign(manifest, {
         preload: () => void loadOnce().catch(() => {}),
-        create: (ctx) =>
+        create: (ctx: PaneTabHostContext) =>
             loaded ? buildReal(manifest.view, members, loaded, ctx) : createStandIn(manifest, members, loadOnce, ctx),
-    };
+    });
+}
+
+/** The manifest part of a lazy spec, its getters kept as getters. */
+function withoutLoader(spec: LazyPaneTab): Omit<PaneTabManifest, "create"> {
+    const fields: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(spec);
+    delete fields.members;
+    delete fields.load;
+    return Object.defineProperties({}, fields) as Omit<PaneTabManifest, "create">;
 }
 
 /** The real instance, with drift in its members logged. */
@@ -89,7 +102,7 @@ function buildReal(
 export function memberMismatch(members: readonly PaneTabMember[], real: PaneTabInstance): string[] {
     const declared = new Set<string>(members);
     const actual = Object.keys(real).filter(
-        (k) => k !== "component" && k !== "dispose" && (real as unknown as Record<string, unknown>)[k] !== undefined
+        (k) => k !== "component" && k !== "dispose" && k !== "menuLayout" && (real as unknown as Record<string, unknown>)[k] !== undefined
     );
     return [
         ...actual.filter((k) => !declared.has(k)).map((k) => `+${k}`),
@@ -143,7 +156,7 @@ function createStandIn(
     };
     start();
 
-    const forward: Required<Omit<PaneTabInstance, "component" | "dispose">> = {
+    const forward: Required<Omit<PaneTabInstance, "component" | "dispose" | LayoutMember>> = {
         liveTitle: () => real()?.liveTitle?.() ?? { text: manifest.title?.(ctx.meta()) ?? manifest.label, placeholder: true },
         rename: async (name) => real()?.rename?.(name),
         liveFavicon: () => real()?.liveFavicon?.() ?? "",
@@ -181,10 +194,10 @@ function createStandIn(
                         <Show when={failure()}>
                             <CenteredDiv>
                                 <div role="alert">
-                                    {manifest.label} failed to load: {failure()}
+                                    {t("lazyPane.failedToLoad", { view: manifest.label, message: failure() ?? "" })}
                                 </div>
                                 <Button density="compact" onClick={start}>
-                                    Try again
+                                    {t("lazyPane.tryAgain")}
                                 </Button>
                             </CenteredDiv>
                         </Show>

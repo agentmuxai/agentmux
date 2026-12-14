@@ -53,9 +53,25 @@ async fn hold_for(state: &AppState, agent: &str, auth_via: crate::server::Reacti
 }
 
 async fn hold_as(state: &AppState, agent: &str, auth_via: crate::server::ReactiveAuthVia, source: &str, message: &str, id: &str) -> Option<serde_json::Value> {
+    hold_with(state, agent, auth_via, source, message, id, None, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn hold_with(
+    state: &AppState,
+    agent: &str,
+    auth_via: crate::server::ReactiveAuthVia,
+    source: &str,
+    message: &str,
+    id: &str,
+    reply: Option<&str>,
+    priority: Option<&str>,
+) -> Option<serde_json::Value> {
     use crate::server::reactive::{hold_for_absent_target, replay, HoldReason};
     let id = id.to_string();
     let req = InjectionRequest {
+        reply: reply.map(str::to_string),
+        priority: priority.map(str::to_string),
         target_agent: agent.to_string(),
         message: message.to_string(),
         source_agent: Some(source.to_string()),
@@ -111,6 +127,47 @@ async fn a_held_message_starts_the_stopped_agent_only_for_a_host_sender_with_the
     assert!(state.reactive_handler.has_uid_registration("ag-on"), "and it can be delivered to");
     assert_eq!(desired_of(&state, &off).await, None, "setting off: held, not started");
     assert_eq!(desired_of(&state, &lan).await, None, "LAN: not started");
+}
+
+/// A note that wants no reply waits for a stopped agent's next turn; one that may be answered, and an urgent one, start it.
+#[test]
+fn a_message_that_asks_no_turn_is_a_reply_none_that_is_not_urgent() {
+    let req = |reply: Option<&str>, priority: Option<&str>| InjectionRequest { reply: reply.map(str::to_string), priority: priority.map(str::to_string), ..Default::default() };
+    assert!(asks_no_turn(&req(Some("none"), None)));
+    assert!(asks_no_turn(&req(Some("none"), Some("normal"))));
+    for work in [req(None, None), req(Some("required"), None), req(Some("optional"), None), req(Some("ok"), None)] {
+        assert!(!asks_no_turn(&work), "{:?}", work.reply);
+    }
+    assert!(!asks_no_turn(&req(Some("none"), Some("urgent"))), "urgent starts the agent");
+    assert!(!asks_no_turn(&req(Some("none"), Some("high"))));
+}
+
+/// With the setting on, a host-tier note with reply none is held and the agent stays stopped; the same note urgent starts it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_none_note_is_held_without_starting_the_stopped_agent() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let note = seed_agent_block(&state, &tabs[0], "ag-note").await;
+    let urgent = seed_agent_block(&state, &tabs[0], "ag-urgent").await;
+    for b in [&note, &urgent] {
+        dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: b.clone() }).await;
+    }
+    set_always_available(&state, true);
+    let via = crate::server::ReactiveAuthVia::FullAuthKey;
+    let held = hold_with(&state, "ag-note", via, "sender", "FYI, #7 merged", "req-note", Some("none"), None).await.expect("held");
+    assert_eq!(held["held"], true, "{held}");
+    assert!(held.get("starting").is_none(), "the note starts nothing, so the sender is not told it does: {held}");
+    assert!(held["error"].as_str().unwrap().contains("wants no reply"), "{held}");
+    let held = hold_with(&state, "ag-urgent", via, "sender", "FYI, #7 merged", "req-urgent", Some("none"), Some("urgent")).await.expect("held");
+    assert_eq!(held["starting"], true, "{held}");
+    for _ in 0..100 {
+        if desired_of(&state, &urgent).await.as_deref() == Some("running") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(desired_of(&state, &urgent).await.as_deref(), Some("running"), "urgent starts the agent");
+    assert_eq!(desired_of(&state, &note).await, None, "the note leaves the agent stopped");
 }
 
 #[test]
@@ -292,4 +349,13 @@ async fn a_start_refused_by_the_senders_minute_is_retried_and_the_message_is_del
     // Nothing is left to deliver on a later pass, and the resend was never a second copy.
     crate::server::jekt_held::replay_pass(&state).await;
     assert_eq!(deliveries.lock().unwrap().len(), 1, "never delivered twice");
+}
+
+/// A message another machine sent over the LAN, which this machine holds for a stopped agent, never starts that agent (#49632).
+#[test]
+fn a_message_from_a_lan_peer_does_not_start_an_agent() {
+    let from = |tier: &str| InjectionRequest { delivery_tier: Some(tier.into()), source_agent: Some("a".into()), ..Default::default() };
+    assert!(may_start(&from("host")));
+    assert!(!may_start(&InjectionRequest { lan_verified: Some(true), ..from("lan") }));
+    assert!(!may_start(&from("lan")));
 }

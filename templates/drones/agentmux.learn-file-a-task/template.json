@@ -1,0 +1,41 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-file-a-task",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: file a task from a drone",
+  "description": "A Task step puts a task on the Kanban board. Give it a title and it files the task each time the drone runs; a repeat run adds a note to the same task.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "title": "Task title",
+        "description": "The title of the task, such as: Look at the failing build."
+      },
+      "target": {
+        "type": "string",
+        "title": "Who gets the task",
+        "description": "The id of the agent the task is for. Leave it empty to put the task in the backlog.",
+        "default": ""
+      }
+    },
+    "required": [
+      "title"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "kanban_task"
+  ],
+  "secrets": []
+}

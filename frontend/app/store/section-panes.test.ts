@@ -10,7 +10,7 @@ import { formatLink, parseLink } from "@/app/deeplinks/parse";
 const open = vi.hoisted(() => vi.fn(async (_req: unknown, _opts: unknown) => ({ outcome: "opened", label: "" })));
 vi.mock("@/app/deeplinks/open", () => ({ openDestination: open }));
 
-import { openConnectors, openMemory } from "./section-panes";
+import { openConnectors, openInstructionSets, openMemory } from "./section-panes";
 
 const PERSON = { source: { kind: "person", via: "click" } };
 
@@ -29,8 +29,17 @@ describe("openConnectors / openMemory", () => {
         await openConnectors("mcp");
         expect(open).toHaveBeenLastCalledWith({ view: "connectors", place: "section", values: { section: "mcp" } }, PERSON);
         expect(lastLink()).toBe("agentmux://connectors/mcp");
-        await openMemory("bundles");
-        expect(lastLink()).toBe("agentmux://memory/bundles");
+        await openMemory("skills");
+        expect(lastLink()).toBe("agentmux://memory/skills");
+    });
+
+    it("open the instruction sets in Settings > Agents, at their row", async () => {
+        await openInstructionSets();
+        expect(open).toHaveBeenLastCalledWith(
+            { view: "settings", place: "section", values: { section: "agents" }, anchor: "agents.instruction_sets" },
+            PERSON,
+        );
+        expect(lastLink()).toBe("agentmux://settings/agents#agents.instruction_sets");
     });
 
     it("names the agent when asked for one's Personal memory", async () => {

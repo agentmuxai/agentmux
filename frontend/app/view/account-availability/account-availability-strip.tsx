@@ -21,6 +21,7 @@ import { openConnectors } from "@/app/store/section-panes";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 
 import "./account-availability-strip.scss";
+import { t } from "@/app/i18n/i18n";
 
 function statusWord(status: string): string {
     if (status === "valid" || status === "ok") return "signed in";
@@ -65,16 +66,16 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                         fallback={
                             // A login that expired: its agents moved by themselves, so what is left is signing in again.
                             <Button density="compact" tone="attention" icon="right-to-bracket" onClick={() => void openConnectors("accounts")}>
-                                Sign in again
+                                {t("accountAvailability.signInAgain")}
                             </Button>
                         }
                     >
                         <Show
                             when={props.ep().candidates.length > 0}
-                            fallback={<span class="account-strip__dim">No other signed-in account to move them to</span>}
+                            fallback={<span class="account-strip__dim">{t("accountAvailability.noOtherAccount")}</span>}
                         >
                             <Button density="compact" tone="attention" icon="arrow-right-arrow-left" onClick={open}>
-                                Move these agents to another signed-in account
+                                {t("accountAvailability.moveAgents")}
                             </Button>
                         </Show>
                     </Show>
@@ -83,7 +84,7 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                 <span class="account-strip__picker">
                     <Select
                         density="compact"
-                        ariaLabel="Account to move the agents to"
+                        ariaLabel={t("accountAvailability.moveTargetLabel")}
                         value={to()}
                         onChange={setTo}
                         options={props.ep().candidates.map((c) => ({
@@ -92,10 +93,10 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                         }))}
                     />
                     <Button density="compact" tone="accent" busy={moving()} disabled={!to()} onClick={() => move()}>
-                        Move
+                        {t("accountAvailability.move")}
                     </Button>
                     <Button density="compact" tone="quiet" onClick={() => setPicking(false)}>
-                        Cancel
+                        {t("accountAvailability.cancel")}
                     </Button>
                 </span>
             </Show>
@@ -110,7 +111,7 @@ export function AccountAvailabilityStrip(): JSX.Element {
     const ids = () => episodes().map((e) => e.account_id);
     return (
         <Show when={episodes().length > 0}>
-            <div class="account-strip" role="status" aria-label="Accounts your agents can't run on">
+            <div class="account-strip" role="status" aria-label={t("accountAvailability.stripLabel")}>
                 {/* Keyed by account, so a row keeps its open picker when the list refreshes. */}
                 <For each={ids()}>
                     {(id) => (

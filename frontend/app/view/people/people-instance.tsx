@@ -14,6 +14,8 @@ import { createBlock, createBlockSplitHorizontally } from "@/app/store/block-lay
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { ChatComposer } from "../chat/chat-composer";
+import { ChatMembers } from "../chat/chat-members";
+import { ChatNew } from "../chat/chat-new";
 import type { ChatConversation } from "../chat/chat-model";
 import { ChatRail } from "../chat/chat-rail";
 import { ChatSearch } from "../chat/chat-search";
@@ -84,13 +86,19 @@ function createPaneWidth() {
 }
 
 /** The rail: the registered sections and Conversations, in order, each under its heading. */
-function RailColumn(props: { host: PeopleSectionHost; conversations: Accessor<readonly ChatConversation[]>; shown: Accessor<string | null>; openInPane: (id: string) => void }): JSX.Element {
+function RailColumn(props: {
+    host: PeopleSectionHost;
+    conversations: Accessor<readonly ChatConversation[]>;
+    shown: Accessor<string | null>;
+    openInPane: (id: string) => void;
+    onNew: () => void;
+}): JSX.Element {
     // Conversations is built in; People and Messengers come from the parts that register them.
     const conversationsSection: PeopleSection = {
         id: "conversations",
         labelKey: "people.rail.conversations",
         order: 20,
-        render: () => <ChatRail conversations={props.conversations()} selected={props.shown()} onSelect={props.host.selectConversation} onOpenInPane={props.openInPane} />,
+        render: () => <ChatRail conversations={props.conversations()} selected={props.shown()} onSelect={props.host.selectConversation} onOpenInPane={props.openInPane} onNew={props.onNew} />,
     };
     const sections = createMemo(() => [...registeredPeopleSections(), conversationsSection].sort((a, b) => a.order - b.order));
     return (
@@ -134,9 +142,19 @@ function ConversationView(props: {
     head: JSX.Element;
 }): JSX.Element {
     const [searching, setSearching] = createSignal(false);
+    const [membersOpen, setMembersOpen] = createSignal(false);
     // The id as its own memo: the conversation object is replaced as counts change, and a search stays open through that.
     const conversationId = createMemo(() => props.conversation.id);
-    createEffect(on(conversationId, () => setSearching(false), { defer: true }));
+    createEffect(
+        on(
+            conversationId,
+            () => {
+                setSearching(false);
+                setMembersOpen(false);
+            },
+            { defer: true },
+        ),
+    );
     return (
         <>
             <header class="chat-head">
@@ -147,8 +165,10 @@ function ConversationView(props: {
                         {props.conversation.topic}
                     </span>
                 </Show>
-                <Show when={props.conversation.kind !== "dm" && props.conversation.members.length > 0}>
-                    <span class="chat-head-members">{t("chat.head.members", { count: props.conversation.members.length })}</span>
+                <Show when={props.conversation.members.length > 0}>
+                    <Button class="chat-head-members" density="compact" icon="user-group" pressed={membersOpen()} onClick={() => setMembersOpen((on) => !on)}>
+                        {t("chat.head.members", { count: props.conversation.members.length })}
+                    </Button>
                 </Show>
                 <IconButton
                     class="chat-head-search"
@@ -159,6 +179,9 @@ function ConversationView(props: {
                     onClick={() => setSearching((on) => !on)}
                 />
             </header>
+            <Show when={membersOpen()}>
+                <ChatMembers conversation={props.conversation} onClose={() => setMembersOpen(false)} />
+            </Show>
             <Show when={searching()}>
                 <ChatSearch conversation={conversationId()} onClose={() => setSearching(false)} />
             </Show>
@@ -166,6 +189,16 @@ function ConversationView(props: {
             <Show when={props.conversation.kind !== "system"}>
                 <ChatComposer conversation={props.conversation} draft={props.draft} onDraft={props.onDraft} />
             </Show>
+        </>
+    );
+}
+
+/** The screen that starts a conversation, under the pane's usual head. */
+function NewConversationScreen(props: { head: JSX.Element; onDone: (id: string) => void; onCancel: () => void }): JSX.Element {
+    return (
+        <>
+            <header class="chat-head">{props.head}</header>
+            <ChatNew onDone={props.onDone} onCancel={props.onCancel} />
         </>
     );
 }
@@ -234,6 +267,18 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         },
     };
     const otherUnread = createMemo(() => chatConversations().reduce((n, c) => (c.id === shownId() || c.muted ? n : n + c.unread), 0));
+    // Starting a conversation takes the place of the conversation until it is made or cancelled.
+    const [creating, setCreating] = createSignal(false);
+    const startNew = () => {
+        setCreating(true);
+        setOnRail(false);
+    };
+    const openMade = (id: string) => {
+        setCreating(false);
+        host.selectConversation(id);
+    };
+    // Picking a conversation or a person ends it.
+    createEffect(on([shownId, personId], () => setCreating(false), { defer: true }));
     const showRail = () => (narrow() ? onRail() : railOpen());
     const showMain = () => !narrow() || !onRail();
     const head = () => (
@@ -256,9 +301,11 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     );
     const main = (): JSX.Element => (
         <div class="people-main">
+            <Show when={!creating()} fallback={<NewConversationScreen head={head()} onDone={openMade} onCancel={() => setCreating(false)} />}>
             <Show when={personId() && registeredPersonPage()} fallback={conversation()}>
                 <header class="chat-head">{head()}</header>
                 {registeredPersonPage()?.(personId()!, host)}
+            </Show>
             </Show>
         </div>
     );
@@ -268,7 +315,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             <div class="people-pane" classList={{ "people-pane--narrow": narrow() }} ref={observe} style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}>
                 <Show when={chatStatus() === "unavailable" || chatStatus() === "error"} fallback={<>
                     <Show when={showRail()}>
-                        <RailColumn host={host} conversations={chatConversations} shown={shownId} openInPane={(id) => void openConversationInNewPane(ctx.blockId, id)} />
+                        <RailColumn host={host} conversations={chatConversations} shown={shownId} openInPane={(id) => void openConversationInNewPane(ctx.blockId, id)} onNew={startNew} />
                     </Show>
                     <Show when={showMain()}>{main()}</Show>
                 </>}>

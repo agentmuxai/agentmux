@@ -63,11 +63,7 @@ pub fn claude_token_expiry_ms(dir: &str) -> Option<i64> {
 /// The file `probe_oauth_status` reads the sign-in of `provider` from under config dir `dir`, or `None` for a provider
 /// it does not read a file for.
 pub fn sign_in_file(provider: &str, dir: &Path) -> Option<std::path::PathBuf> {
-    match provider {
-        "claude" => Some(dir.join(".credentials.json")),
-        "codex" => Some(dir.join("auth.json")),
-        _ => super::cli_sign_in_files::credential_path(provider, dir),
-    }
+    agentmux_common::sign_in::credential_file(provider, dir)
 }
 
 /// The longest sign-in value that is withheld (bytes). A file a container can write could hold a value so large that
@@ -123,6 +119,10 @@ fn probe_codex_auth(dir: &Path) -> OAuthProbeStatus {
         non_empty(j.get("tokens").and_then(|t| t.get("refresh_token"))) || non_empty(j.get("OPENAI_API_KEY"))
     });
     if signed_in {
+        OAuthProbeStatus::Valid
+    } else if crate::identity::signin_seal::has_sealed_marker(dir) {
+        // Sealed at rest and not materialized for a run: the sealed record is
+        // the sign-in, so this is not evidence of a sign-out.
         OAuthProbeStatus::Valid
     } else {
         tracing::debug!(
@@ -184,7 +184,7 @@ pub fn probe_oauth_status(
         // Codex keeps its sign-in in `$CODEX_HOME/auth.json`, not
         // `.credentials.json`; reading the latter marked every working
         // Codex account needs_reauth at its first spawn.
-        "codex" | "grok" | "muse" => return probe_login_file(provider, Path::new(dir), now_ms),
+        "codex" | "grok" | "muse" | "agy" => return probe_login_file(provider, Path::new(dir), now_ms),
         // Claude Code writes to `<config_dir>/.credentials.json` per
         // `docs/specs/provider-auth-isolation.md` (the agentmux-managed
         // dir is what CLAUDE_CONFIG_DIR points at).

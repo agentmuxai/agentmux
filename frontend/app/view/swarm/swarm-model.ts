@@ -14,6 +14,7 @@ import {
     type FleetTargetInfo,
 } from "./swarm-fleet-targets";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { MOS } from "@/app/store/global";
@@ -545,30 +546,26 @@ export function pruneRetiredEntries(retired: Map<string, number>, liveKeys: Set<
 //
 // `_retiredRowKeys` was in-memory only, so a dismissed dead-session row came back on every reload,
 // a direct contributor to the "48 rows for a couple of real calls" symptom that spec root-causes.
-// It is now persisted to localStorage, local-machine scope (not synced; a deliberate choice, spec
-// §6), following `toolchain-view.tsx`'s `loadWidgetPorts` / `saveWidgetPort`: a namespaced key,
-// JSON, and a defensive try/catch because localStorage can throw in some embedding contexts.
+// It is now persisted in the `swarm:retiredrows` setting, so a dismissal also survives an upgrade and
+// is the same in every browser. The browser key below is where an older version kept it; it is read
+// once if the setting has none.
 
 const RETIRED_ROW_KEYS_STORAGE_KEY = "agentmux:swarm-retired-rows";
 
+/** What an older version kept in the browser, until the setting has a list. */
+function legacyRetiredRows(): [string, number][] | undefined {
+    const raw = localStorage.getItem(RETIRED_ROW_KEYS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as [string, number][]) : undefined;
+}
+
 export function loadRetiredRowKeysFromStorage(): Map<string, number> {
-    try {
-        const raw = localStorage.getItem(RETIRED_ROW_KEYS_STORAGE_KEY);
-        if (!raw) return new Map();
-        const entries = JSON.parse(raw) as [string, number][];
-        return new Map(entries);
-    } catch {
-        return new Map();
-    }
+    const stored: unknown = getSettingPref("swarm:retiredrows", legacyRetiredRows);
+    if (!Array.isArray(stored)) return new Map();
+    return new Map(stored.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number"));
 }
 
 export function saveRetiredRowKeysToStorage(retired: Map<string, number>): void {
-    try {
-        localStorage.setItem(RETIRED_ROW_KEYS_STORAGE_KEY, JSON.stringify(Array.from(retired.entries())));
-    } catch {
-        // best-effort: a full localStorage, or a context where it throws, just means this session's
-        // retires don't survive a reload.
-    }
+    setSettingPref("swarm:retiredrows", Array.from(retired.entries()));
 }
 
 /**

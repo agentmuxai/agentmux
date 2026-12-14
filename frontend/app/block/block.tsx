@@ -54,10 +54,12 @@ import { blockViewToIcon, blockViewToName } from "./blockutil";
 import { paneTabCapability } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { PaneRequestModals } from "@/app/view/agent/pane-requests/PaneRequestDock";
+import { SshApprovalPanels } from "./ssh-approvals";
 import { useSubagentBackfillGate } from "@/app/view/agent/hooks/useSubagentBackfillGate";
 import { ModalLayer } from "@/element/ModalLayer";
 import { scaledMs } from "@/app/motion/motion";
 import { DURATION_BASE_MS } from "@/app/motion/tokens";
+import { t } from "@/app/i18n/i18n";
 
 // BrainSpinner.scss's and PaneLoadingCover.scss's `.is-fading` transition:
 // `--duration-base` scaled by the Animations setting, so the timer reads the same
@@ -182,7 +184,7 @@ function createPaneTabInstance(manifest: PaneTabManifest, ctx: PaneTabHostContex
         return {
             component: () => (
                 <CenteredDiv>
-                    {manifest.label} failed to start: {message}
+                    {t("block.failedToStart", { view: manifest.label, message })}
                 </CenteredDiv>
             ),
         };
@@ -211,12 +213,12 @@ function getViewElem(
     viewModel: ViewModel
 ): JSX.Element {
     if (isBlank(blockView)) {
-        return <CenteredDiv>No View</CenteredDiv>;
+        return <CenteredDiv>{t("block.noView")}</CenteredDiv>;
     }
     if (viewModel.viewComponent == null) {
         // A widget's pane whose widget isn't running: say why.
         if (blockView.startsWith("ext:")) return <MissingWidget blockId={blockId} view={blockView} />;
-        return <CenteredDiv>No View Component</CenteredDiv>;
+        return <CenteredDiv>{t("block.noViewComponent")}</CenteredDiv>;
     }
     const VC = viewModel.viewComponent;
     return <VC blockId={blockId} blockRef={blockRef} contentRef={contentRef} model={viewModel} />;
@@ -242,6 +244,7 @@ function PaneModalHost(props: { blockId: string; paneZoom?: string; children: JS
         // instead of the chrome's, as every other dialog does.
         <ModalLayer scope="pane" fill style={props.paneZoom === undefined ? undefined : { "--pane-zoom": props.paneZoom } as JSX.CSSProperties}>
             <PaneRequestModals blockId={props.blockId} />
+            <SshApprovalPanels blockId={props.blockId} />
             {props.children}
         </ModalLayer>
     );
@@ -405,7 +408,7 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
                         type="text"
                         value=""
                         id={`${nodeModel.blockId}-dummy-focus`}
-                        class="dummy-focus" aria-label="Pane focus anchor" data-raw-text-field="a hidden focus anchor that is never typed into, not a field"
+                        class="dummy-focus" aria-label={t("block.focusAnchor")} data-raw-text-field="a hidden focus anchor that is never typed into, not a field"
                         onInput={() => {}}
                     />
                 </div>

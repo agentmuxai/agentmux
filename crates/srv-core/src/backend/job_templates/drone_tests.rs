@@ -233,6 +233,17 @@ fn example(id: &str) -> Map<String, Value> {
         "agentmux.pull-request-digest" => json!({ "repo": "acme/site", "owner": "loap" }),
         "agentmux.release-notes-draft" => json!({ "repo": "acme/site", "from": "v1.2.0", "to": "v1.3.0", "owner": "loap" }),
         "agentmux.follow-up-later" => json!({ "to": "loap", "message": "Is the build ready?" }),
+        "agentmux.learn-run-button" => json!({ "owner": "loap" }),
+        "agentmux.learn-schedule" => json!({ "owner": "loap" }),
+        "agentmux.learn-ask-an-agent" => json!({ "question": "Name three colours.", "owner": "loap" }),
+        "agentmux.learn-web-request" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.learn-branch-on-check" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.learn-file-a-task" => json!({ "title": "Look at the failing build" }),
+        "agentmux.learn-retry-a-request" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.learn-use-a-credential" => json!({ "owner": "loap" }),
+        "agentmux.learn-file-change" => json!({ "folder": "/home/me/work/notes", "owner": "loap" }),
+        "agentmux.learn-local-request" => json!({ "secret_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "owner": "loap" }),
+        "agentmux.learn-app-event" => json!({ "owner": "loap" }),
         other => panic!("no example for {other}"),
     };
     v.as_object().cloned().unwrap()
@@ -244,6 +255,17 @@ fn the_built_in_drone_templates_are_valid_and_render_with_example_parameters() {
     assert_eq!(
         ids,
         [
+            "agentmux.learn-run-button",
+            "agentmux.learn-schedule",
+            "agentmux.learn-ask-an-agent",
+            "agentmux.learn-web-request",
+            "agentmux.learn-branch-on-check",
+            "agentmux.learn-file-a-task",
+            "agentmux.learn-retry-a-request",
+            "agentmux.learn-use-a-credential",
+            "agentmux.learn-file-change",
+            "agentmux.learn-local-request",
+            "agentmux.learn-app-event",
             "agentmux.daily-briefing",
             "agentmux.scheduled-report",
             "agentmux.check-and-file-task",
@@ -490,6 +512,28 @@ fn a_credential_in_the_trigger_or_a_node_counts_for_the_rule_of_two_whatever_sec
 }
 
 #[test]
+fn a_run_steps_secrets_count_as_credentials_the_prompt_lists() {
+    let g: crate::backend::storage::drone_types::DroneGraph = serde_json::from_value(json!({
+        "nodes": [{ "id": "deploy", "position": { "x": 0, "y": 0 }, "data": { "kind": "run", "command": ["deploy"], "secrets": { "TOKEN": "api-key-deploy" } } }],
+        "edges": [],
+    }))
+    .unwrap();
+    assert_eq!(graph::credentials(&g, None), ["node deploy: api-key-deploy"]);
+}
+
+#[test]
+fn a_run_step_that_may_write_a_folder_is_a_write_outside_agentmux() {
+    let g: crate::backend::storage::drone_types::DroneGraph = serde_json::from_value(json!({
+        "nodes": [
+            { "id": "read", "position": { "x": 0, "y": 0 }, "data": { "kind": "run", "command": ["ls"], "mounts": [{ "path": "/srv/repo", "to": "/work" }] } },
+            { "id": "build", "position": { "x": 0, "y": 0 }, "data": { "kind": "run", "command": ["make"], "mounts": [{ "path": "/srv/repo", "to": "/work", "write": true }] } },
+        ],
+        "edges": [],
+    }))
+    .unwrap();
+    assert_eq!(graph::summarize(&g).writes_outside, ["build: writes /srv/repo"], "a read-only folder writes nothing");
+}
+#[test]
 fn the_prompt_says_where_a_template_reads_a_credential() {
     let pkg = with_credential(Some("api-key-github"), Some("{{param.credential}}"), json!(["message:owner"]), Value::Null).unwrap();
     assert!(pkg.manifest.secrets.is_empty(), "the manifest declares none");
@@ -507,7 +551,14 @@ fn the_built_in_drones_that_poll_with_a_token_are_shown_with_it_and_any_that_wri
         let pkg = package::load_embedded(b.id, b.files).unwrap_or_else(|e| panic!("{}: {e}", b.id));
         let credentials = graph::credentials(pkg.graph.as_ref().unwrap(), pkg.manifest.trigger.as_ref());
         let polls_with_token =
-            ["agentmux.triage-failed-nightly", "agentmux.rerun-flaky-job", "agentmux.merged-pr-still-claimed", "agentmux.verify-release"].contains(&b.id);
+            [
+            "agentmux.learn-use-a-credential",
+            "agentmux.triage-failed-nightly",
+            "agentmux.rerun-flaky-job",
+            "agentmux.merged-pr-still-claimed",
+            "agentmux.verify-release",
+        ]
+        .contains(&b.id);
         assert_eq!(!credentials.is_empty(), polls_with_token, "{}: {credentials:?}", b.id);
         // Reading untrusted text with a credential and writing outside is for a person to decide, node by node: only a graph
         // that puts an Approval on every path to its writes may.
@@ -793,6 +844,18 @@ fn the_follow_up_nudges_only_while_the_answer_is_still_waiting() {
 fn the_catalog_puts_the_general_starters_before_the_ones_about_developing_agentmux() {
     let ids: Vec<&str> = DRONE_BUILTINS.iter().map(|b| b.id).collect();
     let first_dev = ids.iter().position(|id| *id == "agentmux.after-upgrade-check").unwrap();
-    assert_eq!(first_dev, 11, "eleven general starters come first");
+    assert_eq!(first_dev, 22, "eleven that teach and eleven general starters come first");
     assert!(ids[first_dev..].iter().all(|id| ["agentmux.after-upgrade-check", "agentmux.triage-failed-nightly", "agentmux.rerun-flaky-job", "agentmux.merged-pr-still-claimed", "agentmux.verify-release"].contains(id)));
+}
+
+#[test]
+fn every_step_of_a_built_in_drone_template_has_a_label_that_names_what_it_does() {
+    for b in DRONE_BUILTINS {
+        let pkg = package::load_embedded(b.id, b.files).unwrap();
+        for node in &pkg.graph.as_ref().unwrap().nodes {
+            let label = node.data.get("label").and_then(Value::as_str).unwrap_or("");
+            assert!(!label.trim().is_empty(), "{}: step {:?} has no label", b.id, node.id);
+            assert!(label.chars().count() <= 40, "{}: the label of step {:?} is too long for a node: {label:?}", b.id, node.id);
+        }
+    }
 }

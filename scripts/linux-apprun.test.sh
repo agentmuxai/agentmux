@@ -205,5 +205,11 @@ else
     bad "run_normally registers the desktop entry with desktop_channel" "expected CHANNEL=\"\$(desktop_channel)\""
 fi
 
+if grep -q 'AGENTMUX_PRUNE_OLD_ENTRIES=1 bash "\$this_dir/install-linux-desktop.sh"' "$APPRUN"; then
+    ok "run_normally has the install script remove an older version's entry (one launcher entry per install)"
+else
+    bad "run_normally has the install script remove an older version's entry (one launcher entry per install)" "AGENTMUX_PRUNE_OLD_ENTRIES=1 is not passed"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { paneZoom } from "@/app/store/pane-zoom-local";
@@ -29,7 +30,9 @@ export class WardenViewModel {
         this.jobsFailing = jobsFailing;
         this.setJobsFailing = setJobsFailing;
         this.viewName = createMemo<string>(() =>
-            jobsFailing() > 0 ? `${WARDEN_SECTION_LABELS.jobs} · ${jobsFailing()} failing` : WARDEN_SECTION_LABELS.jobs
+            jobsFailing() > 0
+                ? t("wardenTitle.failing", { name: WARDEN_SECTION_LABELS.jobs, n: String(jobsFailing()) })
+                : WARDEN_SECTION_LABELS.jobs
         );
     }
 }

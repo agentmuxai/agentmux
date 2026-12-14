@@ -41,7 +41,7 @@
 //! - `git-credential <op>` and `github-token -- <gh args>` — GitHub tokens for an agent's `git`
 //!   and `gh`, from srv. See `github.rs`.
 //!
-//! - `github-container -- <gh args>` — a container's `gh pr merge` (srv does it) and the raw `gh api` writes its token
+//! - `github-container -- <gh args>` — a container's `gh pr merge` (srv does it), `gh push-workflows` (a reasoned ten-minute grant to push workflow files) and the raw `gh api` writes its token
 //!   cannot make (refused, with the command that does the job). See `container_verbs.rs`.
 //!
 //! - `git-hook <name>`, `git-env -- <git args>` and `github-owner-tag -- <gh args>` — the guards

@@ -90,7 +90,8 @@ pub fn check(peer: IpAddr, subnet: Option<&Subnet>, token: Option<&str>, path: &
 /// turn), and then holds for any container on the network.
 pub fn foreign_use(peer: IpAddr, headers: &axum::http::HeaderMap) -> Option<crate::backend::model_gateway::token::Grant> {
     let grant = crate::backend::model_gateway::request::bearer_token(headers).and_then(|t| crate::backend::model_gateway::token::grant_for(&t))?;
-    let key = grant.route == crate::backend::model_gateway::catalog::KEY_ROUTE_ID;
+    // A token that spends a key (an account's, or the one of an agent's own server) is always bound to one container.
+    let key = grant.route == crate::backend::model_gateway::catalog::KEY_ROUTE_ID || crate::backend::model_gateway::own_endpoint::is_own(&grant.route);
     let foreign = if key { grant.peer != Some(peer) } else { grant.peer.is_some_and(|bound| bound != peer) };
     foreign.then_some(grant)
 }

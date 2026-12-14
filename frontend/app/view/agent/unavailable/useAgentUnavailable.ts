@@ -1,0 +1,592 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * useAgentUnavailable — the live facts behind the one "agent can't run" panel.
+ *
+ * It reads what the pane already keeps (the failure record and its verdict, srv's runtime row, the
+ * account, the spend card, the API's reachability, a revoked account, the held messages), resolves
+ * one descriptor through `agent-unavailable.ts`, and binds the descriptor's action ids to the real
+ * commands. It also owns the 1500 ms entry debounce and the cross-window dismissal (block meta), so
+ * the panel never flashes, never goes stale, and a dismissal holds in every window.
+ *
+ * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §4.
+ */
+
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
+import { setBlockMeta } from "@/app/store/block-meta";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { connectivity, loadConnectivity } from "@/app/store/connectivity";
+import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
+import { onMuxEvent } from "@/app/store/mps";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { openConnectors } from "@/app/store/section-panes";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
+import { copyErrorReport } from "@/app/errors/CopyErrorButton";
+import { formatErrorReport } from "@/app/errors/error-report";
+import { t } from "@/app/i18n/i18n";
+import { useTick } from "@/app/hook/useTick";
+import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import type { Account } from "@/app/view/identity/identity-model";
+import { guideFor, type ProviderGuide } from "@/app/view/accounts/provider-guide";
+import { isContainerAgentMode } from "@/util/runtime-kind";
+import { resolveProviderAlias, type ProviderDefinition } from "../providers";
+import type { LogFn } from "../../../agent-model/types";
+import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
+import type { useOfflineInput } from "../offline/useOfflineInput";
+import type { SpendCard } from "../spend-stopped";
+import { raisedCap, resetSpendToday, setSpendCap } from "../spend-stopped";
+import { paneModelApiService, serviceReachability } from "../offline/offline-input";
+import type { FailureVerdict } from "../failure/failure-verdict";
+import {
+    ACTION_LABEL_KEY,
+    DESIRED_META_KEY,
+    PANEL_DEBOUNCE_MS,
+    UNAVAILABLE_DISMISSED_META_KEY,
+    isAbsorbedFailure,
+    isBlockingKind,
+    isDismissed,
+    resolveUnavailable,
+    type AgentUnavailableView,
+    type UnavailableAction,
+    type UnavailableActionId,
+    type UnavailableDescriptor,
+    type UnavailableFacts,
+    type UnavailableKind,
+} from "./agent-unavailable";
+
+/** The block meta that names the pane's API endpoint; `useOfflineInput` reads it too. */
+const API_ENDPOINT_META_KEY = "agent:api_endpoint";
+
+/** A label is cut for the sentence's and the button's width, with the full one in the tooltip. */
+const LABEL_MAX = 28;
+
+function cutLabel(label: string): string {
+    return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX - 1)}…` : label;
+}
+
+export interface UseAgentUnavailableOptions {
+    blockId: string;
+    /** The agent definition's id (`agent.start` takes it). */
+    agentId: string;
+    provider: () => ProviderDefinition | undefined;
+    providerId: () => string | undefined;
+    paneModel: AgentPaneModel;
+    block: () => { meta?: Record<string, unknown> } | undefined;
+    /** The pane's controller status: the sign-in flow, and the two re-login paths. */
+    status: Pick<UseAgentControllerStatus, "authUrl" | "flowRunning" | "relogin" | "loginViaTerminal">;
+    /** Whether the launch says the provider is not signed in. */
+    signedOut: () => boolean;
+    /** The pane's account binding, extended with the current account and the switch candidates. */
+    account: {
+        currentAccount: () => Account | undefined;
+        switchCandidates: () => Account[];
+        switchToAccount: (account: Account) => void;
+        onBindAccount: (e?: MouseEvent) => void;
+        onSwitchAccount: (e: MouseEvent) => void;
+        signInAnother: () => void;
+    };
+    offline: ReturnType<typeof useOfflineInput>;
+    /** The pane's daily-cap card, when it is at the cap. */
+    spendStopped: () => SpendCard | null;
+    /** `useAgentFailure`'s verdict, so the panel and the failure row judge a cause the same way. */
+    verdict: () => FailureVerdict | null;
+    /** Re-run the turn that failed (the failure row's Retry). */
+    retryLastTurn: () => void;
+    /** Stops the running turn (`Stop retrying`). */
+    onStop: () => void;
+    log: LogFn;
+}
+
+export interface UseAgentUnavailableResult {
+    /** The panel to draw, or null when there is nothing to say (or it is dismissed or debouncing). */
+    view: () => AgentUnavailableView | null;
+    /** The state before the debounce and the dismissal: for suppressing the old surfaces at once. */
+    rawKind: () => UnavailableKind;
+    /** True while the panel owns the failure record (auth / usage_limit / route_refused). */
+    absorbedRow: () => boolean;
+}
+
+/** Whether the in-app sign-in can add an account for this agent's provider. */
+function canSignInAnotherFor(opts: UseAgentUnavailableOptions): boolean {
+    return ["claude", "agy"].includes(resolveProviderAlias(opts.providerId() ?? ""));
+}
+
+/** The credentials-revoked notices the panel absorbs, cleared when a new sign-in starts. */
+function useRevokedAccounts(opts: UseAgentUnavailableOptions): Accessor<string[]> {
+    const [revoked, setRevoked] = createSignal<string[]>([]);
+    const unsub = onMuxEvent(`agentcredentials:revoked:${opts.agentId}`, ({ provider }: { provider?: string }) => {
+        setRevoked((prev) => (provider && !prev.includes(provider) ? [...prev, provider] : prev));
+    });
+    onCleanup(unsub);
+    createEffect(
+        on(
+            () => opts.status.authUrl(),
+            (url, was) => {
+                if (url && !was) setRevoked([]);
+            },
+            { defer: true }
+        )
+    );
+    return revoked;
+}
+
+/**
+ * The account move srv wrote on this pane (`switch.rs`), while it is still news after a failover. srv clears it on
+ * the first turn the pane completes on the new account, so its presence is the whole test: a move the agent has
+ * lived through is already gone from the meta, whether or not a pane was open to see that turn end.
+ */
+function moveFact(meta: Record<string, unknown> | undefined): UnavailableFacts["moved"] {
+    const m = meta?.["agent:account_move"] as
+        | { from: string; from_label: string; to: string; to_label: string; at: number; by: string }
+        | undefined;
+    if (!m || (m.by !== "failover" && m.by !== "failover:expired")) return null;
+    return { to: m.to_label, from: m.from_label || undefined, fromId: m.from };
+}
+
+/** Every fact the panel reads, gathered once per reactive read. */
+function readFacts(args: {
+    opts: UseAgentUnavailableOptions;
+    now: number;
+    dismissed: UnavailableFacts["dismissed"];
+    revoked: string[];
+}): UnavailableFacts {
+    const { opts, dismissed, revoked } = args;
+    const meta = opts.block()?.meta;
+    const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
+    const failure = opts.paneModel.state.failure;
+    const data = failure?.data;
+    const account = opts.account.currentAccount();
+    const spend = opts.spendStopped();
+    const retry = opts.offline.apiRetry();
+    const api = serviceReachability(
+        connectivity()?.services,
+        paneModelApiService(opts.provider()?.supportedVendors, getBlockMetaKeyAtom(opts.blockId, API_ENDPOINT_META_KEY)())
+    );
+    const phase = opts.paneModel.state.turnPhase;
+    return {
+        now: args.now,
+        provider: opts.provider()?.displayName ?? "the model",
+        failure: data
+            ? {
+                  code: data.code,
+                  title: data.title,
+                  detail: data.detail,
+                  stderrTail: data.stderrTail,
+                  resetsAtMs: data.resetsAtMs,
+                  limitWindow: data.limitWindow,
+                  turnAttempted: failure!.turnAttempted !== false,
+                  at: failure!.at,
+              }
+            : null,
+        verdict: data ? opts.verdict() : null,
+        // `stopped` is the person's explicit stop, which the block records; srv derives a wanted
+        // state from the runtime state too, and an errored agent is not "stopped".
+        runtime: runtime
+            ? {
+                  state: runtime.state,
+                  desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined,
+                  blocked: runtime.blocked,
+                  resetsAt: runtime.resets_at,
+              }
+            : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
+        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status } : { linked: false },
+        signedOut: opts.signedOut(),
+        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+        canAddAccount: canSignInAnotherFor(opts),
+        spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
+        api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
+        accountRemoved: revoked,
+        moved: moveFact(meta),
+        waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
+        disconnected: phase.kind === "Disconnected",
+        signInFlowRunning: !!opts.status.authUrl(),
+        dismissed,
+        containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]),
+    };
+}
+
+/** A usage limit heals at its reset, not up to a minute later: a timer for the nearest one. */
+function useResetTimer(facts: Accessor<UnavailableFacts>, bump: () => void): void {
+    createEffect(() => {
+        const at = facts().failure?.resetsAtMs ?? facts().runtime?.resetsAt;
+        if (typeof at !== "number" || !Number.isFinite(at)) return;
+        const delay = at - Date.now();
+        if (delay <= 0 || delay > 24 * 60 * 60_000) return;
+        const timer = setTimeout(bump, delay + 1_000);
+        onCleanup(() => clearTimeout(timer));
+    });
+}
+
+/**
+ * Entry debounce: a blocking state must hold PANEL_DEBOUNCE_MS; informational states show at once, and
+ * every exit is immediate. The timer lives outside the effect, so a facts change that does not change
+ * the kind (srv's row, the verdict, a tick) cannot cancel it and leave the panel unarmed.
+ */
+function useEntryDebounce(descriptor: Accessor<UnavailableDescriptor | null>): Accessor<boolean> {
+    const [armed, setArmed] = createSignal(false);
+    let armedKind: string | null = null;
+    let disarmTimer: ReturnType<typeof setTimeout> | undefined;
+    onCleanup(() => clearTimeout(disarmTimer));
+    createEffect(() => {
+        const d = descriptor();
+        if (!d) {
+            armedKind = null;
+            clearTimeout(disarmTimer);
+            disarmTimer = undefined;
+            setArmed(false);
+            return;
+        }
+        if (!isBlockingKind(d.kind)) {
+            armedKind = d.kind;
+            clearTimeout(disarmTimer);
+            disarmTimer = undefined;
+            setArmed(true);
+            return;
+        }
+        if (armedKind === d.kind) return;
+        armedKind = d.kind;
+        clearTimeout(disarmTimer);
+        setArmed(false);
+        disarmTimer = setTimeout(() => {
+            disarmTimer = undefined;
+            setArmed(true);
+        }, PANEL_DEBOUNCE_MS);
+    });
+    return armed;
+}
+
+/** A dismissal covers one episode: the next completed turn, or the state healing, clears it (§4.4). */
+function clearDismissal(opts: UseAgentUnavailableOptions, dismissed: Accessor<UnavailableFacts["dismissed"]>): void {
+    if (!dismissed()) return;
+    void setBlockMeta(opts.blockId, { [UNAVAILABLE_DISMISSED_META_KEY]: null }).catch(() => {});
+}
+
+/**
+ * The pane's own completion and heal events, which end a dismissal's episode. A completed turn also ends a move
+ * notice, but srv owns that (`switch::clear_move_after_turn`), so it lands even when no pane was open to see the turn
+ * end; the panel just reads the move while it is there.
+ */
+function registerDismissalLifecycle(
+    opts: UseAgentUnavailableOptions,
+    dismissed: Accessor<UnavailableFacts["dismissed"]>,
+    rawKind: Accessor<UnavailableKind>
+): void {
+    onCleanup(
+        addPaneEventListener((blockId, event) => {
+            if (blockId !== opts.blockId || event.type !== "turn-ended" || event.outcome !== "completed") return;
+            clearDismissal(opts, dismissed);
+        })
+    );
+    // Only a transition away from a state clears it on heal: a pane that has not read its facts yet
+    // must not wipe the dismissal another window wrote (it holds in every window, §4.5).
+    createEffect(
+        on(
+            rawKind,
+            (kind, was) => {
+                if (kind === "none" && was && was !== "none") clearDismissal(opts, dismissed);
+            },
+            { defer: true }
+        )
+    );
+}
+
+/** What the panel's actions run: the hook's commands, in one bag. */
+interface UnavailableActs {
+    dismissedWrite: (d: UnavailableDescriptor) => void;
+    startAgent: () => void;
+    copyDetails: (d: UnavailableDescriptor) => void;
+    upgradePlan: () => void;
+    toggleDetails: () => void;
+    setRefused: (message: string | undefined) => void;
+    /** The account a failover moved away from, while the move is still news. */
+    movedFromId: () => string | undefined;
+}
+
+/** srv's refusal reason, in the words the panel can show. */
+function reasonOf(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+}
+
+function writeDismissal(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
+    void setBlockMeta(opts.blockId, {
+        [UNAVAILABLE_DISMISSED_META_KEY]: { kind: d.dismissKey, at: Date.now() },
+    });
+}
+
+async function startAgent(
+    opts: UseAgentUnavailableOptions,
+    busy: Accessor<boolean>,
+    setBusy: (value: boolean) => void,
+    setRefused: (value: string | undefined) => void
+): Promise<void> {
+    if (busy() || !opts.agentId) return;
+    setBusy(true);
+    setRefused(undefined);
+    try {
+        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+    } catch (e) {
+        setRefused(e instanceof Error ? e.message : String(e));
+    } finally {
+        setBusy(false);
+    }
+}
+
+function copyUnavailableDetails(
+    opts: UseAgentUnavailableOptions,
+    d: UnavailableDescriptor,
+    setCopyState: (value: "idle" | "copied" | "failed") => void,
+    setTimer: (timer: ReturnType<typeof setTimeout> | undefined) => void
+): void {
+    const report = formatErrorReport({
+        title: d.title,
+        message: [d.sentence, d.sentenceSuffix].filter(Boolean).join(" "),
+        code: d.codeLine,
+        where: `Agent unavailable · pane ${opts.blockId.slice(0, 8)}`,
+        details: [d.rawDetail, d.stderrTail].filter(Boolean).join("\n\n") || undefined,
+    });
+    void copyErrorReport(report).then((ok) => {
+        setCopyState(ok ? "copied" : "failed");
+        setTimer(setTimeout(() => setCopyState("idle"), 2000));
+    });
+}
+
+function upgradePlan(opts: UseAgentUnavailableOptions): void {
+    const brand = resolveProviderAlias(opts.providerId() ?? "") as ProviderGuide["brand"];
+    const link = guideFor(brand)?.pointers.find((p) => /plan|pricing|upgrade/i.test(p.label));
+    if (link) openLink(link.url.value);
+    else void openConnectors("accounts");
+}
+
+/** Whether a turn ran before the failure the panel is showing: what a login may retry afterwards. */
+function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
+    const failure = opts.paneModel.state.failure;
+    return failure != null && failure.turnAttempted !== false && opts.verdict() === "active";
+}
+
+/** What each action id does; the one switch every panel button goes through. */
+function actOn(
+    acts: UnavailableActs,
+    opts: UseAgentUnavailableOptions,
+    d: UnavailableDescriptor,
+    id: UnavailableActionId,
+    e?: MouseEvent
+): void {
+    switch (id) {
+        case "start":
+        case "try_again":
+            acts.startAgent();
+            return;
+        case "sign_in":
+        case "sign_in_again":
+            opts.log("auth", "Sign in — starting the provider login");
+            // The flag says whether a turn ran before this failure (a pre-launch login must not resend
+            // an old message), and the click is the anchor a harness's own sign-in picker opens at.
+            void opts.status.relogin({ retryAfterLogin: attemptedTurn(opts), event: e });
+            return;
+        case "sign_in_terminal":
+            opts.log("auth", "Sign in via terminal — opening a console window for browser login");
+            void opts.status.loginViaTerminal({ retryAfterLogin: attemptedTurn(opts) });
+            return;
+        case "use_account":
+            opts.account.onBindAccount(e);
+            return;
+        case "switch_to": {
+            const target = opts.account
+                .switchCandidates()
+                .find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
+            if (target) opts.account.switchToAccount(target);
+            return;
+        }
+        case "switch_account":
+            if (e) opts.account.onSwitchAccount(e);
+            return;
+        case "add_account":
+            opts.account.signInAnother();
+            return;
+        case "open_accounts":
+            void openConnectors("accounts");
+            return;
+        case "upgrade_plan":
+            acts.upgradePlan();
+            return;
+        case "open_settings":
+            void openViewForPerson("settings");
+            return;
+        case "raise_cap": {
+            const spend = opts.spendStopped();
+            if (spend) {
+                // srv's refusal reason is shown under the buttons, as the deleted spend card showed it.
+                acts.setRefused(undefined);
+                void setSpendCap(opts.blockId, raisedCap(spend.cap)).catch((e) => acts.setRefused(reasonOf(e)));
+            }
+            return;
+        }
+        case "reset_spend":
+            acts.setRefused(undefined);
+            void resetSpendToday(opts.blockId).catch((e) => acts.setRefused(reasonOf(e)));
+            return;
+        case "retry_now": {
+            // A failed turn goes again; a connectivity-only offline state has no turn to re-send,
+            // so Retry now lifts the hold and lets what waits go out (never an answered message).
+            const failure = opts.paneModel.state.failure;
+            if (d.kind === "api_offline" && (failure == null || failure.turnAttempted === false)) void opts.offline.sendNow();
+            else opts.retryLastTurn();
+            return;
+        }
+        case "stop_retrying":
+            opts.onStop();
+            return;
+        case "send_now":
+            void opts.offline.sendNow();
+            return;
+        case "copy_details":
+            acts.copyDetails(d);
+            return;
+        case "details":
+            acts.toggleDetails();
+            return;
+        case "dismiss":
+            acts.dismissedWrite(d);
+            return;
+        case "undo": {
+            // Undo goes back to the account the failover left, when it is still a switch candidate;
+            // otherwise the first candidate is the nearest way back.
+            const from = acts.movedFromId();
+            const candidates = opts.account.switchCandidates();
+            const previous = (from ? candidates.find((a) => a.id === from) : undefined) ?? candidates[0];
+            if (previous) opts.account.switchToAccount(previous);
+            else void openConnectors("accounts");
+            return;
+        }
+        case "open_my_agents":
+            void openViewForPerson("swarm");
+            return;
+    }
+}
+
+function labelFor(d: UnavailableDescriptor, id: UnavailableActionId): { label: string; title?: string } {
+    if ((id === "sign_in" || id === "sign_in_again") && d.sentenceSuffix) {
+        return { label: t("unavailable.signInInBrowser") };
+    }
+    if (id === "switch_to") {
+        const full = d.switchTo ?? "";
+        return { label: t(ACTION_LABEL_KEY.switch_to, { name: cutLabel(full) }), title: full || undefined };
+    }
+    return { label: t(ACTION_LABEL_KEY[id]) };
+}
+
+/** The drawable view of one descriptor: its buttons, labels and clicks, and the pane's held input. */
+function buildView(
+    opts: UseAgentUnavailableOptions,
+    d: UnavailableDescriptor,
+    state: {
+        startBusy: Accessor<boolean>;
+        expanded: Accessor<boolean>;
+        copyState: Accessor<AgentUnavailableView["copyState"]>;
+        refused: Accessor<string | undefined>;
+    },
+    acts: UnavailableActs
+): AgentUnavailableView {
+    const ids: UnavailableActionId[] = [d.primary, ...d.secondaries];
+    const actions: UnavailableAction[] = ids.map((id) => {
+        const { label, title } = labelFor(d, id);
+        return {
+            id,
+            label,
+            title,
+            ...(id === "dismiss" ? { close: true } : {}),
+            ...(id === d.primary && (id === "start" || id === "try_again") ? { disabled: state.startBusy() } : {}),
+            onClick: (e?: MouseEvent) => actOn(acts, opts, d, id, e),
+        };
+    });
+    return {
+        descriptor: d,
+        actions,
+        primary: actions[0],
+        held: opts.offline.held(),
+        waiting: d.waiting,
+        expanded: state.expanded(),
+        copyState: state.copyState(),
+        refused: state.refused(),
+        startBusy: state.startBusy(),
+        onSendNow: () => void opts.offline.sendNow(),
+        onCancelHeld: (id: string) => opts.offline.cancel(id),
+        onDismiss: () => acts.dismissedWrite(d),
+    };
+}
+
+export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentUnavailableResult {
+    // `useTick` is a counter, not a clock: read it so `now` follows it, then ask the clock itself.
+    const tick = useTick(60_000);
+    const [resetTick, setResetTick] = createSignal(0);
+    const now = createMemo(() => {
+        tick();
+        resetTick();
+        return Date.now();
+    });
+    if (connectivity() === null) void loadConnectivity();
+
+    const [expanded, setExpanded] = createSignal(false);
+    const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
+    const [refused, setRefused] = createSignal<string | undefined>(undefined);
+    const [startBusy, setStartBusy] = createSignal(false);
+    let copyTimer: ReturnType<typeof setTimeout> | undefined;
+    onCleanup(() => clearTimeout(copyTimer));
+
+    const revoked = useRevokedAccounts(opts);
+    const dismissed = () =>
+        getBlockMetaKeyAtom(opts.blockId, UNAVAILABLE_DISMISSED_META_KEY)() as { kind?: string; at?: number } | undefined;
+
+    const facts = createMemo<UnavailableFacts>(() =>
+        readFacts({
+            opts,
+            now: now(),
+            dismissed: dismissed(),
+            revoked: revoked(),
+        })
+    );
+    // Messages held for the API are only visible and cancellable here (the old held zone is gone), so
+    // they are neither dismissed nor held back by the entry debounce: the panel is the way back to them.
+    const heldWaiting = () => opts.offline.held().length > 0;
+    const descriptor = createMemo<UnavailableDescriptor | null>(() => {
+        const d = resolveUnavailable(facts());
+        return isDismissed(d, dismissed()) && !heldWaiting() ? null : d;
+    });
+
+    useResetTimer(facts, () => setResetTick((n) => n + 1));
+    const armed = useEntryDebounce(descriptor);
+    const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
+    registerDismissalLifecycle(opts, dismissed, rawKind);
+
+    const acts: UnavailableActs = {
+        dismissedWrite: (d) => writeDismissal(opts, d),
+        startAgent: () => void startAgent(opts, startBusy, setStartBusy, setRefused),
+        copyDetails: (d) => {
+            clearTimeout(copyTimer);
+            copyUnavailableDetails(opts, d, setCopyState, (timer) => (copyTimer = timer));
+        },
+        upgradePlan: () => upgradePlan(opts),
+        toggleDetails: () => setExpanded((was) => !was),
+        setRefused: (message) => setRefused(message),
+        movedFromId: () => facts().moved?.fromId,
+    };
+
+    const view = createMemo<AgentUnavailableView | null>(() => {
+        const d = descriptor();
+        if (!d) return null;
+        if (!armed() && !heldWaiting()) return null;
+        return buildView(opts, d, { startBusy, expanded, copyState, refused }, acts);
+    });
+
+    return {
+        view,
+        rawKind,
+        absorbedRow: () => {
+            const failure = opts.paneModel.state.failure;
+            return !!failure?.data && isAbsorbedFailure(failure.data.code);
+        },
+    };
+}

@@ -12,8 +12,17 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { beginDrag, endDrag } from "@/app/drag/drag-session";
+import {
+    __resetTabSwitchCover,
+    beginTabSwitchCover,
+    revealTabSwitchCover,
+    TAB_SWITCH_COVER_FADE_MS,
+    tabSwitchCover,
+} from "@/app/store/tab-switch-cover";
 import type { BrowserViewModel } from "./browser-model";
 import type { PaneRect } from "./use-pane-rect-sync";
+import { WpsDomEvent } from "@/app/store/mps-events";
+import { refreshPaneFreezeFrames } from "@/app/platform/pane-freeze-refresh";
 
 const env = vi.hoisted(() => ({ screenshot: vi.fn(), views: { on: false }, clip: { on: false } }));
 
@@ -566,6 +575,150 @@ describe("while it is mounted", () => {
     it("does not listen before it is mounted", async () => {
         prewarm();
         await flush();
+        expect(env.screenshot).not.toHaveBeenCalled();
+    });
+});
+
+describe("under the window-tab switch cover", () => {
+    // macOS with the host's clip on: a menu over a pane does not freeze it (the pane stays live in the hole), so
+    // the cover is the one thing that opens the freeze gate here.
+    beforeEach(() => {
+        userAgent(MAC);
+        env.clip.on = true;
+        __resetTabSwitchCover();
+    });
+    afterEach(() => __resetTabSwitchCover());
+
+    it("holds the pane's frame while the cover is up, even though a menu would not", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,AAAA");
+    });
+
+    it("drops a frame the cover held once the cover is gone and nothing covers the pane", async () => {
+        mount();
+        const gen = beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(fz.freezeSnapshot()).not.toBeNull();
+
+        // The cover lifts: its phase turns hidden first, then its own clearing clip event arrives, so the gate is
+        // already closed when that event lands.
+        revealTabSwitchCover(gen);
+        await vi.advanceTimersByTimeAsync(TAB_SWITCH_COVER_FADE_MS + 100);
+        expect(tabSwitchCover().phase).toBe("hidden");
+        clip({ rects: [] });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(fz.freezeSnapshot()).toBeNull();
+
+        // The next cover takes a fresh frame instead of reusing the stale one.
+        beginTabSwitchCover("tab-3");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(2);
+    });
+
+    it("takes a fresh frame when the reveal starts, and hands that capture to the reveal to wait on", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        // The cover's frame is held and its capture has finished (one rAF after the data), so the reveal's ask has
+        // nothing in flight to reuse.
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,AAAA");
+
+        env.screenshot.mockResolvedValueOnce({ png_base64: "BBBB" });
+        const waits: Promise<unknown>[] = [];
+        window.dispatchEvent(
+            new CustomEvent(WpsDomEvent.PaneFreezeRefresh, { detail: { wait: (p: Promise<unknown>) => waits.push(p) } })
+        );
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(2);
+        expect(waits).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,BBBB");
+    });
+
+    it("takes a fresh frame when the reveal asks, even with the cover's own capture still in flight", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        const older = deferredShot();
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+
+        // The cover's capture was taken before the page settled; a late answer does not make its pixels fresh.
+        env.screenshot.mockResolvedValueOnce({ png_base64: "BBBB" });
+        const waits: Promise<unknown>[] = [];
+        window.dispatchEvent(
+            new CustomEvent(WpsDomEvent.PaneFreezeRefresh, { detail: { wait: (p: Promise<unknown>) => waits.push(p) } })
+        );
+        expect(env.screenshot).toHaveBeenCalledTimes(2);
+        older.resolve({ png_base64: "AAAA" });
+        await vi.advanceTimersByTimeAsync(20);
+        await expect(waits[0]).resolves.toBe(true);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,BBBB");
+    });
+
+    it("waits on the capture the reveal started when the reveal asks again, instead of a second one", async () => {
+        mount();
+        beginTabSwitchCover("tab-2");
+        const shot = deferredShot();
+        const first: Promise<unknown>[] = [];
+        window.dispatchEvent(
+            new CustomEvent(WpsDomEvent.PaneFreezeRefresh, { detail: { wait: (p: Promise<unknown>) => first.push(p) } })
+        );
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+
+        // The first ask missed its cap while the capture is still running: the second ask waits on it, not another.
+        const second: Promise<unknown>[] = [];
+        window.dispatchEvent(
+            new CustomEvent(WpsDomEvent.PaneFreezeRefresh, { detail: { wait: (p: Promise<unknown>) => second.push(p) } })
+        );
+        expect(env.screenshot).toHaveBeenCalledTimes(1);
+        expect(second[0]).toBe(first[0]);
+        shot.resolve({ png_base64: "BBBB" });
+        await vi.advanceTimersByTimeAsync(20);
+        await expect(second[0]).resolves.toBe(true);
+        expect(fz.freezeSnapshot()).toBe("data:image/jpeg;base64,BBBB");
+    });
+
+    it("asks nothing for a pane in a hidden window tab: it is not under the cover on screen", async () => {
+        const hidden = document.createElement("div");
+        hidden.setAttribute("data-window-tab-hidden", "");
+        hidden.appendChild(s.placeholder!);
+        document.body.appendChild(hidden);
+        mount();
+        beginTabSwitchCover("tab-2");
+        const done = refreshPaneFreezeFrames();
+        await flush();
+        await done;
+        expect(env.screenshot).not.toHaveBeenCalled();
+        hidden.remove();
+    });
+
+    it("does not capture for a pane in a hidden window tab when the cover's own clip arrives", async () => {
+        const hidden = document.createElement("div");
+        hidden.setAttribute("data-window-tab-hidden", "");
+        hidden.appendChild(s.placeholder!);
+        document.body.appendChild(hidden);
+        mount();
+        beginTabSwitchCover("tab-2");
+        clip({ rects: [{ x: 0, y: 0, w: 1000, h: 1000 }], wait: vi.fn() });
+        await flush();
+        expect(env.screenshot).not.toHaveBeenCalled();
+        hidden.remove();
+    });
+
+    it("takes nothing while no cover holds the pane", async () => {
+        mount();
+        const done = refreshPaneFreezeFrames();
+        await flush();
+        await done;
         expect(env.screenshot).not.toHaveBeenCalled();
     });
 });

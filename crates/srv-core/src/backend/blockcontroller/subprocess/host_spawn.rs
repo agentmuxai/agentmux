@@ -29,7 +29,7 @@ use crate::backend::blockcontroller::{
 };
 
 use super::{
-    codex_mcp,
+    codex_mcp, codex_route,
     argv::{append_prompt_arg, args_for_log, build_turn_argv},
     SubprocessController, SubprocessSpawnConfig, SUBPROCESS_OUTPUT_SUBJECT,
 };
@@ -51,8 +51,9 @@ impl SubprocessController {
             })
         };
         let mcp = self.codex_mcp(config);
-        let args = build(&codex_mcp::with_overrides(&config.cli_args, &mcp.overrides))?;
-        let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&config.cli_args)? };
+        let route = codex_route::overrides(&config.env_vars);
+        let args = build(&codex_mcp::with_overrides(&config.cli_args, &[route.as_slice(), &mcp.overrides].concat()))?;
+        let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&codex_mcp::with_overrides(&config.cli_args, &route))? };
         let mut env = mcp.env;
         env.extend(self.gemini_mcp(config));
         Ok(TurnArgv { args, logged, env })
@@ -167,6 +168,7 @@ impl SubprocessController {
             crate::backend::identity_spawn::SpawnPath::Subprocess,
             &config.env_vars,
         );
+        super::super::launch_note::note(&self.block_id, &self.mstore, &config.env_vars, &config.working_dir);
         // Which model API address this turn's CLI is given, for the connectivity status.
         core::attach_model_api(&self.block_id, &config.env_vars, &self.mstore, &self.event_bus);
         cmd.stdin(std::process::Stdio::piped());
@@ -421,7 +423,7 @@ impl SubprocessController {
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs
                         // so token_estimate stays consistent across controller types.
-                        stats.record_line(line.len(), &mstore_read);
+                        stats.record_line(line.len(), &mstore_read, &event_bus_read);
                         health_read.note_output();
 
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {

@@ -363,7 +363,8 @@ export function updateEphemeralNodeProps(
 }
 
 /**
- * When a layout is modified and only one leaf is remaining, ensure it is no longer magnified.
+ * When a layout is modified and only one leaf is remaining, ensure it is no longer magnified. A maximize that names
+ * a pane the layout no longer holds ends too, whatever else is left: it would hide every pane that is.
  * @param model The LayoutModel instance.
  * @param leafOrder The new leaf order array.
  * @param addlProps The new additional properties object for all leafs.
@@ -373,6 +374,11 @@ export function validateMagnifiedNode(
     leafOrder: LeafOrderEntry[],
     addlProps: Record<string, LayoutNodeAdditionalProps>
 ) {
+    const magnified = model.treeState.magnifiedNodeId;
+    if (magnified && !leafOrder.some((entry) => entry.nodeid === magnified)) {
+        model.treeState.magnifiedNodeId = undefined;
+        model.magnifiedNodeId = undefined;
+    }
     if (leafOrder.length == 1) {
         const lastLeafId = leafOrder[0].nodeid;
         model.treeState.magnifiedNodeId = undefined;

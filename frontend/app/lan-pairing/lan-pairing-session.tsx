@@ -3,7 +3,7 @@
 //
 // One pairing in progress, step by step (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 4.1): a request to answer,
 // the code to read out, the code to type (or to compare, when the person prefers), and "my own machine" or "another person's". It is a
-// panel in the flow of the Swarm or Settings, never over the window.
+// panel in the flow of the network panel or Settings, never over the window.
 
 import { Button } from "@/app/element/ui";
 import { TextInput } from "@/app/element/ui/inputs";
@@ -12,7 +12,7 @@ import { useTick } from "@/app/hook/useTick";
 import { t } from "@/app/i18n/i18n";
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import type { PairingActor } from "./lan-pairing-actor";
-import { clock, groupedCode, isCodeComplete, secondsLeft, sentence, sessionLabel } from "./lan-pairing-model";
+import { clock, endedByCancel, groupedCode, isCodeComplete, secondsLeft, sentence, sessionLabel } from "./lan-pairing-model";
 import type { PairSession, Relation } from "./lan-pairing-state";
 
 /** The code, large, for the person to read out to the other machine's person. */
@@ -85,6 +85,9 @@ function CompareTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Ele
 
 /** "My own machine" or "another person's", with what the other person said when they already did. */
 function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Element {
+    // The other computer proved it holds this computer's account (the server checked a proof; the person id it announces is public and proves
+    // nothing): "my own computer" is the answer to lead with, and the screen says why. Otherwise neither leads.
+    const same = () => props.s.same_account;
     const answer = (relation: Relation) => props.actor.run({ action: "answer", sid: props.s.sid, relation });
     return (
         <div class="lan-pair-step">
@@ -94,13 +97,22 @@ function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Eleme
                     <div class="lan-pair-note">{theirs() === "own" ? t("lanPairing.theySaidOwn") : t("lanPairing.theySaidOther")}</div>
                 )}
             </Show>
-            <div class="lan-pair-actions">
-                <Button tone="accent" disabled={props.actor.busy()} onClick={() => answer("own")}>
-                    {t("lanPairing.myOwn")}
-                </Button>
-                <Button disabled={props.actor.busy()} onClick={() => answer("other")}>
-                    {t("lanPairing.anotherPersons")}
-                </Button>
+            <div class="lan-pair-choices">
+                <div class="lan-pair-choice">
+                    <Button tone={same() ? "accent" : undefined} disabled={props.actor.busy()} data-recommended={same() ? "" : undefined} onClick={() => answer("own")}>
+                        {t("lanPairing.myOwn")}
+                    </Button>
+                    <Show when={same()}>
+                        <div class="lan-pair-note" data-testid="lan-pair-recommended">{t("lanPairing.sameAccount")}</div>
+                    </Show>
+                    <div class="lan-pair-note" data-testid="lan-pair-own-line">{t("lanPairing.myOwnLine")}</div>
+                </div>
+                <div class="lan-pair-choice">
+                    <Button disabled={props.actor.busy()} onClick={() => answer("other")}>
+                        {t("lanPairing.anotherPersons")}
+                    </Button>
+                    <div class="lan-pair-note" data-testid="lan-pair-other-line">{t("lanPairing.anotherPersonsLine")}</div>
+                </div>
             </div>
             <div class="lan-pair-note">{t("lanPairing.lowerAnswer")}</div>
         </div>
@@ -184,11 +196,14 @@ export function RequestPanel(props: { s: PairSession; actor: PairingActor }): JS
 
 /** A pairing that did not complete: one line, so a failed attempt is never silent. */
 export function FailedLine(props: { s: PairSession }): JSX.Element {
+    const host = () => props.s.host || sessionLabel(props.s);
     return (
         <div class="lan-pair-failed" role="status" data-testid="lan-pair-failed">
-            {t("lanPairing.didNotMatch", { host: props.s.host || sessionLabel(props.s) })}
-            <Show when={props.s.failed}>
-                <span class="lan-pair-note"> {sentence(props.s.failed ?? "")}</span>
+            <Show when={!endedByCancel(props.s)} fallback={t("lanPairing.cancelled", { host: host() })}>
+                {t("lanPairing.didNotMatch", { host: host() })}
+                <Show when={props.s.failed}>
+                    <span class="lan-pair-note"> {sentence(props.s.failed ?? "")}</span>
+                </Show>
             </Show>
         </div>
     );

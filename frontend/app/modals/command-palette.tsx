@@ -12,6 +12,7 @@ import { disableGlobalKeybindings, enableGlobalKeybindings } from "@/app/store/k
 import { isKeyFor } from "@/app/keybindings";
 import { SearchIcon } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { Modal } from "@/element/modal";
 import { createCommandSearch } from "./command-palette-search";
 import { usePaletteAgents } from "./palette-agents";
@@ -350,21 +351,21 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
             paintFirst
             lockPage={false}
             panelClass="command-palette-panel"
-            ariaLabel="Command palette"
+            ariaLabel={t("commandPalette.aria")}
         >
-            <div class="command-palette-container" onKeyDown={handleKeyDown}>
+            <div class="command-palette-container" data-theme-scope ref={(el) => setThemeScopeActive(el, true)} onKeyDown={handleKeyDown}>
                 <div class="command-palette-input-row">
                     <SearchIcon />
                     <input
                         ref={inputRef}
-                        class="command-palette-input" aria-label="Search commands and agents" data-raw-text-field="the command palette's search line: it owns the arrow, Enter and Escape keys of the list below it, not a form field"
+                        class="command-palette-input" aria-label={t("commandPalette.searchAria")} data-raw-text-field="the command palette's search line: it owns the arrow, Enter and Escape keys of the list below it, not a form field"
                         type="text"
                         role="combobox"
                         aria-expanded={true}
                         aria-controls={listId}
                         aria-autocomplete="list"
                         aria-activedescendant={filtered().length > 0 ? optionId(clampedIdx()) : undefined}
-                        placeholder="Search commands and agents"
+                        placeholder={t("commandPalette.placeholder")}
                         value={query()}
                         onInput={handleInput}
                         autocomplete="off"
@@ -385,7 +386,7 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
                 />
                 <Show when={filtered().length === 0}>
                     <div class="command-palette-empty" role="status">
-                        Nothing matches "{query()}"
+                        {t("commandPalette.empty", { query: query() })}
                     </div>
                 </Show>
             </div>

@@ -322,8 +322,8 @@ fn notice_words(notice: &str, shown: &str) -> (String, &'static str) {
             "The page loads if the site accepts it. If the site refuses it you are told, and nothing else is tried",
         ),
         "auth_refused" => (
-            format!("{shown} refused the saved sign-in"),
-            "The saved password is probably out of date. Nothing was changed or deleted and the page shows the site's own 401. Tell the person to update that sign-in in Vault",
+            format!("{shown} refused the saved sign-in (refused by the site)"),
+            "The saved password is probably out of date. The Vault marks that sign-in as refused and does not offer it again, so the person is not asked about it again; nothing was deleted and the page shows the site's own 401. Do not load the page again with it: tell the person to save a new password for that sign-in in Vault",
         ),
         "auth_denied" => (
             format!("the person did not approve using the saved sign-in for {shown}"),
@@ -593,7 +593,7 @@ mod tests {
         assert!(what.contains(site) && what.contains("approve") && why.contains("never see"), "{what} / {why}");
         assert!(notice_words("auth_answered", site).0.contains("saved sign-in was used"));
         let (what, why) = notice_words("auth_refused", site);
-        assert!(what.contains("refused") && why.contains("out of date") && why.contains("Nothing was changed"), "{what} / {why}");
+        assert!(what.contains("refused") && why.contains("out of date") && why.contains("marks that sign-in as refused") && why.contains("nothing was deleted"), "{what} / {why}");
         assert!(notice_words("auth_denied", site).0.contains("did not approve"));
         assert_eq!(notice_decision("auth_answered"), "answered");
         assert_eq!(notice_decision("auth_waiting_approval"), "waiting");

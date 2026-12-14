@@ -127,3 +127,25 @@ async fn a_message_sent_while_the_pane_has_no_controller_is_held_until_it_regist
     assert!(outcomes.contains(&("req-new".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
     assert_eq!(t.deliveries.lock().unwrap().len(), 1);
 }
+
+/// An urgent resend that was itself held (its pane had no controller) lands through the replay: the copies it replaced are told then.
+#[tokio::test]
+async fn a_held_urgent_resend_that_is_replayed_tells_the_senders_of_the_copies_it_replaced() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
+    let t = starting_agent();
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-resend"), "req-resend".to_string(), agentmux_common::time::now_ms());
+    row.target_uid = t.uid.clone();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    tell_when_resent("req-resend", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into() }]);
+
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.iter().all(|(id, _)| id != "req-resend"), "not tried without a controller: {outcomes:?}");
+    assert_eq!(take_waiting("req-resend").len(), 1, "still owed while the resend has not landed");
+    tell_when_resent("req-resend", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into() }]);
+
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.contains(&("req-resend".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
+    assert_eq!(take_waiting("req-resend"), vec![], "told when the resend landed");
+}

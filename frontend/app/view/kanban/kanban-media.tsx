@@ -7,6 +7,7 @@
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 
 import { Button, Pill } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { fetchMediaBlob, INLINE_IMAGE_MAX_BYTES } from "@/app/element/local-media";
 import { MarkdownImg, openMediaInEditor } from "@/app/element/markdown-media";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
@@ -63,7 +64,7 @@ function Thumb(props: { p: KanbanMediaPreview }): JSX.Element {
             density="compact"
             tone="quiet"
             class={props.p.kind === "recording" ? "kanban-media__thumb kanban-media__thumb--recording" : "kanban-media__thumb"}
-            title={props.p.kind === "recording" ? "Recording" : "Screenshot"}
+            title={props.p.kind === "recording" ? t("kanbanBoard.media.recording") : t("kanbanBoard.media.screenshot")}
             onClick={(e) => {
                 e.stopPropagation();
                 if (props.p.path) openMediaInEditor(props.p.path);
@@ -110,7 +111,7 @@ export function DrawerMedia(props: {
     return (
         <Show when={shown()}>
             <section class="kanban-drawer__section">
-                <h4>Media</h4>
+                <h4>{t("kanbanBoard.media.title")}</h4>
                 <label class="kanban-media__flag">
                     <input
                         type="checkbox"
@@ -118,7 +119,7 @@ export function DrawerMedia(props: {
                         disabled={props.busy}
                         onChange={(e) => void props.onAct({ action: "ui_change", ui_change: e.currentTarget.checked })}
                     />
-                    Changes the UI (handing it in for review needs screenshots or a recording)
+                    {t("kanbanBoard.media.changesUi")}
                 </label>
                 <Show when={noMediaWords(props.task)}>{(words) => <p class="warden-manager-dim">{words()}</p>}</Show>
                 <div class="kanban-media__grid">
@@ -130,13 +131,23 @@ export function DrawerMedia(props: {
                                     <div class="kanban-media__removed">
                                         <div class="kanban-media__name">{item.name}</div>
                                         <div>
-                                            removed{item.removed_by ? ` by ${item.removed_by}` : ""}, {formatAge(Math.max(0, props.now - (item.removed_at ?? 0)))} ago
+                                            {item.removed_by
+                                                ? t("kanbanBoard.media.removedBy", {
+                                                      who: item.removed_by,
+                                                      age: formatAge(Math.max(0, props.now - (item.removed_at ?? 0))),
+                                                  })
+                                                : t("kanbanBoard.media.removed", {
+                                                      age: formatAge(Math.max(0, props.now - (item.removed_at ?? 0))),
+                                                  })}
                                         </div>
                                         <Show when={item.caption}>
                                             <div class="warden-manager-dim">{item.caption}</div>
                                         </Show>
                                         <div class="warden-manager-dim">
-                                            attached by {item.attached_by || "an agent"}, attempt {item.attempt}
+                                            {t("kanbanBoard.media.attachedBy", {
+                                                who: item.attached_by || t("kanbanBoard.media.anAgent"),
+                                                attempt: String(item.attempt),
+                                            })}
                                         </div>
                                     </div>
                                 </Show>
@@ -152,12 +163,15 @@ export function DrawerMedia(props: {
                                         <div>{item.caption}</div>
                                     </Show>
                                     <div class="warden-manager-dim">
-                                        {item.attached_by || "an agent"}, attempt {item.attempt},{" "}
-                                        {formatAge(Math.max(0, props.now - item.at))} ago
+                                        {t("kanbanBoard.media.attachedAgo", {
+                                            who: item.attached_by || t("kanbanBoard.media.anAgent"),
+                                            attempt: String(item.attempt),
+                                            age: formatAge(Math.max(0, props.now - item.at)),
+                                        })}
                                     </div>
                                     <div class="kanban-drawer__row">
                                         <Button density="compact" tone="quiet" icon="up-right-from-square" onClick={() => openMediaInEditor(item.path)}>
-                                            Open
+                                            {t("kanban.drawer.open")}
                                         </Button>
                                         <Button
                                             density="compact"
@@ -166,7 +180,7 @@ export function DrawerMedia(props: {
                                             disabled={props.busy}
                                             onClick={() => props.onAct({ action: "media_remove", media_id: item.id })}
                                         >
-                                            Remove
+                                            {t("kanbanBoard.media.remove")}
                                         </Button>
                                     </div>
                                 </figcaption>

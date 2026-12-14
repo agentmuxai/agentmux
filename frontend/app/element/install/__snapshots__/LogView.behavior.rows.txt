@@ -3,7 +3,7 @@ createFollowScroll pin,loadOlder,hasOlderHistory,loadingOlder,transition
 ResizeObserver observe
 -- three lines
 <div>
-  <div class="install-log" role="log" aria-label="Install output" tabindex="0">
+  <div class="install-log" role="log" tabindex="0" aria-label="Install output">
     <div class="install-log-spacer" style="height: 64px;">
       <div class="install-log-window" style="transform: translateY(0px);">
         <div class="install-log-line" data-tone="normal">
@@ -19,7 +19,7 @@ ResizeObserver observe
 requestAnimationFrame
 -- four earlier lines trimmed
 <div>
-  <div class="install-log" role="log" aria-label="Install output" tabindex="0">
+  <div class="install-log" role="log" tabindex="0" aria-label="Install output">
     <div class="install-log-spacer" style="height: 80px;">
       <div class="install-log-window" style="transform: translateY(0px);">
         <div class="install-log-line" data-tone="marker">

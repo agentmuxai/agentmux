@@ -15,18 +15,20 @@ use super::definition::{PortableDefinition, RouteChoice};
 use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
-use crate::backend::bundle_conversation::{conversations, render};
+use crate::backend::bundle_conversation::{compact_ndjson, conversations, line_start_at_or_after, read_live, read_segment, render, SEGMENT_BYTES};
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::agent_cli_source::{AgentCliSource, CLI_SOURCE_SYSTEM};
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
 use crate::backend::transcript::withhold;
 
-/// The most raw conversation a saved file takes until the store's compact form is the only form (decision 12): the
-/// newest sessions that fit. A session that does not fit is left out and said so.
-pub const MAX_HISTORY_RAW_BYTES: i64 = 200 << 20;
 /// The most of the readable conversation file.
 const MAX_TRANSCRIPT_BYTES: usize = 20 << 20;
+/// The least of a session that is worth carrying as its newest part; a smaller room is left unused.
+const MIN_TAIL_BYTES: i64 = 1 << 20;
+/// What the archive keeps free beyond the conversation: the readable file, the continuity state, the manifest.
+const HISTORY_RESERVE_BYTES: u64 = 64 << 20;
 
 /// What to put in.
 #[derive(Debug, Clone)]
@@ -70,6 +72,19 @@ pub fn build<W: Write + Seek>(
     limits: Limits,
     signer: Option<Signer<'_>>,
 ) -> Result<(Report, W), ArchiveError> {
+    build_in_pieces(out, def, inputs, opts, limits, signer, SEGMENT_BYTES)
+}
+
+/// [`build`] with the size of one piece of a long conversation named (a test makes it small).
+pub(crate) fn build_in_pieces<W: Write + Seek>(
+    out: W,
+    def: &AgentDefinition,
+    inputs: &Inputs<'_>,
+    opts: &Options,
+    limits: Limits,
+    signer: Option<Signer<'_>>,
+    piece: i64,
+) -> Result<(Report, W), ArchiveError> {
     let mut w = ArchiveWriter::new(out, limits);
     let mut warnings = Vec::new();
 
@@ -92,7 +107,7 @@ pub fn build<W: Write + Seek>(
     w.add_bytes("agent.json", &portable.to_json()?)?;
 
     let memory_files = if opts.memory { add_memory(&mut w, def, inputs, opts, &mut warnings)? } else { 0 };
-    let sessions = if opts.history { add_history(&mut w, def, inputs, opts, &mut warnings)? } else { 0 };
+    let sessions = if opts.history { add_history(&mut w, def, inputs, opts, (limits, piece), &mut warnings)? } else { 0 };
 
     let info = AgentInfo { uid: def.id.clone(), name: def.name.clone(), slug: def.slug.clone() };
     let source = Source { instance_id: opts.instance_id.clone(), host_hint: opts.host_hint.clone(), app_version: opts.app_version.clone(), os: std::env::consts::OS.to_string() };
@@ -129,33 +144,80 @@ fn add_memory<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, 
     Ok(count)
 }
 
-fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
+fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, (limits, piece): (Limits, i64), warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
     let Some(store) = inputs.transcripts else {
         warnings.push("this install has no history store, so no conversation is saved".to_string());
         return Ok(0);
     };
-    let found = conversations(store, &def.id).map_err(|e| ArchiveError::Io(e.to_string()))?;
-    let mut taken = 0i64;
-    let mut kept = Vec::new();
+    let io = |e: StoreError| ArchiveError::Io(e.to_string());
+    let found = conversations(store, &def.id).map_err(io)?;
+    // What the archive can still take, less what the readable file, the continuity state and the signature need. The whole
+    // conversation goes in unless the archive's own ceiling stops it, and then the newest part does, said in the warnings.
+    let mut room = limits.max_total_bytes.saturating_sub(w.total_bytes()).saturating_sub(HISTORY_RESERVE_BYTES) as i64;
+    // One piece of a session is in memory at a time: it is rendered, written to the file and turned into its readable piece
+    // (the newest piece only, for a long one), and dropped before the next is read.
+    let mut pieces: Vec<String> = Vec::new();
+    let mut carried = 0usize;
     for conv in found {
-        if taken + conv.size > MAX_HISTORY_RAW_BYTES {
-            warnings.push(format!("{} ({} MiB) was left out: a saved file holds the newest {} MiB of a conversation until its history is kept in the compact form only", conv.path, conv.size >> 20, MAX_HISTORY_RAW_BYTES >> 20));
+        let title = format!("Conversation of {} ({})", def.name, conv.path.trim_start_matches("history/").trim_end_matches(".jsonl"));
+        if conv.size <= piece {
+            if conv.size > room {
+                warnings.push(format!("{} ({} MiB) was left out: the file holds at most {} GiB, newest conversations first", conv.path, conv.size >> 20, limits.max_total_bytes >> 30));
+                continue;
+            }
+            let mut compact = render(store, &conv.zone).map_err(io)?;
+            if opts.scrub_shape {
+                compact = scrub_lines(compact);
+            }
+            room -= compact.len() as i64;
+            w.add_bytes(&conv.path, compact.as_bytes())?;
+            pieces.push(transcript_md::render(&title, &compact));
+            carried += 1;
             continue;
         }
-        taken += conv.size;
-        kept.push(conv);
-    }
-    // One session is in memory at a time: it is rendered, written to the file and turned into its readable piece, and
-    // the session is dropped before the next is read. The pieces are small.
-    let mut pieces: Vec<String> = Vec::new();
-    for conv in &kept {
-        let mut compact = render(store, &conv.zone).map_err(|e| ArchiveError::Io(e.to_string()))?;
-        if opts.scrub_shape {
-            compact = scrub_lines(compact);
+        // A long conversation goes in parts of one piece each, oldest first, whole lines, nothing cut inside a line. Its lines
+        // are the store's own (a piece cannot tell a reply's fragments from a message cut by the piece's end), so they are
+        // not compacted again here; the store already holds the compact form.
+        if room < MIN_TAIL_BYTES {
+            warnings.push(format!("{} ({} MiB) was left out: the file holds at most {} GiB, newest conversations first", conv.path, conv.size >> 20, limits.max_total_bytes >> 30));
+            continue;
         }
-        w.add_bytes(&conv.path, compact.as_bytes())?;
-        let title = format!("Conversation of {} ({})", def.name, conv.path.trim_start_matches("history/").trim_end_matches(".jsonl"));
-        pieces.push(transcript_md::render(&title, &compact));
+        let skip = (conv.size - room).max(0);
+        let mut at = line_start_at_or_after(store, &conv.zone, skip).map_err(io)?;
+        if skip > 0 {
+            warnings.push(format!("{} ({} MiB) is carried as its newest {} MiB: the file holds at most {} GiB, so the earlier part of it stays where it was", conv.path, conv.size >> 20, (conv.size - at) >> 20, limits.max_total_bytes >> 30));
+        }
+        let base = conv.path.trim_end_matches(".jsonl").to_string();
+        let mut index = 0u32;
+        loop {
+            let seg = read_segment(store, &conv.zone, at, piece).map_err(io)?;
+            if seg.bytes.is_empty() {
+                break;
+            }
+            at = seg.next;
+            let last = at >= seg.size;
+            let mut text = withhold::text(&String::from_utf8_lossy(&seg.bytes)).into_owned();
+            drop(seg);
+            if last {
+                // A reply in progress, kept as the one interrupted line the store would make of it.
+                let live = read_live(store, &conv.zone).map_err(io)?;
+                if !live.is_empty() {
+                    text.push_str(&compact_ndjson(b"", &live));
+                }
+            }
+            if opts.scrub_shape {
+                text = scrub_lines(text);
+            }
+            index += 1;
+            room -= text.len() as i64;
+            w.add_bytes(&format!("{base}.part-{index:04}.jsonl"), text.as_bytes())?;
+            if last {
+                pieces.push(transcript_md::render(&title, &compact_ndjson(text.as_bytes(), b"")));
+            }
+        }
+        if index > 0 {
+            carried += 1;
+        }
     }
     // The readable file keeps the newest sessions: they are what a fresh thread needs most. The budget is filled from the
     // newest, each piece is checked before it is added, and the kept pieces are written oldest first.
@@ -175,7 +237,7 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
             w.add_bytes("history/continuity.state.jsonl", text.as_bytes())?;
         }
     }
-    Ok(kept.len())
+    Ok(carried)
 }
 
 /// Text from the store or a memory file with the values srv holds secret withheld, and, for a saved file, every

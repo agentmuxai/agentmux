@@ -87,6 +87,9 @@ pub struct Peer {
     pub seal_pub: [u8; 32],
     pub seal_pub_b64: String,
     pub seal_sig_b64: String,
+    /// Whether it proved, in its hello or accept, that it holds the same account as this machine (`person::account_proof`). Its person id alone
+    /// proves nothing: that is announced to the whole network.
+    pub same_account: bool,
 }
 
 /// Why a call did nothing. `reason` is a sentence the person can read.
@@ -159,6 +162,8 @@ pub struct Summary {
     pub person_id: String,
     pub name: String,
     pub host: String,
+    /// The other machine proved it holds this machine's account (see `Peer::same_account`).
+    pub same_account: bool,
     pub mode: CodeMode,
     pub code: Option<String>,
     pub tries_left: u8,
@@ -176,6 +181,7 @@ impl Session {
             _ => false,
         };
         let (person_id, name, host) = self.peer.as_ref().map(|p| (p.person_id.clone(), p.name.clone(), p.host.clone())).unwrap_or_default();
+        let same_account = self.peer.as_ref().is_some_and(|p| p.same_account);
         Summary {
             sid: self.sid.clone(),
             role: self.role,
@@ -184,6 +190,7 @@ impl Session {
             person_id,
             name,
             host,
+            same_account,
             mode: self.mode,
             code: if shown { self.code.clone() } else { None },
             tries_left: MAX_WRONG.saturating_sub(self.wrong),
@@ -595,7 +602,7 @@ mod tests {
     }
 
     fn peer(id: &str) -> Peer {
-        Peer { install_id: id.into(), key: KEY_THEM, person_id: "loc:p".into(), name: "Pat".into(), host: "pat-laptop".into(), seal_pub: [3; 32], seal_pub_b64: String::new(), seal_sig_b64: String::new() }
+        Peer { install_id: id.into(), key: KEY_THEM, person_id: "loc:p".into(), name: "Pat".into(), host: "pat-laptop".into(), seal_pub: [3; 32], seal_pub_b64: String::new(), seal_sig_b64: String::new(), same_account: false }
     }
 
     fn ip(n: u8) -> Option<IpAddr> {

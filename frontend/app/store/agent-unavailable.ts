@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Whether an agent can't start a turn, and the words for it: out of quota until a
- * reset, or signed out. srv derives these as the `limited` and `signed_out` states
- * (`agent_state.rs`); a pane's own renderer gets the same answer from the failure
- * srv stored on its block (`agent:last_failure`), by the same rule, so a Swarm row
- * needs no call for it.
+ * Whether an agent can't start a turn: out of quota until a reset, or signed out. srv derives these as
+ * the `limited` and `signed_out` states (`agent_state.rs`); a pane's own renderer gets the same answer
+ * from the failure srv stored on its block (`agent:last_failure`), by the same rule, so a Swarm row
+ * needs no call for it. The words for it are the unavailable panel's projection
+ * (`view/agent/unavailable/unavailable-projection.ts`), so every surface says the same thing.
  * docs/specs/SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §3.2, §4.4.
  */
 
@@ -87,28 +87,4 @@ export function formatResetTime(resetsAtMs: number, now: number): string {
         return `${reset.toLocaleDateString(undefined, { weekday: "short" })} ${clock(reset)}`;
     }
     return `${reset.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${clock(reset)}`;
-}
-
-/** The chip's words: `Out of quota · until Sun 7 PM`, `Out of quota`, `Signed out`. */
-export function unavailableChipText(u: AgentUnavailable, now: number): string {
-    if (u.reason === "signed_out") return "Signed out";
-    if (u.routeCredits) return "Route out of credits";
-    return u.resetsAtMs ? `Out of quota · until ${formatResetTime(u.resetsAtMs, now)}` : "Out of quota";
-}
-
-/** The row line's words: `Out of quota until Sun 7 PM`, `Needs sign-in`. */
-export function unavailableLineText(u: AgentUnavailable, now: number): string {
-    if (u.reason === "signed_out") return "Needs sign-in";
-    if (u.routeCredits) return "Route out of credits";
-    return u.resetsAtMs ? `Out of quota until ${formatResetTime(u.resetsAtMs, now)}` : "Out of quota";
-}
-
-/** The chip's tooltip: what the state means for what the agent can do. */
-export function unavailableTitle(u: AgentUnavailable): string {
-    if (u.reason === "signed_out") return "Sign-in was refused. The agent can't run until it is signed in again.";
-    if (u.routeCredits) {
-        return "The model route this agent uses has no credits left (HTTP 402), so every agent on it waits. Add credits to the route's key in the provider's account; a message tries the route again every few minutes.";
-    }
-    const window = u.limitWindow ? ` (${u.limitWindow.replace(/_/g, " ")} limit)` : "";
-    return `This agent's plan is out of quota${window}. Messages to it are held until the limit lifts or it moves to another account.`;
 }

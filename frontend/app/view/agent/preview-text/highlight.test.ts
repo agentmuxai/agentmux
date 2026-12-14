@@ -6,7 +6,7 @@
  * theme was used and a Read or Edit preview on a light pane had near-white punctuation and names.
  */
 import { describe, expect, it } from "vitest";
-import { highlightDoc, SHIKI_THEMES } from "./highlight";
+import { highlightDoc, sameTokens, SHIKI_THEMES, type CodeToken } from "./highlight";
 import type { PreviewDoc } from "./types";
 
 const doc = (kind: "code" | "diff", lines: PreviewDoc["lines"]): PreviewDoc => ({ kind, lang: "rust", lines });
@@ -47,5 +47,36 @@ describe("highlighting a preview", () => {
         );
         expect(tokens).toHaveLength(2);
         expect(tokens!.every((l) => (l ?? []).some((r) => r.vars?.["--shiki-light"]))).toBe(true);
+    });
+
+    it("gives the lines that did not change the same runs from a whole-doc tokenization", async () => {
+        const before = await highlightDoc(doc("code", [{ text: "let a = 1;" }, { text: "let b = a + 1;" }]));
+        const after = await highlightDoc(
+            doc("code", [{ text: "let a = 1;" }, { text: "let b = a + 1;" }, { text: "let c = b + 1;" }])
+        );
+        expect(sameTokens(before![0], after![0])).toBe(true);
+        expect(sameTokens(before![1], after![1])).toBe(true);
+        expect(sameTokens(before![0], after![1])).toBe(false);
+    });
+});
+
+describe("sameTokens", () => {
+    const run = (content: string, vars?: Record<string, string>): CodeToken => (vars ? { content, vars } : { content });
+
+    it("is true for the same runs, even as new objects", () => {
+        expect(sameTokens(null, null)).toBe(true);
+        expect(sameTokens([run("a"), run("b")], [run("a"), run("b")])).toBe(true);
+        expect(sameTokens([run("a", { "--shiki-dark": "#111" })], [run("a", { "--shiki-dark": "#111" })])).toBe(true);
+    });
+
+    it("is false when a run's text, colour, weight or count differs", () => {
+        expect(sameTokens([run("a")], [run("a"), run("b")])).toBe(false);
+        expect(sameTokens([run("a")], [run("b")])).toBe(false);
+        expect(sameTokens([run("a", { "--shiki-dark": "#111" })], [run("a", { "--shiki-dark": "#222" })])).toBe(false);
+        expect(sameTokens([run("a", { "--shiki-dark": "#111", "--shiki-bold": "1" })], [run("a", { "--shiki-dark": "#111" })])).toBe(
+            false
+        );
+        expect(sameTokens([run("a", { "--shiki-dark": "#111" })], [run("a")])).toBe(false);
+        expect(sameTokens([run("a")], null)).toBe(false);
     });
 });

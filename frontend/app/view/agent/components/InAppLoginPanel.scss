@@ -88,6 +88,21 @@
     color: var(--secondary-text-color);
 }
 
+// The device code to enter on the sign-in page: large and spaced so it reads at a glance and copies whole.
+.in-app-login-device-code {
+    display: block;
+    flex: 1 1 auto;
+    padding: var(--space-2) var(--space-3);
+    background-color: var(--tint-2);
+    border: 1px solid var(--border-color);
+    color: var(--main-text-color);
+    font-family: var(--font-mono);
+    font-size: var(--text-base);
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    user-select: all;
+}
+
 // The captured OAuth URL — this IS the backup link a user copies when the
 // browser didn't open, so it must be fully readable, not hidden behind a
 // hover tooltip. Wraps across lines (a 500-char state= query string can run

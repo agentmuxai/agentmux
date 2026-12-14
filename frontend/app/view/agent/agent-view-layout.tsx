@@ -8,6 +8,7 @@
  * reads the hook groups the view built.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { resolveContextMenuRegion } from "@/app/block/context-menu-region";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { isStopping, isWorking, type AgentPaneState } from "@/app/store/agent-pane-state/types";
@@ -31,7 +32,6 @@ import { AgentBottomPanels } from "./components/AgentBottomPanels";
 import { AgentComposerStrip } from "./components/AgentComposerStrip";
 import { AgentComposerRegion, AgentTranscriptRegion, AgentViewPopoverHost } from "./components/AgentPaneRegions";
 import { AgentModelUndoneCard } from "./components/AgentModelUndoneCard";
-import { AgentSpendCard } from "./components/AgentSpendCard";
 import { AgentPreparingRow } from "./components/AgentPreparingRow";
 import { AgentProgressBar } from "./components/AgentProgressBar";
 import { AgentFindBandItem } from "./components/AgentFindBandItem";
@@ -41,7 +41,7 @@ import { createMessagesPanelControls, MessagesPanelContext } from "./messages/me
 import { MessagesPanel } from "./messages/MessagesPanel";
 import { compactThenSwitch } from "./compact-then-switch";
 import { dismissModelUndone, readModelUndone, type ModelUndone } from "./model-undone";
-import { createSpendCards, dismissSpendStopped, resetSpendToday, setSpendCap } from "./spend-stopped";
+import { spendWarningText } from "./spend-stopped";
 import { openOrFocusHistoryTab } from "./open-history-tab";
 import { latestCompaction } from "./components/compaction-hover";
 import { countImages } from "./components/runtime-dropup-routes";
@@ -84,7 +84,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
         const sel = window.getSelection()?.toString();
         if (!sel) return;
         e.preventDefault();
-        showCopyContextMenu([{ label: "Copy", value: sel }], e);
+        showCopyContextMenu([{ label: t("markdownCodeblock.copy"), value: sel }], e);
     };
 
     return (
@@ -265,7 +265,7 @@ function compactThenSwitchFor(
 ): (route: string, modelId: string) => Promise<void> {
     let compacting = false;
     return async (route, modelId) => {
-        if (compacting) throw new Error("A compaction is already running");
+        if (compacting) throw new Error(t("agentViewLayout.compactionRunning"));
         compacting = true;
         try {
             await compactThenSwitch({
@@ -275,13 +275,33 @@ function compactThenSwitchFor(
                 switchTo: async () => {
                     const { failed } = await RpcApi.AgentModelSwitchCommand(TabRpcClient, { blockid: blockId, route, model: modelId, restart: true, fresh: false, handoff: null });
                     // Saved, but a pane that could not restart still runs the old model: the card stays and says so.
-                    if (failed.length > 0) throw new Error(`Saved, but the running pane did not switch: ${failed.join("; ")}`);
+                    if (failed.length > 0) throw new Error(t("agentViewLayout.notSwitched", { failed: failed.join("; ") }));
                 },
             });
             await dismissModelUndone(blockId);
         } finally {
             compacting = false;
         }
+    };
+}
+
+/**
+ * What the composer strip's model menu does that reaches past the strip. "/compact" is deliberately not a registered
+ * SlashCommand (see AgentComposerStrip): it goes through sendWithState for the state it captures before TurnStart. A pane
+ * whose launch stopped at "sign in" has no agent to restart; moved onto a route it needs no sign-in, so it is launched.
+ */
+function stripModelActions(
+    commands: { sendWithState: (text: string) => Promise<void> },
+    compactThenSwitchTo: (route: string, model: string) => Promise<void>,
+    block: () => { meta?: object } | null | undefined,
+    status: { startLaunchFlow: () => Promise<void> }
+) {
+    return {
+        onCompact: () => void commands.sendWithState("/compact"),
+        onCompactThenSwitch: compactThenSwitchTo,
+        onMovedToRoute: () => {
+            if ((block()?.meta as Record<string, unknown> | undefined)?.["agent:launch_blocked"]) void status.startLaunchFlow();
+        },
     };
 }
 
@@ -292,7 +312,6 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
     const { commands, paneBusy } = sending;
     const { account } = failure;
     const compactThenSwitchTo = compactThenSwitchFor(model.blockId, commands, paneModel);
-    const spendCards = createSpendCards(() => block()?.meta);
     return (
         <>
             {/* Login, decisions, questions, queue, recovery banners, activity dock, working row, notices (AgentBottomPanels.tsx). */}
@@ -313,6 +332,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 onCancel={turn.handleCancel}
                 pendingMessages={streams.pendingMessages}
                 failureRow={failure.failureUI.row}
+                unavailable={failure.unavailable}
                 backgroundTasksAtom={streams.backgroundTasksAtom}
                 workingRowVisible={sending.workingRowVisible}
                 workingRowLoading={paneBusy}
@@ -328,14 +348,14 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 onCompactThenSwitch={(card: ModelUndone) => compactThenSwitchTo(card.tried.route, card.tried.model)}
                 onDismiss={() => void dismissModelUndone(model.blockId)}
             />
-            {/* An agent on a model route near or at its daily spend cap (spend-stopped.ts). */}
-            <AgentSpendCard
-                stopped={spendCards.stopped}
-                warning={spendCards.warning}
-                onRaise={(cap) => setSpendCap(model.blockId, cap)}
-                onReset={() => resetSpendToday(model.blockId)}
-                onDismiss={(card) => void dismissSpendStopped(model.blockId, card)}
-            />
+            {/* From 80% of a model route's daily cap: one quiet line. At the cap the unavailable panel says it. */}
+            <Show when={failure.spend.warning()}>
+                {(card) => (
+                    <div class="agent-spend-card agent-spend-card--warning" role="status" data-testid="agent-spend-warning">
+                        <span class="agent-spend-card-title">{spendWarningText(card())}</span>
+                    </div>
+                )}
+            </Show>
 
             {/* The composer status strip: the activity ticker and the Log button (`detailsOpen` is reducer-owned). */}
             <AgentComposerStrip
@@ -363,10 +383,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 providerId={provider()?.id ?? ""}
                 agentMode={meta.agentMode()}
                 compacting={paneModel.state.compacting}
-                // "/compact" is deliberately not a registered SlashCommand (see AgentComposerStrip); it goes through
-                // sendWithState for the state it captures before TurnStart.
-                onCompact={() => void commands.sendWithState("/compact")}
-                onCompactThenSwitch={compactThenSwitchTo}
+                {...stripModelActions(commands, compactThenSwitchTo, block, turn.status)}
                 viewChip={viewChipLabel(shown.viewControls.resolved())}
                 viewOpen={shown.viewControls.popoverOpen()}
                 onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}

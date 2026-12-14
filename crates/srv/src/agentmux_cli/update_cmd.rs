@@ -5,6 +5,7 @@
 //! with none it does the upgrade itself.
 
 use super::*;
+use crate::client::cmd_client;
 
 /// `update`: with a server running, it does the upgrade (it asks the server, which does it and which decides whether this run is
 /// the person's own); without one it does it itself, unless it was run in an agent's terminal (`in_an_agents_terminal`).

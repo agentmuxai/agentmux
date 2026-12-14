@@ -35,7 +35,7 @@ type ForkState =
     // name input expanded; `edited`: the user changed the suggested name, so a click outside no longer dismisses it
     | { kind: "naming"; label: string; loading: boolean; error: string | null; edited?: boolean };
 
-export type SubView = "seat" | "bundles" | "env" | "spend" | "move" | "delete";
+export type SubView = "seat" | "advanced" | "bundles" | "env" | "spend" | "move" | "delete";
 
 export interface RenameState {
     label: string;
@@ -92,7 +92,7 @@ function createRowPanelsState(props: MyAgentsListProps, data: RowPanelsState["da
     const [freshOpen, setFreshOpen] = createSignal<Map<string, string> | null>(null);
     // The panel under a tile (AgentRowPanel): one row's at a time, and the views of one row are
     // alternatives: the actions (the chevron), a rename, a fork name or the already-open choice (a tile
-    // click), and Seat, Bundles, Environment and delete (reached from the actions). Opening one closes
+    // click), and Seat, Advanced, Environment and delete (reached from the actions). Opening one closes
     // the others, on this row and on every other. Like the New Agent panel it stays until it is closed
     // (its X, Esc, or the tile's chevron again), not on an outside click.
     const [openMenuId, setOpenMenuId] = createSignal<string | null>(null);
@@ -330,7 +330,7 @@ function watchEscape(s: RowPanelsState): void {
     });
 }
 
-// Seat, Bundles, Environment and delete are views of the row's panel (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §3
+// Seat, Advanced (its instruction sets), Environment and delete are views of the row's panel (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §3
 // for the seat). Each was a modal over the picker.
 // A change of view is one step: the open id must not be empty in between, or the panel is torn down and
 // built again (and replays its opening) instead of changing its body.
@@ -476,23 +476,23 @@ const handleShutdown = (s: RowPanelsState, row: RecentSessionRow, blockId: strin
 // The actions of the panel's first view.
 function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boolean): RowAction[] {
     const actions: RowAction[] = [
-        { label: "Rename", icon: "pen", onSelect: () => handleRenameOpen(s, row) },
-        ...(withDuplicate ? [{ label: "Duplicate", icon: "clone", onSelect: () => handleDuplicate(s, row) }] : []),
-        { label: "View History", icon: "clock-rotate-left", onSelect: () => handleViewHistory(s, row) },
+        { label: t("myAgentsRow.subtitleRename"), icon: "pen", onSelect: () => handleRenameOpen(s, row) },
+        ...(withDuplicate ? [{ label: t("myAgentsRow.duplicate"), icon: "clone", onSelect: () => handleDuplicate(s, row) }] : []),
+        { label: t("myAgentsRow.viewHistory"), icon: "clock-rotate-left", onSelect: () => handleViewHistory(s, row) },
         {
-            label: "Seat…",
+            label: t("agentBodyMenu.seat"),
             icon: "chair",
             testId: "agent-my-agents-seat",
             onSelect: () => openSubView(s, row, "seat"),
         },
         {
-            label: "Bundles…",
-            icon: "layer-group",
-            testId: "agent-my-agents-bundles",
-            onSelect: () => openSubView(s, row, "bundles"),
+            label: t("myAgentsRow.advanced"),
+            icon: "sliders",
+            testId: "agent-my-agents-advanced",
+            onSelect: () => openSubView(s, row, "advanced"),
         },
         {
-            label: "Environment…",
+            label: t("myAgentsRow.environment"),
             icon: "terminal",
             testId: "agent-my-agents-env",
             onSelect: () => openSubView(s, row, "env"),
@@ -515,13 +515,13 @@ function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boo
     const blockId = shutdownBlock(s, row);
     if (blockId)
         actions.push({
-            label: "Shut down",
+            label: t("paneClose.shutDown"),
             icon: "power-off",
             testId: "agent-my-agents-shutdown",
             onSelect: () => handleShutdown(s, row, blockId),
         });
     actions.push({
-        label: "Delete",
+        label: t("myAgentsRow.subtitleDelete"),
         icon: "trash-can",
         testId: "agent-my-agents-delete",
         tone: "danger",
@@ -533,7 +533,7 @@ function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boo
 function notifyDeleteFailed(row: RecentSessionRow, e: unknown): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Delete failed",
+        title: t("myAgentsRow.deleteFailed"),
         message: e instanceof Error ? e.message : String(e),
         timestamp: new Date().toISOString(),
         type: "error",
@@ -584,12 +584,8 @@ async function closeAgentPanes(row: RecentSessionRow): Promise<string[]> {
 function notifyPanesStayedOpen(row: RecentSessionRow, failedBlockIds: string[]): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Agent deleted, but a pane stayed open",
-        message:
-            `${failedBlockIds.length} pane${failedBlockIds.length === 1 ? "" : "s"} for ` +
-            `${row.instance_name || row.definition_name} could not be closed and ` +
-            `${failedBlockIds.length === 1 ? "is" : "are"} now running against a deleted ` +
-            `agent. Close ${failedBlockIds.length === 1 ? "it" : "them"} manually.`,
+        title: t("myAgentsRow.paneStayedOpen"),
+        message: t("myAgentsRow.panesNotClosed", { count: failedBlockIds.length, name: row.instance_name || row.definition_name }),
         timestamp: new Date().toISOString(),
         type: "error",
         expiration: Date.now() + 12000,
@@ -648,6 +644,7 @@ export function createRowPanels(
         isRowExpanded: (definitionId: string): boolean => isRowExpanded(s, definitionId),
         toggleRowPanel: (row: RecentSessionRow): void => toggleRowPanel(s, row),
         subView: s.subView,
+        openSubView: (row: RecentSessionRow, kind: SubView): void => openSubView(s, row, kind),
         seatFormOf: (id: string): SeatForm => seatFormOf(s, id),
         envDraftOf: (id: string): EnvDraft => envDraftOf(s, id),
         setOpenMenuId: s.setOpenMenuId,

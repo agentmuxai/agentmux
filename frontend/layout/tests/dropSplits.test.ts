@@ -22,7 +22,7 @@ const subject: DropSubject = { targetId: "t", draggedId: "n", foreignNode: forei
 
 const INNER = [DropDirection.Top, DropDirection.Right, DropDirection.Bottom, DropDirection.Left];
 const OUTER = [DropDirection.OuterTop, DropDirection.OuterRight, DropDirection.OuterBottom, DropDirection.OuterLeft];
-const NO_SPLIT = [DropDirection.Center, DropDirection.WideTop, DropDirection.WideCenter, DropDirection.WideBottom, undefined];
+const NO_SPLIT = [DropDirection.Center, DropDirection.WideTop, DropDirection.WideCenter, DropDirection.WideBottom, DropDirection.WideLeft, DropDirection.WideRight, undefined];
 
 describe("the split the page shows for a pane that is not in the tree", () => {
     const half = (type: LayoutTreeActionType, position: "before" | "after") => ({

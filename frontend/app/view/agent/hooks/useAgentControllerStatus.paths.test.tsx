@@ -32,9 +32,13 @@ const hub = vi.hoisted(() => ({
     setMeta: vi.fn(),
     accountSwitch: vi.fn(),
     notifyLinksChanged: vi.fn(),
+    menus: [] as { label?: string; type?: string; click?: () => void }[][],
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({}));
+vi.mock("@/app/store/contextmenu", () => ({
+    ContextMenuModel: { showContextMenu: (items: { label?: string }[]) => hub.menus.push(items) },
+}));
 vi.mock("@/app/store/global", () => ({
     getApi: () => ({}),
     getBlockMetaKeyAtom: (blockId: string, key: string) => () => hub.meta[`${blockId}|${key}`],
@@ -391,6 +395,120 @@ describe("the pane's own login", () => {
         });
     });
 
+    describe("a harness with several sign-ins (Pi)", () => {
+        const pi = (): Prov =>
+            claude({
+                id: "pi",
+                loginChoices: [
+                    { id: "anthropic", label: "Claude", program: "pi", loginArgs: ["auth", "login", "--no-browser", "anthropic"], checkArgs: ["auth", "check", "--provider", "anthropic"] },
+                    { id: "openai-codex", label: "ChatGPT (Codex)", program: "pi", loginArgs: ["auth", "login", "--no-browser", "openai-codex"], checkArgs: ["auth", "check", "--provider", "openai-codex"] },
+                ],
+                headlessLoginUrlUnsupported: true,
+            });
+        const click = { clientX: 4, clientY: 5 } as MouseEvent;
+
+        it("opens a menu of its sign-ins at the click, and starts none until one is picked", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(hub.menus[0].map((i) => i.label ?? i.type)).toEqual(["Claude", "ChatGPT (Codex)", "separator", "Other providers, in the Pi window"]);
+            });
+        });
+
+        it("signs in with the pick: the pi program beside the harness, its arguments, link capture on", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            setMeta("cmd", "/cli/bin/pi-acp");
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][0].click!();
+                await flush();
+                const a = loginArgs();
+                expect(a.cliPath).toBe("/cli/bin/pi");
+                expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "login", "--no-browser", "anthropic"], requiresLoginTty: true });
+                expect(a.skipTier1).toBe(false);
+            });
+        });
+
+        it("runs the harness's own terminal login for 'other providers', and asks nothing with no click to anchor on", async () => {
+            hub.provider = pi();
+            hub.menus.length = 0;
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][3].click!();
+                await flush();
+                expect(loginArgs().skipTier1).toBe(true);
+                hub.logInAndConfirm.mockClear();
+                await status.relogin();
+                expect(hub.menus).toHaveLength(1);
+                expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+            });
+        });
+    });
+
+    it("a harness with one in-app sign-in (Hermes) runs it at \"Log in\", with no menu", async () => {
+        hub.provider = claude({
+            id: "hermes",
+            loginChoices: [{ id: "nous", label: "Nous Portal", program: "hermes", loginArgs: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], checkArgs: ["auth", "status", "nous"] }],
+            authLoginCommand: ["setup", "--portal"],
+            headlessLoginUrlUnsupported: true,
+        });
+        hub.menus.length = 0;
+        setMeta("cmd", "/cli/venv/bin/hermes");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.relogin({ event: { clientX: 4, clientY: 5 } as MouseEvent });
+            expect(hub.menus).toHaveLength(0);
+            const a = loginArgs();
+            expect(a.cliPath).toBe("/cli/venv/bin/hermes");
+            expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], authCheckCommand: ["auth", "status", "nous"], requiresLoginTty: true });
+            expect(a.skipTier1).toBe(false);
+            // "Login via terminal" is still the whole setup, in a terminal.
+            hub.logInAndConfirm.mockClear();
+            await status.loginViaTerminal({ retryAfterLogin: false });
+            expect(loginArgs().skipTier1).toBe(true);
+            expect(loginArgs().provider).toMatchObject({ authLoginCommand: ["setup", "--portal"] });
+        });
+    });
+
+    it("a container Hermes agent's Log in runs in its container: this computer's CLI is not resolved, and the pane is named", async () => {
+        hub.provider = claude({
+            id: "hermes",
+            cliCommand: "hermes",
+            signInInContainer: true,
+            loginChoices: [{ id: "nous", label: "Nous Portal", program: "hermes", loginArgs: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], checkArgs: ["auth", "status", "nous"] }],
+            authLoginCommand: ["setup", "--portal"],
+            headlessLoginUrlUnsupported: true,
+        });
+        setMeta("cmd", undefined);
+        setMeta("agentMode", "container");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.relogin();
+            expect(hub.resolveProviderCli).not.toHaveBeenCalled();
+            expect(loginArgs().containerBlockId).toBe(BLOCK);
+            expect(loginArgs().skipTier1).toBe(false);
+            // The terminal is a window of this computer: it stays the host's, whatever the agent is.
+            hub.logInAndConfirm.mockClear();
+            await status.loginViaTerminal({ retryAfterLogin: false });
+            expect(loginArgs().containerBlockId).toBeUndefined();
+            expect(loginArgs().skipTier1).toBe(true);
+        });
+        setMeta("agentMode", undefined);
+        // A host agent's sign-in is never run in a container.
+        hub.logInAndConfirm.mockClear();
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.relogin();
+            expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
     it("opens the login window for the pane's provider", async () => {
         await inRoot(async () => {
             const { status } = mk();
@@ -423,6 +541,30 @@ describe("the pane's own login", () => {
         expect(phases[1]).toMatchObject({ kind: "waiting-for-login-link" });
         expect(phases[2]).toEqual({ kind: "opening-login-terminal" });
         expect(phases[3]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 123_456 });
+    });
+
+    it("shows the terminal hint while a terminal login waits, not while an in-app login does", async () => {
+        const phases: unknown[] = [];
+        await inRoot(async () => {
+            hub.provider = claude({ terminalLoginHint: "press Enter in the terminal" });
+            const h = mk();
+            hub.logInAndConfirm.mockImplementation(async (p: { onTierChange: (e: unknown) => void }) => {
+                p.onTierChange({ tier: "inapp-waiting", deadlineMs: 1 });
+                phases.push(h.status.launchPhase());
+                // The panel's own sign-in, polled for completion (a harness with no account to await): no terminal.
+                p.onTierChange({ tier: "polling", deadlineMs: 3 });
+                phases.push(h.status.launchPhase());
+                // Link capture failed, a terminal opened.
+                p.onTierChange({ tier: "fallback" });
+                p.onTierChange({ tier: "polling", deadlineMs: 2 });
+                phases.push(h.status.launchPhase());
+                return { kind: "signed-in", email: null };
+            });
+            await h.status.relogin();
+        });
+        expect(phases[0]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 1 });
+        expect(phases[1]).toEqual({ kind: "waiting-for-login-completion", deadlineMs: 3 });
+        expect(phases[2]).toMatchObject({ kind: "waiting-for-login-completion", deadlineMs: 2, hint: "press Enter in the terminal" });
     });
 
     it("tells the footer a terminal login is opening a terminal, and a no-link relogin too", async () => {
@@ -576,7 +718,7 @@ describe("the pane's own login", () => {
             await h.status.relogin({ retryAfterLogin: true });
             expect(hub.order).toEqual(["registerController", "onLoginSuccess", "onRecovered"]);
             expect(waitingAtRecovered).toBe(false);
-            expect(h.onLoginSuccess).toHaveBeenCalledWith("me@x.com");
+            expect(h.onLoginSuccess).toHaveBeenCalledWith("me@x.com", undefined);
             expect(h.onReady).not.toHaveBeenCalled();
             expect(h.log).toHaveBeenCalledWith("auth", "Login successful — retrying…");
             expect(h.status.canRetry()).toBe(false);
@@ -616,7 +758,7 @@ describe("the pane's own login", () => {
             await h.status.loginViaTerminal();
             expect(h.log).toHaveBeenCalledWith(
                 "auth",
-                "No login detected after 5 minutes. Complete the login in the terminal, then click “Login Again”.",
+                "No login detected after 5 minutes. Complete the login in the terminal, then click the login button again.",
                 "warn"
             );
         });
@@ -628,14 +770,14 @@ describe("the pane's own login", () => {
                 expect.stringContaining("No login detected"),
                 expect.anything()
             );
-            expect(h.status.authNotice()).toMatch(/terminal window for login/);
+            expect(h.status.authNotice()).toMatch(/Opened a terminal for login/);
         });
         hub.logInAndConfirm.mockResolvedValue({ kind: "unavailable" });
         await inRoot(async () => {
             const h = mk();
             await h.status.loginViaTerminal();
             expect(h.log).not.toHaveBeenCalledWith("auth", expect.any(String), "warn");
-            expect(h.status.authNotice()).toBe("Couldn't open a terminal window for login on this platform.");
+            expect(h.status.authNotice()).toBe("Couldn't open the Sign in pane for login.");
         });
     });
 

@@ -16,6 +16,14 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PHASE_NAME="package-portable.sh"
 . "$REPO_ROOT/scripts/phase-times.sh"
 
+# The tools the runner image has to provide (node comes from the workflow's own setup step). The 7-Zip is also looked for in its
+# default install folder, as find_7z below does; rg.exe is unpacked with unzip, else 7z, else PowerShell (bundle_tool).
+. "$REPO_ROOT/scripts/need-tools.sh"
+need_tools curl sha256sum awk find du mktemp
+need_one_of unzip 7z powershell
+[ -x "${PROGRAMFILES:-C:/Program Files}/7-Zip/7z.exe" ] || need_one_of 7z 7za
+preflight_done
+
 # VERSION is the semver core (from package.json) — drives binary
 # filenames, the in-binary version, and the verification grep below.
 # LABEL is the ephemeral, traceable build label set by scripts/package.sh
@@ -276,7 +284,18 @@ bundle_tool() {
         # ZIP: extract specific file
         local tmpdir
         tmpdir=$(mktemp -d)
-        unzip -q "$cache_key" "$archive_path" -d "$tmpdir"
+        # The hosted Windows image dropped `unzip` between 20261129 and 20261207, so the release's
+        # Windows build failed with "unzip: command not found" (exit 127). Use it when it is there,
+        # else 7z, else .NET's own zip reader (always on a Windows runner; no extension needed,
+        # unlike Expand-Archive).
+        if command -v unzip > /dev/null 2>&1; then
+            unzip -q "$cache_key" "$archive_path" -d "$tmpdir"
+        elif command -v 7z > /dev/null 2>&1; then
+            7z x -y -o"$tmpdir" "$cache_key" "$archive_path" > /dev/null
+        else
+            powershell -NoProfile -NonInteractive -Command \
+                "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$(cygpath -w "$cache_key")', '$(cygpath -w "$tmpdir")')"
+        fi
         cp "$tmpdir/$archive_path" "$dest"
         rm -rf "$tmpdir"
     fi

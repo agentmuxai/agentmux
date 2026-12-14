@@ -1,15 +1,16 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/store/global";
 import { hostHas } from "@/util/host-caps";
 import { OPACITY_MENUS_NOTE, pageCarriesWindowFade } from "@/util/window-fade";
-import { fireAndForget } from "@/util/util";
+import { fireAndForget } from "@/util/util"; // instant-path: allow the Workspaces actions use it, never the theme click
 import {
+    applyTheme,
     currentWindowLabel,
     currentWindowOpacity,
     currentWindowTheme,
-    setCurrentWindowTheme,
 } from "@/app/store/window-appearance";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
 import { windowId } from "@/app/store/window-identity";
@@ -40,6 +41,7 @@ export function closeLogoMenu(): void {
 
 /** Run one of ☰ → Workspaces' actions (workspaces.ts, loaded when used). */
 function workspaceAction(run: (m: typeof import("./workspaces")) => Promise<void> | void): () => void {
+    // instant-path: allow the Workspaces items load their module lazily, never the theme click
     return () => fireAndForget(async () => run(await import("./workspaces")));
 }
 
@@ -54,7 +56,9 @@ function buildThemeItems(): MenuItem[] {
             return currentWindowTheme() === opt.id;
         },
         keepOpen: true,
-        onClick: () => fireAndForget(() => setCurrentWindowTheme(opt.id)),
+        // The click paints this window in the new theme in its own task; the JS theme and the write follow the frame
+        // (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.2). No fire-and-forget: there is nothing to wait for here.
+        onClick: () => applyTheme(opt.id),
     }));
 }
 
@@ -95,39 +99,28 @@ function buildOpacityItems(): MenuItem[] {
 
 function buildWorkspacesItem(openWorkspaceItems: () => MenuItem[]): MenuItem {
     return {
-        // SPEC_WORKSPACES_2026_10_23.md §3.2. Import… and Export…
-        // replace Save layout… and Open layout….
-        label: "Workspaces",
+        // SPEC_WORKSPACES_2026_10_23.md §3.2. Export and Import are in Settings → Window → Workspaces.
+        label: t("settings.window.group.workspaces"),
         icon: "grip",
         subItems: [
             {
-                label: "New Workspace…",
+                label: t("logoMenu.newWorkspace"),
                 icon: "plus",
                 onClick: workspaceAction((m) => m.newWorkspace()),
             },
             {
-                label: "Open Workspace",
+                label: t("logoMenu.openWorkspace"),
                 icon: "folder-open",
                 subItems: openWorkspaceItems(),
             },
-            {
-                label: "Import…",
-                icon: "file-import",
-                onClick: workspaceAction((m) => m.importWorkspace()),
-            },
-            {
-                label: "Export…",
-                icon: "file-export",
-                onClick: workspaceAction((m) => m.exportWorkspace()),
-            },
             { label: "", divider: true },
             {
-                label: "Rename workspace…",
+                label: t("logoMenu.renameWorkspace"),
                 icon: "pen",
                 onClick: workspaceAction((m) => m.renameWorkspacePrompt()),
             },
             {
-                label: "Delete workspace…",
+                label: t("logoMenu.deleteWorkspace"),
                 icon: "trash-can",
                 onClick: workspaceAction((m) => m.deleteWorkspacePrompt()),
             },
@@ -141,7 +134,6 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
     const newTab = commandMenuParts("tab:new");
     const newWindow = commandMenuParts("window:new");
     const palette = commandMenuParts("view:command-palette");
-    const reload = commandMenuParts("window:reload");
 
     return [
         // Name, key and action come from the command registry by id (command-menu-parts.ts), so a
@@ -155,14 +147,14 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
               ]
             : []),
         {
-            label: "Theme",
+            label: t("settings.appearance.theme.label"),
             icon: "palette",
             subItems: themeSubItems,
         },
         ...(hostHas("windowTransparency")
             ? [
                   {
-                      label: "Opacity",
+                      label: t("settings.appearance.opacity.label"),
                       icon: "circle-half-stroke",
                       subItems: opacitySubItems,
                   },
@@ -179,29 +171,26 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
         ...(devModeOn()
             ? [
                   {
-                      label: "DevTools",
+                      label: t("hostPopover.devtools"),
                       icon: "code",
                       onClick: () => getApi().toggleDevtools(),
                   },
               ]
             : []),
         {
-            label: "Online Docs",
+            label: t("logoMenu.docs"),
             icon: "book",
             onClick: () => getApi().openExternal("https://docs.agentmux.ai"),
         },
-        // A way out when the window shows nothing or stops following its tabs
-        // (the stuck-window offer in workspace.tsx is not always there).
-        { label: reload.label, icon: "rotate-right", onClick: reload.run },
         { label: "", divider: true },
         {
-            label: "Exit",
+            label: t("logoMenu.exit"),
             icon: "right-from-bracket",
             // Warns first when an agent in this window is working.
             onClick: () =>
-                fireAndForget(async () => {
-                    const { requestCloseWindow } = await import("./window-close");
-                    await requestCloseWindow();
+                fireAndForget(async () => { // instant-path: allow the Exit action closes the window; the theme click is above
+                    const { requestCloseWindow } = await import("./window-close"); // instant-path: allow the Exit action closes the window; the theme click is above
+                    await requestCloseWindow(); // instant-path: allow the Exit action closes the window; the theme click is above
                 }),
         },
     ];

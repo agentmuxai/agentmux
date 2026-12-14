@@ -5,8 +5,12 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use super::error::StoreError;
+use super::muxbus_lock::{lock_keychain, LOCAL_LOCK_WAIT, SAVE_LOCK_WAIT};
 use super::store::Store;
 use crate::identity::secret_store;
+
+/// Re-exported so `muxbus::KEYRING_BUSY` stays the one name callers use.
+pub use super::muxbus_lock::KEYRING_BUSY;
 
 /// The host-wide keychain namespace: the `stable` channel's (and any
 /// non-isolated channel's) MuxBus tokens. Same string as the broker's
@@ -25,7 +29,7 @@ fn sign_in_channel(channel: Option<&str>) -> Option<&str> {
 
 /// The keychain namespace this process's MuxBus tokens live under.
 pub(super) fn keychain_namespace() -> String {
-    namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref())
+    crate::muxbus::gateway::scoped(namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref()))
 }
 
 fn namespace_for(channel: Option<&str>) -> String {
@@ -54,7 +58,7 @@ pub(super) fn row_id_for(channel: Option<&str>, own_store: bool) -> String {
 }
 
 pub(super) fn current_row_id() -> String {
-    row_id_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local())
+    crate::muxbus::gateway::scoped(row_id_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local()))
 }
 
 /// Prefix for this channel's rows in `db_agent_credentials`, which is keyed by
@@ -68,7 +72,7 @@ fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String
 }
 
 pub(super) fn current_agent_credential_prefix() -> String {
-    agent_credential_prefix_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local())
+    crate::muxbus::gateway::scoped_prefix(agent_credential_prefix_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local()))
 }
 
 // ---- Cross-process lock ----------------------------------------------------
@@ -800,6 +804,13 @@ impl Store {
         self.muxbus_load_impl(true)
     }
 
+    /// [`Self::muxbus_load`] for a caller where a busy store must not read as
+    /// "no sign-in" (a GitHub connect, LAN pairing, the backfill's skip
+    /// check): wait out a busy keychain for up to `wait`.
+    pub fn muxbus_load_waiting(&self, wait: std::time::Duration) -> Result<Option<MuxBusCredentials>, StoreError> {
+        super::muxbus_lock::wait_out_busy(|| self.muxbus_load(), wait)
+    }
+
     /// Side-effect-free (no keychain/SQL WRITE, see `allow_migration` below)
     /// freshness check: valid, non-empty access token that isn't nearing
     /// expiry. Safe for `RefreshScheduler::register`'s `is_fresh` closure,
@@ -853,7 +864,7 @@ impl Store {
         //     side effect (see `muxbus_is_fresh`'s own doc comment above);
         //     it only serializes this read against `muxbus_save`/
         //     `muxbus_clear`'s writes, which already take the same lock.
-        let _migration_guard = self.muxbus_save_lock.lock().unwrap();
+        let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
         let row_id = current_row_id();
         let row = {
@@ -913,7 +924,7 @@ impl Store {
         // without this a race between two concurrent calls could make one
         // call's rollback restore a stale snapshot over the OTHER call's
         // already-committed credential.
-        let _save_guard = self.muxbus_save_lock.lock().unwrap();
+        let _save_guard = lock_keychain(&self.muxbus_save_lock, SAVE_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
 
@@ -1009,7 +1020,7 @@ impl Store {
         // resurrecting a credential right after the user disconnected —
         // same race class muxbus_save/muxbus_load_impl already serialize
         // against each other for.
-        let _clear_guard = self.muxbus_save_lock.lock().unwrap();
+        let _clear_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
         // Best-effort — a missing/inaccessible keychain entry must not block

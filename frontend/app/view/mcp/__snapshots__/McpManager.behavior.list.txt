@@ -338,9 +338,7 @@
                 "Any command or URL"
       <div role="status" class="ui-empty-state ui-empty-state--inline">
         <div class="ui-empty-state-text">
-          "No servers match “"
-          "zzz"
-          "”."
+          "No servers match “zzz”."
 == filter cleared
 <body>
   <div>

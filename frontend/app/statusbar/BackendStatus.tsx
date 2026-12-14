@@ -9,6 +9,7 @@ import { getGpuInfo } from "@/util/gpuutil";
 import { Accessor, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { formatUptime, resolveUptimeSecs } from "./backend-uptime";
+import { useBackendPanelWidth } from "./use-backend-panel-width";
 import { Button } from "@/app/element/ui";
 import { healthSignals, startHealthSignals, worstHealthLevel } from "@/app/store/health-signals";
 import { healthLabel } from "@/app/store/health-signals-text";
@@ -64,7 +65,7 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
     const color = () => statusDotColor(backendStatus(), worstHealthLevel());
 
     // Opens upward, left-aligned to the status dot; positioning, zoom, dismiss and the airspace cut are AnchoredPopover's.
-    const POPOVER_WIDTH = 260;
+    const panelWidth = useBackendPanelWidth();
 
     return (
         <AnchoredPopover
@@ -75,7 +76,7 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
             class="status-bar-popover"
             role="dialog"
             aria-label={t("backendStatus.aria")}
-            style={{ width: `${POPOVER_WIDTH}px` }}
+            style={{ width: `${panelWidth()}px` }}
         >
             <HealthNotices />
             <RecentIncidents />

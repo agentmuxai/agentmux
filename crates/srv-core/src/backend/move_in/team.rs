@@ -1,0 +1,567 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The team proposal (§9): one agent per included domain, with the evidence behind it.
+//!
+//! The proposal is local and deterministic: names from a fixed list (a suggestion the person replaces), the
+//! workspace from the domain's folder or a new one under the workspace root, the model from the tool the domain
+//! used most, and instructions only from corrections that recur across sessions. A private domain never gets a
+//! cloud model suggestion. Nothing is created here: the panel approves agents one at a time.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::domains::{Domain, DomainState, SessionRef};
+use super::parsers;
+use super::secrets;
+use super::session::{Message, Role};
+use super::stores::Tool;
+
+/// Nicknames a proposal can suggest. Short, human, and never a product or area name; the person can type one.
+pub const NAMES: &[&str] = &[
+    "Ada", "Bo", "Cory", "Dara", "Ellis", "Fen", "Gio", "Hana", "Ivo", "Jules", "Kai", "Lena", "Mira", "Nico", "Ola",
+    "Pia", "Quin", "Remy", "Sami", "Tess", "Uma", "Vera", "Wren", "Yara", "Zoe",
+];
+
+/// How many names a proposal offers per domain.
+pub const MAX_NAMES: usize = 3;
+
+/// The folder created for a domain with no folder of its own, under the workspace root.
+pub const MOVED_IN: &str = "moved-in";
+
+/// A correction has to appear in at least this many sessions to be an instruction, not a one-off.
+pub const MIN_CORRECTION_SESSIONS: usize = 2;
+
+/// The stored team proposal's shape.
+pub const TEAM_VERSION: u32 = 1;
+
+/// The proposed team, as the plan keeps it (§9): reviewed and edited before anything is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamState {
+    pub version: u32,
+    pub plan_id: String,
+    pub updated_ms: i64,
+    /// The domain map's stamp this proposal was built from: when the map changes, the proposal is rebuilt.
+    pub domains_ms: i64,
+    pub agents: Vec<ProposedAgent>,
+}
+
+/// An edit the person makes to the proposal: the chosen name or whether the agent is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Edit {
+    Name { id: String, name: String },
+    Include { id: String, value: bool },
+}
+
+/// One repeated correction, with the sessions it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instruction {
+    pub text: String,
+    pub sessions: Vec<String>,
+}
+
+/// One agent the wizard proposes for a domain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedAgent {
+    /// Stable for the plan and the domain: `a-<hash8>`.
+    pub id: String,
+    pub domain_id: String,
+    pub domain_name: String,
+    /// Two or three suggestions; the person may type their own.
+    pub names: Vec<String>,
+    /// The name currently chosen: the first suggestion until the person types another.
+    pub name: String,
+    /// The domain's folder, or a new folder under the workspace root.
+    pub workspace: String,
+    /// Whether the workspace is a folder that exists (the domain's) or one to create.
+    pub workspace_exists: bool,
+    /// The tool most of the domain's sessions used, when there is one.
+    pub tool: Option<String>,
+    /// The model suggested for that tool, or `None` for local / no suggestion.
+    pub model: Option<String>,
+    /// Corrections seen in two or more sessions, each naming them.
+    pub instructions: Vec<Instruction>,
+    pub sessions: Vec<SessionRef>,
+    pub private: bool,
+    /// The general agent is proposed unchecked (§8.1, decision 7): it is the leftovers, not a domain.
+    pub included: bool,
+}
+
+/// Propose an agent for every domain that is not skipped. `texts` holds the messages of the sessions already
+/// read, by session id; a session not there simply contributes no correction.
+pub fn propose(
+    state: &DomainState,
+    workspace_root: &str,
+    taken: &[String],
+    texts: &BTreeMap<String, Vec<Message>>,
+) -> Vec<ProposedAgent> {
+    let mut used_names: Vec<String> = taken.iter().map(|n| n.to_lowercase()).collect();
+    state
+        .domains
+        .iter()
+        .filter(|domain| !domain.skipped)
+        .map(|domain| proposed(domain, workspace_root, &mut used_names, texts))
+        .collect()
+}
+
+/// Propose the team and keep it as the plan's proposal. `texts` holds the messages of the sessions already
+/// read (see [`texts_for`]); a session not there simply contributes no correction.
+pub fn build(
+    state: &DomainState,
+    workspace_root: &str,
+    taken: &[String],
+    texts: &BTreeMap<String, Vec<Message>>,
+    now_ms: i64,
+) -> TeamState {
+    TeamState {
+        version: TEAM_VERSION,
+        plan_id: state.plan_id.clone(),
+        updated_ms: now_ms,
+        domains_ms: state.updated_ms,
+        agents: propose(state, workspace_root, taken, texts),
+    }
+}
+
+/// Carry the person's choices onto a fresh proposal: a name and an approval follow the domain they were made
+/// for, and a domain that is gone takes its agent with it. Called when the domain map changed since the
+/// proposal was built.
+pub fn carry_choices(fresh: &mut TeamState, previous: &TeamState) {
+    for agent in &mut fresh.agents {
+        let Some(old) = previous.agents.iter().find(|old| old.domain_id == agent.domain_id) else { continue };
+        agent.name = old.name.clone();
+        agent.included = old.included;
+        if !agent.names.iter().any(|suggested| suggested.eq_ignore_ascii_case(&agent.name)) {
+            agent.names.insert(0, agent.name.clone());
+        }
+    }
+}
+
+/// Apply an edit to the proposal, or say why it cannot be applied.
+pub fn apply(state: &mut TeamState, edit: &Edit) -> Result<(), String> {
+    match edit {
+        Edit::Name { id, name } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("an agent needs a name".to_string());
+            }
+            if name.chars().count() > 64 {
+                return Err("an agent name is at most 64 characters".to_string());
+            }
+            let agent = state
+                .agents
+                .iter_mut()
+                .find(|agent| agent.id == *id)
+                .ok_or_else(|| format!("no proposed agent {id}"))?;
+            agent.name = name.to_string();
+            // A name the person typed becomes the first suggestion, so the row shows the choice.
+            if !agent.names.iter().any(|suggested| suggested.eq_ignore_ascii_case(name)) {
+                agent.names.insert(0, name.to_string());
+            }
+        }
+        Edit::Include { id, value } => {
+            let agent = state
+                .agents
+                .iter_mut()
+                .find(|agent| agent.id == *id)
+                .ok_or_else(|| format!("no proposed agent {id}"))?;
+            agent.included = *value;
+        }
+    }
+    Ok(())
+}
+
+/// The messages of the sessions a proposal needs, by session id (§9: corrections come from the domain's own
+/// sessions). Each source is read once; a source that cannot be read simply contributes no correction, since
+/// the dry run already reported it.
+pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut wanted: HashMap<(String, String), HashSet<String>> = HashMap::new();
+    for domain in &domains.domains {
+        for session in &domain.sessions {
+            wanted
+                .entry((session.tool.clone(), session.path.clone()))
+                .or_default()
+                .insert(session.session_id.clone());
+        }
+    }
+    let mut texts = BTreeMap::new();
+    for ((tool_id, path), mut ids) in wanted {
+        let Some(tool) = Tool::of_id(&tool_id) else { continue };
+        let _ = parsers::parse_into(tool, Path::new(&path), &mut |session| {
+            if ids.remove(&session.session_id) {
+                // The proposal is built from the sources again, so the import's secret scan runs here too:
+                // a credential repeated in a correction is never kept in the proposal or shown in the pane.
+                let messages = session
+                    .messages
+                    .into_iter()
+                    .map(|message| Message { text: secrets::scrub(&message.text).0, ..message })
+                    .collect();
+                texts.insert(session.session_id.clone(), messages);
+            }
+        });
+    }
+    texts
+}
+
+fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>, texts: &BTreeMap<String, Vec<Message>>) -> ProposedAgent {
+    let taken = std::mem::take(used_names);
+    let names = suggestions(domain, &taken);
+    *used_names = taken;
+    used_names.extend(names.iter().map(|n| n.to_lowercase()));
+    let name = names.first().cloned().unwrap_or_default();
+    let general = domain.id == "general" || domain.key == "general";
+    let folder = is_folder(&domain.key);
+    let (tool, model) = dominant_tool(domain);
+    let pairs: Vec<(String, &[Message])> = domain
+        .sessions
+        .iter()
+        .filter_map(|s| texts.get(&s.session_id).map(|m| (s.session_id.clone(), m.as_slice())))
+        .collect();
+    ProposedAgent {
+        id: format!("a-{}", short_hash(&domain.id)),
+        domain_id: domain.id.clone(),
+        domain_name: domain.name.clone(),
+        names,
+        name,
+        workspace: if folder {
+            domain.key.clone()
+        } else {
+            format!("{}/{MOVED_IN}/{}", workspace_root.trim_end_matches('/'), slug(&domain.name))
+        },
+        workspace_exists: folder,
+        tool,
+        model: if domain.private { None } else { model },
+        instructions: corrections(&pairs),
+        sessions: domain.sessions.clone(),
+        private: domain.private,
+        included: !general,
+    }
+}
+
+/// Two or three names not already taken by an agent, picked by the domain so the proposal is stable.
+fn suggestions(domain: &Domain, taken: &[String]) -> Vec<String> {
+    let start = seed(&domain.key) as usize % NAMES.len();
+    let mut out = Vec::new();
+    for step in 0..NAMES.len() {
+        if out.len() == MAX_NAMES {
+            break;
+        }
+        let name = NAMES[(start + step) % NAMES.len()].to_string();
+        let lower = name.to_lowercase();
+        if taken.iter().any(|t| t.to_lowercase() == lower) || out.contains(&name) {
+            continue;
+        }
+        out.push(name);
+    }
+    // Every suggestion taken (a large fleet): number them rather than propose nothing.
+    if out.is_empty() {
+        for number in 2..=4 {
+            out.push(format!("{}{number}", &NAMES[start]));
+        }
+    }
+    out
+}
+
+/// The tool most of the domain's sessions used, and the model that tool suggests.
+fn dominant_tool(domain: &Domain) -> (Option<String>, Option<String>) {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for session in &domain.sessions {
+        *counts.entry(session.tool.as_str()).or_default() += 1;
+    }
+    let Some((tool, _)) = counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0))) else {
+        return (None, None);
+    };
+    let model = match tool {
+        "claude_code" => Some("claude".to_string()),
+        "codex" => Some("codex".to_string()),
+        _ => None,
+    };
+    (Some(tool.to_string()), model)
+}
+
+/// Corrections the person repeated: the same instruction in two or more sessions of the domain.
+pub fn corrections(pairs: &[(String, &[Message])]) -> Vec<Instruction> {
+    let mut seen: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    for (session_id, messages) in pairs {
+        for message in messages.iter() {
+            if message.role != Role::User {
+                continue;
+            }
+            for line in instruction_lines(&message.text) {
+                let entry = seen.entry(normalise(&line)).or_insert_with(|| (line.clone(), Vec::new()));
+                if !entry.1.iter().any(|id| id == session_id) {
+                    entry.1.push(session_id.clone());
+                }
+            }
+        }
+    }
+    seen.into_iter()
+        .filter(|(_, (_, sessions))| sessions.len() >= MIN_CORRECTION_SESSIONS)
+        .map(|(_, (text, sessions))| Instruction { text, sessions })
+        .collect()
+}
+
+/// The lines of a person's message that read as an instruction rather than a question or a report.
+fn instruction_lines(text: &str) -> Vec<String> {
+    const MARKERS: &[&str] = &[
+        "always ",
+        "never ",
+        "don't ",
+        "do not ",
+        "make sure ",
+        "remember ",
+        "use ",
+        "prefer ",
+        "run ",
+        "keep ",
+        "avoid ",
+        "please use ",
+    ];
+    text.lines()
+        .map(|line| line.trim().trim_start_matches(['-', '*', '•']).trim())
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            let words = line.split_whitespace().count();
+            (3..=40).contains(&words) && MARKERS.iter().any(|marker| lower.starts_with(marker) || lower.contains(&format!(". {marker}")))
+        })
+        .map(|line| line.trim_end_matches(['.', '!', ';']).to_string())
+        .collect()
+}
+
+/// The key two spellings of the same instruction share.
+fn normalise(line: &str) -> String {
+    line.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_folder(key: &str) -> bool {
+    key.starts_with('/') || key.as_bytes().get(1) == Some(&b':')
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "work".to_string()
+    } else {
+        out
+    }
+}
+
+fn seed(text: &str) -> u64 {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    let digest = hasher.finalize();
+    u64::from_be_bytes([digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]])
+}
+
+fn short_hash(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    format!("{:x}", hasher.finalize()).chars().take(8).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::move_in::domains::{Confidence, Domain, DomainState, SessionRef};
+
+    fn session(tool: &str, id: &str, cwd: Option<&str>) -> SessionRef {
+        SessionRef {
+            tool: tool.into(),
+            session_id: id.into(),
+            path: format!("/h/{id}.jsonl"),
+            cwd: cwd.map(str::to_string),
+            started_ms: Some(1),
+            ended_ms: Some(2),
+            messages: 3,
+        }
+    }
+
+    fn domain(id: &str, key: &str, name: &str, sessions: Vec<SessionRef>) -> Domain {
+        Domain {
+            id: id.into(),
+            name: name.into(),
+            key: key.into(),
+            folders: vec![],
+            sessions,
+            first_ms: Some(1),
+            last_ms: Some(2),
+            confidence: Confidence::Clear,
+            private: false,
+            skipped: false,
+        }
+    }
+
+    fn state(domains: Vec<Domain>) -> DomainState {
+        DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains }
+    }
+
+    #[test]
+    fn one_agent_per_included_domain_and_the_general_one_unchecked() {
+        let state = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("general", "general", "General", vec![session("codex", "s2", None)]),
+            Domain { skipped: true, ..domain("d-2", "/w/api", "Api", vec![session("codex", "s3", Some("/w/api"))]) },
+        ]);
+        let proposal = propose(&state, "/home/u", &[], &BTreeMap::new());
+        assert_eq!(proposal.len(), 2, "the skipped domain is not proposed");
+        let site = proposal.iter().find(|a| a.domain_id == "d-1").unwrap();
+        assert!(site.included && site.workspace_exists);
+        assert_eq!(site.workspace, "/w/site");
+        assert_eq!(site.model.as_deref(), Some("claude"));
+        let general = proposal.iter().find(|a| a.domain_id == "general").unwrap();
+        assert!(!general.included, "the general agent starts unchecked");
+        assert_eq!(general.workspace, "/home/u/moved-in/general");
+        assert!(!general.workspace_exists);
+    }
+
+    #[test]
+    fn a_private_domain_gets_no_cloud_model() {
+        let mut private = domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]);
+        private.private = true;
+        let proposal = propose(&state(vec![private]), "/home/u", &[], &BTreeMap::new());
+        assert_eq!(proposal[0].model, None, "a private domain stays local");
+    }
+
+    #[test]
+    fn names_are_three_distinct_suggestions_that_avoid_taken_agents() {
+        let state = state(vec![domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))])]);
+        let taken = vec![NAMES[0].to_string(), NAMES[1].to_string()];
+        let names = propose(&state, "/home/u", &taken, &BTreeMap::new())[0].names.clone();
+        assert_eq!(names.len(), MAX_NAMES);
+        assert!(names.iter().all(|n| !taken.contains(n)), "{names:?}");
+        assert_eq!(propose(&state, "/home/u", &taken, &BTreeMap::new())[0].names, names, "the same plan gives the same names");
+    }
+
+    #[test]
+    fn a_correction_in_two_sessions_becomes_an_instruction_and_a_one_off_does_not() {
+        let messages = |lines: &[&str]| -> Vec<Message> {
+            lines.iter().map(|text| Message { role: Role::User, text: text.to_string(), tool: None, at_ms: Some(1) }).collect()
+        };
+        let mut texts = BTreeMap::new();
+        texts.insert("s1".to_string(), messages(&["always use pnpm for installs", "and the fix is in auth.rs"]));
+        texts.insert("s2".to_string(), messages(&["always use pnpm for installs", "remember to run the tests before commit"]));
+        let state = state(vec![domain(
+            "d-1",
+            "/w/site",
+            "Site",
+            vec![session("claude_code", "s1", Some("/w/site")), session("claude_code", "s2", Some("/w/site"))],
+        )]);
+        let proposal = propose(&state, "/home/u", &[], &texts);
+        let instructions = &proposal[0].instructions;
+        assert_eq!(instructions.len(), 1, "{instructions:?}");
+        assert_eq!(instructions[0].text, "always use pnpm for installs");
+        assert_eq!(instructions[0].sessions, vec!["s1".to_string(), "s2".to_string()]);
+    }
+
+    #[test]
+    fn the_workspace_for_a_named_group_is_a_slug_under_the_root() {
+        let state = state(vec![domain("d-9", "added", "My Notes", vec![])]);
+        let proposal = propose(&state, "/home/u/", &[], &BTreeMap::new());
+        assert_eq!(proposal[0].workspace, "/home/u/moved-in/my-notes");
+        assert!(!proposal[0].workspace_exists);
+    }
+
+    #[test]
+    fn the_team_carries_the_plan_and_the_chosen_name_and_approval() {
+        let domains = state(vec![domain(
+            "d-1",
+            "/w/site",
+            "Site",
+            vec![session("claude_code", "s1", Some("/w/site"))],
+        )]);
+        let mut team = build(&domains, "/home/u", &[], &BTreeMap::new(), 5);
+        assert_eq!((team.version, team.plan_id.as_str(), team.updated_ms), (TEAM_VERSION, "p1", 5));
+        let id = team.agents[0].id.clone();
+        apply(&mut team, &Edit::Name { id: id.clone(), name: "Webby".into() }).unwrap();
+        assert_eq!(team.agents[0].name, "Webby");
+        assert_eq!(team.agents[0].names.first().map(String::as_str), Some("Webby"));
+        apply(&mut team, &Edit::Include { id: id.clone(), value: false }).unwrap();
+        assert!(!team.agents[0].included);
+    }
+
+    #[test]
+    fn an_edit_naming_no_proposed_agent_or_no_name_is_refused() {
+        let domains = state(vec![domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))])]);
+        let mut team = build(&domains, "/home/u", &[], &BTreeMap::new(), 5);
+        assert!(apply(&mut team, &Edit::Name { id: "a-nope".into(), name: "Webby".into() }).is_err());
+        let id = team.agents[0].id.clone();
+        assert!(apply(&mut team, &Edit::Name { id: id.clone(), name: "   ".into() }).is_err());
+        assert!(apply(&mut team, &Edit::Include { id: "a-nope".into(), value: true }).is_err());
+    }
+
+    #[test]
+    fn a_changed_map_rebuilds_and_keeps_the_choices_of_the_domains_that_survive() {
+        let before = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("d-2", "/w/api", "Api", vec![session("codex", "s2", Some("/w/api"))]),
+        ]);
+        let mut team = build(&before, "/home/u", &[], &BTreeMap::new(), 1);
+        assert_eq!(team.domains_ms, before.updated_ms, "the proposal remembers the map it came from");
+        let site = team.agents.iter().find(|agent| agent.domain_id == "d-1").unwrap().id.clone();
+        apply(&mut team, &Edit::Name { id: site.clone(), name: "Webby".into() }).unwrap();
+        apply(&mut team, &Edit::Include { id: site, value: false }).unwrap();
+        // The person merges d-2 away and adds a new domain.
+        let after = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("d-3", "/w/new", "New", vec![]),
+        ]);
+        let mut rebuilt = build(&after, "/home/u", &[], &BTreeMap::new(), 2);
+        carry_choices(&mut rebuilt, &team);
+        let site = rebuilt.agents.iter().find(|agent| agent.domain_id == "d-1").unwrap();
+        assert_eq!(site.name, "Webby");
+        assert!(!site.included, "the person's unapproval survives the rebuild");
+        assert!(rebuilt.agents.iter().all(|agent| agent.domain_id != "d-2"), "a removed domain's agent is gone");
+        assert!(rebuilt.agents.iter().any(|agent| agent.domain_id == "d-3"), "a new domain gets an agent");
+    }
+
+    #[test]
+    fn a_credential_in_a_repeated_instruction_never_reaches_the_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        // Built in pieces, like the seed in secrets.rs: a scanner reading this source should not see a key.
+        let token = ["sk-", "abcdefghijklmnopqrstuvwxyz012345"].concat();
+        let mut refs = Vec::new();
+        for id in ["s1", "s2"] {
+            let path = dir.path().join(format!("{id}.jsonl"));
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"type":"user","sessionId":"{id}","message":{{"role":"user","content":"always use {token} for auth"}}}}"#
+                ),
+            )
+            .unwrap();
+            refs.push(SessionRef {
+                tool: "claude_code".into(),
+                session_id: id.into(),
+                path: path.to_string_lossy().into_owned(),
+                cwd: Some("/w/site".into()),
+                started_ms: Some(1),
+                ended_ms: Some(2),
+                messages: 1,
+            });
+        }
+        let domains = state(vec![domain("d-1", "/w/site", "Site", refs)]);
+        let texts = texts_for(&domains);
+        let proposal = propose(&domains, "/home/u", &[], &texts);
+        let instructions = &proposal[0].instructions;
+        assert_eq!(instructions.len(), 1, "{instructions:?}");
+        assert!(instructions[0].text.starts_with("always use"), "{}", instructions[0].text);
+        assert!(!instructions[0].text.contains(&token), "{}", instructions[0].text);
+        assert_eq!(instructions[0].sessions.len(), 2);
+    }
+}

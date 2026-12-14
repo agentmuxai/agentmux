@@ -4,6 +4,7 @@
 import { createEffect, createSignal, Show, type JSX } from "solid-js";
 
 import { Field, IconButton, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { parsePort } from "./toolchain-status";
 
 export interface WidgetPortFieldProps {
@@ -32,7 +33,7 @@ export function WidgetPortField(props: WidgetPortFieldProps): JSX.Element {
     const commit = () => {
         const port = parsePort(draft());
         if (port === null) {
-            setError(`Enter a whole number from 1 to 65535. Still using ${props.port}.`);
+            setError(t("toolchain.port.invalid", { port: String(props.port) }));
             return;
         }
         setError("");
@@ -40,7 +41,7 @@ export function WidgetPortField(props: WidgetPortFieldProps): JSX.Element {
     };
 
     return (
-        <Field label="Port" hint={`${props.defaultPort} unless you change it.`} error={error() || undefined}>
+        <Field label={t("toolchain.port.label")} hint={t("toolchain.port.hint", { port: String(props.defaultPort) })} error={error() || undefined}>
             <div class="toolchain-detail-row">
                 <TextInput
                     class="toolchain-port-input"
@@ -57,7 +58,7 @@ export function WidgetPortField(props: WidgetPortFieldProps): JSX.Element {
                     <IconButton
                         density="compact"
                         icon="rotate-left"
-                        label="Reset to the default port"
+                        label={t("toolchain.port.reset")}
                         onClick={() => props.onApply(undefined)}
                     />
                 </Show>

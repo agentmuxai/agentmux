@@ -36,6 +36,10 @@ pub enum FailureClass {
     /// on a route has no sign-in to fix, so this is not `Auth`: the agent stays able to take messages, and a model change
     /// or a retry is what clears it.
     RouteRefused,
+    /// The provider answered for the account, not the sign-in: an Antigravity account with no license, or one the provider calls
+    /// not eligible (a Workspace account whose admin has not enabled it). The sign-in is fine and signing in again changes
+    /// nothing: the fix is with the account's admin, or a different account.
+    AccountRefused,
     /// Conversation exceeded the model's context window.
     ContextExceeded,
     /// Hit the configured `--max-turns` cap.
@@ -107,13 +111,24 @@ pub struct AgentFailure {
 /// The title of a `UsageLimit` failure whose cause is a model route with no credits left (HTTP 402).
 pub const ROUTE_CREDITS_TITLE: &str = "The model route is out of credits";
 
+/// The titles of the two `AccountRefused` failures (the panel and the row say which fix goes with which).
+pub const ACCOUNT_NO_LICENSE_TITLE: &str = "No Antigravity license for this account";
+pub const ACCOUNT_NOT_ELIGIBLE_TITLE: &str = "This account is not eligible for Antigravity";
+
 /// The title of a `RouteRefused` failure.
 pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 4] =
-    ["bedrock refused", "this agent is not set to use that route", "this token is not for that model route", "this token is not for this container"];
+const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+    "bedrock refused",
+    "this agent is not set to use that route",
+    "this token is not for that model route",
+    "this token is not for this container",
+    // A harness that sent the gateway something other than its token (Hermes sent a placeholder), or an old one.
+    "the model gateway needs the agent's gateway token",
+    "this gateway token is not current",
+];
 
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
@@ -192,6 +207,12 @@ fn names_plan_limit(hay: &str) -> bool {
         || ["5-hour limit", "five-hour limit", "5 hour limit", "daily limit", "monthly limit"].iter().any(|w| hay.contains(w))
 }
 
+/// Whether `hay` (lower-cased) is a refusal for the plan's quota ("Individual quota reached. Please upgrade your subscription"):
+/// it can arrive with a 401/403 status or the word "unauthorized" beside it, and is a usage limit all the same, not a sign-out.
+fn names_quota_refusal(hay: &str) -> bool {
+    hay.contains("quota reached") || hay.contains("individual quota") || hay.contains("upgrade your subscription")
+}
+
 /// "hit your <window> limit": the plan's, unless what it names is a rate: "You've hit your rate limit" (or a
 /// requests-, tokens- or concurrency limit) clears in seconds and is the transient class.
 fn names_hit_your_limit(hay: &str) -> bool {
@@ -218,6 +239,8 @@ fn names_route_credits(hay: &str) -> bool {
         || hay.contains("requires more credits")
         || hay.contains("insufficient credits")
         || hay.contains("insufficient balance")
+        // DeepSeek Harness's words when the 402 carries no JSON body to take a message from.
+        || hay.contains("request failed (402)")
 }
 
 /// The sentence of a route refusal in `text` (the gateway's own words, from where one begins to the end of its line or JSON
@@ -269,6 +292,27 @@ fn sentence_end(rest: &str, in_string: bool) -> usize {
         escaped = false;
     }
     rest.len()
+}
+
+/// A prompt the harness has had for `silent_secs` and answered with nothing: no reply, no thought, no tool call and no end of
+/// turn. The cause is often outside AgentMux (the harness waiting on a model that never answers), so the row says what it
+/// knows and offers a retry; it is cleared by the first answer.
+pub fn no_answer_yet(provider: &str, silent_secs: u64) -> AgentFailure {
+    let minutes = silent_secs / 60;
+    let waited = if minutes >= 1 { format!("{minutes} min") } else { format!("{silent_secs} s") };
+    let why = match provider {
+        "opencode" => " OpenCode's own free models stop answering when their free usage limit is reached; run OpenCode on an OpenRouter or Bedrock route, or pick another model.",
+        _ => " Its model may be slow, rate-limited or unreachable.",
+    };
+    build(
+        FailureClass::NoOutput,
+        "No answer yet",
+        &format!("The agent has not answered for {waited} since your message, and it may still be working.{why} Retry sends the message again."),
+        true,
+        None,
+        None,
+        "",
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -732,6 +776,30 @@ mod tests {
             assert_eq!(classify(Some(1), None, stderr, None).code, FailureClass::Auth, "{stderr}");
         }
         assert_eq!(classify(Some(1), None, "Prompt is too long", None).code, FailureClass::ContextExceeded);
+    }
+
+    /// Pi refuses `session/new` with this until a provider is signed in: the pane then offers "Log in".
+    #[test]
+    fn a_harness_that_requires_authentication_is_auth_but_a_proxy_is_not() {
+        let refused = r#"{"code":-32000,"message":"Authentication required","data":{"authMethods":[]}}"#;
+        assert_eq!(classify(None, None, refused, None).code, FailureClass::Auth);
+        let proxy = "HTTP 407 Proxy Authentication Required";
+        assert_ne!(classify(None, None, proxy, None).code, FailureClass::Auth);
+    }
+
+    /// An agent's brokered AWS access is for its own reads: a model request made with it is refused, and the pane says so in
+    /// plain words with no account, role or resource from the provider's message.
+    #[test]
+    fn a_bedrock_refusal_of_an_agents_own_aws_access_reads_as_a_model_that_is_not_available() {
+        let raw = "Internal error: AccessDeniedException: User: PRINCIPAL is not authorized to perform: bedrock:InvokeModelWithResponseStream \
+                   on resource: RESOURCE";
+        let f = classify(None, None, raw, None);
+        assert_eq!(f.title, "This model isn't available to this agent");
+        assert!(!f.retryable);
+        let shown = format!("{} {}", f.title, f.detail);
+        assert!(!shown.contains("PRINCIPAL") && !shown.contains("RESOURCE") && f.stderr_tail.is_empty(), "{shown}");
+        // A gateway refusal keeps its own wording.
+        assert_eq!(classify(None, None, "Bedrock refused the request", None).code, FailureClass::RouteRefused);
     }
 
     #[test]

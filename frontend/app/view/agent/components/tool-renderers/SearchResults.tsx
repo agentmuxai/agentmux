@@ -37,6 +37,7 @@ import {
 import { byName, type ToolRendererEntry } from "./registry";
 import { faviconSrc, hostname, openUrl, prettyUrl } from "./url";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 export function SearchResults(props: { node: ToolNode }): JSX.Element {
     const parsed = extractWebSearch(props.node.result);
@@ -80,7 +81,7 @@ function WebSearchAnswer(props: { parsed: ParsedWebSearch }): JSX.Element {
                 </div>
                 <Show when={groups.length > 0}>
                     <div class="agent-search-sources">
-                        <div class="agent-search-sources-label">Sources</div>
+                        <div class="agent-search-sources-label">{t("searchResults.sources")}</div>
                         <div class="agent-search-source-chips">
                             <For each={groups}>
                                 {(g) => (
@@ -157,7 +158,7 @@ function SearchResultCards(props: { node: ToolNode; items: SearchResultItem[] })
     return (
         <div class="agent-tool-search-results">
             <div class="agent-search-header">
-                <span class="agent-search-count">{props.items.length} {props.items.length === 1 ? "result" : "results"}</span>
+                <span class="agent-search-count">{t("searchResults.count", { count: props.items.length })}</span>
                 <Show when={query()}>
                     <span class="agent-search-separator">·</span>
                     <span class="agent-search-query">"{query()}"</span>

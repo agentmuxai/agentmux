@@ -12,6 +12,23 @@ pub fn account_person_id(account_id: &str) -> String {
     format!("acct:{}", &hex::encode(digest)[..16])
 }
 
+/// What a signed-in machine sends in its hello or accept to show the other machine it holds the same account: SHA-256 of a domain string, the
+/// account's id, the session, the sender and the receiver (lower-case hex). The person id above is public on the network and so proves nothing;
+/// this needs the account id itself, is bound to one session and one direction, and does not show the account id.
+pub fn account_proof(account_id: &str, sid: &str, from: &str, to: &str) -> String {
+    let mut h = Sha256::new();
+    for part in ["agentmux-same-account-v1", account_id, sid, from, to] {
+        h.update((part.len() as u32).to_be_bytes());
+        h.update(part.as_bytes());
+    }
+    hex::encode(h.finalize())
+}
+
+/// Whether `claimed`, from install `from` in session `sid`, is the proof of the account `account_id` holds. An empty claim is no.
+pub fn account_proof_holds(account_id: &str, sid: &str, from: &str, to: &str, claimed: &str) -> bool {
+    !claimed.is_empty() && ring::constant_time::verify_slices_are_equal(account_proof(account_id, sid, from, to).as_bytes(), claimed.to_ascii_lowercase().as_bytes()).is_ok()
+}
+
 /// A person id for a machine that is not signed in: `loc:` and 128 random bits, made once, the first time the machine pairs.
 pub fn new_local_person_id() -> String {
     format!("loc:{}", hex::encode(crate::backend::viewer::pairing::random_bytes::<16>()))
@@ -39,6 +56,25 @@ mod tests {
         assert_eq!(id, account_person_id("sub-1234"));
         assert_ne!(id, account_person_id("sub-1235"));
         assert!(!id.contains("1234"));
+    }
+
+    #[test]
+    fn the_account_proof_needs_the_account_the_session_and_the_direction() {
+        let proof = account_proof("sub-1234", "s1", "amx-a", "amx-b");
+        assert!(account_proof_holds("sub-1234", "s1", "amx-a", "amx-b", &proof));
+        assert!(!account_proof_holds("sub-1235", "s1", "amx-a", "amx-b", &proof), "another account");
+        assert!(!account_proof_holds("sub-1234", "s2", "amx-a", "amx-b", &proof), "another session");
+        assert!(!account_proof_holds("sub-1234", "s1", "amx-b", "amx-a", &proof), "the other direction");
+        assert!(!account_proof_holds("sub-1234", "s1", "amx-a", "amx-c", &proof), "another receiver");
+        assert!(!account_proof_holds("sub-1234", "s1", "amx-a", "amx-b", ""), "no proof is no");
+        assert!(!proof.contains("1234"));
+    }
+
+    #[test]
+    fn the_public_person_id_is_not_a_proof() {
+        let public = account_person_id("sub-1234");
+        assert!(!account_proof_holds("sub-1234", "s1", "amx-a", "amx-b", &public));
+        assert!(!account_proof_holds("sub-1234", "s1", "amx-a", "amx-b", &public.replace("acct:", "")));
     }
 
     #[test]

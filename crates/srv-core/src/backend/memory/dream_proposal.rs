@@ -21,6 +21,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
+use super::dream_index::{is_index, merge_indexes};
 use crate::backend::storage::dreams::{op, DreamOp};
 
 /// Where a quote came from. Only these are trusted: untrusted text is never in the prompt (§6.1), so nothing can be
@@ -46,6 +47,8 @@ pub mod flag {
 pub const MIN_QUOTE_CHARS: usize = 12;
 /// The longest reason kept, in characters.
 const MAX_REASON_CHARS: usize = 300;
+/// The longest note kept of what the model said after its answer, in characters.
+const MAX_NOTE_CHARS: usize = 2000;
 /// The longest evidence list kept per operation, and the longest quote kept in it.
 const MAX_QUOTES: usize = 6;
 const MAX_QUOTE_CHARS: usize = 400;
@@ -94,6 +97,8 @@ pub struct Dropped {
 pub struct Outcome {
     pub ops: Vec<DreamOp>,
     pub dropped: Vec<Dropped>,
+    /// What the model said after its JSON object, cut to `MAX_NOTE_CHARS`. It is shown with the pass and used for nothing.
+    pub note: String,
 }
 
 #[derive(Deserialize)]
@@ -124,12 +129,56 @@ struct Quote {
     quote: String,
 }
 
-/// The answer without a code fence around it, when the model wrapped it in one.
-fn unfenced(raw: &str) -> &str {
+/// The JSON object an answer opens with, and what follows it. A code fence around the object is allowed, and so is prose
+/// after it (a model often explains itself): the prose is returned as a note and is not read as data, so it cannot change
+/// what the pass does. Text before the object, an object that is not closed, and a second object after the first are
+/// refused: those are not "one JSON object" any more.
+pub fn split_answer(raw: &str) -> Result<(&str, String), String> {
     let t = raw.trim();
-    let Some(rest) = t.strip_prefix("```") else { return t };
-    let rest = rest.split_once('\n').map_or(rest, |(_, body)| body);
-    rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+    let body = match t.strip_prefix("```") {
+        Some(rest) => rest.split_once('\n').map_or(rest, |(_, body)| body),
+        None => t,
+    };
+    let body = body.trim_start();
+    if !body.starts_with('{') {
+        return Err("the answer does not open with a JSON object".into());
+    }
+    let end = object_end(body).ok_or("the JSON object is not closed")?;
+    let (object, rest) = body.split_at(end);
+    let rest = rest.trim();
+    let rest = rest.strip_prefix("```").map_or(rest, str::trim);
+    if rest.starts_with('{') {
+        return Err("a second JSON object follows the first".into());
+    }
+    Ok((object, clip(rest, MAX_NOTE_CHARS)))
+}
+
+/// Where the object that opens `s` ends: the byte after its closing brace, braces inside strings not counted.
+fn object_end(s: &str) -> Option<usize> {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (i, b) in s.bytes().enumerate() {
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A memory file name the pass may touch: a plain `.md` name, no folder, no dot-file, no traversal.
@@ -242,11 +291,12 @@ fn check_quotes(quotes: &[Quote], sources: &[Source]) -> (Vec<serde_json::Value>
 /// The model's answer, checked. `Err` when it is not the schema at all or carries more operations than allowed: the
 /// whole answer is discarded. Otherwise each operation is kept (with its flags) or dropped (with why).
 pub fn validate(raw: &str, dream_id: &str, ctx: &Context) -> Result<Outcome, String> {
-    let answer: Answer = serde_json::from_str(unfenced(raw)).map_err(|e| format!("not the schema: {e}"))?;
+    let (object, note) = split_answer(raw).map_err(|e| format!("not the schema: {e}"))?;
+    let answer: Answer = serde_json::from_str(object).map_err(|e| format!("not the schema: {e}"))?;
     if answer.ops.len() > ctx.max_ops {
         return Err(format!("{} operations, at most {} allowed", answer.ops.len(), ctx.max_ops));
     }
-    let mut out = Outcome::default();
+    let mut out = Outcome { note, ..Outcome::default() };
     let mut touched: Vec<String> = Vec::new();
     for (index, w) in answer.ops.iter().enumerate() {
         match check_one(w, ctx, &touched) {
@@ -301,29 +351,43 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
     if let Some(m) = w.merged_from.iter().find(|m| existing(ctx, m).is_none() || **m == w.file) {
         return Err(format!("{m} cannot be merged"));
     }
-    if writes && w.new_text.trim().is_empty() {
+    let by_srv = merges_indexes(w);
+    let text = if by_srv { merged_index_text(w, ctx, base) } else { w.new_text.clone() };
+    if writes && text.trim().is_empty() {
         return Err("a write with no text".into());
     }
-    if writes && w.new_text.len() > ctx.max_file_bytes {
+    if writes && text.len() > ctx.max_file_bytes {
         return Err(format!("{} is over the {} byte limit", w.file, ctx.max_file_bytes));
     }
-    if w.op == op::REWRITE && base.is_some_and(|b| b.text == w.new_text) {
+    if w.op == op::REWRITE && base.is_some_and(|b| b.text == text) {
         return Err("no change".into());
     }
-    Ok(build(w, ctx, base))
+    Ok(build(w, ctx, base, &text, by_srv))
 }
 
-fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> DreamOp {
+/// A merge of index files into an index file: srv writes its text (the union by link target), not the model.
+fn merges_indexes(w: &Wanted) -> bool {
+    w.op == op::MERGE && is_index(&w.file) && w.merged_from.iter().all(|m| is_index(m))
+}
+
+fn merged_index_text(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> String {
+    let others: Vec<&str> = w.merged_from.iter().filter_map(|m| existing(ctx, m)).map(|f| f.text.as_str()).collect();
+    merge_indexes(base.map_or("", |b| b.text.as_str()), &others)
+}
+
+/// `text` is what the operation writes: the model's `new_text`, or, for a merge of indexes (`by_srv`), srv's own union of
+/// them, which needs no quote since every line of it is a line of the files it came from.
+fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>, text: &str, by_srv: bool) -> DreamOp {
     let writes = w.op != op::REMOVE;
     let mut flags: Vec<&str> = Vec::new();
     let (evidence, supported) = check_quotes(&w.evidence, ctx.sources);
-    if writes && !supported {
+    if writes && !supported && !by_srv {
         flags.push(flag::UNSUPPORTED);
     }
     if writes {
         let merged_texts: Vec<&str> = w.merged_from.iter().filter_map(|m| existing(ctx, m)).map(|f| f.text.as_str()).collect();
         let before: Vec<&str> = base.map(|b| b.text.as_str()).into_iter().chain(merged_texts).collect();
-        flags.extend(risks(&added_lines(&w.new_text, &before)));
+        flags.extend(risks(&added_lines(text, &before)));
     }
     if identity_note(&w.file) || w.merged_from.iter().any(|m| identity_note(m)) {
         flags.push(flag::RISKY_IDENTITY);
@@ -337,7 +401,7 @@ fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> DreamOp {
         merged_from: json!(w.merged_from).to_string(),
         base_hash: base.map(|b| b.hash.clone()).unwrap_or_default(),
         base_text: base.map(|b| b.text.clone()).unwrap_or_default(),
-        new_text: if writes { w.new_text.clone() } else { String::new() },
+        new_text: if writes { text.to_string() } else { String::new() },
         reason: clip(w.reason.trim(), MAX_REASON_CHARS),
         evidence: json!(evidence).to_string(),
         flags: json!(flags).to_string(),

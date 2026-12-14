@@ -291,7 +291,13 @@
                 <span data-cb="onChange">
                   "change"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Scroll wheel speed multiplier for terminal panes (0.1–10, default 1). Independent of the OS scroll-speed setting."
+          "Scroll wheel speed multiplier for terminal panes ("
+          <em class="settings-value">
+            "0.1–10"
+          ", default"
+          <em class="settings-value">
+            "1"
+          "). Independent of the OS scroll-speed setting."
     <div class="setting-row" id="setting-terminal.cpu_mem_badge">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

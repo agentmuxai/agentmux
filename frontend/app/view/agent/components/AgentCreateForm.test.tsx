@@ -12,7 +12,7 @@
  *  - a duplicate-name refusal is shown in words; any other error as is
  *  - there's no account field: the provider's first account is sent
  *    (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6)
- *  - the Bundles field starts empty and sends the picks in order
+ *  - there is no instruction sets (bundles) field: a new agent is created with an empty list
  *  - the Create button is disabled while creating, and until the accounts
  *    and the provider have loaded
  *  - onBusyChange follows the create
@@ -38,6 +38,9 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 vi.mock("@/app/view/identity/identity-model", () => ({
     refreshAccountCache: vi.fn(),
 }));
@@ -53,6 +56,7 @@ import { resetCapabilities } from "@/app/store/toolchain-capabilities";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { AgentDefinition } from "@/app/store/rpc-api";
+import type { JSX } from "solid-js";
 
 const template: AgentDefinition = {
     id: "tpl-claude",
@@ -79,6 +83,7 @@ const createResponse = { definition_id: "def-1", identity_id: "id-work", memory_
 beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    fakePrefs.resetSettingPrefsForTests();
     // toolchain-capabilities is a module-level singleton shared across every
     // test in this file (and every real consumer in the app) — reset it so
     // one test's mocked ContainerRuntimeAvailableCommand result can't leak
@@ -112,6 +117,8 @@ interface RenderOpts {
     onCreated?: AnyMock;
     onCancel?: AnyMock;
     onBusyChange?: AnyMock;
+    /** Rendered last, directly above Cancel and Create. */
+    footer?: () => JSX.Element;
 }
 
 function renderForm(opts: RenderOpts = {}) {
@@ -122,7 +129,7 @@ function renderForm(opts: RenderOpts = {}) {
     const onCancel: AnyMock = opts.onCancel ?? vi.fn();
     const onBusyChange: AnyMock = opts.onBusyChange ?? vi.fn();
     const result = render(() => (
-        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} />
+        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} footer={opts.footer} />
     ));
     return { ...result, draft, onCreated, onCancel, onBusyChange };
 }
@@ -166,6 +173,21 @@ describe("AgentCreateForm", () => {
         expect(submitButton().disabled).toBe(false);
     });
 
+    // #49860: the free sign-up guide (the form's footer) goes last, directly
+    // above Cancel and Create, after every field, for every harness.
+    it("renders its footer last, directly above Cancel and Create, after the fields", async () => {
+        const { container } = renderForm({ footer: () => <div data-testid="form-footer" /> });
+        await settle();
+        const form = container.querySelector(".agent-create-form")!;
+        const footer = container.querySelector('[data-testid="form-footer"]') as HTMLElement;
+        const actions = container.querySelector(".agent-create-actions") as HTMLElement;
+        const order = [...form.children];
+        expect(footer).toBeTruthy();
+        expect(actions).toBeTruthy();
+        expect(order[order.length - 1]).toBe(actions);
+        expect(order[order.length - 2]).toBe(footer);
+    });
+
     it("Enter does not submit an empty name", async () => {
         renderForm();
         await settle();
@@ -203,7 +225,7 @@ describe("AgentCreateForm", () => {
             name: "Mary",
             // The first account for the template's provider.
             identity_id: "id-work",
-            // No bundle is picked for the user.
+            // A new agent starts with no instruction sets.
             memory_id: "",
             bundle_ids: [],
             // No Docker → runtime defaults to host (never a mode that can't
@@ -222,6 +244,7 @@ describe("AgentCreateForm", () => {
             // claude's catalog default.
             model: "sonnet",
             slug: "mary",
+            modelVendorBaseUrl: "",
         });
     });
 
@@ -296,7 +319,7 @@ describe("AgentCreateForm", () => {
             renderForm({ tpl: containerTemplate });
             const select = screen.getByTestId("create-from-template-runtime-select") as HTMLSelectElement;
             await waitFor(() => expect(select.value).toBe("container"));
-            expect(localStorage.getItem("agentCreate:lastRuntime")).toBeNull();
+            expect(fakePrefs.fakeSettings()["agentcreate:lastruntime"]).toBeUndefined();
         });
 
         it("explains Container and Native in the runtime row", () => {
@@ -481,6 +504,22 @@ describe("AgentCreateForm", () => {
         await settle();
         expect(screen.queryByTestId("create-from-template-vendor-base-url-input")).toBeNull();
         expect((await submitAndGetPayload()).model_vendor_base_url).toBe("");
+    });
+
+    it("tells an Antigravity CLI agent's person its three sign-in routes, and no other harness's", async () => {
+        const { unmount } = renderForm({ tpl: { ...template, provider: "agy", name: "Antigravity CLI" } as AgentDefinition });
+        await settle();
+        expect(screen.getByTestId("create-agy-routes")).toBeTruthy();
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("agy acp --login");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("GEMINI_API_KEY=vault:");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("prepaid credits");
+        const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
+        expect(cloud).toContain("you set no variable");
+        expect(cloud).toContain("every agent on this computer shares");
+        unmount();
+        renderForm({ tpl: { ...template, provider: "codex" } as AgentDefinition });
+        await settle();
+        expect(screen.queryByTestId("create-agy-routes")).toBeNull();
     });
 
     describe("the container image choice", () => {
@@ -679,47 +718,17 @@ describe("AgentCreateForm", () => {
             expect((await submitAndGetPayload()).identity_id).toBe("");
         });
 
-        it("has no account field, and a Bundles field", async () => {
+        it("has no account field and no field for instruction sets (bundles)", async () => {
             renderForm();
             await flush();
             expect(screen.queryByTestId("create-from-template-identity-select")).toBeNull();
             expect(screen.queryByText("Identity")).toBeNull();
-            expect(screen.getByRole("group", { name: "Bundles" })).toBeTruthy();
+            expect(screen.queryByRole("group", { name: /Bundles|Instruction sets/ })).toBeNull();
+            expect(screen.queryByTestId("create-from-template-bundles")).toBeNull();
+            // The list is not even fetched: the form never offers one.
+            expect(RpcApi.ListBundlesCommand).not.toHaveBeenCalled();
         });
 
-        it("offers only real bundles: no blank or system ones", async () => {
-            vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([
-                { id: "mem-notes", name: "Notes", is_blank: false } as any,
-                { id: "mem-blank", name: "Blank", is_blank: true } as any,
-                { id: "mem-system", name: "Workspace policy", is_system: true } as any,
-            ]);
-            renderForm();
-            await settle();
-            const add = screen.getByTestId("bundle-list-editor-add") as HTMLSelectElement;
-            expect(Array.from(add.options).filter((o) => o.value).map((o) => o.value)).toEqual(["mem-notes"]);
-        });
-
-        it("sends the bundles picked, in order", async () => {
-            vi.mocked(RpcApi.ListBundlesCommand).mockResolvedValue([
-                { id: "mem-notes", name: "Notes", is_blank: false } as any,
-                { id: "mem-style", name: "Style", is_blank: false } as any,
-            ]);
-            renderForm();
-            await settle();
-            const add = () => screen.getByTestId("bundle-list-editor-add") as HTMLSelectElement;
-            const real = Array.from(add().options).filter((o) => o.value).map((o) => o.value);
-            expect(real).toEqual(["mem-notes", "mem-style"]);
-            // Pick every bundle, then move the last to the front.
-            for (const value of real) fireEvent.change(add(), { target: { value } });
-            const ups = screen.getAllByRole("button", { name: "Move up" });
-            fireEvent.click(ups[ups.length - 1]);
-
-            fireEvent.input(nameInput(), { target: { value: "Mary" } });
-            const payload = await submitAndGetPayload();
-            expect(payload.bundle_ids).toEqual(["mem-style", "mem-notes"]);
-            // The first pick is echoed back for the launch's record.
-            expect(payload.memory_id).toBe("mem-style");
-        });
     });
 
     // The model list reads through getProvider(), so a label refreshed from

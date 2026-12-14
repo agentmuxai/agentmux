@@ -12,4 +12,8 @@ version?: string, params: Record<string, unknown>,
 /**
  * The new drone's name; the template's when left out.
  */
-name?: string, };
+name?: string, 
+/**
+ * Build the drone although a required text is not given: the field is left empty, to be filled in on the canvas.
+ */
+fill_on_canvas?: boolean, };

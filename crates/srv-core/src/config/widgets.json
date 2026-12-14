@@ -22,7 +22,7 @@
         "display:pinned": true,
         "icon": "people-group",
         "label": "Swarm",
-        "description": "Multi-agent orchestration",
+        "description": "See every agent and what it is doing",
         "blockdef": {
             "meta": {
                 "view": "swarm"
@@ -313,7 +313,7 @@
         "display:pinned": true,
         "icon": "brain",
         "label": "Memory",
-        "description": "Global and Personal Memory, Skills and Bundles: what agents know and carry",
+        "description": "Global and Personal Memory and Skills: what agents know and carry",
         "blockdef": {
             "meta": {
                 "view": "memory"

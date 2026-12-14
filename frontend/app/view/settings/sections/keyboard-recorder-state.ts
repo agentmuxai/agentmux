@@ -5,6 +5,7 @@
 // §4.5, §5): what a recorded key would do to the `keybindings` setting, what it collides with, and whether it can
 // be saved. Plain functions over `planChange`, so the view holds no rule of its own.
 
+import { t } from "@/app/i18n/i18n";
 import { DEFAULT_KEYBINDINGS } from "@/app/keybindings/defaults";
 import { choicesOf, isPlainKey, PLAIN_KEY_GUARD, planChange, type Conflict, type KeyChoice, type PlannedChange } from "@/app/keybindings/edit";
 import { formatKey, type KeyPlatform } from "@/app/keybindings/keys";
@@ -21,14 +22,21 @@ export interface WhereChoice {
     label: string;
 }
 
+const where = (value: string, key: string): WhereChoice => ({
+    value,
+    get label() {
+        return t(key);
+    },
+});
+
 const WHERE: WhereChoice[] = [
-    { value: "", label: "Everywhere" },
-    { value: "!textInputFocus", label: "Not in a text field" },
-    { value: "!terminalFocus", label: "Not in a terminal" },
-    { value: "terminalFocus && viewType == term", label: "Only in a terminal" },
-    { value: "viewType == editor", label: "Only in the editor" },
-    { value: "viewType == files", label: "Only in Files" },
-    { value: "viewType == browser", label: "Only in a browser pane" },
+    where("", "keyRecorder.where.everywhere"),
+    where("!textInputFocus", "keyRecorder.where.notTextField"),
+    where("!terminalFocus", "keyRecorder.where.notTerminal"),
+    where("terminalFocus && viewType == term", "keyRecorder.where.terminal"),
+    where("viewType == editor", "keyRecorder.where.editor"),
+    where("viewType == files", "keyRecorder.where.files"),
+    where("viewType == browser", "keyRecorder.where.browser"),
 ];
 
 /** Where the command works today: a key recorded for it works there unless the person says otherwise. */
@@ -37,7 +45,7 @@ export const ownWhen = (command: string): string => DEFAULT_KEYBINDINGS.find((r)
 /** The places a key can be limited to; the command's own, when it is none of them, comes first. */
 export function whereChoices(command: string): WhereChoice[] {
     const own = ownWhen(command);
-    return WHERE.some((w) => w.value === own) ? WHERE : [{ value: own, label: "As it works today" }, ...WHERE];
+    return WHERE.some((w) => w.value === own) ? WHERE : [where(own, "keyRecorder.where.asToday"), ...WHERE];
 }
 
 export interface RecorderOptions {
@@ -112,23 +120,23 @@ export function conflictText(c: Conflict, mine: string, platform: KeyPlatform): 
     const theirs = formatKey(c.key, platform);
     switch (c.kind) {
         case "same":
-            return `${theirs} is already ${c.label}, which works in the same places as ${mine}.`;
+            return t("keyRecorder.conflict.same", { theirs, label: c.label, mine });
         case "shadows":
-            return `${c.label} starts with ${theirs}, so this key on its own would hide it.`;
+            return t("keyRecorder.conflict.shadows", { theirs, label: c.label });
         case "shadowed":
-            return `${c.label} uses ${theirs} on its own, so this two-step shortcut could never start.`;
+            return t("keyRecorder.conflict.shadowed", { theirs, label: c.label });
         case "pane":
-            return `${c.label} uses ${theirs} in its own pane and takes the key first there; anywhere else this shortcut works.`;
+            return t("keyRecorder.conflict.pane", { theirs, label: c.label });
     }
 }
 
 /** What a screen reader hears about the recording, in one sentence. */
 export function recorderStatus(label: string, p: Proposal | null, verdict: Verdict | null, platform: KeyPlatform): string {
-    if (!p || !verdict) return `Press the new shortcut for ${label}. Escape cancels.`;
+    if (!p || !verdict) return t("keyRecorder.status.press", { label });
     const shown = formatKey(p.key, platform);
-    if (p.refusedPlain) return `${shown} is a plain key: it would fire while you type. Allow plain keys to use it.`;
-    if (p.blocked) return `${shown} cannot be used: ${p.blocked.reason}.`;
-    if (verdict === "confirm") return `${shown}: ${p.warned?.reason}. Use it anyway to save it.`;
-    if (verdict === "replace") return `${shown} is taken by ${p.blocking.map((c) => c.label).join(", ")}. Replace it, or choose where this shortcut works.`;
-    return `${shown}. Enter saves, or press another key to make it a two-step shortcut.`;
+    if (p.refusedPlain) return t("keyRecorder.status.plain", { shown });
+    if (p.blocked) return t("keyRecorder.status.blocked", { shown, reason: p.blocked.reason });
+    if (verdict === "confirm") return t("keyRecorder.status.confirm", { shown, reason: String(p.warned?.reason) });
+    if (verdict === "replace") return t("keyRecorder.status.taken", { shown, labels: p.blocking.map((c) => c.label).join(", ") });
+    return t("keyRecorder.status.save", { shown });
 }

@@ -19,7 +19,6 @@ pub mod counter;
 pub mod deltas;
 pub mod erase;
 pub mod frames;
-pub mod ijson;
 pub mod lines;
 pub mod off_worker;
 pub mod offset_ops;

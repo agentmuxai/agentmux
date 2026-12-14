@@ -66,7 +66,7 @@ describe("MyAgentsList — an agent on a harness AgentMux no longer offers", () 
         render(() => <MyAgentsList onReattach={() => {}} />);
         await screen.findByText("ag-test");
         expect(screen.getByText("Unavailable")).toBeTruthy();
-        expect(screen.getByTestId("agent-my-agents-unavailable-why").textContent).toMatch(/Google's terms.*API key.*another harness/);
+        expect(screen.getByTestId("agent-my-agents-unavailable-why").textContent).toMatch(/Google's own.*Antigravity CLI.*another harness/);
     });
 
     it("shows neither for an agent on an offered harness", async () => {

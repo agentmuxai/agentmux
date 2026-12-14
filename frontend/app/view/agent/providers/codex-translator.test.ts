@@ -123,6 +123,13 @@ describe("CodexTranslator", () => {
         });
     });
 
+    it("does not show Codex's note about a model it has no table for as an error, and still shows other errors", () => {
+        const translator = new CodexTranslator();
+        const note = (message: string) => translator.translate({ type: "item.completed", item: { id: message, type: "error", message } });
+        expect(note("Model metadata for `a/model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.")).toEqual([]);
+        expect(note("stream disconnected")).toEqual([{ type: "error_result", code: 0, message: "stream disconnected" }]);
+    });
+
     it("deduplicates the paired error and turn.failed frames", () => {
         expect(translateFixture(failureFixture)).toEqual([
             { type: "error_result", code: 400, message: "Fixture request failed" },

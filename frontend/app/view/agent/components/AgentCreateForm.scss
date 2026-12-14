@@ -37,3 +37,10 @@
     border-radius: 0;
     font-size: var(--text-sm);
 }
+
+// The models served on this computer: one button each.
+.agent-create-form-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}

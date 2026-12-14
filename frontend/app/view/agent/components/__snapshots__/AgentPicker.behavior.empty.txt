@@ -56,7 +56,7 @@ createPickerLaunch blk-1
         "Each card is a"
         <strong>
           "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
+        "(the CLI that runs the agent, e.g. Claude Code, Codex CLI) — you'll pick which"
         <strong>
           "model"
         "it uses next."

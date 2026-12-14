@@ -3,7 +3,7 @@
 
 use super::*;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use tower::ServiceExt;
 use crate::server::lan_gate::test_support::LanSigned as _;
 
@@ -68,6 +68,9 @@ pub(crate) async fn dispatch_apply(state: &AppState, cmd: agentmux_common::ipc::
 }
 
 pub(crate) fn test_state() -> AppState {
+    // A test that saves to the Vault must never reach the machine's keychain: with no key read yet, the first save makes
+    // the real Vault key there, trusted only by that test binary, and the person's own AgentMux cannot read it.
+    crate::backend::vault::seal::use_test_key();
     // The store, file store, event bus and broker come from the core fixture, which core tests use
     // by themselves. This one store backs mstore/id_store/identity_store below and carries both
     // schemas (see `core_parts`).
@@ -423,6 +426,50 @@ async fn cors_preflight_allows_the_range_request_header() {
         .unwrap_or("")
         .to_lowercase();
     assert!(allowed.contains("range"), "expected range in Access-Control-Allow-Headers, got {allowed:?}");
+}
+
+// The Markdown preview keeps a local image's bytes and revalidates them with the ETag `stream-local-file` sent. The CEF
+// frontend is cross-origin from srv in production, so the validator must be exposed (or `headers.get("ETag")` is null
+// and the cache never revalidates) and `If-None-Match` allowed on the preflighted conditional request.
+#[tokio::test]
+async fn cors_exposes_the_file_etag_and_allows_if_none_match() {
+    let app = test_router();
+    // `expose_headers` is set on the layer, so any cross-origin response carries the list.
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/agentmux/file?zoneid=nonexistent&name=term")
+        .header("Origin", "http://localhost:5173")
+        .header("X-AuthKey", "test-secret-key")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let expose = resp
+        .headers()
+        .get("access-control-expose-headers")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    assert!(expose.contains("etag"), "expected etag in Access-Control-Expose-Headers, got {expose:?}");
+
+    let req = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/agentmux/stream-local-file?path=x")
+        .header("Origin", "http://localhost:5173")
+        .header("Access-Control-Request-Method", "GET")
+        .header("Access-Control-Request-Headers", "x-authkey,if-none-match")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let allowed = resp
+        .headers()
+        .get("access-control-allow-headers")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    assert!(
+        allowed.contains("if-none-match"),
+        "expected if-none-match in Access-Control-Allow-Headers, got {allowed:?}"
+    );
 }
 
 // Codex P2 on #4073: the frontend reads a ranged file's total size from
@@ -1684,6 +1731,26 @@ async fn lan_key_is_accepted_on_reactive_agent_lookup() {
     // 404 (agent not found), not 401 — proves the lan_key cleared auth and
     // the request reached the handler.
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// An agent defined here that is not running is answered for (this instance holds its messages), not reported as nowhere, so a
+/// sender on another machine sends the message here instead of to the relay; a name defined nowhere is still not found.
+#[tokio::test]
+async fn a_defined_agent_that_is_not_running_is_found_by_a_lan_peers_lookup() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("stopped-ag", "Stoppy", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let app = build_router(state.clone());
+    for (id, found) in [("Stoppy", true), ("nonexistent", false)] {
+        let uri = format!("/agentmux/reactive/agent?id={id}");
+        let req = Request::builder().method(Method::GET).uri(&uri).header("X-AuthKey", "test-lan-key").lan_signed(&state, "GET", &uri, b"").body(Body::empty()).unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), if found { StatusCode::OK } else { StatusCode::NOT_FOUND }, "{id}");
+        if found {
+            let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(body["stopped"], true, "{body}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -7753,7 +7820,7 @@ async fn next_body_chunk(stream: &mut (impl futures_util::Stream<Item = Result<a
 
 #[tokio::test]
 async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     state.fleet_feed.observe(["Clamk", "AgentY", "agenty"].map(String::from));
     let epoch = state.fleet_feed.epoch().to_string();
     let resp = build_router(state)
@@ -7787,7 +7854,7 @@ async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
 
 #[tokio::test]
 async fn fleet_snapshot_answers_304_to_a_matching_if_none_match() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     let etag = format!("\"{}\"", state.fleet_feed.event_id_as(&state.fleet_feed.snapshot(), true));
     let app = build_router(state.clone());
     let resp = app
@@ -7813,13 +7880,13 @@ async fn fleet_snapshot_answers_304_to_a_matching_if_none_match() {
 async fn fleet_routes_take_the_lan_key_and_refuse_anything_else() {
     for uri in ["/agentmux/fleet", "/agentmux/fleet/events"] {
         for key in ["test-lan-key", "test-secret-key"] {
-            let resp = test_router().oneshot(fleet_request(uri, Some(key), &[])).await.unwrap();
+            let resp = build_router(crate::server::lan_gate::test_support::fleet_state()).oneshot(fleet_request(uri, Some(key), &[])).await.unwrap();
             assert_eq!(resp.status(), StatusCode::OK, "{uri} with {key}");
         }
-        let resp = lan_router().oneshot(fleet_request(uri, Some("test-lan-key"), &[])).await.unwrap();
+        let resp = build_routers(crate::server::lan_gate::test_support::fleet_state()).lan.oneshot(fleet_request(uri, Some("test-lan-key"), &[])).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "{uri} on the LAN router");
         for key in [Some("not-a-real-key"), None] {
-            let resp = test_router().oneshot(fleet_request(uri, key, &[])).await.unwrap();
+            let resp = build_router(crate::server::lan_gate::test_support::fleet_state()).oneshot(fleet_request(uri, key, &[])).await.unwrap();
             assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{uri} with {key:?}");
         }
     }
@@ -7827,7 +7894,7 @@ async fn fleet_routes_take_the_lan_key_and_refuse_anything_else() {
 
 #[tokio::test]
 async fn fleet_events_start_with_retry_and_the_snapshot() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     state.fleet_feed.observe(["AgentY".to_string()]);
     let feed = state.fleet_feed.clone();
     let resp = build_router(state)
@@ -7862,7 +7929,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
 
 #[tokio::test]
 async fn fleet_events_resume_quietly_and_then_follow_changes() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     let feed = state.fleet_feed.clone();
     let current = feed.event_id_as(&feed.snapshot(), true);
     let resp = build_router(state)
@@ -7886,7 +7953,7 @@ async fn fleet_events_resume_quietly_and_then_follow_changes() {
 
 #[tokio::test]
 async fn fleet_events_refuse_a_stream_past_the_cap() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     let held: Vec<_> = (0..crate::backend::fleet_feed::MAX_STREAMS)
         .map(|_| state.fleet_feed.open_stream(None).unwrap())
         .collect();
@@ -8091,6 +8158,42 @@ async fn the_lan_router_never_serves_the_frontend() {
         let (status, body) = get_body(lan.clone(), uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert!(body.contains("\"status\":\"ok\""), "{uri}: {body}");
+    }
+}
+
+/// The web UI's tab icon: the current app icon, served from the server's own bytes with an image
+/// type and its cache rule. No frontend directory is needed: the icon is embedded
+/// (`crates/srv/src/server/favicon.rs`), so a browser's own `/favicon.ico` request is answered even
+/// when the served folder predates the icon set.
+#[tokio::test]
+async fn the_web_ui_serves_the_app_icon_as_its_favicon() {
+    let full = build_router(test_state());
+    for (uri, ty, magic) in [
+        ("/favicon.ico", "image/x-icon", &[0x00u8, 0x00, 0x01, 0x00][..]),
+        ("/favicon.svg", "image/svg+xml", b"<svg" as &[u8]),
+        ("/favicon-32.png", "image/png", &[0x89u8, 0x50, 0x4e, 0x47][..]),
+        ("/favicon-32-dark-mode.png", "image/png", &[0x89u8, 0x50, 0x4e, 0x47][..]),
+        ("/apple-touch-icon-180.png", "image/png", &[0x89u8, 0x50, 0x4e, 0x47][..]),
+    ] {
+        let resp = full
+            .clone()
+            .oneshot(Request::builder().uri(uri).header("host", "127.0.0.1:7777").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+            Some(ty),
+            "{uri}: content type"
+        );
+        assert_eq!(
+            resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400"),
+            "{uri}: cache"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        assert!(bytes.as_ref().starts_with(magic), "{uri}: not {ty}");
+        assert!(bytes.len() > 50, "{uri}: {} bytes", bytes.len());
     }
 }
 

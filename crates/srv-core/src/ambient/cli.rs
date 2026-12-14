@@ -434,7 +434,10 @@ mod live_cli_smoke {
     #[ignore = "spawns the real claude CLI"]
     async fn live_cli_answers_a_thin_prompt_with_nothing_instead_of_a_refusal() {
         let meta = obj::MetaMapType::new();
-        let prompt = crate::ambient::prompt::build_next_prompt_prompt("[user] hi");
+        let prompt = crate::ambient::prompt::build_next_prompt_prompt(
+            None,
+            &crate::ambient::suggestion::Requests::from_digest("[user] hi").expect("a request"),
+        );
         let (text, tokens) = invoke_haiku(
             "claude",
             &prompt,
@@ -479,7 +482,9 @@ mod live_cli_smoke {
         let mut bad = Vec::new();
         let mut failed = 0;
         for digest in digests {
-            let prompt = crate::ambient::prompt::build_next_prompt_prompt(digest);
+            // A digest with no request of the person's (tool calls only) has nothing to build on: no call is made.
+            let Some(requests) = crate::ambient::suggestion::Requests::from_digest(digest) else { continue };
+            let prompt = crate::ambient::prompt::build_next_prompt_prompt(None, &requests);
             // A CLI failure (most often the time limit) says nothing about the
             // format; it is counted, not judged.
             let text = match invoke_haiku(
@@ -524,7 +529,10 @@ mod live_cli_smoke {
         let meta = obj::MetaMapType::new();
         let mut answered = Vec::new();
         for digest in digests {
-            let prompt = crate::ambient::prompt::build_next_prompt_prompt(digest);
+            let prompt = crate::ambient::prompt::build_next_prompt_prompt(
+                None,
+                &crate::ambient::suggestion::Requests::from_digest(digest).expect("a request"),
+            );
             let Ok((text, _)) = invoke_haiku(
                 "claude",
                 &prompt,

@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal } from "solid-js";
 import type { JSX } from "solid-js";
 import { ConfirmModal } from "@/element/confirm-modal";
@@ -12,15 +13,15 @@ export function TabCloseConfirmModal(props: {
     onCancel: () => void;
 }): JSX.Element {
     const [skipFuture, setSkipFuture] = createSignal(false);
-    const tabName = () => getObjectValue<Tab>(makeORef("tab", props.tabId))?.name ?? "this tab";
+    const tabName = () => getObjectValue<Tab>(makeORef("tab", props.tabId))?.name ?? t("tabClose.thisTab");
 
     return (
         <ConfirmModal
             open={true}
             scope="window"
-            title={`Close "${tabName()}"?`}
-            description="This tab and all its panes will be closed."
-            confirmLabel="Close tab"
+            title={t("tabClose.title", { name: tabName() })}
+            description={t("tabClose.description")}
+            confirmLabel={t("tabClose.confirm")}
             destructive={true}
             onConfirm={() => props.onConfirm(skipFuture())}
             onCancel={props.onCancel}
@@ -31,7 +32,7 @@ export function TabCloseConfirmModal(props: {
                     checked={skipFuture()}
                     onChange={(e) => setSkipFuture(e.currentTarget.checked)}
                 />
-                Don't ask again
+                {t("tabClose.dontAsk")}
             </label>
         </ConfirmModal>
     );

@@ -38,6 +38,7 @@ POST /agentmux/reactive/register	Always
 POST /agentmux/reactive/unregister	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
+POST /agentmux/service/notice	Always
 POST /agentmux/work	Always
 POST /agentmux/work/:id/accept	Always
 POST /agentmux/work/:id/ask	Always
@@ -120,6 +121,7 @@ POST /api/v1/agent/self/mcp-health	Never
 POST /api/v1/agent/self/quit	Always
 POST /api/v1/agent/self/ready	Always
 POST /api/v1/agent/self/upgrade	Always
+POST /api/v1/agent/service-ask	Handler
 POST /api/v1/agent/skill	Always
 POST /api/v1/agent/spawn	Always
 POST /api/v1/agent/spawn_many	Always
@@ -145,6 +147,7 @@ POST /api/v1/fleet/bulk-stop	Always
 POST /api/v1/github/pr-merge	Always
 POST /api/v1/github/push-scan	Always
 POST /api/v1/github/token	Always
+POST /api/v1/github/workflow-grant	Always
 POST /api/v1/google/calendar	Always
 POST /api/v1/google/connect	Always
 POST /api/v1/google/connect/cancel	Always
@@ -179,6 +182,14 @@ POST /api/v1/host/shutdown	Plumbing
 POST /api/v1/host/upgrade_request	Plumbing
 POST /api/v1/host/vault	Plumbing
 POST /api/v1/host/widget_approval	Plumbing
+POST /api/v1/move-in/domains	Always
+POST /api/v1/move-in/domains/edit	Always
+POST /api/v1/move-in/ingest	Always
+POST /api/v1/move-in/inventory	Always
+POST /api/v1/move-in/status	Never
+POST /api/v1/move-in/stores	Never
+POST /api/v1/move-in/team	Always
+POST /api/v1/move-in/team/edit	Always
 POST /api/v1/muxspect/dock/clear	Always
 POST /api/v1/pane/open	Always
 POST /api/v1/pane/open_link	Handler
@@ -187,6 +198,7 @@ POST /api/v1/pane/title	Always
 POST /api/v1/person/app_update	Plumbing
 POST /api/v1/person/lan_pairing	Plumbing
 POST /api/v1/person/upgrade_request	Plumbing
+POST /api/v1/person/vault_key	Plumbing
 POST /api/v1/ptyshell/create	Always
 POST /api/v1/ptyshell/input	Always
 POST /api/v1/ptyshell/read	Never
@@ -250,13 +262,16 @@ POST /api/v1/ui/shortcuts/reset	Always
 POST /api/v1/ui/shortcuts/run	Always
 POST /api/v1/ui/shortcuts/set	Always
 POST /api/v1/ui/zoom/:action	Always
+POST /api/v1/vault/archive	Always
 POST /api/v1/vault/check	Always
 POST /api/v1/vault/generate	Always
 POST /api/v1/vault/health	Never
 POST /api/v1/vault/history	Never
 POST /api/v1/vault/import	Always
 POST /api/v1/vault/import_batch	Always
+POST /api/v1/vault/lease	Always
 POST /api/v1/vault/list	Never
+POST /api/v1/vault/merge	Always
 POST /api/v1/vault/request	Always
 POST /api/v1/vault/rotate	Always
 POST /api/v1/vault/share	Always

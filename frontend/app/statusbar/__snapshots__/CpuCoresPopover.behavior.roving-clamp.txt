@@ -17,9 +17,7 @@ sysinfo 0 cores
       <span class="cpu-cores-title">
         "CPU Usage"
       <span class="cpu-cores-aggregate" style="color: var(--secondary-text-color);">
-        "avg"
-        "43"
-        "%"
+        "avg 43%"
     <div class="cpu-cores-subtitle">
       <span>
         "0 cores"

@@ -8,6 +8,7 @@
  * the draft itself.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { markEnd, markStart } from "@/perf";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { MENU_ICON } from "@/app/util/menu-icons";
@@ -134,7 +135,7 @@ export function undoComposer(c: ComposerCtx): void {
 export function composerUndoItems(c: ComposerCtx): ContextMenuItem[] {
     return [
         {
-            label: "Undo",
+            label: t("attachmentTray.undo"),
             icon: MENU_ICON.undo,
             enabled: c.escClearedDraft != null || (c.textarea()?.value.length ?? 0) > 0,
             click: () => undoComposer(c),
@@ -161,7 +162,8 @@ function sendBlockedHint(c: ComposerCtx): string | null {
             .items()
             .filter((i) => i.status === "processing")
             .map((i) => fileKind(i.info?.kind, i.name));
-        return `Waiting for ${processing} ${attachmentNoun(processing, kinds)} to finish processing`;
+        const noun = attachmentNoun(processing, kinds);
+        return t("composerActions.waitingAttachments", { n: String(processing), noun });
     }
     return null;
 }
@@ -181,7 +183,7 @@ export function handleSend(c: ComposerCtx): boolean {
     // The pane can show before its conversation has loaded. A send then is refused by the init guard
     // after this handler has cleared the draft, so the message would be lost: keep it and say why (#4374).
     if (c.draftBlockId && paneSnapshot(c.draftBlockId)?.initPhase.kind === "InitPending") {
-        c.showSendHint("Waiting for the conversation to load");
+        c.showSendHint(t("composerActions.waitingConversation"));
         return false;
     }
     if (!c.props.onSendMessage) return false;

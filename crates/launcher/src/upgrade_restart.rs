@@ -220,7 +220,7 @@ fn check_package(installer: &Path, sha256: &str, version: &str, own_dir: &Path, 
 
 #[cfg(not(target_os = "linux"))]
 fn check_package(_: &Path, _: &str, _: &str, _: &Path, _: &Path) -> Result<Staged, String> {
-    Err("this AgentMux doesn't install .deb or .rpm packages".into())
+    Err("this AgentMux doesn't install .deb, .rpm or Arch packages".into())
 }
 
 /// Restart as srv asked, on a thread of its own. When the restart is `confirmed` (srv's line says so: the user's
@@ -951,7 +951,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         std::fs::write(&installer, b"").unwrap();
         // This launcher isn't in /opt/agentmux/bin (a portable, an AppImage, a dev build).
         let err = staged(&setup_req("0.59.27", &installer), root.path(), &data, &data, "0.59.26").unwrap_err();
-        assert!(err.contains("isn't a .deb or .rpm install"), "{err}");
+        assert!(err.contains("isn't a .deb, .rpm or Arch package install"), "{err}");
         // Not newer: refused before anything else.
         assert!(staged(&setup_req("0.59.27", &installer), root.path(), &data, &data, "0.59.27").is_err());
     }

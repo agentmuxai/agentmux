@@ -47,6 +47,7 @@ mod picker_config;
 mod fs_handlers;
 // Moved down to `identity/auth_dirs.rs` so the core does not reach up into `server`; the old path resolves.
 pub(crate) use crate::identity::auth_dirs as identity_auth_dirs;
+mod identity_auth_container;
 mod identity_auth_persist;
 mod identity_auth_spawn;
 pub(crate) mod held_input;
@@ -80,6 +81,8 @@ mod container_workspace;
 mod model_gateway_bedrock;
 mod model_gateway_handlers;
 mod model_gateway_key;
+mod model_gateway_own;
+mod model_oneshot;
 pub(crate) mod compact_backstop;
 pub(crate) mod spend_watch;
 pub(crate) mod spend_watch_dsh;
@@ -95,6 +98,7 @@ pub(crate) mod jekt_start;
 pub(crate) mod controller_backstop;
 pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_cancelled;
+pub(crate) mod agent_memory_limit;
 pub(crate) mod agent_wanted_running;
 pub(crate) mod restart_resume;
 pub(crate) mod availability_view;
@@ -111,8 +115,12 @@ mod person_hold;
 mod limit_check_api;
 pub(crate) mod jekt_files;
 pub(crate) mod jekt_ack;
+pub(crate) mod jekt_install_card;
+pub(crate) mod jekt_receipt_out;
+pub(crate) mod jekt_terms;
 pub(crate) mod muxbus_hooks;
 pub(crate) mod jekt_cloud;
+pub(crate) mod jekt_body;
 pub(crate) use crate::backend::jekt_seal;
 mod jekt_echo;
 pub(crate) mod jekt_entry;
@@ -135,7 +143,9 @@ pub(crate) mod local_session_routes;
 pub(crate) mod local_session_update;
 pub(crate) mod peer_process;
 pub(crate) mod token_origin;
+pub(crate) mod grant_origin;
 mod ui_cache;
+mod favicon;
 pub(crate) mod mux_obj_bridge;
 mod websocket;
 mod pane_caller;
@@ -143,6 +153,7 @@ mod ws_register;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
+mod drone_run_on;
 pub(crate) mod drone_approval_handlers;
 pub(crate) mod drone_access_handlers;
 pub(crate) mod drone_fire;
@@ -170,6 +181,7 @@ mod messaging_handlers;
 mod muxbus_handlers;
 mod muxspect_browsers;
 mod muxspect_conversations;
+mod muxspect_find;
 mod muxspect_handlers;
 mod muxspect_instances;
 pub(crate) mod muxspect_memory;
@@ -179,6 +191,7 @@ mod bulletin_handlers;
 pub(crate) mod chat_drones;
 pub(crate) mod chat_handlers;
 pub(crate) mod chat_lan;
+pub(crate) mod chat_system;
 mod chat_agent;
 mod chat_bridge;
 mod quota_mode_handler;
@@ -221,6 +234,8 @@ pub(crate) mod browser_handoffs;
 pub(crate) mod browser_waiting;
 pub(crate) mod browser_hibernation;
 pub(crate) mod browser_hidden_pane;
+pub(crate) mod browser_open_probe;
+pub(crate) mod browser_open_size;
 pub(crate) mod browser_host_sync;
 pub(crate) mod browser_identity;
 pub(crate) mod browser_owner;
@@ -254,6 +269,7 @@ pub(crate) mod host_control;
 pub(crate) mod operator_proof;
 pub(crate) mod screenshot_redact;
 pub(crate) mod ui_handlers;
+pub(crate) mod ui_popup_handlers;
 pub(crate) mod ui_record;
 pub(crate) mod ui_shortcuts;
 pub(crate) mod zoom;
@@ -269,11 +285,18 @@ pub(crate) mod vault_handlers;
 pub(crate) mod vault_import;
 pub(crate) mod vault_import_batch;
 pub(crate) mod vault_inspect;
+pub(crate) mod vault_lease;
+pub(crate) mod vault_tidy;
+/// The DeepSeek key from a Headless page: the person's own confirmed browser, the one Vault write it may make.
+pub(crate) mod vault_person_key;
 pub(crate) mod prompt_realm;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;
+pub(crate) mod move_in_handlers;
+mod move_in_routes;
 pub(crate) mod vault_source;
+pub(crate) mod browser_caller_lookup;
 pub(crate) mod browser_capture;
 pub(crate) mod browser_capture_card;
 mod browser_capture_read;
@@ -281,6 +304,8 @@ mod browser_capture_shape;
 pub(crate) mod browser_vault_fill;
 pub(crate) mod browser_signin_offer;
 pub(crate) mod browser_signin;
+pub(crate) mod browser_signin_code;
+pub(crate) mod browser_signin_shot;
 pub(crate) mod browser_account;
 pub(crate) mod browser_change;
 pub(crate) mod browser_signin_fill;
@@ -309,11 +334,17 @@ mod folder_overlap_tests;
 #[path = "tests/model_gateway_tests.rs"]
 mod model_gateway_tests;
 #[cfg(test)]
+#[path = "tests/model_oneshot_tests.rs"]
+mod model_oneshot_tests;
+#[cfg(test)]
 #[path = "tests/key_route_gateway_tests.rs"]
 mod key_route_gateway_tests;
 #[cfg(test)]
 #[path = "tests/bedrock_gateway_tests.rs"]
 mod bedrock_gateway_tests;
+#[cfg(test)]
+#[path = "tests/own_server_gateway_tests.rs"]
+mod own_server_gateway_tests;
 #[cfg(test)]
 #[path = "tests/gateway_bound_peer_tests.rs"]
 mod gateway_bound_peer_tests;

@@ -373,10 +373,10 @@ pub(super) fn cmd_env_overrides(
 }
 
 impl ShellController {
-    /// Apply `cmd:env` to an interactive shell's command: the live global
-    /// settings, the block's own (an agent's current identity in), the strip.
+    /// Apply `cmd:env` to a shell's command: live global settings, the block's own (an agent's identity in), the strip, and no local browser for a headless sign-in terminal.
     pub(super) fn apply_cmd_env(&self, c: &mut CommandBuilder, block_meta: &MetaMapType) {
         cmd_env_overrides(&self.live_settings(), &self.with_agent_identity(block_meta)).apply_to(c);
+        crate::backend::pane_env::apply_no_local_browser_for_block(c, block_meta);
     }
 
     /// Ends a start that was refused before anything ran: the pane is done,

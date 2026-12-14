@@ -19,7 +19,7 @@ handleKeyDown h {"block":"blk-1","agent":"agent-7","draft":"draft-blk-1","sent":
         <span data-stand="focus">
       <div class="agent-attachment-send-hint" role="status">
         "hint first"
-      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" aria-label="Message the agent" rows="1" spellcheck="false" class="agent-input" placeholder="Send message to Claude">
+      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" rows="1" spellcheck="false" class="agent-input" aria-label="Message the agent" placeholder="Send message to Claude">
       <div class="agent-input-mic">
         <span data-stand="MicButton" data-block-id="blk-1" data-handle="{\"voice\":true}" data-title="Speak into this agent (<pane:voice>)">
 handleKeyDown h {"block":"blk-1","agent":"agent-7","draft":"draft-blk-1","sent":["agent one","agent two","agent three"],"hist":{"pos":3,"draft":""},"esc":null,"composing":false,"scroll":false,"prefix":null,"index":0,"completions":[],"textarea":"TEXTAREA"}
@@ -31,7 +31,7 @@ handleKeyDown h {"block":"blk-1","agent":"agent-7","draft":"draft-blk-1","sent":
         <span data-stand="focus">
       <div class="agent-attachment-send-hint" role="status">
         "hint second"
-      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" aria-label="Message the agent" rows="1" spellcheck="false" class="agent-input" placeholder="Send message to Claude">
+      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" rows="1" spellcheck="false" class="agent-input" aria-label="Message the agent" placeholder="Send message to Claude">
       <div class="agent-input-mic">
         <span data-stand="MicButton" data-block-id="blk-1" data-handle="{\"voice\":true}" data-title="Speak into this agent (<pane:voice>)">
 -- hint gone
@@ -40,7 +40,7 @@ handleKeyDown h {"block":"blk-1","agent":"agent-7","draft":"draft-blk-1","sent":
     <div class="agent-input-container">
       <div data-stand="AttachmentTray" data-draft="draft-blk-1">
         <span data-stand="focus">
-      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" aria-label="Message the agent" rows="1" spellcheck="false" class="agent-input" placeholder="Send message to Claude">
+      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" rows="1" spellcheck="false" class="agent-input" aria-label="Message the agent" placeholder="Send message to Claude">
       <div class="agent-input-mic">
         <span data-stand="MicButton" data-block-id="blk-1" data-handle="{\"voice\":true}" data-title="Speak into this agent (<pane:voice>)">
 handleKeyDown h {"block":"blk-1","agent":"agent-7","draft":"draft-blk-1","sent":["agent one","agent two","agent three"],"hist":{"pos":3,"draft":""},"esc":null,"composing":false,"scroll":false,"prefix":null,"index":0,"completions":[],"textarea":"TEXTAREA"}

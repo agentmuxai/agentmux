@@ -17,7 +17,6 @@ unsubscribe workqueue:changed
 -- mounted alone
 subscribe accountavailability
 subscribe workqueue:changed
-rpc KanbanList
 subscribe agents:changed
 board#2 mounted
 revealBlock blk-from-card {"source":"kanban"}

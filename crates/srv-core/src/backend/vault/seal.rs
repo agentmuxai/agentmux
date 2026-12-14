@@ -13,6 +13,7 @@
 //! person about every item separately.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
@@ -22,7 +23,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::identity::secret_store;
 
 /// The Vault key's id in `secret_store`.
-const KEY_ID: &str = "vault-key";
+pub(crate) const KEY_ID: &str = "vault-key";
 const KEY_LEN: usize = 32;
 /// The first byte of every sealed value: its format.
 const FORMAT_V1: u8 = 1;
@@ -51,9 +52,34 @@ pub type Key = Zeroizing<[u8; KEY_LEN]>;
 /// The key, read once and then kept, so the keychain asks at most once.
 static CACHED: Mutex<Option<Key>> = Mutex::new(None);
 
+/// Set at startup when agent data sealed with the Vault key exists (an agent identity token or an agent
+/// environment, in this channel's store or in the shared definition registry). A key made after that
+/// would leave all of it unopenable, so none is made while this is set.
+static SEALED_DATA: AtomicBool = AtomicBool::new(false);
+
+/// Records that data sealed with the Vault key exists, so [`key`] makes no new key.
+pub fn note_sealed_data() {
+    SEALED_DATA.store(true, Ordering::SeqCst);
+}
+
+/// Whether [`note_sealed_data`] was called this process.
+pub fn sealed_data_exists() -> bool {
+    SEALED_DATA.load(Ordering::SeqCst)
+}
+
+/// Why no new Vault key may be made, if `sealed_data` is set: said in the person's terms.
+fn refuse_new_key(sealed_data: bool) -> Option<String> {
+    sealed_data.then(|| {
+        format!(
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the key where it was kept",
+            secret_store::backend_name()
+        )
+    })
+}
+
 /// The Vault key. `create` makes one when the keychain has none, which is
-/// right only while the Vault has no entries: a new key can't open what an
-/// old one sealed.
+/// right only while the Vault has no entries and no sealed agent data exists:
+/// a new key can't open what an old one sealed.
 pub fn key(create: bool) -> Result<Key, String> {
     let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(k) = cached.as_ref() {
@@ -62,10 +88,13 @@ pub fn key(create: bool) -> Result<Key, String> {
     let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
         Some(hex_key) => decode_key(&hex_key)?,
         None if create => {
+            if let Some(refused) = refuse_new_key(sealed_data_exists()) {
+                return Err(refused);
+            }
             let mut k: Key = Zeroizing::new([0u8; KEY_LEN]);
             SystemRandom::new().fill(&mut k[..]).map_err(|_| "the system's random source failed".to_string())?;
             let encoded = Zeroizing::new(hex::encode(&k[..]));
-            secret_store::put(KEY_ID, &encoded)?;
+            secret_store::put_plain(KEY_ID, &encoded)?;
             tracing::info!(backend = secret_store::backend_name(), "vault: created the Vault key");
             k
         }
@@ -77,7 +106,18 @@ pub fn key(create: bool) -> Result<Key, String> {
         }
     };
     *cached = Some(key.clone());
+    drop(cached);
+    // The key is readable now: the file store (headless) seals what it already holds with it,
+    // where systemd-creds was not usable and the entries are plain 0600 files.
+    crate::identity::secret_store::seal_plain_file_entries(&key);
     Ok(key)
+}
+
+/// The key if it has already been read this process, without touching the keychain. A caller that
+/// must not ask (a spawn, a store read) seals only when this answers; the boot pass through
+/// [`key`] is what makes it answer.
+pub fn cached() -> Option<Key> {
+    CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item
@@ -175,6 +215,13 @@ mod tests {
         // Not the generic advice to save it again: a new key would not open the old entries.
         assert!(!said.contains("save it again") && !said.contains("re-enter"), "{said}");
         assert_eq!(explain_key_error("keychain: locked"), "keychain: locked");
+    }
+
+    #[test]
+    fn no_new_key_is_made_while_sealed_agent_data_exists() {
+        assert!(refuse_new_key(false).is_none());
+        let said = refuse_new_key(true).unwrap();
+        assert!(said.contains("sealed with it exists") && said.contains("a new key is not made"), "{said}");
     }
 
     #[test]

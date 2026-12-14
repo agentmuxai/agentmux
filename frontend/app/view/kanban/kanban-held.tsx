@@ -4,20 +4,19 @@
 // Which Kanban task each agent pane holds, for other views (the Swarm's rows) to show and link to
 // (SPEC_WARDEN_KANBAN_2026_10_20.md §6.14), and how many tasks need the operator, for the widget-bar
 // Kanban button's badge (§6.13). One shared copy of the board, fetched while any chip or badge is
-// mounted: on `workqueue:changed` and every 30 s (an agent of another AgentMux on this computer moves
-// tasks without an event reaching this one).
+// mounted: the window's one follower of the queue (`kanban-follow.ts`) reads it on `workqueue:changed` and every
+// 30 s (an agent of another AgentMux on this computer moves tasks without an event reaching this one).
 
 import { createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { t as tr } from "@/app/i18n/i18n";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { openKanbanTask } from "@/app/util/open-kanban-task";
-import { onMuxEvent } from "@/app/store/mps";
-import { WpsEvent } from "@/app/store/mps-events";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 
+import { viewOfBoard } from "./kanban-boards";
 import { needsCountOf } from "./kanban-columns";
+import { followBoard } from "./kanban-follow";
 import type { KanbanBoard, KanbanTask } from "./kanban-types";
 
 import "./kanban-held.scss";
@@ -32,7 +31,6 @@ export interface HeldTask {
 }
 
 const POLL_MS = 30_000;
-const DEBOUNCE_MS = 300;
 
 /** Each agent pane's task: claimed, or blocked on a question, by the agent registered on that block. */
 export function heldByBlock(board: KanbanBoard): Map<string, HeldTask> {
@@ -62,35 +60,24 @@ export function heldByBlock(board: KanbanBoard): Map<string, HeldTask> {
 const [held, setHeld] = createSignal<Map<string, HeldTask>>(new Map());
 const [boardTasks, setBoardTasks] = createSignal<KanbanTask[]>([]);
 let users = 0;
-let unsub: (() => void) | null = null;
-let poll: ReturnType<typeof setInterval> | null = null;
-let debounce: ReturnType<typeof setTimeout> | null = null;
-
-async function refresh(): Promise<void> {
-    try {
-        const board = await RpcApi.KanbanListCommand(TabRpcClient, {});
-        setHeld(heldByBlock(board));
-        setBoardTasks(board.tasks);
-    } catch {
-        // An older srv, or none yet: no chips.
-    }
-}
+let unfollow: (() => void) | null = null;
 
 function start(): void {
-    void refresh();
-    unsub = onMuxEvent(WpsEvent.WorkQueueChanged, () => {
-        if (debounce) clearTimeout(debounce);
-        debounce = setTimeout(() => void refresh(), DEBOUNCE_MS);
+    unfollow = followBoard({
+        // The default board's tasks, as the answer for one board used to be: the chips and the badge are about it.
+        // A failed read (an older srv, or none yet) leaves the chips as they were.
+        onBoard: (everything) => {
+            const board = viewOfBoard(everything, null) ?? everything;
+            setHeld(heldByBlock(board));
+            setBoardTasks(board.tasks);
+        },
+        pollMs: POLL_MS,
     });
-    poll = setInterval(() => void refresh(), POLL_MS);
 }
 
 function stop(): void {
-    unsub?.();
-    unsub = null;
-    if (poll) clearInterval(poll);
-    if (debounce) clearTimeout(debounce);
-    poll = debounce = null;
+    unfollow?.();
+    unfollow = null;
 }
 
 /** Keeps the shared board current while the calling component is mounted. */
@@ -129,7 +116,11 @@ export function HeldTaskChip(props: { blockId: string }): JSX.Element {
                     tone={t().waiting ? "attention" : "quiet"}
                     icon="table-columns"
                     class="kanban-held-chip"
-                    title={`${t().waiting ? "Waiting on your answer: " : "On task "}#${t().num} ${t().title} (open it on the Kanban)`}
+                    title={
+                        t().waiting
+                            ? tr("kanbanBoard.held.waitingTip", { num: String(t().num), title: t().title })
+                            : tr("kanbanBoard.held.onTaskTip", { num: String(t().num), title: t().title })
+                    }
                     onClick={(e) => {
                         e.stopPropagation();
                         // The held tasks are the default board's (the list names no board), so its number names it.

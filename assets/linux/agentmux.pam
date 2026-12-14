@@ -1,0 +1,5 @@
+#%PAM-1.0
+# What AgentMux checks the login password with when its Vault asks "is it you?". It uses the
+# system's login stack; change this file (for example, to leave out a fingerprint reader) and
+# upgrades keep your change.
+auth include login

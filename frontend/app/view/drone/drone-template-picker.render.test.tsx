@@ -110,7 +110,9 @@ describe("New from a template", () => {
         await waitFor(() => expect(container.textContent).toContain("No Drone templates are installed."));
     });
 
-    it("approves what was reviewed, for the hash it showed, and then offers it", async () => {
+    it("approves what was reviewed, for the hash it showed, and then builds it and opens it on the canvas", async () => {
+        const open = vi.spyOn(model!, "openDrone").mockResolvedValue();
+        vi.spyOn(model!, "refreshList").mockResolvedValue();
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={() => {}} />);
         await waitFor(() => expect(button(container, "Review and approve")).toBeTruthy());
         fireEvent.click(button(container, "Review and approve"));
@@ -120,10 +122,16 @@ describe("New from a template", () => {
         await waitFor(() =>
             expect(rpc.approve).toHaveBeenCalledWith({ id: pending.id, hash: pending.hash, signer: "" })
         );
-        await waitFor(() => expect(container.querySelectorAll(".drone-templates-item")).toHaveLength(2));
-        expect(
-            [...container.querySelectorAll(".drone-templates-item")].every((i) => i.textContent?.includes("Use"))
-        ).toBe(true);
+        // No second button: what was approved is made and opened now, its settings left empty to fill in there.
+        await waitFor(() =>
+            expect(rpc.makeDrone).toHaveBeenCalledWith({
+                id: pending.id,
+                version: pending.manifest!.version,
+                params: {},
+                fill_on_canvas: true,
+            })
+        );
+        await waitFor(() => expect(open).toHaveBeenCalledWith("d-new"));
     });
 
     it("makes a drone from an approved template and opens it, without running anything", async () => {
@@ -132,17 +140,14 @@ describe("New from a template", () => {
         const onClose = vi.fn();
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={onClose} />);
         await waitFor(() => expect(button(container, "Use")).toBeTruthy());
+        // Use goes straight to the canvas: no settings form and no name field, the drone takes the template's name.
         fireEvent.click(button(container, "Use"));
-        const nameInput = container.querySelector(".drone-templates-form input") as HTMLInputElement;
-        expect(nameInput.value).toBe("Check and file");
-        fireEvent.input(nameInput, { target: { value: "  My check  " } });
-        fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(onClose).toHaveBeenCalled());
         expect(rpc.makeDrone).toHaveBeenCalledWith({
             id: approved.id,
             version: approved.manifest!.version,
             params: {},
-            name: "My check",
+            fill_on_canvas: true,
         });
         expect(open).toHaveBeenCalledWith("d-new");
         expect(refresh).toHaveBeenCalled();
@@ -154,8 +159,9 @@ describe("New from a template", () => {
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={onClose} />);
         await waitFor(() => expect(button(container, "Use")).toBeTruthy());
         fireEvent.click(button(container, "Use"));
-        fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(container.querySelector("[role=alert]")?.textContent).toContain("template changed"));
+        // A template that can't be built at once shows its settings form under the reason.
+        expect(button(container, "Make the drone")).toBeTruthy();
         // In the panel's own flow: the bar's absolutely placed banner class would be clipped by the stage.
         expect(container.querySelector("[role=alert]")?.className).toBe("drone-templates-error");
         expect(onClose).not.toHaveBeenCalled();
@@ -179,7 +185,6 @@ describe("a refusal", () => {
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={() => {}} />);
         await waitFor(() => expect(button(container, "Use")).toBeTruthy());
         fireEvent.click(button(container, "Use"));
-        fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
         expect(scroll.mock.contexts[0]).toBe(container.querySelector("[role=alert]"));
     });
@@ -193,9 +198,8 @@ describe("a refusal", () => {
         await waitFor(() => expect(container.querySelector("[role=alert]")).toBeTruthy());
         fireEvent.click(button(container, "Cancel"));
         expect(container.querySelector("[role=alert]")).toBeNull();
-        fireEvent.click(button(container, "Use"));
         rpc.makeDrone.mockRejectedValue(new Error("refused"));
-        fireEvent.click(button(container, "Make the drone"));
+        fireEvent.click(button(container, "Use"));
         await waitFor(() => expect(container.querySelector("[role=alert]")).toBeTruthy());
         fireEvent.click(button(container, "Back"));
         expect(container.querySelector("[role=alert]")).toBeNull();

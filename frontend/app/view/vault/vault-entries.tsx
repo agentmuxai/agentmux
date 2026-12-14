@@ -114,8 +114,8 @@ function EntryDetails(props: { entry: VaultEntryInfo; showVault: boolean; onErro
     );
 }
 
-/** An entry's kind chip (in its section's colour, with the kind's icon), its label, its status pills (vault-status-pills.tsx), and a
- *  linked entry's badges. The chip is decoration: the kind is in its own column, or its section's name. */
+/** A row's first line: the entry's kind chip (in its section's colour, with the kind's icon) and its label. The chip is decoration:
+ *  the kind is in the details panel, or the section's name. */
 function EntryLabel(props: { entry: VaultEntryInfo }): JSX.Element {
     return (
         <span class="vault-entry-title">
@@ -123,8 +123,6 @@ function EntryLabel(props: { entry: VaultEntryInfo }): JSX.Element {
                 <i class={`fa-solid fa-${kindIcon(props.entry.kind)}`} />
             </span>
             <span class="vault-entry-label">{props.entry.label}</span>
-            <StatusPills entry={props.entry} />
-            <LinkedBadges entry={props.entry} />
         </span>
     );
 }
@@ -321,8 +319,9 @@ function createEntriesState(props: VaultEntriesProps) {
 
 type EntriesState = ReturnType<typeof createEntriesState>;
 
-/** One entry's row: its chip, label, pills and subtitle, the masked tail and the agents count, and the buttons it keeps. The rest is in the
- *  panel that the label block and the Details button open. */
+/** One entry's row: its chip and label on the first line; the subtitle, the status pills (vault-status-pills.tsx), a linked entry's
+ *  badges, the masked tail with the agents count and the buttons it keeps on the second. The rest is in the panel that the label,
+ *  the subtitle and the Details button open. */
 function EntryRow(props: { entry: VaultEntryInfo; s: EntriesState; containWithin: () => HTMLElement | null | undefined }): JSX.Element {
     const e = props.entry;
     const s = props.s;
@@ -338,8 +337,14 @@ function EntryRow(props: { entry: VaultEntryInfo; s: EntriesState; containWithin
             <td class="vault-entry-main">
                 <div class="vault-entry-zone" onPointerEnter={card.zone.onPointerEnter} onPointerMove={card.zone.onPointerMove} onPointerLeave={card.zone.onPointerLeave}>
                     <EntryLabel entry={e} />
-                    <div class="warden-manager-dim vault-entry-subtitle">{entrySubtitle(e, entryDetails(e))}</div>
                 </div>
+            </td>
+            <td class="vault-entry-meta">
+                <div class="warden-manager-dim vault-entry-subtitle" onPointerEnter={card.zone.onPointerEnter} onPointerMove={card.zone.onPointerMove} onPointerLeave={card.zone.onPointerLeave}>
+                    {entrySubtitle(e, entryDetails(e))}
+                </div>
+                <StatusPills entry={e} />
+                <LinkedBadges entry={e} />
             </td>
             <EntryValue entry={e} />
             <RowButtons entry={e} card={card} panelId={panelId} on={on} onError={s.setError} />
@@ -360,6 +365,7 @@ function EntryTable(props: { s: EntriesState }): JSX.Element {
             <thead class="vault-entry-columns">
                 <tr>
                     <th>{t("vault.entries.colLabel")}</th>
+                    <th>{t("vault.entries.colDetails")}</th>
                     <th>{t("vault.entries.colValue")}</th>
                     <th />
                 </tr>

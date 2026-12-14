@@ -161,6 +161,9 @@ mod tests {
             assert!(out.contains("container-step") && !out.contains("gh args="), "{lead}: {out:?}");
             let (out, _) = run(&format!("gh {lead} release create v1"));
             assert!(out.contains("container-step"), "{lead}: {out:?}");
+            // `gh push-workflows` is not gh's: the container step takes it, and real gh never sees it.
+            let (out, _) = run(&format!("gh {lead} push-workflows --reason 'fix the cron'"));
+            assert!(out.contains("container-step") && !out.contains("gh args="), "{lead}: {out:?}");
             // The text check sees the body whichever way the repository is named.
             let (out, code) = run(&format!("gh {lead} issue create --body SECRET"));
             assert!(!out.contains("gh args=") && code != Some(0), "{lead}: {out:?} {code:?}");

@@ -174,6 +174,9 @@ function desktopOnlyApi() {
             // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
             appUpdate: (action, now) => personRequest("/api/v1/person/app_update", { action, now: now ?? false }),
             lanPairing: (args) => personRequest("/api/v1/person/lan_pairing", args),
+            // A Headless page has no host, so the Vault pane itself cannot open; the DeepSeek key's request can still be
+            // answered, through the person's own route, which creates that one entry and nothing else.
+            vaultKey: (args) => personRequest("/api/v1/person/vault_key", args),
             decideUpgrade: async (id, version, accept) => {
                 await personRequest("/api/v1/person/upgrade_request", { id, version, accept });
             },
@@ -366,7 +369,6 @@ function loginApi() {
         runCliLogin: notInBrowser("Host sign-in"),
         cancelCliLogin: resolved(undefined),
         getCliLoginStatus: resolved({ active: false, credential_changed: false, generation: 0 }),
-        openLoginTerminal: notInBrowser("A login terminal"),
 
         // No host events.
         listen: async () => noop,

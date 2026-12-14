@@ -70,6 +70,7 @@ import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
 import { sha256Hex } from "./editor-hash";
+import { t } from "@/app/i18n/i18n";
 
 const META_SHOW_HIDDEN = "editor:show_hidden";
 const META_TREE_WIDTH = "editor:tree_width";
@@ -120,6 +121,15 @@ function installGlobalSinkOnce(): void {
     });
     _sinkInstalled = true;
 }
+
+/** The notice's title for each file operation `reportFileOpError` names (the name itself stays English for the log). */
+const FILE_OP_FAILED: Record<string, () => string> = {
+    Rename: () => t("editorModel.renameFailed"),
+    Delete: () => t("editorModel.deleteFailed"),
+    "Create file": () => t("editorModel.createFileFailed"),
+    "Create folder": () => t("editorModel.createFolderFailed"),
+    "Opening as text": () => t("editorModel.openAsTextFailed"),
+};
 
 /** The editor's state behind its native pane tab (`editorPaneTab`, editor.tsx). */
 export class EditorViewModel {
@@ -467,7 +477,7 @@ export class EditorViewModel {
         this.viewName = useBlockAtom(blockId, "editor-view-name", () =>
             createMemo<string>(() => {
                 const fp = this.filePathAtom();
-                if (!fp) return "Editor";
+                if (!fp) return t("deeplinks.views.editor");
                 return this.dirtyAtom() ? `${fp} *` : fp;
             }),
         );
@@ -989,7 +999,7 @@ export class EditorViewModel {
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
                 tabId: tab.id,
-                error: "Save blocked: this file didn't decode cleanly (replacement characters present) — likely the wrong encoding. Reopen with the correct encoding before saving to avoid data loss.",
+                error: t("editorModel.saveBlocked"),
                 source: "system",
             });
             return;
@@ -1028,7 +1038,7 @@ export class EditorViewModel {
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
                 tabId: tab.id,
-                error: `Save failed: ${message}`,
+                error: t("editorModel.saveFailed", { message }),
                 source: "system",
             });
         }
@@ -1165,7 +1175,7 @@ export class EditorViewModel {
             return null;
         } catch (e: unknown) {
             const message = errorSentence(e);
-            if (report) dispatch(this.blockId, { type: "TabContentLoadFailed", tabId: tab.id, error: `Save As failed: ${message}`, source: "system" });
+            if (report) dispatch(this.blockId, { type: "TabContentLoadFailed", tabId: tab.id, error: t("editorModel.saveAsFailed", { message }), source: "system" });
             return message;
         }
     }
@@ -1183,7 +1193,7 @@ export class EditorViewModel {
         console.error(`[editor] ${action} failed: ${message}`);
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `${action} failed`,
+            title: FILE_OP_FAILED[action]?.() ?? t("editorModel.actionFailed", { action }),
             message,
             timestamp: new Date().toISOString(),
             type: "error",
@@ -1253,7 +1263,7 @@ export class EditorViewModel {
 
     /** Show a path in the computer's file manager through `fs.reveal` (as the Files pane does): refusals are shown, a remote file is refused. */
     async revealInExplorer(path: string): Promise<void> {
-        if (this.connection()) return this.reportFileOpError(revealInFileManagerLabel(), new Error(`The file is on ${this.connection()}`));
+        if (this.connection()) return this.reportFileOpError(revealInFileManagerLabel(), new Error(t("editorModel.fileOnHost", { host: this.connection() })));
         try {
             await RpcApi.FsRevealCommand(TabRpcClient, { path, block_id: this.blockId });
         } catch (e: unknown) {
@@ -1324,13 +1334,13 @@ export class EditorViewModel {
     getBodyContextMenuItems(): ContextMenuItem[] {
         return [
             {
-                label: "Word Wrap",
+                label: t("editorModel.wordWrap"),
                 type: "checkbox",
                 checked: this.wordWrapAtom(),
                 click: () => void this.toggleWordWrap(),
             },
             { type: "separator" },
-            { label: "Open from remote…", icon: MENU_ICON.remote, click: () => this.setOpenFromRemote(true) },
+            { label: t("editorEmpty.openRemote"), icon: MENU_ICON.remote, click: () => this.setOpenFromRemote(true) },
         ];
     }
 
@@ -1428,7 +1438,7 @@ export class EditorViewModel {
     private _loadDroppedIntoTab(tabId: string, path: string, opts?: { skipIfHashMatches?: string }): string | null {
         const file = droppedFileOf(path);
         if (!file) {
-            const error = "This dropped file is no longer here: dropped files aren't kept after a restart. Drop it again.";
+            const error = t("editorModel.droppedGone");
             dispatch(this.blockId, { type: "TabContentLoadFailed", tabId, error, source: "system" });
             return null;
         }

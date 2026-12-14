@@ -6,6 +6,7 @@
  * and lead pickers offer, and the save and clear calls.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createMemo, createSignal } from "solid-js";
 
 import type { SelectOption } from "@/app/element/ui";
@@ -17,8 +18,8 @@ import { sortByLastUsed } from "../agent-recency";
 import { useAgentList } from "../use-agent-list";
 
 /** Shown when srv refuses a channel-local agent (§2): it has no shared definition to hold a seat. */
-export const NO_SHARED_DEFINITION_NOTE =
-    "This agent exists only in this channel, with no shared definition, so it can't have a seat.";
+export const noSharedDefinitionNote = (): string =>
+    t("agentSeatPanel.noSharedDefinition");
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -97,7 +98,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
     });
 
     const roleOptions = (): SelectOption[] => [
-        { value: "", label: "Choose a role…", disabled: true },
+        { value: "", label: t("agentSeatPanel.chooseRole"), disabled: true },
         ...SEAT_ROLES.map((r) => ({ value: r.value, label: r.label })),
     ];
     const leadOptions = createMemo((): SelectOption[] => {
@@ -107,9 +108,9 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         ).map((a) => ({ value: a.id, label: a.name }));
         const current = lead();
         if (current && !options.some((o) => o.value === current)) {
-            options.unshift({ value: current, label: "An agent not on this machine" });
+            options.unshift({ value: current, label: t("agentSeatPanel.leadElsewhere") });
         }
-        return [{ value: "", label: "The operator" }, ...options];
+        return [{ value: "", label: t("agentSeatPanel.operator") }, ...options];
     });
 
     const run = async (kind: "save" | "clear"): Promise<void> => {
@@ -123,10 +124,10 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
                     ? null
                     : { role: r, qualifier: qualifier().trim(), lead: lead(), area: area().trim() };
             await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input });
-            setSaved(kind === "save" ? "Seat saved." : "Seat cleared.");
+            setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
         } catch (e) {
             const text = errorText(e);
-            setError(/no shared definition/.test(text) ? NO_SHARED_DEFINITION_NOTE : text);
+            setError(/no shared definition/.test(text) ? noSharedDefinitionNote() : text);
         } finally {
             setBusy(null);
         }

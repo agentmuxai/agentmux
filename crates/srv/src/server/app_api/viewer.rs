@@ -88,7 +88,7 @@ fn register_stop_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
 
 /// Why there is no QR to show: the viewer listener is not up.
 pub(crate) const NOT_LISTENING: &str =
-    "The viewer isn't listening on this network. Turn on LAN discovery to pair a device.";
+    "The viewer isn't listening on this network. Turn on LAN discovery to pair a mobile device.";
 
 /// The `agentmux://pair` URL for a fresh code (cancelling the last one).
 pub(crate) fn pair_start_impl(state: &AppState) -> Result<ViewerPairStartResult, String> {

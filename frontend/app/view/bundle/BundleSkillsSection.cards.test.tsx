@@ -39,7 +39,7 @@ function skill(over: Partial<SkillBundleListItem> = {}): SkillBundleListItem {
     };
 }
 
-const grid = () => screen.getByLabelText("Skills in this bundle");
+const grid = () => screen.getByLabelText("Skills in this instruction set");
 const card = (name: string) => within(grid()).getByText(name).closest(".ui-card") as HTMLElement;
 const meta = (el: HTMLElement) => [...el.querySelectorAll(".ui-card-meta > *")].map((e) => e.textContent);
 
@@ -65,13 +65,13 @@ describe("the skills a bundle holds", () => {
         expect(card("pdf-extraction").querySelector(".ui-card-subtitle")?.textContent).toBe("Reads PDFs");
         expect(card("private-one").querySelector(".ui-card-subtitle")).toBeNull();
         expect(meta(card("pdf-extraction"))).toEqual(["Global skill"]);
-        expect(meta(card("private-one"))).toEqual(["Private to this bundle"]);
+        expect(meta(card("private-one"))).toEqual(["Private to this instruction set"]);
     });
 
     it("says so when it holds none", async () => {
         render(() => <BundleSkillsSection bundleId="b1" />);
         expect(await screen.findByText("No skills yet")).toBeTruthy();
-        expect(screen.queryByLabelText("Skills in this bundle")).toBeNull();
+        expect(screen.queryByLabelText("Skills in this instruction set")).toBeNull();
     });
 
     it("unbinds a global skill and removes a private one", async () => {
@@ -112,7 +112,9 @@ describe("the skills a bundle holds", () => {
         expect(screen.queryByText("Extract the text.")).toBeNull();
         fireEvent.click(card("pdf-extraction"));
         expect(await screen.findByText("Extract the text.")).toBeTruthy();
-        expect(screen.getByText("A global skill: edit it in Memory > Skills.")).toBeTruthy();
+        expect(
+            screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "A global skill: edit it in Memory > Skills."),
+        ).toBeTruthy();
         // Another card takes the details over.
         fireEvent.click(card("other"));
         expect(await screen.findByText("Other content")).toBeTruthy();
@@ -126,7 +128,7 @@ describe("the skills a bundle holds", () => {
         render(() => <BundleSkillsSection bundleId="b1" />);
         fireEvent.click(await screen.findByText("pdf-extraction"));
         expect(await screen.findByText("(no content)")).toBeTruthy();
-        expect(screen.getByText("A private skill belongs to this bundle: remove it to delete it.")).toBeTruthy();
+        expect(screen.getByText("A private skill belongs to this instruction set: remove it to delete it.")).toBeTruthy();
     });
 
     it("offers each global skill not yet bound as a chip that binds it", async () => {

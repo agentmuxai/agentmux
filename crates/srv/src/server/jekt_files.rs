@@ -15,7 +15,7 @@ use agentmux_common::jekt_files;
 
 use crate::backend::attachments::{self, prompt};
 use crate::backend::reactive::sanitize::quote_in_jekt;
-use crate::backend::reactive::types::{FilesDelivery, InjectionRequest, WanInstanceStatus};
+use crate::backend::reactive::types::{FilesDelivery, InjectionRequest};
 use super::agent_handlers::turn_steps::rehome_for_container;
 use std::sync::Arc;
 
@@ -54,9 +54,8 @@ fn check_manifest(req: &InjectionRequest) -> Result<(), String> {
 
 /// Why trust rules out delivering a jekt's files (§6.4), or `None`.
 pub(crate) fn withheld_reason(req: &InjectionRequest) -> Option<&'static str> {
-    let failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified]
-        .contains(&Some(false))
-        || req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Revoked);
+    let wan = req.wan_check();
+    let failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || wan.failed() || wan.revoked();
     if failed {
         return Some("the sender's signature failed verification");
     }
@@ -330,15 +329,15 @@ pub(crate) fn settle(req: &InjectionRequest, delivered: bool) {
 /// that relaxes `ESCALATE` (`Handler::deliver_audited`): one check verified
 /// and none failed.
 fn sender_verified(req: &InjectionRequest) -> bool {
-    let verdicts = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified];
-    let wan_ok = req.wan_verified == Some(true)
-        && req.wan_instance.as_ref().is_some_and(|i| matches!(i.status, WanInstanceStatus::Approved | WanInstanceStatus::New));
+    let verdicts = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified];
+    let wan = req.wan_check();
     !verdicts.contains(&Some(false))
+        && !wan.failed()
         && (req.sig_verified == Some(true)
             || req.reagent_verified == Some(true)
             || req.lan_verified == Some(true)
             || req.channel_verified == Some(true)
-            || wan_ok)
+            || wan.proves_sender())
 }
 
 /// Whether a file received with this jekt may be read for a type, preview or
@@ -349,9 +348,7 @@ fn sender_verified(req: &InjectionRequest) -> bool {
 pub(crate) fn derives_on_receipt(req: &InjectionRequest) -> bool {
     use crate::backend::message_origin::OriginTrust;
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let wan_pinned = tier == "wan"
-        && req.wan_verified == Some(true)
-        && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved);
+    let wan_pinned = tier == "wan" && req.wan_check().approved();
     matches!(
         crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true), req.person_other()),
         OriginTrust::HostVerified | OriginTrust::ChannelVerified | OriginTrust::LanVerified | OriginTrust::WanVerified
@@ -664,7 +661,6 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
         return answer;
     }
     prepare(&mut req).await;
-    let delivered = req.files_delivery.as_ref().map_or(0, |d| d.delivered);
     let resp = inject_here(state, &req);
     if resp.success {
         replay.delivered();
@@ -672,11 +668,7 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
     if claimed && !resp.success {
         release(&msgid);
     }
-    let mut value = serde_json::to_value(&resp).unwrap_or_default();
-    if let Some(obj) = value.as_object_mut() {
-        obj.insert("files_delivered".into(), delivered.into());
-    }
-    value
+    with_count(serde_json::to_value(&resp).unwrap_or_default(), &req)
 }
 
 /// Take the jekt's files off the body: into the store, or (`withheld`) read
@@ -895,17 +887,39 @@ pub(in crate::server) async fn no_route(
     )
 }
 
-/// `answer` with how many files the agent got, when the jekt had files.
+/// The longest reason the sender is given for files that did not arrive.
+const NOTE_MAX: usize = 300;
+
+/// What the sender is told when only some of the files arrived: the agent's own list names paths on this machine, so
+/// it is not passed on.
+fn some_missing_note(delivered: usize, sent: usize) -> String {
+    format!("{delivered} of {sent} files arrived; the others were missing or didn't match the size and hash that were signed")
+}
+
+/// `answer` with how many files the agent got, when the jekt had files, and `files_note`, the reason, when fewer
+/// arrived than were sent: the words the agent is given when none arrived, a fixed line when some did.
 pub(crate) fn with_count(mut answer: serde_json::Value, req: &InjectionRequest) -> serde_json::Value {
     if let (Some(d), Some(obj)) = (req.files_delivery.as_ref(), answer.as_object_mut()) {
         obj.insert("files_delivered".into(), d.delivered.into());
+        let sent = req.files.as_ref().map_or(usize::MAX, Vec::len);
+        let text = d.text.trim();
+        if d.delivered == 0 && !text.is_empty() {
+            obj.insert("files_note".into(), text.chars().take(NOTE_MAX).collect::<String>().into());
+        } else if d.delivered < sent && sent != usize::MAX {
+            obj.insert("files_note".into(), some_missing_note(d.delivered, sent).into());
+        }
     }
     answer
 }
 
 #[cfg(test)]
+#[path = "jekt_wan_check_tests.rs"]
+mod wan_check_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::reactive::types::WanInstanceStatus;
     use agentmux_common::jekt_files::JektFile;
 
     fn files() -> Vec<JektFile> {
@@ -1386,6 +1400,29 @@ mod tests {
             prepare_for(&mut replay, Some(svc.clone()), destination_for_block(&block)).await;
             container_list_names_the_copy(&replay.files_delivery.unwrap().text, &cwd, &d.path().join("attachments"));
         }
+    }
+
+    #[tokio::test]
+    async fn the_sender_is_told_why_no_file_arrived_and_not_a_path_when_some_did() {
+        let f = vec![
+            JektFile { sha256: "ab".repeat(32), name: "a.md".into(), size: 3 },
+            JektFile { sha256: "cd".repeat(32), name: "b.md".into(), size: 3 },
+        ];
+        let mut req = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "host");
+        req.sig_verified = Some(false);
+        prepare(&mut req).await;
+        let answer = with_count(serde_json::json!({ "success": true }), &req);
+        assert_eq!(answer["files_delivered"], 0);
+        let note = answer["files_note"].as_str().expect("a reason comes with the count");
+        assert!(note.contains("withheld") && note.contains("signature"), "{note}");
+
+        req.files_delivery = Some(FilesDelivery { delivered: 1, text: "1. /home/me/store/a.md".into(), inline: Vec::new(), inline_charge: None });
+        let some = with_count(serde_json::json!({ "success": true }), &req);
+        let note = some["files_note"].as_str().expect("a partial delivery is explained too");
+        assert!(note.contains("1 of 2") && !note.contains("/home"), "{note}");
+
+        req.files_delivery = Some(FilesDelivery { delivered: 2, text: "list".into(), inline: Vec::new(), inline_charge: None });
+        assert!(with_count(serde_json::json!({ "success": true }), &req).get("files_note").is_none(), "nothing to explain when all arrived");
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@
 //! which has the commands it calls.
 
 use super::*;
+use crate::client::cmd_client;
 
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if args.check {

@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 17] = [
+pub(super) const RULES: [Rule; 20] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -44,6 +44,9 @@ pub(super) const RULES: [Rule; 17] = [
     ambient_home,
     unprotected_config,
     route_refused,
+    model_not_available,
+    no_model_provider,
+    account_refused,
     not_authenticated,
     route_credits,
     context_exceeded,
@@ -282,20 +285,88 @@ fn route_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
     ))
 }
 
+/// A harness that sent a model request with credentials that were never meant for models, as Pi did with an agent's AWS access
+/// for its own reads: the cloud provider's refusal names the account and the role, which the pane does not show.
+fn model_not_available(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    if ev.hay.contains("accessdeniedexception") && (ev.hay.contains("bedrock:") || ev.hay.contains("inference profile")) {
+        // No stderr tail either: the provider's message is the one that names the account and the role.
+        return Some(build(
+            FailureClass::UnknownNonZero,
+            "This model isn't available to this agent",
+            "Pick another model for this agent, or sign it in to a provider it can use.",
+            false,
+            ev.exit_code,
+            ev.signal,
+            "",
+        ));
+    }
+    None
+}
+
+/// A harness that opens with no model provider to talk to, as Hermes Agent does before its first sign-in: "No LLM
+/// provider configured. Run `hermes model` to select a provider, or run `hermes setup` for first-time configuration."
+/// It is the harness's sign-in, not a rejected credential, so the pane offers its login rather than a raw error.
+fn no_model_provider(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    if ev.hay.contains("no llm provider configured") {
+        return Some(ev.failure(
+            FailureClass::Auth,
+            "Not signed in",
+            "This agent has no model provider yet. Sign in (Nous Portal, or a provider key of your own) to start.",
+            false,
+        ));
+    }
+    None
+}
+
+/// The provider refused the account, not the sign-in (Antigravity with a Google Workspace account): "You do not have a valid
+/// license of this product. Please contact your administrator to request a license.", or an eligibility refusal. Signing in again
+/// changes nothing, so it is not `Auth`, which would send the person round the sign-in; it is checked before it.
+fn account_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    let (title, fix) = if ev.hay.contains("valid license of this product") || ev.hay.contains("request a license") {
+        (
+            ACCOUNT_NO_LICENSE_TITLE,
+            "Google says this account has no license for the product. With a Google Workspace account, the admin assigns a Gemini Enterprise license (and turns on AI developer tools for the region), and the account signs in with \"Use a Google Cloud project\" in Antigravity's own sign-in. Or use a personal Google account.",
+        )
+    } else if ev.hay.contains("not eligible for antigravity") || ev.hay.contains("account is ineligible") || ev.hay.contains("eligibility check failed") {
+        (
+            ACCOUNT_NOT_ELIGIBLE_TITLE,
+            "Google says this account may not use Antigravity: a Workspace admin turned off access for individuals, or the account's country or age does not qualify. Ask the Workspace admin to enable it, or use a personal Google account.",
+        )
+    } else {
+        return None;
+    };
+    Some(ev.failure(FailureClass::AccountRefused, title, fix, false))
+}
+
+/// What GitHub Copilot answers (HTTP 403) when the account is signed in but its plan does not include a feature the
+/// session asked for (Connected Connectors on a plan without them). The sign-in worked: the person has nothing to
+/// sign in to again.
+const COPILOT_FEATURE_REFUSAL: &str = "unauthorized: not authorized to use this copilot feature";
+
 /// The API rejected the credentials.
 fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
-    if ev.hay.contains("authentication_error")
-        || ev.hay.contains("authentication_failed")
-        || ev.hay.contains("invalid authentication")
-        || ev.hay.contains("invalid api key")
-        || ev.hay.contains("invalid x-api-key")
-        || ev.hay.contains("unauthorized")
-        || ev.hay.contains("please run /login")
+    // A quota refusal is the plan's limit, whatever status or word comes with it: it falls through to `usage_limit`.
+    if names_quota_refusal(&ev.hay) {
+        return None;
+    }
+    // The words "unauthorized" in a feature refusal are not a rejected credential: leave them out of the match, so a
+    // real rejection beside them still counts.
+    let hay = ev.hay.replace(COPILOT_FEATURE_REFUSAL, "");
+    if hay.contains("authentication_error")
+        || hay.contains("authentication_failed")
+        || hay.contains("invalid authentication")
+        || hay.contains("invalid api key")
+        || hay.contains("invalid x-api-key")
+        || hay.contains("unauthorized")
+        || hay.contains("please run /login")
+        // A harness that refuses its first session until it has a sign-in (Pi: -32000 "Authentication required"), not
+        // a proxy asking for the person's own credentials (HTTP 407).
+        || (hay.contains("authentication required") && !hay.contains("proxy authentication required"))
         // A login whose session ended: "Failed to authenticate: OAuth session expired and could not be
         // refreshed", also as the cause of "Prompt is too long · automatic compaction failed: …".
-        || ev.hay.contains("failed to authenticate")
-        || ev.hay.contains("oauth session expired")
-        || mentions_http_status(&ev.hay, "401")
+        || hay.contains("failed to authenticate")
+        || hay.contains("oauth session expired")
+        || mentions_http_status(&hay, "401")
     {
         return Some(ev.failure(
             FailureClass::Auth,

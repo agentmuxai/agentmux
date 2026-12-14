@@ -31,6 +31,7 @@ import {
     LayoutTreeResizeNodeAction,
     LayoutTreeState,
     LayoutTreeSwapNodeAction,
+    LayoutEdge,
     LayoutNode,
     MoveOperation,
 } from "./types";
@@ -266,22 +267,46 @@ export function computeMoveNode(layoutState: LayoutTreeState, computeInsertActio
         } as LayoutTreeMoveNodeAction;
 }
 
-/** A band across the whole layout (a pane of this tree only), wherever the pointer is on the layout. */
-const isWideDirection = (d: DropDirection): boolean => d === DropDirection.WideTop || d === DropDirection.WideCenter || d === DropDirection.WideBottom;
+/** The edge of the layout a wide drop puts its band (or full-height column) at; none for a direction that is not one. */
+export function edgeOfWideDirection(d: DropDirection | undefined): LayoutEdge | undefined {
+    switch (d) {
+        case DropDirection.WideTop:
+            return "top";
+        case DropDirection.WideCenter:
+            return "middle";
+        case DropDirection.WideBottom:
+            return "bottom";
+        case DropDirection.WideLeft:
+            return "left";
+        case DropDirection.WideRight:
+            return "right";
+        default:
+            return undefined;
+    }
+}
 
-/** The move of `nodeToMoveId` to be a band across the layout, or none where it already is that band or cannot be one. */
+/** A band or a full-height column across the whole layout (a pane of this tree only), wherever the pointer is on the layout. */
+const isWideDirection = (d: DropDirection): boolean => edgeOfWideDirection(d) !== undefined;
+
+/** The move of `nodeToMoveId` to be a band (or full-height column) across the layout, or none where it already is that or cannot be one. */
 function computeMoveToEdge(layoutState: LayoutTreeState, nodeToMoveId: string, direction: DropDirection): LayoutTreeMoveToEdgeAction | undefined {
     const root = layoutState.rootNode;
-    const edge = direction === DropDirection.WideTop ? "top" : direction === DropDirection.WideBottom ? "bottom" : "middle";
+    const edge = edgeOfWideDirection(direction);
     const moving = root && findNode(root, nodeToMoveId);
-    if (!root || !moving || root.id === nodeToMoveId) return;
+    if (!edge || !root || !moving || root.id === nodeToMoveId) return;
     if (moving.children?.length && isEffectivelyMinimized(moving)) return;
-    // Already the first or the last row of a root column: that band, where it is.
-    if (edge !== "middle" && root.flexDirection === FlexDirection.Column && root.children) {
+    // Already the first or the last row of a root column (or column of a root row): that band, where it is.
+    const along = edge === "left" || edge === "right" ? FlexDirection.Row : FlexDirection.Column;
+    if (edge !== "middle" && root.flexDirection === along && root.children) {
         const at = root.children.findIndex((child) => child.id === nodeToMoveId);
-        if (at === (edge === "top" ? 0 : root.children.length - 1)) return;
+        if (at === (edge === "top" || edge === "left" ? 0 : root.children.length - 1)) return;
     }
     return { type: LayoutTreeActionType.MoveToEdge, nodeId: nodeToMoveId, edge };
+}
+
+/** The move that docks `nodeId` as the full-height left or right column of the layout (what dropping it on that dock does), or none where it already is that or cannot be. */
+export function computeDockToSide(layoutState: LayoutTreeState, nodeId: string, side: "left" | "right"): LayoutTreeMoveToEdgeAction | undefined {
+    return computeMoveToEdge(layoutState, nodeId, side === "left" ? DropDirection.WideLeft : DropDirection.WideRight);
 }
 
 export function moveNode(layoutState: LayoutTreeState, action: LayoutTreeMoveNodeAction) {
@@ -555,6 +580,10 @@ export function deleteNode(layoutState: LayoutTreeState, action: LayoutTreeDelet
             removeChild(parent, node);
             if (layoutState.focusedNodeId === node.id) {
                 layoutState.focusedNodeId = undefined;
+            }
+            // A maximize that names a pane no longer in the tree would hide every pane left and draw none.
+            if (layoutState.magnifiedNodeId && !findNode(layoutState.rootNode, layoutState.magnifiedNodeId)) {
+                layoutState.magnifiedNodeId = undefined;
             }
             restoreNearestIfAllMinimized(layoutState.rootNode, before, removed);
         } else {

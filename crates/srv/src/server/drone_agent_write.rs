@@ -59,6 +59,11 @@ fn refuse_host_run(graph: &DroneGraph) -> Result<(), String> {
     ))
 }
 
+/// A container agent gives a Run step only host folders inside its own mounts (`run_mounts::inside_folders`).
+fn refuse_foreign_folders(state: &AppState, graph: &DroneGraph, agent: &str) -> Result<(), String> {
+    crate::drone::executor::blocks::run_mounts::check_graph_author(state, agent, graph).map_err(|e| format!("INVALID_ARG: the graph was not saved: {e}"))
+}
+
 /// A graph an agent saves reads only the Vault keys the agent could use itself.
 fn refuse_unusable_vault(state: &AppState, graph: &DroneGraph, agent: &str) -> Result<(), String> {
     match super::vault_refusal(state, graph, agent) {
@@ -135,7 +140,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
             Some(Value::Object(m)) => m.clone(),
             Some(_) => return Err("INVALID_ARG: params is an object of the template's settings".to_string()),
         };
-        let req = MakeDroneReq { id: template.clone(), version: None, params, name: Some(name_given.clone()).filter(|n| !n.is_empty()) };
+        let req = MakeDroneReq { id: template.clone(), version: None, params, name: Some(name_given.clone()).filter(|n| !n.is_empty()), fill_on_canvas: None };
         let (drone, _version, _hash) = build(svc, &req).map_err(|e| format!("INVALID_ARG: {e}"))?;
         drone
     };
@@ -143,6 +148,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
         return Err(format!("INVALID_ARG: a drone named {:?} exists already (id {other}); a name picks one drone, so choose another", drone.name));
     }
     refuse_host_run(&drone.graph)?;
+    refuse_foreign_folders(state, &drone.graph, who.1)?;
     refuse_unusable_vault(state, &drone.graph, who.1)?;
     let fields = trigger_fields_of(body)?.unwrap_or_else(by_hand_fields);
     let report = check_graph(state, &drone.graph, &fields, None);
@@ -261,6 +267,7 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
     let report = match new_graph {
         Some(mut graph) => {
             refuse_host_run(&graph)?;
+            refuse_foreign_folders(state, &graph, who.1)?;
             refuse_unusable_vault(state, &graph, who.1)?;
             let fields = match trigger_fields_of(body)? {
                 Some(f) => f,
@@ -345,6 +352,7 @@ pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition
     match change {
         Change::Update(next) => {
             refuse_host_run(&next.graph)?;
+            refuse_foreign_folders(state, &next.graph, slug)?;
             refuse_unusable_vault(state, &next.graph, slug)?;
             let report = check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id));
             if !report.ok() {

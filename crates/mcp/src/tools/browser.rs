@@ -129,7 +129,7 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    browser_signin(cx, auth, pane_arg(arguments), arguments.get("entry").and_then(Value::as_str), arguments.get("reason").and_then(Value::as_str)).await
+    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
 }
 
 /// `capture`: a secret the page shows once goes into the Vault, read by the host.
@@ -392,8 +392,12 @@ async fn run_end_bypass(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Browser stop_auto_approve failed: HTTP {status} — {text}");
     }
     let body: Value = resp.json().await.map_err(|e| anyhow::anyhow!("Browser stop_auto_approve: bad response: {e}"))?;
+    let held_off = body.pointer("/data/held_off").and_then(|v| v.as_bool()) == Some(true);
     Ok(if body.pointer("/data/ended").and_then(|v| v.as_bool()) == Some(true) {
-        "Auto-approve stopped: committing clicks ask the user again.".to_string()
+        let more = if held_off { " The user's standing grant for you will not answer them either, until the user turns auto-approve on again or answers your next request." } else { "" };
+        format!("Auto-approve stopped: committing clicks ask the user again.{more}")
+    } else if held_off {
+        "No auto-approve was on for you right now. The user's standing grant for you will not answer committing clicks on that pane until the user turns it on again or answers your next request.".to_string()
     } else {
         "There was no auto-approve on that pane for you to stop.".to_string()
     })
@@ -874,11 +878,18 @@ fn wait_request(arguments: &Value, auth: agentmux_common::api_types::UiAutomatio
 fn act_result_text(name: &str, r: &str, body: &serde_json::Value) -> String {
     let after = body.pointer("/data/after").cloned().unwrap_or(serde_json::Value::Null);
     if body.pointer("/data/bypassed").and_then(|v| v.as_bool()) == Some(true) {
+        let sites = body
+            .pointer("/data/bypass_sites")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(", "))
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" for {s}"))
+            .unwrap_or_default();
         let how_long = if body.pointer("/data/bypass_always").and_then(|v| v.as_bool()) == Some(true) {
-            "until the user revokes it".to_string()
+            format!("the user's standing grant{sites}, until the user revokes it")
         } else {
             let left = body.pointer("/data/bypass_minutes_left").and_then(|v| v.as_u64()).unwrap_or(0);
-            format!("{left} min left")
+            format!("granted on this pane{sites}, {left} min left")
         };
         return format!(
             "{name} {r}: done without asking (auto-approve on, {how_long}; nobody checked this one, so check \
@@ -987,8 +998,8 @@ async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiA
     Ok(capture_text(&body))
 }
 
-async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, entry: Option<&str>, reason: Option<&str>) -> Result<String> {
-    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "reason": reason });
+async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part): (Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
+    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "reason": reason });
     let url = format!("{}/api/v1/ui/browser/signin", cx.local_url.trim_end_matches('/'));
     // The first sign-in with an entry waits for the person.
     let resp = cx
@@ -1019,6 +1030,14 @@ pub(super) fn approval_text(approval: Option<&Value>) -> String {
 /// The agent's answer to a sign-in: which entry went where, never a value.
 fn signin_text(body: &Value) -> String {
     let d = |k: &str| body.pointer(&format!("/data/{k}")).and_then(Value::as_str).unwrap_or("");
+    if body.pointer("/data/typed").and_then(Value::as_bool) == Some(true) {
+        return format!(
+            "Browser signin: typed the one-time code of the Vault entry {} into the code field on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the page's own button, then take a snapshot to see whether the site accepted it.{}",
+            d("entry"),
+            d("site"),
+            approval_text(body.pointer("/data/approval"))
+        );
+    }
     let user = if body.pointer("/data/username_filled").and_then(Value::as_bool) == Some(true) {
         "the user name and password"
     } else {
@@ -1093,7 +1112,9 @@ fn wait_result_text(body: &serde_json::Value) -> String {
         Some(f) => format!(" (found in the frame showing {})", shown_url(f)),
         None => String::new(),
     };
-    format!("Done waiting after {waited} ms{in_frame}; the page is {url}. Take a new snapshot before acting.")
+    // An idle wait that stopped counting a progress mark that stayed says so.
+    let note = body.pointer("/data/note").and_then(|v| v.as_str()).map(|n| format!(" {n}")).unwrap_or_default();
+    format!("Done waiting after {waited} ms{in_frame}; the page is {url}.{note} Take a new snapshot before acting.")
 }
 
 mod granted;
@@ -1307,12 +1328,13 @@ mod tests {
 
         #[test]
         fn a_bypassed_or_plain_action_says_so() {
-            let bypassed = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 7 } });
-            assert!(act_result_text("Browser click", "e3", &bypassed).contains("done without asking (auto-approve on, 7 min left"));
+            let bypassed = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 7, "bypass_sites": ["https://a.example"] } });
+            let said = act_result_text("Browser click", "e3", &bypassed);
+            assert!(said.contains("done without asking (auto-approve on, granted on this pane for https://a.example, 7 min left"), "{said}");
             // A standing grant has no clock: never a count of minutes.
-            let standing = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 5256000, "bypass_always": true } });
+            let standing = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 5256000, "bypass_always": true, "bypass_sites": ["https://a.example", "https://b.example"] } });
             let said = act_result_text("Browser click", "e3", &standing);
-            assert!(said.contains("auto-approve on, until the user revokes it;"), "{said}");
+            assert!(said.contains("auto-approve on, the user's standing grant for https://a.example, https://b.example, until the user revokes it;"), "{said}");
             assert!(!said.contains("5256000"), "{said}");
             let plain = json!({ "data": { "after": { "value": "x" } } });
             assert_eq!(act_result_text("Browser fill", "e1", &plain), r#"Browser fill e1: done. The element now: {"value":"x"}"#);
@@ -1337,6 +1359,8 @@ mod tests {
                 super::super::wait_result_text(&d),
                 "Done waiting after 300 ms (found in the frame showing https://forms.example/step2); the page is https://a.example/. Take a new snapshot before acting."
             );
+            let gave_up = json!({ "data": { "waited_ms": 8100, "url": "u", "note": "A progress bar or spinner stayed on the page for 8 s, so it was not waited for." } });
+            assert!(super::super::wait_result_text(&gave_up).contains("the page is u. A progress bar or spinner stayed on the page for 8 s, so it was not waited for. Take a new snapshot"));
             let top = json!({ "data": { "waited_ms": 0, "url": "u" } });
             assert_eq!(super::super::wait_result_text(&top), "Done waiting after 0 ms; the page is u. Take a new snapshot before acting.");
         }

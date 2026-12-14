@@ -54,13 +54,24 @@ fn nothing_is_detected_or_read_off_omarchy() {
 #[test]
 fn only_the_agents_agentmux_can_run_are_in_the_list() {
     let ids: Vec<&str> = OMARCHY_AGENTS.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, ["claude", "codex", "grok", "copilot", "pi", "opencode", "dsh", "muse"]);
+    assert_eq!(ids, ["claude", "codex", "grok", "copilot", "pi", "opencode", "dsh", "muse", "hermes"]);
     for (id, provider) in OMARCHY_AGENTS {
         assert!(crate::backend::providers::get_provider(provider).is_some(), "{id} maps to a harness AgentMux has");
     }
-    for not_runnable in ["agy", "hermes", "openclaw", "cursor", "kilo", "devin", "amp", "local", "gemini"] {
+    for not_runnable in ["agy", "openclaw", "cursor", "kilo", "devin", "amp", "local", "gemini"] {
         assert!(!ids.contains(&not_runnable), "{not_runnable} is not listed");
     }
+}
+
+#[test]
+fn the_install_command_is_omarchys_own_and_only_where_omarchy_has_one() {
+    let (_dir, roots) = computer(true, true);
+    assert_eq!(install_command(&roots, "claude").as_deref(), Some("omarchy install ai cli claude"));
+    for provider in ["pi", "hermes", "gemini"] {
+        assert_eq!(install_command(&roots, provider), None, "{provider}");
+    }
+    let (_dir, elsewhere) = computer(false, true);
+    assert_eq!(install_command(&elsewhere, "claude"), None);
 }
 
 #[test]
@@ -79,6 +90,53 @@ fn omarchy_with_no_agent_installed_is_present_with_an_empty_list() {
     let found = detect(&roots, |_| false, everything);
     assert!(found.present);
     assert!(found.agents.is_empty());
+}
+
+/// A pacman database with one empty folder per name.
+fn pacman_with(names: &[&str]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for name in names {
+        fs::create_dir_all(dir.path().join(name)).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn the_version_is_the_omarchy_package_folder_without_its_release() {
+    assert_eq!(version_in(pacman_with(&["bash-5.3-1", "omarchy-4.6.0-1", "pacman-7.0-2"]).path()).as_deref(), Some("4.6.0"));
+}
+
+#[test]
+fn the_edge_channel_package_is_read_and_wins() {
+    let dir = pacman_with(&["omarchy-4.6.0-1", "omarchy-dev-4.7.0-r12-3"]);
+    assert_eq!(version_in(dir.path()).as_deref(), Some("4.7.0-r12"));
+}
+
+#[test]
+fn other_omarchy_packages_are_not_the_version() {
+    let dir = pacman_with(&["omarchy-local-ai-0.3-1", "omarchy-pkgs-keyring-2026-1", "omarchy-fonts"]);
+    assert_eq!(version_in(dir.path()), None);
+}
+
+#[test]
+fn a_missing_database_or_an_odd_name_gives_no_version() {
+    assert_eq!(version_in(Path::new("/no/such/pacman/db")), None);
+    assert_eq!(version_in(pacman_with(&["omarchy-4.6.0 beta-1"]).path()), None, "a space is not in a version");
+    assert_eq!(version_in(pacman_with(&["omarchy-"]).path()), None);
+}
+
+#[test]
+fn the_default_agent_is_reported_even_when_agentmux_cannot_run_it() {
+    let (_dir, roots) = computer(true, true);
+    assert_eq!(detect(&roots, everything, everything).default_agent, None, "Omarchy ships with none chosen");
+    write(&roots.home.join(".config/omarchy/defaults/agent"), "amp\n");
+    let found = detect(&roots, everything, everything);
+    assert_eq!(found.default_agent.as_deref(), Some("amp"), "named as Omarchy names it");
+    assert!(found.agents.iter().all(|a| !a.is_default), "no listed agent is the default, so none is starred");
+    write(&roots.home.join(".config/omarchy/defaults/agent"), "claude\n");
+    let found = detect(&roots, everything, everything);
+    assert_eq!(found.default_agent.as_deref(), Some("claude"));
+    assert!(found.agents.iter().any(|a| a.id == "claude" && a.is_default));
 }
 
 #[test]

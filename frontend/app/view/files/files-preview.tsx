@@ -14,13 +14,14 @@
 import type { JSX } from "solid-js";
 import { PreviewBody } from "./files-preview-parts";
 import { createFilesPreview, type FilesPreviewProps } from "./files-preview-state";
+import { t } from "@/app/i18n/i18n";
 
 export type { Preview } from "./files-preview-state";
 
 export function FilesPreview(props: FilesPreviewProps): JSX.Element {
     const preview = createFilesPreview(props);
     return (
-        <aside class="files-preview" aria-label="Preview">
+        <aside class="files-preview" aria-label={t("filesPreview.aria")}>
             <PreviewBody preview={preview} onOpen={props.onOpen} onOpenWithOs={props.onOpenWithOs} />
         </aside>
     );

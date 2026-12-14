@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ resync: vi.fn() }));
 vi.mock("./mos", () => ({ resyncMuxObjects: h.resync }));
 
-import { MIN_GAP_MS, QUIET_MS, __resetResync, noteEventsDroppedMessage } from "./resync";
+import { MIN_GAP_MS, QUIET_MS, __resetResync, noteEventsDroppedMessage, noteWSReconnected } from "./resync";
 
 const dropped = { command: "eventrecv", data: { event: "ws:eventsdropped", data: { dropped: 5 } } };
 
@@ -44,5 +44,27 @@ describe("noteEventsDroppedMessage", () => {
         noteEventsDroppedMessage({ command: "message", data: { event: "ws:eventsdropped" } });
         await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
         expect(h.resync).not.toHaveBeenCalled();
+    });
+});
+
+describe("noteWSReconnected", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        h.resync.mockReset().mockResolvedValue(0);
+        __resetResync();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("does not re-fetch on the page's first open", async () => {
+        noteWSReconnected();
+        await vi.advanceTimersByTimeAsync(QUIET_MS + 1);
+        expect(h.resync).not.toHaveBeenCalled();
+    });
+
+    it("re-fetches the objects in use after a later reconnect", async () => {
+        noteWSReconnected(); // the page's first open
+        noteWSReconnected(); // a reconnect
+        await vi.advanceTimersByTimeAsync(QUIET_MS + 1);
+        expect(h.resync).toHaveBeenCalledTimes(1);
     });
 });

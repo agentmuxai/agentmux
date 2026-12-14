@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTestHostApi } from "@/app/host/test-host";
 
 vi.mock("@/element/modal-layer", () => ({ useModalLayer: () => ({}) }));
-vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => () => "active" }));
+vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => () => "active", useInFrontOfWindowTab: () => () => true }));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabId: () => "t1" }));
 vi.mock("@/store/global", () => ({ getSettingsKeyAtom: () => () => undefined }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: () => {} }));

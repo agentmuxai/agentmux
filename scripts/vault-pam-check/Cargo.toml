@@ -1,0 +1,18 @@
+[package]
+name = "vault-pam-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Not a member of the AgentMux workspace: a small program that runs the Vault's PAM bindings
+# (crates/cef/src/commands/vault_confirm/pam.rs) against the system's real PAM, as a throwaway user.
+# scripts/vault-pam-check.sh builds and runs it in CI.
+[dependencies]
+libc = "0.2"
+zeroize = "1"
+
+# pam.rs is included from the cef crate by path, so cargo-machete can't see these used.
+[package.metadata.cargo-machete]
+ignored = ["libc", "zeroize"]
+
+[workspace]

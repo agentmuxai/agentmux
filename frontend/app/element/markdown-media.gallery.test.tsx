@@ -17,6 +17,7 @@ vi.mock("@/app/element/local-media", async () => {
     return {
         ...actual,
         fetchMediaBlob: async () => new Blob([new Uint8Array(8)]),
+        fetchMediaBlobResult: async () => ({ blob: new Blob([new Uint8Array(8)]), etag: null, notModified: false }),
         fetchMediaRange: async () => ({ blob: new Blob([new Uint8Array(8)]), total: 4_000_000 }),
     };
 });

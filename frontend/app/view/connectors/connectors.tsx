@@ -7,12 +7,13 @@
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { sectionTitleOf } from "@/app/store/pane-sections";
 import { CONNECTORS_SECTIONS, CONNECTORS_VIEW } from "@/app/store/section-panes";
+import { t } from "@/app/i18n/i18n";
 
 export const connectorsPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: CONNECTORS_VIEW,
-    label: "Connectors",
-    title: (meta) => sectionTitleOf(CONNECTORS_SECTIONS, CONNECTORS_VIEW, meta, "Connectors"),
+    get label() { return t("connectors.title"); },
+    title: (meta) => sectionTitleOf(CONNECTORS_SECTIONS, CONNECTORS_VIEW, meta, t("connectors.title")),
     icon: "plug",
     defaultColor: "green",
     // Applies `term:zoom` as CSS zoom.

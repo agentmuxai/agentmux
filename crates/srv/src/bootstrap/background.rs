@@ -80,6 +80,7 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore));
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
@@ -215,6 +216,8 @@ fn start_config_watchers(
 
     // Load user's settings.json from disk (merges with defaults)
     backend::config_watcher_fs::load_settings_from_disk(&config_watcher);
+    // The AgentMux Cloud gateway (`cloud:gateway`) for this run, before anything talks to the cloud.
+    crate::muxbus::gateway::init(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
 
     // Watch settings.json for changes and broadcast to WebSocket clients
     backend::config_watcher_fs::spawn_settings_watcher(
@@ -245,6 +248,15 @@ fn start_config_watchers(
         event_bus.clone(),
     );
     config_watcher
+}
+
+/// A prompt a harness has answered with nothing for two minutes gets a "No answer yet" row instead of an endless "Working…"
+/// (`first_answer_watch`).
+fn spawn_first_answer_watch(mstore: &Arc<Store>, event_bus: &Arc<EventBus>) {
+    let (store, bus) = (Arc::clone(mstore), Arc::clone(event_bus));
+    tokio::spawn(async move {
+        backend::blockcontroller::first_answer_watch::run(store, bus).await;
+    });
 }
 
 /// Starts the sampling and watching loops that need no app state.
@@ -281,6 +293,8 @@ fn spawn_sampling_loops(
     tokio::spawn(async move {
         backend::blockcontroller::watchdog::run_watchdog_loop(watchdog_config, watchdog_store, watchdog_work_store, watchdog_broker).await;
     });
+
+    spawn_first_answer_watch(mstore, event_bus);
 
     // Recover a missing session title for a running agent (the Swarm row and
     // pane header read it); see activity_watcher.rs —
