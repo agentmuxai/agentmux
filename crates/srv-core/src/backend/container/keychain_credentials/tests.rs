@@ -1211,3 +1211,32 @@ fn an_owner_the_provider_named_is_used_only_for_the_login_it_was_asked_about() {
     assert_eq!(held(&dir), login(300, "signed-in-after"), "and the container keeps its login");
     assert!(!kc.touched.borrow().iter().any(|t| t.starts_with("write")));
 }
+
+/// What is settled about the account the agent is bound to now says nothing about an account it was bound to before:
+/// that account's staged login is looked at with the id the container's file names, and only when it is the earlier
+/// account's own. Otherwise it is kept (never replaced and never deleted) until it can be settled.
+#[test]
+fn an_earlier_accounts_pending_refresh_is_judged_by_the_files_id_not_by_the_current_accounts() {
+    for (file_id, written_back) in [(Some(ACCOUNT), true), (Some("a-leftover-id"), false), (None, false)] {
+        let (tmp, config_a) = setup();
+        let config_b = tmp.path().join("account-b");
+        std::fs::create_dir_all(&config_b).unwrap();
+        std::fs::write(config_b.join(".claude.json"), r#"{"oauthAccount":{"accountUuid":"acct-2222","emailAddress":"b@example.com"}}"#).unwrap();
+        let config_b = config_b.to_string_lossy().into_owned();
+        let service_a = service_name(&config_a);
+        let kc = Fake::with(&service_a, Some(login(100, "a")));
+        kc.entries.borrow_mut().insert(service_name(&config_b), login(50, "b"));
+        let dir_a = run(&kc, &tmp, &config_a, None).0.unwrap();
+        std::fs::write(dir_a.join(".credentials.json"), login(300, "a-refreshed")).unwrap();
+        // The current account B was settled as `acct-2222` (the provider named it); the file names `file_id`.
+        let mut moved = Vec::new();
+        let result = prepare_with(&kc, &tmp.path().join("root"), "agentmux-c1", &config_b, Some("acct-2222"), (file_id, None), &mut |m| moved.push(m));
+        assert!(result.is_ok(), "{moved:?}");
+        if written_back {
+            assert_eq!(json(&kc.entries.borrow()[&service_a]), json(&login(300, "a-refreshed")), "A's refresh went back to A");
+        } else {
+            assert_eq!(kc.entries.borrow()[&service_a], login(100, "a"), "A's entry is untouched for {file_id:?}");
+            assert_eq!(held(&dir_a), login(300, "a-refreshed"), "and A's refresh is kept, not replaced or deleted, for {file_id:?}");
+        }
+    }
+}

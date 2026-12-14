@@ -281,29 +281,32 @@ pub(crate) fn prepare(
     container_account: Option<&str>,
     moved: &mut dyn FnMut(Moved),
 ) -> Result<PathBuf, String> {
-    prepare_with(keychain, root, container_name, config_dir, container_account, None, moved)
+    prepare_with(keychain, root, container_name, config_dir, container_account, (container_account, None), moved)
 }
 
-/// [`prepare`] with `proof`: see [`sync_account_with`].
+/// [`prepare`] with `proof` (see [`sync_account_with`]) and `file_id`, the id the container's `.claude.json` names, as it
+/// is: what was settled for the account the agent is bound to now says nothing about an account it was bound to
+/// before, whose staged login is looked at with the file's id only, and only when that is the earlier account's own.
 fn prepare_with(
     keychain: &dyn Keychain,
     root: &Path,
     container_name: &str,
     config_dir: &str,
     container_account: Option<&str>,
-    proof: Option<&str>,
+    (file_id, proof): (Option<&str>, Option<&str>),
     moved: &mut dyn FnMut(Moved),
 ) -> Result<PathBuf, String> {
     for earlier in staged_config_dirs(root, container_name)
         .into_iter()
         .filter(|earlier| earlier != config_dir)
     {
+        let earlier_account = file_id.filter(|id| *id == host_account(&earlier).0);
         let _ = sync_account(
             keychain,
             root,
             container_name,
             &earlier,
-            container_account,
+            earlier_account,
             &mut *moved,
         );
         if refresh_pending(keychain, root, container_name, &earlier) {
@@ -955,12 +958,17 @@ impl ContainerManager {
     async fn sync_login(&self, container_name: &str, config_dir: &str, rebind_cleanup: bool) -> Result<PathBuf, String> {
         let root = agentmux_common::data_paths::agentmux_root().map_err(|e| format!("AgentMux's data folder isn't available: {e}"))?;
         let file_id = self.container_account(container_name).await;
-        let (account, proof) = self.settled_container_account(&root, container_name, config_dir, file_id).await;
+        let (account, proof) = self.settled_container_account(&root, container_name, config_dir, file_id.clone()).await;
         let (name, dir) = (container_name.to_string(), config_dir.to_string());
         let (result, rows) = tokio::task::spawn_blocking(move || {
             let mut rows = Vec::new();
-            let sync = if rebind_cleanup { prepare_with } else { sync_account_with };
-            let result = sync(&*store_for(&dir), &root, &name, &dir, account.as_deref(), proof.as_deref(), &mut |m| rows.push(m));
+            let keychain = store_for(&dir);
+            let mut note = |m| rows.push(m);
+            let result = if rebind_cleanup {
+                prepare_with(&*keychain, &root, &name, &dir, account.as_deref(), (file_id.as_deref(), proof.as_deref()), &mut note)
+            } else {
+                sync_account_with(&*keychain, &root, &name, &dir, account.as_deref(), proof.as_deref(), &mut note)
+            };
             (result, rows)
         })
         .await
