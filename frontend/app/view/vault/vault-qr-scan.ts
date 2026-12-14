@@ -1,16 +1,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Finds every QR code in the pixels of one image. jsQR reads one code well, but with several in one picture it often reads
-// none: the finder patterns of the others confuse its search. So each code is first located on its own, as a blob of dark
-// squares (the squares of a code are close together, and its quiet zone keeps it apart from the next one), and each blob
-// is cut out and read alone. The whole image is read as before first, so a picture of one code costs what it did.
+// Finds every QR code in the pixels of one image. jsQR often reads none when one picture holds several codes, so each
+// code is first located on its own (a blob of dark squares, or a light tile on a dark page), cut out and read alone.
+// The whole image is read first, so a picture of one code costs what it did. Design and tests: the RCA named in the changeset.
 //
 // Pure functions over RGBA pixels: nothing here touches the page, a file or the network.
 
 import jsQR from "jsqr";
-
-import { exportsComplete } from "./vault-qr-export";
 
 /**
  * The most codes one image is read for: the help text of the panel and the reader both use it. An image with more holds
@@ -41,23 +38,28 @@ function keep(found: string[], text: string): boolean {
     return true;
 }
 
-/** `box` of `pixels` as an image of its own, with a white margin so that the code's quiet zone is there. */
-function cut(pixels: Pixels, box: Box): Pixels {
+/**
+ * `box` of `pixels` as an image of its own, with a white margin so that the code's quiet zone is there. A `tile` is cut
+ * exactly (what lies around it is the dark page) and set in the margin; any other box is cut with its surroundings.
+ */
+function cut(pixels: Pixels, box: Box, tile: boolean): Pixels {
     const margin = Math.round(Math.max(box.w, box.h) * 0.08);
-    const x = Math.max(0, Math.floor(box.x) - margin);
-    const y = Math.max(0, Math.floor(box.y) - margin);
-    const width = Math.min(pixels.width - x, Math.ceil(box.w) + 2 * margin);
-    const height = Math.min(pixels.height - y, Math.ceil(box.h) + 2 * margin);
-    const data = new Uint8ClampedArray(Math.max(0, width * height * 4)).fill(255);
-    for (let row = 0; row < height; row++) {
+    const around = tile ? 0 : margin;
+    const x = Math.max(0, Math.floor(box.x) - around);
+    const y = Math.max(0, Math.floor(box.y) - around);
+    const [copyW, copyH] = [Math.min(pixels.width - x, Math.ceil(box.w) + 2 * around), Math.min(pixels.height - y, Math.ceil(box.h) + 2 * around)];
+    const pad = tile ? margin : 0;
+    const [width, height] = [Math.max(0, copyW + 2 * pad), Math.max(0, copyH + 2 * pad)];
+    const data = new Uint8ClampedArray(width * height * 4).fill(255);
+    for (let row = 0; row < copyH; row++) {
         const from = ((y + row) * pixels.width + x) * 4;
-        data.set(pixels.data.subarray(from, from + width * 4), row * width * 4);
+        data.set(pixels.data.subarray(from, from + copyW * 4), ((row + pad) * width + pad) * 4);
     }
     return { data, width, height };
 }
 
-/** The pixels that are dark, at `1 / scale` of the size: a cell is dark when any pixel in it is. */
-function darkCells(pixels: Pixels, scale: number): { cells: Uint8Array; w: number; h: number } {
+/** The pixels that are dark (or, with `light`, light), at `1 / scale` of the size: a cell is one when any pixel in it is. */
+function cellsOf(pixels: Pixels, scale: number, light: boolean): { cells: Uint8Array; w: number; h: number } {
     const w = Math.ceil(pixels.width / scale);
     const h = Math.ceil(pixels.height / scale);
     const cells = new Uint8Array(w * h);
@@ -66,7 +68,8 @@ function darkCells(pixels: Pixels, scale: number): { cells: Uint8Array; w: numbe
         const row = Math.floor(y / scale) * w;
         for (let x = 0; x < width; x++) {
             const i = (y * width + x) * 4;
-            if (data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11 < 128) cells[row + Math.floor(x / scale)] = 1;
+            const level = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+            if (light ? level >= 180 : level < 128) cells[row + Math.floor(x / scale)] = 1;
         }
     }
     return { cells, w, h };
@@ -118,13 +121,19 @@ function blobBoxes(grown: Uint8Array, w: number, h: number, scale: number, r: nu
     return boxes;
 }
 
-/** The blobs that could be a code (about as wide as tall, not tiny and not the whole page), the biggest first. */
-export function codeBoxes(pixels: Pixels, radius: number): Box[] {
+/**
+ * The blobs that could be a code (about as wide as tall, not tiny and not the whole page), the biggest first. With a
+ * `radius` they are blobs of dark squares; with none, light tiles (a light page is one blob that fills the picture).
+ */
+export function codeBoxes(pixels: Pixels, radius: number | "tiles"): Box[] {
     const scale = pixels.width * pixels.height > 4_000_000 ? 4 : 2;
-    const { cells, w, h } = darkCells(pixels, scale);
-    const r = Math.max(1, Math.round(radius / scale));
-    return blobBoxes(grow(cells, w, h, r), w, h, scale, r)
+    const tiles = radius === "tiles";
+    const { cells, w, h } = cellsOf(pixels, scale, tiles);
+    const r = tiles ? 0 : Math.max(1, Math.round(radius / scale));
+    const page = pixels.width * pixels.height * 0.8;
+    return blobBoxes(tiles ? cells : grow(cells, w, h, r), w, h, scale, r)
         .filter((b) => b.w >= SMALLEST && b.h >= SMALLEST && b.w <= LARGEST && b.h <= LARGEST && b.w / b.h > 0.6 && b.w / b.h < 1.7)
+        .filter((b) => !tiles || b.w * b.h < page)
         .sort((a, b) => b.weight - a.weight)
         .slice(0, MOST_BLOBS);
 }
@@ -157,11 +166,12 @@ export async function scanPixels(source: Pixels): Promise<string[]> {
     const found: string[] = [];
     // The whole picture first, on a copy: a picture of one code, which is the usual one, is read at once.
     readWhole({ ...source, data: new Uint8ClampedArray(source.data) }, found);
-    for (const radius of RADII) {
-        if (exportsComplete(found) || found.length > MOST_CODES || Date.now() - started > BUDGET_MS) break;
+    // Whether the codes found so far make a complete export says nothing of the others in the picture: every pass is made.
+    for (const radius of [...RADII, "tiles" as const]) {
+        if (found.length > MOST_CODES || Date.now() - started > BUDGET_MS) break;
         await breathe();
         for (const box of codeBoxes(source, radius)) {
-            const part = cut(source, box);
+            const part = cut(source, box, radius === "tiles");
             const hit = jsQR(part.data, part.width, part.height);
             if (hit) keep(found, hit.data);
         }

@@ -4,11 +4,23 @@
 import { describe, expect, it } from "vitest";
 
 import { exportProgress, exportsComplete } from "./vault-qr-export";
-import { blank, drawCode, drawTurned, exportLink, gallery } from "./vault-qr-fixtures";
+import { type Canvas, blank, drawCode, drawTurned, exportLink, gallery } from "./vault-qr-fixtures";
 import { MOST_CODES, scanPixels } from "./vault-qr-scan";
 
 const links = (id: number, size: number) => Array.from({ length: size }, (_, i) => exportLink(id, size, i));
 const sorted = (a: string[]) => [...a].sort();
+
+/** The code of `link` on a light tile with a quiet zone of one square only, as a dark page shows it, set on `page` at (x, y). */
+function tileOn(page: Canvas, link: string, x: number, y: number, square: number): number {
+    const whole = blank(900, 900);
+    const side = drawCode(whole, link, 0, 0, square);
+    const [from, size] = [3 * square, side - 6 * square];
+    for (let row = 0; row < size; row++) {
+        const source = ((from + row) * whole.width + from) * 4;
+        page.data.set(whole.data.subarray(source, source + size * 4), ((y + row) * page.width + x) * 4);
+    }
+    return size;
+}
 
 describe("reading several QR codes in one picture", () => {
     it("reads all five codes of an export in one screenshot", async () => {
@@ -48,6 +60,23 @@ describe("reading several QR codes in one picture", () => {
         x = 0;
         for (const link of all) x += drawCode(tight, link, x, 10, 2);
         expect(sorted(await scanPixels(tight))).toEqual(sorted(all));
+    });
+
+    it("reads codes on light tiles with a thin quiet zone on a large dark page", async () => {
+        const all = links(18, 5);
+        for (const [width, height] of [[1920, 1080], [3200, 2000]]) {
+            const page = blank(width, height, 34);
+            for (const [i, link] of all.entries()) tileOn(page, link, 60 + i * Math.floor((width - 120) / 5), 120 + (i % 3) * 300, 3);
+            expect(sorted(await scanPixels(page))).toEqual(sorted(all));
+        }
+    });
+
+    it("keeps looking after one export is complete", async () => {
+        const single = exportLink(19, 1, 0);
+        const others = ["a", "b", "c", "d"].map((n) => `otpauth://totp/Made%20Up:${n}?secret=JBSWY3DPEHPK3PXP&issuer=Made%20Up%20${n}`);
+        expect(exportsComplete([single])).toBe(true);
+        const found = await scanPixels(gallery([single, ...others], 1920, 1080, 2));
+        expect(sorted(found)).toEqual(sorted([single, ...others]));
     });
 
     it("stops at one more than the limit, which says the picture holds more", async () => {
