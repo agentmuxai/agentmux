@@ -162,7 +162,9 @@ async fn the_service_route_gives_no_ticket_to_the_instance_key() {
     let resp = build_router(test_state()).oneshot(req).await.unwrap();
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(answer["success"], false);
+    // A failed answer leaves `success` out of the JSON.
+    assert!(answer["success"].is_null());
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("own credential only")));
     assert!(answer["data"].is_null());
 }
 
