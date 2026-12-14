@@ -389,6 +389,13 @@ async fn sealed_token_insert(store: Arc<Store>, account_id: String, value: Strin
 static PENDING: std::sync::LazyLock<Mutex<HashMap<String, Zeroizing<String>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Serializes token writes (a strict or refresh save, and a pending retry) so a delayed retry of an
+/// older pending pair cannot overwrite a newer pair a refresh saved meanwhile. Lock order, when both
+/// are held: a refresh holds its per-account refresh lock and then takes this one; nothing holding
+/// this lock waits for a refresh lock.
+static TOKEN_WRITE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 /// Register a token blob's secrets individually, so a transcript holding just one of them (not the
 /// whole JSON string) is still withheld.
 fn withhold_blob(raw: &str) {
@@ -523,6 +530,7 @@ async fn save_token(account_id: &str, value: &str) -> SaveOutcome {
     // The new secrets must be withheld even before the next read (a refresh returns the access token
     // right away; an agent's output could carry it).
     withhold_blob(value);
+    let _write = TOKEN_WRITE_LOCK.lock().await;
     if let Some(store) = connector_store() {
         match sealed_token_save(store.clone(), account_id.to_string(), value.to_string()).await {
             Ok(true) => {
@@ -572,27 +580,33 @@ impl TokenSecrets for ConnectorTokens {
     async fn get(&self, account_id: &str) -> Result<Option<Zeroizing<String>>, String> {
         let store = connector_store().cloned();
         // A pair that could not be persisted is the newest: answer with it and retry the write first.
-        let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).get(account_id).cloned();
-        if let Some(pending) = pending {
-            let mut persisted = false;
-            if let Some(store) = store.clone() {
-                if sealed_token_save(store.clone(), account_id.to_string(), pending.to_string()).await.unwrap_or(false) {
-                    os_delete(account_id.to_string()).await;
-                    persisted = true;
-                } else if sealed_token_exists(store, account_id.to_string()).await == Ok(false)
-                    && os_put(account_id, &pending).await.is_ok()
-                {
-                    // No Vault key is readable and there is no sealed row to shadow: retry the OS store.
+        // Under the token write lock, re-read the pending map: this request may have waited while another
+        // persisted the pair or saved a newer refresh result; the newest pending value is the one to retry.
+        if PENDING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(account_id) {
+            let _write = TOKEN_WRITE_LOCK.lock().await;
+            let current = PENDING.lock().unwrap_or_else(|e| e.into_inner()).get(account_id).cloned();
+            if let Some(current) = current {
+                let mut persisted = false;
+                if let Some(store) = store.clone() {
+                    if sealed_token_save(store.clone(), account_id.to_string(), current.to_string()).await.unwrap_or(false) {
+                        os_delete(account_id.to_string()).await;
+                        persisted = true;
+                    } else if sealed_token_exists(store, account_id.to_string()).await == Ok(false)
+                        && os_put(account_id, &current).await.is_ok()
+                    {
+                        // No Vault key is readable and there is no sealed row to shadow: retry the OS store.
+                        persisted = true;
+                    }
+                } else if os_put(account_id, &current).await.is_ok() {
                     persisted = true;
                 }
-            } else if os_put(account_id, &pending).await.is_ok() {
-                persisted = true;
+                if persisted {
+                    PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+                }
+                withhold_blob(&current);
+                return Ok(Some(current));
             }
-            if persisted {
-                PENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
-            }
-            withhold_blob(&pending);
-            return Ok(Some(pending));
+            // Persisted or replaced while we waited: read the stored row below.
         }
         if let Some(store) = store {
             // The sealed row is the authority. A sealed row that does not open is an error: the OS

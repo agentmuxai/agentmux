@@ -102,7 +102,11 @@ said: never sync them.
    is checked first), and a warning is logged; it never falls back to the previous refresh token. The
    retry from the pending map tries the sealed store first and, when no sealed row exists and no Vault
    key is readable, retries the OS store too (a transient OS failure on a key-deferred platform such
-   as Linux Secret Service must not keep the pair memory-only forever). The
+   as Linux Secret Service must not keep the pair memory-only forever). Token writes (a strict save, a
+   refresh save and a pending retry) are serialized by one process-wide write lock, and a pending
+   retry re-reads the pending map under it before writing: a delayed retry of an older pair can never
+   overwrite a newer pair a refresh saved meanwhile, and a request that waited reads the newest pair.
+   The
    connect flow's first write uses the strict `put`: when only memory took the pair it reports the
    failure instead of a connected account that would be lost at restart. A saved BYO client follows
    the same rule: a failed sealed save with a sealed client row present is an error, never an OS
@@ -143,7 +147,9 @@ said: never sync them.
   the sealed row), not from a second read of the blob; a failed refresh that is not a reconnect falls
   back to the stored access token, as the old launch path did.
 - `identity/cleanup.rs`, `srv/server/app_api/identity.rs`: an account's deletion removes the sealed
-  row beside its old OS entry, independently of whether the OS delete succeeds.
+  row beside its old OS entry, independently of whether the OS delete succeeds. When a new account's
+  connect cannot be persisted (`oauth_client.rs`), its rollback removes the sealed row and pending
+  pair as well as the OS entry, so no orphan token is kept under an account UUID that was never made.
 - `identity/oauth_tokens_tests.rs`: the ordering test (OS entry only → sealed + OS entry removed;
   stale OS entry beside a sealed row → sealed wins, OS removed; pending pair → used and saved, OS
   removed; unopenable sealed row + OS entry → error, OS entry untouched; access/refresh tokens

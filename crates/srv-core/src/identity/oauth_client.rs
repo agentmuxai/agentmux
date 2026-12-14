@@ -802,7 +802,13 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
     if let Err(e) = ctx.mstore.identity_upsert_with_mirror(&ctx.identity_store, &account) {
         if existing.is_none() {
             let id = account_id.clone();
-            let _ = tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&id)).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                // A new account that was not created keeps no token anywhere: remove the sealed row (and
+                // any pending pair) as well as the OS entry.
+                crate::identity::oauth_tokens::delete_sealed_connector_token(&id);
+                let _ = crate::identity::secret_store::delete(&id);
+            })
+            .await;
         }
         return Err(format!("persist failed: {e}"));
     }
