@@ -209,6 +209,13 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
     Ok(json!({ "shares": shares, "agents": agents }))
 }
 
+/// The picture file as base64 PNG, read only by a name `audit_shot` wrote.
+fn audit_shot_json(file: &str) -> Result<Value, String> {
+    use base64::Engine as _;
+    let png = super::screenshot_redact::audit_shot::read(file)?;
+    Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
+}
+
 /// The host ops on Vaults and on an entry's earlier values.
 fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let store: &crate::backend::storage::store::Store = &state.identity_store;
@@ -266,6 +273,8 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({ "history": vault::history::history_for(store, &s("id"), vault::history::Asker::Person, limit)? }), false))
         }
         "history_check" => Ok((json!({ "chain": vault::history::check(store)? }), false)),
+        // The picture a sign-in step left, for the person's History view only: a file name this module wrote, never a path.
+        "audit_shot" => Ok((audit_shot_json(&s("file"))?, false)),
         // What agents changed that the person has not looked at, one entry's or all (spec: the strip and the History tab), and
         // what the person does about each: marks it seen, undoes it, accepts or dismisses a proposal.
         "agent_changes" => {
@@ -372,7 +381,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
         "answer_use" => op_answer_use(&body),

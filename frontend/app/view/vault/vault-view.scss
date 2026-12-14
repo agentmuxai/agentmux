@@ -1117,6 +1117,18 @@
     margin-bottom: var(--space-2);
 }
 
+// The picture a sign-in step left, inside its History row: as wide as the row, never wider than the picture.
+.vault-history-shot {
+    margin-top: var(--space-1);
+}
+
+.vault-history-shot-image {
+    display: block;
+    max-width: 100%;
+    margin-top: var(--space-1);
+    border: 1px solid var(--border-color);
+}
+
 .vault-versions {
     display: flex;
     flex-direction: column;

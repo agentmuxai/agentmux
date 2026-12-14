@@ -692,6 +692,8 @@ export async function denyAllFrom(agent: string): Promise<void> {
 }
 /** An entry's history, newest first. */
 export const loadHistory = (id: string) => call<{ history: VaultActivity[] }>("history", { id, limit: 500 }).then((r) => r.history);
+/** The picture a sign-in step left (a file name from its row's `shot:` reference), as base64 PNG: for this view only. */
+export const loadAuditShot = (file: string) => call<{ png_base64: string }>("audit_shot", { file }).then((r) => r.png_base64);
 /** Whether the activity record still holds together. */
 export const loadChain = () => call<{ chain: VaultChain }>("history_check").then((r) => r.chain);
 export const loadActivity = (limit = 200) => call<{ activity: VaultActivity[] }>("activity", { limit }).then((r) => r.activity);
