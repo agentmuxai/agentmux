@@ -213,11 +213,41 @@ impl Store {
                 }
             }
         }
-        // The shared definition record carries the same cell: rewrite it so the registry file holds the sealed form.
-        for agent_id in &sealed_ids {
-            self.registry_def_refresh_if_mirrored(agent_id);
+        // The shared definition record carries the same cell: rewrite any that still holds readable text, so the
+        // registry file holds the sealed form too. Checked at every start, not only for the rows sealed now: a
+        // refresh that failed, or a record another build wrote, is put right at the next start.
+        let refreshed = self.refresh_shared_records();
+        if refreshed > 0 {
+            tracing::info!(refreshed, "identity: shared definition records rewritten with the sealed environment");
         }
         Ok(sealed_ids.len())
+    }
+
+    /// Rewrites the shared definition record of every agent whose local environment is sealed but whose record still
+    /// holds it as readable text. Returns how many it rewrote; a rewrite that fails is logged by the mirror and tried again
+    /// at the next start.
+    fn refresh_shared_records(&self) -> usize {
+        let Some(registry) = self.shared_def_registry() else {
+            return 0;
+        };
+        let Ok(cells) = self.env_cells() else {
+            return 0;
+        };
+        let mut refreshed = 0;
+        for (agent_id, cell) in cells {
+            if !is_sealed(&cell) {
+                continue;
+            }
+            let stale = match registry.get(&agent_id) {
+                Ok(Some(record)) => record.data.content.iter().any(|c| c.content_type == agent_env::CONTENT_TYPE && needs_seal(&c.content)),
+                _ => false,
+            };
+            if stale {
+                self.registry_def_refresh_if_mirrored(&agent_id);
+                refreshed += 1;
+            }
+        }
+        refreshed
     }
 }
 

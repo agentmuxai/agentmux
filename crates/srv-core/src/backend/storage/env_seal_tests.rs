@@ -144,6 +144,25 @@ fn the_boot_pass_seals_a_plain_row_clears_it_and_refreshes_the_shared_record() {
 }
 
 #[test]
+fn a_shared_record_still_holding_the_text_is_rewritten_at_a_later_start() {
+    seal::use_test_key();
+    let (store, registry, _tmp) = store_with_agent("agent-1");
+    put(&store, "agent-1", KEY_LINE);
+    let stored = cell(&store, "agent-1");
+    assert!(is_sealed(&stored));
+    // The refresh that should have followed the seal failed: the record still has the readable text.
+    let mut record = registry.get("agent-1").unwrap().unwrap();
+    record.data.content.retain(|c| c.content_type != "env");
+    record.data.content.push(crate::registry::DefContentBlob { content_type: "env".into(), content: KEY_LINE.into() });
+    registry.upsert(&record).unwrap();
+    assert_eq!(registry_cell(&registry, "agent-1"), KEY_LINE);
+
+    // Nothing is left to seal, and the next start still puts the record right.
+    assert_eq!(store.seal_agent_envs(&identity_store()).unwrap(), 0);
+    assert_eq!(registry_cell(&registry, "agent-1"), stored);
+}
+
+#[test]
 fn the_boot_pass_leaves_a_row_alone_when_no_key_is_available() {
     let (store, _registry, _tmp) = store_with_agent("agent-1");
     store

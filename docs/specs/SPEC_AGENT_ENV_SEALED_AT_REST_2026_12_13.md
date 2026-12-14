@@ -1,6 +1,6 @@
 # SPEC: An agent's environment is sealed at rest
 
-**Status:** active — the agent environment is sealed in `db_agent_content` in this change.
+**Status:** active — the agent environment is sealed in `db_agent_content` in PR #10051.
 **Author:** Agent2-5@narko (2026-12-13).
 **Scope:** the `env` content of an agent definition (`KEY=VALUE` lines, `backend::agent_env`), stored in
 `db_agent_content` and mirrored into the shared definition record. Not the harness sign-ins, not the
