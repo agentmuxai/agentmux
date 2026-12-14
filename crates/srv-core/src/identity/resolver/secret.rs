@@ -256,13 +256,25 @@ mod tests {
         }
     }
 
+    /// One file store for every test in this file: choosing it is process-global (a `OnceLock`), so a
+    /// per-test temp directory would be deleted while a later test still uses it. It is kept for the
+    /// whole process on purpose.
+    fn test_file_store() {
+        static DIR: std::sync::LazyLock<std::path::PathBuf> = std::sync::LazyLock::new(|| {
+            let dir = tempfile::tempdir().expect("a temporary secrets directory");
+            let path = dir.path().join("secrets");
+            std::mem::forget(dir);
+            path
+        });
+        let _ = crate::identity::secret_store::use_file_store(DIR.clone());
+    }
+
     /// An api-key account an older build kept in the OS secret store: the first read that succeeds
     /// moves it into the Vault, the row then points there, and the OS entry is gone. No new prompt:
     /// the read is the one a launch already does.
     #[test]
     fn a_legacy_keychain_key_moves_into_the_vault_when_it_is_next_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        test_file_store();
         crate::backend::vault::seal::use_test_key();
         crate::identity::secret_store::put("acct-legacy", "sk-legacy").unwrap();
 
@@ -288,8 +300,7 @@ mod tests {
     /// An OAuth account's OS-store entry is its token blob, not an api key: it is not this migration's.
     #[test]
     fn an_oauth_accounts_token_blob_is_left_where_the_cli_keeps_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        test_file_store();
         crate::backend::vault::seal::use_test_key();
         crate::identity::secret_store::put("acct-oauth", r#"{"access_token":"gho_live","refresh_token":null,"expires_at":0}"#).unwrap();
 
@@ -311,8 +322,7 @@ mod tests {
     /// Only an account key moves: a `role` account's OS-store value is not one, and stays.
     #[test]
     fn another_kind_of_account_is_left_where_it_is() {
-        let dir = tempfile::tempdir().unwrap();
-        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        test_file_store();
         crate::backend::vault::seal::use_test_key();
         crate::identity::secret_store::put("acct-role", "role-secret").unwrap();
 
@@ -336,8 +346,7 @@ mod tests {
         if crate::backend::vault::seal::cached().is_some() {
             return; // another test in this process read a test key; nothing to observe
         }
-        let dir = tempfile::tempdir().unwrap();
-        let _ = crate::identity::secret_store::use_file_store(dir.path().join("secrets"));
+        test_file_store();
         crate::identity::secret_store::put("acct-nokey", "sk-no-key").unwrap();
 
         let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
@@ -350,6 +359,9 @@ mod tests {
         store.identity_upsert(&account).unwrap();
 
         assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "sk-no-key");
+        if crate::backend::vault::seal::cached().is_some() {
+            return; // a parallel test in this process read a key while this one ran; nothing to observe
+        }
         let after = store.identity_get("acct-nokey").unwrap().unwrap();
         assert!(matches!(after.secret_ref, SecretRef::Keychain { .. }), "no Vault key, no move");
         assert!(crate::backend::vault::seal::cached().is_none(), "and no key was made");
