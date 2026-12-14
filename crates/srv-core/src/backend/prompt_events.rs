@@ -61,8 +61,7 @@ pub struct NoticeView {
     pub id: String,
     /// `github` and `aws` are a container agent refused a credential (`sagas::credential_notice`), `memorylimit` an
     /// agent at its memory limit (`server::agent_memory_limit`): a line with no countdown and no buttons, kept until the person
-    /// dismisses it, or srv takes it down (the credential works again). `move_in` is the Move in MCP action's
-    /// approval card (`server::move_in_agent`).
+    /// dismisses it, or srv takes it down (the credential works again).
     #[ts(type = r#""spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit""#)]
     pub kind: &'static str,
     pub block_id: String,
