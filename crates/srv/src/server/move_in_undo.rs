@@ -328,7 +328,8 @@ async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -
         if let Err(e) = vault_store::clear_secrets(&dir, &pid) {
             notes.push(e);
         }
-        Ok((count, notes, !notes.is_empty()))
+        let failed = !notes.is_empty();
+        Ok((count, notes, failed))
     })
     .await;
     match outcome {

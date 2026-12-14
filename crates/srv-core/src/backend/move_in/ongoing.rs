@@ -17,7 +17,7 @@ use crate::backend::storage::filestore::FileStore;
 use super::ingest;
 use super::inventory::{self, Inventory, Request, RowState};
 use super::plan;
-use super::stores::{self, Home, Tool};
+use super::stores::{Home, Tool};
 
 /// The file under `move-in/` holding the ongoing state.
 pub const ONGOING_JSON: &str = "ongoing.json";
