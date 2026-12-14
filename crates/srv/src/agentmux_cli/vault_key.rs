@@ -9,6 +9,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use agentmux_common::win32::NoWindow;
+
 use crate::{exe_dir, find_srv_in, running, settings, DataPaths};
 
 #[derive(clap::Args, Debug)]
@@ -78,7 +80,7 @@ pub(super) fn cmd_vault_key(paths: &DataPaths, args: &VaultKeyArgs) -> i32 {
         }
     };
     let mut command = Command::new(&srv);
-    command.arg("vault-key").arg(action).arg(file);
+    command.no_window().arg("vault-key").arg(action).arg(file);
     command.args(["--secret-store", store.flag(), "--shared-dir"]).arg(&paths.shared_dir);
     command.arg("--data-dir").arg(&paths.data_dir);
     command.arg("--instance-dir").arg(&paths.instance_dir);
