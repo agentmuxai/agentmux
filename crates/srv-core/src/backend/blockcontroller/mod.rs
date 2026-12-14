@@ -113,14 +113,29 @@ pub const META_KEY_SHELL_SUBBLOCK_ID: &str = "term:shellsubblockid";
 
 /// A meta value that is an object of strings, or a JSON string encoding one,
 /// as a string map. Non-string values are skipped; any other shape is empty.
+/// A value still sealed with the Vault key (the key could not open it when the block was read) is skipped too:
+/// a process never gets the ciphertext in place of the value. [`refuse_sealed_env`] stops the launch before that matters.
 pub fn meta_string_map(meta: &MetaMapType, key: &str) -> HashMap<String, String> {
-    match meta.get(key) {
+    let mut map: HashMap<String, String> = match meta.get(key) {
         Some(serde_json::Value::Object(values)) => values
             .iter()
             .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
             .collect(),
         Some(serde_json::Value::String(s)) => serde_json::from_str(s).unwrap_or_default(),
         _ => HashMap::new(),
+    };
+    map.retain(|_, v| !crate::backend::storage::block_env_seal::is_unopened(v));
+    map
+}
+
+/// Stops a launch whose pane environment holds a value the Vault key could not open (it is still sealed text): the
+/// process would run without it, against the provider's defaults. Names the pane and says how to fix it.
+pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
+    match crate::backend::storage::block_env_seal::unopened_var(meta) {
+        Some(name) => Err(format!(
+            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now. Restore the Vault key and open it again"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -1052,6 +1067,8 @@ pub fn resync_controller(
         return Err(why.to_string());
     }
 
+    refuse_sealed_env(block_id, &block.meta)?;
+
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;
 
     tracing::info!(
@@ -1195,6 +1212,25 @@ mod cmd_env_tests {
         assert!(trimmed.contains("\x1b[38;2;128;128;128m[") && !trimmed.contains("\x1b[2m"));
     }
 
+
+    #[test]
+    fn a_pane_environment_value_the_key_could_not_open_stops_the_launch_and_never_reaches_a_process() {
+        let sealed = format!("{}00ff", crate::backend::storage::block_env_seal::PREFIX);
+        let mut meta = MetaMapType::new();
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({"K": "v", "TOKEN": sealed}));
+        let err = super::refuse_sealed_env("blk-9", &meta).unwrap_err();
+        assert!(err.contains("blk-9") && err.contains("TOKEN") && err.contains("Vault key"), "{err}");
+        let env = cmd_env_of(&meta);
+        assert_eq!(env.get("K").map(String::as_str), Some("v"));
+        assert!(!env.contains_key("TOKEN"), "no ciphertext is handed to a process");
+
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!(format!("{{\"TOKEN\":\"{sealed}\"}}")));
+        assert!(super::refuse_sealed_env("blk-9", &meta).is_err(), "the JSON-string form too");
+
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({"K": "v"}));
+        assert!(super::refuse_sealed_env("blk-9", &meta).is_ok());
+        assert!(super::refuse_sealed_env("blk-9", &MetaMapType::new()).is_ok());
+    }
 
     #[test]
     fn cmd_env_reads_the_object_form_and_the_json_string_form() {

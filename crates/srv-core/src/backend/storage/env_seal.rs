@@ -110,12 +110,17 @@ pub(super) fn is_placeholder(content: &str) -> bool {
 /// Whether the environments are sealed and the rewrite that scrubs the file of their old text has not finished. The
 /// token pass, which runs after the environment pass, does that rewrite for both (one `VACUUM` per start).
 pub(super) fn rewrite_pending(conn: &rusqlite::Connection) -> Result<bool, StoreError> {
-    let sealed: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM db_agent_content WHERE content_type = ?1 AND instr(content, ?2) = 1",
-        params![agent_env::CONTENT_TYPE, ENVELOPE_PREFIX],
+    Ok(sealed_cells(conn)? > 0 && compaction_marker_in(conn, ENV_MARKER_TABLE)? == 0)
+}
+
+/// How many sealed cells there are in this store: agent environments, and panes holding a sealed environment value.
+fn sealed_cells(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
+    Ok(conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM db_agent_content WHERE content_type = ?1 AND instr(content, ?2) = 1)
+              + (SELECT COUNT(*) FROM db_block WHERE instr(CAST(data AS TEXT), ?3) > 0)",
+        params![agent_env::CONTENT_TYPE, ENVELOPE_PREFIX, super::block_env_seal::PREFIX],
         |r| r.get(0),
-    )?;
-    Ok(sealed > 0 && compaction_marker_in(conn, ENV_MARKER_TABLE)? == 0)
+    )?)
 }
 
 /// What to store for `content` of `content_type`: the sealed cell when this is an environment with
@@ -157,7 +162,8 @@ impl Store {
     /// do or the key is unavailable, which leaves every row as it was. See the module doc.
     pub fn seal_agent_envs(&self, vault: &Store) -> Result<usize, StoreError> {
         let rows = self.env_cells()?;
-        let plaintext = rows.iter().filter(|(_, c)| needs_seal(c)).count() as i64;
+        // Panes' environment values count with the agent environments: one key, one pass.
+        let plaintext = rows.iter().filter(|(_, c)| needs_seal(c)).count() as i64 + self.block_env_counts().0;
         // Sealed environments in the shared definition registry count too: another channel may have sealed an
         // agent this channel has no row for, and reading it needs the key loaded now.
         let sealed = self.sealed_env_count();
@@ -183,7 +189,7 @@ impl Store {
                 .count(),
             _ => 0,
         };
-        (local + shared) as i64
+        (local + shared) as i64 + self.block_env_counts().1
     }
 
     /// The `env` cell stored for `agent_id`: its local row, or for a cross-channel agent (no local row) the one in its shared
@@ -241,15 +247,22 @@ impl Store {
     /// that finds the marker unset: a VACUUM that couldn't run is retried instead of forgotten.
     fn seal_agent_envs_with_key(&self, key: Option<&seal::Key>) -> Result<usize, StoreError> {
         let pending: Vec<(String, String)> = self.env_cells()?.into_iter().filter(|(_, c)| needs_seal(c)).collect();
+        let block_plain = self.block_env_counts().0;
+        let mut blocks_sealed = 0;
         let mut sealed_ids: Vec<String> = Vec::new();
         {
             let conn = self.conn.lock().unwrap();
             // secure_delete is a persistent setting, so it is put back the way it was.
             let prior = secure_delete(&conn)?;
             let mut changed_setting = false;
-            if let (false, Some(key)) = (pending.is_empty(), key) {
+            if key.is_some() && (!pending.is_empty() || block_plain > 0) {
                 set_secure_delete(&conn, 1)?;
                 changed_setting = prior != 1;
+            }
+            if let (true, Some(key)) = (block_plain > 0, key) {
+                blocks_sealed = Self::seal_stored_block_envs(&conn, key);
+            }
+            if let (false, Some(key)) = (pending.is_empty(), key) {
                 for (agent_id, text) in &pending {
                     let cell = match seal_text(key, agent_id, text) {
                         Ok(cell) => cell,
@@ -270,13 +283,10 @@ impl Store {
                     }
                 }
             }
-            let sealed_total: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM db_agent_content WHERE content_type = ?1 AND instr(content, ?2) = 1",
-                params![agent_env::CONTENT_TYPE, ENVELOPE_PREFIX],
-                |r| r.get(0),
-            )?;
+            let sealed_total = sealed_cells(&conn)?;
+            let sealed_now = !sealed_ids.is_empty() || blocks_sealed > 0;
             let marker = compaction_marker_in(&conn, ENV_MARKER_TABLE)?;
-            if !sealed_ids.is_empty() {
+            if sealed_now {
                 // A pass that sealed rows describes a file the earlier marker does not: clear it first,
                 // so a rewrite that does not run is retried at the next start.
                 if let Err(e) = clear_compacted_in(&conn, ENV_MARKER_TABLE) {
@@ -286,7 +296,7 @@ impl Store {
             // While agent tokens exist, their pass (which runs next) rewrites the file for both, so a start that sealed both
             // rewrites it once; it stamps this marker too. With no tokens, this pass rewrites it itself.
             let tokens_follow: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM db_agent_tokens)", [], |r| r.get(0)).unwrap_or(false);
-            if (!sealed_ids.is_empty() || (marker == 0 && sealed_total > 0)) && !tokens_follow {
+            if (sealed_now || (marker == 0 && sealed_total > 0)) && !tokens_follow {
                 if prior != 1 {
                     changed_setting = true;
                 }
@@ -312,7 +322,7 @@ impl Store {
         if refreshed > 0 {
             tracing::info!(refreshed, "identity: shared definition records rewritten with the sealed environment");
         }
-        Ok(sealed_ids.len())
+        Ok(sealed_ids.len() + blocks_sealed)
     }
 
     /// Rewrites the shared definition record of every agent whose local environment is sealed but whose record still

@@ -484,6 +484,12 @@ pub(super) fn refuse_retired_harness(deps: &AgentTurnDeps, block_id: &str, meta:
     }
 }
 
+/// A turn does not start when the pane's environment holds a value the Vault key could not open: the process would
+/// get none of it. The pane says why, and the turn stops.
+pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &crate::backend::obj::MetaMapType) -> Result<(), String> {
+    blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
+}
+
 /// Dispatch to a per-turn subprocess controller (a host CLI, or a Docker exec for a container agent).
 pub(super) async fn dispatch_subprocess(
     turn: Turn<'_>,

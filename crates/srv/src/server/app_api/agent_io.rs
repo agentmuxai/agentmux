@@ -600,6 +600,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         _ => vec![],
     };
     folder_gate(state, &block).await?;
+    crate::backend::blockcontroller::refuse_sealed_env(&cmd.block_id, &block.meta)?;
     // Same backstop as `agentinput`: this path has no frontend rebuild.
     let cli_args = crate::backend::agent_runtime::with_runtime_flags(&block.meta, cli_args);
     let working_dir = obj::meta_get_string(&block.meta, "cmd:cwd", "");

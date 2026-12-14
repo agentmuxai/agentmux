@@ -65,7 +65,41 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
    - The key is unavailable only where the boot pass could not read it (see section 4); every such case is logged, and a start that
      seals environments logs which agents.
 
+## 3a. The copy in a pane
+
+Opening an agent copies its definition's environment into the pane's meta (`cmd:env` of the block in `db_block`), which
+the pane keeps for as long as it exists. That copy is sealed too, in the object store's one serialisation path
+(`storage/block_env_seal.rs`, hooked in `mux_obj_to_json`, `mux_obj_from_json`, `get_raw` and `update_raw`):
+
+1. **Every non-empty string value of a block's `cmd:env` is sealed**, whatever its name: `agentmux-sealed-block-env:1:<hex>`,
+   ChaCha20-Poly1305 with AAD `block-env:<block id>:<NAME>`, so a value moved to another variable or pane does not open. A name
+   or value heuristic would miss an oddly named secret.
+2. **Nothing that reads or writes a block changes.** Values are plain in memory, in events and on the wire; they are sealed
+   when the block is written and opened when it is read. A write made before this process holds the key stays plain and the
+   boot pass seals it.
+3. **A value the key can't open is returned as stored**, never blank, so a block written back keeps it. It never reaches a
+   process: the readers that build a process's environment (`meta_string_map`, so `cmd_env_of` and the agent controllers)
+   skip it, and every start that reads the pane's environment (`resync_controller`, an agent message, `agent.send`) is refused
+   first, naming the pane, the variable and the Vault key (`blockcontroller::refuse_sealed_env`). The agent's launch itself
+   stops first when its definition environment can't be read (section 3, point 8).
+   The row id is the argument of `get_raw`/`update_raw` (and the object's own id on a typed write), never an `oid` inside the
+   value; a raw update stores the value with that id.
+4. **The boot pass seals the blocks already stored.** It runs with the agent environments (same key policy, same
+   "no new Vault key while sealed data exists" guard, which counts sealed panes too), seals each block after opening the sealed
+   copy back and comparing it, replaces the row only if it still holds the data that was read, makes no version change, and
+   shares the one `VACUUM` and WAL checkpoint of the start.
+5. A `cmd:env` held as a JSON string (a shape the readers accept) is sealed the same way and stays a string. No writer in the
+   tree stores that shape today (the writers are object-shaped: `agent_open_steps.rs`, `account_episodes/switch.rs`,
+   `identity/foreign_dir.rs`); it is handled so a block from elsewhere does not keep plain text.
+
+6. **Code that reads `db_block` itself opens and seals through the same module.** The slug migration's S7 opens a pane's
+   sealed values to find the identity variables, and seals the pane again when it writes; a pane of the agent being renamed
+   whose values it can't open stops the rename, naming the pane, instead of leaving the old identity behind.
+
 ## 4. What this does not protect
+
+- No rollback: an older build reads a sealed pane value as the sealed text and starts the pane with that text as the
+  variable's value; downgrading after this change leaves the panes' sealed values unreadable there.
 
 - A process running as the person can read the Vault key and the database, exactly as it can reach the Vault.
 - While a row is one the pass could not seal (no key made at startup: a Linux keychain with no Vault key yet, a macOS
@@ -96,3 +130,4 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
 - a start that sealed both environments and tokens rewrites the file once, and both markers are stamped;
 - a launch stops, naming the agent and the Vault key, when its environment can't be opened (`agent_open_steps_tests.rs`).
 - the placeholder is refused for an agent with no sealed environment to keep (a fork), and typing over a sealed environment held only in the shared record is refused.
+- (`storage/block_env_seal_tests.rs`) a block is stored with its environment sealed and read back plain by every read; an update and a raw update keep it sealed; a value is bound to its pane and variable; a value the key can't open is returned as stored and survives a write-back; the boot pass seals stored blocks once, with no version change, and records the rewrite; other kinds of object are untouched.

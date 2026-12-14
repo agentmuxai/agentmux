@@ -10,6 +10,7 @@ pub mod agent_credentials;
 pub mod agent_groups;
 pub mod agent_jekt_keys;
 pub mod agent_tokens;
+pub(crate) mod block_env_seal;
 mod env_seal;
 mod seal_boot;
 pub mod agent_lan_keys;

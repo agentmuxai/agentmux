@@ -156,6 +156,12 @@ fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>
 pub(super) fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
     let SecretRef::OAuthConfigDir { dir } = &to.secret_ref else { return };
     let Some(var) = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty()) else { return };
+    // The write below replaces `cmd:env` whole: with a value the Vault key could not open in it, the map read here would
+    // lose that value for good. The spawn injects the linked account over `cmd:env`, so leaving it is safe.
+    if let Err(why) = blockcontroller::refuse_sealed_env(&block.oid, &block.meta) {
+        tracing::warn!(block_id = %block.oid, error = %why, "agent.account.switch: the pane's auth env was left as it is");
+        return;
+    }
     let mut env = blockcontroller::cmd_env_of(&block.meta);
     env.insert(var.to_string(), dir.clone());
     let mut update = obj::MetaMapType::new();
