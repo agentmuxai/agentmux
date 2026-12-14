@@ -77,6 +77,25 @@ fn python_is_the_one_beside_the_hermes_program_and_nothing_for_a_bare_name() {
     assert_eq!(python_beside(Path::new("hermes")), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_to_hermes_is_followed_to_the_python_of_its_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let venv = dir.path().join("venv").join("bin");
+    std::fs::create_dir_all(&venv).unwrap();
+    std::fs::write(venv.join("hermes"), "").unwrap();
+    std::fs::write(venv.join("python"), "").unwrap();
+    // The link Hermes's installer leaves in ~/.local/bin, beside an unrelated python3.
+    let bin = dir.path().join("local-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("python3"), "").unwrap();
+    std::os::unix::fs::symlink(venv.join("hermes"), bin.join("hermes")).unwrap();
+    let program = install_program(&bin.join("hermes").to_string_lossy());
+    assert_eq!(python_beside(&program), Some(std::fs::canonicalize(venv.join("python")).unwrap()));
+    // A program that is not a link is the path as given.
+    assert_eq!(install_program(&venv.join("hermes").to_string_lossy()), venv.join("hermes"));
+}
+
 fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }

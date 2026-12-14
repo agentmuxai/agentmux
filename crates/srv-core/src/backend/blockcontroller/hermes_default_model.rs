@@ -44,7 +44,7 @@ fn seed(cli: &str, env: &HashMap<String, String>) -> Result<Option<String>, Stri
     if std::fs::read_to_string(home.join("config.yaml")).is_ok_and(|text| model_is_set(&text)) {
         return Ok(None);
     }
-    let python = python_beside(Path::new(cli)).ok_or("no Python beside the hermes program")?;
+    let python = python_beside(&install_program(cli)).ok_or("no Python beside the hermes program")?;
     // The file said none; Hermes has the last word, since it reads other shapes of the file.
     let (set, _) = run(cli, &["config", "get", "model.default"], &home)?;
     if set {
@@ -116,6 +116,19 @@ fn model_id(output: &str) -> Option<String> {
     let id = output.trim();
     let plain = !id.is_empty() && id.len() <= 200 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '@' | '+' | '-'));
     plain.then(|| id.to_string())
+}
+
+/// The program `cli` names, found where it really is: a bare name on the PATH, and a link (the one Hermes's installer leaves in
+/// `~/.local/bin`) followed into the install that holds its Python.
+fn install_program(cli: &str) -> PathBuf {
+    let given = Path::new(cli);
+    let found = if given.parent().is_some_and(|d| !d.as_os_str().is_empty()) {
+        given.to_path_buf()
+    } else {
+        let on_path = std::env::var("PATH").ok().and_then(|path| agentmux_common::find_on_path(cli, &path).into_iter().next());
+        on_path.unwrap_or_else(|| given.to_path_buf())
+    };
+    if found.is_symlink() { std::fs::canonicalize(&found).unwrap_or(found) } else { found }
 }
 
 /// The Python of the install `cli` belongs to: the one beside it (a virtual environment's `Scripts` or `bin`).
