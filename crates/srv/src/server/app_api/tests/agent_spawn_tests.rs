@@ -1084,6 +1084,7 @@ async fn create_with_no_account_is_not_an_account_lookup_and_refuses_a_template_
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body["error"].as_str().unwrap().starts_with("NOT_ALLOWED"), "it got as far as asking the person: {body}");
 
+    state.identity_store.identity_upsert(&account("acct-template", "template@example.com", "valid")).unwrap();
     state.identity_store.agent_identity_link(&template.id, "acct-template", "claude").unwrap();
     let before = definitions(&state);
     let mut req = create_request(sign_auth(&state, &def.slug), "Out", &template.slug);
