@@ -412,6 +412,7 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
   const lastLook = await d.eval(hitScript(button, where.x, where.y));
   if (coveredBy(lastLook)) {
     await d.session.send("Profiler.stop").catch(() => {});
+    await d.eval(`window.__minLab && window.__minLab.stop()`).catch(() => {}); // the armed probe would run through every later measurement
     return coverSkip(lastLook);
   }
   await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1, modifiers });
@@ -494,6 +495,8 @@ async function main() {
           if (!down.skipped) (results[key][`chip-${label}`] ??= []).push(down);
           else console.log(`  chip-${label}: ${down.skipped}`);
           await sleep(1500);
+          // A skipped minimize left the pane as it was: a plain "restore" click on it would merge it into a neighbour.
+          if (down.skipped) continue;
           await clickOnce(d, chipPane.blockId, false); // restore, not counted
           await sleep(1500);
         }
@@ -512,6 +515,8 @@ async function main() {
           if (!up.skipped) (results[key][`maximize-${label}`] ??= []).push(up);
           else console.log(`  maximize-${label}: ${up.skipped}`);
           await sleep(1500);
+          // A skipped maximize left the pane as it was: the second toggle would maximize it, not restore it.
+          if (up.skipped) continue;
           await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
           await sleep(1500);
         }
