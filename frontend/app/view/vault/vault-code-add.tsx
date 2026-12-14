@@ -11,7 +11,7 @@ import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-
 
 import { Button, Field, Notice, Select, TextArea, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { isMacOS } from "@/util/platformutil";
+import { keyLabel } from "@/app/keybindings";
 import { createAsyncAction } from "./vault-action";
 import { readQrCodes } from "./vault-qr";
 import { exportProgress } from "./vault-qr-export";
@@ -94,7 +94,7 @@ function BringStep(props: {
         <>
             <p class="warden-manager-dim">{t("vault.code.about")}</p>
             <div class="vault-code__drop" tabindex="0" role="group" aria-label={t("vault.code.dropAria")}>
-                {t("vault.code.drop", { count: MOST_CODES, paste: isMacOS() ? "⌘V" : "Ctrl+V" })}
+                {t("vault.code.drop", { count: MOST_CODES, paste: keyLabel("mod+v") })}
                 <label class="vault-code__file">
                     <input type="file" accept="image/*" multiple onChange={(e) => props.onImages([...(e.currentTarget.files ?? [])])} />
                 </label>
