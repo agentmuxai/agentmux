@@ -63,6 +63,14 @@ impl ContainerSignIn {
         HERMES_SIGN_IN.iter().map(|a| a.to_string()).collect()
     }
 
+    /// The sign-in's argument vector, with its input from `/dev/null`: an exec's input cannot be closed through Docker, so a
+    /// question the sign-in asks (to take a Portal sign-in another profile made) would wait for ever with no tty.
+    fn sign_in_argv(&self) -> Vec<String> {
+        let mut args = vec!["-c".to_string(), r#"exec "$@" </dev/null"#.to_string(), "agentmux-sign-in".to_string(), self.command.clone()];
+        args.extend(self.sign_in_args());
+        acp_start::harness_argv("sh", &args)
+    }
+
     fn status_args(&self) -> Vec<String> {
         HERMES_STATUS.iter().map(|a| a.to_string()).collect()
     }
@@ -117,13 +125,13 @@ async fn run(mgr: Arc<AuthSessionManager>, session_id: String, sign_in: Containe
     if !api.is_running().await {
         return fail("The agent's container is not running. Start the agent, then log in.".to_string());
     }
-    let spec = AcpExecSpec { argv: acp_start::harness_argv(&sign_in.command, &sign_in.sign_in_args()), env: sign_in.env(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
+    let spec = AcpExecSpec { argv: sign_in.sign_in_argv(), env: sign_in.env(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
     let launched = match acp_channel::launch(api.clone(), spec).await {
         Ok(l) => l,
         Err(e) => return fail(e.user_message()),
     };
     tracing::info!(session_id = %session_id, container = %sign_in.container, "container sign-in started");
-    // Its input is closed: the only question it can ask (to take a Portal sign-in another profile made) is answered by the end of input.
+    // Nothing is written to it (its input is /dev/null, `sign_in_argv`).
     drop(launched.stdin);
     let mut process = StopOnDrop(Some(launched.process));
     let readers = [feed(mgr.clone(), session_id.clone(), launched.stdout), feed(mgr.clone(), session_id.clone(), launched.stderr)];

@@ -42,6 +42,29 @@ fn the_status_answer_says_signed_in_only_in_its_own_line() {
 }
 
 #[test]
+fn the_sign_in_reads_nothing_from_its_input_and_runs_with_the_install_on_the_path() {
+    let sign_in = ContainerSignIn { container: "c".to_string(), command: "hermes".to_string(), provider: "hermes" };
+    let argv = sign_in.sign_in_argv();
+    // Through the harness wrapper (the install's folders on the PATH), then a shell that takes its input from /dev/null.
+    assert_eq!(&argv[..2], ["sh", "-c"]);
+    let at = argv.iter().position(|a| a == "agentmux-sign-in").expect("the inner shell");
+    assert_eq!(argv[at - 1], r#"exec "$@" </dev/null"#);
+    assert_eq!(&argv[at + 1..], ["hermes", "auth", "add", "nous", "--type", "oauth", "--no-browser"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sign_in_that_asks_a_question_does_not_wait_for_an_answer() {
+    // A stand-in that reads a line from its input, as the shared-credential question does: with /dev/null it gets the end of input.
+    let out = std::process::Command::new("sh")
+        .args(["-c", r#"exec "$@" </dev/null"#, "agentmux-sign-in", "sh", "-c", r#"if read -r line; then echo asked; else echo end-of-input; fi"#])
+        .stdin(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "end-of-input");
+}
+
+#[test]
 fn the_seed_runs_through_sh_with_the_install_on_the_path() {
     let sign_in = ContainerSignIn { container: "c".to_string(), command: "hermes".to_string(), provider: "hermes" };
     let argv = sign_in.seed_argv();
