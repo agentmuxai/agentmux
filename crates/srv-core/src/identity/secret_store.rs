@@ -446,7 +446,7 @@ pub fn seal_plain_entries_at_startup() {
     let Some(dir) = FILE_STORE.get() else { return };
     if crate::identity::secret_sealing::active() {
         match file::seal_plain_system(dir) {
-            Ok(sealed) => crate::identity::secret_sealing::note_migration(sealed, None),
+            Ok((sealed, problem)) => crate::identity::secret_sealing::note_migration(sealed, problem),
             Err(e) => crate::identity::secret_sealing::note_migration(0, Some(e)),
         }
     } else if file::has_plain(dir, false) {
@@ -776,17 +776,27 @@ pub mod file {
     /// only when what was written opens back to the same value; any entry that cannot be sealed stays exactly as it was.
     /// Only a file this store made (named by a SHA-256, as [`name_of`] makes it) is touched, never a temp file a write is
     /// still making. Called once at startup, before anything else reads or writes a secret.
-    pub(super) fn seal_plain_system(dir: &Path) -> Result<usize, String> {
+    pub(super) fn seal_plain_system(dir: &Path) -> Result<(usize, Option<String>), String> {
         let _writing = writing();
-        seal_plain_with(dir, &secret_sealing::seal_active, &|name, body| secret_sealing::open(&secret_sealing::SystemCreds, name, body))
+        seal_plain_counting(dir, &secret_sealing::seal_active, &|name, body| secret_sealing::open(&secret_sealing::SystemCreds, name, body))
     }
 
     /// What seals a plain value for a file name (`None`: no way is usable), and what opens a sealed file's bytes.
     type Sealer<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Vec<u8>>, String>;
     type Opener<'a> = &'a dyn Fn(&str, Vec<u8>) -> Result<Zeroizing<String>, String>;
 
-    /// [`seal_plain_system`] with the way to seal and to open in hand, so a test needs neither `systemd-creds` nor Windows.
+    /// [`seal_plain_system`] with the way to seal and to open in hand, so a test needs neither `systemd-creds` nor Windows:
+    /// how many entries it sealed, or the first reason when none could be.
     pub(super) fn seal_plain_with(dir: &Path, seal: Sealer, open: Opener) -> Result<usize, String> {
+        match seal_plain_counting(dir, seal, open)? {
+            (sealed, Some(e)) if sealed == 0 => Err(e),
+            (sealed, _) => Ok(sealed),
+        }
+    }
+
+    /// How many entries were sealed and the first reason one could not be (it stays as it was), so the start-up line can
+    /// say a pass was partial. An error only where the folder cannot be read.
+    pub(super) fn seal_plain_counting(dir: &Path, seal: Sealer, open: Opener) -> Result<(usize, Option<String>), String> {
         let mut sealed = 0;
         let mut first_error = None;
         for entry in std::fs::read_dir(dir).map_err(|e| format!("secret store read failed: {e}"))?.flatten() {
@@ -803,14 +813,7 @@ pub mod file {
                 }
             }
         }
-        match first_error {
-            Some(e) if sealed == 0 => Err(e),
-            Some(e) => {
-                tracing::warn!(error = %e, "secret store: some entries could not be sealed");
-                Ok(sealed)
-            }
-            None => Ok(sealed),
-        }
+        Ok((sealed, first_error))
     }
 
     /// Whether `name` is one this store makes: 64 hex digits, the SHA-256 of an entry's key.
@@ -831,6 +834,14 @@ pub mod file {
         let back = open(name, body.clone())?;
         if back.as_str() != plain.as_str() {
             return Err("a sealed entry did not open back to its value; it stays as it was".to_string());
+        }
+        // Another server of this install shares the folder: an entry it wrote or removed since it was read is not
+        // replaced by the stale value.
+        match std::fs::read(path) {
+            Ok(now) if now == plain.as_bytes() => {}
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("secret store read failed: {e}")),
         }
         write_body(dir, path, &body)?;
         Ok(true)
@@ -1125,6 +1136,33 @@ mod tests {
         std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
         assert_eq!(file::seal_plain_with(&dir, &|_: &str, _: &str| Ok(None), &fake_open).unwrap(), 0);
         assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a");
+    }
+
+    #[test]
+    fn an_entry_another_server_rewrote_while_it_was_being_sealed_is_left_as_that_server_wrote_it() {
+        let (_tmp, dir) = plain_dir();
+        let path = file::path_for(&dir, "a");
+        std::fs::write(&path, b"old-value").unwrap();
+        // The sealing way is asked after the file was read: a rotation lands in between.
+        let seal = |name: &str, secret: &str| {
+            std::fs::write(&path, b"rotated-value").unwrap();
+            fake_seal(name, secret)
+        };
+        assert_eq!(file::seal_plain_with(&dir, &seal, &fake_open).unwrap(), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), b"rotated-value", "the stale value does not replace it");
+    }
+
+    #[test]
+    fn a_partial_pass_says_how_many_were_sealed_and_why_one_was_not() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        std::fs::write(file::path_for(&dir, "b"), b"value-b").unwrap();
+        let a_name = file::path_for(&dir, "a").file_name().unwrap().to_str().unwrap().to_string();
+        let seal = |name: &str, secret: &str| if name == a_name { Err("cannot seal this one".to_string()) } else { fake_seal(name, secret) };
+        let (sealed, problem) = file::seal_plain_counting(&dir, &seal, &fake_open).unwrap();
+        assert_eq!(sealed, 1);
+        assert_eq!(problem.as_deref(), Some("cannot seal this one"));
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a", "the one that failed stays as it was");
     }
 
     #[test]

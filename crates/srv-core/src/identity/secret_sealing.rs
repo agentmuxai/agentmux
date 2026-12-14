@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(Sealing::Dpapi(Scope::User).summary(), "secrets: protected by Windows DPAPI (this account only)");
         assert!(Sealing::Dpapi(Scope::Machine).summary().contains("any account on it can open them"));
         let files = Sealing::FilesOnly("no sealing".into()).summary();
-        assert!(files.contains("protected only by their owner-only permissions") && files.contains("no sealing"), "{files}");
+        assert!(files.contains("no system sealing here") && files.contains("no sealing") && files.contains("sealed with the Vault key"), "{files}");
     }
 
     #[test]
