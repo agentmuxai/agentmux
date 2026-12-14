@@ -20,7 +20,13 @@ set -euo pipefail
 
 # The hash of a file, from stdin so a file name never changes the output (macOS has shasum, not sha256sum).
 sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi
+  local have_sum=0
+  command -v sha256sum >/dev/null 2>&1 && have_sum=1
+  if [ "$have_sum" = 1 ]; then
+    sha256sum < "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 < "$1" | cut -d' ' -f1
+  fi
 }
 
 platform="${1:-}"
