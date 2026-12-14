@@ -9,13 +9,14 @@ import QRCode from "qrcode";
 const QUIET = 4;
 
 function varint(n: number): number[] {
+    // A negative number is written as 64 bits, so 10 bytes, as protobuf writes a negative int32.
+    let rest = n < 0 ? BigInt.asUintN(64, BigInt(n)) : BigInt(n);
     const out: number[] = [];
-    let rest = n;
-    while (rest > 127) {
-        out.push((rest % 128) | 128);
-        rest = Math.floor(rest / 128);
+    while (rest > 127n) {
+        out.push(Number(rest % 128n) | 128);
+        rest /= 128n;
     }
-    out.push(rest);
+    out.push(Number(rest));
     return out;
 }
 
@@ -29,7 +30,7 @@ function account(label: string, seed: number): number[] {
     return bytes(1, params);
 }
 
-/** The link of code `index` (from 0) of an export of `size` codes with the id `id`, holding `accounts` made-up accounts. */
+/** The link of code `index` (from 0) of an export of `size` codes with the id `id` (negative, as an export's often is), holding `accounts` made-up accounts. */
 export function exportLink(id: number, size: number, index: number, accounts = 5): string {
     const body = [
         ...Array.from({ length: accounts }, (_, i) => account(`person${index}-${i}@example.test`, 1 + ((index * 7 + i) % 250))).flat(),

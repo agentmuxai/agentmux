@@ -7,6 +7,8 @@
 // the keys are read by srv, and the page keeps none of them.
 
 const PREFIX = "otpauth-migration://";
+/** An export that claims more codes than this is not read: it is not an authenticator's (a code holds a handful of accounts). */
+const MOST_EXPORT_CODES = 100;
 
 /** The export a code belongs to, and which of its codes were read. */
 export type ExportProgress = {
@@ -36,12 +38,17 @@ function payloadOf(text: string): Uint8Array | null {
     }
 }
 
-/** The varint at `at`, and where it ends; null when it runs off the end. */
+/**
+ * The varint at `at`, and where it ends; null when it runs off the end or is longer than 10 bytes. Only the low 32 bits are
+ * kept: that is all a batch's numbers need, and `batch_id` is an int32, which protobuf writes as 10 bytes when it is
+ * negative (as an authenticator's export often has it).
+ */
 function varint(bytes: Uint8Array, at: number): [number, number] | null {
     let value = 0;
-    for (let shift = 0, i = at; i < bytes.length && shift < 35; shift += 7, i++) {
-        value += (bytes[i] & 0x7f) * 2 ** shift;
-        if (!(bytes[i] & 0x80)) return [value, i + 1];
+    for (let n = 0; n < 10 && at + n < bytes.length; n++) {
+        const byte = bytes[at + n];
+        if (n < 5) value += (byte & 0x7f) * 2 ** (7 * n);
+        if (!(byte & 0x80)) return [value % 2 ** 32, at + n + 1];
     }
     return null;
 }
@@ -70,7 +77,7 @@ function headerOf(bytes: Uint8Array): Header | null {
         else if (wire === 5) at += 4;
         else return null;
     }
-    return header.size > 0 ? header : null;
+    return header.size > 0 && header.size <= MOST_EXPORT_CODES ? header : null;
 }
 
 /**
@@ -82,16 +89,16 @@ export function exportProgress(texts: string[]): ExportProgress[] {
     for (const text of texts) {
         const bytes = payloadOf(text);
         const header = bytes && headerOf(bytes);
-        if (!header) continue;
+        if (!header || header.index > header.size) continue;
         const entry = byExport.get(header.id) ?? { size: header.size, indexes: new Set<number>() };
         entry.indexes.add(header.index);
         byExport.set(header.id, entry);
     }
     return [...byExport.values()].map(({ size, indexes }) => {
         const fromOne = indexes.has(size);
-        const have = [...indexes].map((i) => (fromOne ? i : i + 1)).filter((n) => n >= 1 && n <= size).sort((a, b) => a - b);
-        const missing = Array.from({ length: size }, (_, i) => i + 1).filter((n) => !have.includes(n));
-        return { size, have, missing };
+        const have = new Set([...indexes].map((i) => (fromOne ? i : i + 1)).filter((n) => n >= 1 && n <= size));
+        const missing = Array.from({ length: size }, (_, i) => i + 1).filter((n) => !have.has(n));
+        return { size, have: [...have].sort((a, b) => a - b), missing };
     });
 }
 

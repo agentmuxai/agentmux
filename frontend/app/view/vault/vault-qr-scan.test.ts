@@ -73,6 +73,19 @@ describe("saying which codes of an export were read", () => {
         expect(exportsComplete(all)).toBe(true);
     });
 
+    it("reads an export whose id is negative, as an authenticator's often is", async () => {
+        const all = Array.from({ length: 5 }, (_, i) => exportLink(-1234567, 5, i));
+        expect(exportProgress([all[1]])).toEqual([{ size: 5, have: [2], missing: [1, 3, 4, 5] }]);
+        expect(exportsComplete(all)).toBe(true);
+        expect(sorted(await scanPixels(gallery(all, 1920, 1080, 2)))).toEqual(sorted(all));
+    });
+
+    it("ignores a code that claims an implausible size or an index outside its export", () => {
+        expect(exportProgress([exportLink(41, 4_000_000_000, 0), exportLink(42, 101, 0)])).toEqual([]);
+        expect(exportProgress([exportLink(43, 3, 9)])).toEqual([]);
+        expect(exportProgress([exportLink(44, 3, 0), exportLink(44, 3, 9)])).toEqual([{ size: 3, have: [1], missing: [2, 3] }]);
+    });
+
     it("keeps two exports apart and ignores a code that is not an export", () => {
         const a = links(31, 2);
         const b = links(32, 3);
