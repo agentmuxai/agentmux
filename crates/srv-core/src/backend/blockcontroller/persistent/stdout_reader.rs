@@ -578,7 +578,10 @@ impl StdoutReader {
         let result_is_error = is_result_frame && parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true);
         let early_failure = (result_is_error && self.inner_read.lock().unwrap().shutdown_generation != Some(self.my_generation_read))
             .then(|| crate::agents::failure::classify(None, None, &inband_error, Some(parsed)))
-            .filter(|f| matches!(f.code, crate::agents::failure::FailureClass::UsageLimit | crate::agents::failure::FailureClass::Auth));
+            .filter(|f| {
+                use crate::agents::failure::FailureClass::{AccountRefused, Auth, UsageLimit};
+                matches!(f.code, UsageLimit | Auth | AccountRefused)
+            });
         if let Some(failure) = &early_failure {
             surface_failure(&self.block_id_read, failure, self.broker_read.as_deref(), &self.mstore_read, &self.event_bus_read);
         } else if is_result_frame && !result_is_error {
