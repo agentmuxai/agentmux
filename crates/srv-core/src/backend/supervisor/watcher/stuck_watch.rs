@@ -195,6 +195,8 @@ impl Supervisor {
     fn show(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, shown: Shown) {
         let now_ms = agentmux_common::time::now_ms_u64();
         let mut state = self.state_for(block_id, block, mode, now_ms);
+        // A worker's own Steady is not stored until a turn ends: the row must say it from the first stuck turn.
+        state.auto = task_facts::mode_in_force(&self.mstore, block).1;
         state.status = shown.status;
         state.reason = shown.reason.clone();
         if let Some(action) = shown.action {
@@ -296,9 +298,35 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::storage::store::Store;
+    use crate::backend::supervisor::{SupervisorState, META_MODE, META_STATE};
 
     fn ended(block: &str, started: u64, ended: u64, completed: bool) -> TurnEnded {
         TurnEnded { block_id: block.into(), turn_id: 1, ended_at_ms: ended, started_at_ms: started, completed, trigger: None, steps: 1 }
+    }
+
+    #[tokio::test]
+    async fn the_row_shows_whether_the_mode_is_the_default_when_a_stuck_turn_is_flagged() {
+        settings::set_enabled_for_test(true);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        // A stored state from when the pane was supervised on its own; it now has a mode somebody set.
+        let stored = SupervisorState { mode: SupervisorMode::Drive, auto: true, ..Default::default() };
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        for (k, v) in [("agentProvider", "codex"), ("agentOutputFormat", "codex-json"), (META_MODE, "drive")] {
+            block.meta.insert(k.into(), serde_json::json!(v));
+        }
+        block.meta.insert(META_STATE.into(), serde_json::to_value(&stored).unwrap());
+        store.insert(&mut block).unwrap();
+
+        let sup = super::super::for_test(store.clone());
+        let generation = sup.next_generation(&block.oid);
+        let flagged = Shown { status: SupervisorStatus::Stuck, action: Some(SupervisorAction::Stuck), verdict: None, reason: "Stuck: no output for 22 min.".into() };
+        sup.show(&block.oid, generation, &block, SupervisorMode::Drive, flagged);
+
+        let after = store.get::<Block>(&block.oid).unwrap().unwrap();
+        let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
+        assert_eq!(state.status, SupervisorStatus::Stuck);
+        assert!(!state.auto, "a mode somebody set is not the default");
     }
 
     #[test]
