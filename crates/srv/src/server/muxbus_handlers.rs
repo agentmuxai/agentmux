@@ -874,7 +874,7 @@ static SIGN_IN_SAVE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // The window between the browser flow finishing and the keychain taking the
 // sign-in: the person's Cancel must end it at once, and a keychain that never
-// answers must not hold the sign-in call (2026-12-13).
+// answers must not hold the sign-in call.
 #[cfg(test)]
 mod save_cancel_tests {
     use super::*;

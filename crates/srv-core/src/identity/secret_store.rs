@@ -780,7 +780,7 @@ mod tests {
     }
 
     /// A locked keyring is answered with what the person can do, and a read
-    /// that never answers names the locked keyring too (2026-12-13).
+    /// that never answers names the locked keyring too.
     #[test]
     fn a_locked_keyring_is_named_with_the_fix() {
         for message in [

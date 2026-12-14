@@ -99,7 +99,7 @@ pub struct Store {
     /// Take it only through `muxbus_lock::lock_keychain`, which waits a bounded
     /// time: a keychain write has no cancellation, and a locked Linux Secret
     /// Service can hold this lock for hours, which must not stop every MuxBus
-    /// reader (2026-12-13).
+    /// reader.
     pub(super) muxbus_save_lock: Mutex<()>,
     /// Told about every change to a Global Memory entry or its order, after
     /// it commits — the Global Memory record's write-through
