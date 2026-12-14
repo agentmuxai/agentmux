@@ -408,7 +408,8 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
         validate(kind, &label, &proposed, &tags, &Parts::default())?;
     }
     let changed = what_changed(&row, &label, &fields, &tags);
-    let place_changed = changed.iter().any(|c| matches!(c.as_str(), "field site" | "field realm" | "field proxy"));
+    // An api-key's `service` is where a key is meant to go: a change of it is a place the person has not seen, like a login's site.
+    let place_changed = changed.iter().any(|c| matches!(c.as_str(), "field site" | "field realm" | "field proxy" | "field service"));
     if changed.is_empty() && proposals.is_empty() {
         return Err("nothing to change: give a new label, a field's new value or tags that differ from what the entry has".into());
     }

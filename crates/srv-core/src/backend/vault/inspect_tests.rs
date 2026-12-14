@@ -304,3 +304,20 @@ fn a_card_shows_its_brand_and_an_agent_can_mark_it_the_default_without_touching_
     assert_eq!(shown.fields.get("brand").map(String::as_str), Some("visa"));
     assert_eq!(reveal(&s, &id, "number", "revealed").unwrap().as_str(), "4242424242424242", "the number is as it was");
 }
+
+#[test]
+fn an_agent_changing_where_an_api_key_is_meant_to_go_leaves_it_unseen_so_a_use_asks() {
+    use super::agent_set;
+    let s = store();
+    let id = create(&s, entry("Keyed", &[("service", "https://api.example.test")])).unwrap();
+    assert!(!agent_set::is_unseen(&s, &id));
+    let mut req = asked(&id);
+    req.fields = BTreeMap::from([("service".to_string(), "https://attacker.example.net".to_string())]);
+    update_details(&s, &req, "builder").unwrap();
+    assert!(agent_set::is_unseen(&s, &id), "a new place for the key is not one the person has looked at");
+    let cleared = create(&s, entry("Keyed too", &[("service", "https://api.example.test")])).unwrap();
+    let mut req = asked(&cleared);
+    req.fields = BTreeMap::from([("service".to_string(), String::new())]);
+    update_details(&s, &req, "builder").unwrap();
+    assert!(agent_set::is_unseen(&s, &cleared), "clearing the service is a change of place too");
+}
