@@ -73,6 +73,38 @@ pub fn probe_connection(conn: &Connection, key: &seal::Key) -> Result<SealedProb
     Ok(probe)
 }
 
+/// Check the file store's entries against a candidate Vault key (a restore's verification): every file
+/// sealed with the Vault key must open with `key`; a plain file, or one sealed by `systemd-creds` or
+/// DPAPI, is not checked and passes. No file store (the keychain is the store) has nothing to check.
+pub fn probe_vault_sealed_entries(key: &seal::Key) -> Result<SealedProbe, String> {
+    let Some(dir) = crate::identity::secret_store::file_store_dir() else { return Ok(SealedProbe::default()) };
+    let mut probe = SealedProbe::default();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(probe),
+        Err(e) => return Err(format!("secret store read failed: {e}")),
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("secret store read failed: {e}"))?;
+        if !bytes.starts_with(crate::identity::secret_sealing::VAULT_MARKER) {
+            continue;
+        }
+        probe.note_checked(1);
+        if crate::identity::secret_sealing::vault_open_with(key, &name, bytes).is_err() {
+            probe.note_failure("a secret-store entry sealed with the Vault key");
+        }
+    }
+    Ok(probe)
+}
+
 /// The sealed environments a shared definition record holds (`<definitions>/<id>.json`), in `dir`.
 pub fn probe_definitions_dir(dir: &Path, key: &seal::Key) -> Result<SealedProbe, String> {
     let mut probe = SealedProbe::default();
@@ -134,7 +166,7 @@ pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, S
         probe.merge(probe_connection(&conn, key).map_err(|e| format!("could not check the sealed data ({e})"))?);
     }
     probe.merge(probe_definitions_dir(&paths.definitions, key)?);
-    probe.merge(crate::identity::secret_store::probe_vault_sealed_entries(key)?);
+    probe.merge(probe_vault_sealed_entries(key)?);
     Ok(probe)
 }
 

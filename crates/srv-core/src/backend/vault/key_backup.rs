@@ -288,7 +288,7 @@ pub fn probe_live(
 ) -> Result<SealedProbe, String> {
     let mut probe = identity.probe_sealed_rows(key).map_err(|e| e.to_string())?;
     probe.merge(mstore.probe_sealed_rows(key).map_err(|e| e.to_string())?);
-    probe.merge(secret_store::probe_vault_sealed_entries(key)?);
+    probe.merge(crate::backend::storage::seal_probe::probe_vault_sealed_entries(key)?);
     Ok(probe)
 }
 
