@@ -124,6 +124,9 @@ vi.mock("./cloud-gateway", () => ({
     CLOUD_GATEWAY_SETTING: { id: "devices.cloud_gateway", label: "AgentMux Cloud gateway" },
     CloudGateway: () => <div data-stand="CloudGateway" />,
 }));
+vi.mock("@/app/element/disk-encryption-notice", () => ({
+    DiskEncryptionNotice: () => <div data-stand="DiskEncryptionNotice" />,
+}));
 vi.mock("./cloud-presence", () => ({
     CLOUD_PRESENCE_SETTING: { id: "devices.cloud_presence", label: "Cloud presence" },
     CloudPresence: () => <div data-stand="CloudPresence" />,

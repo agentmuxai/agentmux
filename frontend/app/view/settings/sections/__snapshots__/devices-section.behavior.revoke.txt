@@ -4,6 +4,8 @@ ViewerRevokeCommand {"device_id":"d2"}
 -- revoking Tablet
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
@@ -103,6 +105,8 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
 -- Tablet revoked
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
@@ -188,6 +192,8 @@ ViewerRevokeCommand {"device_id":"d1"}
 -- the revoke failed
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
@@ -275,6 +281,8 @@ ViewerRevokeCommand {"device_id":"d1"}
 -- a plain refusal
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
@@ -363,6 +371,8 @@ store.set [{"device_id":"d3","device_name":"Old phone","created_ms":179999970000
 -- revoked, the error gone
 <div>
   <div class="settings-section-body settings-section-body--single">
+    <div data-stand="SettingRow" data-id="devices.this_computer" data-label="This computer" data-description="The provider CLIs AgentMux runs keep their sign-ins on this computer's disk. AgentMux's own secrets are sealed with the Vault key; the disk's encryption is what protects the others.">
+      <div data-stand="DiskEncryptionNotice">
     <h3 data-stand="SectionHeader">
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
