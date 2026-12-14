@@ -1301,7 +1301,7 @@ dependencies = [
 [[package]]
 name = "cef"
 version = "160.0.0+160.0.8195"
-source = "git+https://github.com/agentmuxai/cef-rs?rev=a4709b6403191f2c73520c5fdc04ce2f13c8a6f2#a4709b6403191f2c73520c5fdc04ce2f13c8a6f2"
+source = "git+https://github.com/agentmuxai/cef-rs?rev=1d876be6ba87cb2e93b54542553264fc739689dd#1d876be6ba87cb2e93b54542553264fc739689dd"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -1320,7 +1320,7 @@ dependencies = [
 [[package]]
 name = "cef-dll-sys"
 version = "160.0.0+160.0.8195"
-source = "git+https://github.com/agentmuxai/cef-rs?rev=a4709b6403191f2c73520c5fdc04ce2f13c8a6f2#a4709b6403191f2c73520c5fdc04ce2f13c8a6f2"
+source = "git+https://github.com/agentmuxai/cef-rs?rev=1d876be6ba87cb2e93b54542553264fc739689dd#1d876be6ba87cb2e93b54542553264fc739689dd"
 dependencies = [
  "anyhow",
  "cc",
@@ -2084,7 +2084,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "download-cef"
 version = "3.0.1"
-source = "git+https://github.com/agentmuxai/cef-rs?rev=a4709b6403191f2c73520c5fdc04ce2f13c8a6f2#a4709b6403191f2c73520c5fdc04ce2f13c8a6f2"
+source = "git+https://github.com/agentmuxai/cef-rs?rev=1d876be6ba87cb2e93b54542553264fc739689dd#1d876be6ba87cb2e93b54542553264fc739689dd"
 dependencies = [
  "bzip2",
  "clap",
