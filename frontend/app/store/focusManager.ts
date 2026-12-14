@@ -32,6 +32,16 @@ const DELIBERATE_PRESS_MS = 300;
  * reaches the page.
  */
 export const WINDOW_FOCUS_SETTLE_MS = 100;
+/**
+ * A window `focus` event this soon after the net gave the selection the caret is
+ * the echo of that request, not the person coming back. Asking a browser pane for
+ * the keyboard can bounce focus off the pane at once (its overlay can't take key
+ * status, or the page gives it back), and the window's `focus` that follows would
+ * ask again: a ten-a-second loop that showed as a page's focus flickering (a skip
+ * link showing and hiding) and as a second window's click taken back (#50176,
+ * #50179). A real return arrives after the person did something else, well past this.
+ */
+export const WINDOW_FOCUS_ECHO_MS = 1500;
 
 /** The layout whose selected pane the caret follows. The pinned pane is a pane of its own tab's layout and is drawn over
  *  the other tabs, so the showing tab's layout is not always the answer:
@@ -399,6 +409,7 @@ export function installFocusFollowsSelection(): void {
     if (followInstalled || typeof document === "undefined") return;
     followInstalled = true;
     let lastPressAt = Number.NEGATIVE_INFINITY;
+    let lastNetFocusAt = Number.NEGATIVE_INFINITY;
     let presses = 0;
     document.addEventListener(
         "pointerdown",
@@ -420,6 +431,10 @@ export function installFocusFollowsSelection(): void {
             const active = document.activeElement;
             if (active != null && active !== document.body) return;
             if (presses !== pressesAtFocus) return;
+            // The echo of the last time the net asked: not a return to the window.
+            const now = performance.now();
+            if (now - lastNetFocusAt < WINDOW_FOCUS_ECHO_MS) return;
+            lastNetFocusAt = now;
             focusManager.ensureSelectionFocused("window-focus");
         }, WINDOW_FOCUS_SETTLE_MS);
     });

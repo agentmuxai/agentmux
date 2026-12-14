@@ -90,7 +90,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 }));
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
-import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
 import { holdPaneFocus } from "@/util/link-focus";
 
 describe("focusManager", () => {
@@ -654,6 +654,36 @@ describe("focusManager", () => {
                 vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
                 expect(giveFocus).toHaveBeenCalledTimes(1);
             } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        // #50176, #50179: asking a browser pane for the keyboard bounced focus off the pane, the window's own
+        // `focus` followed, and the net asked again, about ten times a second.
+        it("does not ask again for the window focus that its own request caused", () => {
+            vi.useFakeTimers({ toFake: ["setTimeout"] });
+            const now = vi.spyOn(performance, "now");
+            try {
+                let t = 1_000_000;
+                now.mockImplementation(() => t);
+                (document.activeElement as HTMLElement | null)?.blur();
+                window.dispatchEvent(new Event("focus"));
+                vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                expect(giveFocus).toHaveBeenCalledTimes(1);
+                // The echo: the pane gave focus back, the window got `focus` again, a moment later.
+                for (let i = 0; i < 5; i++) {
+                    t += WINDOW_FOCUS_SETTLE_MS + 20;
+                    window.dispatchEvent(new Event("focus"));
+                    vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                }
+                expect(giveFocus).toHaveBeenCalledTimes(1);
+                // The person leaving and coming back later is a real return.
+                t += WINDOW_FOCUS_ECHO_MS + 1;
+                window.dispatchEvent(new Event("focus"));
+                vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                expect(giveFocus).toHaveBeenCalledTimes(2);
+            } finally {
+                now.mockRestore();
                 vi.useRealTimers();
             }
         });
