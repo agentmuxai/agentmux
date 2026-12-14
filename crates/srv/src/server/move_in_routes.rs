@@ -26,5 +26,7 @@ declared_routes! {
     POST "/api/v1/move-in/dream/action", Always => move_in_handlers::handle_dream_action;
     POST "/api/v1/move-in/dreams", Always => move_in_handlers::handle_dreams;
     POST "/api/v1/move-in/undo", Always => move_in_handlers::handle_undo;
+    POST "/api/v1/move-in/vault/action", Always => super::move_in_vault::handle_vault_action;
+    POST "/api/v1/move-in/ongoing", Always => super::move_in_ongoing::handle_ongoing;
     POST "/api/v1/move-in/status", Never => move_in_handlers::handle_status;
 }

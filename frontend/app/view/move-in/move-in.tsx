@@ -8,16 +8,26 @@
 
 import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { openAgentInNewTab } from "@/app/store/agent-runtime-live";
-import { authHeaders } from "@/app/store/auth-headers";
+import { workspace } from "@/app/store/global";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
-import { getWebServerEndpoint } from "@/util/endpoints";
 import { formatBytes } from "@/util/format-bytes";
+import { post } from "./move-in-http";
+import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
+import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
+import {
+    MoveInSummaryFromSource,
+    type SummaryAgent,
+    type SummaryOngoing,
+    type SummaryOngoingStore,
+    type SummaryProps,
+} from "./move-in-environment";
+import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import "./move-in.scss";
 
 /** A store the srv side knows, with the paths it resolved to on this computer. */
-type StoreRow = {
+export type StoreRow = {
     id: string;
     label: string;
     capability: string;
@@ -44,7 +54,7 @@ type ToolLine = {
     projects: string[];
 };
 
-type Problem = { tool: string; path: string; reason: string };
+export type Problem = { tool: string; path: string; reason: string };
 
 type Inventory = {
     planId: string;
@@ -58,7 +68,7 @@ type Inventory = {
 type PlanPaths = { dir: string; plan: string; inventory: string };
 
 /** What an import run did (§7): counts only, never a value. */
-type ImportReport = {
+export type ImportReport = {
     planId: string;
     imported: number;
     skipped: number;
@@ -153,10 +163,26 @@ type CreateFailure = { proposedId: string; name: string; reason: string };
 type ReadyState = { version: number; planId: string; createdMs: number; undoneMs: number | null; agents: CreatedAgent[] };
 
 /** What a create call did. */
-type CreateResult = { ready: ReadyState; created: CreatedAgent[]; failed: CreateFailure[] };
+type CreateResult = {
+    ready: ReadyState;
+    created: CreatedAgent[];
+    failed: CreateFailure[];
+    environment?: MoveInEnvironment | null;
+    environmentNotes?: string[];
+};
 
 /** What an undo removed, and what it left. */
-type UndoResult = { ready: ReadyState | null; removed: string[]; workspaces: string[]; notes: string[]; undone: boolean };
+type UndoResult = {
+    ready: ReadyState | null;
+    removed: string[];
+    workspaces: string[];
+    tabs?: string[];
+    imported?: number;
+    boardTasks?: number;
+    vaultRequests?: number;
+    notes: string[];
+    undone: boolean;
+};
 
 /** What a memory pass is estimated to read and cost (§10, §12). */
 type DreamEstimate = {
@@ -246,19 +272,6 @@ async function editDomains(planId: string, edit: DomainEdit): Promise<DomainStat
 }
 
 /** POST a JSON body to srv and return its answer, or the reason it refused. */
-async function post<T>(route: string, body: unknown): Promise<T> {
-    const res = await fetch(`${getWebServerEndpoint()}${route}`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(body),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok || !json?.ok) {
-        throw new Error((json?.error as string | undefined) ?? `HTTP ${res.status}`);
-    }
-    return json as T;
-}
-
 /** A dry run over the chosen stores and folders, with whether a later step may use a model. */
 async function startDryRun(tools: string[], folders: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
     const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
@@ -303,15 +316,21 @@ async function importPlan(planId: string): Promise<ImportReport> {
     return answer.report;
 }
 
-/** Make the approved agents, one at a time, and say what was made and what was not. */
-async function createAgents(planId: string): Promise<CreateResult> {
-    const answer = await post<{ ok: true } & CreateResult>("/api/v1/move-in/create", { planId });
-    return { ready: answer.ready, created: answer.created, failed: answer.failed };
+/** Make the approved agents, open their stopped tabs, seed the board and the Vault requests (§14.1). */
+async function createAgents(planId: string, workspaceId?: string): Promise<CreateResult> {
+    const answer = await post<{ ok: true } & CreateResult>("/api/v1/move-in/create", { planId, workspaceId });
+    return {
+        ready: answer.ready,
+        created: answer.created,
+        failed: answer.failed,
+        environment: answer.environment,
+        environmentNotes: answer.environmentNotes,
+    };
 }
 
-/** Remove what the ready step made, or only forget the record when the person keeps the agents. */
-async function undoMoveIn(planId: string, keepAgents: boolean): Promise<UndoResult> {
-    return post<{ ok: true } & UndoResult>("/api/v1/move-in/undo", { planId, keepAgents });
+/** Undo what the plan made, or keep the agents stopped; `keepRecord` keeps the report. */
+async function undoMoveIn(planId: string, keepAgents: boolean, keepRecord: boolean): Promise<UndoResult> {
+    return post<{ ok: true } & UndoResult>("/api/v1/move-in/undo", { planId, keepAgents, keepRecord });
 }
 
 /** Show the last dry run and import when the pane opens after one. */
@@ -322,6 +341,10 @@ async function restoreLast(
     setTeam: (value: TeamState) => void,
     setReady: (value: ReadyState | null) => void,
     setDreaming: (value: Dreaming | null) => void,
+    setEnvironment: (value: MoveInEnvironment | null) => void,
+    setVaultRequests: (value: VaultRequestRecord[]) => void,
+    setOngoing: (value: SummaryOngoing | null) => void,
+    planId = "",
 ): Promise<void> {
     try {
         const last = await post<{
@@ -332,13 +355,19 @@ async function restoreLast(
             team: TeamState | null;
             ready: ReadyState | null;
             dreaming?: Dreaming | null;
-        }>("/api/v1/move-in/status", {});
+            environment?: MoveInEnvironment | null;
+            vaultRequests?: VaultRequestRecord[];
+            ongoing?: SummaryOngoing | null;
+        }>("/api/v1/move-in/status", planId ? { planId } : {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
         if (last.domains) setDomains(last.domains);
         if (last.team) setTeam(last.team);
         if (last.ready) setReady(last.ready);
         if (last.dreaming) setDreaming(last.dreaming);
+        if (last.environment !== undefined) setEnvironment(last.environment);
+        if (last.vaultRequests) setVaultRequests(last.vaultRequests);
+        if (last.ongoing !== undefined) setOngoing(last.ongoing);
     } catch {
         // No last run is not an error.
     }
@@ -347,111 +376,6 @@ async function restoreLast(
 export function formatDay(ms: number | null): string {
     if (ms == null || !Number.isFinite(ms)) return "—";
     return new Date(ms).toISOString().slice(0, 10);
-}
-
-/** The tag colour for a store's capability: a full store is fine, a partial or binary one needs a look. */
-function capabilityTone(capability: string): "ok" | "warn" | "neutral" {
-    if (capability === "full") return "ok";
-    if (capability === "partial" || capability === "binary") return "warn";
-    return "neutral";
-}
-
-/** The consent panel: what may be read, the folders added, and the run. */
-function ConsentPanel(props: {
-    stores: StoreRow[];
-    chosen: Set<string>;
-    folders: string[];
-    folderDraft: string;
-    busy: boolean;
-    loaded: boolean;
-    canRun: boolean;
-    model: boolean;
-    onModel: (value: boolean) => void;
-    onToggle: (id: string) => void;
-    onDraft: (value: string) => void;
-    onAddFolder: () => void;
-    onRemoveFolder: (folder: string) => void;
-    onRun: () => void | Promise<void>;
-}): JSX.Element {
-    return (
-        <section class="move-in-panel" aria-labelledby="move-in-consent-title">
-            <h2 id="move-in-consent-title">{t("moveIn.consent.title")}</h2>
-            <p>{t("moveIn.consent.reads")}</p>
-            <Show when={props.loaded && props.stores.length === 0}>
-                <p class="move-in-muted">{t("moveIn.noStores")}</p>
-            </Show>
-            <ul class="move-in-stores">
-                <For each={props.stores}>
-                    {(store) => (
-                        <li classList={{ "move-in-store": true, "move-in-store-missing": !store.found }}>
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={props.chosen.has(store.id)}
-                                    onChange={() => props.onToggle(store.id)}
-                                    aria-label={t("moveIn.include", { store: store.label })}
-                                />
-                                <span class="move-in-store-label">{store.label}</span>
-                            </label>
-                            <Tag tone={capabilityTone(store.capability)}>{store.capability}</Tag>
-                            <Show when={store.limitNote}>
-                                <span class="move-in-muted">{store.limitNote}</span>
-                            </Show>
-                            <Show when={store.repoLevel}>
-                                <span class="move-in-muted">{t("moveIn.repoLevel")}</span>
-                            </Show>
-                            <Show when={!store.repoLevel}>
-                                <span class="move-in-path">{store.paths.join(" · ")}</span>
-                            </Show>
-                            <Show when={!store.found}>
-                                <span class="move-in-muted">{t("moveIn.notFound")}</span>
-                            </Show>
-                        </li>
-                    )}
-                </For>
-            </ul>
-
-            <h2>{t("moveIn.extra")}</h2>
-            <p class="move-in-muted">{t("moveIn.extraHint")}</p>
-            <div class="move-in-add">
-                <TextInput
-                    value={props.folderDraft}
-                    placeholder={t("moveIn.extraPlaceholder")}
-                    onInput={(e) => props.onDraft(e.currentTarget.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === "Enter") props.onAddFolder();
-                    }}
-                    aria-label={t("moveIn.extra")}
-                />
-                <Button onClick={props.onAddFolder}>{t("moveIn.add")}</Button>
-            </div>
-            <ul class="move-in-folders">
-                <For each={props.folders}>
-                    {(folder) => (
-                        <li>
-                            <span class="move-in-path">{folder}</span>
-                            <Button variant="link" onClick={() => props.onRemoveFolder(folder)} aria-label={t("moveIn.remove", { path: folder })}>
-                                {t("moveIn.removeLabel")}
-                            </Button>
-                        </li>
-                    )}
-                </For>
-            </ul>
-
-            <label class="move-in-consent-model">
-                <input type="checkbox" checked={props.model} onChange={(e) => props.onModel(e.currentTarget.checked)} />
-                {t("moveIn.consent.model")}
-            </label>
-            <p class="move-in-muted">{t("moveIn.consent.modelHint")}</p>
-
-            <div class="move-in-actions">
-                <Button tone="accent" pending="lock" disabled={props.busy || !props.canRun} onClick={props.onRun}>
-                    {props.busy ? t("moveIn.reading") : t("moveIn.run")}
-                </Button>
-            </div>
-            <p class="move-in-muted">{t("moveIn.footnote")}</p>
-        </section>
-    );
 }
 
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
@@ -464,6 +388,15 @@ function InventoryPanel(props: {
     team: ReturnType<typeof useTeam>;
     ready: ReturnType<typeof useReady>;
     dreaming: ReturnType<typeof useDreaming>;
+    environment: MoveInEnvironment | null;
+    vaultRequests: VaultRequestRecord[];
+    ongoing: SummaryOngoing | null;
+    ongoingStores: SummaryOngoingStore[];
+    onStartAgent: SummaryProps["onStartAgent"];
+    onOpenBoard: SummaryProps["onOpenBoard"];
+    onOngoing: SummaryProps["onOngoing"];
+    onVaultAction: SummaryProps["onVaultAction"];
+    onVaultFilled: () => void;
     onImport: () => void;
     onAgain: () => void;
 }): JSX.Element {
@@ -513,7 +446,21 @@ function InventoryPanel(props: {
             <DomainsPanel domains={props.domains} onEdited={() => props.team.setState(null)} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
-                <ReadyPanel team={props.team} ready={props.ready} />
+                <ReadyPanel
+                    team={props.team}
+                    ready={props.ready}
+                    environment={props.environment}
+                    vaultRequests={props.vaultRequests}
+                    domains={props.domains.state()?.domains ?? []}
+                    dreaming={props.dreaming.state()}
+                    ongoing={props.ongoing}
+                    ongoingStores={props.ongoingStores}
+                    onStartAgent={props.onStartAgent}
+                    onOpenBoard={props.onOpenBoard}
+                    onOngoing={props.onOngoing}
+                    onVaultAction={props.onVaultAction}
+                    onVaultFilled={props.onVaultFilled}
+                />
             </Show>
             <Show when={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}>
                 <DreamingPanel dreaming={props.dreaming} />
@@ -523,26 +470,6 @@ function InventoryPanel(props: {
                 <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
             </div>
         </section>
-    );
-}
-
-/** What could not be read, with its path and the reason (the same list the plan keeps). */
-function ProblemsList(props: { problems: Problem[] }): JSX.Element {
-    return (
-        <Show when={props.problems.length > 0}>
-            <details class="move-in-problems">
-                <summary>{t("moveIn.problems", { count: String(props.problems.length) })}</summary>
-                <ul>
-                    <For each={props.problems.slice(0, 200)}>
-                        {(problem) => (
-                            <li>
-                                <span class="move-in-path">{problem.path}</span> — {problem.reason}
-                            </li>
-                        )}
-                    </For>
-                </ul>
-            </details>
-        </Show>
     );
 }
 
@@ -626,22 +553,23 @@ function useTeam(planId: () => string, setError: (value: string | null) => void)
 }
 
 /** The ready step's state and its calls: make the approved agents, open one, and the undo. */
-function useReady(planId: () => string, setError: (value: string | null) => void) {
+function useReady(planId: () => string, setError: (value: string | null) => void, onMade?: (result: CreateResult) => void) {
     const [state, setState] = createSignal<ReadyState | null>(null);
     const [busy, setBusy] = createSignal(false);
     const [failed, setFailed] = createSignal<CreateFailure[]>([]);
     const [confirming, setConfirming] = createSignal(false);
     const [undoResult, setUndoResult] = createSignal<UndoResult | null>(null);
     const make = async () => {
-        const answer = await settling(setBusy, setError, () => createAgents(planId()));
+        const answer = await settling(setBusy, setError, () => createAgents(planId(), workspace()?.oid));
         if (!answer) return;
         setState(answer.ready);
         setFailed(answer.failed);
         setUndoResult(null);
+        onMade?.(answer);
     };
-    const undo = async (keepAgents: boolean) => {
+    const undo = async (keepAgents: boolean, keepRecord = false) => {
         setConfirming(false);
-        const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents));
+        const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents, keepRecord));
         if (!answer) return;
         setState(answer.ready);
         setUndoResult(answer);
@@ -741,8 +669,8 @@ function toggleChosen(
     setChosen(next);
 }
 
-/** The panel's state and the calls it makes: the stores, the last run, and a new one. */
-function usePanel(ctx: PaneTabHostContext) {
+/** The panel's signals and sub-hooks. */
+function usePanelState() {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
     const [chosen, setChosen] = createSignal<Set<string>>(new Set());
     const [folders, setFolders] = createSignal<string[]>([]);
@@ -755,146 +683,110 @@ function usePanel(ctx: PaneTabHostContext) {
     const [loaded, setLoaded] = createSignal(false);
     const [ingesting, setIngesting] = createSignal(false);
     const [report, setReport] = createSignal<ImportReport | null>(null);
+    const summary = useSummaryState(() => inventory()?.planId ?? "", setError);
     const domains = useDomains(() => inventory()?.planId ?? "", setError);
     const team = useTeam(() => inventory()?.planId ?? "", setError);
-    const ready = useReady(() => inventory()?.planId ?? "", setError);
+    const ready = useReady(() => inventory()?.planId ?? "", setError, summary.applyCreate);
     const dreaming = useDreaming(() => inventory()?.planId ?? "", setError);
+    return { stores, setStores, chosen, setChosen, folders, setFolders, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
+}
 
+/** The panel's mount effect and its actions. */
+function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelState>) {
+    const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, summary, domains, team, ready, dreaming } = s;
+    const loadPanel = async () => {
+        await loadStores(setStores, setChosen, setError);
+        // A panel opened after a dry run shows that run rather than an empty form.
+        await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing);
+        await summary.refreshOngoing();
+        setLoaded(true);
+    };
     onMount(() => {
-        void (async () => {
-            await loadStores(setStores, setChosen, setError);
-            // A panel opened after a dry run shows that run rather than an empty form.
-            await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState);
-            setLoaded(true);
-        })();
+        void loadPanel();
         ctx.setMeta({ "move-in:step": 1 }).catch(() => {});
     });
-
     // A newly created team gets its dreaming jobs built (the estimate) when the panel has not read them yet.
     createEffect(() => {
         if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.ensure();
     });
-
-    const toggle = (id: string) => toggleChosen(chosen, setChosen, id);
-
+    const toggle = (id: string) => toggleChosen(s.chosen, s.setChosen, id);
     const addFolder = () => {
-        const path = folderDraft().trim();
+        const path = s.folderDraft().trim();
         if (!path) return;
-        if (!folders().includes(path)) setFolders([...folders(), path]);
-        setFolderDraft("");
+        if (!s.folders().includes(path)) s.setFolders([...s.folders(), path]);
+        s.setFolderDraft("");
     };
-
     const run = async () => {
-        const answer = await settling(setBusy, setError, () => startDryRun([...chosen()], folders(), model()));
+        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.model()));
         if (!answer) return;
         setInventory(answer.inventory);
-        setPlan(answer.plan);
+        s.setPlan(answer.plan);
         // A new plan has its own map; the old plan's ids are not this run's.
         domains.setState(null);
         team.setState(null);
         ready.setState(null);
         dreaming.reset();
+        summary.clear();
     };
-
     const importAll = async () => {
-        const report = await settling(setIngesting, setError, () => importPlan(inventory()?.planId ?? ""));
+        const report = await settling(setIngesting, setError, () => importPlan(s.inventory()?.planId ?? ""));
         if (report) setReport(report);
+        void summary.refreshSummary();
     };
-
     const reset = () => {
         setInventory(null);
-        setPlan(null);
+        s.setPlan(null);
         setReport(null);
         domains.setState(null);
         team.setState(null);
         ready.setState(null);
         dreaming.reset();
+        summary.clear();
     };
-
-    return {
-        stores,
-        chosen,
-        folders,
-        setFolders,
-        folderDraft,
-        setFolderDraft,
-        model,
-        setModel,
-        inventory,
-        plan,
-        busy,
-        error,
-        loaded,
-        canRun: () => chosen().size > 0,
-        ingesting,
-        report,
-        domains,
-        team,
-        ready,
-        dreaming,
-        toggle,
-        addFolder,
-        run,
-        importAll,
-        reset,
-    };
+    return { toggle, addFolder, run, importAll, reset };
 }
 
-/** The import: the one action that writes into AgentMux's own history store, and what it did. */
-function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; onImport: () => void }): JSX.Element {
-    return (
-        <div class="move-in-import">
-            <h2>{t("moveIn.import.title")}</h2>
-            <Show
-                when={props.report}
-                fallback={
-                    <>
-                        <p class="move-in-muted">{t("moveIn.import.hint")}</p>
-                        <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.ingesting} onClick={props.onImport}>
-                                {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.run")}
-                            </Button>
-                        </div>
-                    </>
-                }
-            >
-                {(report) => (
-                    <>
-                        <p class="move-in-total">
-                            {t("moveIn.import.result", {
-                                imported: String(report().imported),
-                                skipped: String(report().skipped),
-                                appended: String(report().appended),
-                                failed: String(report().failed.length),
-                            })}
-                        </p>
-                        <div class="move-in-actions">
-                            <Button pending="lock" disabled={props.ingesting} onClick={props.onImport}>
-                                {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.again")}
-                            </Button>
-                        </div>
-                        <Show when={report().withheld.length > 0}>
-                            <p class="move-in-muted">{t("moveIn.import.withheld", { count: String(report().withheld.length) })}</p>
-                        </Show>
-                        <Show when={report().failed.length > 0}>
-                            <details class="move-in-problems">
-                                <summary>{t("moveIn.problems", { count: String(report().failed.length) })}</summary>
-                                <ul>
-                                    <For each={report().failed.slice(0, 200)}>
-                                        {(failed) => (
-                                            <li>
-                                                <span class="move-in-path">{failed.path}</span> — {failed.reason}
-                                            </li>
-                                        )}
-                                    </For>
-                                </ul>
-                            </details>
-                        </Show>
-                    </>
-                )}
-            </Show>
-        </div>
-    );
+/** The panel's state and the calls it makes: the stores, the last run, and a new one. */
+function usePanel(ctx: PaneTabHostContext) {
+    const s = usePanelState();
+    const a = usePanelActions(ctx, s);
+    const { summary } = s;
+    return {
+        stores: s.stores,
+        chosen: s.chosen,
+        folders: s.folders,
+        setFolders: s.setFolders,
+        folderDraft: s.folderDraft,
+        setFolderDraft: s.setFolderDraft,
+        model: s.model,
+        setModel: s.setModel,
+        inventory: s.inventory,
+        plan: s.plan,
+        busy: s.busy,
+        error: s.error,
+        loaded: s.loaded,
+        canRun: () => s.chosen().size > 0,
+        ingesting: s.ingesting,
+        report: s.report,
+        domains: s.domains,
+        team: s.team,
+        ready: s.ready,
+        dreaming: s.dreaming,
+        environment: summary.environment,
+        vaultRequests: summary.vaultRequests,
+        ongoing: summary.ongoing,
+        ongoingStores: summary.ongoingStores,
+        toggle: a.toggle,
+        addFolder: a.addFolder,
+        run: a.run,
+        importAll: a.importAll,
+        reset: a.reset,
+        startCreatedAgent: summary.startCreatedAgent,
+        openBoard: summary.openBoard,
+        changeOngoing: summary.changeOngoing,
+        changeVault: summary.changeVault,
+        refreshSummary: summary.refreshSummary,
+    };
 }
 
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
@@ -1038,8 +930,56 @@ function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
     );
 }
 
+/** The undo confirmation: remove the agents or keep them stopped, and whether to keep the record as a report. */
+function ReadyUndo(props: { ready: ReturnType<typeof useReady> }): JSX.Element {
+    const [keepRecord, setKeepRecord] = createSignal(false);
+    return (
+        <Show
+            when={props.ready.confirming()}
+            fallback={
+                <div class="move-in-actions">
+                    <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)}>
+                        {t("moveIn.ready.undo")}
+                    </Button>
+                </div>
+            }
+        >
+            <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
+            <label class="move-in-summary__confirm">
+                <input type="checkbox" checked={keepRecord()} onChange={(e) => setKeepRecord(e.currentTarget.checked)} />
+                <span>{t("moveIn.ready.undoKeepRecord")}</span>
+            </label>
+            <div class="move-in-actions">
+                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())}>
+                    {t("moveIn.ready.undoRemove")}
+                </Button>
+                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())}>
+                    {t("moveIn.ready.undoKeep")}
+                </Button>
+                <Button tone="quiet" onClick={() => props.ready.setConfirming(false)}>
+                    {t("moveIn.ready.cancel")}
+                </Button>
+            </div>
+        </Show>
+    );
+}
+
 /** The ready step (§14.1): make the approved agents, open one in a tab of its own, and undo what it made (§16). */
-function ReadyPanel(props: { team: ReturnType<typeof useTeam>; ready: ReturnType<typeof useReady> }): JSX.Element {
+function ReadyPanel(props: {
+    team: ReturnType<typeof useTeam>;
+    ready: ReturnType<typeof useReady>;
+    environment: MoveInEnvironment | null;
+    vaultRequests: VaultRequestRecord[];
+    domains: Domain[];
+    dreaming: Dreaming | null;
+    ongoing: SummaryOngoing | null;
+    ongoingStores: SummaryOngoingStore[];
+    onStartAgent: SummaryProps["onStartAgent"];
+    onOpenBoard: SummaryProps["onOpenBoard"];
+    onOngoing: SummaryProps["onOngoing"];
+    onVaultAction: SummaryProps["onVaultAction"];
+    onVaultFilled: () => void;
+}): JSX.Element {
     const approved = () => props.team.state()?.agents.filter((agent) => agent.included).length ?? 0;
     const made = () => props.ready.state()?.agents ?? [];
     const undone = () => props.ready.state()?.undoneMs != null;
@@ -1086,40 +1026,34 @@ function ReadyPanel(props: { team: ReturnType<typeof useTeam>; ready: ReturnType
                             )}
                         </For>
                     </ul>
-                    <Show
-                        when={props.ready.confirming()}
-                        fallback={
-                            <div class="move-in-actions">
-                                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)}>
-                                    {t("moveIn.ready.undo")}
-                                </Button>
-                            </div>
-                        }
-                    >
-                        <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
-                        <div class="move-in-actions">
-                            <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false)}>
-                                {t("moveIn.ready.undoRemove")}
-                            </Button>
-                            <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true)}>
-                                {t("moveIn.ready.undoKeep")}
-                            </Button>
-                            <Button tone="quiet" onClick={() => props.ready.setConfirming(false)}>
-                                {t("moveIn.ready.cancel")}
-                            </Button>
-                        </div>
-                    </Show>
+                    <ReadyUndo ready={props.ready} />
+                    <MoveInSummaryFromSource
+                        domains={props.domains}
+                        agents={made()}
+                        environment={props.environment}
+                        dreaming={props.dreaming}
+                        vaultRequests={props.vaultRequests.map((r) => ({
+                            id: r.id,
+                            kind: r.kind,
+                            label: r.label,
+                            why: r.why,
+                            tool: r.tool,
+                            sessionId: r.sessionId,
+                            line: r.line,
+                            status: r.status,
+                        }))}
+                        ongoing={props.ongoing}
+                        ongoingStores={props.ongoingStores}
+                        onStartAgent={props.onStartAgent}
+                        onOpenBoard={props.onOpenBoard}
+                        onOngoing={props.onOngoing}
+                        onVaultAction={props.onVaultAction}
+                        onVaultFilled={props.onVaultFilled}
+                    />
                 </Show>
             </Show>
         </div>
     );
-}
-
-/** The tag tone for a dreaming pass state: done, waiting/running, or needs a look. */
-function dreamTone(state: string): "ok" | "warn" | "neutral" {
-    if (state === "applied" || state === "partly_applied") return "ok";
-    if (state === "ready" || state === "queued" || state === "running" || state === "checking") return "warn";
-    return "neutral";
 }
 
 /** The dreaming step (§10, §14 step 6): the estimate per agent, starting a pass, its result, and undo. */
@@ -1212,39 +1146,6 @@ function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
             </Show>
         </>
     );
-}
-
-/** The state's dictionary key: a Dreams state `partly_applied` becomes `partly-applied` (keys allow no underscore). */
-function dreamStateKey(state: string): string {
-    return "moveIn.dream.state." + state.replace(/_/g, "-");
-}
-
-/** A small icon so a pass state reads without relying on the tag's colour alone, in every theme. */
-function dreamIcon(state: string): string | undefined {
-    switch (state) {
-        case "applied":
-        case "partly_applied":
-            return "circle-check";
-        case "ready":
-            return "hourglass-half";
-        case "queued":
-            return "clock";
-        case "running":
-        case "checking":
-            return "spinner";
-        case "refused":
-            return "ban";
-        case "rejected":
-            return "xmark";
-        case "reverted":
-            return "rotate-left";
-        case "held":
-            return "pause";
-        case "failed":
-            return "triangle-exclamation";
-        default:
-            return undefined;
-    }
 }
 
 /** One agent's memory pass: its estimate, state, what it wrote, and the buttons. */
@@ -1423,6 +1324,15 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                         team={panel.team}
                         ready={panel.ready}
                         dreaming={panel.dreaming}
+                        environment={panel.environment()}
+                        vaultRequests={panel.vaultRequests()}
+                        ongoing={panel.ongoing()}
+                        ongoingStores={panel.ongoingStores()}
+                        onStartAgent={panel.startCreatedAgent}
+                        onOpenBoard={panel.openBoard}
+                        onOngoing={panel.changeOngoing}
+                        onVaultAction={panel.changeVault}
+                        onVaultFilled={() => void panel.refreshSummary()}
                         onImport={() => void panel.importAll()}
                         onAgain={panel.reset}
                     />

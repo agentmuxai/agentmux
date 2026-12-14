@@ -540,6 +540,8 @@ export const suggestPassphrase = () => call<{ passphrase: string }>("suggest_pas
 
 export const createEntry = (entry: NewVaultEntry) => call<{ id: string }>("create", { ...entry });
 export const updateEntry = (change: VaultEntryChange) => call<unknown>("update", { ...change });
+/** The withheld value behind a Move in Vault request, for the person's form only. */
+export const loadMoveInSecret = (requestId: string) => call<{ value: string }>("move_in_secret", { request_id: requestId });
 export const deleteEntry = (id: string) => call<unknown>("delete", { id });
 
 /** A login an authenticator account may belong to. Never a key. */

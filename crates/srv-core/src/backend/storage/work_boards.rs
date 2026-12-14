@@ -723,6 +723,35 @@ impl Store {
         Ok(gone)
     }
 
+    /// Remove the board and cards Move in seeded: the named `work_ids` are purged, then the board goes when
+    /// no other card is on it. A card someone else added keeps the board. Returns how many tasks went.
+    pub fn work_board_remove_seeded(&self, board_id: &str, work_ids: &[String]) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        let mut removed = 0usize;
+        for work_id in work_ids {
+            let on_board: bool = tx
+                .query_row(
+                    "SELECT board_id FROM db_work_cards WHERE work_id = ?1",
+                    params![work_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .is_some_and(|b| b == board_id);
+            if on_board {
+                purge_task(&tx, work_id)?;
+                removed += 1;
+            }
+        }
+        let remaining: i64 = tx.query_row("SELECT COUNT(*) FROM db_work_cards WHERE board_id = ?1", params![board_id], |r| r.get(0))?;
+        if remaining == 0 {
+            tx.execute("DELETE FROM db_board_events WHERE board_id = ?1", params![board_id])?;
+            tx.execute("DELETE FROM db_boards WHERE id = ?1", params![board_id])?;
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
     /// Move a task to another board: a new task there with a number from that board's counter, the
     /// same title, payload, links and media, and a "moved" line at the top of its history. The
     /// original closes as done, with "Moved to ..." as its result, and keeps its history.

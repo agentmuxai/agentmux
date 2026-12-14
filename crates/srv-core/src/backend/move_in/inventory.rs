@@ -173,6 +173,37 @@ pub fn scan(request: &Request) -> Inventory {
     inventory
 }
 
+/// A cheap read-only stamp of every source file the request would read: path, size and modified time. The
+/// ongoing watcher skips a scan when the stamp is unchanged.
+pub fn source_stamp(request: &Request) -> String {
+    let wanted: Vec<Tool> = if request.tools.is_empty() { Tool::ALL.to_vec() } else { request.tools.clone() };
+    let stores = stores::discover(&request.home);
+    let mut parts: Vec<String> = Vec::new();
+    for tool in wanted {
+        let store = stores.iter().find(|s| s.tool == tool);
+        let sources = match tool {
+            Tool::Aider | Tool::Exports => sources_in_extra_folders(tool, request),
+            _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
+        };
+        for source in sources {
+            if excluded(&source, &request.exclusions) {
+                continue;
+            }
+            let meta = std::fs::metadata(&source).ok();
+            let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let mtime = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            parts.push(format!("{}:{len}:{mtime}", source.to_string_lossy()));
+        }
+    }
+    parts.sort();
+    parts.join("|")
+}
+
 /// One tool's part of a scan: its rows, the reasons it could not read some sources, and its panel line.
 struct ToolScan {
     line: ToolInventory,

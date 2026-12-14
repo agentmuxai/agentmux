@@ -615,8 +615,12 @@ async fn undo_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Ac
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
     };
     let card_body = format!(
-        "Remove what Move in plan {plan_id} made: the agents it created and the folders it made, and undo its memory passes. Your own folders, the imported sessions and your source tools stay. {}",
-        if body.keep_agents { "The created agents are kept (stopped)." } else { "The created agents are removed with their folded history." }
+        "Remove what Move in plan {plan_id} made: the imported sessions, the agents it created and the folders it made, the tabs it opened, the seeded board and its cards, the Vault requests it opened (never entries you saved), and undo its memory passes. Your own folders, your saved Vault entries and your source tools stay. {}",
+        if body.keep_agents {
+            "The created agents are kept, stopped, in their folders, with their imported history."
+        } else {
+            "The created agents are removed with their imported history."
+        }
     );
     let (outcome, approved, via) = match asker
         .ask(state, &body.user_instruction, "Move in: undo this plan?", card_body)
@@ -630,7 +634,7 @@ async fn undo_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Ac
         return refused_by_person(data_dir, &plan_id, asker, "undo", outcome, via, detail);
     }
     record_approval(data_dir, &plan_id, asker, "undo", true, via, detail.clone());
-    let undo_body = match parse::<UndoBody>(json!({ "planId": plan_id, "keepAgents": body.keep_agents })) {
+    let undo_body = match parse::<UndoBody>(json!({ "planId": plan_id, "keepAgents": body.keep_agents, "keepRecord": true })) {
         Ok(b) => b,
         Err(response) => return response,
     };

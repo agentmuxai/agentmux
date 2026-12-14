@@ -9,6 +9,7 @@ import type { AgentViewModel } from "./agent-model";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { AgentMovedPane } from "./agent-moved-pane";
 import { AgentPresentationView } from "./agent-view";
+import { AgentHeldPane, HELD_META_KEY } from "./components/AgentHeldPane";
 import { AgentPicker } from "./components/AgentPicker";
 import { AgentHistoryTabView } from "./history/AgentHistoryTabView";
 import { HISTORY_TAB_FOR_META_KEY } from "./open-history-tab";
@@ -36,6 +37,8 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
     // back: closing this reading posture is closing the tab, not swapping
     // content in place. See SPEC_AGENT_HISTORY_AS_TAB_AND_DRAFT_PRESERVATION_2026_08_11.md §3.1.
     const isHistoryTab = () => !!block()?.meta?.[HISTORY_TAB_FOR_META_KEY];
+    // A Move in agent pane created stopped: no process runs until the person starts it.
+    const held = () => block()?.meta?.[HELD_META_KEY] === true;
 
     // Launching an agent from this pane's picker swaps the picker out at once.
     // AgentPresentationView mounts behind its own opaque loading cover (the
@@ -63,17 +66,28 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                 <>
                     <Show when={agentId()}>
                         <Show
-                            when={moved()?.handover}
+                            when={held()}
                             fallback={
-                                <AgentPresentationView
-                                    model={model}
-                                    agentId={agentId()}
-                                    agentDefinitions={agentDefinitions}
-                                    progressBarMount={model.progressBarMount}
-                                />
+                                <Show
+                                    when={moved()?.handover}
+                                    fallback={
+                                        <AgentPresentationView
+                                            model={model}
+                                            agentId={agentId()}
+                                            agentDefinitions={agentDefinitions}
+                                            progressBarMount={model.progressBarMount}
+                                        />
+                                    }
+                                >
+                                    {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}
+                                </Show>
                             }
                         >
-                            {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}
+                            <AgentHeldPane
+                                blockId={model.blockId}
+                                agentId={agentId() ?? ""}
+                                name={String(block()?.meta?.["agentName"] ?? moved()?.name ?? agentId() ?? "")}
+                            />
                         </Show>
                     </Show>
                     <Show when={!agentId()}>
