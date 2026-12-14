@@ -22,10 +22,22 @@ pub fn names_server(image: &str) -> bool {
     base == SERVER_IMAGE || base == "agentmux-srv.exe"
 }
 
-/// The image of the process with this id: the path the system reports for it.
+/// The image of the process with this id: the path the system reports for it. A server that refuses other processes its
+/// memory (`process_hardening`) refuses its `exe` link too, so the first word of its command line, which anyone can read,
+/// stands in for it.
 #[cfg(target_os = "linux")]
 fn image_of(pid: u32) -> Option<String> {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned())
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+        .or_else(|| first_word_of_command_line(&std::fs::read(format!("/proc/{pid}/cmdline")).ok()?))
+}
+
+/// The first word of a `/proc/<pid>/cmdline`, which holds the words one after another, each ended by a zero byte.
+#[cfg(any(target_os = "linux", test))]
+fn first_word_of_command_line(cmdline: &[u8]) -> Option<String> {
+    let first = cmdline.split(|b| *b == 0).next().filter(|w| !w.is_empty())?;
+    Some(String::from_utf8_lossy(first).into_owned())
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -272,5 +284,15 @@ mod tests {
         assert!(!health_ok(answer_once(b"not http at all, just a lot of bytes")));
         let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         assert!(!health_ok(closed));
+    }
+
+    #[test]
+    fn the_first_word_of_a_command_line_names_the_server_when_its_image_cannot_be_read() {
+        let word = |cmdline: &[u8]| first_word_of_command_line(cmdline);
+        assert!(names_server(&word(b"/opt/agentmux/bin/agentmux-srv\0--headless\0--port\07380\0").unwrap()));
+        assert!(names_server(&word(b"agentmux-srv\0").unwrap()));
+        assert!(!names_server(&word(b"/usr/bin/sshd\0-D\0").unwrap()));
+        assert_eq!(word(b""), None);
+        assert_eq!(word(b"\0--headless\0"), None);
     }
 }

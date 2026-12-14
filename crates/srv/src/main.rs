@@ -111,7 +111,7 @@ fn prepare_process_mode() -> bool {
     };
     agentmux_common::server_kind::set(kind);
     let headless = kind.is_hostless();
-    agentmux_common::process_hardening::deny_memory_access(headless);
+    agentmux_common::process_hardening::deny_memory_access();
     if headless {
         match headless::prepare_env() {
             Ok(Some(key_file)) => eprintln!("agentmux-srv --headless: auth key written to {}", key_file.display()),

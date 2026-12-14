@@ -22,9 +22,11 @@
 //! On Windows the launcher calls it too, at startup: it holds the handles it started srv and the
 //! host with.
 //!
-//! Left alone, on purpose: a headless srv (it runs without a launcher, and the
-//! launcher's check for an orphaned one reads its environment), a dev build
-//! (people attach debuggers to those), and any process started with
+//! A headless srv is hardened too: it holds the Vault key in memory like any other. What reads a server's
+//! `/proc/<pid>/exe` to tell whether a process id is still the server (`agentmux status` and `stop`) falls back
+//! to the first word of its command line, which a non-dumpable process leaves readable.
+//!
+//! Left alone, on purpose: a dev build (people attach debuggers to those), and any process started with
 //! `AGENTMUX_ALLOW_PTRACE=1`.
 //!
 //! A process that holds `SeDebugPrivilege` enabled (an elevated admin token) ignores the
@@ -39,33 +41,30 @@ pub const ALLOW_PTRACE_ENV: &str = "AGENTMUX_ALLOW_PTRACE";
 pub enum Skipped {
     OptedOut,
     DevBuild,
-    Headless,
 }
 
 /// What to do for a process, from the facts about it. Pure, so the policy is tested.
-pub fn decide(opt_out: bool, dev_build: bool, headless: bool) -> Result<(), Skipped> {
+pub fn decide(opt_out: bool, dev_build: bool) -> Result<(), Skipped> {
     if opt_out {
         Err(Skipped::OptedOut)
     } else if dev_build {
         Err(Skipped::DevBuild)
-    } else if headless {
-        Err(Skipped::Headless)
     } else {
         Ok(())
     }
 }
 
 /// Denies other processes of this user access to this process's memory, unless
-/// the process is a dev build, headless, or started with [`ALLOW_PTRACE_ENV`].
+/// the process is a dev build or started with [`ALLOW_PTRACE_ENV`].
 /// Never fails the caller: a platform without the control, or a refusal, leaves
 /// the process as it was. Returns whether the control was applied.
-pub fn deny_memory_access(headless: bool) -> bool {
+pub fn deny_memory_access() -> bool {
     let opt_out = std::env::var_os(ALLOW_PTRACE_ENV).is_some_and(|v| !v.is_empty());
     let dev_build = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| crate::is_dev_build_exe(dir)))
         .unwrap_or(false);
-    if decide(opt_out, dev_build, headless).is_err() {
+    if decide(opt_out, dev_build).is_err() {
         return false;
     }
     apply()
@@ -356,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_normal_process_is_hardened() {
-        assert_eq!(decide(false, false, false), Ok(()));
+        assert_eq!(decide(false, false), Ok(()));
     }
 
     #[cfg(windows)]
@@ -680,10 +679,22 @@ mod tests {
     }
 
     #[test]
-    fn an_opt_out_a_dev_build_and_a_headless_srv_are_left_alone() {
-        assert_eq!(decide(true, false, false), Err(Skipped::OptedOut));
-        assert_eq!(decide(false, true, false), Err(Skipped::DevBuild));
-        assert_eq!(decide(false, false, true), Err(Skipped::Headless));
+    fn an_opt_out_and_a_dev_build_are_left_alone_and_a_headless_srv_is_not() {
+        assert_eq!(decide(true, false), Err(Skipped::OptedOut));
+        assert_eq!(decide(false, true), Err(Skipped::DevBuild));
+        assert_eq!(decide(true, true), Err(Skipped::OptedOut));
+    }
+
+    /// What the signed macOS app is allowed, which decides whether another program of the same user can attach to it:
+    /// `get-task-allow` lets any process of the user take its task port (and read its memory), and the two `dyld`
+    /// entitlements let a program of the user make it load code of its own. None of them is in the entitlements the
+    /// release is signed with, and none may be added without this test changing in the same review.
+    #[test]
+    fn the_signed_macos_app_does_not_let_another_program_of_the_user_attach_or_inject() {
+        let entitlements = include_str!("../../../build/entitlements.mac.plist");
+        for forbidden in ["com.apple.security.get-task-allow", "com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.cs.debugger"] {
+            assert!(!entitlements.contains(forbidden), "the app is signed with {forbidden}");
+        }
     }
 
     // fork, so the test process itself stays dumpable (the test harness reads its own /proc).
