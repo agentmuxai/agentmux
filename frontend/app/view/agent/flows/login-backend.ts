@@ -30,6 +30,8 @@ export interface LoginStart {
     authConfigDirEnvVar: string;
     /** The login opens with a question, which the app answers with Enter (`ProviderDefinition.loginEnterFirst`). */
     enterFirst?: boolean;
+    /** A container agent's pane: srv runs the harness's sign-in in that agent's container. */
+    containerBlockId?: string;
 }
 
 /** How long a login that asks a question first has to reach it before the app answers. */
@@ -148,26 +150,33 @@ function noteCodeDelivered(): void {
 
 /** The sign-in panes the desktop host's backend opened, by the number `openTerminal` answered. */
 const hostPanes = new Map<number, string>();
+/** The running login is a container agent's, which srv runs in the container (the host has no part in it). */
+let inContainer = false;
 
 /** The desktop host's commands. */
 const hostBackend: LoginBackend = {
     start: async (p) => {
+        inContainer = !!p.containerBlockId;
+        if (inContainer) return srvBackend.start(p);
         beginLogin();
         if (p.enterFirst) answerFirstQuestion(() => hostEnter(p.providerId));
         const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar);
         return url ? { url } : null;
     },
     submitCode: async (providerId, code) => {
+        if (inContainer) return srvBackend.submitCode(providerId, code);
         await getApi().setProviderAuth(providerId, code);
         noteCodeDelivered();
     },
     status: async (terminal) => {
+        if (inContainer) return srvBackend.status(terminal);
         const pane = terminal === undefined ? undefined : hostPanes.get(terminal);
         // A sign-in pane is srv's: whether it is still open is asked of srv, whatever the host says of the logins it runs itself.
         if (pane !== undefined) return { ...(await getApi().getCliLoginStatus()), active: false, credential_changed: false, terminal_open: await paneIsOpen(pane) };
         return getApi().getCliLoginStatus();
     },
     cancel: async (opts) => {
+        if (inContainer) return srvBackend.cancel(opts);
         clearEnter();
         // The person's Cancel closes the Sign in panes this backend opened, as it does for srv's own.
         if (opts?.closeTerminal) await closeSignInPanes(hostPanes.values());
@@ -250,6 +259,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                 authCheckArgs: p.checkArgs,
                 authEnv: p.authEnv,
                 requiresTty: p.requiresTty,
+                ...(p.containerBlockId ? { containerBlockId: p.containerBlockId } : {}),
             });
             if (await overtaken(mine, id)) return SUPERSEDED;
             sessionId = id;

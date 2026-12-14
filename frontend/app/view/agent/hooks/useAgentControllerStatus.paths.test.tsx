@@ -476,6 +476,39 @@ describe("the pane's own login", () => {
         });
     });
 
+    it("a container Hermes agent's Log in runs in its container: this computer's CLI is not resolved, and the pane is named", async () => {
+        hub.provider = claude({
+            id: "hermes",
+            cliCommand: "hermes",
+            signInInContainer: true,
+            loginChoices: [{ id: "nous", label: "Nous Portal", program: "hermes", loginArgs: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], checkArgs: ["auth", "status", "nous"] }],
+            authLoginCommand: ["setup", "--portal"],
+            headlessLoginUrlUnsupported: true,
+        });
+        setMeta("cmd", undefined);
+        setMeta("agentMode", "container");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.relogin();
+            expect(hub.resolveProviderCli).not.toHaveBeenCalled();
+            expect(loginArgs().containerBlockId).toBe(BLOCK);
+            expect(loginArgs().skipTier1).toBe(false);
+            // The terminal is a window of this computer: it stays the host's, whatever the agent is.
+            hub.logInAndConfirm.mockClear();
+            await status.loginViaTerminal({ retryAfterLogin: false });
+            expect(loginArgs().containerBlockId).toBeUndefined();
+            expect(loginArgs().skipTier1).toBe(true);
+        });
+        setMeta("agentMode", undefined);
+        // A host agent's sign-in is never run in a container.
+        hub.logInAndConfirm.mockClear();
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.relogin();
+            expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
     it("opens the login window for the pane's provider", async () => {
         await inRoot(async () => {
             const { status } = mk();

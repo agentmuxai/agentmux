@@ -9,6 +9,7 @@ const hub = vi.hoisted(() => ({
     listAgentIdentities: vi.fn(),
     runProviderLogin: vi.fn(),
     persistAndLinkAccount: vi.fn(),
+    loginStatus: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -19,6 +20,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("./login-backend", () => ({ loginBackend: () => ({ status: (...args: unknown[]) => hub.loginStatus(...args) }) }));
 vi.mock("./run-provider-login", () => ({
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
     persistAndLinkAccount: (...args: unknown[]) => hub.persistAndLinkAccount(...args),
@@ -64,6 +66,7 @@ beforeEach(() => {
     hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: true, email: "me@example.com" });
     hub.persistAndLinkAccount.mockReset().mockResolvedValue(true);
     hub.runProviderLogin.mockReset();
+    hub.loginStatus.mockReset();
 });
 afterEach(() => {
     vi.useRealTimers();
@@ -225,5 +228,34 @@ describe("shared provider steps", () => {
         expect(await linkedAccountFor("agent-1", "claude")).toBe("acct-alias");
         hub.listAgentIdentities.mockRejectedValueOnce(new Error("down"));
         expect(await linkedAccountFor("agent-1", "claude")).toBeUndefined();
+    });
+});
+
+
+describe("logInAndConfirm — a container agent's sign-in", () => {
+    beforeEach(() => vi.useFakeTimers());
+
+    const container = () => params({ provider: { ...provider, authType: "cli-managed" }, containerBlockId: "pane-1", linkTarget: undefined });
+
+    it("is signed in when srv's session for it finished with the credential, and is never asked of this computer's CLI", async () => {
+        providerLogin("opened");
+        hub.loginStatus.mockResolvedValueOnce({ active: true, credential_changed: false }).mockResolvedValueOnce({ active: false, credential_changed: true });
+        const done = logInAndConfirm(container());
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(await done).toEqual({ kind: "signed-in", email: null });
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+        expect(hub.persistAndLinkAccount).not.toHaveBeenCalled();
+    });
+
+    it("is not detected when the session ended with no credential, or never ended in the window", async () => {
+        providerLogin("opened");
+        hub.loginStatus.mockResolvedValue({ active: false, credential_changed: false });
+        const failed = logInAndConfirm(container());
+        await vi.advanceTimersByTimeAsync(2_500);
+        expect(await failed).toEqual({ kind: "not-detected", stage: "inapp" });
+        hub.loginStatus.mockReset().mockResolvedValue({ active: true, credential_changed: false });
+        const slow = logInAndConfirm(container());
+        await vi.advanceTimersByTimeAsync(LOGIN_COMPLETION_TIMEOUT_MS + 5_000);
+        expect(await slow).toEqual({ kind: "not-detected", stage: "inapp" });
     });
 });

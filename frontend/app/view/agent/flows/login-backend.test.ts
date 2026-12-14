@@ -37,6 +37,7 @@ vi.mock("@/app/store/services", async (importOriginal) => ({
     ObjectService: { GetObject: getObject, DeleteBlock: deleteBlock },
 }));
 
+import { RpcApi } from "@/app/store/rpc-api";
 import { __test, loginBackend, type LoginStart } from "./login-backend";
 
 const START: LoginStart = {
@@ -396,5 +397,50 @@ describe("loginBackend()", () => {
         expect(loginBackend()).toBe(__test.hostBackend);
         window.api = { getHostCaps: () => ({ hostLogin: false }) } as any;
         expect(loginBackend()).not.toBe(__test.hostBackend);
+    });
+});
+
+describe("a container agent's sign-in", () => {
+    const original = window.api;
+    afterEach(() => {
+        window.api = original;
+        vi.restoreAllMocks();
+    });
+
+    it("is asked of srv with the pane named, and a login of the host's names none", async () => {
+        const { rpc, backend } = fakeRpc([], "https://portal.example/x");
+        await backend.start({ ...START, containerBlockId: "pane-1" });
+        expect(rpc.AuthStartCommand).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ containerBlockId: "pane-1" }));
+        await backend.start(START);
+        expect((rpc.AuthStartCommand.mock.lastCall as unknown[])[1]).not.toHaveProperty("containerBlockId");
+    });
+
+    it("goes to srv on a host that has a login of its own, and its status and cancel follow it there", async () => {
+        const host = {
+            runCliLogin: vi.fn(async () => null),
+            cancelCliLogin: vi.fn(async () => ({})),
+            getCliLoginStatus: vi.fn(async () => ({ active: true, credential_changed: false, generation: 1 })),
+        };
+        window.api = { getHostCaps: () => ({ hostLogin: true }), ...host } as any;
+        const start = vi.spyOn(RpcApi, "AuthStartCommand").mockResolvedValue({ sessionId: "s1", authUrl: "https://portal.example/x" } as any);
+        vi.spyOn(RpcApi, "AuthPollCommand").mockResolvedValue({ status: "success" } as any);
+        const cancel = vi.spyOn(RpcApi, "AuthCancelCommand").mockResolvedValue({} as any);
+
+        const started = await loginBackend().start({ ...START, providerId: "hermes", containerBlockId: "pane-1" });
+        expect(started).toEqual({ url: "https://portal.example/x" });
+        expect(start.mock.calls[0][1]).toMatchObject({ providerId: "hermes", containerBlockId: "pane-1" });
+        expect(host.runCliLogin).not.toHaveBeenCalled();
+        // The host knows nothing of this login: srv's session is what is asked and ended.
+        expect(await loginBackend().status()).toMatchObject({ active: false, credential_changed: true });
+        expect(host.getCliLoginStatus).not.toHaveBeenCalled();
+        await loginBackend().cancel();
+        expect(cancel.mock.calls[0][1]).toEqual({ sessionId: "s1" });
+        expect(host.cancelCliLogin).not.toHaveBeenCalled();
+
+        // The next login of the host's is the host's again.
+        await loginBackend().start(START);
+        expect(host.runCliLogin).toHaveBeenCalledTimes(1);
+        await loginBackend().status();
+        expect(host.getCliLoginStatus).toHaveBeenCalledTimes(1);
     });
 });

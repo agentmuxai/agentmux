@@ -37,6 +37,8 @@ export interface ForceLoginParams {
         ProviderDefinition,
         "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar" | "loginEnterFirst"
     >;
+    /** A container agent's pane: its harness's sign-in runs in that agent's container (srv's `auth.start`), not on this computer. */
+    containerBlockId?: string;
     /** Resolved CLI path (from block meta `cmd`, set at launch). */
     cliPath: string;
     /** Auth env (e.g. CLAUDE_CONFIG_DIR) — from block meta `cmd:env`. */
@@ -79,6 +81,7 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
         requiresTty: provider.requiresLoginTty ?? false,
         enterFirst: provider.loginEnterFirst,
         authConfigDirEnvVar: provider.authConfigDirEnvVar,
+        containerBlockId: p.containerBlockId,
     });
     if (started && "superseded" in started) {
         log("auth", "a newer sign-in replaced this one");
