@@ -285,6 +285,10 @@ pub(super) fn opencode_container_env(env: &mut HashMap<String, String>) {
 /// and `settings.json`, the route's model as the only one enabled, with the sessions kept in the folder above. An agent that is
 /// not on a route has Pi's own folder, which holds no route file, and runs on the keys its environment carries; one that was on a
 /// route and left it never reads the route folder again.
+///
+/// The brokered AWS profile (`AWS_PROFILE`, a grant's name for the agent's own AWS reads) is not in Pi's environment: Pi offers
+/// Amazon Bedrock and starts on it whenever that variable is set, and the grant is not for models. It reaches the agent's tool
+/// commands as a prefix in Pi's `settings.json` instead.
 pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeConfig> {
     use crate::backend::model_gateway::launch::{ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
     let home = acp_start::provider_home("pi");
@@ -292,7 +296,10 @@ pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeCon
     let on_route = env.get(ROUTE_FILE_VAR).is_some_and(|v| !v.trim().is_empty());
     let own = if on_route { format!("{home}/route") } else { home.clone() };
     env.insert("PI_CODING_AGENT_DIR".to_string(), own);
-    vec![
+    super::super::pi_route::skip_version_check(env);
+    let profile = env.remove("AWS_PROFILE").map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let route_profile = profile.clone();
+    let mut files = vec![
         HomeConfig { file: "route/models.json".to_string(), edit: Box::new(move |_, env| named(env, ROUTE_FILE_VAR)) },
         HomeConfig {
             file: "route/settings.json".to_string(),
@@ -305,10 +312,15 @@ pub(super) fn pi_container_env(env: &mut HashMap<String, String>) -> Vec<HomeCon
                 if let Some(dir) = settings["sessionDir"].as_str().map(|d| d.replace('\\', "/")) {
                     settings["sessionDir"] = serde_json::json!(dir);
                 }
-                Some(settings.to_string())
+                let text = settings.to_string();
+                Some(route_profile.as_deref().map_or(text.clone(), |p| super::super::pi_route::with_aws_profile(Some(&text), p)))
             }),
         },
-    ]
+    ];
+    if let (false, Some(profile)) = (on_route, profile) {
+        files.push(HomeConfig { file: "settings.json".to_string(), edit: Box::new(move |existing, _| Some(super::super::pi_route::with_aws_profile(existing, &profile))) });
+    }
+    files
 }
 
 /// Grok in a container (`pub(super)` for its tests): its home is a folder of the agent's own volume, which holds the folder

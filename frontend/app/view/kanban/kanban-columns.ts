@@ -6,8 +6,8 @@
 // and its tests share it.
 
 import { t as tr } from "@/app/i18n/i18n";
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
-import { resetLabel } from "@/util/reset-label";
 
 import type { KanbanAfter, KanbanAgent, KanbanTask } from "./kanban-types";
 
@@ -93,13 +93,13 @@ export function stageWord(t: KanbanTask): string {
     return tr(t.kind.trim().toLowerCase() === "spec" ? "kanban.word.spec" : "kanban.word.research");
 }
 
-/** "out of quota until Sun 7:00 PM", or "out of quota" when the provider named no time. */
-export function quotaReason(resetsAtMs: number | null | undefined): string {
-    return resetsAtMs ? tr("kanban.reason.quotaUntil", { time: resetLabel(resetsAtMs) }) : tr("kanbanBoard.agentState.limited");
+/** "out of quota until Sun 7 PM", or "out of quota" when the provider named no time. */
+export function quotaReason(resetsAtMs: number | null | undefined, now: number = Date.now()): string {
+    return resetsAtMs ? tr("kanban.reason.quotaUntil", { time: formatResetTime(resetsAtMs, now) }) : tr("kanbanBoard.agentState.limited");
 }
 
 /** Why a task needs the operator, or null when it doesn't. The first line of its card in Needs you. */
-export function needsReason(t: KanbanTask): string | null {
+export function needsReason(t: KanbanTask, now: number = Date.now()): string | null {
     switch (t.state) {
         case "blocked":
             return t.card.question ? tr("kanban.reason.asks", { question: t.card.question }) : tr("kanban.reason.asksSomething");
@@ -109,7 +109,7 @@ export function needsReason(t: KanbanTask): string | null {
             const h = t.holder;
             if (!h || h.state === "gone") return tr("kanban.reason.closed");
             if (h.state === "waiting") return tr("kanban.reason.waiting");
-            if (h.state === "limited") return quotaReason(t.holder_unavailable?.resets_at_ms);
+            if (h.state === "limited") return quotaReason(t.holder_unavailable?.resets_at_ms, now);
             if (h.state === "signed_out") return tr("kanban.reason.signIn");
             if (h.state === "error") return tr("kanban.reason.errored");
             if (h.state === "stopped") return tr("kanban.reason.stopped");

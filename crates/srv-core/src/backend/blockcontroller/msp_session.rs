@@ -37,6 +37,8 @@ pub(super) struct Effects {
     pub usage: Option<(u64, Option<u64>)>,
     /// The host's answer to a `session/compact` srv sent, by the request's id.
     pub compaction: Option<(u64, CompactAnswer)>,
+    /// A turn ended `authRequired`: the host's own words for it. The pane is signed out, whatever else says it is not.
+    pub sign_in_refused: Option<String>,
 }
 
 /// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
@@ -289,6 +291,7 @@ impl MspSession {
                     }
                 }
                 self.last_turn_clean = params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
+                fx.sign_in_refused = params.and_then(|p| p.get("error")).and_then(auth_required);
                 self.settle(fx);
             }
             "session/contextUsage" if ours(params, &self.session_id) => {
@@ -418,4 +421,12 @@ pub(super) enum PromptOutcome {
     Send { id: u64, line: String },
     /// The message waits for the session; write `reopen` first when given.
     Queued { reopen: Option<String> },
+}
+
+/// The host's words when a turn's `error` is `authRequired` (Muse has no sign-in to run on); `None` for any other error.
+fn auth_required(error: &Value) -> Option<String> {
+    if error.get("kind").and_then(Value::as_str) != Some("authRequired") {
+        return None;
+    }
+    Some(error.get("message").and_then(Value::as_str).unwrap_or("not logged in").to_string())
 }

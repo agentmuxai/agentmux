@@ -51,6 +51,28 @@ pub(super) fn settings(own: Option<&str>, model: &str, shared: &Path) -> String 
     settings.to_string()
 }
 
+/// Pi checks `pi.dev` for a newer version at start and says so in the pane's first message. The harness is pinned, so the line
+/// is noise; an agent that set the variable itself keeps its value.
+pub(super) fn skip_version_check(env: &mut HashMap<String, String>) {
+    env.entry("PI_SKIP_VERSION_CHECK".to_string()).or_insert_with(|| "1".to_string());
+}
+
+/// The line that gives a tool command the AWS profile (a brokered grant's name) without Pi's own environment holding it: Pi
+/// offers Amazon Bedrock, and makes it its default model, whenever `AWS_PROFILE` is set, so the profile is set per command
+/// (`shellCommandPrefix`) and not for the process.
+const PROFILE_LINE: &str = "export AWS_PROFILE=";
+
+/// `settings` (Pi's `settings.json`, if there is one) with `profile` set for every tool command Pi runs. A line this put in an
+/// earlier launch is replaced; a prefix the person set is kept after it.
+pub(super) fn with_aws_profile(settings: Option<&str>, profile: &str) -> String {
+    let mut settings = settings.and_then(|text| serde_json::from_str::<Value>(text).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let kept = settings["shellCommandPrefix"].as_str().unwrap_or("").lines().filter(|l| !l.starts_with(PROFILE_LINE)).collect::<Vec<_>>().join("\n");
+    let quoted = format!("'{}'", profile.replace('\'', "'\\''"));
+    let line = format!("{PROFILE_LINE}{quoted}");
+    settings["shellCommandPrefix"] = json!(if kept.trim().is_empty() { line } else { format!("{line}\n{kept}") });
+    settings.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,6 +105,28 @@ mod tests {
         assert_eq!(written["enabledModels"], json!(["agentmux/a/model"]));
         assert_eq!(written["sessionDir"], shared.path().join("sessions").to_string_lossy().as_ref());
         assert_eq!(std::fs::read_to_string(shared.path().join("settings.json")).unwrap(), account_settings, "the account's own is not written");
+    }
+
+    #[test]
+    fn the_aws_profile_goes_to_tool_commands_and_is_replaced_not_stacked() {
+        let first = with_aws_profile(Some(r#"{"theme":"mine","shellCommandPrefix":"export CI=1"}"#), "reader");
+        let v: Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(v["theme"], "mine");
+        assert_eq!(v["shellCommandPrefix"], "export AWS_PROFILE='reader'\nexport CI=1");
+        let again: Value = serde_json::from_str(&with_aws_profile(Some(&first), "other")).unwrap();
+        assert_eq!(again["shellCommandPrefix"], "export AWS_PROFILE='other'\nexport CI=1");
+        let bare: Value = serde_json::from_str(&with_aws_profile(None, "a'b")).unwrap();
+        assert_eq!(bare["shellCommandPrefix"], "export AWS_PROFILE='a'\\''b'");
+    }
+
+    #[test]
+    fn the_version_check_is_off_unless_the_agent_said_otherwise() {
+        let mut env = HashMap::new();
+        skip_version_check(&mut env);
+        assert_eq!(env["PI_SKIP_VERSION_CHECK"], "1");
+        let mut own = HashMap::from([("PI_SKIP_VERSION_CHECK".to_string(), "0".to_string())]);
+        skip_version_check(&mut own);
+        assert_eq!(own["PI_SKIP_VERSION_CHECK"], "0");
     }
 
     #[test]

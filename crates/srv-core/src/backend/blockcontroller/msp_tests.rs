@@ -172,6 +172,54 @@ fn a_signed_out_turn_ends_with_the_hosts_own_turn_completed() {
         "error": {"kind": "authRequired", "message": "not logged in: run /login to add an API key", "retryable": false}}}));
     assert_eq!(fx.turn_active, Some(false));
     assert!(fx.append.is_empty() && !fx.hide);
+    // And it says so to the controller, which stores it so the pane shows its Sign in panel.
+    assert_eq!(fx.sign_in_refused.as_deref(), Some("not logged in: run /login to add an API key"));
+}
+
+#[test]
+fn a_turn_that_failed_for_another_reason_is_not_a_refused_sign_in() {
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "say hello");
+    ack(&mut s, id, "t1", "started");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+        "sessionId": "s1", "turnId": "t1", "terminal": "failed",
+        "error": {"kind": "rateLimited", "message": "slow down", "retryable": true}}}));
+    assert_eq!(fx.sign_in_refused, None);
+}
+
+#[test]
+fn a_refused_sign_in_is_stored_as_a_sign_in_failure() {
+    let f = sign_in_failure("not logged in: run /login to add an API key");
+    assert_eq!(f.code, crate::agents::failure::FailureClass::Auth);
+}
+
+/// The Muse pane's launch names a sign-in folder through its provider's config-folder variable in `cmd:env`.
+#[test]
+fn the_sign_in_folder_a_launch_names_is_read_from_the_panes_env() {
+    use crate::backend::obj::MetaMapType;
+    let mut meta = MetaMapType::new();
+    assert_eq!(launch_auth_dir(&meta), None, "no provider, no folder");
+    meta.insert("agentProvider".into(), json!("muse"));
+    assert_eq!(launch_auth_dir(&meta), None, "no env, no folder");
+    meta.insert("cmd:env".into(), json!({ "XDG_CONFIG_HOME": "C:/acct/muse", "OTHER": "x" }));
+    assert_eq!(launch_auth_dir(&meta).as_deref(), Some("C:/acct/muse"));
+    meta.insert("cmd:env".into(), json!({ "XDG_CONFIG_HOME": "" }));
+    assert_eq!(launch_auth_dir(&meta), None, "an empty value names none");
+}
+
+#[test]
+fn a_running_process_on_another_sign_in_folder_is_started_again_and_one_on_the_same_is_left() {
+    use crate::backend::obj::MetaMapType;
+    let ctrl = MspController::new("b1".into(), None, None, None, None);
+    let mut meta = MetaMapType::new();
+    meta.insert("agentProvider".into(), json!("muse"));
+    meta.insert("cmd:env".into(), json!({ "XDG_CONFIG_HOME": "C:/provider/muse" }));
+    ctrl.inner.lock().unwrap().launch_auth_dir = launch_auth_dir(&meta);
+    assert!(!ctrl.on_another_auth_dir(&meta), "the same folder");
+    meta.insert("cmd:env".into(), json!({ "XDG_CONFIG_HOME": "C:/acct/muse" }));
+    assert!(ctrl.on_another_auth_dir(&meta), "the account's folder, bound after the process started");
+    meta.remove("cmd:env");
+    assert!(!ctrl.on_another_auth_dir(&meta), "a pane naming no folder changes nothing");
 }
 
 #[test]

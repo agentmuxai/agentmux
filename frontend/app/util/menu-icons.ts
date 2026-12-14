@@ -22,9 +22,6 @@ export const MENU_ICON = {
     openInEditor: "pen-to-square",
     openTerminal: "terminal",
     reveal: "folder-open",
-    // Layout
-    dockLeft: "arrow-left-to-line",
-    dockRight: "arrow-right-to-line",
     // Create
     add: "plus",
     newFile: "file-circle-plus",
@@ -43,8 +40,6 @@ export const MENU_ICON = {
     show: "eye",
     // Panes
     minimize: "regular@window-minimize",
-    magnify: "regular@window-maximize",
-    unmagnify: "regular@window-restore",
     splitDown: "table-rows",
     splitRight: "table-columns",
     floatingPane: "window-restore",

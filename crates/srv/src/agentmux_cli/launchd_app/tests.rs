@@ -242,3 +242,48 @@ fn the_one_shot_job_runs_what_it_is_given_once_and_escapes_it() {
     assert!(text.contains("<string>/a b/agentmux</string><string>--base</string><string>/x&amp;y</string>"), "{text}");
     assert!(text.contains("<key>RunAtLoad</key><true/>") && !text.contains("KeepAlive"), "it runs once and is not kept alive: {text}");
 }
+
+#[test]
+fn the_install_of_a_program_run_through_current_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(base.join("current").join("bin")).unwrap();
+    let exe = base.join("current").join("bin").join("agentmux");
+    std::fs::write(&exe, "x").unwrap();
+    assert_eq!(base_of(&exe), Some(base));
+}
+
+#[test]
+fn a_program_that_is_in_no_install_has_no_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().canonicalize().unwrap().join(".local").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("agentmux"), "x").unwrap();
+    assert_eq!(base_of(&bin.join("agentmux")), None);
+    // Not there at all, and not through `current`.
+    assert_eq!(base_of(&dir.path().join("nowhere").join("bin").join("agentmux")), None);
+}
+
+/// The installer puts a link to the program on the PATH and the service runs that link: the link's own parents are not the
+/// install, so the install is where the link leads. (On the machine this was found on, the stub app was never named in the
+/// service, because the install was looked for beside the link.)
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_program_leads_to_its_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let base = home.join(".agentmux").join("headless");
+    let bin = base.join("0.60.75").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("agentmux"), "x").unwrap();
+    std::os::unix::fs::symlink(base.join("0.60.75"), base.join("current")).unwrap();
+    let local = home.join(".local").join("bin");
+    std::fs::create_dir_all(&local).unwrap();
+    std::os::unix::fs::symlink(base.join("current").join("bin").join("agentmux"), local.join("agentmux")).unwrap();
+    // A folder called `current` in the home folder is not the install the link leads into.
+    std::fs::create_dir_all(home.join("current")).unwrap();
+    assert_eq!(base_of(&local.join("agentmux")), Some(base.clone()));
+    // Run through `current`, or from the version's own folder: the same install.
+    assert_eq!(base_of(&base.join("current").join("bin").join("agentmux")), Some(base.clone()));
+    assert_eq!(base_of(&bin.join("agentmux")), Some(base));
+}

@@ -209,6 +209,20 @@ fn pi_is_signed_in_only_when_it_lists_models() {
 ", ""));
 }
 
+#[test]
+fn hermes_is_signed_in_to_the_portal_only_when_its_status_says_logged_in() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(super::is_hermes_nous_status(&args(&["auth", "status", "nous"])));
+    assert!(!super::is_hermes_nous_status(&args(&["auth", "status", "spotify"])));
+    assert!(!super::is_hermes_nous_status(&args(&["auth", "status"])));
+    // It exits 0 for both answers, so only the words tell them apart.
+    assert!(super::hermes_nous_logged_in(true, "nous: logged in\n  auth_type: oauth\n"));
+    assert!(!super::hermes_nous_logged_in(true, "nous: logged out\n"));
+    assert!(!super::hermes_nous_logged_in(true, "nous: logged out (token expired)\n"));
+    assert!(!super::hermes_nous_logged_in(false, "nous: logged in\n"));
+    assert!(!super::hermes_nous_logged_in(true, ""));
+}
+
 #[tokio::test]
 async fn pi_acp_without_its_pi_is_refused_not_read_as_signed_in() {
     let dir = tempfile::tempdir().unwrap();

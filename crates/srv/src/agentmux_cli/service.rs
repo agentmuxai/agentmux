@@ -350,7 +350,7 @@ pub fn service_path(manager: Manager, exe: &Path, tool_dirs: &[String]) -> Strin
 pub fn render_unit(exe: &Path, channel: &str, log: &Path, path_env: &str, home: &Path, data_home: Option<&Path>) -> String {
     format!(
         "[Unit]\n\
-         Description=AgentMux server (channel {channel})\n\
+         Description=AgentMux Headless (channel {channel})\n\
          After=network.target\n\
          \n\
          [Service]\n\

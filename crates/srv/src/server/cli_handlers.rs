@@ -836,6 +836,15 @@ fn pi_lists_models(success: bool, stdout: &str, stderr: &str) -> bool {
     success && !stdout.contains("No models available") && !stderr.contains("No models available")
 }
 
+/// `hermes auth status nous` exits 0 either way; it is signed in when it says "nous: logged in" (and "nous: logged out" when not).
+fn is_hermes_nous_status(auth_check_args: &[String]) -> bool {
+    matches!(auth_check_args, [a, b, c] if a == "auth" && b == "status" && c == "nous")
+}
+
+fn hermes_nous_logged_in(success: bool, stdout: &str) -> bool {
+    success && stdout.lines().any(|l| l.trim() == "nous: logged in")
+}
+
 /// Run the provider auth-check CLI against `auth_env` and parse the verdict.
 /// Returns `(authenticated, email, auth_method, raw_output)`. Extracted so the
 /// stale-credential self-heal can re-run the exact same check after refreshing.
@@ -920,6 +929,8 @@ async fn run_auth_check(
         json.get("loggedIn").and_then(|v| v.as_bool()).unwrap_or(false)
     } else if pi.is_some() {
         pi_lists_models(output.status.success(), &stdout, &stderr)
+    } else if is_hermes_nous_status(auth_check_args) {
+        hermes_nous_logged_in(output.status.success(), &stdout)
     } else {
         output.status.success()
     };

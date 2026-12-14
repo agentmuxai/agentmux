@@ -28,6 +28,9 @@ vi.mock("@/app/store/mps", () => ({
 }));
 
 import { episodeLine, episodeReason, moveOutcome, preselectedCandidate } from "@/app/store/account-availability";
+import { formatResetTime } from "@/app/store/agent-unavailable";
+import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
+import { quotaReason } from "@/app/view/kanban/kanban-columns";
 import { AccountAvailabilityStrip } from "./account-availability-strip";
 
 const episode = (over: Partial<AccountAvailability> = {}): AccountAvailability => ({
@@ -84,6 +87,22 @@ describe("the account episode's words", () => {
                 failed: [{ block_id: "b3", agent_name: "", error: "not an open agent pane" }],
             })
         ).toBe("Moved Naki-2. Loap-3: in a turn; moves when the turn ends. A pane: not an open agent pane");
+    });
+});
+
+describe("one wording for a quota reset", () => {
+    it("words the strip, the Swarm chip and line, and the Kanban reason by formatResetTime", () => {
+        const now = new Date(2026, 9, 24, 10, 0).getTime();
+        const resets = new Date(2026, 11, 18, 19, 0).getTime();
+        const time = formatResetTime(resets, now);
+        // Weeks out, so it carries the date and drops the :00 — the words the chip already used.
+        expect(time).toContain("18");
+        expect(time).not.toContain(":00");
+        expect(episodeReason({ state: "limited", resets_at_ms: resets }, now)).toBe(`out of quota until ${time}`);
+        const chip = projectUnavailable({ reason: "limited", resetsAtMs: resets }, now);
+        expect(chip.chip).toBe(`Out of quota · until ${time}`);
+        expect(chip.line).toBe(`Out of quota until ${time}`);
+        expect(quotaReason(resets, now)).toBe(`out of quota until ${time}`);
     });
 });
 
