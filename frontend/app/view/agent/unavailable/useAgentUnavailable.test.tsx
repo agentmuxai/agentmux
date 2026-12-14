@@ -244,6 +244,20 @@ describe("useAgentUnavailable: the Google Cloud project", () => {
         expect(view.descriptor.sentence).toContain("free starter quota");
     });
 
+    it("is not offered, and the quota is not called the starter quota, once the agent runs on a Google Cloud project or a key", async () => {
+        for (const env of [{ GOOGLE_CLOUD_PROJECT: "proj-12345", AGY_ADC_AUTH: "true" }, { GEMINI_API_KEY: "vault:k" }]) {
+            h.writeMeta!(() => ({ "cmd:env": env }));
+            const c = mount(workspaceAgy());
+            c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+            c.setVerdict("active");
+            await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+            const view = c.result().view()!;
+            expect(view.descriptor.sentence).not.toContain("starter quota");
+            expect(view.descriptor.primary).not.toBe("use_cloud_project");
+            cleanup();
+        }
+    });
+
     it("is not offered to a personal account", async () => {
         const c = mount({ ...workspaceAgy(), account: { ...workspaceAgy().account, authEmail: () => "me@gmail.com" } });
         c.setFailure(quota(NOW - 1000, NOW + 86_400_000));

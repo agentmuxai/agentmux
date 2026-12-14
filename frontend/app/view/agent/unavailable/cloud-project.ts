@@ -12,6 +12,27 @@
 /** The names this route sets, which an earlier line of the same name gives way to. */
 const CLOUD_NAMES = ["AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION"] as const;
 
+/** The variables that name a sign-in route by hand (srv's `agy_signin::chosen_by_hand`): a Gemini API key, Google Cloud credentials, a project. */
+const ROUTE_NAMES = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"];
+
+/**
+ * Whether the agent's launch environment (the pane's `cmd:env`: an object of strings, or a JSON string of one) names a route by
+ * hand. Such an agent's quota is the key's or the project's, never its Google account's starter quota.
+ */
+export function routeChosenByHand(cmdEnv: unknown): boolean {
+    let env: unknown = cmdEnv;
+    if (typeof env === "string") {
+        try {
+            env = JSON.parse(env);
+        } catch {
+            return false;
+        }
+    }
+    if (typeof env !== "object" || env === null) return false;
+    const vars = env as Record<string, unknown>;
+    return ROUTE_NAMES.some((name) => typeof vars[name] === "string" && (vars[name] as string).trim() !== "");
+}
+
 /** Where the usage runs; agy's `agent-platform` method is given this location. */
 const LOCATION = "global";
 

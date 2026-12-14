@@ -35,7 +35,7 @@ import { isContainerAgentMode } from "@/util/runtime-kind";
 import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
-import { isCloudProjectId, withCloudProject } from "./cloud-project";
+import { isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
 import type { useOfflineInput } from "../offline/useOfflineInput";
@@ -211,9 +211,11 @@ function readFacts(args: {
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
         containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]),
-        // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address says it otherwise.
+        // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address
+        // says it otherwise. An agent on a key or a Google Cloud project is on that route's quota, whatever account is linked.
         workspaceAccount:
             opts.providerId() === "agy" &&
+            !routeChosenByHand(meta?.["cmd:env"]) &&
             (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
     };
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { isCloudProjectId, withCloudProject } from "./cloud-project";
+import { isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 
 describe("isCloudProjectId", () => {
     it("takes Google's project IDs", () => {
@@ -12,6 +12,21 @@ describe("isCloudProjectId", () => {
     it("refuses what is not one", () => {
         for (const id of ["", "short", "Upper-Case-1", "1starts-with-digit", "ends-with-hyphen-", "has_underscore", "has space1", "x".repeat(31)]) {
             expect(isCloudProjectId(id), id).toBe(false);
+        }
+    });
+});
+
+describe("routeChosenByHand", () => {
+    it("is true for a key, Google Cloud credentials or a project, as an object or a JSON string", () => {
+        for (const name of ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"]) {
+            expect(routeChosenByHand({ [name]: "x" }), name).toBe(true);
+            expect(routeChosenByHand(JSON.stringify({ [name]: "x" })), name).toBe(true);
+        }
+    });
+
+    it("is false for nothing, an empty value, a location alone, or what is not an environment", () => {
+        for (const env of [undefined, null, {}, { GEMINI_API_KEY: " " }, { GOOGLE_CLOUD_LOCATION: "global" }, "not json", "[]", 7]) {
+            expect(routeChosenByHand(env), JSON.stringify(env)).toBe(false);
         }
     });
 });
