@@ -91,6 +91,38 @@ fn parse_turn_ended(data: &serde_json::Value) -> Option<TurnEnded> {
     })
 }
 
+/// What the last judgement of a pane was run on and used, kept for the decision log.
+#[derive(Clone, Debug, Default)]
+struct JudgeNote {
+    runner: String,
+    model: String,
+    next: String,
+    tokens_in: u64,
+    tokens_out: u64,
+}
+
+/// A decision's outcome as the decision log words it.
+fn outcome_of(action: SupervisorAction) -> &'static str {
+    match action {
+        SupervisorAction::Continued => "sent",
+        SupervisorAction::Paused => "blocked",
+        SupervisorAction::Done => "done",
+        SupervisorAction::Waited => "waited",
+        SupervisorAction::NoVerdict => "no_verdict",
+        SupervisorAction::ModeSet => "mode_set",
+        SupervisorAction::Stopped => "stopped",
+    }
+}
+
+fn verdict_word(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Continue => "continue",
+        Verdict::Done => "done",
+        Verdict::NeedsUser => "needs_user",
+        Verdict::Blocked => "blocked",
+    }
+}
+
 /// Bound on the turn ends remembered to handle each once.
 const SEEN_MAX: usize = 1024;
 
@@ -111,6 +143,12 @@ pub struct Supervisor {
     budget: Mutex<pacing::Budget>,
     /// The fleet-budget notice went out and the budget hasn't had room since: say it once.
     budget_noticed: std::sync::atomic::AtomicBool,
+    /// Each pane's latest completed turn, for the decision log.
+    last_turn: Mutex<HashMap<String, u64>>,
+    /// What each pane's last judgement ran on, for the decision log.
+    judged_by: Mutex<HashMap<String, JudgeNote>>,
+    /// How many of each pane's decisions (`SupervisorState::decisions`) are in the decision log.
+    logged: Mutex<HashMap<String, u64>>,
 }
 
 static INSTANCE: OnceLock<Arc<Supervisor>> = OnceLock::new();
@@ -133,6 +171,9 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         seen: Mutex::default(),
         budget: Mutex::default(),
         budget_noticed: Default::default(),
+        last_turn: Mutex::default(),
+        judged_by: Mutex::default(),
+        logged: Mutex::default(),
     });
     if INSTANCE.set(sup.clone()).is_err() {
         return;
@@ -154,6 +195,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
             if !sup.first_sighting(&end) {
                 continue;
             }
+            sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), end.turn_id);
             let sup = sup.clone();
             tokio::spawn(async move {
                 sup.evaluate(&end.block_id, end.trigger, end.steps, true).await;
@@ -223,11 +265,16 @@ impl Supervisor {
     }
 
     fn state_for(&self, block_id: &str, block: &Block, mode: SupervisorMode, now_ms: u64) -> SupervisorState {
-        let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        runs.get(block_id)
-            .cloned()
-            .or_else(|| SupervisorState::from_meta(&block.meta))
-            .unwrap_or_else(|| SupervisorState::new(mode, now_ms))
+        let state = {
+            let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            runs.get(block_id)
+                .cloned()
+                .or_else(|| SupervisorState::from_meta(&block.meta))
+                .unwrap_or_else(|| SupervisorState::new(mode, now_ms))
+        };
+        // What a state loaded from the pane's meta already holds was logged when it was recorded, before a restart.
+        self.logged.lock().unwrap_or_else(|e| e.into_inner()).entry(block_id.to_string()).or_insert(state.decisions);
+        state
     }
 
     /// Keep `state` and write it to the pane's meta, for Swarm, unless a newer
@@ -248,6 +295,86 @@ impl Supervisor {
         match written {
             Ok(()) => broadcast_block_update(&self.mstore, &self.event_bus, block_id),
             Err(e) => tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not store its state"),
+        }
+        self.log_decision(block_id, state);
+    }
+
+    /// Write the decisions `state` has recorded since the last save to the durable decision log, each once.
+    fn log_decision(&self, block_id: &str, state: &SupervisorState) {
+        let new = {
+            let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
+            let seen = logged.entry(block_id.to_string()).or_insert(state.decisions);
+            let new = state.decisions.saturating_sub(*seen) as usize;
+            *seen = state.decisions;
+            new.min(state.history.len())
+        };
+        let Some(block) = self.block(block_id) else { return };
+        for d in &state.history[state.history.len() - new..] {
+            self.log_one(block_id, &block, state, d);
+        }
+    }
+
+    fn log_one(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision) {
+        let note = if d.verdict.is_some() {
+            self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().unwrap_or_default()
+        } else {
+            JudgeNote::default()
+        };
+        let turn_id = if d.action == SupervisorAction::ModeSet {
+            0
+        } else {
+            self.last_turn.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied().unwrap_or(0)
+        };
+        let row = crate::backend::storage::supervisor_log::SupervisorLogRow {
+            id: 0,
+            at_ms: d.at_ms as i64,
+            agent_id: crate::backend::obj::meta_get_string(&block.meta, "agentId", ""),
+            block_id: block_id.to_string(),
+            turn_id: turn_id as i64,
+            mode: state.mode.as_str().to_string(),
+            outcome: outcome_of(d.action).to_string(),
+            verdict: d.verdict.map(|v| verdict_word(v).to_string()).unwrap_or_default(),
+            reason: d.reason.clone(),
+            next_step: note.next,
+            runner: note.runner,
+            model: note.model,
+            tokens_in: note.tokens_in as i64,
+            tokens_out: note.tokens_out as i64,
+        };
+        if let Err(e) = self.mstore.supervisor_log_add(&row) {
+            tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not write its decision log");
+        }
+    }
+
+    /// What a judgement came to as a verdict (`None` when it gave none), after keeping what ran it for the decision log;
+    /// `None` outright when a newer request took the pane over.
+    fn note_judgement(&self, block_id: &str, outcome: judge::Outcome) -> Option<Option<Judgement>> {
+        let judged = match outcome {
+            judge::Outcome::Superseded => return None,
+            judge::Outcome::Failed | judge::Outcome::NoVerdict => None,
+            judge::Outcome::Judged(j) => Some(j),
+        };
+        let mut notes = self.judged_by.lock().unwrap_or_else(|e| e.into_inner());
+        match &judged {
+            Some(j) => {
+                let note = JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out };
+                notes.insert(block_id.to_string(), note);
+            }
+            None => {
+                notes.remove(block_id);
+            }
+        }
+        Some(judged)
+    }
+
+    /// The pane's recent conversation as the judge reads it: Claude's stream as before, any other harness's record in
+    /// its own shape (`ambient::digest_neutral`).
+    fn read_activity(&self, block: &Block) -> Option<digest::RecentActivity> {
+        let format = crate::backend::obj::meta_get_string(&block.meta, "agentOutputFormat", "");
+        if crate::ambient::digest_neutral::neutral_format(&format) {
+            digest::read_recent_activity_neutral(&self.filestore, &self.mstore, &block.oid)
+        } else {
+            digest::read_recent_activity(&self.filestore, &self.mstore, &block.oid)
         }
     }
 
@@ -305,7 +432,7 @@ impl Supervisor {
         }
         // No readable conversation (none yet, or a hidden memory reinjection):
         // nothing to judge, so the notice the router left to us goes out as usual.
-        let Some(activity) = digest::read_recent_activity(&self.filestore, &self.mstore, block_id) else {
+        let Some(activity) = self.read_activity(&block) else {
             if notify && trigger != Some(TriggerKind::System) {
                 self.notify_finished(block_id, trigger);
             }
@@ -313,7 +440,7 @@ impl Supervisor {
         };
         let facts = TurnFacts {
             trigger,
-            steps,
+            steps: observed_steps(steps, &activity),
             ending: activity.ending,
             background_running: self.background_running(block_id),
             reply: fingerprint(&activity.text),
@@ -365,11 +492,7 @@ impl Supervisor {
             outcome = judge::judge(&self.mstore, block_id, retry, mode, &activity.text, state.continuations).await;
             generation = retry;
         }
-        let judged: Option<Judgement> = match outcome {
-            judge::Outcome::Superseded => return,
-            judge::Outcome::Failed | judge::Outcome::NoVerdict => None,
-            judge::Outcome::Judged(j) => Some(j),
-        };
+        let Some(judged) = self.note_judgement(block_id, outcome) else { return };
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.
         if !self.is_current(block_id, generation) {
@@ -566,15 +689,15 @@ impl Supervisor {
             return Err(settings::SWITCHED_OFF.to_string());
         }
         if mode != SupervisorMode::Off && !supports(&block.meta) {
-            return Err("the Supervisor works with Claude agents only for now".to_string());
+            return Err("this pane has no agent conversation the Supervisor can read".to_string());
         }
         let now_ms = agentmux_common::time::now_ms_u64();
         // A newer request: an evaluation in flight for the pane gives way
         // without saving, so this never waits behind a judgement.
         self.next_generation(block_id);
 
-        let history = self.state_for(block_id, &block, mode, now_ms).history;
-        let mut state = SupervisorState { history, ..SupervisorState::new(mode, now_ms) };
+        let before = self.state_for(block_id, &block, mode, now_ms);
+        let mut state = SupervisorState { history: before.history, decisions: before.decisions, ..SupervisorState::new(mode, now_ms) };
         let label = match mode {
             SupervisorMode::Off => "Turned off.",
             SupervisorMode::Steady => "Set to Steady.",
@@ -600,6 +723,7 @@ impl Supervisor {
                 Ok(())
             })
             .map_err(|e| e.to_string())?;
+        self.log_decision(block_id, &state);
         self.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), state);
         broadcast_block_update(&self.mstore, &self.event_bus, block_id);
 
@@ -613,6 +737,13 @@ impl Supervisor {
 }
 
 const STOPPED_BY_USER: &str = "You stopped it; it waits for your next message.";
+
+/// The model calls in the turn: the count its controller reported, or, for a harness that reports none (the ACP ones),
+/// one more than the tool calls the transcript shows, so a turn that used tools is not mistaken for one that made no
+/// progress.
+pub(super) fn observed_steps(reported: u32, activity: &digest::RecentActivity) -> u32 {
+    if reported > 0 { reported } else { activity.tool_calls_in_last_turn() + 1 }
+}
 
 /// Started by something other than the user or the Supervisor: another agent,
 /// a service, a schedule, a background task. The router's notice rule
@@ -671,5 +802,8 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         seen: Mutex::default(),
         budget: Mutex::default(),
         budget_noticed: Default::default(),
+        last_turn: Mutex::default(),
+        judged_by: Mutex::default(),
+        logged: Mutex::default(),
     })
 }
