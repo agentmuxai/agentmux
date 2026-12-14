@@ -927,6 +927,10 @@ impl Controller for AcpController {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
         super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
+        // A Hermes agent signed in to the Nous Portal, with no model picked, is given Hermes's own default (it sends an empty one).
+        if provider == "hermes" {
+            super::hermes_default_model::at_launch(&cmd, &env_vars);
+        }
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
         let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
