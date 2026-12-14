@@ -38,10 +38,10 @@ const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_secs(6
 #[cfg(test)]
 const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Send one text frame, ending the connection when the peer has not accepted it within
+/// Send one frame, ending the connection when the peer has not accepted it within
 /// [`EGRESS_WRITE_STALL`]. `true` means it was written.
-pub(super) async fn send_text(socket: &mut WebSocket, msg: String, conn_id: &str) -> bool {
-    match tokio::time::timeout(EGRESS_WRITE_STALL, socket.send(Message::Text(msg.into()))).await {
+async fn send_message(socket: &mut WebSocket, msg: Message, conn_id: &str) -> bool {
+    match tokio::time::timeout(EGRESS_WRITE_STALL, socket.send(msg)).await {
         Ok(result) => result.is_ok(),
         Err(_) => {
             tracing::warn!(
@@ -52,6 +52,11 @@ pub(super) async fn send_text(socket: &mut WebSocket, msg: String, conn_id: &str
             false
         }
     }
+}
+
+/// Send one text frame, under the same bound as every other write to the socket.
+pub(super) async fn send_text(socket: &mut WebSocket, msg: String, conn_id: &str) -> bool {
+    send_message(socket, Message::Text(msg.into()), conn_id).await
 }
 
 /// Incoming WebSocket message envelope.
@@ -152,8 +157,9 @@ impl WsConn {
         match msg {
             Some(Ok(Message::Close(_))) | None | Some(Err(_)) => true,
             Some(Ok(Message::Ping(data))) => {
-                let _ = self.socket.send(Message::Pong(data)).await;
-                false
+                // A control frame is still a write: a peer that pings and then stops reading must not
+                // hold the loop either. A failed Pong ends the connection like any other failed write.
+                !send_message(&mut self.socket, Message::Pong(data), &self.conn_id).await
             }
             Some(Ok(Message::Text(text))) => {
                 match handle_incoming_text(&text, &self.engine, &self.state, &mut self.socket, &self.conn_id).await {
