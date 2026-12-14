@@ -397,6 +397,16 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
         Ok(None) => return fail(StatusCode::BAD_REQUEST, "propose the team first"),
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
     };
+    // A proposal made before the map changed describes the old grouping, privacy and folders. The panel does not
+    // show one, but another pane or a direct call could hand it over, so it is refused rather than made.
+    let domains = match plan::read_domains(&data_dir, &plan_id) {
+        Ok(Some(domains)) => domains,
+        Ok(None) => return fail(StatusCode::BAD_REQUEST, "group your work into domains first"),
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    if team.domains_ms != domains.updated_ms {
+        return fail(StatusCode::BAD_REQUEST, "the domain map changed since this team was proposed; propose the team again");
+    }
     let mut ready = match plan::read_ready(&data_dir, &plan_id) {
         Ok(Some(ready)) => ready,
         Ok(None) => create::new_ready(&plan_id, agentmux_common::time::now_ms()),
