@@ -3,7 +3,7 @@
 
 //! The look-alike of Google's metadata server one agent is pointed at (`GCE_METADATA_HOST`): it answers the few
 //! requests Google's credential libraries make, with the account's project, its email and a one-hour access token
-//! AgentMux minted from the key. The agent holds the token and never the key.
+//! AgentMux minted from the key. The agent holds the token and never the key. The same port answers the POST a credentials file made for the launch names as its token address (a random path; the file holds a throwaway key, see `mod.rs`).
 //!
 //! It listens on a loopback port of its own, and answers only what a metadata server does: a request must carry
 //! `Metadata-Flavor: Google`, name the loopback address as its host, and not come through a proxy (the checks
@@ -38,6 +38,9 @@ pub struct Minter {
     http: reqwest::Client,
     cached: tokio::sync::Mutex<Option<Cached>>,
     stopped: AtomicBool,
+    /// Random, in the address of the token endpoint the agent's credentials file names: another process on this computer that
+    /// does not hold the file does not know where to ask.
+    nonce: String,
 }
 
 fn now() -> u64 {
@@ -48,7 +51,10 @@ impl Minter {
     /// A minter for `account`, exchanging its assertions at `token_uri`.
     pub fn new(account: ServiceAccount, token_uri: &str) -> Arc<Self> {
         let http = crate::http_client::client_with(|b| b.timeout(Duration::from_secs(20)));
-        Arc::new(Self { account, token_uri: token_uri.to_string(), http, cached: tokio::sync::Mutex::new(None), stopped: AtomicBool::new(false) })
+        let mut random = [0u8; 16];
+        // A failed generator leaves zeros, a path anyone could guess: no token is served on it (`handle_request`).
+        let nonce: String = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random).map(|_| random.iter().map(|b| format!("{b:02x}")).collect()).unwrap_or_default();
+        Arc::new(Self { account, token_uri: token_uri.to_string(), http, cached: tokio::sync::Mutex::new(None), stopped: AtomicBool::new(false), nonce })
     }
 
     pub fn account(&self) -> &ServiceAccount {
@@ -92,11 +98,34 @@ impl Minter {
     }
 }
 
-/// A running look-alike. Dropping it ends it.
+/// A running look-alike. Dropping it ends it, and removes the files made for it.
 pub struct Running {
     minter: Arc<Minter>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     pub addr: SocketAddr,
+    files: Vec<std::path::PathBuf>,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Running").field("addr", &self.addr).finish_non_exhaustive()
+    }
+}
+
+impl Running {
+    /// The address a credentials file names as its token address: where a service account's assertion is exchanged for a token.
+    pub fn token_uri(&self) -> String {
+        format!("http://{}/{}/token", self.addr, self.minter.nonce)
+    }
+
+    pub fn account(&self) -> &ServiceAccount {
+        self.minter.account()
+    }
+
+    /// Removes `file` when this ends.
+    pub fn remove_on_drop(&mut self, file: std::path::PathBuf) {
+        self.files.push(file);
+    }
 }
 
 impl Drop for Running {
@@ -104,6 +133,9 @@ impl Drop for Running {
         self.minter.stop();
         if let Some(tx) = self.stop.take() {
             let _ = tx.send(());
+        }
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
         }
     }
 }
@@ -125,7 +157,7 @@ pub fn start(minter: Arc<Minter>) -> Result<Running, String> {
             tracing::debug!(error = %e, "the Vertex token endpoint ended");
         }
     });
-    Ok(Running { minter, stop: Some(stop), addr })
+    Ok(Running { minter, stop: Some(stop), addr, files: Vec::new() })
 }
 
 type Reply = (StatusCode, [(header::HeaderName, HeaderValue); 3], String);
@@ -152,10 +184,16 @@ fn is_metadata_request(headers: &HeaderMap) -> bool {
 }
 
 async fn handle_request(axum::extract::State(minter): axum::extract::State<Arc<Minter>>, method: Method, uri: Uri, headers: HeaderMap) -> Response {
+    let path = uri.path().trim_end_matches('/');
+    // Google's token endpoint, as the agent's credentials file names it: a service account's assertion (not read: the key that
+    // signed it is a throwaway) is answered with a token. Its address holds the random part and nothing else asks for it.
+    if method == Method::POST && !minter.nonce.is_empty() && path == format!("/{}/token", minter.nonce) {
+        let local = headers.get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(|h| h.starts_with("127.0.0.1:"));
+        return if local && !minter.stopped.load(Ordering::SeqCst) { token_reply(&minter).await } else { text(StatusCode::FORBIDDEN, "") };
+    }
     if !matches!(method, Method::GET | Method::HEAD) {
         return text(StatusCode::METHOD_NOT_ALLOWED, "");
     }
-    let path = uri.path().trim_end_matches('/');
     // The ping a library makes to see whether it is on Google Cloud.
     if path.is_empty() {
         return text(StatusCode::OK, "ok");
@@ -260,6 +298,26 @@ mod tests {
         assert_eq!(seen.load(Ordering::SeqCst), 1);
         let (_, scopes) = get(&run, "/computeMetadata/v1/instance/service-accounts/default/scopes").await;
         assert_eq!(scopes.trim(), SCOPE);
+    }
+
+    #[tokio::test]
+    async fn the_token_address_in_the_credentials_file_answers_a_post_and_nothing_else_does() {
+        let (run, seen) = serving(false).await;
+        let uri = run.token_uri();
+        let post = reqwest::Client::new().post(&uri).form(&[("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", "signed-by-a-throwaway")]).send().await.unwrap();
+        assert_eq!(post.status().as_u16(), 200);
+        let body: serde_json::Value = post.json().await.unwrap();
+        assert_eq!((body["access_token"].as_str(), body["token_type"].as_str()), (Some("tok-1"), Some("Bearer")));
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+        // Another address, a GET on this one, and a stopped server get no token.
+        let other = format!("http://{}/not-the-nonce/token", run.addr);
+        assert_eq!(reqwest::Client::new().post(&other).send().await.unwrap().status().as_u16(), 405);
+        assert_eq!(reqwest::Client::new().get(&uri).send().await.unwrap().status().as_u16(), 404);
+        let (minter, addr) = (run.minter.clone(), run.addr);
+        drop(run);
+        assert!(minter.stopped.load(Ordering::SeqCst));
+        let after = reqwest::Client::new().post(format!("http://{addr}{}", uri.trim_start_matches(&format!("http://{addr}")))).send().await;
+        assert!(after.map(|r| r.status().as_u16() != 200).unwrap_or(true));
     }
 
     #[tokio::test]

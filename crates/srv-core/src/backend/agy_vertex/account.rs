@@ -70,6 +70,15 @@ impl ServiceAccount {
     }
 }
 
+/// The PEM of a 2048-bit RSA key that protects nothing: it is public, in this source, and belongs to no account. The credentials file an
+/// agent is given (`mod.rs`) names it, because Google's libraries want a key in a service account file to sign with; the token endpoint
+/// the file points at takes any assertion, so the key opens nothing. Put together here from its base64 so the source holds no PEM block.
+pub fn stub_key_pem() -> String {
+    let body = include_str!("stub_key.b64").trim();
+    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap_or_default()).collect();
+    format!("-----BEGIN {k}-----\n{}\n-----END {k}-----\n", lines.join("\n"), k = "PRIVATE KEY")
+}
+
 /// A Google Cloud project id: lowercase letters, digits and dashes, as `GOOGLE_CLOUD_PROJECT` is written in an agent's environment.
 fn project_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -91,24 +100,12 @@ fn key_from_pem(pem: &str) -> Result<RsaKeyPair, String> {
 pub(super) mod tests {
     use super::*;
 
-    /// The PEM of a 2048-bit RSA key made for these tests only (it protects nothing), put together here from its base64 so the
-    /// source holds no PEM block.
-    pub fn test_key_pem() -> String {
-        let body = include_str!("test_key.b64").trim();
-        let lines: Vec<&str> = body.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
-        format!("-----BEGIN {k}-----
-{}
------END {k}-----
-", lines.join("
-"), k = "PRIVATE KEY")
-    }
-
     pub fn key_file(kind: &str, project: &str) -> String {
         json!({
             "type": kind,
             "project_id": project,
             "private_key_id": "kid-1",
-            "private_key": test_key_pem(),
+            "private_key": stub_key_pem(),
             "client_email": format!("agy-vertex@{project}.iam.gserviceaccount.com"),
             "token_uri": TOKEN_URI,
         })

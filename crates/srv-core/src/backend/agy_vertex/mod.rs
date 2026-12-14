@@ -6,11 +6,14 @@
 //!
 //! The person writes one line in My Agents, `AGY_VERTEX_CREDENTIALS_ENTRY=vault:<entry id>`: an api-key entry whose
 //! value is a service account key file (JSON, `type` `service_account`). At launch AgentMux reads the key itself,
-//! mints one-hour access tokens from it, and serves them from a metadata-server look-alike on a loopback port of
-//! the agent's own (`server.rs`), named to the harness by `GCE_METADATA_HOST`. agy's credential chain asks the metadata
-//! server for the project and a token, so the agent holds the token for an hour at a time and never the key: not in its
-//! environment, a file, a transcript or an error. An agent whose own tools call Google read the same metadata server,
-//! so they have the account's role and nothing more (the role is Agent Platform User and no other).
+//! mints one-hour access tokens from it, and serves them on a loopback port of the agent's own (`server.rs`): as a
+//! metadata-server look-alike (`GCE_METADATA_HOST`), and as the token address of a credentials file made for the launch
+//! (`GOOGLE_APPLICATION_CREDENTIALS`). The file has the account's email and project and a throwaway key that belongs to no
+//! account (`account::stub_key_pem`): it is there because Google's libraries read that variable first, then the file
+//! `gcloud auth application-default login` left in the person's own folder, and only then the metadata server, so
+//! without it the agent could quietly run as the person. The agent holds a token for an hour at a time and never the
+//! key: not in its environment, a file, a transcript or an error. An agent whose own tools call Google get the same
+//! tokens, so they have the account's role and nothing more (the role is Agent Platform User and no other).
 //!
 //! The key is the Vault's, and a use of it is recorded under the agent's name. The look-alike lives as long as the
 //! agent's process: it ends when the agent stops or starts again. A key that cannot be used stops the launch with the
@@ -46,7 +49,10 @@ pub fn at_launch(
     let account = account_of(&entry, block_id, env, mstore, identity_store).map_err(|why| not_started(&why))?;
     let (project, email) = (account.project_id.clone(), account.client_email.clone());
     let running = server::start(server::Minter::new(account, TOKEN_URI)).map_err(|why| not_started(&why))?;
-    point_env(env, running.addr, &project);
+    let mut running = running;
+    let file = write_credentials_file(&running, block_id).map_err(|why| not_started(&why))?;
+    running.remove_on_drop(file.clone());
+    point_env(env, running.addr, &project, &file);
     tracing::info!(block_id, account = %email, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
 }
@@ -79,15 +85,58 @@ fn account_of(entry: &str, block_id: &str, env: &HashMap<String, String>, mstore
     ServiceAccount::parse(&json).map_err(|why| format!("the entry's key file is not usable: {why}"))
 }
 
+/// The credentials file of this launch: a service account file (the account's own email and project) whose key is the throwaway of
+/// `account::stub_key_pem` and whose token address is the endpoint serving this agent. It holds no secret of the account, and is
+/// readable by the user alone; it is removed when the endpoint ends.
+fn credentials_json(running: &server::Running) -> String {
+    let account = running.account();
+    serde_json::json!({
+        "type": "service_account",
+        "project_id": account.project_id,
+        "private_key_id": "agentmux-local",
+        "private_key": account::stub_key_pem(),
+        "client_email": account.client_email,
+        "client_id": "0",
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": running.token_uri(),
+        "universe_domain": "googleapis.com",
+    })
+    .to_string()
+}
+
+/// Writes [`credentials_json`] under AgentMux's data folder, in a folder named by the agent's block.
+fn write_credentials_file(running: &server::Running, block_id: &str) -> Result<std::path::PathBuf, String> {
+    let name: String = block_id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
+    if name.is_empty() {
+        return Err("no agent id to name its credentials folder by".to_string());
+    }
+    let dir = crate::backend::base::get_mux_data_dir().join("agy-vertex").join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("its credentials folder could not be made ({e})"))?;
+    let file = dir.join("credentials.json");
+    write_private(&file, &credentials_json(running)).map_err(|e| format!("its credentials file could not be written ({e})"))?;
+    Ok(file)
+}
+
+/// `text` in `file`, readable by the user alone where the system has such a thing.
+fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(text.as_bytes())
+}
+
 /// Points the launch at the look-alike on `addr`, and at Vertex in the account's project (the lines of a hand-chosen
 /// route are kept as the person wrote them).
-fn point_env(env: &mut HashMap<String, String>, addr: std::net::SocketAddr, project: &str) {
+fn point_env(env: &mut HashMap<String, String>, addr: std::net::SocketAddr, project: &str, credentials: &std::path::Path) {
     let host = addr.to_string();
     env.insert("GCE_METADATA_HOST".to_string(), host.clone());
     env.insert("GCE_METADATA_IP".to_string(), host);
-    // A credentials file would be read before the metadata server: none is left for the agent. Emptied, not absent: the child
-    // would inherit srv's own copy of an absent name, and the launch takes an emptied credential out of the child.
-    env.insert("GOOGLE_APPLICATION_CREDENTIALS".to_string(), String::new());
+    // The file ahead of the person's own: Google's libraries read `GOOGLE_APPLICATION_CREDENTIALS` first, then the file `gcloud auth
+    // application-default login` left in the person's own folder, then the metadata server. Naming the agent's file here is what
+    // keeps the agent from quietly running as someone else (whatever srv's own environment holds is replaced).
+    env.insert("GOOGLE_APPLICATION_CREDENTIALS".to_string(), credentials.to_string_lossy().into_owned());
     for (name, value) in [("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", project), ("GOOGLE_CLOUD_QUOTA_PROJECT", project), ("GOOGLE_CLOUD_LOCATION", "global")] {
         env.entry(name.to_string()).or_insert_with(|| value.to_string());
     }
@@ -132,16 +181,41 @@ mod tests {
         assert!(!env.contains_key("GCE_METADATA_HOST"), "no route is half set up");
     }
 
+    #[tokio::test]
+    async fn the_credentials_file_names_the_endpoint_and_holds_nothing_of_the_account() {
+        let account = ServiceAccount::parse(&account::tests::key_file("service_account", "proj-1")).unwrap();
+        let running = server::start(server::Minter::new(account, TOKEN_URI)).unwrap();
+        let text = credentials_json(&running);
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(file["type"], "service_account");
+        assert_eq!(file["token_uri"], running.token_uri().as_str());
+        assert_eq!((file["project_id"].as_str(), file["client_email"].as_str()), (Some("proj-1"), Some("agy-vertex@proj-1.iam.gserviceaccount.com")));
+        assert_eq!(file["private_key_id"], "agentmux-local", "not the account's key id");
+        assert!(!text.contains("kid-1"), "no id of the account's key");
+        // It is written readable by the user alone, and is gone when the endpoint ends.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.json");
+        write_private(&path, &text).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+        let mut running = running;
+        running.remove_on_drop(path.clone());
+        drop(running);
+        assert!(!path.exists());
+    }
+
     #[test]
-    fn the_launch_is_pointed_at_the_look_alike_and_no_credentials_file() {
+    fn the_launch_is_pointed_at_the_look_alike_and_the_agents_own_credentials_file() {
         let mut env = env_of(&[("GOOGLE_APPLICATION_CREDENTIALS", "/some/file.json"), ("GOOGLE_CLOUD_LOCATION", "us-central1")]);
-        point_env(&mut env, "127.0.0.1:4567".parse().unwrap(), "proj-1");
+        let file = std::path::Path::new("/agy/credentials.json");
+        point_env(&mut env, "127.0.0.1:4567".parse().unwrap(), "proj-1", file);
+        assert_eq!(env["GOOGLE_APPLICATION_CREDENTIALS"], file.to_string_lossy(), "the agent's own file, ahead of the person's gcloud one and of srv's");
         assert_eq!(env["GCE_METADATA_HOST"], "127.0.0.1:4567");
         assert_eq!(env["GCE_METADATA_IP"], "127.0.0.1:4567");
-        assert_eq!(env["GOOGLE_APPLICATION_CREDENTIALS"], "", "emptied, so the launch takes it out of the child, whatever srv's own environment holds");
         let mut bare = HashMap::new();
-        point_env(&mut bare, "127.0.0.1:4567".parse().unwrap(), "proj-1");
-        assert_eq!(bare.get("GOOGLE_APPLICATION_CREDENTIALS").map(String::as_str), Some(""), "also when the agent had none");
+        point_env(&mut bare, "127.0.0.1:4567".parse().unwrap(), "proj-1", file);
+        assert_eq!(bare.get("GOOGLE_APPLICATION_CREDENTIALS").map(String::as_str), file.to_str(), "also when the agent had none");
         assert_eq!((env["AGY_ADC_AUTH"].as_str(), env["GOOGLE_CLOUD_PROJECT"].as_str(), env["GOOGLE_CLOUD_QUOTA_PROJECT"].as_str()), ("true", "proj-1", "proj-1"));
         assert_eq!(env["GOOGLE_CLOUD_LOCATION"], "us-central1", "a region the person chose is kept");
     }
