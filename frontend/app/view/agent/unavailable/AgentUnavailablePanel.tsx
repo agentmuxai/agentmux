@@ -13,11 +13,19 @@
  * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
  */
 
-import { Button, CloseButton, Menu, type MenuEntry } from "@/app/element/ui";
+import { Button, CloseButton, Menu, TextInput, type MenuEntry } from "@/app/element/ui";
 import { Show, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { clockTime } from "@/store/muxbus-delivery";
-import { panelTier, splitActions, contentWidth, type AgentUnavailableView, type UnavailableAction, type UnavailableDescriptor } from "./agent-unavailable";
+import {
+    panelTier,
+    splitActions,
+    contentWidth,
+    type AgentUnavailableView,
+    type CloudProjectForm,
+    type UnavailableAction,
+    type UnavailableDescriptor,
+} from "./agent-unavailable";
 import "./AgentUnavailablePanel.scss";
 
 export interface AgentUnavailablePanelProps {
@@ -93,6 +101,49 @@ function PanelWaitingHeld(props: { view: AgentUnavailableView }): JSX.Element {
                 </div>
             </Show>
         </>
+    );
+}
+
+/**
+ * Antigravity's business route: the Google Cloud project to bill, typed here (a Workspace account's own plan is a starter
+ * quota). It sits under the sentence, in the panel, and closes when the project is saved and the agent starts again.
+ */
+function PanelCloudProject(props: { form: CloudProjectForm }): JSX.Element {
+    const [project, setProject] = createSignal("");
+    const submit = (): void => {
+        if (project().trim() && !props.form.busy) props.form.onSubmit(project());
+    };
+    return (
+        <Show when={props.form.open}>
+            <div class="agent-unavailable-cloud" role="group" aria-label={t("unavailable.cloud.label")} data-testid="unavailable-cloud-project">
+                <label class="agent-unavailable-cloud-field">
+                    <span>{t("unavailable.cloud.label")}</span>
+                    <TextInput
+                        autofocus
+                        value={project()}
+                        placeholder={t("unavailable.cloud.placeholder")}
+                        disabled={props.form.busy}
+                        maxlength={40}
+                        spellcheck={false}
+                        onInput={(e) => setProject(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter") submit();
+                            else if (e.key === "Escape") props.form.onCancel();
+                        }}
+                        data-testid="unavailable-cloud-project-input"
+                    />
+                </label>
+                <p class="agent-unavailable-cloud-hint">{t("unavailable.cloud.hint")}</p>
+                <div class="agent-unavailable-cloud-actions">
+                    <Button density="compact" tone="accent" busy={props.form.busy} disabled={!project().trim() || props.form.busy} onClick={submit}>
+                        {t("unavailable.cloud.use")}
+                    </Button>
+                    <Button density="compact" tone="neutral" disabled={props.form.busy} onClick={() => props.form.onCancel()}>
+                        {t("unavailable.cloud.cancel")}
+                    </Button>
+                </div>
+            </div>
+        </Show>
     );
 }
 
@@ -280,6 +331,8 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
                     {props.view.refused}
                 </div>
             </Show>
+
+            <Show when={props.view.cloudProject}>{(form) => <PanelCloudProject form={form()} />}</Show>
 
             <PanelActions
                 view={props.view}

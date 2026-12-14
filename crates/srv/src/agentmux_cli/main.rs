@@ -21,6 +21,7 @@ mod first_run;
 mod logs;
 mod uninstall;
 mod upgrade_apply;
+mod vault_key;
 mod keyring_probe;
 mod launchd_app;
 mod process;
@@ -245,6 +246,9 @@ enum Cmd {
     },
     /// Send a message to another agent, or read the messages waiting for you, through this instance.
     Jekt(jekt::JektArgs),
+    /// Back up the Vault key to a `.vaultkey` file, or restore it from one (the key that unlocks the
+    /// Vault and this machine's sealed keys, including its LAN/WAN identity and pins).
+    VaultKey(vault_key::VaultKeyArgs),
 }
 
 fn main() {
@@ -315,6 +319,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
         Cmd::Jekt(args) => jekt::cmd_jekt(&paths, args),
+        Cmd::VaultKey(args) => vault_key::cmd_vault_key(&paths, &args),
     }
 }
 

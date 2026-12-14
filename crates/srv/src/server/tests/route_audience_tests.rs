@@ -62,7 +62,6 @@ fn what_a_native_agent_can_do_beyond_the_host_is_open() {
         "/api/v1/vault/history",
         "/api/v1/vault/import",
         "/api/v1/vault/import_batch",
-        "/api/v1/vault/lease",
         "/api/v1/vault/merge",
         "/api/v1/vault/share",
         "/api/v1/vault/show",

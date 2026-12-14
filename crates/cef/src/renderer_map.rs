@@ -124,7 +124,8 @@ wrap_render_process_handler! {
             }
         }
 
-        // The browser process answering a query (ipc_query.rs).
+        // The browser process answering a query (ipc_query.rs) or asking for a
+        // liveness ack (client/frontend_stalled.rs).
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
@@ -132,6 +133,13 @@ wrap_render_process_handler! {
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
+            if crate::client::frontend_stalled::renderer_on_message(
+                frame.as_deref(),
+                source_process,
+                message.as_deref(),
+            ) {
+                return 1;
+            }
             crate::ipc_query::renderer::on_process_message_received(
                 browser.as_deref(),
                 frame.as_deref(),

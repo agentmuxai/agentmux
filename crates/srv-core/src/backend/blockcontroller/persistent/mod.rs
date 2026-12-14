@@ -1436,9 +1436,9 @@ impl Controller for PersistentSubprocessController {
         self.get_status_snapshot()
     }
 
-    fn interrupt_turn(&self) -> Result<(), String> {
-        stdout_reader::loop_stop::interrupt_for_cap(self)
-    }
+    fn interrupt_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_cap(self) }
+
+    fn interrupt_stuck_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_supervisor(self) }
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         // No PTY, no raw keystrokes: user messages go through send_message(). The Stop button / Esc sends

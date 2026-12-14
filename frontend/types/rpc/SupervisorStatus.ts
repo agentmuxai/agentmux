@@ -3,4 +3,4 @@
 /**
  * Where a supervised pane stands, as Swarm shows it.
  */
-export type SupervisorStatus = "watching" | "judging" | "waiting" | "continued" | "paused" | "done";
+export type SupervisorStatus = "watching" | "judging" | "waiting" | "continued" | "paused" | "done" | "stuck";

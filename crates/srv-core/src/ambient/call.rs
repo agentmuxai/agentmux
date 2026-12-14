@@ -196,6 +196,33 @@ impl Slot {
             self.purpose.timeout,
         )
         .await;
+        self.finish(result, started, judge)
+    }
+
+    /// [`Slot::run_held`] for a call that is not the CLI's: a model reached over HTTP, which the caller makes with
+    /// [`Slot::cancellation`] and [`Slot::timeout`], so a newer request still cancels it and it has the purpose's time.
+    pub async fn run_held_with(
+        &mut self,
+        call: impl std::future::Future<Output = Result<(String, Option<TokenCounts>), String>>,
+        judge: impl Fn(&str) -> Verdict,
+    ) -> Reply {
+        let started = std::time::Instant::now();
+        let result = call.await;
+        self.finish(result, started, judge)
+    }
+
+    /// Cancelled when a newer request for the same key is admitted.
+    pub fn cancellation(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    /// How long this call may take.
+    pub fn timeout(&self) -> std::time::Duration {
+        self.purpose.timeout
+    }
+
+    /// Record the call's outcome and judge what came back.
+    fn finish(&mut self, result: Result<(String, Option<TokenCounts>), String>, started: std::time::Instant, judge: impl Fn(&str) -> Verdict) -> Reply {
         let timing = Timing { queued_ms: self.queued_ms, run_ms: started.elapsed().as_millis() as u64 };
         self.recorded = true;
         match result {

@@ -48,6 +48,7 @@ mod filled;
 mod form_change;
 pub mod frame_scope;
 pub mod frames;
+pub mod frontend_stalled;
 pub mod hibernation;
 pub mod hidden_choices;
 mod hidden_secrets;
@@ -141,6 +142,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/owned_panes", post(routes::owned_panes))
         .route("/agentmux/browser/dialog_answer", post(routes::dialog_answer))
         .route("/agentmux/browser/renderer_map", post(routes::renderer_map))
+        .route("/agentmux/browser/frontend_stalled", post(frontend_stalled::handle))
         .route("/agentmux/browser/page_probe", post(page_probe::page_probe_route))
         .route("/agentmux/browser/list_shortcuts", post(shortcuts::list_shortcuts))
         .route("/agentmux/browser/run_command", post(shortcuts::run_command))

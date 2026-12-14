@@ -525,6 +525,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
         CREATE TABLE IF NOT EXISTS db_agent_jekt_keys (
             agent_id   TEXT PRIMARY KEY,
             hmac_key   TEXT NOT NULL,
+            -- The key sealed with the Vault key (storage/signing_key_seal.rs), AAD `jekt:<agent_id>`;
+            -- hmac_key is empty for a sealed row. Additive: an older build reads hmac_key only.
+            sealed     BLOB NOT NULL DEFAULT x'',
             created_at INTEGER NOT NULL DEFAULT 0
         );
 
@@ -545,6 +548,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             agent_id    TEXT PRIMARY KEY,
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `lan:<agent_id>`; private_key
+            -- is empty for a sealed row. Additive: an older build reads private_key only.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0
         );
 
@@ -567,6 +573,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
             key_version INTEGER NOT NULL DEFAULT 1,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `wan-legacy:<agent_id>`;
+            -- private_key is empty for a sealed row. Additive.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0
         );
 
@@ -605,6 +614,11 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             id           INTEGER PRIMARY KEY CHECK (id = 1),
             compacted_at INTEGER NOT NULL DEFAULT 0
         );
+        -- The same marker for the pass that seals the signing private keys (storage/signing_key_seal.rs).
+        CREATE TABLE IF NOT EXISTS db_signing_key_seal (
+            id           INTEGER PRIMARY KEY CHECK (id = 1),
+            compacted_at INTEGER NOT NULL DEFAULT 0
+        );
 
         -- v38: names of deleted agents, lowercased -- identity M4a,
         -- SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md §6.5.4. A
@@ -628,6 +642,8 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             uid         TEXT PRIMARY KEY,
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `lan-uid:<uid>`.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0,
             copied_from TEXT NOT NULL DEFAULT ''
         );
@@ -635,6 +651,8 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             uid         TEXT PRIMARY KEY,
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `wan-uid:<uid>`.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0,
             copied_from TEXT NOT NULL DEFAULT ''
         );
@@ -1021,6 +1039,21 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // `token` column is cleared once the boot migration has sealed and verified it. No bump: an
         // older build ignores the column and reads the plaintext rows a failed seal leaves behind.
         "ALTER TABLE db_agent_tokens ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+    ])?;
+    Ok(())
+}
+
+/// The signing private keys sealed with the Vault key (`storage/signing_key_seal.rs`): the plaintext
+/// column is cleared once the boot pass has sealed and verified it. No bump: before a row is sealed an
+/// older build reads the plaintext column and the boot pass leaves a row it could not seal plaintext;
+/// once sealed, a build older than this one reads an empty key, so a downgrade must not run.
+pub(super) fn add_signing_key_columns(conn: &Connection) -> Result<(), StoreError> {
+    apply_additive_columns(conn, [
+        "ALTER TABLE db_agent_jekt_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_lan_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_wan_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_lan_keys_by_uid ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_wan_keys_by_uid ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
     ])?;
     Ok(())
 }

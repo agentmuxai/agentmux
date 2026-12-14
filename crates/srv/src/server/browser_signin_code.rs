@@ -8,8 +8,7 @@
 //! into a code field in the page's own frame, and only if that frame is of exactly the origin the login is saved for
 //! (`browser_api/totp_fill.rs`). The agent is told `typed` or why not: never the seed or the digits.
 //!
-//! No question is asked while the agent holds a lease on the login for that site; otherwise the person is asked each time,
-//! and there is no "Always". A code is typed once for each time step of its period in a pane: a second use in the same step
+//! The person is asked each time (the one-time code of a sign-in is still theirs to allow), and there is no "Always". A code is typed once for each time step of its period in a pane: a second use in the same step
 //! is refused, so a page cannot have the agent type one code twice.
 
 use std::collections::HashMap;
@@ -27,12 +26,10 @@ use super::browser_signin::{noted, NOT_SHARED};
 use super::ui_handlers::err_response;
 use super::AppState;
 use crate::backend::vault::uses::UseRequest;
-use crate::backend::vault::{self, leases, signins, totp};
+use crate::backend::vault::{self, login_tags, signins, totp};
 
 const ANSWER_WAIT: Duration = Duration::from_secs(10 * 60);
 const HOST_WAIT: Duration = Duration::from_secs(30);
-/// How long the pane shows "is signing in" before a code under a lease is typed.
-const NOTICE: Duration = Duration::from_secs(5);
 
 /// The time step of the last code typed for a pane and an entry: a second code in the same step is refused.
 static LAST: LazyLock<Mutex<HashMap<(String, String), u64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -50,7 +47,7 @@ pub(crate) struct Ask<'a> {
     pub reason: &'a str,
 }
 
-/// The login a code is typed for: its site's origin, label, version and the uid a lease or an "Always" would name.
+/// The login a code is typed for: its site's origin, label and version.
 struct Target {
     entry: String,
     origin: String,
@@ -59,7 +56,6 @@ struct Target {
     created: i64,
     /// The login's last change: a change while the person is asked ends the request.
     updated: i64,
-    uid: String,
     shared: bool,
 }
 
@@ -82,13 +78,12 @@ fn site_of_page(own: Vec<String>, page: Option<&str>) -> Vec<String> {
 async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Response> {
     let (store, entry_id, profile, who) = (state.identity_store.clone(), entry.to_string(), a.profile.to_string(), a.agent.to_string());
     let own = super::browser_signin::own_uid(state, a.agent, a.profile);
-    let uid = super::vault_agent_grant::uid_for(state, a.agent, "login").unwrap_or_default();
     // The address the host reads from the page itself, not block meta: a login that lists several sites gets its code for
     // the one the page is on. Unreadable, or not one of the login's own origins: the login's first site, as before.
     let page = super::browser_bypass_routes::page_url(state, a.block_id).await.ok().and_then(|u| agentmux_common::allowed_origins::target_origin(&u));
     let found = tokio::task::spawn_blocking(move || {
         let row = store.vault_get(&entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no sign-in {entry_id}"))?;
-        let origins = site_of_page(leases::own_origins(&row), page.as_deref());
+        let origins = site_of_page(login_tags::own_origins(&row), page.as_deref());
         let offered = signins::offered_for_agent(&store, &profile, &origins, &who, own.as_deref())?;
         let Some((_, origin, user)) = offered.into_iter().find(|(e, _, _)| *e == entry_id) else {
             let unshared = own.as_deref().is_some_and(|uid| signins::unshared_for(&store, &entry_id, &origins, &who, uid));
@@ -96,8 +91,7 @@ async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Re
         };
         let saved = signins::fields_of(&row).get(signins::PROFILE).cloned().unwrap_or_default();
         let shared = saved != profile;
-        let uid = if shared { own.unwrap_or_default() } else { uid };
-        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, updated: row.updated_at, uid, shared })
+        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, updated: row.updated_at, shared })
     })
     .await;
     match found {
@@ -131,18 +125,9 @@ fn question(a: &Ask<'_>, t: &Target) -> UseRequest {
     }
 }
 
-/// The yes: under a lease the notice shows for [`NOTICE`] and nobody pressed Stop, else the person answered the card.
+/// The yes: the person answers the card, and silence is a no: a one-time code is the person's step.
 /// `Ok(true)` when nobody answered it and it went ahead.
 async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Response> {
-    let (store, entry, uid, origin) = (state.identity_store.clone(), t.entry.clone(), t.uid.clone(), t.origin.clone());
-    let leased = !a.incognito && !uid.is_empty() && tokio::task::spawn_blocking(move || leases::holds(&store, &entry, &uid, &origin, agentmux_common::time::now_ms()).is_some()).await.unwrap_or(false);
-    if leased {
-        return match super::browser_signin::notice(state, a.block_id, a.agent, &t.origin, &t.user, "signin", NOTICE).await {
-            Some(true) => Ok(false),
-            Some(false) => Err(refuse(state, a, StatusCode::FORBIDDEN, "the person stopped the sign-in: no code was typed")),
-            None => Err(refuse(state, a, StatusCode::CONFLICT, super::browser_signin::BUSY)),
-        };
-    }
     let headline = format!("{} wants to type a one-time code for {}", a.agent, t.origin);
     let (ended, _) = super::vault_ask::ask(state, a.block_id, question(a, t), ANSWER_WAIT, &headline).await;
     if !ended.allowed() {

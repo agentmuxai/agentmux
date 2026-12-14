@@ -18,7 +18,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
-use crate::backend::move_in::{create, domains, ingest, inventory, plan, stores, team};
+use crate::backend::move_in::{
+    create, domains, dream, environment, ingest, inventory, manifest, plan, stores, team, vault_store,
+};
+use crate::backend::storage::dreams::{state as dstate, verdict, Dream};
+use crate::server::app_api::dream_run;
 use crate::server::AppState;
 
 /// What the panel sends for a dry run. Every field is optional: the panel sends what the person chose, and
@@ -90,9 +94,13 @@ pub(crate) struct TeamEditBody {
 pub(crate) struct CreateBody {
     #[serde(default)]
     plan_id: String,
+    /// The workspace the person's tabs go in, when the panel names it.
+    #[serde(default)]
+    workspace_id: Option<String>,
 }
 
-/// What the panel sends to undo the ready step: the plan, and whether the person keeps the agents it made.
+/// What the panel sends to undo the move-in: the plan, whether the person keeps the agents, and whether the
+/// record is kept as a report.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UndoBody {
@@ -100,6 +108,46 @@ pub(crate) struct UndoBody {
     plan_id: String,
     #[serde(default)]
     keep_agents: bool,
+    #[serde(default)]
+    keep_record: bool,
+}
+
+/// What the panel sends to read or build the dreaming state: the plan, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DreamsBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
+/// What a caller sends to read a plan's progress: the plan, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
+/// What the panel sends to start memory passes: the plan, and one proposed agent or all.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DreamBody {
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default)]
+    proposed_id: String,
+}
+
+/// What the panel sends to decide about a pass: apply, reject, or undo (revert) it.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DreamActionBody {
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default)]
+    proposed_id: String,
+    #[serde(default)]
+    action: String,
 }
 
 fn fail(status: StatusCode, why: &str) -> Response {
@@ -113,8 +161,11 @@ static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// while a create is still making them.
 static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// One dreaming record at a time: estimating, queueing and deciding a pass read and write the plan's record.
+static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The plan a call is about, checked as one this build wrote.
-fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
+pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
     let plan_id = if asked.trim().is_empty() {
         plan::last_plan_id(data_dir).ok_or("there is no dry run to use; run one first")?
     } else {
@@ -198,6 +249,10 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
     }
 }
 
+/// One import at a time per host: a manual import, an ongoing-mode poll and undo all take this lock, so they
+/// cannot interleave their reads and writes of a plan's checkpoint, withheld secrets or Vault request list.
+pub(crate) static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The import: every parsed session of a plan into its tool's zone in the history store (§7). Off the async
 /// runtime, so a long import does not stall the server; a session that fails is named in the report and the
 /// rest carry on.
@@ -210,11 +265,8 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // The shared transcript store is the one agent history is read from; the per-channel store is only a
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let _import = IMPORT_LOCK.lock().await;
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        // One import at a time: two panels writing the same tool's zone together would each see a partial
-        // view of what the other wrote.
-        static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _import = IMPORT.lock().map_err(|_| "an import is already running; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
         } else {
@@ -224,6 +276,8 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
         let report = ingest::run(&fs, &inventory, &data_dir)?;
         plan::write_ingest_report(&data_dir, &plan_id, &report)
             .map_err(|e| format!("the import report could not be written: {e}"))?;
+        let _ = manifest::refresh(&data_dir, &plan_id, agentmux_common::time::now_ms());
+        let _ = vault_store::sync_plan(&data_dir, &plan_id);
         Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
     })
     .await;
@@ -436,7 +490,21 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
             Err(reason) => failed.push(create::CreateFailure { proposed_id: proposed.id.clone(), name: proposed.name.clone(), reason }),
         }
     }
-    Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "created": created, "failed": failed })).into_response()
+    let now = agentmux_common::time::now_ms();
+    let (environment, environment_notes) =
+        super::move_in_ready::build(&state, &data_dir, &plan_id, &ready, body.workspace_id.as_deref()).await;
+    let _ = manifest::refresh(&data_dir, &plan_id, now);
+    let _ = vault_store::sync_plan(&data_dir, &plan_id);
+    Json(json!({
+        "ok": true,
+        "planId": plan_id,
+        "ready": ready,
+        "created": created,
+        "failed": failed,
+        "environment": environment,
+        "environmentNotes": environment_notes,
+    }))
+    .into_response()
 }
 
 /// Put one made agent in the record and write it, before the next agent is made. The record is what undo reads,
@@ -450,7 +518,7 @@ async fn record_agent(
     create::record(ready, agent.clone());
     if let Err(e) = plan::write_ready(data_dir, ready) {
         create::forget(ready, &agent.proposed_id);
-        return match remove_agent(state, &agent).await {
+        return match super::move_in_undo::remove_agent(state, &agent).await {
             Ok(()) => Err(format!("it was not recorded, so it was removed: {e}")),
             Err(back) => {
                 // It could not be taken back either: keep it in the record and try once more, so undo can name it.
@@ -481,9 +549,300 @@ async fn make_agent(state: &AppState, proposed: &team::ProposedAgent, moved_in: 
     }
 }
 
-/// Undo the ready step (§16): stop and remove the agents it made, take back a folder it made when the folder is
-/// empty, and keep the record as undone. Keeping the agents forgets the record only. A removal that fails keeps
-/// the record, so undo can be run again instead of forgetting what is still there.
+/// What an estimate was made with: the plan's dreaming state, the Dreams route settings and whether the plan allowed
+/// a model pass.
+struct DreamSetup {
+    state: dream::State,
+    settings: dream_run::Settings,
+    priced: bool,
+    consent_model: bool,
+}
+
+/// The dreaming record for a plan, built or rebuilt from its created agents and the imported store, and written.
+async fn ensure_dreaming(state: &AppState, data_dir: &Path, plan_id: &str) -> Result<DreamSetup, String> {
+    let inventory = plan::read(data_dir, plan_id).ok_or("the plan could not be read")?;
+    let ready = plan::read_ready(data_dir, plan_id)?.ok_or("create the approved agents first")?;
+    let domains = plan::read_domains(data_dir, plan_id)?;
+    let checkpoint = ingest::read_checkpoint(data_dir, plan_id)?;
+    let existing = plan::read_dreaming(data_dir, plan_id)?;
+    let settings = dream_run::settings(state);
+    let price = dream_run::price_for(&settings);
+    let priced = price.is_some();
+    let max_input_tokens = settings.max_tokens;
+    let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let pid = plan_id.to_string();
+    let now = agentmux_common::time::now_ms();
+    let built = tokio::task::spawn_blocking(move || {
+        dream::build_state(&pid, &ready, domains.as_ref(), &checkpoint, &fs, price, max_input_tokens, now, existing.as_ref())
+    })
+    .await
+    .map_err(|e| format!("the dreaming estimate failed: {e}"))?;
+    plan::write_dreaming(data_dir, &built).map_err(|e| format!("the dreaming record could not be written: {e}"))?;
+    Ok(DreamSetup { state: built, settings, priced, consent_model: inventory.consent.model })
+}
+
+fn route_json(settings: &dream_run::Settings, priced: bool) -> Value {
+    let via = match settings.via {
+        dream_run::Via::Bedrock => "bedrock",
+        dream_run::Via::Cli => "cli",
+    };
+    json!({ "via": via, "model": settings.model, "priced": priced })
+}
+
+/// Why a job may not start a pass now, as the panel shows it.
+fn job_block_reason(state: &AppState, job: &dream::Job) -> Option<String> {
+    if job.private {
+        return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
+    }
+    if job.sessions.is_empty() {
+        return Some("none of this agent's sessions are in the import yet".to_string());
+    }
+    let id = job.dream_id.as_ref()?;
+    let dream = state.id_store.dream_get(id).ok().flatten()?;
+    match dream.state.as_str() {
+        dstate::QUEUED | dstate::RUNNING | dstate::CHECKING => Some(format!("a pass is already {}", dream.state)),
+        dstate::READY => Some("this pass is waiting for review; apply or reject it first".to_string()),
+        _ => None,
+    }
+}
+
+/// One pass's operations and check counts, for the panel's "view memory".
+fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
+    let undone = state.id_store.dream_undone(&dream.id).unwrap_or_default();
+    let ops: Vec<Value> = state
+        .id_store
+        .dream_ops(&dream.id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|op| {
+            let flags: Vec<String> = serde_json::from_str(&op.flags).unwrap_or_default();
+            let applied = !op.applied_version_id.is_empty() && !undone.contains(&op.id);
+            json!({ "op": op.op, "file": op.filename, "reason": op.reason, "flags": flags, "applied": applied })
+        })
+        .collect();
+    let checks = state.id_store.dream_checks(&dream.id).unwrap_or_default();
+    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted).count();
+    (ops, json!({ "approved": count(verdict::APPROVED), "refused": count(verdict::REFUSED), "unchecked": count(verdict::UNCHECKED) }))
+}
+
+/// One job with its latest pass, as the panel reads it.
+fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
+    let dream = job.dream_id.as_ref().and_then(|id| state.id_store.dream_get(id).ok().flatten());
+    let status = dream.as_ref().map(|d| d.state.as_str()).unwrap_or("idle");
+    let block = job_block_reason(state, job);
+    let no_consent = !consent_model && !job.private && !job.sessions.is_empty();
+    let reason = if no_consent {
+        Some("model use was not turned on for this dry run; run the dry run again with it on".to_string())
+    } else {
+        block.clone()
+    };
+    let (ops, checks) = dream.as_ref().map(|d| dream_detail(state, d)).unwrap_or((Vec::new(), json!({})));
+    json!({
+        "proposedId": job.proposed_id,
+        "domainId": job.domain_id,
+        "agentName": job.agent_name,
+        "agentId": job.agent_id,
+        "workspace": job.workspace,
+        "private": job.private,
+        "sessions": job.sessions.len(),
+        "missingSessions": job.missing_sessions,
+        "estimate": job.estimate,
+        "dreamId": job.dream_id,
+        "state": status,
+        "holdReason": dream.as_ref().map(|d| d.hold_reason.clone()).unwrap_or_default(),
+        "error": dream.as_ref().map(|d| d.error.clone()).unwrap_or_default(),
+        "model": dream.as_ref().map(|d| d.model.clone()).unwrap_or_default(),
+        "inputTokens": dream.as_ref().map(|d| d.input_tokens).unwrap_or(0),
+        "outputTokens": dream.as_ref().map(|d| d.output_tokens).unwrap_or(0),
+        "costUsd": dream.as_ref().filter(|d| d.cost_known).map(|d| d.cost_usd),
+        "capsHit": dream.as_ref().and_then(|d| serde_json::from_str::<Value>(&d.caps_hit).ok()).unwrap_or_else(|| json!([])),
+        "ops": ops,
+        "checks": checks,
+        "reason": reason,
+        "canRun": consent_model && block.is_none(),
+        "canApply": dream.as_ref().is_some_and(|d| d.state == dstate::READY),
+        "canRevert": dream.as_ref().is_some_and(|d| dstate::is_applied(&d.state)),
+    })
+}
+
+fn live_dreaming_json(state: &AppState, data: &dream::State, consent_model: bool, settings: &dream_run::Settings, priced: bool) -> Value {
+    let jobs: Vec<Value> = data.jobs.iter().map(|job| job_json(state, job, consent_model)).collect();
+    json!({
+        "version": data.version,
+        "planId": data.plan_id,
+        "updatedMs": data.updated_ms,
+        "route": route_json(settings, priced),
+        "jobs": jobs,
+    })
+}
+
+/// The dreaming state for the plan (§10): built or refreshed from its created agents, with the estimate for each pass
+/// and the latest pass's outcome. Reads the imported store to estimate, so it runs off the async runtime.
+pub(crate) async fn handle_dreams(state: State<AppState>, Json(body): Json<DreamsBody>) -> Response {
+    let _dreaming = DREAMING_LOCK.lock().await;
+    let data_dir = get_mux_data_dir();
+    let plan_id = match plan_id_of(&data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    match plan::read_ready(&data_dir, &plan_id) {
+        Ok(Some(ready)) if ready.undone_ms.is_some() => {
+            return Json(json!({ "ok": true, "planId": plan_id, "dreaming": null })).into_response();
+        }
+        Ok(Some(_)) => {}
+        Ok(None) => return fail(StatusCode::BAD_REQUEST, "create the approved agents first"),
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    }
+    match ensure_dreaming(&state, &data_dir, &plan_id).await {
+        Ok(setup) => {
+            if dream_run::has_queued_move_in(&state) {
+                let st: AppState = (*state).clone();
+                tokio::spawn(async move { dream_run::run_move_in_queue(&st).await });
+            }
+            let dreaming = live_dreaming_json(&state, &setup.state, setup.consent_model, &setup.settings, setup.priced);
+            Json(json!({ "ok": true, "planId": plan_id, "dreaming": dreaming })).into_response()
+        }
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+/// Queue a memory pass for one created agent or all of them (§10), then run the queued passes in the background so
+/// the panel can watch them. Nothing is sent unless the plan's dry run allowed model use; a private domain is
+/// refused with its reason.
+pub(crate) async fn handle_dream(state: State<AppState>, Json(body): Json<DreamBody>) -> Response {
+    let _dreaming = DREAMING_LOCK.lock().await;
+    let data_dir = get_mux_data_dir();
+    let plan_id = match plan_id_of(&data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    match plan::read_ready(&data_dir, &plan_id) {
+        Ok(Some(ready)) if ready.undone_ms.is_none() => {}
+        Ok(Some(_)) => return fail(StatusCode::BAD_REQUEST, "this move-in was undone; run a new dry run to move in again"),
+        Ok(None) => return fail(StatusCode::BAD_REQUEST, "create the approved agents first"),
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    }
+    let mut setup = match ensure_dreaming(&state, &data_dir, &plan_id).await {
+        Ok(setup) => setup,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    if !setup.consent_model {
+        return fail(StatusCode::BAD_REQUEST, "model use was not turned on for this dry run; run the dry run again with it on");
+    }
+    let wanted = body.proposed_id.trim().to_string();
+    if !wanted.is_empty() && !setup.state.jobs.iter().any(|job| job.proposed_id == wanted) {
+        return fail(StatusCode::BAD_REQUEST, &format!("no proposed agent {wanted} for this plan"));
+    }
+    let plan_id = setup.state.plan_id.clone();
+    let now = agentmux_common::time::now_ms();
+    let mut started = Vec::new();
+    let mut skipped = Vec::new();
+    let mut touched = false;
+    for job in &mut setup.state.jobs {
+        if !wanted.is_empty() && job.proposed_id != wanted {
+            continue;
+        }
+        if let Some(reason) = job_block_reason(&state, job) {
+            if wanted.is_empty() {
+                skipped.push(json!({ "proposedId": job.proposed_id, "name": job.agent_name, "reason": reason }));
+                continue;
+            }
+            return fail(StatusCode::BAD_REQUEST, &reason);
+        }
+        let scope = dream::scope_of(&plan_id, job);
+        let scope_json = match serde_json::to_string(&scope) {
+            Ok(text) => text,
+            Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the pass scope could not be written: {e}")),
+        };
+        match dream_run::queue_dream_scoped(
+            &state,
+            &job.agent_id,
+            crate::backend::storage::dreams::trigger::PERSON,
+            &scope_json,
+            now,
+        ) {
+            Ok(id) => {
+                started.push(json!({ "proposedId": job.proposed_id, "name": job.agent_name, "dreamId": id }));
+                job.dream_id = Some(id);
+                job.updated_ms = now;
+                touched = true;
+            }
+            Err(e) => {
+                if wanted.is_empty() {
+                    skipped.push(json!({ "proposedId": job.proposed_id, "name": job.agent_name, "reason": e }));
+                } else {
+                    return fail(StatusCode::BAD_REQUEST, &e);
+                }
+            }
+        }
+    }
+    if started.is_empty() && skipped.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "there are no created agents to dream for");
+    }
+    if touched {
+        if let Err(e) = plan::write_dreaming(&data_dir, &setup.state) {
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the passes were queued but the record could not be written: {e}"));
+        }
+        let st: AppState = (*state).clone();
+        tokio::spawn(async move { dream_run::run_move_in_queue(&st).await });
+    }
+    let dreaming = live_dreaming_json(&state, &setup.state, setup.consent_model, &setup.settings, setup.priced);
+    Json(json!({ "ok": true, "planId": plan_id, "started": started, "skipped": skipped, "dreaming": dreaming })).into_response()
+}
+
+fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
+    serde_json::from_str::<dream::Scope>(&dream.scope)
+        .is_ok_and(|scope| scope.plan_id == plan_id && scope.proposed_id == proposed_id)
+}
+
+/// Apply, reject or undo a Move in memory pass from the panel. Only a pass scoped to this plan and agent is decided
+/// this way; the decision is recorded as the person's, as in the Memory pane.
+pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json<DreamActionBody>) -> Response {
+    let _dreaming = DREAMING_LOCK.lock().await;
+    let data_dir = get_mux_data_dir();
+    let plan_id = match plan_id_of(&data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let dreaming = match plan::read_dreaming(&data_dir, &plan_id) {
+        Ok(Some(dreaming)) => dreaming,
+        Ok(None) => return fail(StatusCode::BAD_REQUEST, "there are no memory passes for this plan"),
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let wanted = body.proposed_id.trim().to_string();
+    let Some(job) = dreaming.jobs.iter().find(|job| job.proposed_id == wanted) else {
+        return fail(StatusCode::BAD_REQUEST, &format!("no proposed agent {wanted} for this plan"));
+    };
+    let Some(dream_id) = job.dream_id.clone() else {
+        return fail(StatusCode::BAD_REQUEST, "there is no pass to decide about");
+    };
+    let dream = match state.id_store.dream_get(&dream_id) {
+        Ok(Some(dream)) => dream,
+        Ok(None) => return fail(StatusCode::BAD_REQUEST, "the pass is no longer in the record"),
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the pass could not be read: {e}")),
+    };
+    if !dream_belongs(&dream, &plan_id, &wanted) {
+        return fail(StatusCode::BAD_REQUEST, "that pass is not this move-in's");
+    }
+    let now = agentmux_common::time::now_ms();
+    let decided = match body.action.trim() {
+        "apply" => super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now).map(|_| ()),
+        "reject" => super::app_api::dream_exec::dream_reject_impl(&state, &dream_id, "person", now),
+        "revert" => super::app_api::dream_exec::dream_revert_impl(&state, &dream_id, "person", now).map(|_| ()),
+        other => return fail(StatusCode::BAD_REQUEST, &format!("unknown action {other:?}; apply, reject or revert")),
+    };
+    if let Err(e) = decided {
+        return fail(StatusCode::BAD_REQUEST, &e);
+    }
+    let consent_model = plan::read(&data_dir, &plan_id).map(|inv| inv.consent.model).unwrap_or(false);
+    let settings = dream_run::settings(&state);
+    let priced = dream_run::price_for(&settings).is_some();
+    let live = live_dreaming_json(&state, &dreaming, consent_model, &settings, priced);
+    Json(json!({ "ok": true, "planId": plan_id, "dreaming": live })).into_response()
+}
+
+/// Undo the move-in (§16): take back what the plan's manifest names, from the memory passes through the
+/// imported sessions, tabs, seeded board and Vault requests; see `move_in_undo` for the details.
 pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBody>) -> Response {
     let _ready = READY_LOCK.lock().await;
     let data_dir = get_mux_data_dir();
@@ -491,116 +850,105 @@ pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBod
         Ok(id) => id,
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
     };
-    let ready = match plan::read_ready(&data_dir, &plan_id) {
-        Ok(Some(ready)) => ready,
-        Ok(None) => {
-            return Json(json!({ "ok": true, "planId": plan_id, "ready": null, "removed": [], "workspaces": [], "notes": ["there is nothing to undo"], "undone": false })).into_response();
-        }
-        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
-    };
-    let mut notes = Vec::new();
-    let mut removed: Vec<String> = Vec::new();
-    let mut workspaces: Vec<String> = Vec::new();
-    let mut failed = false;
-    if ready.undone_ms.is_some() || ready.agents.is_empty() {
-        return Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [], "notes": ["there is nothing to undo"], "undone": false })).into_response();
+    match super::move_in_undo::undo_plan(&state, &data_dir, &plan_id, body.keep_agents, body.keep_record).await {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
     }
-    if body.keep_agents {
-        notes.push("the agents it made are kept".to_string());
-    } else {
-        for agent in &ready.agents {
-            match remove_agent(&state, agent).await {
-                Ok(()) => removed.push(agent.name.clone()),
-                Err(e) => {
-                    failed = true;
-                    notes.push(format!("{} was left: {e}", agent.name));
-                }
-            }
-        }
-        if !failed {
-            let made = ready.clone();
-            match tokio::task::spawn_blocking(move || created_folders(&made)).await {
-                Ok((folders, mut folder_notes)) => {
-                    workspaces.extend(folders);
-                    notes.append(&mut folder_notes);
-                }
-                Err(e) => notes.push(format!("the folders could not be checked: {e}")),
-            }
-        }
-    }
-    let mut answer = json!({ "ok": true, "planId": plan_id, "ready": ready.clone(), "removed": removed, "workspaces": workspaces, "notes": notes, "undone": false });
-    if !failed {
-        let undone = create::undone(&ready, agentmux_common::time::now_ms());
-        if let Err(e) = plan::write_ready(&data_dir, &undone) {
-            return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("what was made was removed but the record could not be written: {e}"));
-        }
-        answer["ready"] = json!(undone);
-        answer["undone"] = json!(true);
-    }
-    Json(answer).into_response()
 }
 
-/// Remove one made agent: its panes first (a placed pane is in one of the person's tabs, which deleting the
-/// definition does not close), then the definition itself, which stops it and takes its parked block.
-async fn remove_agent(state: &AppState, agent: &create::CreatedAgent) -> Result<(), String> {
-    if let Ok(blocks) = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, &agent.definition_id) {
-        for found in blocks {
-            let Some(tab_id) = found.tab_id.clone() else { continue };
-            if let Err(e) = crate::sagas::delete_block::run(state, tab_id, found.block.oid).await {
-                tracing::warn!(agent = %agent.name, error = %e, "move-in undo: a pane was left open");
-            }
-        }
-    }
-    crate::server::agent_handlers::delete_agent_definition(state, &agent.definition_id, "move-in undo").await
-}
+/// The pieces of one plan's progress that status reports.
+type PlanStatus = (
+    inventory::Inventory,
+    Option<ingest::Report>,
+    Option<domains::DomainState>,
+    Option<team::TeamState>,
+    Option<create::ReadyState>,
+    Option<dream::State>,
+    Vec<plan::Approval>,
+    Option<environment::Environment>,
+    Vec<vault_store::VaultRequestRecord>,
+    Value,
+);
 
-/// Take back the folders this step made, when they are empty, and say which ones still hold files.
-fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
-    let mut removed = Vec::new();
-    let mut notes = Vec::new();
-    for agent in &ready.agents {
-        if !agent.workspace_created {
-            continue;
-        }
-        match std::fs::remove_dir(&agent.workspace) {
-            Ok(()) => removed.push(agent.workspace.clone()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => notes.push(format!("the folder {} still has files in it, so it was left", agent.workspace)),
-        }
-    }
-    (removed, notes)
-}
-
-/// The last dry run's inventory, for a panel that opens after one ran.
-pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
+/// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
+/// MuxAPI `status` action (§15).
+pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<StatusBody>) -> Response {
     let data_dir = get_mux_data_dir();
-    let joined = tokio::task::spawn_blocking(move || {
-        plan::read_last(&data_dir).map(|inventory| {
-            let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
-            // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
-            let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
-            // A proposal built before the map changed is not shown as current: the pane offers to propose
-            // again, and the team route rebuilds it with the person's choices carried over.
-            let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
-                plan::read_domains(&data_dir, &inventory.plan_id)
-                    .ok()
-                    .flatten()
-                    .map(|domains| domains.updated_ms == team.domains_ms)
-                    .unwrap_or(false)
-            });
-            // What the ready step made: the panel shows it, and undo names it.
-            let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
-            (inventory, report, domains, team, ready)
-        })
+    let asked = body.plan_id.trim().to_string();
+    if !asked.is_empty() && !plan::valid_plan_id(&asked) {
+        return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
+    }
+    let joined = tokio::task::spawn_blocking(move || -> Result<Option<PlanStatus>, String> {
+        let inventory = if asked.is_empty() {
+            match plan::read_last(&data_dir) {
+                Some(inventory) => inventory,
+                None => return Ok(None),
+            }
+        } else {
+            plan::read(&data_dir, &asked).ok_or_else(|| "that plan could not be read".to_string())?
+        };
+        let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
+        // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
+        let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
+        // A proposal built before the map changed is not shown as current: the pane offers to propose
+        // again, and the team route rebuilds it with the person's choices carried over.
+        let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
+            plan::read_domains(&data_dir, &inventory.plan_id)
+                .ok()
+                .flatten()
+                .map(|domains| domains.updated_ms == team.domains_ms)
+                .unwrap_or(false)
+        });
+        // What the ready step made: the panel shows it, and undo names it.
+        let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
+        // The dreaming record as written: status only reads it, the dreams route builds it.
+        let dreaming = plan::read_dreaming(&data_dir, &inventory.plan_id).ok().flatten();
+        let approvals = plan::read_approvals(&data_dir, &inventory.plan_id).unwrap_or_default();
+        let environment = environment::read(&data_dir, &inventory.plan_id).ok().flatten();
+        let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
+        let ongoing = super::move_in_ongoing::status_json(&data_dir);
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing)))
     })
     .await;
     match joined {
-        Ok(Some((inventory, report, domains, team, ready))) => {
-            Json(json!({ "ok": true, "inventory": inventory, "ingest": report, "domains": domains, "team": team, "ready": ready })).into_response()
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing)))) => {
+            let dreaming_json = dreaming.map(|data| {
+                let settings = dream_run::settings(&state);
+                let priced = dream_run::price_for(&settings).is_some();
+                live_dreaming_json(&state, &data, inventory.consent.model, &settings, priced)
+            });
+            Json(json!({
+                "ok": true,
+                "inventory": inventory,
+                "ingest": report,
+                "domains": domains,
+                "team": team,
+                "ready": ready,
+                "dreaming": dreaming_json,
+                "approvals": approvals,
+                "environment": environment_now,
+                "vaultRequests": vault_requests,
+                "ongoing": ongoing,
+            }))
+            .into_response()
         }
-        Ok(None) => {
-            Json(json!({ "ok": true, "inventory": null, "ingest": null, "domains": null, "team": null, "ready": null })).into_response()
+        Ok(Ok(None)) => {
+            Json(json!({
+                "ok": true,
+                "inventory": null,
+                "ingest": null,
+                "domains": null,
+                "team": null,
+                "ready": null,
+                "dreaming": null,
+                "approvals": [],
+                "environment": null,
+                "vaultRequests": [],
+                "ongoing": null,
+            }))
+            .into_response()
         }
-        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the plan could not be read: {e}")),
     }
 }

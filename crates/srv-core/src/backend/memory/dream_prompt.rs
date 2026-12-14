@@ -176,7 +176,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
          The answer's schema:\n\
          {{\"ops\": [{{\"op\": \"add|merge|rewrite|remove\", \"file\": \"name.md\", \"merged_from\": [\"a.md\"],\n\
            \"new_text\": \"the file's whole new text (empty for remove)\", \"reason\": \"one line\",\n\
-           \"evidence\": [{{\"source\": \"the file name or session id the quote is from\", \"quote\": \"an exact quote of at least {min_quote} characters\"}}]}}]}}\n\
+           \"evidence\": [{{\"source\": \"the name after FILE or the id after SESSION id= that the quote is from\", \"quote\": \"an exact quote of at least {min_quote} characters\"}}]}}]}}\n\
          Every add, merge and rewrite needs at least one evidence quote copied letter for letter from the carried text;\n\
          one that is not found there counts for nothing.\n\
          \n\

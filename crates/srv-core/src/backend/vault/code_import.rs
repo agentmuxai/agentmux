@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use super::signins::{fields_of, SITE, USERNAME};
 use super::totp::{self, unescaped};
-use super::{leases, record_line, seal, EntryChange, Line, Parts, PERSON};
+use super::{login_tags, record_line, seal, EntryChange, Line, Parts, PERSON};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 
@@ -112,6 +112,11 @@ pub fn cancel(token: &str) {
     pending().remove(token);
 }
 
+/// Forgets every inspected batch and the keys it holds (a restore of a Vault key ends them).
+pub fn clear_pending() {
+    pending().clear();
+}
+
 /// The person's pick for one account: the login that takes its key.
 #[derive(Debug, Deserialize)]
 pub struct Pick {
@@ -179,7 +184,7 @@ fn attach(store: &Store, entry: &str, link: &str) -> Result<Added, String> {
     if row.kind != "login" {
         return Err("only a login holds a one-time code key".to_string());
     }
-    if leases::tier_of(&row).is_err() {
+    if login_tags::is_person_only_login(&row) {
         return Err(MASTER_WHY.to_string());
     }
     let replaced = has_code(&row);
@@ -218,7 +223,7 @@ fn fits(logins: &[VaultRow], p: &Parsed) -> (Vec<Match>, String) {
                 site: f.get(SITE).cloned().unwrap_or_default(),
                 username: f.get(USERNAME).cloned().unwrap_or_default(),
                 has_code: has_code(r),
-                master: leases::tier_of(r).is_err(),
+                master: login_tags::is_person_only_login(r),
             }
         })
         .collect();

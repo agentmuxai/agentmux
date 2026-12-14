@@ -32,9 +32,17 @@ const MARGIN_BYTES: usize = 500;
 /// The most bytes of one title in the list of what moved.
 const TITLE_MAX_BYTES: usize = 100;
 
+/// The most titles the startup file lists of what moved; the rest are counted. The list is part of the file the cap bounds, so
+/// it cannot grow with the number of entries.
+const POINTER_TITLES_MAX: usize = 30;
+
+/// The least of the opening that stays when the pinned sections would take all the room.
+const MIN_OPENING_BYTES: usize = 2_000;
+
 /// What the harness of `provider_id` reads from its startup file, in bytes, when it reads only so much.
 pub fn startup_file_cap(provider_id: &str) -> Option<usize> {
-    match provider_id {
+    // An agent stored under an alias (`agy-cli`, `antigravity-cli`) runs the same harness.
+    match crate::backend::providers::resolve_provider_alias(provider_id.trim()) {
         "agy" => Some(AGY_RULE_FILE_CAP_BYTES - MARGIN_BYTES),
         _ => None,
     }
@@ -67,9 +75,12 @@ pub fn fit(text: &str, cap: usize) -> (String, Option<String>) {
     // The opening has to start the file. When it alone is more than the file can hold, its first lines stay and the rest of it
     // is the first thing in the second file.
     let room = cap.saturating_sub(pointer_reserve(sections.len()));
+    // The pinned sections are set aside before the opening is cut: a long opening must not push out what must stay.
+    let pinned_bytes: usize = sections[1..].iter().filter(|s| is_pinned(s)).map(|s| SEPARATOR.len() + s.len()).sum();
+    let opening_room = room.saturating_sub(pinned_bytes).max(MIN_OPENING_BYTES.min(room));
     let mut spilled_head: Option<String> = None;
-    if sections[0].len() > room {
-        let cut = line_boundary_before(&sections[0], room);
+    if sections[0].len() > opening_room {
+        let cut = line_boundary_before(&sections[0], opening_room);
         spilled_head = Some(sections[0][cut..].trim_start_matches('\n').to_string());
         sections[0].truncate(cut);
     }
@@ -150,25 +161,33 @@ fn split_sections(text: &str) -> Vec<String> {
 
 /// The sections to try to keep, first to last: the pinned ones, then the rest in their order.
 fn priority_order(sections: &[String]) -> Vec<usize> {
-    let pinned = |s: &String| PINNED_HEADINGS.iter().any(|p| first_line(s).contains(*p));
-    let mut order: Vec<usize> = (1..sections.len()).filter(|&i| pinned(&sections[i])).collect();
-    order.extend((1..sections.len()).filter(|&i| !pinned(&sections[i])));
+    let mut order: Vec<usize> = (1..sections.len()).filter(|&i| is_pinned(&sections[i])).collect();
+    order.extend((1..sections.len()).filter(|&i| !is_pinned(&sections[i])));
     order
 }
 
-/// An upper bound for the pointer block that lists what moved, for `count` sections.
+/// Whether `section` is one that stays in the startup file whatever its place in it.
+fn is_pinned(section: &str) -> bool {
+    PINNED_HEADINGS.iter().any(|p| first_line(section).contains(*p))
+}
+
+/// An upper bound for the pointer block that lists what moved, for `count` sections: the titles it lists are at most
+/// `POINTER_TITLES_MAX`, and a line says how many more there are.
 fn pointer_reserve(count: usize) -> usize {
-    SEPARATOR.len() + 520 + count * (TITLE_MAX_BYTES + 6)
+    SEPARATOR.len() + 520 + 120 + count.min(POINTER_TITLES_MAX) * (TITLE_MAX_BYTES + 6)
 }
 
 fn pointer_block(titles: &[String]) -> String {
     let mut out = format!(
         "# More startup instructions: read them first\n\nYour instructions are longer than this file can hold. The rest of them are in `{STARTUP_OVERFLOW_FILENAME}` in your working folder. Read that file in full before your first action, and again after a restart: it holds standing rules you must follow. It holds these entries:\n\n"
     );
-    for title in titles {
+    for title in titles.iter().take(POINTER_TITLES_MAX) {
         out.push_str("- ");
         out.push_str(title);
         out.push('\n');
+    }
+    if titles.len() > POINTER_TITLES_MAX {
+        out.push_str(&format!("- ... and {} more entries, in order, in that file\n", titles.len() - POINTER_TITLES_MAX));
     }
     out
 }
@@ -314,6 +333,46 @@ mod tests {
         let codex = files_for("codex");
         assert!(codex.iter().any(|f| f.filename == "AGENTS.md" && f.content.len() > 40_000));
         assert!(!codex.iter().any(|f| is_startup_overflow_filename(&f.filename)));
+    }
+
+    /// A long opening used to be cut to nearly the whole room before the pinned sections were considered, so they moved to the
+    /// second file though they fit.
+    #[test]
+    fn a_long_opening_leaves_room_for_the_security_rules_and_the_skills() {
+        let jekt = "[Workspace] Jekt (agent-to-agent message) security rules, v2";
+        let text = format!(
+            "{}{SEPARATOR}{}{SEPARATOR}{}\n# Available Skills\n\n- **one** (trigger: /one): does one thing\n",
+            entry("Opening", 30_000),
+            entry(jekt, 4_000),
+            entry("[Workspace] Other", 6_000)
+        );
+        let (first, rest) = fit(&text, 23_500);
+        assert!(first.len() <= 23_500, "{} bytes", first.len());
+        assert!(first.contains(&format!("# {jekt}\n")), "the security rules stay in the first file");
+        assert!(first.contains("- **one** (trigger: /one)"), "so does the skills index");
+        assert!(rest.expect("a second file").contains("# [Workspace] Other"));
+    }
+
+    /// With very many entries the list of titles is bounded, so the first file never passes the cap.
+    #[test]
+    fn many_entries_keep_the_first_file_under_the_cap() {
+        let long = "x".repeat(110);
+        let entries: Vec<String> = (0..250).map(|i| entry(&format!("[Workspace] Entry {i} {long}"), 400)).collect();
+        let text = format!("# Memory\nopening words{SEPARATOR}{}", entries.join(SEPARATOR));
+        let (first, rest) = fit(&text, 23_500);
+        assert!(first.len() <= 23_500, "{} bytes", first.len());
+        assert!(first.contains(" more entries, in order, in that file"));
+        let rest = rest.expect("a second file");
+        for i in [0, 120, 249] {
+            assert!(rest.contains(&format!("# [Workspace] Entry {i} ")) || first.contains(&format!("# [Workspace] Entry {i} ")), "entry {i}");
+        }
+    }
+
+    #[test]
+    fn an_agent_stored_under_an_alias_gets_the_same_cap() {
+        for alias in ["agy-cli", "antigravity-cli", " agy "] {
+            assert_eq!(startup_file_cap(alias), Some(23_500), "{alias}");
+        }
     }
 
     #[test]

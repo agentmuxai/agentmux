@@ -172,6 +172,9 @@ wrap_client! {
             if crate::renderer_map::record(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
                 return 1;
             }
+            if crate::client::frontend_stalled::record_ack(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
+                return 1;
+            }
             let state = self.inner.lock().state.clone();
             crate::ipc_query::on_process_message_received(
                 &state,

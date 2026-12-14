@@ -55,6 +55,12 @@ pub enum StoreError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    /// A stored private key is sealed with the Vault key and cannot be opened here (the key is missing, or the
+    /// value was sealed with another one). Callers must not treat this as "no key": minting a fresh key over it
+    /// changes the machine's identity, which every peer pins. Distinct from a table that cannot be reached.
+    #[error("a sealed private key cannot be opened: {0}")]
+    SealedKeyUnopenable(String),
+
     #[error("{0}")]
     Other(String),
 }

@@ -123,6 +123,7 @@ impl Store {
 
     /// Upsert a content blob for an agent.
     pub fn agent_content_set(&self, content: &AgentContent) -> Result<(), StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         // An environment that holds a value is stored sealed with the Vault key when this process holds
         // it (`env_seal`); every other blob is stored as given.
         // Saving the placeholder back is no change, and typing over a sealed environment this process can't open is refused.

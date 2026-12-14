@@ -326,6 +326,7 @@ impl Taker<'_> {
 
     /// One try at writing `body` as the entry's value. `None` if the entry changed here between the read and the write.
     fn write(&self, rec: &Record, body: &EntryBody, lost: Option<&str>, now_ms: i64) -> Result<Option<Effect>, String> {
+        let _writing = super::write_lock();
         let h = &rec.header;
         let store = self.store;
         let mut ids = vec![h.record.clone()];
@@ -490,6 +491,7 @@ impl Taker<'_> {
 
     /// `rec` lost a conflict: this machine's value stays, and `rec` is kept beside it as a version, with its tags.
     fn keep_incoming(&self, rec: &Record, label: &str, now_ms: i64) -> Result<Effect, String> {
+        let _writing = super::write_lock();
         let h = &rec.header;
         let label = label.to_string();
         let Some(id) = self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };

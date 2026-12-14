@@ -525,7 +525,7 @@ impl Backend for Live {
             .ok_or(TokenError::NoGithubAccount)?;
         let token = crate::identity::oauth_tokens::access_token_for(
             &crate::identity::oauth_tokens::LiveHttp,
-            &crate::identity::oauth_tokens::KeychainSecrets,
+            &crate::identity::oauth_tokens::ConnectorTokens,
             &self.mstore,
             &self.identity_store,
             &account,

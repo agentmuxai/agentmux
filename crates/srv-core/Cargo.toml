@@ -172,6 +172,9 @@ hyper-util = { version = "0.1", features = ["tokio", "service"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service store behind keyring-core (identity/secret_store.rs).
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+# The same Secret Service client directly, to read the default collection's Locked property without
+# unlocking it (identity/secret_store.rs::secret_service_locked: a mint must never show an unlock dialog).
+secret-service = { version = "5", features = ["crypto-rust"] }
 # Agent process tracking (process_tracker::cgroup_linux): ask the systemd user
 # manager for srv's delegated scope. Same zbus 5 the launcher already uses.
 zbus = { version = "5", default-features = false, features = ["tokio"] }

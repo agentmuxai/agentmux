@@ -183,7 +183,7 @@ async fn user_token(mstore: &Arc<Store>, identity_store: &Arc<Store>) -> Result<
         .ok_or("GitHub isn't connected: connect GitHub first")?;
     crate::identity::oauth_tokens::access_token_for(
         &crate::identity::oauth_tokens::LiveHttp,
-        &crate::identity::oauth_tokens::KeychainSecrets,
+        &crate::identity::oauth_tokens::ConnectorTokens,
         mstore,
         identity_store,
         &account,

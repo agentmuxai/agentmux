@@ -1,0 +1,399 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Full undo (§16): one click takes back exactly what the plan's manifest names — its memory passes (reverted),
+//! the created agents and folders (or keeps the agents stopped), the tabs it opened, the seeded board and its
+//! cards, the imported session files, the Vault requests it opened (never an entry the person saved) and the
+//! ongoing watcher if it watched this plan. Sources are never touched. A second undo finds nothing to do.
+
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::backend::move_in::{create, manifest, ongoing, plan, vault_store};
+use crate::backend::storage::dreams::state as dstate;
+use crate::backend::transcript::provider_end::{FsZone, Zone};
+
+use super::AppState;
+
+/// Take back everything the plan's manifest names. Returns the undo answer the panel and the MCP action read.
+pub(crate) async fn undo_plan(
+    state: &AppState,
+    data_dir: &Path,
+    plan_id: &str,
+    keep_agents: bool,
+    keep_record: bool,
+) -> Result<Value, String> {
+    // Undo names and removes a plan's imports as one step; an import or ongoing poll waits until it ends, and
+    // a poll already running finishes before the manifest is built, so nothing imported during undo is missed.
+    let _import = crate::server::move_in_handlers::IMPORT_LOCK.lock().await;
+    let ready = plan::read_ready(data_dir, plan_id)?;
+    // Rebuild from the plan's current records: ongoing-mode imports after the ready step are in the checkpoint,
+    // not in an older undo.json, and must be named here so undo removes them too. Anything an earlier manifest
+    // named that a partial undo or a lost record no longer holds is kept for the retry.
+    let mut manifest = manifest::build(data_dir, plan_id, agentmux_common::time::now_ms());
+    if let Some(old) = manifest::read(data_dir, plan_id).ok().flatten() {
+        manifest::merge_missing(&mut manifest, old);
+    }
+    let already = manifest.undone_ms.is_some() || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
+    let has_dreams = plan::read_dreaming(data_dir, plan_id)
+        .ok()
+        .flatten()
+        .is_some_and(|dreaming| dreaming.jobs.iter().any(|job| job.dream_id.is_some()));
+    if already
+        || (!manifest::has_items(&manifest)
+            && ready.as_ref().is_none_or(|r| r.agents.is_empty())
+            && !has_dreams)
+    {
+        return Ok(json!({
+            "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
+            "tabs": [], "imported": 0, "boardTasks": 0, "vaultRequests": 0,
+            "notes": ["there is nothing to undo"], "undone": false,
+        }));
+    }
+    let mut notes = Vec::new();
+    let mut failed = false;
+    notes.extend(undo_dreams(state, data_dir, plan_id));
+    let (removed, workspaces, failed_proposed, agents_failed) =
+        undo_agents_and_folders(state, ready.as_ref(), keep_agents, &mut notes).await;
+    failed |= agents_failed;
+    let mut tabs_closed: Vec<String> = Vec::new();
+    let mut imported_removed = 0usize;
+    let mut board_tasks_removed = 0usize;
+    let mut vault_removed = 0usize;
+    let (closed, mut tab_notes, tabs_failed) = close_tabs(state, &manifest, &failed_proposed).await;
+    tabs_closed.extend(closed);
+    notes.append(&mut tab_notes);
+    failed |= tabs_failed;
+    let (board_count, mut board_notes, board_failed) = remove_seeded_board(state, &manifest);
+    board_tasks_removed += board_count;
+    notes.append(&mut board_notes);
+    failed |= board_failed;
+    if !keep_agents && !manifest.imported.is_empty() {
+        let (count, mut import_notes, import_failed) = remove_imports(state, data_dir, plan_id, &manifest).await;
+        imported_removed += count;
+        notes.append(&mut import_notes);
+        failed |= import_failed;
+    }
+    let (vault_count, mut vault_notes, vault_failed) = undo_vault_requests(state, data_dir, plan_id).await;
+    vault_removed += vault_count;
+    notes.append(&mut vault_notes);
+    failed |= vault_failed;
+    if stop_ongoing_for(data_dir, plan_id) {
+        notes.push("ongoing importing was turned off".to_string());
+    }
+    let now = agentmux_common::time::now_ms();
+    let undone_ready = ready.as_ref().map(|r| create::undone(r, now));
+    let mut answer = json!({
+        "ok": true,
+        "planId": plan_id,
+        "ready": ready.clone(),
+        "removed": removed,
+        "workspaces": workspaces,
+        "tabs": tabs_closed,
+        "imported": imported_removed,
+        "boardTasks": board_tasks_removed,
+        "vaultRequests": vault_removed,
+        "notes": notes,
+        "undone": false,
+    });
+    if failed {
+        manifest.updated_ms = now;
+        let _ = manifest::write(data_dir, &manifest);
+        return Ok(answer);
+    }
+    manifest.undone_ms = Some(now);
+    manifest.updated_ms = now;
+    if let Some(ready_state) = &undone_ready {
+        plan::write_ready(data_dir, ready_state).map_err(|e| format!("what was made was removed but the record could not be written: {e}"))?;
+    }
+    if keep_record {
+        manifest::write(data_dir, &manifest)?;
+    } else {
+        remove_plan_record(data_dir, plan_id);
+    }
+    answer["ready"] = json!(undone_ready);
+    answer["undone"] = json!(true);
+    Ok(answer)
+}
+
+/// Stop the kept agents, or remove the created ones and the folders Move in made. Returns what went, the
+/// proposals that failed, and whether any failed.
+async fn undo_agents_and_folders(
+    state: &AppState,
+    ready: Option<&create::ReadyState>,
+    keep_agents: bool,
+    notes: &mut Vec<String>,
+) -> (Vec<String>, Vec<String>, BTreeSet<String>, bool) {
+    let mut removed = Vec::new();
+    let mut workspaces = Vec::new();
+    let mut failed_proposed = BTreeSet::new();
+    let mut failed = false;
+    let Some(ready_state) = ready else { return (removed, workspaces, failed_proposed, failed) };
+    if keep_agents {
+        notes.push("the agents it made are kept, stopped".to_string());
+        for agent in &ready_state.agents {
+            if let Err(e) = stop_kept_agent(state, agent).await {
+                failed = true;
+                failed_proposed.insert(agent.proposed_id.clone());
+                notes.push(format!("{} could not be stopped: {e}", agent.name));
+            }
+        }
+        return (removed, workspaces, failed_proposed, failed);
+    }
+    for agent in &ready_state.agents {
+        match remove_agent(state, agent).await {
+            Ok(()) => removed.push(agent.name.clone()),
+            Err(e) => {
+                failed = true;
+                failed_proposed.insert(agent.proposed_id.clone());
+                notes.push(format!("{} was left: {e}", agent.name));
+            }
+        }
+    }
+    if failed_proposed.is_empty() {
+        let made = ready_state.clone();
+        match tokio::task::spawn_blocking(move || created_folders(&made)).await {
+            Ok((folders, mut folder_notes)) => {
+                workspaces.extend(folders);
+                notes.append(&mut folder_notes);
+            }
+            Err(e) => notes.push(format!("the folders could not be checked: {e}")),
+        }
+    }
+    (removed, workspaces, failed_proposed, failed)
+}
+
+/// The memory passes this plan ran: applied ones reverted, a ready one rejected, a queued one held.
+fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> Vec<String> {
+    let Ok(Some(dreaming)) = plan::read_dreaming(data_dir, plan_id) else { return Vec::new() };
+    let mut notes = Vec::new();
+    let now = agentmux_common::time::now_ms();
+    for job in &dreaming.jobs {
+        let Some(id) = &job.dream_id else { continue };
+        let Ok(Some(dream)) = state.id_store.dream_get(id) else { continue };
+        match dream.state.as_str() {
+            dstate::APPLIED | dstate::PARTLY => match super::app_api::dream_exec::dream_revert_impl(state, id, "person", now) {
+                Ok(_) => notes.push(format!("{}'s memory pass was undone", job.agent_name)),
+                Err(e) => notes.push(format!("{}'s memory pass could not be undone: {e}", job.agent_name)),
+            },
+            dstate::READY => {
+                let _ = super::app_api::dream_exec::dream_reject_impl(state, id, "person", now);
+            }
+            dstate::QUEUED => {
+                let _ = state.id_store.dream_move(id, dstate::QUEUED, dstate::HELD, "the move-in was undone", "", now);
+            }
+            dstate::RUNNING | dstate::CHECKING => {
+                notes.push(format!("{}'s memory pass was still running; undo it in Memory when it ends", job.agent_name));
+            }
+            _ => {}
+        }
+    }
+    notes
+}
+
+/// Stop an agent the person chose to keep: its process ends and it stays wanted stopped.
+pub(crate) async fn stop_kept_agent(state: &AppState, agent: &create::CreatedAgent) -> Result<(), String> {
+    let blocks = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, &agent.definition_id)
+        .map_err(|e| format!("its panes could not be read: {e}"))?;
+    let mut first_error = None;
+    for found in blocks {
+        match crate::sagas::agent_teardown::stop(state, &found.block.oid, true, None).await {
+            Ok(_) => {}
+            Err(e) if e.starts_with("NOT_RUNNING") => {
+                crate::server::app_api::agent_attach::set_desired(
+                    &state.mstore,
+                    &found.block.oid,
+                    crate::server::app_api::agent_attach::DESIRED_STOPPED,
+                );
+            }
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// Remove one made agent: its panes first, then the definition itself.
+pub(crate) async fn remove_agent(state: &AppState, agent: &create::CreatedAgent) -> Result<(), String> {
+    if let Ok(blocks) = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, &agent.definition_id) {
+        for found in blocks {
+            let Some(tab_id) = found.tab_id.clone() else { continue };
+            if let Err(e) = crate::sagas::delete_block::run(state, tab_id, found.block.oid).await {
+                tracing::warn!(agent = %agent.name, error = %e, "move-in undo: a pane was left open");
+            }
+        }
+    }
+    crate::server::agent_handlers::delete_agent_definition(state, &agent.definition_id, "move-in undo").await
+}
+
+async fn close_tabs(state: &AppState, manifest: &manifest::Manifest, skip: &BTreeSet<String>) -> (Vec<String>, Vec<String>, bool) {
+    let mut closed = Vec::new();
+    let mut notes = Vec::new();
+    let mut failed = false;
+    for tab in &manifest.tabs {
+        if skip.contains(&tab.proposed_id) {
+            continue;
+        }
+        if state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten().is_none() {
+            continue;
+        }
+        match crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone()).await {
+            Ok(_) => closed.push(tab.tab_id.clone()),
+            Err(e) => {
+                failed = true;
+                notes.push(format!("the tab {} was left: {e}", tab.tab_id));
+            }
+        }
+    }
+    (closed, notes, failed)
+}
+
+fn remove_seeded_board(state: &AppState, manifest: &manifest::Manifest) -> (usize, Vec<String>, bool) {
+    let Some(board) = &manifest.board else { return (0, Vec::new(), false) };
+    match state.work_store.work_board_remove_seeded(&board.board_id, &board.task_ids) {
+        Ok(count) => {
+            crate::server::work_queue::publish_changed(state);
+            (count, Vec::new(), false)
+        }
+        Err(e) => (0, vec![format!("the Move in board could not be removed: {e}")], true),
+    }
+}
+
+async fn remove_imports(
+    state: &AppState,
+    data_dir: &Path,
+    plan_id: &str,
+    manifest: &manifest::Manifest,
+) -> (usize, Vec<String>, bool) {
+    let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let items = manifest.imported.clone();
+    let data_dir = data_dir.to_path_buf();
+    let plan_id = plan_id.to_string();
+    let result = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<String>, bool), String> {
+        // Imported copies are named by session and hash, not by plan: another plan may still reference the same
+        // file in its checkpoint. Keep a file another plan uses; undoing one plan never removes another's history.
+        let referenced = other_plan_imports(&data_dir, &plan_id);
+        let mut removed = 0usize;
+        let mut failed = false;
+        let mut notes = Vec::new();
+        for item in &items {
+            if referenced.contains(&(item.zone.clone(), item.name.clone())) {
+                notes.push(format!("the imported session {} is kept because another move-in still references it", item.name));
+                continue;
+            }
+            let store = FsZone { fs: fs.as_ref(), zone: item.zone.as_str() };
+            match store.delete(&item.name) {
+                Ok(()) => removed += 1,
+                Err(e) => {
+                    failed = true;
+                    notes.push(format!("an imported session {} was left: {e}", item.name));
+                }
+            }
+        }
+        // The checkpoint is what an ongoing or a later run reads: drop what was removed.
+        if removed > 0 || !failed {
+            let _ = ingest_checkpoint_reset(&data_dir, &plan_id);
+        }
+        Ok((removed, notes, failed))
+    })
+    .await;
+    match result {
+        Ok(Ok((count, notes, failed))) => (count, notes, failed),
+        Ok(Err(e)) => (0, vec![e], true),
+        Err(e) => (0, vec![format!("the imported sessions could not be removed: {e}")], true),
+    }
+}
+
+/// The (zone, name) files other plans' checkpoints still reference.
+fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String)> {
+    let mut referenced = HashSet::new();
+    let Ok(entries) = std::fs::read_dir(data_dir.join(plan::PLAN_ROOT)) else { return referenced };
+    for entry in entries.flatten() {
+        let Some(other) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if other == plan_id || !plan::valid_plan_id(&other) {
+            continue;
+        }
+        let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
+        for item in book.entries {
+            referenced.insert((item.zone, item.name));
+        }
+    }
+    referenced
+}
+
+fn ingest_checkpoint_reset(data_dir: &Path, plan_id: &str) -> Result<(), String> {
+    let mut book = crate::backend::move_in::ingest::read_checkpoint(data_dir, plan_id)?;
+    book.entries.clear();
+    crate::backend::move_in::ingest::write_checkpoint(data_dir, &book)
+}
+
+async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -> (usize, Vec<String>, bool) {
+    let dir = data_dir.to_path_buf();
+    let pid = plan_id.to_string();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<String>, bool), String> {
+        let now = agentmux_common::time::now_ms();
+        let mut notes = Vec::new();
+        let count = vault_store::mark_all_undone(&dir, &pid, now)?;
+        if count > 0 {
+            if let Err(e) = vault_store::sync_plan(&dir, &pid) {
+                notes.push(format!("the Vault requests could not be synced: {e}"));
+            }
+        }
+        if let Err(e) = vault_store::clear_secrets(&dir, &pid) {
+            notes.push(e);
+        }
+        let failed = !notes.is_empty();
+        Ok((count, notes, failed))
+    })
+    .await;
+    match outcome {
+        Ok(Ok((count, notes, failed))) => {
+            if count > 0 {
+                crate::server::vault_handlers::publish(state);
+            }
+            (count, notes, failed)
+        }
+        Ok(Err(e)) => (0, vec![format!("the Vault requests could not be removed: {e}")], true),
+        Err(e) => (0, vec![format!("the Vault requests could not be removed: {e}")], true),
+    }
+}
+
+fn stop_ongoing_for(data_dir: &Path, plan_id: &str) -> bool {
+    let _state = ongoing::lock_state();
+    let Ok(Some(mut state)) = ongoing::read(data_dir) else { return false };
+    if state.plan_id != plan_id || !state.enabled {
+        return false;
+    }
+    ongoing::stop_polling(&mut state);
+    ongoing::write(data_dir, &state).is_ok()
+}
+
+fn remove_plan_record(data_dir: &Path, plan_id: &str) {
+    let dir = plan::plan_dir(data_dir, plan_id);
+    let _ = std::fs::remove_dir_all(dir);
+    if plan::last_plan_id(data_dir).as_deref() == Some(plan_id) {
+        let _ = std::fs::remove_file(data_dir.join(plan::PLAN_ROOT).join(plan::LAST_JSON));
+    }
+}
+
+/// Take back the folders the step made, when they are empty, and say which ones still hold files.
+fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
+    let mut removed = Vec::new();
+    let mut notes = Vec::new();
+    for agent in &ready.agents {
+        if !agent.workspace_created {
+            continue;
+        }
+        match std::fs::remove_dir(&agent.workspace) {
+            Ok(()) => removed.push(agent.workspace.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => notes.push(format!("the folder {} still has files in it, so it was left", agent.workspace)),
+        }
+    }
+    (removed, notes)
+}

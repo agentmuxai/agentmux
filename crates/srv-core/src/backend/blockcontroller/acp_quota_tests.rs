@@ -6,7 +6,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::agents::failure::ROUTE_CREDITS_TITLE;
+use crate::agents::failure::{ROUTE_CREDITS_TITLE, STARTER_QUOTA_TITLE};
 use crate::backend::agent_state::{failure_of_block, StoredFailure};
 use crate::backend::obj::Block;
 
@@ -20,10 +20,18 @@ struct Pane {
 }
 
 fn pane(provider: &str) -> Pane {
+    pane_with(provider, None)
+}
+
+/// `pane`, launched with `cmd_env` as its environment.
+fn pane_with(provider: &str, cmd_env: Option<Value>) -> Pane {
     let block_id = uuid::Uuid::new_v4().to_string();
     let store = Arc::new(Store::open_in_memory().unwrap());
     let mut block = Block { oid: block_id.clone(), ..Default::default() };
     block.meta.insert("agentProvider".into(), json!(provider));
+    if let Some(env) = cmd_env {
+        block.meta.insert("cmd:env".into(), env);
+    }
     store.insert(&mut block).unwrap();
     let controller = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
     let (tx, sent) = mpsc::channel(32);
@@ -119,6 +127,29 @@ async fn hermes_with_no_provider_stores_a_sign_in_failure_until_a_turn_is_answer
     assert_eq!(p.failure(), None);
 }
 
+/// An Antigravity agent on a Google Workspace account whose quota is used up is on the free starter quota: its stored failure says
+/// so (the panel matches the title). A personal account's, and any other harness's, is the plain usage limit.
+#[tokio::test]
+async fn a_workspace_antigravity_quota_is_named_the_starter_quota() {
+    let quota = json!({ "code": -32603, "message": "Individual quota reached. Please upgrade your subscription to increase your usage limit.", "data": { "http_status": 403 } });
+    for (address, starter) in [("me@example-corp.com", true), ("me@gmail.com", false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let logs = folder.path().join("antigravity-cli").join("log");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("cli-1.log"), format!("I1212 09:50:22 99 server_oauth.go:314] applyAuthResult: email={address}, authMethod=consumer
+")).unwrap();
+        let env = json!({ "AGENTMUX_AGY_HOME": folder.path().to_string_lossy(), "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1" });
+        let mut p = pane_with("agy", Some(env));
+        p.turn(("error", quota.clone()));
+        let failure = p.failure().expect("a stored failure");
+        assert_eq!(failure.code, FailureClass::UsageLimit, "{address}");
+        assert_eq!(failure.title == STARTER_QUOTA_TITLE, starter, "{address}: {}", failure.title);
+    }
+    let mut other = pane("grok");
+    other.turn(("error", quota));
+    assert_ne!(other.failure().map(|f| f.title), Some(STARTER_QUOTA_TITLE.to_string()));
+}
+
 #[tokio::test]
 async fn other_errors_store_nothing() {
     for said in ["model error", "429 Too Many Requests", "a prompt is already in flight"] {
@@ -160,6 +191,27 @@ async fn a_reply_that_is_the_gateways_refusal_of_the_token_is_a_failure_until_a_
 
     p.say_then_end("done");
     assert_eq!(p.failure(), None, "a turn that works clears it");
+}
+
+/// Antigravity says its quota is used up as a reply that opens with a warning mark, and the turn ends as answered: the pane is
+/// limited (not idle), and the next turn that works clears it. An agent talking about quotas is not a failure.
+#[tokio::test]
+async fn an_antigravity_reply_that_is_the_quota_warning_is_a_limit_until_a_turn_works() {
+    let mut p = pane("agy");
+    p.say_then_end("\n\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 51h25m18s.\n");
+    let failure = p.failure().expect("a stored failure");
+    assert_eq!(failure.code, FailureClass::UsageLimit);
+
+    p.say_then_end("done");
+    assert_eq!(p.failure(), None, "a turn that works clears it");
+
+    for said in ["Individual quota reached. Please upgrade your subscription.", "I read about the individual quota reached message in the docs."] {
+        p.say_then_end(said);
+        assert_eq!(p.failure(), None, "{said}");
+    }
+    let mut other = pane("hermes");
+    other.say_then_end("\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits.");
+    assert_eq!(other.failure(), None, "only an Antigravity agent's warning counts");
 }
 
 /// A long reply, or one that only mentions the words, is the agent talking.

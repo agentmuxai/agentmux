@@ -20,6 +20,7 @@ pub(crate) mod prep;
 pub mod agent_resources;
 pub mod agent_handlers;
 mod agent_acting_guard;
+mod agent_intro_start;
 mod agent_only;
 mod api_error;
 pub(crate) mod dispatch_guard;
@@ -83,6 +84,7 @@ mod model_gateway_handlers;
 mod model_gateway_key;
 mod model_gateway_own;
 mod model_oneshot;
+pub(crate) mod judge_route;
 pub(crate) mod compact_backstop;
 pub(crate) mod spend_watch;
 pub(crate) mod spend_watch_dsh;
@@ -148,6 +150,7 @@ mod ui_cache;
 mod favicon;
 pub(crate) mod mux_obj_bridge;
 mod websocket;
+pub(crate) mod ws_stall;
 mod pane_caller;
 mod ws_register;
 mod window_credential;
@@ -286,7 +289,6 @@ pub(crate) mod vault_handlers;
 pub(crate) mod vault_import;
 pub(crate) mod vault_import_batch;
 pub(crate) mod vault_inspect;
-pub(crate) mod vault_lease;
 pub(crate) mod vault_tidy;
 /// The DeepSeek key from a Headless page: the person's own confirmed browser, the one Vault write it may make.
 pub(crate) mod vault_person_key;
@@ -294,8 +296,14 @@ pub(crate) mod prompt_realm;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;
+pub(crate) mod move_in_agent;
 pub(crate) mod move_in_handlers;
+pub(crate) mod move_in_ongoing;
+pub(crate) mod move_in_ready;
 mod move_in_routes;
+pub(crate) mod move_in_undo;
+pub(crate) mod move_in_vault;
+pub(crate) mod move_in_watch;
 pub(crate) mod vault_source;
 pub(crate) mod browser_caller_lookup;
 pub(crate) mod browser_capture;
@@ -337,6 +345,9 @@ mod model_gateway_tests;
 #[cfg(test)]
 #[path = "tests/model_oneshot_tests.rs"]
 mod model_oneshot_tests;
+#[cfg(test)]
+#[path = "tests/judge_route_tests.rs"]
+mod judge_route_tests;
 #[cfg(test)]
 #[path = "tests/key_route_gateway_tests.rs"]
 mod key_route_gateway_tests;

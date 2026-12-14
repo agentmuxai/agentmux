@@ -221,6 +221,47 @@ describe("resolveUnavailable: precedence", () => {
     });
 });
 
+describe("resolveUnavailable: a Workspace account on Antigravity", () => {
+    it("says a used-up quota is the free starter quota and points to the business route, which is the primary", () => {
+        const d = resolveUnavailable(facts({ failure: quotaFailure(), verdict: "active", workspaceAccount: true, candidates: [{ id: "a1", label: "other@gmail.com" }] }))!;
+        expect(d.kind).toBe("out_of_quota");
+        expect(d.sentence).toContain("free starter quota");
+        expect(d.sentence).toContain("Google Cloud project");
+        expect(d.sentence).toContain("AI developer tools");
+        expect(d.primary).toBe("use_cloud_project");
+        expect(d.secondaries[0]).toBe("switch_to");
+        expect(d.secondaries).not.toContain("upgrade_plan");
+        expect(d.secondaries).not.toContain("sign_in_again");
+    });
+
+    it("says it without a reset time when none is known", () => {
+        const d = resolveUnavailable(facts({ runtime: { state: "limited" }, workspaceAccount: true }))!;
+        expect(d.sentence).toContain("free starter quota");
+        expect(d.sentence).not.toContain("undefined");
+        expect(d.primary).toBe("use_cloud_project");
+    });
+
+    it("keeps a personal or other-provider quota as it was", () => {
+        const d = resolveUnavailable(facts({ failure: quotaFailure(), verdict: "active", workspaceAccount: false, canAddAccount: true }))!;
+        expect(d.sentence).not.toContain("starter quota");
+        expect(d.primary).toBe("add_account");
+        expect(d.secondaries).not.toContain("use_cloud_project");
+    });
+
+    it("offers the business route beside the admin's fix on a refused account, never as the primary", () => {
+        const refused = {
+            failure: { code: "account_refused" as const, title: "This account is not eligible for Antigravity", turnAttempted: true, at: NOW },
+            verdict: "active" as const,
+            canAddAccount: true,
+        };
+        const workspace = resolveUnavailable(facts({ ...refused, workspaceAccount: true }))!;
+        expect(workspace.primary).toBe("add_account");
+        expect(workspace.secondaries).toContain("use_cloud_project");
+        expect(workspace.sentence).toContain("Google Cloud project");
+        expect(resolveUnavailable(facts(refused))!.secondaries).not.toContain("use_cloud_project");
+    });
+});
+
 describe("resolveUnavailable: wording", () => {
     it("names the window in plain words, with the reset and how far away it is", () => {
         const d = resolveUnavailable(facts({ failure: quotaFailure(), verdict: "active" }))!;

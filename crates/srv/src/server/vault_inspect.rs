@@ -246,8 +246,10 @@ pub(crate) async fn handle_vault_share(State(state): State<AppState>, caller: Op
     let headline = share_headline(&ask, &agent);
     let (ended, _) = super::vault_ask::ask(&state, &pane, share_card(&ask, &agent, &pane), wait, &headline).await;
     if !ended.allowed() {
-        let (store, ask, who) = (state.identity_store.clone(), ask.clone(), agent.clone());
-        let _ = tokio::task::spawn_blocking(move || shares::note_ask(&store, &ask, &who, ended.outcome())).await;
+        if ended.is_noted(&agent, agentmux_common::time::now_ms()) {
+            let (store, ask, who) = (state.identity_store.clone(), ask.clone(), agent.clone());
+            let _ = tokio::task::spawn_blocking(move || shares::note_ask(&store, &ask, &who, ended.outcome())).await;
+        }
         publish(&state);
         return error(StatusCode::FORBIDDEN, share_not_allowed(ended));
     }

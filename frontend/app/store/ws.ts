@@ -53,6 +53,7 @@ type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
     authKey: string;
+    windowLabel?: string;
 };
 
 class WSControl {
@@ -129,8 +130,12 @@ class WSControl {
         this.lastReconnectTime = Date.now();
         dlog("try reconnect:", desc);
         this.opening = true;
+        let url = this.baseHostPort + "/ws?tabid=" + this.tabId;
+        if (this.authOpts?.windowLabel) {
+            url += "&windowLabel=" + encodeURIComponent(this.authOpts.windowLabel);
+        }
         this.wsConn = newWebSocket(
-            this.baseHostPort + "/ws?tabid=" + this.tabId,
+            url,
             this.authOpts
                 ? {
                       [AUTH_KEY_HEADER]: this.authOpts.authKey,
@@ -148,6 +153,19 @@ class WSControl {
         };
         // turns out onerror is not necessary (onclose always follows onerror)
         // this.wsConn.onerror = this.onerror;
+    }
+
+    /** A pane-pool floater adopts the host's new label on promotion; reconnect so srv identifies it. */
+    updateWindowLabel(label: string) {
+        if (!this.authOpts || !label || this.authOpts.windowLabel === label) {
+            return;
+        }
+        this.authOpts = { ...this.authOpts, windowLabel: label };
+        if (this.open || this.opening) {
+            this.wsConn?.close();
+        } else {
+            this.connectNow("windowLabel");
+        }
     }
 
     reconnect(forceClose?: boolean) {
