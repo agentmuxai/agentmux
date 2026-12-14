@@ -200,6 +200,29 @@ fn mime_from_path(path: &std::path::Path) -> &'static str {
         Some("m4v") => "video/mp4",
         Some("mjs") => "application/javascript; charset=utf-8",
         Some("wasm") => "application/wasm",
+        // The rest of what people keep: a browser sniffs none of it from `application/octet-stream`, so the Editor's
+        // audio and video viewer needs the type here. `.ts` is left out on purpose (TypeScript far more often than
+        // MPEG transport stream); `.m2ts` is the unambiguous one.
+        Some("mkv") => "video/x-matroska",
+        Some("mka") => "audio/x-matroska",
+        Some("avi") => "video/x-msvideo",
+        Some("ogv") => "video/ogg",
+        Some("mpeg") | Some("mpg") => "video/mpeg",
+        Some("m2ts") => "video/mp2t",
+        Some("3gp") => "video/3gpp",
+        Some("3g2") => "video/3gpp2",
+        Some("wmv") => "video/x-ms-wmv",
+        Some("flv") => "video/x-flv",
+        Some("weba") => "audio/webm",
+        Some("wma") => "audio/x-ms-wma",
+        Some("aif") | Some("aiff") => "audio/aiff",
+        Some("mid") | Some("midi") => "audio/midi",
+        Some("amr") => "audio/amr",
+        Some("caf") => "audio/x-caf",
+        Some("tif") | Some("tiff") => "image/tiff",
+        Some("heic") => "image/heic",
+        Some("heif") => "image/heif",
+        Some("jxl") => "image/jxl",
         _ => "application/octet-stream",
     }
 }
@@ -456,6 +479,44 @@ pub(super) fn parse_byte_range(header: &str, total: u64) -> ByteRange {
         return ByteRange::Unsatisfiable;
     }
     ByteRange::Partial(start, end.map_or(total - 1, |e| e.min(total - 1)))
+}
+
+#[cfg(test)]
+mod mime_from_path_tests {
+    use super::mime_from_path;
+    use std::path::Path;
+
+    #[test]
+    fn the_common_media_types_are_named() {
+        for (file, mime) in [
+            ("clip.mkv", "video/x-matroska"),
+            ("CLIP.MKV", "video/x-matroska"),
+            ("clip.avi", "video/x-msvideo"),
+            ("clip.ogv", "video/ogg"),
+            ("clip.mpg", "video/mpeg"),
+            ("clip.mpeg", "video/mpeg"),
+            ("clip.m2ts", "video/mp2t"),
+            ("clip.3gp", "video/3gpp"),
+            ("clip.wmv", "video/x-ms-wmv"),
+            ("song.weba", "audio/webm"),
+            ("song.aiff", "audio/aiff"),
+            ("song.mid", "audio/midi"),
+            ("photo.tiff", "image/tiff"),
+            ("photo.heic", "image/heic"),
+            // What was already named stays.
+            ("clip.mp4", "video/mp4"),
+            ("clip.webm", "video/webm"),
+            ("song.mp3", "audio/mpeg"),
+        ] {
+            assert_eq!(mime_from_path(Path::new(file)), mime, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_typescript_file_is_not_taken_for_a_video() {
+        assert_eq!(mime_from_path(Path::new("index.ts")), "application/octet-stream");
+        assert_eq!(mime_from_path(Path::new("no-extension")), "application/octet-stream");
+    }
 }
 
 #[cfg(test)]

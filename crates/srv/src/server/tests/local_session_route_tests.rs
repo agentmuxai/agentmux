@@ -783,7 +783,10 @@ fn the_policy_is_closed_by_default_and_names_only_the_websocket_origins() {
         "frame-ancestors 'none'",
         // The audio and video viewer plays a blob: URL; without this media falls back to `default-src 'none'`.
         "media-src 'self' blob:;",
-        "connect-src 'self' ws://127.0.0.1:7777 ws://127.0.0.1:8080;",
+        // A sandboxed widget's pane is an iframe of a file this server serves; without this frames fall back to `default-src 'none'`.
+        "frame-src 'self';",
+        // Copying a picture or video frame reads its bytes back from the blob: or data: URL the page shows.
+        "connect-src 'self' blob: data: ws://127.0.0.1:7777 ws://127.0.0.1:8080;",
     ] {
         assert!(csp.contains(directive), "{directive} in {csp}");
     }
