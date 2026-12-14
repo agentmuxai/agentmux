@@ -32,6 +32,19 @@ export function onPendingMessageFlushStarted(state: AgentPaneState, command: Ext
     };
 }
 
+/** `PendingMessageDelivered`: srv answered the send of a held message with ok. No-op for an unknown id. */
+export function onPendingMessageDelivered(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "PendingMessageDelivered" }>): ReducerResult {
+    const entry = state.pending.find((m) => m.id === command.id);
+    if (!entry || entry.delivered !== undefined) return { state, events: [] };
+    return {
+        state: {
+            ...state,
+            pending: state.pending.map((m) => (m.id === command.id ? { ...m, delivered: command.at } : m)),
+        },
+        events: [{ type: "pending-delivered", id: command.id }],
+    };
+}
+
 /** `PendingMessageWaiting`: srv queued the message behind the agent's live process. No-op for an unknown id. */
 export function onPendingMessageWaiting(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "PendingMessageWaiting" }>): ReducerResult {
     const entry = state.pending.find((m) => m.id === command.id);
