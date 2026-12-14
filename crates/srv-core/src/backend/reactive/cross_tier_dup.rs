@@ -53,7 +53,7 @@ fn tier_of(tier: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether the other network tier already delivered this message to `target`: `tier` is the tier of the copy that has just
+/// Whether the other network tier already delivered this message to `target` (the resolved pane's id, not a name that can be re-bound): `tier` is the tier of the copy that has just
 /// arrived (`"lan"` or `"wan"`; any other is never a duplicate). Nothing is noted here: a copy is a duplicate only of a
 /// message that was delivered ([`note_delivered`]), so a delivery that failed is still retried by the other tier.
 pub fn is_cross_tier_duplicate(target: &str, source: &str, tier: &str, text: &str, now_ms: u64) -> bool {
