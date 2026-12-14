@@ -186,7 +186,7 @@ impl HostLanKeys {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![kind.as_str(), subject, c.pair.public_key, private_key, sealed, c.created_at],
             )?;
-            read_raw(conn, kind, subject) // re-read: a channel that published at the same moment wins
+            read_raw(conn, kind, subject).map_err(Into::into) // re-read: a channel that published at the same moment wins
         })?;
         raw.map(|raw| open_raw(raw, kind, subject)).transpose()
     }
