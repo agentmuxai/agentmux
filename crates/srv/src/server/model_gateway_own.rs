@@ -55,7 +55,8 @@ fn client() -> &'static reqwest::Client {
 async fn name_problem(base_url: &str, own: &[String]) -> Option<&'static str> {
     let (name, port) = own_endpoint::domain_of(base_url)?;
     let found = tokio::net::lookup_host((name.as_str(), port)).await.ok()?;
-    found.into_iter().find_map(|a| own_endpoint::ip_problem(a.ip(), Some(port), own))
+    let problem = found.into_iter().find_map(|a| own_endpoint::ip_problem(a.ip(), Some(port), own));
+    problem
 }
 
 /// What srv sends the server: the key headers the CLI would have sent, resolved for this request.
