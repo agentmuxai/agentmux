@@ -247,6 +247,8 @@ impl Supervisor {
                 let waiting = shown(SupervisorStatus::Watching, Some(SupervisorAction::Waited), format!("Still running: {why}"));
                 self.show(block_id, generation, block, mode, waiting);
             }
+            // Switched off while the judge was looking: nothing is cancelled.
+            Next::Cancel(_) if !settings::enabled() => {}
             Next::Cancel(why) => match try_cancel(block_id) {
                 Ok(()) => {
                     self.stuck.cancelled(block_id, now_ms, stuck::cancelled_note(evidence));
