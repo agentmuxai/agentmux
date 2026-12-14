@@ -8,6 +8,7 @@
 // against a digest that came by job output before anything reads it, holds nothing until then, and calls its tools by
 // absolute path. This reads the jobs and steps by indentation and fails when a change loosens any of that.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -414,5 +415,31 @@ describe("build-server-package.yml: the AgentMux Headless app", () => {
         const packed = stepsOf("pack-macos")[at(/^Check the signature of the packed app/)];
         expect(packed).toContain('grep -q "^Identifier=ai.agentmux.headless$"');
         expect(packed).toContain("spctl -a -t exec -vv");
+    });
+});
+
+describe("build-server-package.yml: the Headless app's icon and name", () => {
+    const job = () => jobText("sign-macos");
+
+    it("writes the AgentMux icon in the signing job (it has no checkout) and the text is assets/macos/agentmux-1024.png byte for byte", () => {
+        const found = /base64 --decode > "\$src" <<'ICON'\n([\s\S]*?)\n\s*ICON\n/.exec(job());
+        expect(found).not.toBeNull();
+        const written = Buffer.from(found[1].replace(/\s+/g, ""), "base64");
+        const asset = readFileSync(join(ROOT, "assets/macos/agentmux-1024.png"));
+        expect(written.equals(asset)).toBe(true);
+        // The job also checks what it wrote against the asset's digest.
+        expect(job()).toContain(`= "${createHash("sha256").update(asset).digest("hex")}"`);
+    });
+
+    it("builds AgentMux.icns into the app and names it, and the app's version is not the first one", () => {
+        const text = code(job());
+        expect(text).toMatch(/iconutil -c icns "\$iconset" -o "\$app\/Contents\/Resources\/AgentMux\.icns"/);
+        expect(text).toMatch(/<key>CFBundleIconFile<\/key><string>AgentMux<\/string>/);
+        expect(text).toMatch(/<key>CFBundleDisplayName<\/key><string>AgentMux Headless<\/string>/);
+        expect(text).toMatch(/<key>CFBundleName<\/key><string>AgentMux Headless<\/string>/);
+        // The install keeps the stub it has until the shipped one is another version (launchd_app::keep_app): 1 was the first.
+        const version = /<key>CFBundleVersion<\/key><string>(\d+)<\/string>/.exec(text);
+        expect(version).not.toBeNull();
+        expect(Number(version[1])).toBeGreaterThan(1);
     });
 });
