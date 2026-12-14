@@ -126,7 +126,9 @@ if [ "$runtime" = "--download-runtime" ] && [ "$platform" != "macos" ]; then
         || python3 -m zipfile -e "$rt_archive" "$work/runtime" 2>/dev/null \
         || python -m zipfile -e "$rt_archive" "$work/runtime" 2>/dev/null \
         || bsdtar -xf "$rt_archive" -C "$work/runtime" 2>/dev/null \
-        || { echo "ERROR: nothing here can unpack a zip (unzip, python, bsdtar)" >&2; exit 1; } ;;
+        || "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -xf "$(cygpath -w "$rt_archive" 2>/dev/null || echo "$rt_archive")" -C "$(cygpath -w "$work/runtime" 2>/dev/null || echo "$work/runtime")" 2>/dev/null \
+        || powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$rt_archive" 2>/dev/null)' -DestinationPath '$(cygpath -w "$work/runtime" 2>/dev/null)' -Force" 2>/dev/null \
+        || { echo "ERROR: nothing here can unpack a zip (unzip, python, bsdtar, Windows tar, PowerShell)" >&2; exit 1; } ;;
     *) tar -xzf "$rt_archive" -C "$work/runtime" ;;
   esac
   # The directory that holds the library, whether or not the archive has a top folder.
