@@ -1482,9 +1482,55 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1000,
-          "default": 30,
-          "description": "The most continuations the Supervisor sends across all panes in a rolling hour. At the cap it stops continuing until the hour rolls. 0 is no cap. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
+          "default": 60,
+          "description": "The most judge calls and continuations the Supervisor makes across all panes in a rolling hour (a continued turn takes two). At the cap it stops judging and continuing until the hour rolls. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
           "x-section": "Swarm supervisor"
+        },
+        "supervisor:daily": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 400,
+          "description": "The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap nothing is judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:daily:agent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 60,
+          "description": "The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that agent is not judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:judge": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "claude",
+            "route",
+            "local"
+          ],
+          "default": "auto",
+          "description": "Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude account's small model, else the route model named in supervisor:judge:route and supervisor:judge:model, else the model server named in supervisor:judge:local. claude, route and local use only that one. With none available the Supervisor judges nothing and the pane says so. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:judge:route": {
+          "type": "string",
+          "description": "The model route the judge asks when supervisor:judge is route (or auto with no Claude account): a route id from the model catalog, such as openrouter. Its key is the one in the Vault; the call counts to the supervised agent's spend and daily caps on that route. Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor",
+          "x-nodefault": "unset: no route model"
+        },
+        "supervisor:judge:model": {
+          "type": "string",
+          "description": "The model the judge asks: a model that supervisor:judge:route serves, or the model on the server named in supervisor:judge:local (when that is empty and supervisor:judge is local, one of the models found on this computer). Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor",
+          "x-nodefault": "unset: no model named"
+        },
+        "supervisor:judge:local": {
+          "type": "string",
+          "description": "The address of a model server the judge asks (Chat Completions, as Ollama and LM Studio serve it), such as http://127.0.0.1:11434. An address on this computer or on your own network, written as an IP address or localhost: an agent's conversation is sent there. Needs supervisor:judge:model. Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor",
+          "x-nodefault": "unset: no server named"
         },
         "supervisor:notify:needsyou": {
           "type": "boolean",

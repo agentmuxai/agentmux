@@ -15,10 +15,12 @@
 //!
 //! docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
 
+pub mod caps;
 pub mod judge;
 pub mod message;
 pub mod pacing;
 pub mod policy;
+pub mod remote;
 pub mod runner;
 pub mod send_gate;
 pub mod settings;

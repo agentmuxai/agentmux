@@ -52,13 +52,13 @@ impl Budget {
     }
 }
 
-/// The sentence a pane shows when the fleet budget stops its continuation: what went out in the
-/// last hour, the cap, and when there is room again.
+/// The sentence a pane shows when the fleet budget stops its judgement or continuation: what was spent in the
+/// last hour (judge calls and continuations), the cap, and when there is room again.
 pub fn budget_reached(sent: usize, cap: u32, wait_ms: u64) -> String {
     let minutes = wait_ms.div_ceil(60_000).max(1);
-    let noun = if sent == 1 { "continuation" } else { "continuations" };
+    let noun = if sent == 1 { "judge call or continuation" } else { "judge calls and continuations" };
     format!(
-        "Fleet budget reached: {sent} {noun} in the last hour (the cap is {cap}). It can continue again in about {minutes} min."
+        "Fleet budget reached: {sent} {noun} in the last hour (the cap is {cap}). It can go on again in about {minutes} min."
     )
 }
 
@@ -185,9 +185,9 @@ mod tests {
     fn the_budget_sentence_says_what_went_out_and_the_cap() {
         assert_eq!(
             budget_reached(1, 1, 3_420_000),
-            "Fleet budget reached: 1 continuation in the last hour (the cap is 1). It can continue again in about 57 min."
+            "Fleet budget reached: 1 judge call or continuation in the last hour (the cap is 1). It can go on again in about 57 min."
         );
-        assert!(budget_reached(3, 1, 60_000).starts_with("Fleet budget reached: 3 continuations in the last hour (the cap is 1)."));
+        assert!(budget_reached(3, 1, 60_000).starts_with("Fleet budget reached: 3 judge calls and continuations in the last hour (the cap is 1)."));
     }
 
     #[test]

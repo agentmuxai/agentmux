@@ -83,6 +83,7 @@ mod model_gateway_handlers;
 mod model_gateway_key;
 mod model_gateway_own;
 mod model_oneshot;
+pub(crate) mod judge_route;
 pub(crate) mod compact_backstop;
 pub(crate) mod spend_watch;
 pub(crate) mod spend_watch_dsh;
@@ -337,6 +338,9 @@ mod model_gateway_tests;
 #[cfg(test)]
 #[path = "tests/model_oneshot_tests.rs"]
 mod model_oneshot_tests;
+#[cfg(test)]
+#[path = "tests/judge_route_tests.rs"]
+mod judge_route_tests;
 #[cfg(test)]
 #[path = "tests/key_route_gateway_tests.rs"]
 mod key_route_gateway_tests;

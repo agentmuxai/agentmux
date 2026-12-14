@@ -82,7 +82,7 @@ describe("the Supervisor section", () => {
         withSettings({ "supervisor:drive:minutes": 45 });
         const { container } = render(() => <SupervisorSection />);
         const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input")];
-        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 30, 30]);
+        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 30, 60]);
         expect(container.textContent).toContain("Stop a Drive run after this long. 0 means no cap. 0 to 1440. Default 120.");
         fireEvent.input(inputs[2], { target: { value: "8" } });
         fireEvent.blur(inputs[2]);
@@ -97,7 +97,7 @@ describe("the Supervisor section", () => {
             ["supervisor:drive:minutes", 120, 0, 1440],
             ["supervisor:noprogress", 2, 1, 10],
             ["supervisor:cooldown", 30, 0, 600],
-            ["supervisor:hourly", 30, 0, 1000],
+            ["supervisor:hourly", 60, 0, 1000],
         ]);
         expect(SUPERVISOR_NOTICES.map((n) => n.key)).toEqual([
             "supervisor:notify:needsyou",
