@@ -13,9 +13,9 @@
 CEF_WINDOWS_RUNTIME_TAG="cef-windows-x86_64-160.0.8195.20-r1"
 # The Linux runtime is built against Chromium's Debian sysroot (glibc 2.31 floor); the archive's sha256 is
 # checked by verify-runtime-archive.sh when a build downloads it.
-CEF_LINUX_RUNTIME_TAG="cef-linux-x86_64-160.0.8195.20-codecs-r1"
-CEF_LINUX_RUNTIME_SHA256="c179fa813368f3c37f01e3cb559312b0be2bf542fba4da14945df1d7960127d2"
-CEF_MACOS_RUNTIME_TAG="cef-macos-arm64-160.0.8195.20-codecs-r1"
+CEF_LINUX_RUNTIME_TAG="cef-linux-x86_64-160.0.8195.20-codecs-r2"
+CEF_LINUX_RUNTIME_SHA256="8291110ffc432c8d6fc2d1aba63cb0b167edb63c22c00edca770ab84ad062b93"
+CEF_MACOS_RUNTIME_TAG="cef-macos-arm64-160.0.8195.20-codecs-r2"
 
 # The SDK kits (CMakeLists.txt, cmake/, include/, libcef_dll/) cef-dll-sys builds the CEF wrapper from when the public
 # CEF download has no build of the fork's CEF line. One release in agentmuxai/cef, one asset per platform, made from the
