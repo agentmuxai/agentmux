@@ -42,13 +42,25 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
    the stored key, else a new key only to seal a plain row, only while the Vault has no entries, and only where that
    cannot wait on a person at startup. Each plain row is sealed, opened back and compared, and replaced only if it still
    holds the text that was read; a row it cannot seal stays exactly as it was. The shared record of each sealed agent is
-   rewritten with the sealed cell.
+   rewritten with the sealed cell. The shared record of every sealed agent is also checked at each start, so a rewrite that failed
+   or a record another build wrote is put right at the next start. Sealed environments that exist only in the shared registry
+   (another channel's) count: they make the pass load the key, so a launch here can read them.
 6. **The plaintext does not survive in the file.** With `secure_delete` on the pass runs `VACUUM` and a truncating WAL
    checkpoint, then puts the setting back. A marker row (`db_agent_env_seal`) records that the rewrite finished; one that
-   could not run is retried at the next start.
-7. **A sealed environment the key can't open is an error, never an empty environment.** `agent_content_get` returns the
-   error; `agent_content_get_all` leaves that blob out and logs it, so the agent's instructions and other blobs still read.
-   The key is unavailable only where the boot pass could not read it (see section 4); every such case is logged.
+   could not run is retried at the next start. The environment pass runs first and, while agent tokens exist, leaves the
+   rewrite to the token pass, which stamps both markers, so a start that sealed both rewrites the file once.
+7. **No new Vault key is made while sealed agent data exists.** At startup, before any pass, the process notes whether an
+   agent token or an environment is sealed (in this channel's rows or in the shared registry). While it does, `vault::seal::key`
+   refuses to make a key, for every caller: the boot passes, the Vault's first entry and the capture path. A lost key therefore
+   leaves the sealed data unopenable but never orphaned by a second key; restoring the key where it was kept is the way back.
+8. **A sealed environment the key can't open is an error, never an empty environment.**
+   - `agent_content_get` returns the error. A launch stops with a message that names the Vault key and the agent; it does not
+     start the agent without its endpoint, model and key. `Agents env_get` and `env_set` report the same error.
+   - `agent_content_get_all` (the editor, a template copy) returns a placeholder comment saying the environment is sealed and the
+     key is not available. Saving the placeholder unchanged keeps the sealed environment; typing over it is refused with the reason
+     and the sealed environment is left as it was.
+   - The key is unavailable only where the boot pass could not read it (see section 4); every such case is logged, and a start that
+     seals environments logs which agents.
 
 ## 4. What this does not protect
 
@@ -59,7 +71,12 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
   before this change; the pass removes the database's copy and rewrites the current record, not every historical one.
 - An agent's launch hands the values to its process environment: the agent and anything it runs can read them.
 - Another channel or an older build that reads the shared record sees the sealed cell, which is not a `KEY=VALUE` line, so
-  it launches without that environment until it is upgraded.
+  it launches without that environment until it is upgraded, and its environment editor shows the sealed text: saving there
+  replaces the environment with that text.
+- A channel whose Vault key is not this one (an isolated instance with its own file store) can't open a cell sealed here, and one
+  sealed there can't be opened here. In either case the agent's launch stops with the reason above.
+- An agent export writes each agent's environment as text, so the exported file holds the values in the clear; a fork or an
+  import goes through the store and is sealed again under its own agent id.
 
 ## 5. Tests
 
@@ -71,3 +88,7 @@ WAL, or the shared definition record as readable text, the same way no Vault ent
 - the boot pass seals a plain row, clears it, refreshes the shared record, records the rewrite, puts `secure_delete` back, and a second pass does nothing;
 - with no key the pass leaves every row exactly as it was; a row edited while the pass ran is not replaced by the older text;
 - a copy to a new agent is sealed for the new agent; a cross-channel agent reads its sealed environment from the shared record.
+- a sealed environment the key can't open reads as an error, shows as the placeholder, and a save of the placeholder changes nothing while a save of other text is refused;
+- a sealed environment that exists only in the shared registry is counted, so the key is loaded at start;
+- a start that sealed both environments and tokens rewrites the file once, and both markers are stamped;
+- a launch stops, naming the agent and the Vault key, when its environment can't be opened (`agent_open_steps_tests.rs`).

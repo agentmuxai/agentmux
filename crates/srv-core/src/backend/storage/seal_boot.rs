@@ -19,11 +19,12 @@ use crate::backend::vault::seal;
 
 use agentmux_common::time::now_secs;
 
-/// A key may be made only while the Vault has no entries: one made over
-/// entries would leave every one of them unopenable. A count that cannot be
-/// read is not a licence to create one.
+/// A key may be made only while the Vault has no entries and no agent data is sealed with it: one made
+/// over either would leave every one of them unopenable. A count that cannot be read is not a licence
+/// to create one. [`seal::key`] refuses to make a key by the same rule once [`seal::note_sealed_data`]
+/// has been called, so the Vault's own paths are held to it too.
 pub(super) fn may_create_vault_key(vault: &Store) -> bool {
-    vault.vault_count().map(|n| n == 0).unwrap_or(false)
+    !seal::sealed_data_exists() && vault.vault_count().map(|n| n == 0).unwrap_or(false)
 }
 
 /// Whether a Vault key may be made at startup, which must never wait on a
@@ -105,6 +106,9 @@ pub(super) fn boot_key(vault: &Store, plaintext_rows: i64, sealed_rows: i64, wha
     if plaintext_rows == 0 && sealed_rows == 0 {
         return None;
     }
+    if sealed_rows > 0 {
+        seal::note_sealed_data();
+    }
     if let Some(key) = seal::cached() {
         return Some(key);
     }
@@ -129,6 +133,25 @@ pub(super) fn boot_key(vault: &Store, plaintext_rows: i64, sealed_rows: i64, wha
     }
     tracing::warn!(error = %missing, "identity: the Vault key is unavailable; {what} stay as they are");
     None
+}
+
+impl Store {
+    /// Whether any agent data sealed with the Vault key exists in this store or in the shared definition registry,
+    /// and, if it does, records that for the process ([`seal::note_sealed_data`]) so no new Vault key is made. Called
+    /// once at startup, before any pass that may make the key and before any Vault path can.
+    pub fn note_sealed_agent_data(&self) -> bool {
+        let tokens: i64 = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))
+            .unwrap_or(0);
+        let any = tokens > 0 || self.sealed_env_count() > 0;
+        if any {
+            seal::note_sealed_data();
+        }
+        any
+    }
 }
 
 /// The marker table of the pass for the agent environments (`db_agent_env_seal`, one row, id 1).

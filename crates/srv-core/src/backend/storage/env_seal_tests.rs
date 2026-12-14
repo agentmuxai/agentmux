@@ -245,3 +245,87 @@ fn a_cross_channel_agent_reads_its_sealed_environment_from_the_shared_record() {
     let all = store.agent_content_get_all("remote-1").unwrap();
     assert_eq!(all[0].content, KEY_LINE);
 }
+
+/// Puts into the agent's row a cell sealed for another agent: the key is held and the cell still does not open.
+fn put_unopenable(store: &Store, id: &str) {
+    let key = seal::cached().unwrap();
+    let foreign = seal_text(&key, "someone-else", KEY_LINE).unwrap();
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO db_agent_content (agent_id, content_type, content, updated_at) VALUES (?1, 'env', ?2, 1) ON CONFLICT(agent_id, content_type) DO UPDATE SET content = ?2",
+            params![id, foreign],
+        )
+        .unwrap();
+}
+
+#[test]
+fn an_environment_that_cannot_be_opened_shows_as_sealed_and_is_not_overwritten() {
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    put_unopenable(&store, "agent-1");
+    let before = cell(&store, "agent-1");
+
+    // A single read is an error, never an empty environment.
+    assert!(store.agent_content_get("agent-1", "env").is_err());
+    // The editor's read shows the placeholder, not nothing.
+    let all = store.agent_content_get_all("agent-1").unwrap();
+    let shown = all.iter().find(|c| c.content_type == "env").unwrap();
+    assert!(shown.content.contains("sealed with the Vault key"), "{}", shown.content);
+
+    // Saving the placeholder back changes nothing; typing over it is refused.
+    put(&store, "agent-1", &shown.content);
+    assert_eq!(cell(&store, "agent-1"), before);
+    let refused = store
+        .agent_content_set(&AgentContent { agent_id: "agent-1".into(), content_type: "env".into(), content: "A=typed-over".into(), updated_at: 9 })
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("Vault key") && refused.contains("nothing was changed"), "{refused}");
+    assert_eq!(cell(&store, "agent-1"), before);
+}
+
+#[test]
+fn a_sealed_environment_only_in_the_shared_registry_is_counted() {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let registry = Arc::new(DefinitionStore::open(tmp.path().join("definitions")).unwrap());
+    store.set_def_registry(registry.clone());
+    assert_eq!(store.sealed_env_count(), 0);
+    let key = seal::cached().unwrap();
+    let mut record = crate::registry::DefinitionRecord {
+        schema_version: crate::registry::DEF_MAX_SUPPORTED_SCHEMA,
+        data: crate::registry::DefinitionRecordV1 { id: "remote-9".into(), name: "Remote".into(), provider: "claude".into(), is_seeded: 0, ..Default::default() },
+    };
+    record.data.content.push(crate::registry::DefContentBlob { content_type: "env".into(), content: seal_text(&key, "remote-9", KEY_LINE).unwrap() });
+    registry.upsert(&record).unwrap();
+    assert_eq!(store.sealed_env_count(), 1, "another channel's sealed environment makes the key load at boot");
+}
+
+#[test]
+fn a_start_that_sealed_environments_and_tokens_rewrites_the_file_once() {
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute("INSERT INTO db_agent_content (agent_id, content_type, content, updated_at) VALUES ('agent-1', 'env', ?1, 1)", params![KEY_LINE])
+        .unwrap();
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute("INSERT INTO db_agent_tokens (agent_id, token, created_at) VALUES ('agent-1', 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90', 1)", [])
+        .unwrap();
+    let vault = identity_store();
+
+    // The environment pass runs first and leaves the rewrite to the token pass, which stamps both markers.
+    assert_eq!(store.seal_agent_envs(&vault).unwrap(), 1);
+    assert_eq!(compaction_marker_in(&store.conn.lock().unwrap(), ENV_MARKER_TABLE).unwrap(), 0, "no rewrite yet: tokens follow");
+    assert_eq!(store.seal_agent_tokens(&vault).unwrap(), 1);
+    assert!(compaction_marker_in(&store.conn.lock().unwrap(), ENV_MARKER_TABLE).unwrap() > 0, "the token pass's rewrite covers the environments");
+    assert!(!rewrite_pending(&store.conn.lock().unwrap()).unwrap());
+}

@@ -60,7 +60,8 @@ use rusqlite::params;
 
 use super::agent_lan_keys::random_seed_bytes;
 use super::error::StoreError;
-use super::seal_boot::{boot_key, rewrite_database, secure_delete, set_secure_delete};
+use super::env_seal;
+use super::seal_boot::{boot_key, mark_compacted_in, rewrite_database, secure_delete, set_secure_delete, ENV_MARKER_TABLE};
 use super::store::Store;
 
 use crate::backend::vault::seal::{self, Parts};
@@ -356,7 +357,10 @@ impl Store {
         }
         let sealed_total: i64 = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))?;
         let marker = compaction_marker(&conn)?;
-        if sealed_rows > 0 || (marker == 0 && sealed_total > 0) {
+        // The environment pass runs first and leaves its rewrite to this one while tokens exist, so a start that
+        // sealed both rewrites the file once.
+        let env_pending = env_seal::rewrite_pending(&conn)?;
+        if sealed_rows > 0 || (marker == 0 && sealed_total > 0) || env_pending {
             // The rows are sealed; overwrite what SQLite still holds of the
             // plaintext. VACUUM rewrites the file with secure_delete on, and a
             // truncating checkpoint drops the WAL frames that wrote it. The
@@ -374,8 +378,15 @@ impl Store {
             }
             if let Err(e) = set_secure_delete(&conn, 1).and_then(|()| rewrite_database(&conn)) {
                 tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be rewritten; the next start retries");
-            } else if let Err(e) = mark_compacted(&conn) {
-                tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
+            } else {
+                if let Err(e) = mark_compacted(&conn) {
+                    tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
+                }
+                if env_pending {
+                    if let Err(e) = mark_compacted_in(&conn, ENV_MARKER_TABLE) {
+                        tracing::warn!(error = %e, "identity: the database was rewritten but the environments could not be marked; the next start rewrites it again");
+                    }
+                }
             }
         }
         if changed_setting {

@@ -97,6 +97,27 @@ fn open_cell(key: &seal::Key, agent_id: &str, cell: &str) -> Result<String, Stri
     parts.get("env").map(str::to_string).ok_or_else(|| format!("the sealed environment of {agent_id} holds no text"))
 }
 
+/// What My Agents is shown in place of a sealed environment the Vault key can't open here, so the agent does not
+/// appear to have none. Saving it unchanged keeps the sealed environment as it is ([`Store::env_write_check`]).
+pub(super) const SEALED_PLACEHOLDER: &str =
+    "# This environment is sealed with the Vault key, which is not available to AgentMux right now, so it can't be shown.\n# Saving this text unchanged keeps it as it is.\n";
+
+/// Whether `content` is [`SEALED_PLACEHOLDER`], as the editor gives it back.
+fn is_placeholder(content: &str) -> bool {
+    content.trim() == SEALED_PLACEHOLDER.trim()
+}
+
+/// Whether the environments are sealed and the rewrite that scrubs the file of their old text has not finished. The
+/// token pass, which runs after the environment pass, does that rewrite for both (one `VACUUM` per start).
+pub(super) fn rewrite_pending(conn: &rusqlite::Connection) -> Result<bool, StoreError> {
+    let sealed: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM db_agent_content WHERE content_type = ?1 AND instr(content, ?2) = 1",
+        params![agent_env::CONTENT_TYPE, ENVELOPE_PREFIX],
+        |r| r.get(0),
+    )?;
+    Ok(sealed > 0 && compaction_marker_in(conn, ENV_MARKER_TABLE)? == 0)
+}
+
 /// What to store for `content` of `content_type`: the sealed cell when this is an environment with
 /// a value and the Vault key is already held, else `content` as it is (the boot pass seals it).
 pub(super) fn cell_for_storage(agent_id: &str, content_type: &str, content: &str) -> String {
@@ -137,7 +158,9 @@ impl Store {
     pub fn seal_agent_envs(&self, vault: &Store) -> Result<usize, StoreError> {
         let rows = self.env_cells()?;
         let plaintext = rows.iter().filter(|(_, c)| needs_seal(c)).count() as i64;
-        let sealed = rows.iter().filter(|(_, c)| is_sealed(c)).count() as i64;
+        // Sealed environments in the shared definition registry count too: another channel may have sealed an
+        // agent this channel has no row for, and reading it needs the key loaded now.
+        let sealed = self.sealed_env_count();
         let key = boot_key(vault, plaintext, sealed, "agent environments");
         self.seal_agent_envs_with_key(key.as_ref())
     }
@@ -148,6 +171,52 @@ impl Store {
         let mut stmt = conn.prepare("SELECT agent_id, content FROM db_agent_content WHERE content_type = ?1")?;
         let rows = stmt.query_map(params![agent_env::CONTENT_TYPE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How many sealed environments there are: in this channel's rows and in the shared definition registry.
+    pub(super) fn sealed_env_count(&self) -> i64 {
+        let local = self.env_cells().map(|rows| rows.iter().filter(|(_, c)| is_sealed(c)).count()).unwrap_or(0);
+        let shared = match self.shared_def_registry().map(|r| r.list_active()) {
+            Some(Ok(records)) => records
+                .iter()
+                .filter(|r| r.data.content.iter().any(|c| c.content_type == agent_env::CONTENT_TYPE && is_sealed(&c.content)))
+                .count(),
+            _ => 0,
+        };
+        (local + shared) as i64
+    }
+
+    /// The check before `agent_content_set` writes `content`: `Ok(true)` when the write is to be skipped (the editor gave
+    /// back [`SEALED_PLACEHOLDER`], which stands for an environment it could not show), an error when it would replace
+    /// a sealed environment this process can't open (the person typed over the placeholder: nothing is overwritten),
+    /// else `Ok(false)`.
+    pub(super) fn env_write_check(&self, agent_id: &str, content_type: &str, content: &str) -> Result<bool, StoreError> {
+        if content_type != agent_env::CONTENT_TYPE {
+            return Ok(false);
+        }
+        if is_placeholder(content) {
+            return Ok(true);
+        }
+        let stored: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            match conn.query_row(
+                "SELECT content FROM db_agent_content WHERE agent_id = ?1 AND content_type = ?2",
+                params![agent_id, content_type],
+                |r| r.get(0),
+            ) {
+                Ok(cell) => Some(cell),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        if let Some(cell) = stored {
+            if is_sealed(&cell) && text_from_storage(agent_id, content_type, cell).is_err() {
+                return Err(StoreError::Other(format!(
+                    "the environment of {agent_id} is sealed with the Vault key, which is not available here, so it can't be replaced: nothing was changed"
+                )));
+            }
+        }
+        Ok(false)
     }
 
     /// [`Self::seal_agent_envs`] with the key in hand (or none), so a test can check the no-key path
@@ -190,16 +259,19 @@ impl Store {
                 |r| r.get(0),
             )?;
             let marker = compaction_marker_in(&conn, ENV_MARKER_TABLE)?;
-            if !sealed_ids.is_empty() || (marker == 0 && sealed_total > 0) {
+            if !sealed_ids.is_empty() {
+                // A pass that sealed rows describes a file the earlier marker does not: clear it first,
+                // so a rewrite that does not run is retried at the next start.
+                if let Err(e) = clear_compacted_in(&conn, ENV_MARKER_TABLE) {
+                    tracing::warn!(error = %e, "identity: the environment seal marker could not be cleared; a failed rewrite may not be retried");
+                }
+            }
+            // While agent tokens exist, their pass (which runs next) rewrites the file for both, so a start that sealed both
+            // rewrites it once; it stamps this marker too. With no tokens, this pass rewrites it itself.
+            let tokens_follow: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM db_agent_tokens)", [], |r| r.get(0)).unwrap_or(false);
+            if (!sealed_ids.is_empty() || (marker == 0 && sealed_total > 0)) && !tokens_follow {
                 if prior != 1 {
                     changed_setting = true;
-                }
-                if !sealed_ids.is_empty() {
-                    // A pass that sealed rows describes a file the earlier marker does not: clear it first,
-                    // so a rewrite that does not run is retried at the next start.
-                    if let Err(e) = clear_compacted_in(&conn, ENV_MARKER_TABLE) {
-                        tracing::warn!(error = %e, "identity: the environment seal marker could not be cleared; a failed rewrite may not be retried");
-                    }
                 }
                 if let Err(e) = set_secure_delete(&conn, 1).and_then(|()| rewrite_database(&conn)) {
                     tracing::warn!(error = %e, "identity: the agent environments are sealed, but the database could not be rewritten; the next start retries");
@@ -216,6 +288,9 @@ impl Store {
         // The shared definition record carries the same cell: rewrite any that still holds readable text, so the
         // registry file holds the sealed form too. Checked at every start, not only for the rows sealed now: a
         // refresh that failed, or a record another build wrote, is put right at the next start.
+        if !sealed_ids.is_empty() {
+            tracing::info!(agent_ids = ?sealed_ids, "identity: these agents' environments are now sealed with the Vault key");
+        }
         let refreshed = self.refresh_shared_records();
         if refreshed > 0 {
             tracing::info!(refreshed, "identity: shared definition records rewritten with the sealed environment");

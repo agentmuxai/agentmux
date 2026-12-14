@@ -36,18 +36,19 @@ fn opened(mut content: AgentContent) -> Result<AgentContent, StoreError> {
     Ok(content)
 }
 
-/// Every blob of `contents` opened. A sealed environment that can't be opened is left out and logged, so
-/// one unreadable blob does not hide the agent's instructions and the rest.
+/// Every blob of `contents` opened. A sealed environment that can't be opened is returned as the placeholder
+/// `env_seal::SEALED_PLACEHOLDER` and logged, so one unreadable blob does not hide the agent's instructions and the rest.
 fn opened_all(contents: Vec<AgentContent>) -> Vec<AgentContent> {
     contents
         .into_iter()
         .filter_map(|c| {
-            let (agent_id, content_type) = (c.agent_id.clone(), c.content_type.clone());
+            let (agent_id, content_type, updated_at) = (c.agent_id.clone(), c.content_type.clone(), c.updated_at);
             match opened(c) {
                 Ok(c) => Some(c),
                 Err(e) => {
-                    tracing::warn!(agent_id, content_type, error = %e, "content: a sealed blob can't be opened here and is left out");
-                    None
+                    tracing::warn!(agent_id, content_type, error = %e, "content: a sealed blob can't be opened here");
+                    // Shown as sealed, not left out: an agent whose environment is missing from the editor would look as if it had none.
+                    Some(AgentContent { agent_id, content_type, content: env_seal::SEALED_PLACEHOLDER.to_string(), updated_at })
                 }
             }
         })
@@ -117,6 +118,10 @@ impl Store {
     pub fn agent_content_set(&self, content: &AgentContent) -> Result<(), StoreError> {
         // An environment that holds a value is stored sealed with the Vault key when this process holds
         // it (`env_seal`); every other blob is stored as given.
+        // Saving the placeholder back is no change, and typing over a sealed environment this process can't open is refused.
+        if self.env_write_check(&content.agent_id, &content.content_type, &content.content)? {
+            return Ok(());
+        }
         let stored = env_seal::cell_for_storage(&content.agent_id, &content.content_type, &content.content);
         // Cross-channel agents have no local `db_agents` row; the FK
         // constraint on `db_agent_content` would reject the INSERT. Route those
