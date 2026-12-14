@@ -7,13 +7,16 @@ import { WSControl, addWSReconnectHandler } from "./ws";
 
 class FakeSocket {
     sent: string[] = [];
+    closed = 0;
     onopen: (e: Event) => void = null;
     onmessage: (e: MessageEvent) => void = null;
     onclose: (e: CloseEvent) => void = null;
     send(msg: string) {
         this.sent.push(msg);
     }
-    close() {}
+    close() {
+        this.closed++;
+    }
 }
 
 let lastSocket: FakeSocket = null;
@@ -26,6 +29,39 @@ vi.mock("@/util/wsutil", () => ({
         return lastSocket;
     },
 }));
+
+describe("WSControl stream liveness", () => {
+    it("closes a stream that has sent nothing for two minutes instead of pinging into it", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const sent = lastSocket.sent.length;
+        // srv pings every 10 s and answers this window's pings: two minutes of silence is a wedged stream.
+        ws.lastInboundMs = Date.now() - 121_000;
+        ws.sendPing();
+        expect(lastSocket.closed).toBe(1);
+        expect(lastSocket.sent).toHaveLength(sent);
+    });
+
+    it("keeps pinging a live stream", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        ws.lastInboundMs = Date.now();
+        ws.sendPing();
+        expect(lastSocket.closed).toBe(0);
+        expect(JSON.parse(lastSocket.sent.at(-1))).toMatchObject({ type: "ping" });
+    });
+
+    it("counts every inbound frame, pings included, as the stream being alive", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        ws.lastInboundMs = 1;
+        lastSocket.onmessage({ data: JSON.stringify({ type: "ping", stime: 1 }) } as MessageEvent);
+        expect(ws.lastInboundMs).toBeGreaterThan(1);
+    });
+});
 
 describe("WSControl message queue", () => {
     afterEach(() => {
