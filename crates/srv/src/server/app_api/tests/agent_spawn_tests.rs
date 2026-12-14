@@ -6,6 +6,7 @@
 use super::*;
 use crate::backend::spawn_env::run_account::note_run_account;
 use crate::backend::storage::agents::test_agent_def;
+use crate::server::agent_handlers::AccountLink;
 use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::api_types::{ContainerAsk, CreateAgentRequest, SpawnWorkerSpec, UiAutomationAuth};
 use agentmux_common::ipc::{Command, Event};
@@ -1019,7 +1020,7 @@ async fn a_created_agent_is_a_named_container_agent_with_its_limits_and_is_not_a
         cpus: Some("4".into()),
     });
     let own = account_of(&leader_account(&lead));
-    let body = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).await.unwrap();
+    let body = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), AccountLink::Auto, true).await.unwrap();
     assert_eq!(body["runtime"], "container");
     assert_eq!(body["container_image"], DEFAULT_DEVELOPER_IMAGE);
     assert_eq!(body["limits"], json!({ "memory_mb": "8192", "cpus": "4" }));
@@ -1035,7 +1036,7 @@ async fn a_created_agent_is_a_named_container_agent_with_its_limits_and_is_not_a
 
     // A second one with the same name is refused and leaves nothing.
     let before = definitions(&state);
-    let e = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).await.unwrap_err();
+    let e = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), AccountLink::Auto, true).await.unwrap_err();
     assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
     assert_eq!(definitions(&state), before);
 }
@@ -1046,11 +1047,51 @@ async fn a_created_agent_can_be_a_native_one_from_a_container_template() {
     let (lead, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
     let leader = leader_in(&state, &lead, &block_id);
     let template = seed_template(&state, "Boxed", "container");
-    let body = create::make(&state, &leader, &template, "On The Host", &container::Placement::Native, None, true).await.unwrap();
+    let body = create::make(&state, &leader, &template, "On The Host", &container::Placement::Native, None, AccountLink::Auto, true).await.unwrap();
     assert_eq!(body["runtime"], "native");
     assert!(body["container_image"].is_null() && body["limits"].is_null());
     let made = state.mstore.agent_def_get(body["agent_id"].as_str().unwrap()).unwrap().unwrap();
     assert_eq!((made.agent_type.as_str(), made.environment.as_str()), ("host", "local"));
+}
+
+/// `account: none` makes an agent with no account link, however many accounts the user has.
+#[tokio::test]
+async fn an_agent_created_with_no_account_starts_signed_out() {
+    let state = test_state();
+    let (lead, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    let leader = leader_in(&state, &lead, &block_id);
+    let template = seed_template(&state, "Claude Code", "host");
+    let body = create::make(&state, &leader, &template, "Signed Out", &container::Placement::Native, None, AccountLink::SignedOut, true).await.unwrap();
+    assert_eq!((body["signed_out"].as_bool(), body["account"].is_null()), (Some(true), true), "{body}");
+    assert!(body["note"].as_str().unwrap().contains("signed out"), "{body}");
+    let id = body["agent_id"].as_str().unwrap();
+    assert!(state.identity_store.agent_identity_list_for_agent(id).unwrap().is_empty(), "no account is linked");
+    let made = state.mstore.agent_def_get(id).unwrap().unwrap();
+    assert!(crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &made).unwrap().is_empty(), "nor through the template");
+}
+
+/// `none` is not an account's name: it is not looked up, and a template that carries an account is refused because the
+/// agent would run on it.
+#[tokio::test]
+async fn create_with_no_account_is_not_an_account_lookup_and_refuses_a_template_with_one() {
+    let state = test_state();
+    let (def, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    person_stops_it(&state, &block_id).await;
+    let template = seed_template(&state, "Claude Code", "host");
+    let mut req = create_request(sign_auth(&state, &def.slug), "Out", &template.slug);
+    req.account = Some(" None ".into());
+    let (status, body) = create(&state, req).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("NOT_ALLOWED"), "it got as far as asking the person: {body}");
+
+    state.identity_store.agent_identity_link(&template.id, "acct-template", "claude").unwrap();
+    let before = definitions(&state);
+    let mut req = create_request(sign_auth(&state, &def.slug), "Out", &template.slug);
+    req.account = Some("none".into());
+    let (status, body) = create(&state, req).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("TEMPLATE_HAS_ACCOUNT"), "{body}");
+    assert_eq!(definitions(&state), before);
 }
 
 // ---- model routes (docs/specs/SPEC_AGENT_MODEL_ROUTES_ANY_MODEL_SPAWN_AND_SWITCH_2026_11_06.md) ----

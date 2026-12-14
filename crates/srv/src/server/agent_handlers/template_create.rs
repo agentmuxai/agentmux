@@ -65,13 +65,35 @@ fn link_new_agent_account(id_store: &Store, identity_store: &Store, broker: &Bro
     }
 }
 
-/// Clone the template `cmd.template_id` into a new agent named `cmd.name`.
+/// Whether a new agent is linked to an account as it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccountLink {
+    /// The account asked for, else the provider's only account (`link_new_agent_account`).
+    Auto,
+    /// None: the agent starts signed out, whatever accounts the user has, and is signed in by hand (`Agents create`
+    /// with `account: none`).
+    SignedOut,
+}
+
+/// Clone the template `cmd.template_id` into a new agent named `cmd.name`, linked as `AccountLink::Auto` says.
 pub(crate) fn create_from_template(
     mstore: &Store,
     id_store: &Store,
     identity_store: &Store,
     broker: &Broker,
     cmd: CommandAgentDefCreateFromTemplateData,
+) -> Result<AgentDefCreateFromTemplateResult, String> {
+    create_from_template_linked(mstore, id_store, identity_store, broker, cmd, AccountLink::Auto)
+}
+
+/// [`create_from_template`] with the account link chosen by the caller.
+pub(crate) fn create_from_template_linked(
+    mstore: &Store,
+    id_store: &Store,
+    identity_store: &Store,
+    broker: &Broker,
+    cmd: CommandAgentDefCreateFromTemplateData,
+    link: AccountLink,
 ) -> Result<AgentDefCreateFromTemplateResult, String> {
     let name = checked_name(&cmd.name)?;
     let all = mstore
@@ -115,7 +137,10 @@ pub(crate) fn create_from_template(
 
     // The account first: the stub carries it, because a My Agents list filtered to an account matches on the row's
     // `identity_id`, and a stub without it is left out of that list until the agent's first launch.
-    let account = link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
+    let account = match link {
+        AccountLink::Auto => link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or("")),
+        AccountLink::SignedOut => None,
+    };
 
     // The stub instance that makes the agent visible in My Agents (`make_stub_for_account`, as `agent.define` writes
     // it). The picker launches right after creating, but `Agents create` does not, and a definition alone is not a

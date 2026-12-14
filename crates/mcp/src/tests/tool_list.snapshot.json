@@ -2150,7 +2150,7 @@
     "inputSchema": {
       "properties": {
         "account": {
-          "description": "list, status: only agents whose account's stable id or label contains this. spawn, create: the account to run the worker on, by id or email, from Identity accounts (default: yours, or another signed-in one if yours can't run)",
+          "description": "list, status: only agents whose account's stable id or label contains this. spawn, create: the account to run the worker on, by id or email, from Identity accounts (default: yours, or another signed-in one if yours can't run). create only: none makes the agent start signed out, with no account linked, so its sign-in can be driven from the start (Agents open on it is refused until someone signs it in)",
           "type": "string"
         },
         "action": {

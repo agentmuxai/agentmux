@@ -15,6 +15,14 @@ use agentmux_common::api_types::CreateAgentRequest;
 use super::container::{self, Placement};
 use super::*;
 use crate::backend::rpc_types::CommandAgentDefCreateFromTemplateData;
+use crate::server::agent_handlers::AccountLink;
+
+/// `account: none`: the new agent starts signed out, whatever accounts the user has.
+const NO_ACCOUNT: &str = "none";
+
+fn asks_for_no_account(requested: Option<&str>) -> bool {
+    requested.is_some_and(|a| a.trim().eq_ignore_ascii_case(NO_ACCOUNT))
+}
 
 pub(crate) async fn handle_agent_create(
     State(state): State<AppState>,
@@ -45,8 +53,12 @@ pub(super) fn find_template(state: &AppState, wanted: &str) -> Result<AgentDefin
         })
 }
 
-fn message(template: &str, placement: &Placement, account: Option<&WorkerAccount>, route_line: &str) -> String {
-    let on = account.map(|a| format!(" on the account {}", one_line(&a.label, 80))).unwrap_or_default();
+fn message(template: &str, placement: &Placement, account: Option<&WorkerAccount>, signed_out: bool, route_line: &str) -> String {
+    let on = match (account, signed_out) {
+        (Some(a), _) => format!(" on the account {}", one_line(&a.label, 80)),
+        (None, true) => ", signed out (no account)".to_string(),
+        (None, false) => String::new(),
+    };
     format!("A new agent in My Agents, from the template {}{}{on}.{route_line} It is not started until someone starts it.", one_line(template, 60), placement.describe())
 }
 
@@ -81,21 +93,29 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let placement = container::decide_here(state, &req.container, &leader.def, &template, &provider).await?;
     let picked = pick_route(state, &req, &template, &provider)?;
     placement.container_refusal(&template, &provider, &template.name, picked.is_some())?;
-    // An account is linked when one is named, or the caller's can be used; an agent with none is bound at its first open.
+    // An account is linked when one is named, or the caller's can be used; an agent with none is refused at its first open
+    // until someone signs it in. `account: none` asks for that on purpose: nothing is linked, whatever accounts exist.
     // An agent on a model route is billed to the route's key and has none.
-    let account = match (&picked, choose_account(state, &leader, &provider, req.account.as_deref())) {
+    let signed_out = asks_for_no_account(req.account.as_deref());
+    if signed_out && picked.is_none() {
+        refuse_inherited_account(state, &template, &provider)?;
+    }
+    let account = match (&picked, signed_out) {
         (Some(_), _) if req.account.is_some() => return Err(refuse(StatusCode::BAD_REQUEST, "INVALID_ARG: an agent on a model route has no account; leave account out")),
-        (Some(_), _) => None,
-        (None, Ok(account)) => Some(account),
-        (None, Err(e)) if req.account.is_some() => return Err(e),
-        (None, Err(_)) => None,
+        (Some(_), _) | (None, true) => None,
+        (None, false) => match choose_account(state, &leader, &provider, req.account.as_deref()) {
+            Ok(account) => Some(account),
+            Err(e) if req.account.is_some() => return Err(e),
+            Err(_) => None,
+        },
     };
+    let link = if signed_out { AccountLink::SignedOut } else { AccountLink::Auto };
     let route_line = picked.as_ref().map(crate::backend::model_gateway::ask::consent_line).unwrap_or_default();
 
     let headline = format!("{} is adding an agent, {}", one_line(&leader.def.name, 60), one_line(name, 60));
-    let asked_user = announce_start(state, &leader, &req.user_instruction, picked.is_some(), headline, message(&template.name, &placement, account.as_ref(), &route_line), "").await?;
+    let asked_user = announce_start(state, &leader, &req.user_instruction, picked.is_some(), headline, message(&template.name, &placement, account.as_ref(), signed_out && picked.is_none(), &route_line), "").await?;
 
-    let mut made = make(state, &leader, &template, name, &placement, account.as_ref(), asked_user).await?;
+    let mut made = make(state, &leader, &template, name, &placement, account.as_ref(), link, asked_user).await?;
     if let Some(p) = picked {
         let id = made["agent_id"].as_str().unwrap_or_default().to_string();
         if let Err(e) = crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, &provider, p.route.id, p.model.id) {
@@ -108,7 +128,25 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
     Ok(made)
 }
 
-/// Make the agent, as `placement` says, and link its account; removed again if it can't be finished.
+/// A template with an account of its own passes it to every agent made from it that has none (the spawn gate's template
+/// fallback), so an agent asked to start signed out would not be.
+fn refuse_inherited_account(state: &AppState, template: &AgentDefinition, provider: &str) -> Result<(), SpawnError> {
+    use crate::backend::providers::resolve_provider_alias;
+    let provider = resolve_provider_alias(provider);
+    let links = state
+        .identity_store
+        .agent_identity_list_for_agent(&template.id)
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent.create: the template's accounts: {e}")))?;
+    if links.iter().any(|l| resolve_provider_alias(&l.provider) == provider) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("TEMPLATE_HAS_ACCOUNT: the template {} is linked to an account, which an agent made from it would run on; unlink the template, or name another template", template.slug),
+        ));
+    }
+    Ok(())
+}
+
+/// Make the agent, as `placement` says, and link its account as `link` says; removed again if it can't be finished.
 pub(super) async fn make(
     state: &AppState,
     leader: &Leader,
@@ -116,6 +154,7 @@ pub(super) async fn make(
     name: &str,
     placement: &Placement,
     account: Option<&WorkerAccount>,
+    link: AccountLink,
     asked_user: bool,
 ) -> Result<serde_json::Value, SpawnError> {
     let provider = state.id_store.resolve_effective_provider_id(template);
@@ -132,7 +171,7 @@ pub(super) async fn make(
         container_image: None,
         cli_source: None,
     };
-    let made = crate::server::agent_handlers::create_from_template(&state.mstore, &state.id_store, &state.identity_store, &state.broker, cmd).map_err(|e| {
+    let made = crate::server::agent_handlers::create_from_template_linked(&state.mstore, &state.id_store, &state.identity_store, &state.broker, cmd, link).map_err(|e| {
         let status = if e.contains("already exists") || e.contains("still addresses") { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR };
         refuse(status, e)
     })?;
@@ -180,8 +219,13 @@ pub(super) async fn make(
         "limits": if crate::backend::runtime_adapter::RuntimeKind::of_agent_mode(&runtime).is_container() { json!({ "memory_mb": memory_mb, "cpus": cpus }) } else { serde_json::Value::Null },
         "account": account.map(|a| a.label.clone()),
         "account_note": account.and_then(|a| a.note.clone()),
+        "signed_out": link == AccountLink::SignedOut,
         "asked_user": asked_user,
-        "note": "created, not started: Agents open starts it, and Agents set_seat gives it a seat",
+        "note": if link == AccountLink::SignedOut {
+            "created signed out, with no account: Agents open is refused until someone signs it in (its pane shows the sign-in card), and Agents set_seat gives it a seat"
+        } else {
+            "created, not started: Agents open starts it, and Agents set_seat gives it a seat"
+        },
     }))
 }
 
