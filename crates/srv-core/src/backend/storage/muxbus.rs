@@ -4,25 +4,13 @@
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use std::sync::{MutexGuard, TryLockError};
-use std::time::{Duration, Instant};
-
 use super::error::StoreError;
+use super::muxbus_lock::lock_keychain;
 use super::store::Store;
 use crate::identity::secret_store;
 
-/// How long a MuxBus read, save or clear waits for another thread of this
-/// process to leave the keychain. Long enough that a save that is merely slow
-/// (a healthy keychain write is milliseconds) is never cut off; short enough
-/// that a keychain call which cannot finish is not waited on for ever.
-pub(super) const LOCAL_LOCK_WAIT: Duration = Duration::from_secs(2);
-
-/// What a read, save or clear says when the process lock is still held after
-/// [`LOCAL_LOCK_WAIT`]. Almost always a keychain call that cannot finish — a
-/// locked Linux Secret Service waiting on a prompt nobody answers — so the
-/// sentence names the person's own fix. Shared so the reconnect loop can pass
-/// the same words to the status bar (the "unlock your keyring" notice).
-pub const KEYRING_BUSY: &str = "the MuxBus sign-in store is busy — a keychain operation is still waiting, most likely a locked keyring; unlock your keyring and this retries on its own";
+/// Re-exported so `muxbus::KEYRING_BUSY` stays the one name callers use.
+pub use super::muxbus_lock::KEYRING_BUSY;
 
 /// The host-wide keychain namespace: the `stable` channel's (and any
 /// non-isolated channel's) MuxBus tokens. Same string as the broker's
@@ -812,37 +800,6 @@ impl MuxBusCredentials {
 }
 
 impl Store {
-    /// This process's MuxBus credential lock, waited for at most
-    /// [`LOCAL_LOCK_WAIT`].
-    ///
-    /// Never a plain `lock()` (2026-12-13): the lock is held across
-    /// OS-keychain calls, and a keychain write has no cancellation — a locked
-    /// Secret Service can hold it for hours. One stuck write must not take
-    /// every reader with it: the reconnect loop, `muxbus.status`, the broker's
-    /// freshness check and sign-out all call in here, and they must get an
-    /// answer (`KEYRING_BUSY`) instead of queueing for ever.
-    fn lock_keychain(&self) -> Result<MutexGuard<'_, ()>, StoreError> {
-        let deadline = Instant::now() + LOCAL_LOCK_WAIT;
-        loop {
-            match self.muxbus_save_lock.try_lock() {
-                Ok(guard) => return Ok(guard),
-                // A panic elsewhere must not turn every later sign-in into an
-                // error: the lock guards no value, so its contents are the unit.
-                Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    tracing::warn!(
-                        waited_ms = LOCAL_LOCK_WAIT.as_millis() as u64,
-                        "muxbus: the credential lock is still held; answering that the store is busy"
-                    );
-                    return Err(StoreError::Other(KEYRING_BUSY.to_string()));
-                }
-            }
-        }
-    }
-
     pub fn muxbus_load(&self) -> Result<Option<MuxBusCredentials>, StoreError> {
         self.muxbus_load_impl(true)
     }
@@ -900,7 +857,7 @@ impl Store {
         //     side effect (see `muxbus_is_fresh`'s own doc comment above);
         //     it only serializes this read against `muxbus_save`/
         //     `muxbus_clear`'s writes, which already take the same lock.
-        let _migration_guard = self.lock_keychain()?;
+        let _migration_guard = lock_keychain(&self.muxbus_save_lock)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
         let row_id = current_row_id();
         let row = {
@@ -960,7 +917,7 @@ impl Store {
         // without this a race between two concurrent calls could make one
         // call's rollback restore a stale snapshot over the OTHER call's
         // already-committed credential.
-        let _save_guard = self.lock_keychain()?;
+        let _save_guard = lock_keychain(&self.muxbus_save_lock)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
 
@@ -1056,7 +1013,7 @@ impl Store {
         // resurrecting a credential right after the user disconnected —
         // same race class muxbus_save/muxbus_load_impl already serialize
         // against each other for.
-        let _clear_guard = self.lock_keychain()?;
+        let _clear_guard = lock_keychain(&self.muxbus_save_lock)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
         // Best-effort — a missing/inaccessible keychain entry must not block
@@ -1336,27 +1293,6 @@ mod tests {
         drop(first);
         // Released: the next holder gets it at once.
         assert!(lock_file(&path, std::time::Duration::from_millis(150)).is_some());
-    }
-
-    /// A keychain write that cannot finish (a locked Linux Secret Service has
-    /// no cancellation) holds the process lock; a read must still come back,
-    /// saying why, instead of queueing behind it (2026-12-13: the
-    /// reconnect loop and `muxbus.status` waited on it for hours).
-    #[test]
-    fn a_read_does_not_wait_for_ever_behind_a_stuck_keychain_write() {
-        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
-        let held = store.muxbus_save_lock.lock().unwrap();
-        let reader = store.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(reader.muxbus_load());
-        });
-        let started = std::time::Instant::now();
-        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("a read must not wait for ever");
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
-        drop(held);
-        let err = got.expect_err("a busy store is an error, not a sign-out").to_string();
-        assert!(err.contains("unlock your keyring"), "{err}");
     }
 
     /// A namespace whose lock another process holds fails the operation

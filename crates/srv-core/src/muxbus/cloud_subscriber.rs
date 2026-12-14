@@ -442,9 +442,6 @@ async fn run_loop(
             tokio::task::spawn_blocking(move || mstore.muxbus_load()).await
         };
         let nothing_stored = matches!(has_stored_creds_load, Ok(Ok(None)));
-        // Why the store couldn't be read, when it couldn't: the status bar
-        // says this instead of a generic "couldn't refresh", so a locked
-        // keyring tells the person to unlock it (2026-12-13).
         let mut load_problem: Option<String> = None;
         let (has_stored_creds, stale) = match has_stored_creds_load {
             Ok(Ok(Some(c))) => {
@@ -507,17 +504,10 @@ async fn run_loop(
                 // Credentials present but refresh failed transiently — back off and retry.
                 // Loop inside the select! so AddAgent/RemoveAgent messages drain without
                 // cancelling the sleep; only ReloadToken (or sleep expiry) breaks out.
-                tracing::warn!(
-                    "cloud_subscriber: token refresh failed, retrying in {}s",
-                    delay_secs
-                );
-                delivery_status::set_link(delivery_status::Link::Unreachable(
-                    // The store's own words (a locked keyring says so and how
-                    // to fix it) beat a generic sentence.
-                    load_problem
-                        .take()
-                        .unwrap_or_else(|| "couldn't refresh the sign-in".to_string()),
-                ));
+                tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+                // The store's own words (a locked keyring says so) beat a generic sentence.
+                let why = load_problem.take().unwrap_or_else(|| "couldn't refresh the sign-in".to_string());
+                delivery_status::set_link(delivery_status::Link::Unreachable(why));
                 let sleep = tokio::time::sleep(Duration::from_secs(delay_secs));
                 tokio::pin!(sleep);
                 'backoff: loop {
