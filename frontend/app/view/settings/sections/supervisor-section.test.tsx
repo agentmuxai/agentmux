@@ -33,11 +33,16 @@ function withSettings(initial: Record<string, unknown>) {
 const rowIds = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".setting-row")].map((r) => r.id);
 
 describe("the Supervisor section", () => {
-    it("has the master switch first, then every limit and notice, in the Swarm panel's order", () => {
+    it("has the master switch first, then the workers' default, the judge, every limit, the stuck watch and the notices", () => {
         withSettings({});
         const { container } = render(() => <SupervisorSection />);
         expect(rowIds(container)).toEqual([
             "setting-supervisor.enabled",
+            "setting-supervisor.autoworkers",
+            "setting-supervisor.judge",
+            "setting-supervisor.judge_route",
+            "setting-supervisor.judge_model",
+            "setting-supervisor.judge_local",
             "setting-supervisor.steady_continuations",
             "setting-supervisor.steady_minutes",
             "setting-supervisor.drive_continuations",
@@ -45,21 +50,26 @@ describe("the Supervisor section", () => {
             "setting-supervisor.noprogress",
             "setting-supervisor.cooldown",
             "setting-supervisor.hourly",
+            "setting-supervisor.daily",
+            "setting-supervisor.daily_agent",
+            "setting-supervisor.stuck_minutes",
+            "setting-supervisor.stuck_toolminutes",
+            "setting-supervisor.stuck_overlong",
             "setting-supervisor.notify_needsyou",
             "setting-supervisor.notify_limit",
             "setting-supervisor.notify_failed",
             "setting-supervisor.notify_done",
         ]);
-        expect(container.textContent).toContain("It judges each finished turn with Haiku 5.5 through the ambient gateway.");
+        expect(container.textContent).toContain("It judges each finished turn with a small model (the judge above).");
     });
 
-    it("explains the switch in both states: what it allows, and that each agent needs its own mode", () => {
+    it("explains the switch in both states: what it allows, and where an agent's mode is set", () => {
         for (const initial of [{}, { "supervisor:enabled": true }]) {
             withSettings(initial);
             const { container, unmount } = render(() => <SupervisorSection />);
             const text = container.querySelector("#setting-supervisor\\.enabled")!.textContent!;
             expect(text).toContain("keep agents going when a turn ends");
-            expect(text).toContain("Each agent still needs its own mode");
+            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in the Swarm");
             unmount();
         }
     });
@@ -81,8 +91,8 @@ describe("the Supervisor section", () => {
     it("shows each limit at its default with its description, and a changed one writes its key", () => {
         withSettings({ "supervisor:drive:minutes": 45 });
         const { container } = render(() => <SupervisorSection />);
-        const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input")];
-        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 30, 60]);
+        const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input.setting-number:not(.setting-number--wide)")];
+        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 30, 60, 400, 60, 20, 60, 45]);
         expect(container.textContent).toContain("Stop a Drive run after this long. 0 means no cap. 0 to 1440. Default 120.");
         fireEvent.input(inputs[2], { target: { value: "8" } });
         fireEvent.blur(inputs[2]);
@@ -98,6 +108,11 @@ describe("the Supervisor section", () => {
             ["supervisor:noprogress", 2, 1, 10],
             ["supervisor:cooldown", 30, 0, 600],
             ["supervisor:hourly", 60, 0, 1000],
+            ["supervisor:daily", 400, 0, 100000],
+            ["supervisor:daily:agent", 60, 0, 100000],
+            ["supervisor:stuck:minutes", 20, 0, 1440],
+            ["supervisor:stuck:toolminutes", 60, 1, 1440],
+            ["supervisor:stuck:overlong", 45, 1, 1440],
         ]);
         expect(SUPERVISOR_NOTICES.map((n) => n.key)).toEqual([
             "supervisor:notify:needsyou",
@@ -105,6 +120,24 @@ describe("the Supervisor section", () => {
             "supervisor:notify:failed",
             "supervisor:notify:done",
         ]);
+    });
+
+    it("the judge's choice and text write their keys, an empty text clears it, and the workers' default is on until turned off", () => {
+        withSettings({ "supervisor:judge": "route", "supervisor:judge:route": "openrouter", "supervisor:autoworkers": false });
+        const { container } = render(() => <SupervisorSection />);
+        const route = container.querySelector<HTMLInputElement>("#setting-supervisor\\.judge_route input")!;
+        expect(route.value).toBe("openrouter");
+        fireEvent.input(route, { target: { value: "  " } });
+        fireEvent.blur(route);
+        expect(h.setConfig).toHaveBeenCalledWith({}, { "supervisor:judge:route": null });
+        const model = container.querySelector<HTMLInputElement>("#setting-supervisor\\.judge_model input")!;
+        fireEvent.input(model, { target: { value: " some/model " } });
+        fireEvent.blur(model);
+        expect(h.setConfig).toHaveBeenCalledWith({}, { "supervisor:judge:model": "some/model" });
+        const workers = container.querySelector("#setting-supervisor\\.autoworkers [role=switch]")!;
+        expect(workers.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(workers);
+        expect(h.setConfig).toHaveBeenCalledWith({}, { "supervisor:autoworkers": true });
     });
 
     it("each notice is on until turned off, and a toggle writes its key", () => {
@@ -122,13 +155,15 @@ describe("the Supervisor section", () => {
 describe("the Supervisor settings in the search", () => {
     it("has one entry per row, all in the Supervisor section, and finds them by their words", () => {
         const entries = Object.values(SUPERVISOR_SETTINGS);
-        expect(entries).toHaveLength(12);
+        expect(entries).toHaveLength(22);
         expect(entries.every((e) => e.section === "supervisor" && !e.opens)).toBe(true);
         for (const e of entries) expect(SETTINGS_INDEX).toContain(e);
         for (const [q, id] of [
             ["supervisor", "supervisor.enabled"],
             ["fleet budget", "supervisor.hourly"],
             ["wait before continuing", "supervisor.cooldown"],
+            ["who runs the judge", "supervisor.judge"],
+            ["stuck", "supervisor.stuck_minutes"],
             ["supervisor:notify:done", "supervisor.notify_done"],
         ] as const) {
             expect(searchSettings(SETTINGS_INDEX, q).map((e) => e.id), q).toContain(id);
