@@ -437,6 +437,14 @@ describe("a container agent's sign-in", () => {
         expect(cancel.mock.calls[0][1]).toEqual({ sessionId: "s1" });
         expect(host.cancelCliLogin).not.toHaveBeenCalled();
 
+        // A terminal opened after it is the host's own: its status and cancel are the host's too.
+        window.api = { ...window.api, getHostCaps: () => ({ hostLogin: true }) } as any;
+        await loginBackend().openTerminal("/bin/hermes", ["setup"], {});
+        host.getCliLoginStatus.mockClear();
+        await loginBackend().status();
+        expect(host.getCliLoginStatus).toHaveBeenCalledTimes(1);
+        host.getCliLoginStatus.mockClear();
+
         // The next login of the host's is the host's again.
         await loginBackend().start(START);
         expect(host.runCliLogin).toHaveBeenCalledTimes(1);

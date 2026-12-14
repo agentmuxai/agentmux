@@ -239,9 +239,12 @@ describe("logInAndConfirm — a container agent's sign-in", () => {
 
     it("is signed in when srv's session for it finished with the credential, and is never asked of this computer's CLI", async () => {
         providerLogin("opened");
-        hub.loginStatus.mockResolvedValueOnce({ active: true, credential_changed: false }).mockResolvedValueOnce({ active: false, credential_changed: true });
+        hub.loginStatus
+            .mockResolvedValueOnce({ active: true, credential_changed: false, generation: 1 })
+            .mockResolvedValueOnce({ active: true, credential_changed: false, generation: 1 })
+            .mockResolvedValueOnce({ active: false, credential_changed: true, generation: 1 });
         const done = logInAndConfirm(container());
-        await vi.advanceTimersByTimeAsync(4_000);
+        await vi.advanceTimersByTimeAsync(6_000);
         expect(await done).toEqual({ kind: "signed-in", email: null });
         expect(hub.checkCliAuth).not.toHaveBeenCalled();
         expect(hub.persistAndLinkAccount).not.toHaveBeenCalled();
@@ -249,13 +252,24 @@ describe("logInAndConfirm — a container agent's sign-in", () => {
 
     it("is not detected when the session ended with no credential, or never ended in the window", async () => {
         providerLogin("opened");
-        hub.loginStatus.mockResolvedValue({ active: false, credential_changed: false });
+        hub.loginStatus.mockResolvedValue({ active: false, credential_changed: false, generation: 1 });
         const failed = logInAndConfirm(container());
         await vi.advanceTimersByTimeAsync(2_500);
         expect(await failed).toEqual({ kind: "not-detected", stage: "inapp" });
-        hub.loginStatus.mockReset().mockResolvedValue({ active: true, credential_changed: false });
+        hub.loginStatus.mockReset().mockResolvedValue({ active: true, credential_changed: false, generation: 1 });
         const slow = logInAndConfirm(container());
         await vi.advanceTimersByTimeAsync(LOGIN_COMPLETION_TIMEOUT_MS + 5_000);
         expect(await slow).toEqual({ kind: "not-detected", stage: "inapp" });
+    });
+
+    it("does not take another pane's sign-in, which replaced this one in the shared slot, for its own", async () => {
+        providerLogin("opened");
+        // Generation 2 is a newer login (another container agent's) that finished with a credential: not this pane's.
+        hub.loginStatus
+            .mockResolvedValueOnce({ active: true, credential_changed: false, generation: 1 })
+            .mockResolvedValue({ active: false, credential_changed: true, generation: 2 });
+        const done = logInAndConfirm(container());
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(await done).toEqual({ kind: "not-detected", stage: "inapp" });
     });
 });

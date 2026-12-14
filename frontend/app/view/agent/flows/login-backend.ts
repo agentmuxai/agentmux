@@ -184,6 +184,8 @@ const hostBackend: LoginBackend = {
     },
     // Never a window of the system's terminal: the same "Sign in" pane a browser page gets.
     openTerminal: async (cliPath, loginArgs, env) => {
+        // A terminal is a window of this computer: its status and cancel are the host's, not those of a container login before it.
+        inContainer = false;
         // The number is taken after the pane exists: two sign-ins opening at once each get their own.
         const blockId = await openSignInPane(cliPath, loginArgs, env);
         return hostPanes.set(hostPanes.size + 1, blockId).size;

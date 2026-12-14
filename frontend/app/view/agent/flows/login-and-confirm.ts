@@ -102,10 +102,13 @@ export async function pollUntilAuthenticated(p: {
 
 /** A container agent's sign-in is over when srv's session for it is: signed in when the harness's own sign-in finished and it says so. */
 async function confirmContainerSignIn(isCancelled: () => boolean, deadlineMs: number): Promise<LoginConfirmation> {
+    // The sign-in slot is shared: a newer login (another pane's) replaces this one, and its result is not this pane's.
+    const mine = (await loginBackend().status().catch(() => undefined))?.generation;
     while (!isCancelled() && Date.now() < deadlineMs) {
         await sleep(2000);
         try {
             const status = await loginBackend().status();
+            if (mine !== undefined && status.generation !== mine) return { kind: "not-detected", stage: "inapp" };
             if (!status.active) return status.credential_changed ? { kind: "signed-in", email: null } : { kind: "not-detected", stage: "inapp" };
         } catch {
             // keep polling on transient RPC errors
