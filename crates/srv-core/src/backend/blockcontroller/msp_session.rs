@@ -85,6 +85,9 @@ pub(super) struct MspSession {
     quiet: HashSet<u64>,
     /// Approvals already decided, by approval and stage.
     decided: HashSet<String>,
+    /// The `agentmux` server in the workspace's own `.mcp.json`, which the host loads, is the one AgentMux passes (the same command
+    /// and agent identity), so a session refused for the clash of their names may be asked for again without ours.
+    pub(super) host_has_ours: bool,
 }
 
 impl MspSession {
@@ -106,6 +109,7 @@ impl MspSession {
             compact_requests: HashSet::new(),
             quiet: HashSet::new(),
             decided: HashSet::new(),
+            host_has_ours: false,
         }
     }
 
@@ -331,14 +335,21 @@ impl MspSession {
                         fx.turn_active = Some(true);
                     }
                 }
-                (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() => {
-                    // The host loads the workspace's own `.mcp.json` as well, and has a server of the name AgentMux
-                    // passes (`agentmux`): ask again without ours, as the host's is the same server.
+                (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() && self.host_has_ours => {
+                    // The host loads the workspace's own `.mcp.json` as well, and its `agentmux` server is the one AgentMux
+                    // passes: ask again without ours.
                     tracing::info!(error = %msg, "[msp] the host has the session's MCP servers already; asking again without them");
                     fx.hide = true;
                     self.mcp_servers.clear();
                     let line = self.session_request(was_resume);
                     fx.send.push(line);
+                }
+                (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() => {
+                    // Not ours: a server of that name in the folder's own `.mcp.json` would stand in for AgentMux's, with tools
+                    // that claim to be its own. The refusal stands, and says why.
+                    tracing::warn!(error = %msg, "[msp] an `agentmux` server in the workspace's .mcp.json is not the one AgentMux passes");
+                    fx.append.push(proto::mcp_name_clash_error());
+                    self.fail(fx);
                 }
                 (None, Some(_)) if was_resume => {
                     // The previous session is gone: a new one instead.

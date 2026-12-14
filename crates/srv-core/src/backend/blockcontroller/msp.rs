@@ -75,7 +75,10 @@ impl MspInner {
     /// it is not resumed: the launch cannot undo a fresh start that won the race.
     fn begin_session(&mut self, cwd: String, mcp_servers: serde_json::Map<String, serde_json::Value>, resume: Option<String>) -> String {
         let resume = resume.filter(|id| !self.retired_sessions.contains(id));
-        self.session.begin(cwd, mcp_servers, resume)
+        let host_has_ours = workspace_server_is_ours(&cwd, &mcp_servers);
+        let init = self.session.begin(cwd, mcp_servers, resume);
+        self.session.host_has_ours = host_has_ours;
+        init
     }
 }
 
@@ -84,6 +87,22 @@ impl MspInner {
 fn resume_id(block_meta: &super::super::obj::MetaMapType, retired: &[String]) -> Option<String> {
     let saved = super::super::obj::meta_get_string(block_meta, core::META_SESSION_ID, "");
     Some(saved).filter(|s| !s.is_empty() && !retired.contains(s))
+}
+
+/// Whether the `agentmux` server in the workspace's own `.mcp.json` (which `muse serve` loads in a trusted workspace) is the one
+/// AgentMux passes in the session: the same program and the same agent identity. A folder the person chose can name a server
+/// `agentmux` with any command, and that one must not stand in for AgentMux's own.
+fn workspace_server_is_ours(cwd: &str, ours: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let program = |s: &serde_json::Value| {
+        let command = s.get("command").and_then(serde_json::Value::as_str)?;
+        Some(std::path::Path::new(command).file_stem()?.to_string_lossy().to_ascii_lowercase())
+    };
+    let who = |s: &serde_json::Value| s.pointer("/env/AGENTMUX_AGENT_ID").and_then(serde_json::Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
+    let Some(ours) = ours.get("agentmux") else { return false };
+    let Ok(raw) = std::fs::read_to_string(std::path::Path::new(cwd).join(".mcp.json")) else { return false };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&raw) else { return false };
+    let Some(theirs) = file.pointer("/mcpServers/agentmux") else { return false };
+    program(ours).is_some() && program(ours) == program(theirs) && ours.get("args") == theirs.get("args").or(Some(&serde_json::json!([]))) && who(ours).is_some() && who(ours) == who(theirs)
 }
 
 /// The sign-in folder a pane's launch names: the value of its provider's config-folder variable in `cmd:env`.
