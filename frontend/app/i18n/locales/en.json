@@ -1619,6 +1619,7 @@
     "settings.supervisor.judgeRoute.description": "The route the judge asks (an id from the model catalog, such as openrouter). Its key is the one in the Vault; the call counts to the agent's spend and daily caps on that route. Empty for none.",
     "settings.supervisor.judgeModel.label": "Judge: model",
     "settings.supervisor.judgeModel.description": "The model the judge asks: one the route serves, or one on the model server. Empty for none.",
+    "settings.supervisor.judgeModel.placeholder": "Model id",
     "settings.supervisor.judgeLocal.label": "Judge: model server address",
     "settings.supervisor.judgeLocal.description": "A model server on this computer or your own network that speaks Chat Completions, as Ollama and LM Studio do, such as http://127.0.0.1:11434. An agent's conversation is sent there. Needs a model. Empty for none.",
     "settings.supervisor.group.stuck": "Stuck turns",

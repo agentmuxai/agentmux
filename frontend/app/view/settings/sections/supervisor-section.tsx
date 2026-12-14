@@ -50,7 +50,7 @@ export const JUDGE_CHOICES = ["auto", "claude", "route", "local"] as const;
 /** The judge's text settings: the route and model it asks, and the address of a model server. */
 export const JUDGE_TEXTS = [
     { key: "supervisor:judge:route", textKey: "judgeRoute", placeholder: "openrouter", keywords: ["route", "openrouter", "model route"] },
-    { key: "supervisor:judge:model", textKey: "judgeModel", placeholder: "model id", keywords: ["model"] },
+    { key: "supervisor:judge:model", textKey: "judgeModel", get placeholder() { return t("settings.supervisor.judgeModel.placeholder"); }, keywords: ["model"] },
     { key: "supervisor:judge:local", textKey: "judgeLocal", placeholder: "http://127.0.0.1:11434", keywords: ["local", "ollama", "lm studio", "model server", "address"] },
 ] as const;
 
