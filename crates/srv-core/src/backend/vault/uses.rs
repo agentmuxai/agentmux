@@ -87,6 +87,11 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub ask_each_time: bool,
+    /// The one-time code step of a sign-in (`Browser` `signin` with `part` `totp`): it asks with silence as a no, unless the
+    /// entry's plain use goes ahead with no card. Only srv reads it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub code_step: bool,
     /// An agent asks the person to share a login with it (`Vault` `share`): `origin` is the login's site and `field`
     /// its user name as the card shows it. Never goes ahead on silence, and offers "Always" only with `prompt`.
     pub share: bool,
