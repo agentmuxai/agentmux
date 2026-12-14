@@ -11,10 +11,11 @@ const QUIET = 4;
 function varint(n: number): number[] {
     // A negative number is written as 64 bits, so 10 bytes, as protobuf writes a negative int32.
     let rest = n < 0 ? BigInt.asUintN(64, BigInt(n)) : BigInt(n);
+    const [base, top] = [BigInt(128), BigInt(127)];
     const out: number[] = [];
-    while (rest > 127n) {
-        out.push(Number(rest % 128n) | 128);
-        rest /= 128n;
+    while (rest > top) {
+        out.push(Number(rest % base) | 128);
+        rest /= base;
     }
     out.push(Number(rest));
     return out;
