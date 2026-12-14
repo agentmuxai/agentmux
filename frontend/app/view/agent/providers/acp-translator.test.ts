@@ -116,7 +116,7 @@ describe("AcpTranslator — standard session/update", () => {
             expect(JSON.stringify(r)).toContain("boom");
         });
 
-        it("joins output that arrives in pieces over earlier frames, and does not repeat output that arrives as the whole so far", () => {
+        it("joins output that arrives in pieces over earlier frames, keeping a chunk that repeats an earlier one", () => {
             const t = new AcpTranslator();
             started(t, "t3");
             t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t3", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data: "one\n" } } }));
@@ -126,10 +126,11 @@ describe("AcpTranslator — standard session/update", () => {
             expect(JSON.stringify(piecewise)).toContain("two");
 
             started(t, "t4");
-            t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t4", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data: "one\n" } } }));
-            const [whole] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t4", status: "completed", _meta: { terminal_output: { terminal_id: "term_1", data: "one\ntwo\n" } } }));
-            expect(JSON.stringify(whole).match(/one/g)).toHaveLength(1);
-            expect(JSON.stringify(whole)).toContain("two");
+            for (const data of ["tick\n", "tick\n"]) {
+                t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t4", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data } } }));
+            }
+            const [repeated] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t4", status: "completed", _meta: { terminal_output: { terminal_id: "term_1", data: "done\n" } } }));
+            expect(JSON.stringify(repeated)).toContain("tick\\ntick\\ndone");
         });
 
         it("keeps text content as it was, and the terminal's name when no output was sent", () => {

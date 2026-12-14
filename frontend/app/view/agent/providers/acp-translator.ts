@@ -194,9 +194,9 @@ export class AcpTranslator implements OutputTranslator {
         if (this.ended.has(toolId)) return;
         const data = terminalData(u);
         if (!data) return;
-        const sofar = this.terminal.get(toolId) ?? "";
-        // A frame may carry the output so far, or only what is new.
-        this.terminal.set(toolId, data.startsWith(sofar) ? data : sofar + data);
+        // `data` is what the terminal wrote since the last frame (the ACP terminal extension streams chunks): appended as it comes,
+        // so two identical chunks stay two.
+        this.terminal.set(toolId, (this.terminal.get(toolId) ?? "") + data);
     }
 
     /** The flat shape the first version expected (`params.type`). */
