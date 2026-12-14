@@ -154,6 +154,11 @@ pub fn duplicate_names(pending: &[&ProposedAgent]) -> Vec<Refusal> {
 
 /// Everything the host needs to make the agent, or the reason it cannot be made.
 pub fn prepare(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Prepared, String> {
+    // A private domain never gets a cloud route (§11, decision 3): this build has no local harness to give it,
+    // so its agent is refused with the reason rather than made on Claude and sent the domain's corrections.
+    if proposed.private {
+        return Err("this domain is private and this build has no local model to run its agent, so it was not made".to_string());
+    }
     let name = checked_name(&proposed.name)?;
     let workspace = workspace_for(proposed, moved_in_root)?;
     Ok(Prepared {
@@ -250,6 +255,11 @@ fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Works
     }
     if !path.starts_with(moved_in_root) {
         return Err(format!("a new workspace is only made under {}: {}", moved_in_root.display(), path.display()));
+    }
+    // The proposal said the folder was not there, but an earlier move-in may have made it since: only a folder
+    // this call makes is one undo may take back, so an existing one is used and never claimed.
+    if path.is_dir() {
+        return Ok(Workspace { path: path.to_string_lossy().into_owned(), created: false });
     }
     std::fs::create_dir_all(&path).map_err(|e| format!("the folder {} could not be made: {e}", path.display()))?;
     Ok(Workspace { path: path.to_string_lossy().into_owned(), created: true })
@@ -392,6 +402,16 @@ mod tests {
     }
 
     #[test]
+    fn a_private_domain_is_refused_rather_than_sent_to_a_cloud_harness() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut private = agent("a-1", "Webby", &dir.path().join("moved-in/site").to_string_lossy(), false, true);
+        private.private = true;
+        let err = prepare(&private, &dir.path().join("moved-in")).unwrap_err();
+        assert!(err.contains("private"), "{err}");
+        assert!(!dir.path().join("moved-in").exists(), "nothing is made for a refused proposal");
+    }
+
+    #[test]
     fn an_existing_folder_is_used_and_a_new_one_is_made_under_moved_in() {
         let dir = tempfile::tempdir().unwrap();
         let moved_in = dir.path().join("agents").join("moved-in");
@@ -405,6 +425,11 @@ mod tests {
         let made = workspace_for(&fresh, &moved_in).unwrap();
         assert!(made.created);
         assert!(std::path::Path::new(&made.path).is_dir());
+
+        // A folder an earlier move-in already made is used, not claimed by this one: undo must not take it back.
+        let again = agent("a-3", "Ada", &moved_in.join("site").to_string_lossy(), false, true);
+        let made = workspace_for(&again, &moved_in).unwrap();
+        assert!(!made.created, "an existing folder is not this call's to remove");
     }
 
     #[test]

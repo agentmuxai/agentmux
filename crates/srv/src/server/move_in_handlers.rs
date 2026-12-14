@@ -402,6 +402,11 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
         Ok(None) => create::new_ready(&plan_id, agentmux_common::time::now_ms()),
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
     };
+    if ready.undone_ms.is_some() {
+        // The panel hides Create once undone; the route refuses it too, so a direct call cannot make agents the
+        // undone record will not remove.
+        return fail(StatusCode::BAD_REQUEST, "this move-in was undone; run a new dry run to move in again");
+    }
     let Some(root) = agentmux_common::data_paths::agentmux_root().ok() else {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, "the AgentMux data folder is not known");
     };
