@@ -20,6 +20,7 @@ use super::signins;
 use super::uses::{UseRequest, DRONE_ACTOR};
 use super::use_pace::use_pace;
 use crate::backend::storage::store::Store;
+use crate::backend::storage::vault_changes::VALUE;
 use crate::backend::storage::vault::VaultRow;
 
 /// The tag with which the person keeps one entry behind a card for every use.
@@ -28,6 +29,8 @@ pub const PERSON_ONLY_TAG: &str = "person-only";
 pub const ASK_EVERY_USE_ENV: &str = "AGENTMUX_VAULT_ASK_EVERY_USE";
 /// The record line's outcome for a use that needed no card.
 pub const NO_CARD_OUTCOME: &str = "recorded: used on the agent's reason, no card";
+/// The same, for a use of a value an agent set and the person has not seen yet.
+pub const NO_CARD_UNSEEN_OUTCOME: &str = "recorded: used on the agent's reason, no card; the value was set by an agent and is not yet seen";
 
 /// The srv tests of the cards run with this off, so they keep asking; a test of the no-card path turns it on.
 static ON_IN_SRV_TESTS: AtomicBool = AtomicBool::new(false);
@@ -41,6 +44,11 @@ pub fn on_for_srv_tests() {
 /// Whether the path is off for a reason of the build: the srv tests (built with `test-support`, not this crate's own).
 fn off_in_this_build() -> bool {
     cfg!(all(feature = "test-support", not(test))) && !ON_IN_SRV_TESTS.load(Ordering::SeqCst)
+}
+
+/// Whether the share of a login an import made goes ahead with the import, with no card: the same switch as a use.
+pub fn shares_need_no_card() -> bool {
+    std::env::var_os(ASK_EVERY_USE_ENV).is_none() && !off_in_this_build()
 }
 
 /// What happens to a use.
@@ -61,11 +69,26 @@ fn plain_use(req: &UseRequest) -> bool {
     !req.agent.is_empty()
         && !req.agent.starts_with(DRONE_ACTOR)
         && !req.entry_id.is_empty()
-        && !(req.needs_value || req.replaces || req.account || req.change || req.share || req.silence_is_no || req.ask_each_time)
+        && !(req.needs_value || req.replaces || req.account || req.change || req.silence_is_no || req.ask_each_time)
         && req.import.is_none()
         && req.choices.is_none()
-        && req.set_by.is_empty()
+        && value_only_if_unseen(req)
+        && (!req.share || req.prompt.is_none())
         && req.page.is_empty()
+}
+
+/// A value an agent set and the person has not seen is used on the agent's reason, with the use recorded as of such a value
+/// (A11). A place an agent set (a site, realm or proxy, with or without a value) still asks: a login used on a site an agent
+/// chose is the way a password reaches it.
+fn value_only_if_unseen(req: &UseRequest) -> bool {
+    req.set_by.is_empty() || req.set_what == VALUE
+}
+
+/// Whether a use of an entry the person has not seen goes to a place the entry is bound to: a login's saved site, an api-key's
+/// service host. A web use of an unbound entry holding an agent's value asks, so that a value an agent copied in cannot be
+/// typed into any page the agent names. A command is the agent's own to name.
+fn bound_for_web(row: &VaultRow) -> bool {
+    !own_origins(row).is_empty() || signins::fields_of(row).get("service").is_some_and(|s| host_in(s).is_some())
 }
 
 /// The host a recorded service names, when it names one: a URL (`https://api.example.com/x`) or a bare host name. A
@@ -119,7 +142,7 @@ pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     if !matches!(row.kind.as_str(), "api-key" | "login" | "note") || has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG) {
         return Verdict::Card;
     }
-    if !destination_ok(req, &row) {
+    if (req.share && row.kind != "login") || !destination_ok(req, &row) || (!req.set_by.is_empty() && req.command.is_empty() && !bound_for_web(&row)) {
         return Verdict::Card;
     }
     if req.agent_reason.trim().is_empty() {
