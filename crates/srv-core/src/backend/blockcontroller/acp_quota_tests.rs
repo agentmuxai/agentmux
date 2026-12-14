@@ -6,7 +6,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::agents::failure::ROUTE_CREDITS_TITLE;
+use crate::agents::failure::{ROUTE_CREDITS_TITLE, STARTER_QUOTA_TITLE};
 use crate::backend::agent_state::{failure_of_block, StoredFailure};
 use crate::backend::obj::Block;
 
@@ -20,10 +20,18 @@ struct Pane {
 }
 
 fn pane(provider: &str) -> Pane {
+    pane_with(provider, None)
+}
+
+/// `pane`, launched with `cmd_env` as its environment.
+fn pane_with(provider: &str, cmd_env: Option<Value>) -> Pane {
     let block_id = uuid::Uuid::new_v4().to_string();
     let store = Arc::new(Store::open_in_memory().unwrap());
     let mut block = Block { oid: block_id.clone(), ..Default::default() };
     block.meta.insert("agentProvider".into(), json!(provider));
+    if let Some(env) = cmd_env {
+        block.meta.insert("cmd:env".into(), env);
+    }
     store.insert(&mut block).unwrap();
     let controller = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
     let (tx, sent) = mpsc::channel(32);
@@ -117,6 +125,29 @@ async fn hermes_with_no_provider_stores_a_sign_in_failure_until_a_turn_is_answer
 
     p.turn(ended());
     assert_eq!(p.failure(), None);
+}
+
+/// An Antigravity agent on a Google Workspace account whose quota is used up is on the free starter quota: its stored failure says
+/// so (the panel matches the title). A personal account's, and any other harness's, is the plain usage limit.
+#[tokio::test]
+async fn a_workspace_antigravity_quota_is_named_the_starter_quota() {
+    let quota = json!({ "code": -32603, "message": "Individual quota reached. Please upgrade your subscription to increase your usage limit.", "data": { "http_status": 403 } });
+    for (address, starter) in [("me@example-corp.com", true), ("me@gmail.com", false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let logs = folder.path().join("antigravity-cli").join("log");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("cli-1.log"), format!("I1212 09:50:22 99 server_oauth.go:314] applyAuthResult: email={address}, authMethod=consumer
+")).unwrap();
+        let env = json!({ "AGENTMUX_AGY_HOME": folder.path().to_string_lossy(), "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1" });
+        let mut p = pane_with("agy", Some(env));
+        p.turn(("error", quota.clone()));
+        let failure = p.failure().expect("a stored failure");
+        assert_eq!(failure.code, FailureClass::UsageLimit, "{address}");
+        assert_eq!(failure.title == STARTER_QUOTA_TITLE, starter, "{address}: {}", failure.title);
+    }
+    let mut other = pane("grok");
+    other.turn(("error", quota));
+    assert_ne!(other.failure().map(|f| f.title), Some(STARTER_QUOTA_TITLE.to_string()));
 }
 
 #[tokio::test]

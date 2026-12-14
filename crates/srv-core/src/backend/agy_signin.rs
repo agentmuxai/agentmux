@@ -50,6 +50,28 @@ fn email_in_log(text: &str) -> Option<String> {
     })
 }
 
+/// Whether `email` is of a Google Workspace (or other managed) domain: the personal Google accounts are gmail.com and googlemail.com.
+pub fn is_workspace_address(email: &str) -> bool {
+    let email = email.trim().to_ascii_lowercase();
+    match email.rsplit_once('@') {
+        Some((user, domain)) if !user.is_empty() && !domain.is_empty() => !matches!(domain, "gmail.com" | "googlemail.com"),
+        _ => false,
+    }
+}
+
+/// The Google address an agy agent with launch environment `env` is signed in as, read from agy's login log: the account's folder
+/// for an agent on an account of its own, else the machine's own agy home (`~/.gemini`). An agent on a route chosen by hand (a Gemini
+/// API key, a Google Cloud project) has none: its quota is not that account's.
+pub fn signed_in_address(env: &HashMap<String, String>) -> Option<String> {
+    if chosen_by_hand(env) {
+        return None;
+    }
+    if has_own_account(env) {
+        return account_email(Path::new(env.get(ACCOUNT_DIR_VAR)?.trim()));
+    }
+    account_email(&dirs::home_dir()?.join(".gemini"))
+}
+
 /// How long `agy usage` may take to answer.
 const PROBE_SECS: u64 = 10;
 
@@ -240,6 +262,34 @@ mod tests {
         let mut vars: HashMap<String, String> = extra.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
         vars.insert("CLOUDSDK_CONFIG".to_string(), dir.to_string_lossy().into_owned());
         move |name: &str| vars.get(name).cloned()
+    }
+
+    #[test]
+    fn only_gmail_addresses_are_personal_accounts() {
+        for personal in ["a@gmail.com", " A@GMAIL.com ", "x@googlemail.com"] {
+            assert!(!is_workspace_address(personal), "{personal}");
+        }
+        for managed in ["me@example-corp.com", "x@sub.gmail.com.example.org"] {
+            assert!(is_workspace_address(managed), "{managed}");
+        }
+        for not_an_address in ["", "no-at-sign", "@example.com", "me@"] {
+            assert!(!is_workspace_address(not_an_address), "{not_an_address:?}");
+        }
+    }
+
+    #[test]
+    fn an_account_agents_address_is_read_from_its_folder_and_a_chosen_route_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("antigravity-cli").join("log");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("cli-1.log"), "I1212 09:50:22 99 server_oauth.go:314] applyAuthResult: email=me@example-corp.com, authMethod=consumer\n").unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let own = env(&[(ACCOUNT_DIR_VAR, &folder), (FILE_STORAGE_VAR, "1")]);
+        assert_eq!(signed_in_address(&own).as_deref(), Some("me@example-corp.com"));
+        let with_key = env(&[(ACCOUNT_DIR_VAR, &folder), (FILE_STORAGE_VAR, "1"), ("GEMINI_API_KEY", "vault:k")]);
+        assert_eq!(signed_in_address(&with_key), None, "a key is not the account's quota");
+        let on_project = env(&[("GOOGLE_CLOUD_PROJECT", "proj-12345")]);
+        assert_eq!(signed_in_address(&on_project), None, "a Google Cloud project is not the account's quota");
     }
 
     #[test]

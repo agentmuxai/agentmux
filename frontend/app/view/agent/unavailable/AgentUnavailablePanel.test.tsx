@@ -207,6 +207,47 @@ describe("AgentUnavailablePanel", () => {
         expect(document.querySelector(".agent-unavailable-close")).toBeNull();
     });
 
+    it("takes a Google Cloud project under the sentence: Enter or the button sends it, Cancel and Escape close it", () => {
+        const onSubmit = vi.fn();
+        const onCancel = vi.fn();
+        const v = view();
+        v.cloudProject = { open: true, busy: false, onSubmit, onCancel };
+        render(() => <AgentUnavailablePanel view={v} />);
+        const input = screen.getByTestId("unavailable-cloud-project-input") as HTMLInputElement;
+        const use = screen.getByText("Use this project").closest("button")!;
+        expect(use.disabled).toBe(true);
+
+        fireEvent.input(input, { target: { value: "proj-12345" } });
+        expect(use.disabled).toBe(false);
+        fireEvent.click(use);
+        expect(onSubmit).toHaveBeenCalledWith("proj-12345");
+
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(onSubmit).toHaveBeenCalledTimes(2);
+
+        fireEvent.keyDown(input, { key: "Escape" });
+        fireEvent.click(screen.getByText("Cancel").closest("button")!);
+        expect(onCancel).toHaveBeenCalledTimes(2);
+    });
+
+    it("draws no project field until it is opened, and none for a state that cannot take one", () => {
+        const closed = view();
+        closed.cloudProject = { open: false, busy: false, onSubmit: vi.fn(), onCancel: vi.fn() };
+        render(() => <AgentUnavailablePanel view={closed} />);
+        expect(screen.queryByTestId("unavailable-cloud-project")).toBeNull();
+        cleanup();
+        render(() => <AgentUnavailablePanel view={view()} />);
+        expect(screen.queryByTestId("unavailable-cloud-project")).toBeNull();
+    });
+
+    it("holds the field while it saves", () => {
+        const v = view();
+        v.cloudProject = { open: true, busy: true, onSubmit: vi.fn(), onCancel: vi.fn() };
+        render(() => <AgentUnavailablePanel view={v} />);
+        expect((screen.getByTestId("unavailable-cloud-project-input") as HTMLInputElement).disabled).toBe(true);
+        expect((screen.getByText("Cancel").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    });
+
     it("is one card for one state, never two", () => {
         render(() => <AgentUnavailablePanel view={view()} />);
         expect(document.querySelectorAll(".agent-unavailable-panel")).toHaveLength(1);

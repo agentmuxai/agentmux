@@ -325,7 +325,7 @@ fn account_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
     let (title, fix) = if ev.hay.contains("valid license of this product") || ev.hay.contains("request a license") {
         (
             ACCOUNT_NO_LICENSE_TITLE,
-            "Google says this account has no license for the product. With a Google Workspace account, the admin assigns a Gemini Enterprise license (and turns on AI developer tools for the region), and the account signs in with \"Use a Google Cloud project\" in Antigravity's own sign-in. Or use a personal Google account.",
+            "Google says this account has no license for the product. With a Google Workspace account, the admin assigns a Gemini Enterprise license (and turns on AI developer tools for the region), and the agent signs in with a Google Cloud project (the panel's \"Use a Google Cloud project\"). Or use a personal Google account.",
         )
     } else if ev.hay.contains("not eligible for antigravity") || ev.hay.contains("account is ineligible") || ev.hay.contains("eligibility check failed") {
         (

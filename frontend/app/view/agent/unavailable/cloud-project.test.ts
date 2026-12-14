@@ -1,0 +1,49 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "vitest";
+import { isCloudProjectId, withCloudProject } from "./cloud-project";
+
+describe("isCloudProjectId", () => {
+    it("takes Google's project IDs", () => {
+        for (const id of ["my-project-123", "sample-project-123", "abcde1", " padded-id-1 "]) expect(isCloudProjectId(id), id).toBe(true);
+    });
+
+    it("refuses what is not one", () => {
+        for (const id of ["", "short", "Upper-Case-1", "1starts-with-digit", "ends-with-hyphen-", "has_underscore", "has space1", "x".repeat(31)]) {
+            expect(isCloudProjectId(id), id).toBe(false);
+        }
+    });
+});
+
+describe("withCloudProject", () => {
+    it("adds the four lines to an empty environment", () => {
+        expect(withCloudProject("", "proj-12345")).toBe(
+            "AGY_ADC_AUTH=true\nGOOGLE_CLOUD_PROJECT=proj-12345\nGOOGLE_CLOUD_QUOTA_PROJECT=proj-12345\nGOOGLE_CLOUD_LOCATION=global\n",
+        );
+        expect(withCloudProject(undefined, "proj-12345")).toContain("GOOGLE_CLOUD_PROJECT=proj-12345");
+    });
+
+    it("keeps every other line and comment, and replaces an earlier project instead of stacking a second", () => {
+        const before = "# my notes\nFOO=bar\nGOOGLE_CLOUD_PROJECT=old-project-1\n\nAGY_ADC_AUTH=false\nGEMINI_API_KEY=vault:k\n";
+        const after = withCloudProject(before, "new-project-1");
+        expect(after.split("\n")).toEqual([
+            "# my notes",
+            "FOO=bar",
+            "",
+            "GEMINI_API_KEY=vault:k",
+            "AGY_ADC_AUTH=true",
+            "GOOGLE_CLOUD_PROJECT=new-project-1",
+            "GOOGLE_CLOUD_QUOTA_PROJECT=new-project-1",
+            "GOOGLE_CLOUD_LOCATION=global",
+            "",
+        ]);
+        expect(after).not.toContain("old-project-1");
+    });
+
+    it("trims the ID and is the same when applied twice", () => {
+        const once = withCloudProject("FOO=bar", "  proj-12345 ");
+        expect(once).toContain("GOOGLE_CLOUD_PROJECT=proj-12345\n");
+        expect(withCloudProject(once, "proj-12345")).toBe(once);
+    });
+});
