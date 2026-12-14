@@ -34,7 +34,7 @@ import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
 import { isBacked, isLinked, LinkedFields, linkFields } from "./vault-linked";
 import { t } from "@/app/i18n/i18n";
-import { createEntry, deepSeekKeyRequestIds, saveDeepSeekKey, updateEntry, vaultAvailable, vaultEntries } from "./vault-store";
+import { createEntry, deepSeekKeyRequestIds, loadMoveInSecret, saveDeepSeekKey, updateEntry, vaultAvailable, vaultEntries } from "./vault-store";
 import { VaultField } from "./vault-vaults";
 // Loaded with the form, which an agent's pane opens without a Vault pane: a
 // secret note is masked as it is typed (`.vault-secret-text`).
@@ -124,6 +124,15 @@ function createFormState(props: FormProps): FormState {
         (t.mode === "new" ? kindsIn(kind()?.section ?? t.section) : []).map((k) => ({ value: k.name, label: k.label }));
     const isSet = (part: string) => editing?.parts_set.includes(part) ?? false;
     const main = () => kind()?.parts[0]?.name ?? "";
+    // A Move in request starts with the value the pre-ingest scan withheld (host-only, never in the request list).
+    if (request?.id.startsWith("move-in:")) {
+        void loadMoveInSecret(request.id)
+            .then((answer) => {
+                const name = main();
+                if (name && answer?.value) setParts(name, answer.value);
+            })
+            .catch(() => {});
+    }
     return {
         props,
         t,

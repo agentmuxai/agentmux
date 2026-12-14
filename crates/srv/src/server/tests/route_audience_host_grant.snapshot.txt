@@ -284,11 +284,13 @@
 /api/v1/move-in/ingest	open
 /api/v1/move-in/inventory	open
 /api/v1/move-in/more	open
+/api/v1/move-in/ongoing	open
 /api/v1/move-in/status	open
 /api/v1/move-in/stores	open
 /api/v1/move-in/team	open
 /api/v1/move-in/team/edit	open
 /api/v1/move-in/undo	open
+/api/v1/move-in/vault/action	open
 /api/v1/muxspect/background-tasks	open
 /api/v1/muxspect/browsers	open
 /api/v1/muxspect/conversations	open

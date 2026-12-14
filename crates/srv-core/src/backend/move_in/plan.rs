@@ -405,7 +405,7 @@ pub fn read_dreaming(data_dir: &Path, plan_id: &str) -> Result<Option<super::dre
 }
 
 /// Write `bytes` to `path` through `<path>.part`, renamed the moment it is complete.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // One temporary per call: two runs finishing together must not write the same part file.
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);

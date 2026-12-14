@@ -192,11 +192,13 @@ POST /api/v1/move-in/dream/action	Always
 POST /api/v1/move-in/dreams	Always
 POST /api/v1/move-in/ingest	Always
 POST /api/v1/move-in/inventory	Always
+POST /api/v1/move-in/ongoing	Always
 POST /api/v1/move-in/status	Never
 POST /api/v1/move-in/stores	Never
 POST /api/v1/move-in/team	Always
 POST /api/v1/move-in/team/edit	Always
 POST /api/v1/move-in/undo	Always
+POST /api/v1/move-in/vault/action	Always
 POST /api/v1/muxspect/dock/clear	Always
 POST /api/v1/pane/open	Always
 POST /api/v1/pane/open_link	Handler

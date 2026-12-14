@@ -383,7 +383,18 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
-        "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
+        "requests" => {
+            crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
+            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false))
+        }
+        // The withheld value behind a Move in request, for the person's Vault form only (host route).
+        "move_in_secret" => {
+            let value = crate::backend::move_in::vault_store::secret_value(
+                &crate::backend::base::get_mux_data_dir(),
+                &text_arg(&body, "request_id"),
+            )?;
+            Ok((json!({ "value": value }), false))
+        }
         "answer_use" => op_answer_use(&body),
         "hold_use" => hold_use(&body),
         "grants" => op_grants(store),
@@ -423,6 +434,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
 }
 
 fn op_list(store: &Store) -> OpResult {
+    crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
     let (entries, problem) = vault::list_for_pane(store)?;
     Ok((
         json!({
@@ -450,6 +462,18 @@ fn op_create(store: &Store, body: Value) -> OpResult {
             vault::record(store, &id, &req.label, vault::PERSON, requests::FILLED, &req.agent, "done");
         }
         requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
+        if crate::backend::move_in::vault_store::parse_request_id(&request_id).is_some() {
+            let data_dir = crate::backend::base::get_mux_data_dir();
+            if let Err(e) = crate::backend::move_in::vault_store::mark_request(
+                &data_dir,
+                &request_id,
+                crate::backend::move_in::vault_store::FILLED,
+                Some(&id),
+                agentmux_common::time::now_ms(),
+            ) {
+                tracing::warn!(request_id, error = %e, "move-in: a filled Vault request could not be marked");
+            }
+        }
     }
     Ok((json!({ "id": id }), true))
 }
@@ -460,6 +484,18 @@ fn op_decline_request(store: &Store, body: &Value) -> OpResult {
         vault::record(store, "", &req.label, vault::PERSON, "declined a request", &req.agent, "declined");
     }
     requests::requests().answer(id, requests::Answer::Declined);
+    if crate::backend::move_in::vault_store::parse_request_id(id).is_some() {
+        let data_dir = crate::backend::base::get_mux_data_dir();
+        if let Err(e) = crate::backend::move_in::vault_store::mark_request(
+            &data_dir,
+            id,
+            crate::backend::move_in::vault_store::DISMISSED,
+            None,
+            agentmux_common::time::now_ms(),
+        ) {
+            tracing::warn!(request_id = id, error = %e, "move-in: a dismissed Vault request could not be marked");
+        }
+    }
     Ok((json!({}), true))
 }
 
