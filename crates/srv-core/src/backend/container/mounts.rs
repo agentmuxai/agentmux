@@ -48,10 +48,25 @@ pub(crate) fn personal_memory_host_dir(claude_config_dir: Option<&str>, working_
     Some(dir.to_string_lossy().into_owned())
 }
 
-/// Whether the agent is pointed at the gateway's key route (an API-key account). Decided from where its requests go, never
-/// from whether its token is still live: a token that has ended must not make the agent look like a plan agent.
+/// Whether the agent is pointed at a gateway route that is no login of its own: the key route (an API-key account), or the
+/// route of a server of its own (`model_gateway::own_endpoint`). Decided from where its requests go, never from whether its
+/// token is still live: a token that has ended must not make the agent look like a plan agent.
 fn on_the_key_route(env_vars: &std::collections::HashMap<String, String>) -> bool {
-    env_vars.get("ANTHROPIC_BASE_URL").is_some_and(|url| super::key_route::names_key_route(url))
+    env_vars.get("ANTHROPIC_BASE_URL").is_some_and(|url| super::key_route::names_key_route(url) || on_own_server(url))
+}
+
+/// Whether `url` is the gateway's route of an agent's own model server.
+fn on_own_server(url: &str) -> bool {
+    super::key_route::route_named(url).is_some_and(crate::backend::model_gateway::own_endpoint::is_own)
+}
+
+/// What names a server in the folder an agent on its own server has: the trailing key of its private config directory
+/// (`claude-endpoint/<agent>-<8 hex of its address>`, `spawn_env::endpoint::private_config_dir`). The conversations of
+/// each server are kept in a volume of their own, as the host keeps them in a directory of their own.
+pub(crate) fn server_key_of(config_dir: &str) -> Option<String> {
+    let name = std::path::Path::new(config_dir).file_name()?.to_str()?;
+    let (_, key) = name.rsplit_once('-')?;
+    (key.len() == 8 && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| key.to_ascii_lowercase())
 }
 
 /// Whether the agent is pointed at any route of the model gateway (a model route or the key route): its requests are billed to
@@ -89,6 +104,9 @@ impl ContainerMountSpec {
         // An agent on an API key has no login of its own: the folder it runs in is the provider's default one, and whatever
         // sign-in that holds is the person's, never the container's. Its memory folder is still shared.
         let login_dir = config_dir.filter(|_| !on_the_key_route(env_vars));
+        // An agent on a server of its own keeps that server's conversations apart from the account's and from other servers'.
+        let own_server = env_vars.get("ANTHROPIC_BASE_URL").is_some_and(|url| on_own_server(url));
+        let claude_volume_key = config_dir.filter(|_| own_server).and_then(server_key_of);
         Self {
             // Never the account's own file: the start of the container gives it a copy of its own (`keychain_credentials`).
             claude_config_host_dir: None,
@@ -103,6 +121,7 @@ impl ContainerMountSpec {
             github_hooks_host_dir: crate::identity::github_tokens::container_git_hooks().map(|d| d.to_string_lossy().into_owned()),
             aws_config_host_dir: crate::identity::aws_broker::container::config_dir(),
             aws_tools_host_dir: env_vars.get("AGENTMUX_AGENT_ID").and_then(|slug| crate::identity::aws_broker::tools::config_dir_for(slug)),
+            claude_volume_key,
             limits: Default::default(),
         }
     }
@@ -166,7 +185,15 @@ impl ContainerManager {
 
 /// The named volume that is a container agent's provider home (`CONTAINER_CLAUDE_DIR`).
 pub fn claude_volume_name(container_name: &str) -> String {
-    format!("agentmux-claude-{container_name}")
+    claude_volume_name_for(container_name, None)
+}
+
+/// [`claude_volume_name`], with the key of the server of its own an agent is on (`ContainerMountSpec::claude_volume_key`).
+pub fn claude_volume_name_for(container_name: &str, server: Option<&str>) -> String {
+    match server {
+        Some(key) => format!("agentmux-claude-{container_name}-{key}"),
+        None => format!("agentmux-claude-{container_name}"),
+    }
 }
 
 /// The mounts that make up the agent's home dir inside the container.
@@ -217,7 +244,7 @@ pub fn claude_volume_name(container_name: &str) -> String {
 pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec) -> Vec<Mount> {
     let mut mounts = vec![Mount {
         target: Some(CONTAINER_CLAUDE_DIR.to_string()),
-        source: Some(claude_volume_name(container_name)),
+        source: Some(claude_volume_name_for(container_name, spec.claude_volume_key.as_deref())),
         typ: Some(MountTypeEnum::VOLUME),
         read_only: Some(false),
         ..Default::default()
@@ -390,6 +417,44 @@ mod tests {
         assert!(ContainerMountSpec::for_agent(&model, work.path().to_str().unwrap()).staged_login_config_dir.is_some());
         token::revoke("km-model-def", "openrouter");
         token::revoke("km-def", KEY_ROUTE_ID);
+    }
+
+    #[test]
+    fn an_agent_on_a_server_of_its_own_mounts_no_login_and_keeps_that_servers_conversations_in_a_volume_of_their_own() {
+        use crate::backend::model_gateway::PATH_PREFIX;
+        let root = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let env_for = |dir: &str| {
+            HashMap::from([
+                ("CLAUDE_CONFIG_DIR".to_string(), dir.to_string()),
+                ("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}own")),
+            ])
+        };
+        let (a, b) = (root.path().join("claude-endpoint").join("lolly-0a1b2c3d"), root.path().join("claude-endpoint").join("lolly-ffeeddcc"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
+        let plan = ContainerMountSpec::for_agent(&env_for(a.to_str().unwrap()), work.path().to_str().unwrap());
+        assert_eq!((plan.claude_config_host_dir.as_deref(), plan.staged_login_config_dir.as_deref()), (None, None), "the person's login is not copied or mounted");
+        assert_eq!(plan.claude_volume_key.as_deref(), Some("0a1b2c3d"));
+        let other = ContainerMountSpec::for_agent(&env_for(b.to_str().unwrap()), work.path().to_str().unwrap());
+        let volume = |spec: &ContainerMountSpec| agent_home_mounts("agentmux-x", spec).into_iter().find(|m| m.target.as_deref() == Some(CONTAINER_CLAUDE_DIR)).and_then(|m| m.source);
+        assert_eq!(volume(&plan).as_deref(), Some("agentmux-claude-agentmux-x-0a1b2c3d"));
+        assert_ne!(volume(&plan), volume(&other), "another server, another volume: its conversations are not resumed there");
+        assert_ne!(plan.memory_host_dir, other.memory_host_dir, "and its own Personal Memory folder");
+        // An agent that is not on its own server keeps the container's volume.
+        let mut plain = env_for(a.to_str().unwrap());
+        plain.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}openrouter"));
+        assert_eq!(ContainerMountSpec::for_agent(&plain, work.path().to_str().unwrap()).claude_volume_key, None);
+        assert_eq!(volume(&ContainerMountSpec::default()).as_deref(), Some("agentmux-claude-agentmux-x"));
+    }
+
+    #[test]
+    fn a_server_key_is_the_eight_hex_digits_that_end_a_private_config_directory_and_nothing_else() {
+        assert_eq!(server_key_of("C:/shared/claude-endpoint/lolly-0A1B2C3D").as_deref(), Some("0a1b2c3d"));
+        assert_eq!(server_key_of("/x/claude-endpoint/two-part-name-0a1b2c3d").as_deref(), Some("0a1b2c3d"));
+        for not in ["C:/shared/providers/claude", "/x/lolly-0a1b2c3", "/x/lolly-0a1b2c3dd", "/x/lolly-zzzzzzzz", ""] {
+            assert_eq!(server_key_of(not), None, "{not}");
+        }
     }
 
     #[test]

@@ -126,6 +126,7 @@ mod tests {
             aws_config_host_dir: None,
             aws_tools_host_dir: None,
             staged_login_config_dir: None,
+            claude_volume_key: None,
             limits: Default::default(),
         };
         let reported = |source: &str| match source.split_once(":/") {

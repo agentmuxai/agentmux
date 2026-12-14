@@ -342,7 +342,7 @@ async fn a_secret_shaped_key_or_an_unusable_vault_reference_is_refused_and_nothi
 }
 
 #[tokio::test]
-async fn an_agent_on_a_model_route_or_in_a_container_keeps_its_own_server() {
+async fn an_agent_on_a_model_route_keeps_its_own_server() {
     let state = test_state();
     let (me, routed, container) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "container", false));
     state
@@ -354,13 +354,42 @@ async fn an_agent_on_a_model_route_or_in_a_container_keeps_its_own_server() {
             updated_at: 1,
         })
         .unwrap();
-    for target in [&routed, &container] {
-        let (status, body) = call(&state, Some(&me), point(target)).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(stored(&state, target), None);
-    }
-    // Other variables on the same agents still go through.
+    let (status, body) = call(&state, Some(&me), point(&routed)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(stored(&state, &routed), None);
+    // Other variables on a container agent go through, as ever.
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": container.id, "set": { "TZ": "1" } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_agent_points_a_container_agent_at_a_model_server_with_the_same_notice_and_audit_row() {
+    let state = test_state();
+    let (me, container) = (agent(&state, "host", false), agent(&state, "container", false));
+    let (status, body) = call(&state, Some(&me), point(&container)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["notice"]["undo_for_ms"], 30_000, "{body}");
+    assert!(!body.to_string().contains("ollama"), "{body}");
+    assert!(stored(&state, &container).unwrap().contains("ANTHROPIC_BASE_URL=http://198.51.100.7:11434"));
+    let entries = audited(&me, &container);
+    let entry = entries.iter().find(|e| e.request_id == body["audit_id"].as_str().unwrap()).expect("an audit entry");
+    assert!(entry.success);
+    assert!(entry.reason.as_deref().unwrap().contains(&me.id), "the acting agent is named");
+}
+
+#[tokio::test]
+async fn a_container_agent_is_not_pointed_at_an_address_srv_will_not_call() {
+    let state = test_state();
+    let (me, container) = (agent(&state, "host", false), agent(&state, "container", false));
+    for url in ["http://169.254.169.254/latest", "http://[fe80::1]:8080"] {
+        let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": container.id, "set": { "ANTHROPIC_BASE_URL": url } })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
+        assert!(body.to_string().contains("will not call"), "{body}");
+    }
+    assert_eq!(stored(&state, &container), None);
+    // The same address on a host agent is the host's own business: no gateway is involved.
+    let host = agent(&state, "host", false);
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": host.id, "set": { "ANTHROPIC_BASE_URL": "http://169.254.169.254/latest" } })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 

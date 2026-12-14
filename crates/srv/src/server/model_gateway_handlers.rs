@@ -134,6 +134,10 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     if let Err(refused) = check_bound_peer(&state, &grant, &parts) {
         return refused;
     }
+    // A container agent's own server has no catalog entry: its address and key are the agent's, kept by srv.
+    if crate::backend::model_gateway::own_endpoint::is_own(&grant.route) {
+        return super::model_gateway_own::forward(&state, &grant, &route_id, &tail, &parts, body).await;
+    }
     let Some(route) = catalog::gateway_route(&route_id).filter(|r| r.id == grant.route) else {
         return denied(Some(&grant), &route_id, StatusCode::FORBIDDEN, "permission_error", "this token is not for that model route");
     };
@@ -221,7 +225,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
 
 /// The upstream's answer, streamed through a meter that reads its usage. `price_factor` is what the route's listed prices are
 /// multiplied by when the response has no charge of its own to count (Bedrock's `us` profile costs more).
-fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+pub(super) fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
     let status = response.status();
     let mut headers = HeaderMap::new();
     for (name, value) in response.headers() {
@@ -307,8 +311,18 @@ impl Metered {
         if tokens.input + tokens.output + tokens.cache_read + tokens.cache_creation == 0 {
             return;
         }
-        let cost = spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, agentmux_common::time::now_ms());
-        crate::server::spend_watch::settled(&self.grant);
+        // An agent's own server has no bill AgentMux counts: its tokens are recorded at no price whatever the server reports as a
+        // charge, in the agent's day and not its session, and no cap is checked for it.
+        let own = crate::backend::model_gateway::own_endpoint::is_own(&self.grant.route);
+        let now = agentmux_common::time::now_ms();
+        let cost = if own {
+            spend::record_call(&self.grant.agent, &self.grant.route, self.model, &tokens, Some(0.0), now)
+        } else {
+            spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, now)
+        };
+        if !own {
+            crate::server::spend_watch::settled(&self.grant);
+        }
         tracing::info!(
             agent = %self.grant.agent, model = self.model.id, answered = answered.as_deref().unwrap_or(""),
             input = tokens.input, output = tokens.output, cache_read = tokens.cache_read, cost_usd = cost,

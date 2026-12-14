@@ -40,7 +40,8 @@ A refused key gets one answer, whether the entry is missing, of another kind or 
 a refusal never says which entries exist; the reason is in srv's log.
 
 Refused with a reason when a call sets one of these names: an agent on a model route (the route sets
-server, key and models), and a container agent (its image is given the person's account; follow-up).
+server, key and models). A container agent was refused too until `SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13.md`,
+which gives it the server through the model gateway, with the address and the key kept in srv.
 Removing the settings, or setting `ANTHROPIC_MODEL` alone, stays allowed for both.
 
 ## 3. Launch
@@ -86,7 +87,7 @@ old text. Each change and each undo is an Audit row naming the acting agent.
 
 ## 5. Follow-ups
 
-- Container agents: a broker that mounts a private config instead of the account.
+- Container agents: done, `SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13.md`.
 - Equivalents for other harnesses, when one declares a base-URL variable.
 - #30141/#30142 (a local-server route) build on this; a route still takes precedence over a
   hand-set endpoint.
