@@ -9,12 +9,16 @@
 //! cloud model suggestion. Nothing is created here: the panel approves agents one at a time.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::domains::{Domain, DomainState, SessionRef};
+use super::parsers;
+use super::secrets;
 use super::session::{Message, Role};
+use super::stores::Tool;
 
 /// Nicknames a proposal can suggest. Short, human, and never a product or area name; the person can type one.
 pub const NAMES: &[&str] = &[
@@ -30,6 +34,29 @@ pub const MOVED_IN: &str = "moved-in";
 
 /// A correction has to appear in at least this many sessions to be an instruction, not a one-off.
 pub const MIN_CORRECTION_SESSIONS: usize = 2;
+
+/// The stored team proposal's shape.
+pub const TEAM_VERSION: u32 = 1;
+
+/// The proposed team, as the plan keeps it (§9): reviewed and edited before anything is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamState {
+    pub version: u32,
+    pub plan_id: String,
+    pub updated_ms: i64,
+    /// The domain map's stamp this proposal was built from: when the map changes, the proposal is rebuilt.
+    pub domains_ms: i64,
+    pub agents: Vec<ProposedAgent>,
+}
+
+/// An edit the person makes to the proposal: the chosen name or whether the agent is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Edit {
+    Name { id: String, name: String },
+    Include { id: String, value: bool },
+}
 
 /// One repeated correction, with the sessions it came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +76,8 @@ pub struct ProposedAgent {
     pub domain_name: String,
     /// Two or three suggestions; the person may type their own.
     pub names: Vec<String>,
+    /// The name currently chosen: the first suggestion until the person types another.
+    pub name: String,
     /// The domain's folder, or a new folder under the workspace root.
     pub workspace: String,
     /// Whether the workspace is a folder that exists (the domain's) or one to create.
@@ -82,11 +111,112 @@ pub fn propose(
         .collect()
 }
 
+/// Propose the team and keep it as the plan's proposal. `texts` holds the messages of the sessions already
+/// read (see [`texts_for`]); a session not there simply contributes no correction.
+pub fn build(
+    state: &DomainState,
+    workspace_root: &str,
+    taken: &[String],
+    texts: &BTreeMap<String, Vec<Message>>,
+    now_ms: i64,
+) -> TeamState {
+    TeamState {
+        version: TEAM_VERSION,
+        plan_id: state.plan_id.clone(),
+        updated_ms: now_ms,
+        domains_ms: state.updated_ms,
+        agents: propose(state, workspace_root, taken, texts),
+    }
+}
+
+/// Carry the person's choices onto a fresh proposal: a name and an approval follow the domain they were made
+/// for, and a domain that is gone takes its agent with it. Called when the domain map changed since the
+/// proposal was built.
+pub fn carry_choices(fresh: &mut TeamState, previous: &TeamState) {
+    for agent in &mut fresh.agents {
+        let Some(old) = previous.agents.iter().find(|old| old.domain_id == agent.domain_id) else { continue };
+        agent.name = old.name.clone();
+        agent.included = old.included;
+        if !agent.names.iter().any(|suggested| suggested.eq_ignore_ascii_case(&agent.name)) {
+            agent.names.insert(0, agent.name.clone());
+        }
+    }
+}
+
+/// Apply an edit to the proposal, or say why it cannot be applied.
+pub fn apply(state: &mut TeamState, edit: &Edit) -> Result<(), String> {
+    match edit {
+        Edit::Name { id, name } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("an agent needs a name".to_string());
+            }
+            if name.chars().count() > 64 {
+                return Err("an agent name is at most 64 characters".to_string());
+            }
+            let agent = state
+                .agents
+                .iter_mut()
+                .find(|agent| agent.id == *id)
+                .ok_or_else(|| format!("no proposed agent {id}"))?;
+            agent.name = name.to_string();
+            // A name the person typed becomes the first suggestion, so the row shows the choice.
+            if !agent.names.iter().any(|suggested| suggested.eq_ignore_ascii_case(name)) {
+                agent.names.insert(0, name.to_string());
+            }
+        }
+        Edit::Include { id, value } => {
+            let agent = state
+                .agents
+                .iter_mut()
+                .find(|agent| agent.id == *id)
+                .ok_or_else(|| format!("no proposed agent {id}"))?;
+            agent.included = *value;
+        }
+    }
+    Ok(())
+}
+
+/// The messages of the sessions a proposal needs, by session id (§9: corrections come from the domain's own
+/// sessions). Each source is read once; a source that cannot be read simply contributes no correction, since
+/// the dry run already reported it.
+pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut wanted: HashMap<(String, String), HashSet<String>> = HashMap::new();
+    for domain in &domains.domains {
+        for session in &domain.sessions {
+            wanted
+                .entry((session.tool.clone(), session.path.clone()))
+                .or_default()
+                .insert(session.session_id.clone());
+        }
+    }
+    let mut texts = BTreeMap::new();
+    for ((tool_id, path), mut ids) in wanted {
+        let Some(tool) = Tool::of_id(&tool_id) else { continue };
+        let _ = parsers::parse_into(tool, Path::new(&path), &mut |session| {
+            if ids.remove(&session.session_id) {
+                // The proposal is built from the sources again, so the import's secret scan runs here too:
+                // a credential repeated in a correction is never kept in the proposal or shown in the pane.
+                let messages = session
+                    .messages
+                    .into_iter()
+                    .map(|message| Message { text: secrets::scrub(&message.text).0, ..message })
+                    .collect();
+                texts.insert(session.session_id.clone(), messages);
+            }
+        });
+    }
+    texts
+}
+
 fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>, texts: &BTreeMap<String, Vec<Message>>) -> ProposedAgent {
     let taken = std::mem::take(used_names);
     let names = suggestions(domain, &taken);
     *used_names = taken;
     used_names.extend(names.iter().map(|n| n.to_lowercase()));
+    let name = names.first().cloned().unwrap_or_default();
     let general = domain.id == "general" || domain.key == "general";
     let folder = is_folder(&domain.key);
     let (tool, model) = dominant_tool(domain);
@@ -100,6 +230,7 @@ fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>,
         domain_id: domain.id.clone(),
         domain_name: domain.name.clone(),
         names,
+        name,
         workspace: if folder {
             domain.key.clone()
         } else {
@@ -344,5 +475,93 @@ mod tests {
         let proposal = propose(&state, "/home/u/", &[], &BTreeMap::new());
         assert_eq!(proposal[0].workspace, "/home/u/moved-in/my-notes");
         assert!(!proposal[0].workspace_exists);
+    }
+
+    #[test]
+    fn the_team_carries_the_plan_and_the_chosen_name_and_approval() {
+        let domains = state(vec![domain(
+            "d-1",
+            "/w/site",
+            "Site",
+            vec![session("claude_code", "s1", Some("/w/site"))],
+        )]);
+        let mut team = build(&domains, "/home/u", &[], &BTreeMap::new(), 5);
+        assert_eq!((team.version, team.plan_id.as_str(), team.updated_ms), (TEAM_VERSION, "p1", 5));
+        let id = team.agents[0].id.clone();
+        apply(&mut team, &Edit::Name { id: id.clone(), name: "Webby".into() }).unwrap();
+        assert_eq!(team.agents[0].name, "Webby");
+        assert_eq!(team.agents[0].names.first().map(String::as_str), Some("Webby"));
+        apply(&mut team, &Edit::Include { id: id.clone(), value: false }).unwrap();
+        assert!(!team.agents[0].included);
+    }
+
+    #[test]
+    fn an_edit_naming_no_proposed_agent_or_no_name_is_refused() {
+        let domains = state(vec![domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))])]);
+        let mut team = build(&domains, "/home/u", &[], &BTreeMap::new(), 5);
+        assert!(apply(&mut team, &Edit::Name { id: "a-nope".into(), name: "Webby".into() }).is_err());
+        let id = team.agents[0].id.clone();
+        assert!(apply(&mut team, &Edit::Name { id: id.clone(), name: "   ".into() }).is_err());
+        assert!(apply(&mut team, &Edit::Include { id: "a-nope".into(), value: true }).is_err());
+    }
+
+    #[test]
+    fn a_changed_map_rebuilds_and_keeps_the_choices_of_the_domains_that_survive() {
+        let before = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("d-2", "/w/api", "Api", vec![session("codex", "s2", Some("/w/api"))]),
+        ]);
+        let mut team = build(&before, "/home/u", &[], &BTreeMap::new(), 1);
+        assert_eq!(team.domains_ms, before.updated_ms, "the proposal remembers the map it came from");
+        let site = team.agents.iter().find(|agent| agent.domain_id == "d-1").unwrap().id.clone();
+        apply(&mut team, &Edit::Name { id: site.clone(), name: "Webby".into() }).unwrap();
+        apply(&mut team, &Edit::Include { id: site, value: false }).unwrap();
+        // The person merges d-2 away and adds a new domain.
+        let after = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("d-3", "/w/new", "New", vec![]),
+        ]);
+        let mut rebuilt = build(&after, "/home/u", &[], &BTreeMap::new(), 2);
+        carry_choices(&mut rebuilt, &team);
+        let site = rebuilt.agents.iter().find(|agent| agent.domain_id == "d-1").unwrap();
+        assert_eq!(site.name, "Webby");
+        assert!(!site.included, "the person's unapproval survives the rebuild");
+        assert!(rebuilt.agents.iter().all(|agent| agent.domain_id != "d-2"), "a removed domain's agent is gone");
+        assert!(rebuilt.agents.iter().any(|agent| agent.domain_id == "d-3"), "a new domain gets an agent");
+    }
+
+    #[test]
+    fn a_credential_in_a_repeated_instruction_never_reaches_the_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        // Built in pieces, like the seed in secrets.rs: a scanner reading this source should not see a key.
+        let token = ["sk-", "abcdefghijklmnopqrstuvwxyz012345"].concat();
+        let mut refs = Vec::new();
+        for id in ["s1", "s2"] {
+            let path = dir.path().join(format!("{id}.jsonl"));
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{"type":"user","sessionId":"{id}","message":{{"role":"user","content":"always use {token} for auth"}}}}"#
+                ),
+            )
+            .unwrap();
+            refs.push(SessionRef {
+                tool: "claude_code".into(),
+                session_id: id.into(),
+                path: path.to_string_lossy().into_owned(),
+                cwd: Some("/w/site".into()),
+                started_ms: Some(1),
+                ended_ms: Some(2),
+                messages: 1,
+            });
+        }
+        let domains = state(vec![domain("d-1", "/w/site", "Site", refs)]);
+        let texts = texts_for(&domains);
+        let proposal = propose(&domains, "/home/u", &[], &texts);
+        let instructions = &proposal[0].instructions;
+        assert_eq!(instructions.len(), 1, "{instructions:?}");
+        assert!(instructions[0].text.starts_with("always use"), "{}", instructions[0].text);
+        assert!(!instructions[0].text.contains(&token), "{}", instructions[0].text);
+        assert_eq!(instructions[0].sessions.len(), 2);
     }
 }

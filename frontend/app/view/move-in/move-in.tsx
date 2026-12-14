@@ -104,6 +104,43 @@ type DomainEdit =
     | { op: "split"; id: string; name: string; sessions: DomainSession[] }
     | { op: "add"; name: string };
 
+/** One instruction drawn from corrections repeated in two or more sessions (§9). */
+type Instruction = { text: string; sessions: string[] };
+
+/** One agent the team proposal offers for a domain (§9). */
+type ProposedAgent = {
+    id: string;
+    domainId: string;
+    domainName: string;
+    names: string[];
+    name: string;
+    workspace: string;
+    workspaceExists: boolean;
+    tool: string | null;
+    model: string | null;
+    instructions: Instruction[];
+    sessions: DomainSession[];
+    private: boolean;
+    included: boolean;
+};
+
+type TeamState = { version: number; planId: string; updatedMs: number; agents: ProposedAgent[] };
+
+/** An edit the person makes to the proposal: the chosen name, or whether the agent is approved. */
+type TeamEdit = { op: "name"; id: string; name: string } | { op: "include"; id: string; value: boolean };
+
+/** The plan's team, built on first ask and then read back with the person's choices. */
+async function loadTeam(planId: string): Promise<TeamState> {
+    const answer = await post<{ ok: true; team: TeamState }>("/api/v1/move-in/team", { planId });
+    return answer.team;
+}
+
+/** Apply one edit to the proposal and return the state it left. */
+async function editTeam(planId: string, edit: TeamEdit): Promise<TeamState> {
+    const answer = await post<{ ok: true; team: TeamState }>("/api/v1/move-in/team/edit", { planId, edit });
+    return answer.team;
+}
+
 /** The plan's domains, built on first ask and then read back with the person's edits. */
 async function loadDomains(planId: string): Promise<DomainState> {
     const answer = await post<{ ok: true; domains: DomainState }>("/api/v1/move-in/domains", { planId });
@@ -152,15 +189,20 @@ async function restoreLast(
     setInventory: (value: Inventory) => void,
     setReport: (value: ImportReport) => void,
     setDomains: (value: DomainState) => void,
+    setTeam: (value: TeamState) => void,
 ): Promise<void> {
     try {
-        const last = await post<{ ok: true; inventory: Inventory | null; ingest: ImportReport | null; domains: DomainState | null }>(
-            "/api/v1/move-in/status",
-            {},
-        );
+        const last = await post<{
+            ok: true;
+            inventory: Inventory | null;
+            ingest: ImportReport | null;
+            domains: DomainState | null;
+            team: TeamState | null;
+        }>("/api/v1/move-in/status", {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
         if (last.domains) setDomains(last.domains);
+        if (last.team) setTeam(last.team);
     } catch {
         // No last run is not an error.
     }
@@ -275,6 +317,7 @@ function InventoryPanel(props: {
     report: ImportReport | null;
     ingesting: boolean;
     domains: ReturnType<typeof useDomains>;
+    team: ReturnType<typeof useTeam>;
     onImport: () => void;
     onAgain: () => void;
 }): JSX.Element {
@@ -321,7 +364,8 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
-            <DomainsPanel domains={props.domains} />
+            <DomainsPanel domains={props.domains} onEdited={() => props.team.setState(null)} />
+            <TeamPanel team={props.team} />
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
                 <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
@@ -402,6 +446,33 @@ function useDomains(planId: () => string, setError: (value: string | null) => vo
     return { state, setState, busy, build, edit };
 }
 
+/** The team's state and its two calls. */
+function useTeam(planId: () => string, setError: (value: string | null) => void) {
+    const [state, setState] = createSignal<TeamState | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    const build = async () => {
+        setBusy(true);
+        setError(null);
+        try {
+            setState(await loadTeam(planId()));
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        } finally {
+            setBusy(false);
+        }
+    };
+    const edit = async (change: TeamEdit): Promise<boolean> => {
+        try {
+            setState(await editTeam(planId(), change));
+            return true;
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+            return false;
+        }
+    };
+    return { state, setState, busy, build, edit };
+}
+
 /** The panel's state and the calls it makes: the stores, the last run, and a new one. */
 function usePanel(ctx: PaneTabHostContext) {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
@@ -416,6 +487,7 @@ function usePanel(ctx: PaneTabHostContext) {
     const [ingesting, setIngesting] = createSignal(false);
     const [report, setReport] = createSignal<ImportReport | null>(null);
     const domains = useDomains(() => inventory()?.planId ?? "", setError);
+    const team = useTeam(() => inventory()?.planId ?? "", setError);
 
     onMount(() => {
         void (async () => {
@@ -428,7 +500,7 @@ function usePanel(ctx: PaneTabHostContext) {
                 setError(String(e instanceof Error ? e.message : e));
             }
             // A panel opened after a dry run shows that run rather than an empty form.
-            await restoreLast(setInventory, setReport, domains.setState);
+            await restoreLast(setInventory, setReport, domains.setState, team.setState);
             setLoaded(true);
         })();
         ctx.setMeta({ "move-in:step": 1 }).catch(() => {});
@@ -454,6 +526,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setPlan(answer.plan);
         // A new plan has its own map; the old plan's ids are not this run's.
         domains.setState(null);
+        team.setState(null);
     };
 
     const importAll = async () => {
@@ -466,6 +539,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setPlan(null);
         setReport(null);
         domains.setState(null);
+        team.setState(null);
     };
 
     return {
@@ -484,6 +558,7 @@ function usePanel(ctx: PaneTabHostContext) {
         ingesting,
         report,
         domains,
+        team,
         toggle,
         addFolder,
         run,
@@ -552,7 +627,15 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
 function DomainsPanel(props: {
     domains: { state: () => DomainState | null; busy: () => boolean; build: () => void | Promise<void>; edit: (edit: DomainEdit) => Promise<boolean> };
+    onEdited: () => void;
 }): JSX.Element {
+    // A change to the map makes the team proposal describe the old grouping: clear it so the person can
+    // propose again from the map they just changed (the server rebuilds and keeps their choices).
+    const edit = async (change: DomainEdit): Promise<boolean> => {
+        const ok = await props.domains.edit(change);
+        if (ok) props.onEdited();
+        return ok;
+    };
     return (
         <div class="move-in-domains">
             <h2>{t("moveIn.domains.title")}</h2>
@@ -571,7 +654,7 @@ function DomainsPanel(props: {
             >
                 {(state) => (
                     <For each={state().domains}>
-                        {(domain) => <DomainRow domain={domain} onEdit={props.domains.edit} />}
+                        {(domain) => <DomainRow domain={domain} onEdit={edit} />}
                     </For>
                 )}
             </Show>
@@ -648,6 +731,103 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
     );
 }
 
+/** The team proposal (§9): one agent per included domain, reviewed and chosen before anything is created. */
+function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
+    return (
+        <div class="move-in-team">
+            <h2>{t("moveIn.team.title")}</h2>
+            <Show
+                when={props.team.state()}
+                fallback={
+                    <>
+                        <p class="move-in-muted">{t("moveIn.team.hint")}</p>
+                        <div class="move-in-actions">
+                            <Button tone="accent" pending="lock" disabled={props.team.busy()} onClick={props.team.build}>
+                                {props.team.busy() ? t("moveIn.team.reading") : t("moveIn.team.run")}
+                            </Button>
+                        </div>
+                    </>
+                }
+            >
+                {(state) => (
+                    <>
+                        <p class="move-in-total">
+                            {t("moveIn.team.chosen", {
+                                count: String(state().agents.filter((agent) => agent.included).length),
+                                total: String(state().agents.length),
+                            })}
+                        </p>
+                        <For each={state().agents}>{(agent) => <TeamRow agent={agent} onEdit={props.team.edit} />}</For>
+                        <p class="move-in-muted">{t("moveIn.team.createLater")}</p>
+                    </>
+                )}
+            </Show>
+        </div>
+    );
+}
+
+/** One proposed agent: the chosen name, the evidence, and whether the person wants it. */
+function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Promise<boolean> }): JSX.Element {
+    const [name, setName] = createSignal(props.agent.name);
+    const save = async () => {
+        const next = name().trim();
+        if (!next || next === props.agent.name) {
+            setName(props.agent.name);
+            return;
+        }
+        if (!(await props.onEdit({ op: "name", id: props.agent.id, name: next }))) setName(props.agent.name);
+    };
+    return (
+        <div classList={{ "move-in-agent": true, "move-in-agent-skipped": !props.agent.included }}>
+            <label class="move-in-agent-flag">
+                <input
+                    type="checkbox"
+                    checked={props.agent.included}
+                    onChange={(e) => {
+                        const input = e.currentTarget;
+                        void props.onEdit({ op: "include", id: props.agent.id, value: input.checked }).then((ok) => {
+                            if (!ok) input.checked = props.agent.included;
+                        });
+                    }}
+                />
+                {t("moveIn.team.include")}
+            </label>
+            <TextInput
+                class="move-in-agent-name"
+                value={name()}
+                title={name()}
+                aria-label={t("moveIn.team.rename")}
+                onInput={(e) => setName(e.currentTarget.value)}
+                onBlur={() => void save()}
+                onKeyDown={(e) => {
+                    if (e.key === "Enter") void save();
+                }}
+            />
+            <Show when={props.agent.model}>
+                {(model) => <Tag tone={props.agent.private ? "warn" : "ok"}>{model()}</Tag>}
+            </Show>
+            <span class="move-in-muted">
+                {t("moveIn.team.evidence", {
+                    sessions: String(props.agent.sessions.length),
+                    corrections: String(props.agent.instructions.length),
+                })}
+            </span>
+            <span class="move-in-path">
+                {props.agent.workspace}
+                <Show when={!props.agent.workspaceExists}> {t("moveIn.team.willCreate")}</Show>
+            </span>
+            <Show when={props.agent.instructions.length > 0}>
+                <details class="move-in-instructions">
+                    <summary>{t("moveIn.team.instructions", { count: String(props.agent.instructions.length) })}</summary>
+                    <ul>
+                        <For each={props.agent.instructions}>{(instruction) => <li>{instruction.text}</li>}</For>
+                    </ul>
+                </details>
+            </Show>
+        </div>
+    );
+}
+
 function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
     const panel = usePanel(props.ctx);
 
@@ -689,6 +869,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                         report={panel.report()}
                         ingesting={panel.ingesting()}
                         domains={panel.domains}
+                        team={panel.team}
                         onImport={() => void panel.importAll()}
                         onAgain={panel.reset}
                     />
