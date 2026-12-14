@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 19] = [
+pub(super) const RULES: [Rule; 20] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -46,6 +46,7 @@ pub(super) const RULES: [Rule; 19] = [
     route_refused,
     model_not_available,
     no_model_provider,
+    account_refused,
     not_authenticated,
     route_credits,
     context_exceeded,
@@ -315,6 +316,26 @@ fn no_model_provider(ev: &Evidence<'_>) -> Option<AgentFailure> {
         ));
     }
     None
+}
+
+/// The provider refused the account, not the sign-in (Antigravity with a Google Workspace account): "You do not have a valid
+/// license of this product. Please contact your administrator to request a license.", or an eligibility refusal. Signing in again
+/// changes nothing, so it is not `Auth`, which would send the person round the sign-in; it is checked before it.
+fn account_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    let (title, fix) = if ev.hay.contains("valid license of this product") || ev.hay.contains("request a license") {
+        (
+            ACCOUNT_NO_LICENSE_TITLE,
+            "Google says this account has no license for the product. With a Google Workspace account, the admin assigns a Gemini Enterprise license (and turns on AI developer tools for the region), and the account signs in with \"Use a Google Cloud project\" in Antigravity's own sign-in. Or use a personal Google account.",
+        )
+    } else if ev.hay.contains("not eligible for antigravity") || ev.hay.contains("account is ineligible") || ev.hay.contains("eligibility check failed") {
+        (
+            ACCOUNT_NOT_ELIGIBLE_TITLE,
+            "Google says this account may not use Antigravity: a Workspace admin turned off access for individuals, or the account's country or age does not qualify. Ask the Workspace admin to enable it, or use a personal Google account.",
+        )
+    } else {
+        return None;
+    };
+    Some(ev.failure(FailureClass::AccountRefused, title, fix, false))
 }
 
 /// What GitHub Copilot answers (HTTP 403) when the account is signed in but its plan does not include a feature the
