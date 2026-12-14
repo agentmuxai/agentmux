@@ -204,7 +204,8 @@ pub(crate) fn received(
 ) -> &'static str {
     let kind = state.browser_kind_for_label(label);
     let app_ui = is_app_ui_renderer(kind.as_ref());
-    let Some(browser_id) = kind.as_ref().map(|k| k.browser_id).filter(|_| app_ui) else {
+    let browser_id = app_ui.then(|| browser_id_for_label(state, label)).flatten();
+    let Some(browser_id) = browser_id else {
         tracing::warn!(
             target: "crash",
             kind = "frontend_stalled_ignored",
@@ -275,6 +276,14 @@ pub(crate) fn received(
     }
 }
 
+/// The CEF browser id of the live browser registered under `label`.
+fn browser_id_for_label(state: &AppState, label: &str) -> Option<i32> {
+    crate::renderer_map::browser_kinds(state)
+        .into_iter()
+        .find(|k| k.label == label)
+        .map(|k| k.browser_id)
+}
+
 /// One probe signal for a stalled window: post a process message to its renderer.
 wrap_task! {
     struct StalledProbeTask {
@@ -292,7 +301,7 @@ wrap_task! {
             if !is_app_ui_renderer(self.state.browser_kind_for_label(&self.label).as_ref()) {
                 return;
             }
-            let Some(mut frame) = browser.main_frame() else {
+            let Some(frame) = browser.main_frame() else {
                 return;
             };
             let Some(mut message) = process_message_create(Some(&CefString::from(PROBE_MESSAGE))) else {
@@ -331,7 +340,7 @@ pub(crate) fn renderer_on_message(
         return true;
     }
     let nonce = message.argument_list().map(|args| args.int(0)).unwrap_or(0);
-    let Some(mut frame) = frame.cloned() else {
+    let Some(frame) = frame.cloned() else {
         return true;
     };
     if let Some(mut reply) = process_message_create(Some(&CefString::from(ACK_MESSAGE))) {
@@ -460,6 +469,7 @@ fn kill_targets(state: &AppState, label: &str, browser_id: i32) -> Result<(u32, 
         .collect();
     labels.sort();
     labels.dedup();
+    let kinds = crate::renderer_map::browser_kinds(state);
     let mut ids = Vec::new();
     for served in labels {
         let Some(kind) = state.browser_kind_for_label(&served) else {
@@ -472,7 +482,10 @@ fn kill_targets(state: &AppState, label: &str, browser_id: i32) -> Result<(u32, 
         if !main_here {
             return Err(format!("renderer PID {pid} serves another browser {served:?} only as a frame"));
         }
-        ids.push(kind.browser_id);
+        let Some(browser) = kinds.iter().find(|k| k.label == served) else {
+            return Err(format!("browser {served:?} is not a live app browser"));
+        };
+        ids.push(browser.browser_id);
     }
     if !ids.contains(&browser_id) {
         return Err(format!("renderer PID {pid} does not serve browser {browser_id} for {label:?}"));
