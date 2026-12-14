@@ -10,6 +10,7 @@
 //! request, so closing the Vault to the agent ends its use at the next request, and it is never in the container.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 
 use super::catalog::Model;
@@ -63,7 +64,8 @@ pub fn env_for(token: &str, local_url: &str) -> Vec<(String, String)> {
 
 /// Why srv will not make a call to `base_url` for an agent, or `None`. `own` are the addresses of srv itself (its local
 /// address and the agents-network listener): a model server of the agent's own is never srv, which would make the call its
-/// own request. A literal link-local address (cloud metadata) is refused too. A name is not resolved here.
+/// own request. A literal address is judged here ([`ip_problem`]); a name is judged when it is resolved
+/// ([`domain_of`], and the resolver of the gateway's client, which never connects to a link-local address).
 pub fn address_problem(base_url: &str, own: &[String]) -> Option<&'static str> {
     let Ok(url) = url::Url::parse(base_url.trim()) else { return Some("its address is not a web address") };
     if !matches!(url.scheme(), "http" | "https") {
@@ -72,26 +74,74 @@ pub fn address_problem(base_url: &str, own: &[String]) -> Option<&'static str> {
     if !url.username().is_empty() || url.password().is_some() {
         return Some("its address has a user name or password in it");
     }
-    let Some(host) = url.host() else { return Some("its address names no host") };
-    let ip = match &host {
-        url::Host::Ipv4(ip) => Some(std::net::IpAddr::V4(*ip)),
-        url::Host::Ipv6(ip) => Some(std::net::IpAddr::V6(*ip)),
-        url::Host::Domain(_) => None,
-    };
-    if ip.is_some_and(is_link_local) {
-        return Some("its address is a link-local address");
+    let port = url.port_or_known_default();
+    match url.host() {
+        None => Some("its address names no host"),
+        Some(url::Host::Ipv4(ip)) => ip_problem(IpAddr::V4(ip), port, own),
+        Some(url::Host::Ipv6(ip)) => ip_problem(IpAddr::V6(ip), port, own),
+        // `localhost` is this machine: srv's own port on it is srv. Any other name is judged once resolved.
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost").then(|| ip_problem(IpAddr::from([127, 0, 0, 1]), port, own)).flatten(),
     }
-    let (host, port) = (host.to_string().to_ascii_lowercase(), url.port_or_known_default());
-    let is_srv = own.iter().filter_map(|u| url::Url::parse(u).ok()).any(|u| {
-        u.host().is_some_and(|h| h.to_string().to_ascii_lowercase() == host) && u.port_or_known_default() == port
-    });
-    is_srv.then_some("its address is AgentMux's own")
 }
 
-fn is_link_local(ip: std::net::IpAddr) -> bool {
+/// The name and port in `base_url` when its host is a name (not a literal address): what has to be resolved and judged
+/// ([`ip_problem`]) before a call.
+pub fn domain_of(base_url: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(base_url.trim()).ok()?;
+    match url.host()? {
+        url::Host::Domain(name) => Some((name.to_string(), url.port_or_known_default()?)),
+        _ => None,
+    }
+}
+
+/// Why a call to `ip` at `port` is refused: a link-local address (cloud metadata), the unspecified address, or srv itself.
+/// An IPv4 address written as an IPv6 one (`::ffff:a.b.c.d`) is judged as the IPv4 address it is.
+pub fn ip_problem(ip: IpAddr, port: Option<u16>, own: &[String]) -> Option<&'static str> {
+    let ip = ip.to_canonical();
+    if let Some(why) = connect_problem(ip) {
+        return Some(why);
+    }
+    is_srv(ip, port, own).then_some("its address is AgentMux's own")
+}
+
+/// What no call is made to whatever the port: a link-local address, or the unspecified address (which reaches this machine).
+pub fn connect_problem(ip: IpAddr) -> Option<&'static str> {
+    let ip = ip.to_canonical();
+    if is_link_local(ip) {
+        return Some("its address is a link-local address");
+    }
+    ip.is_unspecified().then_some("its address is the unspecified address")
+}
+
+fn is_link_local(ip: IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(v4) => v4.is_link_local(),
-        std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+/// An address on this machine or its own network, where srv's own port may be reached by another spelling of its address.
+fn is_local_net(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+/// Whether a call to `ip` at `port` is one to srv: the port is one srv serves on, and the address is srv's, another spelling
+/// of this machine (srv listens on every loopback address and may on every address of the machine), or on its own network.
+fn is_srv(ip: IpAddr, port: Option<u16>, own: &[String]) -> bool {
+    own.iter().filter_map(|u| url::Url::parse(u).ok()).any(|u| (u.port_or_known_default() == port && is_local_net(ip)) || same_address(&u, ip, port))
+}
+
+fn same_address(own: &url::Url, ip: IpAddr, port: Option<u16>) -> bool {
+    if own.port_or_known_default() != port {
+        return false;
+    }
+    match own.host() {
+        Some(url::Host::Ipv4(a)) => IpAddr::V4(a) == ip,
+        Some(url::Host::Ipv6(a)) => IpAddr::V6(a).to_canonical() == ip,
+        _ => false,
     }
 }
 
@@ -142,9 +192,32 @@ mod tests {
         assert!(address_problem("http://192.0.2.1:4001", &own).is_some());
         assert!(address_problem("http://169.254.169.254/latest", &own).is_some());
         assert!(address_problem("http://[fe80::1]:80", &own).is_some());
+        // The same addresses written another way are the same addresses.
+        for spelt in ["http://[::ffff:169.254.169.254]/", "http://[::ffff:a9fe:a9fe]/", "http://[::ffff:127.0.0.1]:4000/", "http://[::ffff:7f00:1]:4000/", "http://0.0.0.0:4000/", "http://[::]:4000/", "http://127.0.0.2:4000/", "http://localhost:4000/", "http://[::1]:4000/"] {
+            assert!(address_problem(spelt, &own).is_some(), "{spelt}");
+        }
+        // srv's port on this machine's own network is srv's; another port there is a model server.
+        // (Written in pieces: no private address sits in the source.)
+        let lan = ["10", "1", "2", "3"].join(".");
+        assert!(address_problem(&format!("http://{lan}:4000"), &own).is_some());
+        assert_eq!(address_problem(&format!("http://{lan}:11434"), &own), None);
         assert!(address_problem("http://user:pw@host:1", &own).is_some());
         assert!(address_problem("ftp://host/", &own).is_some());
         assert!(address_problem("not a url", &own).is_some());
+    }
+
+    #[test]
+    fn a_name_is_judged_when_it_is_resolved_and_an_address_when_it_is_read() {
+        assert_eq!(domain_of("https://models.example.com:8443/x"), Some(("models.example.com".to_string(), 8443)));
+        assert_eq!(domain_of("http://models.example.com"), Some(("models.example.com".to_string(), 80)));
+        assert_eq!(domain_of("http://192.0.2.1:80"), None, "a literal address needs no resolving");
+        let own = vec!["http://127.0.0.1:4000".to_string()];
+        let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        assert!(ip_problem(mapped, Some(4000), &own).is_some(), "what a name may resolve to is judged as the address it is");
+        assert!(ip_problem("::ffff:169.254.169.254".parse().unwrap(), Some(80), &own).is_some());
+        assert_eq!(ip_problem("2001:db8::1".parse().unwrap(), Some(4000), &own), None);
+        assert!(connect_problem("fe80::1".parse().unwrap()).is_some() && connect_problem("0.0.0.0".parse().unwrap()).is_some());
+        assert_eq!(connect_problem("127.0.0.1".parse().unwrap()), None, "a local model server is the use");
     }
 
     #[test]

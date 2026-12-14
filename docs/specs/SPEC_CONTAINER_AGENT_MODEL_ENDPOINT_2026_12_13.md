@@ -48,8 +48,13 @@ srv's model gateway and a token of its own; srv holds the real address and the k
    - Usage: counted at no price (no cap applies; a person's own server has no bill AgentMux can see).
    - The address is the person's, read by srv: `localhost` and a LAN address mean this machine and its network, which is
      what an agent on a local model server needs. srv refuses an address with a user name or password in it, a scheme
-     other than http or https, srv's own listener, and link-local addresses (`169.254.0.0/16`, `fe80::/10`: cloud
-     metadata). A refusal names the reason and not the key.
+     other than http or https, a link-local address (`169.254.0.0/16`, `fe80::/10`: cloud metadata), the unspecified
+     address, and srv itself: its own listeners, and the port srv serves on at any loopback or private address of this
+     machine's network (a model server on that same port number there is refused with that reason). An IPv4 address
+     written as an IPv6 one (`::ffff:a.b.c.d`) is judged as the IPv4 address it is. A name is resolved before the call and
+     refused when any address it gives is one of those, and the client that makes the call resolves names itself and drops
+     every link-local and unspecified address, so a name switched to one between the check and the connection is refused
+     too. A redirect is not followed. A refusal names the reason and not the key.
 4. **The mounts.** A container agent on route `own` is on a gateway route, so it has no login of its own: no login is
    staged and none is mounted (`ContainerMountSpec::for_agent` treats route `own` as it treats the key route). Its
    `CLAUDE_CONFIG_DIR` on the host is `private_config_dir(...)` (host only, as today), so its Personal Memory folder is the
@@ -61,7 +66,9 @@ srv's model gateway and a token of its own; srv holds the real address and the k
    hold the other server's conversations, and pointing back finds them again. The container's mounts are compared at every
    turn, so the recreate follows from the change. A caller that reaches the session files (`session_files.rs`) names the
    volume from the container's own mount, not from the agent's current endpoint.
-6. **Undo and removal.** Undo, or unsetting `ANTHROPIC_BASE_URL`, removes the recorded endpoint and the token (`token::revoke`);
+6. **Deleting the agent** removes the volume of every server it was on (`agentmux-claude-<container>-<8 hex>`) with the rest
+   of its storage.
+7. **Undo and removal.** Undo, or unsetting `ANTHROPIC_BASE_URL`, removes the recorded endpoint and the token (`token::revoke`);
    the next turn is on the person's account with the account's volume.
 
 ## 4. Where it ships

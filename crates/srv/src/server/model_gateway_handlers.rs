@@ -38,15 +38,6 @@ pub(super) fn gateway_client() -> &'static reqwest::Client {
     })
 }
 
-/// The client for a model server of an agent's own: [`gateway_client`], and a redirect is not followed, so the key it is
-/// sent with goes only where the agent said.
-pub(super) fn gateway_client_without_redirects() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        crate::http_client::client_with(|b| b.redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(300)))
-    })
-}
-
 /// [`refuse`], and the refusal in the log: its status, why, the route and, when the token is known, the agent and the account.
 /// Nothing of the token or of any key. A harness shows a refused request as a bare "HTTP 401 Not logged in", so this line is
 /// where the cause is.

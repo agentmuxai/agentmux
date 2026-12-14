@@ -9,12 +9,54 @@
 //! and the container never holds either. Only the Messages paths are forwarded, so the key is no way into the rest of the
 //! server's API; redirects are not followed, so it goes nowhere the agent did not name.
 
-use super::model_gateway_handlers::{denied, gateway_client_without_redirects, refuse, relay, sensitive, MAX_REQUEST};
+use super::model_gateway_handlers::{denied, refuse, relay, sensitive, MAX_REQUEST};
 use super::*;
 use crate::backend::model_gateway::{catalog::Protocol, own_endpoint, request as gw, token};
 use axum::body::Body;
 use axum::http::StatusCode;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use zeroize::Zeroizing;
+
+/// Resolves a name for the gateway's client, leaving out every address AgentMux makes no call to (a link-local one, the
+/// unspecified one): a name that points there is refused when it is connected to, not only when it was first looked at.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(public_addresses(name.as_str().to_string()))
+    }
+}
+
+async fn public_addresses(host: String) -> Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>> {
+    let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.filter(|a| own_endpoint::connect_problem(a.ip()).is_none()).collect();
+    if found.is_empty() {
+        return Err("every address of that name is one AgentMux will not call".into());
+    }
+    Ok(Box::new(found.into_iter()))
+}
+
+/// The client for a model server of an agent's own: a redirect is not followed, so the key it is sent with goes only where
+/// the agent said, and a name is resolved by [`PublicOnly`].
+fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        crate::http_client::client_with(|b| {
+            b.redirect(reqwest::redirect::Policy::none())
+                .dns_resolver(Arc::new(PublicOnly))
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(300))
+        })
+    })
+}
+
+/// Why the name in `base_url` (if its host is a name) may not be called: one of the addresses it resolves to is a link-local
+/// one, or srv itself. Looked at before the call; the client's resolver judges again when it connects.
+async fn name_problem(base_url: &str, own: &[String]) -> Option<&'static str> {
+    let (name, port) = own_endpoint::domain_of(base_url)?;
+    let found = tokio::net::lookup_host((name.as_str(), port)).await.ok()?;
+    found.into_iter().find_map(|a| own_endpoint::ip_problem(a.ip(), Some(port), own))
+}
 
 /// What srv sends the server: the key headers the CLI would have sent, resolved for this request.
 struct Resolved {
@@ -54,7 +96,12 @@ pub(super) async fn forward(state: &AppState, grant: &token::Grant, route_id: &s
     let Some(endpoint) = own_endpoint::get(&grant.def_id) else {
         return denied(Some(grant), route_id, StatusCode::FORBIDDEN, "permission_error", "this agent is no longer set to use a server of its own");
     };
-    if let Some(why) = own_endpoint::address_problem(&endpoint.base_url, &own_endpoint::srv_addresses()) {
+    let own = own_endpoint::srv_addresses();
+    let problem = match own_endpoint::address_problem(&endpoint.base_url, &own) {
+        Some(why) => Some(why),
+        None => name_problem(&endpoint.base_url, &own).await,
+    };
+    if let Some(why) = problem {
         return denied(Some(grant), route_id, StatusCode::FORBIDDEN, "permission_error", &format!("AgentMux will not call this agent's server: {why}"));
     }
     let (st, gr, ep) = (state.clone(), grant.clone(), endpoint.clone());
@@ -70,7 +117,7 @@ pub(super) async fn forward(state: &AppState, grant: &token::Grant, route_id: &s
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "request_too_large", "the request is too large");
     };
     let url = own_endpoint::upstream_url(&endpoint.base_url, tail, parts.uri.query());
-    let mut request = gateway_client_without_redirects().request(parts.method.clone(), url).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), tail));
+    let mut request = client().request(parts.method.clone(), url).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), tail));
     if let Some(bearer) = &resolved.bearer {
         request = request.bearer_auth(bearer.as_str());
     }
