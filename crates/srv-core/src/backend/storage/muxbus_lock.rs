@@ -117,4 +117,35 @@ mod tests {
         let err = got.expect_err("a busy store is an error, not a sign-out").to_string();
         assert!(err.contains("unlock your keyring"), "{err}");
     }
+
+    /// A busy store is retried, so "busy" is never mistaken for "no sign-in".
+    #[test]
+    fn a_busy_answer_is_retried_until_it_clears() {
+        let mut calls = 0;
+        let out = wait_out_busy(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err(StoreError::Other(KEYRING_BUSY.to_string()))
+                } else {
+                    Ok(7)
+                }
+            },
+            Duration::from_secs(5),
+        );
+        assert_eq!(out.unwrap(), 7);
+        assert_eq!(calls, 3);
+    }
+
+    /// And a store that stays busy stops at the bound instead of waiting for ever.
+    #[test]
+    fn a_busy_answer_that_never_clears_stops_at_the_bound() {
+        let started = Instant::now();
+        let out = wait_out_busy(
+            || Err::<(), _>(StoreError::Other(KEYRING_BUSY.to_string())),
+            Duration::from_millis(150),
+        );
+        assert!(out.is_err());
+        assert!(started.elapsed() >= Duration::from_millis(140), "gave up early: {:?}", started.elapsed());
+    }
 }
