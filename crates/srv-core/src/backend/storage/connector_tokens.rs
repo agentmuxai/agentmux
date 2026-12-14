@@ -1,21 +1,21 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A connector account's OAuth tokens, sealed at rest with the Vault key
+//! A connector's OAuth secrets, sealed at rest with the Vault key
 //! (`SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14.md`, #50052 item 3).
 //!
-//! One row per account in `shared/identity-store.db`, the store that holds the Vault: the refresh
-//! token and the per-account client secret, as JSON, sealed with the Vault key. The access token is
-//! not stored at all (srv keeps the live one in memory). The associated data binds a row to its
-//! account (`connector-token-v1:<account_id>`), so a row copied to another account does not open.
+//! One row per account and one per provider, in `shared/identity-store.db`, the store that holds the
+//! Vault: an account's token blob (the full `TokenBlob` JSON, the short-lived access token included)
+//! and a provider's saved BYO client, sealed with the Vault key. The associated data binds a row to
+//! what it belongs to (`connector-token-v1:<account_id>`, `connector-client-v1:<provider>`), so a row
+//! copied elsewhere does not open.
 //!
-//! The table is in no sync collection: these tokens never leave the machine. A row that does not
+//! The table is in no sync collection: these secrets never leave the machine. A row that does not
 //! open is fail-closed, like a sealed signing key: the account reads as needing to be connected
 //! again, with what the person can do, and nothing is re-minted over it.
 //!
 //! This module is storage only. `identity::oauth_tokens` owns the migration from `secret_store`
-//! (which is where an older account's blob lives), the in-memory access token and the read/write
-//! seams the OAuth code already uses.
+//! (which is where an older account's blob lives) and the read/write seams the OAuth code uses.
 
 use rusqlite::params;
 
@@ -26,24 +26,33 @@ use super::store::Store;
 use crate::backend::vault::seal;
 
 /// Additive, no schema-version bump: an older build keeps opening the identity store and simply
-/// never reads this table. The tokens must never be synced, so the table is in no collection.
+/// never reads this table. The secrets must never be synced, so the table is in no collection.
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_connector_tokens (
     account_id TEXT PRIMARY KEY,
     sealed     BLOB NOT NULL,
     updated_at INTEGER NOT NULL
 );";
 
-/// What the person can do when a sealed connector token cannot be opened. Same shape as the signing
+/// What the person can do when a sealed connector secret cannot be opened. Same shape as the signing
 /// keys' line, and for the same reason: there is no consent prompt, only the missing key.
 pub(super) const RESTORE: &str = "restore the Vault key from the keychain (on a headless host, from the backup of \
      the same build), then connect the account again if it still asks; no new token is made over a sealed one";
 
-/// What a sealed row is bound to: the account, and the format.
-fn aad(account_id: &str) -> String {
+/// The row of an account's token blob, and what it is bound to.
+pub(super) fn token_aad(account_id: &str) -> String {
     format!("connector-token-v1:{account_id}")
 }
 
-fn open_grant(account_id: &str, sealed: &[u8]) -> Result<String, StoreError> {
+/// The row of a provider's saved BYO client, and what it is bound to.
+pub(super) fn client_row(provider: &str) -> String {
+    format!("client:{provider}")
+}
+
+pub(super) fn client_aad(provider: &str) -> String {
+    format!("connector-client-v1:{provider}")
+}
+
+fn open_row(row_id: &str, aad: &str, sealed: &[u8]) -> Result<String, StoreError> {
     // A sealed row exists: no new Vault key may be made from here on, whatever this process could
     // count at startup.
     seal::note_sealed_data();
@@ -53,48 +62,46 @@ fn open_grant(account_id: &str, sealed: &[u8]) -> Result<String, StoreError> {
     let key = match seal::cached() {
         Some(key) => key,
         None => seal::key(false)
-            .map_err(|e| StoreError::Other(format!("{e}; connector tokens: {RESTORE}")))?,
+            .map_err(|e| StoreError::Other(format!("{e}; connector secrets: {RESTORE}")))?,
     };
-    let parts = seal::open(&key, &aad(account_id), sealed)
-        .map_err(|e| StoreError::Other(format!("the connector token for this account can't be opened: {e}; {RESTORE}")))?;
+    let parts = seal::open(&key, aad, sealed).map_err(|e| {
+        StoreError::Other(format!("the sealed connector secret for {row_id} can't be opened: {e}; {RESTORE}"))
+    })?;
     parts
         .get("value")
         .map(str::to_string)
-        .ok_or_else(|| StoreError::Other(format!("the sealed connector token holds no value; {RESTORE}")))
+        .ok_or_else(|| StoreError::Other(format!("the sealed connector secret for {row_id} holds no value; {RESTORE}")))
 }
 
 impl Store {
-    /// An account's sealed connector token (the JSON `{refresh_token, client_secret, expires_at}`),
-    /// or `None` when it keeps none here. A sealed row that does not open is an error, never "no
-    /// token": a caller must not treat it as a fresh account.
-    pub fn connector_token_load(&self, account_id: &str) -> Result<Option<String>, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1")?;
-        match stmt.query_row(params![account_id], |r| r.get::<_, Vec<u8>>(0)) {
-            Ok(sealed) => {
-                let value = open_grant(account_id, &sealed)?;
-                crate::backend::transcript::withhold::register(&value);
-                Ok(Some(value))
+    fn sealed_row_load(&self, row_id: &str, aad: &str) -> Result<Option<String>, StoreError> {
+        let sealed = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1")?;
+            match stmt.query_row(params![row_id], |r| r.get::<_, Vec<u8>>(0)) {
+                Ok(sealed) => sealed,
+                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+                Err(e) => return Err(e.into()),
             }
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        };
+        let value = open_row(row_id, aad, &sealed)?;
+        crate::backend::transcript::withhold::register(&value);
+        Ok(Some(value))
     }
 
-    /// Seal `value` as `account_id`'s connector token. `true` when it is sealed at rest; `false`
-    /// when no Vault key is readable (or the sealed value did not open back), in which case the
-    /// caller keeps the value in `secret_store` and a later read or the boot pass seals it.
-    pub fn connector_token_save(&self, account_id: &str, value: &str) -> Result<bool, StoreError> {
-        let aad = aad(account_id);
+    /// Seal `value` under `row_id`. `true` when it is sealed at rest; `false` when no Vault key is
+    /// readable (or the sealed value did not open back), in which case the caller keeps the value in
+    /// `secret_store` and a later read or the boot pass seals it.
+    fn sealed_row_save(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
         let Some(key) = seal::cached() else { return Ok(false) };
-        let sealed = match signing_key_seal::seal_value(&key, &aad, value) {
-            Ok(sealed) if signing_key_seal::opens_with_key(&key, &aad, &sealed, value) => sealed,
+        let sealed = match signing_key_seal::seal_value(&key, aad, value) {
+            Ok(sealed) if signing_key_seal::opens_with_key(&key, aad, &sealed, value) => sealed,
             Ok(_) => {
-                tracing::warn!(account_id, "connector tokens: a sealed token did not open back; it stays in the secret store");
+                tracing::warn!(row_id, "connector secrets: a sealed value did not open back; it stays in the secret store");
                 return Ok(false);
             }
             Err(e) => {
-                tracing::warn!(account_id, error = %e, "connector tokens: a token could not be sealed; it stays in the secret store");
+                tracing::warn!(row_id, error = %e, "connector secrets: a value could not be sealed; it stays in the secret store");
                 return Ok(false);
             }
         };
@@ -102,21 +109,50 @@ impl Store {
         conn.execute(
             "INSERT INTO db_connector_tokens (account_id, sealed, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(account_id) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at",
-            params![account_id, sealed, agentmux_common::time::now_secs()],
+            params![row_id, sealed, agentmux_common::time::now_secs()],
         )?;
         Ok(true)
     }
 
-    /// Remove an account's sealed connector token (the account is being deleted).
-    pub fn connector_token_delete(&self, account_id: &str) -> Result<(), StoreError> {
+    fn sealed_row_delete(&self, row_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM db_connector_tokens WHERE account_id = ?1", params![account_id])?;
+        conn.execute("DELETE FROM db_connector_tokens WHERE account_id = ?1", params![row_id])?;
         Ok(())
     }
 
-    /// How many accounts keep a sealed connector token: the sealed-data guard counts these, so no
-    /// new Vault key is made over them.
-    pub fn sealed_connector_token_count(&self) -> i64 {
+    /// An account's sealed token blob, or `None` when it keeps none here. A sealed row that does not
+    /// open is an error, never "no token": a caller must not treat it as a fresh account.
+    pub fn connector_token_load(&self, account_id: &str) -> Result<Option<String>, StoreError> {
+        self.sealed_row_load(account_id, &token_aad(account_id))
+    }
+
+    /// Seal `value` as `account_id`'s token blob.
+    pub fn connector_token_save(&self, account_id: &str, value: &str) -> Result<bool, StoreError> {
+        self.sealed_row_save(account_id, &token_aad(account_id), value)
+    }
+
+    pub fn connector_token_delete(&self, account_id: &str) -> Result<(), StoreError> {
+        self.sealed_row_delete(account_id)
+    }
+
+    /// A provider's saved BYO client (the `SavedClient` JSON), sealed under `client:<provider>`, or
+    /// `None` when there is none here.
+    pub fn connector_client_load(&self, provider: &str) -> Result<Option<String>, StoreError> {
+        self.sealed_row_load(&client_row(provider), &client_aad(provider))
+    }
+
+    /// Seal `value` as `provider`'s saved BYO client.
+    pub fn connector_client_save(&self, provider: &str, value: &str) -> Result<bool, StoreError> {
+        self.sealed_row_save(&client_row(provider), &client_aad(provider), value)
+    }
+
+    pub fn connector_client_delete(&self, provider: &str) -> Result<(), StoreError> {
+        self.sealed_row_delete(&client_row(provider))
+    }
+
+    /// How many connector secrets are sealed here (token rows and client rows): the sealed-data guard
+    /// counts these, so no new Vault key is made over them.
+    pub fn sealed_connector_secret_count(&self) -> i64 {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM db_connector_tokens", [], |r| r.get(0)).unwrap_or(0)
     }
@@ -133,12 +169,12 @@ mod tests {
         store
     }
 
-    fn sealed_bytes(store: &Store, account_id: &str) -> Vec<u8> {
+    fn sealed_bytes(store: &Store, row_id: &str) -> Vec<u8> {
         store
             .conn
             .lock()
             .unwrap()
-            .query_row("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1", params![account_id], |r| r.get(0))
+            .query_row("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1", params![row_id], |r| r.get(0))
             .unwrap()
     }
 
@@ -153,11 +189,22 @@ mod tests {
             "the sealed bytes hold no plaintext"
         );
         assert_eq!(store.connector_token_load("acct-1").unwrap().as_deref(), Some(blob));
-        assert_eq!(store.sealed_connector_token_count(), 1);
+        assert_eq!(store.sealed_connector_secret_count(), 1);
     }
 
     #[test]
-    fn a_sealed_row_moved_to_another_account_does_not_open() {
+    fn a_saved_client_is_a_row_of_its_own() {
+        seal::use_test_key();
+        let store = store();
+        let client = r#"{"client_id":"id","client_secret":"secret"}"#;
+        assert!(store.connector_client_save("google", client).unwrap());
+        assert_eq!(store.connector_client_load("google").unwrap().as_deref(), Some(client));
+        assert!(store.connector_token_load("google").unwrap().is_none(), "a client is not an account token");
+        assert_eq!(store.sealed_connector_secret_count(), 1);
+    }
+
+    #[test]
+    fn a_sealed_row_moved_elsewhere_does_not_open() {
         seal::use_test_key();
         let store = store();
         store.connector_token_save("owner", r#"{"refresh_token":"r"}"#).unwrap();
@@ -174,6 +221,18 @@ mod tests {
             .unwrap();
         let err = store.connector_token_load("thief").unwrap_err().to_string();
         assert!(err.contains("can't be opened") || err.contains("not open"), "{err}");
+        // A token row copied over a client row's id does not open either: the AAD names the kind.
+        let token = sealed_bytes(&store, "owner");
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_connector_tokens (account_id, sealed, updated_at) VALUES ('client:slack', ?1, 1)",
+                params![token],
+            )
+            .unwrap();
+        assert!(store.connector_client_load("slack").is_err());
     }
 
     #[test]
@@ -183,6 +242,6 @@ mod tests {
         store.connector_token_save("acct-1", r#"{"refresh_token":"r"}"#).unwrap();
         store.connector_token_delete("acct-1").unwrap();
         assert!(store.connector_token_load("acct-1").unwrap().is_none());
-        assert_eq!(store.sealed_connector_token_count(), 0);
+        assert_eq!(store.sealed_connector_secret_count(), 0);
     }
 }

@@ -1,12 +1,12 @@
 # SPEC: Connector OAuth tokens are sealed at rest with the Vault key
 
-**Status:** active — implemented in the connector-tokens change (#50052 item 3); Wren's Vault-side
-design check is pending on one point (the stored access token, §3.2).
+**Status:** active — implemented in the connector-tokens change (#50052 item 3). Wren's Vault-side
+design check answered (store, sealed access token, SavedClient, boot order, three additions).
 **Author:** Tovi@narko (2026-12-14).
 **Scope:** the service-OAuth token blob of a connector account (Google, Microsoft, GitHub,
-Slack) and the per-account BYO client secret that rides in it. Not the provider-level saved BYO
-client (`oauth_tokens::SavedClient`), not the MuxBus / AgentMux Cloud sign-in, and not the harness
-sign-ins (#50049/#50050).
+Slack), the per-account BYO client secret that rides in it, and the provider-level saved BYO client
+(`oauth_tokens::SavedClient`). Not the MuxBus / AgentMux Cloud sign-in and not the harness sign-ins
+(#50049/#50050).
 **Task:** #50052 item 3.
 **Hard rule:** no new prompt of any kind on any platform. The Vault key the build already keeps is
 the one key.
@@ -15,17 +15,19 @@ the one key.
 
 The audit (#50051, §2.2) found the largest remaining class of provider credentials outside the
 Vault: one `secret_store` blob per connector account, `{access_token, refresh_token, expires_at,
-client_secret}` as JSON, read and rewritten by srv on every connector use and refresh. The operator
-wrote that item 3 "should all be in the vault"; Wren's Vault-side answer is that machine secrets go
-in a **sealed column**, not a Vault entry, because an entry drags in versions, history, sync,
-shares, merge and export. She also said: never sync them.
+client_secret}` as JSON, read and rewritten by srv on every connector use and refresh, plus one
+provider-level saved client (`oauth-client:<provider>`). The operator wrote that item 3 "should all
+be in the vault"; Wren's Vault-side answer is that machine secrets go in a **sealed column**, not a
+Vault entry, because an entry drags in versions, history, sync, shares, merge and export. She also
+said: never sync them.
 
 ## 2. What was true, from the code
 
 - `crates/srv-core/src/identity/oauth_tokens.rs`: `TokenBlob` is the JSON above; `KeychainSecrets`
   read and wrote it through `identity/secret_store` under the account id. `access_token_for` read
   it, refreshed within 60 s of expiry, and wrote the new blob back. `bearer_value` pulled
-  `access_token` out for a launch/agent environment.
+  `access_token` out for a launch/agent environment. `SavedClient` is a separate entry keyed by
+  provider (`oauth-client:<provider>`).
 - `identity/oauth_client.rs::complete` wrote the first blob after a connect; the brokered GitHub
   path refreshes through `github_connect::refresh_blob` and the broker store.
 - `identity/resolver/secret.rs` refreshed best-effort before a launch, then `resolve_stored` read
@@ -50,46 +52,62 @@ shares, merge and export. She also said: never sync them.
    );
    ```
 
-   Each row is sealed with the Vault key, ChaCha20-Poly1305, associated data
-   `connector-token-v1:<account_id>`, so a row copied to another account does not open. The table is
-   in no sync collection: these tokens never leave the machine.
-2. **The whole blob is sealed, access token included.** Wren's answer to the entry design was to
-   keep no access token at rest, because an entry's refresh would write a history row every hour. A
-   sealed column has no history, and dropping the access token would break a provider that issues no
-   refresh token: GitHub's device flow returns only an access token, so with no stored one the
-   account would need reconnecting after every srv restart. **Open with Wren:** whether she insists
-   on no stored access token (then GitHub needs its own answer), else this stands.
+   Each row is sealed with the Vault key, ChaCha20-Poly1305, associated data naming what it belongs
+   to: an account's token blob uses `connector-token-v1:<account_id>` under the row id
+   `<account_id>`; a provider's saved client uses `connector-client-v1:<provider>` under the row id
+   `client:<provider>`. A row copied elsewhere does not open. The table is in no sync collection:
+   these secrets never leave the machine.
+2. **The whole blob is sealed, access token included** (Wren's answer). Two srv processes (stable
+   plus a dev channel or two versions) share the row; with rotating refresh tokens a refresh at
+   every start races and the loser's refresh token is dead, so a sealed access token with
+   `expires_at` gives about one refresh an hour per account. A provider answer with no refresh token
+   (a GitHub OAuth app token) has only the access token as its credential.
 3. **One store handle, the `attach_store` pattern.** A `ConnectorTokens` unit struct owns the global
    `Arc<Store>` (`github_tokens::attach_store` is the existing pattern), attached in
    `bootstrap/stores.rs` before anything can read a token. `TokenSecrets` keeps its shape, so the
    callers change one type name.
-4. **Migration on read, and a boot pass.** A row does not exist for an account yet: read the
-   `secret_store` entry, seal it into the row, read it back (the same `opens_with_key` check the
-   signing-key pass uses), and only then delete the OS entry. A boot pass walks every OAuth account
-   and does the same, so a token nobody reads still moves. Anything that fails leaves the OS entry
-   exactly where it was, and the next read tries again.
-5. **Writes seal when the key is readable; otherwise they stay in `secret_store`.** A connect or a
-   refresh must not make the Vault key (no new prompt, and a key made by one build can be one another
-   build owns). With no key readable the blob goes to `secret_store` as before; the next read or the
-   boot pass seals it once a key exists.
-6. **Fail-closed.** A sealed row that does not open is an error, never "no token": the account reads
+4. **Migration on read, and a boot pass where the store may be read at boot.** A row does not exist
+   for an account yet: read the `secret_store` entry, seal it into the row, read it back (the same
+   `opens_with_key` check the signing-key pass uses), and only then delete the OS entry. The boot
+   pass walks every OAuth account and the four providers' saved clients, so a secret nobody reads
+   still moves. It runs only where `may_run_boot_pass()` says (`may_make_key_at_boot_for`'s shape):
+   always for the file store, release only on macOS, never on Linux with the Secret Service (a
+   locked service can block on an unlock prompt); there it is migrate-on-read only. The Vault key is
+   requested through `boot_key`, with the pending OS entries counted as plaintext rows, so a
+   tokens-only machine gets the key under the same rule (Vault empty, platform allowed). Per-account
+   failure leaves that OS entry untouched and does not stop the pass.
+5. **OS entry wins when both exist.** Only a later write (an older build running beside this one)
+   leaves an OS entry beside a sealed row, so it is the newer value. Before it may replace a sealed
+   row, the row must open (an unopenable sealed row is an error, never overwritten) and the new
+   value must seal and read back; only then is the OS entry deleted. An unopenable sealed row plus a
+   present OS entry never silently re-connects and never takes the OS entry over it.
+6. **A rotated refresh token is never lost.** When a refresh rotates the refresh token, the new pair
+   is sealed and read back before the new access token is used (`access_token_for` puts before it
+   returns). If the write fails (no key and the OS write also fails), the pair is kept in a
+   process-global pending map, its access token is used, the write is retried on the next read, and
+   a warning is logged; it never falls back to the previous refresh token.
+7. **Fail-closed.** A sealed row that does not open is an error, never "no token": the account reads
    as needing to be connected again, with the restore-the-Vault-key line. `seal::key(true)` must
    refuse while a sealed connector row exists: `seal_and_attach_token_index` counts them with
    `seal::note_sealed_data()` before any pass can make a key.
-7. **Transcript withholding.** A value read out of a sealed row is registered with
+8. **Transcript withholding.** A value read out of a sealed row is registered with
    `transcript::withhold`, as the keychain reads were.
+9. **Deletion removes the row.** Account deletion (`cleanup_account_secrets`) and a successful
+   `revoke_before_delete` remove the sealed row, as they remove the OS entry; no orphan keeps a
+   secret.
 
 ## 4. What changed
 
-- `backend/storage/connector_tokens.rs` (new): the table, seal/open, load/save/delete, the count,
-  and its tests.
+- `backend/storage/connector_tokens.rs` (new): the table, seal/open, token and client rows,
+  load/save/delete, the count, and its tests.
 - `backend/storage/migrations.rs`: the table in `run_identity_store_schema`.
-- `srv/bootstrap/store_attach.rs`: a sealed connector row sets `seal::note_sealed_data()` before the
-  signing-key pass.
+- `backend/storage/seal_boot.rs` + `storage/mod.rs`: `boot_key` and `may_run_boot_pass` shared.
+- `srv/bootstrap/store_attach.rs`: a sealed connector secret sets `seal::note_sealed_data()` before
+  the signing-key pass.
 - `srv/bootstrap/stores.rs`: attach the identity store, run the boot migration.
-- `identity/oauth_tokens.rs`: `ConnectorTokens` (sealed first, migration on read, sealed write with
-  the `secret_store` fallback), `delete_sealed_connector_token`, the boot migration, and the
-  `delete` seam.
+- `identity/oauth_tokens.rs`: `ConnectorTokens` (OS entry wins, pending retry, sealed write with the
+  `secret_store` fallback), the sealed client functions, `delete_sealed_connector_token`, the boot
+  migration, and the revoke delete.
 - `identity/resolver/secret.rs`: an OAuth account's value comes from `access_token_for` (which reads
   the sealed row), not from a second read of the blob.
 - `identity/cleanup.rs`, `srv/server/app_api/identity.rs`: an account's deletion removes the sealed
@@ -100,26 +118,25 @@ shares, merge and export. She also said: never sync them.
 ## 5. What breaks, and the limits
 
 - `resolve_account_secret` for an OAuth account no longer falls back to a stored access token when a
-  refresh fails: the refresh error becomes the resolution error. With the blob sealed (including the
-  access token) `access_token_for` already uses the stored token when it is not due.
+  refresh fails: the refresh error becomes the resolution error.
+- An older build (or a rollback) reads only the OS entry. Once the pass deletes it, that build shows
+  the account as not connected and the person re-connects. The OS entry is not kept to avoid it:
+  that would defeat the point. The same line as item 2's "no build older than this one".
 - The OS entry is deleted only after the sealed row reads back. A copy of the secret store, a keychain
   backup or a crash dump made before the pass can still hold the old blob; srv rewrites only what it
   writes.
-- Once a row is sealed, a build that does not seal these tokens must not run: it would read the
-  absent OS entry as no token, and its next refresh would write a plaintext blob back.
-- The saved provider-level BYO client secret (`SavedClient`) is a separate entry and is not in this
-  change; it is a one-entry, provider-level secret already in the OS store. Follow-up.
 
 ## 6. Tests
 
 - `connector_tokens.rs`: seal/open round trip (the sealed bytes hold no plaintext), the AAD bound to
-  the account (a row moved to another account does not open), delete, the count.
+  the row (a row moved to another account, or a token row under a client row, does not open), the
+  client row, delete, the count.
 - `resolver::secret`, `oauth_tokens`, `oauth_client` and `cleanup` suites pass with the new seam.
-- The boot migration and the no-key fallback are reviewed by reading; a unit test for them needs a
+- The boot migration, the OS-wins and pending rules are reviewed by reading; a unit test needs a
   process-global store and a file `secret_store`, which the suite cannot give twice.
 
 ## 7. Docs
 
 `agentmuxai/agentmux-docs` `src/content/docs/security/identity-credential-storage.md`: the connectors
-paragraph and the credential table say the token blobs are sealed in `shared/identity-store.db`.
-Held for the release that carries the code.
+paragraph and the credential table say the token blobs and saved clients are sealed in
+`shared/identity-store.db`. Held for the release that carries the code.

@@ -69,6 +69,13 @@ pub(super) fn may_make_key_at_boot_for(backend: &str, target_os: &str, release: 
     }
 }
 
+/// Whether a boot pass may read the OS secret store at all, for the same reasons as
+/// [`may_make_key_at_boot`]: a locked Secret Service or a macOS item written by another build can
+/// wait on a person. The file store is this build's own, so it always may.
+pub fn may_run_boot_pass() -> bool {
+    may_make_key_at_boot()
+}
+
 /// Rewrites the database so it holds nothing of the plaintext just cleared: `VACUUM` with
 /// `secure_delete` on rewrites the file, then a truncating checkpoint drops the WAL frames.
 ///
@@ -108,7 +115,7 @@ pub(super) fn set_secure_delete(conn: &rusqlite::Connection, value: i64) -> Resu
 /// A key already read this process is used. Else the stored key is read. A new key is made only to
 /// seal a plaintext row, only while `vault` has no entries (a new key could not open what an old one
 /// sealed), and only where that cannot wait on a person at startup ([`may_make_key_at_boot`]).
-pub(super) fn boot_key(vault: &Store, plaintext_rows: i64, sealed_rows: i64, what: &str) -> Option<seal::Key> {
+pub(crate) fn boot_key(vault: &Store, plaintext_rows: i64, sealed_rows: i64, what: &str) -> Option<seal::Key> {
     if plaintext_rows == 0 && sealed_rows == 0 {
         return None;
     }

@@ -143,8 +143,8 @@ pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &s
     if mstore_raw.note_sealed_agent_data() {
         tracing::info!("identity: agent data sealed with the Vault key exists; no new Vault key is made while it does");
     }
-    // A sealed connector token is sealed data too, and it lives in this store: no new Vault key may be made over it.
-    if identity_store.sealed_connector_token_count() > 0 {
+    // A sealed connector secret is sealed data too, and it lives in this store: no new Vault key may be made over it.
+    if identity_store.sealed_connector_secret_count() > 0 {
         crate::backend::vault::seal::note_sealed_data();
     }
     // The signing private keys (LAN, jekt, WAN and the host's): sealed and warmed before any agent spawns or any LAN,

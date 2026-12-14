@@ -13,6 +13,7 @@ pub mod agent_tokens;
 pub(crate) mod block_env_seal;
 mod env_seal;
 mod seal_boot;
+pub(crate) use seal_boot::{boot_key, may_run_boot_pass};
 pub mod agent_lan_keys;
 pub mod agent_uid_keys;
 pub mod agent_wan_keys;

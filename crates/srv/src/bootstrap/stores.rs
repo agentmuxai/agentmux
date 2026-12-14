@@ -134,8 +134,12 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     // signing off until a restart) and make no Vault key on a fresh install.
     crate::backend::storage::signing_key_seal::attach_vault_store(identity_store.clone());
     // Before anything in boot can mint a key: sealed agent data (tokens, environments, signing rows)
-    // means no new Vault key is made over it, and the WAN instance mint below consults this flag.
+    // means no new Vault key is made over it, and the WAN instance mint below consults this flag. A sealed
+    // connector secret is sealed data too.
     mstore.note_sealed_agent_data();
+    if identity_store.sealed_connector_secret_count() > 0 {
+        crate::backend::vault::seal::note_sealed_data();
+    }
     attach_wan_identity(&mstore);
     // Identity M1/M4a: the agent tokens are sealed with the Vault key before the index that reads
     // them is built, so no row is left plaintext behind an attached index.
