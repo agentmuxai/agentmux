@@ -8,10 +8,16 @@
 //! person has opened to that agent (the Vault's agents setting, `vaults::entry_usable`), and every
 //! launch it is put in is recorded under the agent's name.
 
-use super::{kinds, record, seal, vaults, Store};
+use super::{agent_set, kinds, login_tags, no_card, record, record_line, seal, vaults, Line, Store};
 
 /// The activity line for a use, listed with the other uses of a value.
 pub const USED: &str = "put in an agent's launch environment";
+
+/// The activity line for a token exchange that Google refused: the key could not be used.
+pub const REFUSED: &str = "tried to get short-lived Google tokens for an agent; Google refused the key";
+
+/// What an exchange says it was for, in the line it leaves.
+const SIGNED_FOR: &str = "gives the agent's Antigravity harness one-hour Vertex tokens";
 
 /// What a caller is told when an entry is not one an agent may have: one answer for a missing entry, a
 /// wrong kind and a closed Vault, so a refusal never says which entries exist or what they are called
@@ -36,6 +42,15 @@ fn reason(store: &Store, entry_id: &str, agent_id: &str) -> Option<String> {
     };
     if row.kind != "api-key" {
         return Some(format!("{} is not an api-key entry", row.label));
+    }
+    // What the person keeps behind their own question is not put to work for an agent without it, and nor is a value an agent set
+    // that the person has not looked at.
+    let tags = login_tags::tags_of(&row);
+    if login_tags::has_tag(&tags, no_card::PERSON_ONLY_TAG) || login_tags::has_tag(&tags, login_tags::MASTER_TAG) {
+        return Some(format!("{} is kept for the person only", row.label));
+    }
+    if agent_set::is_unseen(store, entry_id) {
+        return Some(format!("{} holds a value an agent set and the person has not seen", row.label));
     }
     match vaults::entry_usable(store, entry_id, Some(agent_id)) {
         Ok(true) => None,
@@ -68,6 +83,14 @@ pub fn for_launch_as(store: &Store, entry_id: &str, agent_id: &str, agent_slug: 
     Ok(value)
 }
 
+/// A line of the record for one exchange of the key for a token (`ok`), or for Google's refusing it: written for each exchange,
+/// which is at most one an hour per agent. Nothing is written for an entry that is gone.
+pub fn record_exchange(store: &Store, entry_id: &str, agent_slug: &str, ok: bool) {
+    let Ok(Some(row)) = store.vault_get(entry_id) else { return };
+    let (action, outcome) = if ok { (USED_TO_SIGN, "done") } else { (REFUSED, "failed") };
+    record_line(store, Line { entry_id: &row.id, label: &row.label, actor: agent_slug, action, target: "", outcome, reason: SIGNED_FOR });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +114,39 @@ mod tests {
         assert_eq!(problem(&store, "nope", "a1").as_deref(), Some(NOT_AVAILABLE));
         assert_eq!(problem(&store, &note, "a1").as_deref(), Some(NOT_AVAILABLE));
         assert!(for_launch(&store, &note, "a1", "lolly").is_err());
+    }
+
+    #[test]
+    fn an_entry_kept_for_the_person_or_set_by_an_agent_and_unseen_is_not_given() {
+        let (store, id) = store_with("api-key", "Vertex key", "value");
+        assert_eq!(problem(&store, &id, "a1"), None);
+        for tag in ["person-only", "master", "Person-Only"] {
+            let entry: crate::backend::vault::NewEntry =
+                serde_json::from_value(serde_json::json!({ "kind": "api-key", "label": format!("Kept {tag}"), "tags": [tag], "parts": { "value": "sk-test-0123456789" } })).unwrap();
+            let kept = crate::backend::vault::create(&store, entry).unwrap();
+            assert!(reason(&store, &kept, "a1").unwrap().contains("for the person only"), "{tag}");
+            assert_eq!(problem(&store, &kept, "a1").as_deref(), Some(NOT_AVAILABLE), "one answer for the caller");
+            assert!(for_launch_as(&store, &kept, "a1", "ani", USED_TO_SIGN).is_err(), "{tag}");
+        }
+        agent_set::mark(&store, &id, "agent:builder");
+        assert!(reason(&store, &id, "a1").unwrap().contains("has not seen"));
+        assert!(for_launch_as(&store, &id, "a1", "ani", USED_TO_SIGN).is_err());
+        agent_set::clear(&store, &id);
+        assert!(for_launch_as(&store, &id, "a1", "ani", USED_TO_SIGN).is_ok(), "once the person has seen it");
+    }
+
+    #[test]
+    fn each_exchange_and_each_refusal_leaves_a_line_with_its_reason() {
+        let (store, id) = store_with("api-key", "Vertex key", "value");
+        record_exchange(&store, &id, "ani", true);
+        record_exchange(&store, &id, "ani", false);
+        record_exchange(&store, "gone", "ani", true);
+        let log = crate::backend::vault::activity(&store, 10).unwrap();
+        let line = |action: &str| log.iter().find(|l| l.action == action).unwrap_or_else(|| panic!("no line for {action}"));
+        assert_eq!((line(USED_TO_SIGN).actor.as_str(), line(USED_TO_SIGN).outcome.as_str()), ("agent:ani", "done"));
+        assert_eq!(line(REFUSED).outcome, "failed");
+        assert!(line(REFUSED).reason.contains("Vertex tokens"));
+        assert!(!log.iter().any(|l| l.entry_id == "gone"), "none for a missing entry");
     }
 
     #[test]
