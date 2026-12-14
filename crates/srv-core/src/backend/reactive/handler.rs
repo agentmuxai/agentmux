@@ -875,6 +875,24 @@ impl Handler {
             return refusal;
         }
 
+        // The other network tier's copy of a message already delivered (the relay's retry of a LAN message whose answer was late):
+        // not delivered again, and the sender is told it was delivered, which it was (`cross_tier_dup`).
+        let source_name = req.source_agent.as_deref().unwrap_or("");
+        if super::cross_tier_dup::is_cross_tier_duplicate(&req.target_agent, source_name, req.delivery_tier.as_deref().unwrap_or("host"), &sanitized, now) {
+            tracing::info!(target = %req.target_agent, source = %source_name, tier = req.delivery_tier.as_deref().unwrap_or(""), "a copy of a message the other network tier delivered: not delivered again");
+            return InjectionResponse {
+                deferred: None,
+                success: true,
+                request_id,
+                block_id: Some(block_id),
+                error: None,
+                timestamp: now,
+                effective_tier: None,
+                requires_stop: None,
+                channel_verified: req.channel_verified,
+            };
+        }
+
         let deliver_steps::TierDecision { effective_tier, requires_stop } = deliver_steps::decide_tier(&req, &sanitized);
         let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
 
@@ -908,6 +926,9 @@ impl Handler {
             outcome_on_failure,
         };
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
+        if response.success {
+            super::cross_tier_dup::note_delivered(&req.target_agent, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
+        }
         // The quiet watch's record of an urgent message that names a task, made once the delivery is decided (backend::urgent_asks).
         crate::backend::urgent_asks::note_delivery(&req, &response);
         response
