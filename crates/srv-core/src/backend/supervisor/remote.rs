@@ -139,12 +139,7 @@ pub async fn ask_local(base: &str, model: &str, prompt: &str, cancel: Cancellati
     if let Some(why) = local_problem(base, &own_endpoint::srv_addresses()) {
         return Err(format!("the local judge's address is refused: {why}"));
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .build()
-        .map_err(|_| "the local judge could not be set up".to_string())?;
+    let client = crate::http_client::client_with(|b| b.no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(timeout));
     let call = async {
         let mut response = client
             .post(chat_url(base))
