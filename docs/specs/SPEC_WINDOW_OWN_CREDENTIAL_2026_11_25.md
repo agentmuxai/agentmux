@@ -4,7 +4,7 @@
 
 ## 1. Requirement
 
-The AgentMux window talks to srv over the RPC socket (`/ws`) and over the service route (`/agentmux/service`). Those two are the window's channels, and they are opened by a credential of the window's own. The key an agent's environment carries is for the agent's own tools (the MuxAPI tools, the shell helpers) and is not one of the credentials that opens them.
+The AgentMux window talks to srv over the RPC socket (`/ws`) and over the service route (`/agentmux/service`). Those two are the window's channels, and they are opened by a credential of the window's own. The key an agent's tools carry (the MuxAPI tools, the shell helpers) is for those tools' own routes.
 
 The window, the host and the launcher are each given a credential of their own. srv issues the window's at its start and hands it to the host, which gives it to the window; the launcher makes its own and gives it to srv. srv decides per credential what it may call, from one table.
 
@@ -12,9 +12,9 @@ This separates the window's channel from an agent's. It asks nothing about who t
 
 ## 2. What the build guarantees
 
-G1. A connection to `/ws` is opened with a credential of the window's own (G10). A connection opened with the key an agent's tools carry is refused before any command runs, with a reason that names the agent tools to use instead. This holds on a desktop srv and on a headless one (G7).
+G1. A connection to `/ws` is opened with a credential of the window's own (G10). A connection opened with any other key is refused before any command runs, with a reason that names the agent tools to use instead. This holds on a desktop srv and on a headless one (G7).
 
-G2. A call to `/agentmux/service` is admitted for the credentials the table lists for its method: the window's credential and the host's for the methods each is listed for, and the key an agent's tools carry only for the methods the table lists for it, if any.
+G2. A call to `/agentmux/service` is admitted for the credentials the table lists for its method: the window's credential and the host's for the methods each is listed for, and any other key only for the methods the table lists for it, if any.
 
 G3. One table decides both channels. A websocket command and a service method are each listed for the credentials that may call them; one that is listed nowhere is the window's alone. A test fails the build when a registered command or service method is missing from the table, so a new one cannot be added open to an agent by accident. The websocket dispatch guard and the launcher's credential (G6) read their open entries from this same table; there is no second list.
 
@@ -50,7 +50,7 @@ G11. The host gives the credential only to the app window's own page, decided by
 ## 4. What each release accepts or refuses
 
 1. **Issue and accept.** srv issues the window credential and the launcher's credential and accepts them on `/ws` (by ticket) and on the service route. The host and the launcher present theirs, and the host reports its version when it registers (an added, optional argument). No client is refused anything it could do before. Test: every client in section 3 connects with its credential.
-2. **Refuse.** In a later patch release, once the clients present their credentials, `/ws` and the service route are opened by the credentials of section 2 and no longer by the key an agent's tools carry (G1, G2).
+2. **Refuse.** In a later patch release, once the clients present their credentials, `/ws` and the service route are opened by the credentials of section 2 (G1, G2).
 3. **Settle.** After a release in which step 2 has run, what step 2 kept only for the transition is removed.
 
 The websocket dispatch guard stays under all three steps: a connection opened with the window's credential is still not treated as the window's until the host has proven it (the existing proof).
@@ -62,7 +62,7 @@ The websocket dispatch guard stays under all three steps: a connection opened wi
 
 ## 6. Tests
 
-- `/ws` is admitted with a ticket the window's credential obtained, and refused, before any command and with the reason, with the key an agent's tools carry; a container credential is refused as today.
+- `/ws` is admitted with a ticket the window's credential obtained, and refused, before any command and with the reason, with any other key; a container credential is refused as today.
 - A ticket opens one connection: a ticket that was used, has expired or predates the srv start opens nothing. The credential is in no URL and in no file under the data home.
 - Service route: each method of the table, for each credential, allowed or refused as listed; a method in no list is the window's alone.
 - Table completeness: every registered websocket command and every service method is listed or decided; a new one fails the test until it is. The guard's open entries and the launcher credential's list are the same list.
