@@ -312,10 +312,6 @@ impl OAuthHttp for LiveHttp {
 pub trait TokenSecrets: Sync {
     fn get(&self, account_id: &str) -> impl Future<Output = Result<Option<Zeroizing<String>>, String>> + Send;
     fn put(&self, account_id: &str, value: &str) -> impl Future<Output = Result<(), String>> + Send;
-    /// Remove the account's tokens (the account is being deleted). The default does nothing.
-    fn delete(&self, _account_id: &str) -> impl Future<Output = Result<(), String>> + Send {
-        async { Ok(()) }
-    }
 }
 
 /// The identity store (`shared/identity-store.db`) holding sealed connector tokens, attached once at
@@ -353,8 +349,11 @@ pub fn migrate_legacy_connector_tokens(identity_store: &Store) -> usize {
         if account.kind != "oauth" || !matches!(account.secret_ref, SecretRef::Keychain { .. }) {
             continue;
         }
-        if identity_store.connector_token_load(&account.id).ok().flatten().is_some() {
-            continue;
+        // A sealed row that does not open is fail-closed: never overwrite it with the OS copy.
+        match identity_store.connector_token_load(&account.id) {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(_) => continue,
         }
         let Ok(Some(value)) = crate::identity::secret_store::get_optional(&account.id) else { continue };
         if identity_store.connector_token_save(&account.id, &value).unwrap_or(false) {
@@ -419,20 +418,6 @@ impl TokenSecrets for ConnectorTokens {
         }
         let (id, value) = (account_id.to_string(), Zeroizing::new(value.to_string()));
         tokio::task::spawn_blocking(move || crate::identity::secret_store::put(&id, &value))
-            .await
-            .map_err(|e| format!("keychain task: {e}"))?
-    }
-
-    async fn delete(&self, account_id: &str) -> Result<(), String> {
-        if let Some(store) = connector_store() {
-            let (store, id) = (store.clone(), account_id.to_string());
-            tokio::task::spawn_blocking(move || store.connector_token_delete(&id))
-                .await
-                .map_err(|e| format!("connector token task: {e}"))?
-                .map_err(|e| e.to_string())?;
-        }
-        let id = account_id.to_string();
-        tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&id))
             .await
             .map_err(|e| format!("keychain task: {e}"))?
     }
