@@ -68,6 +68,30 @@ pub(super) fn lock_keychain(lock: &Mutex<()>, wait: Duration) -> Result<MutexGua
     }
 }
 
+/// Whether `err` is [`KEYRING_BUSY`]: the store answered "another keychain
+/// operation is still inside", not "there is no sign-in".
+pub(super) fn is_busy(err: &StoreError) -> bool {
+    matches!(err, StoreError::Other(message) if message.as_str() == KEYRING_BUSY)
+}
+
+/// Run `op` again while it answers [`KEYRING_BUSY`], for at most `wait`.
+///
+/// For callers where a busy store must not read as "no credential" (a GitHub
+/// connect, LAN pairing, the backfill's skip check), whatever a transient
+/// busy answer might otherwise be mistaken for. Each attempt waits its own
+/// [`LOCAL_LOCK_WAIT`] inside `op`, so this gives up shortly after `wait`.
+pub(super) fn wait_out_busy<T>(mut op: impl FnMut() -> Result<T, StoreError>, wait: Duration) -> Result<T, StoreError> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match op() {
+            Err(e) if is_busy(&e) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

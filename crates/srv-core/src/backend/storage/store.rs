@@ -96,7 +96,7 @@ pub struct Store {
     /// portion, not the keychain read/write either side of it, so a
     /// dedicated lock is needed rather than reusing that one. `pub(super)`
     /// like `conn` — `muxbus.rs` is a sibling module under `backend::storage`.
-    /// Take it only through `Store::lock_keychain`, which waits a bounded
+    /// Take it only through `muxbus_lock::lock_keychain`, which waits a bounded
     /// time: a keychain write has no cancellation, and a locked Linux Secret
     /// Service can hold this lock for hours, which must not stop every MuxBus
     /// reader (2026-12-13).

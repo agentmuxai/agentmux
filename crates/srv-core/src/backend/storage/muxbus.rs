@@ -804,6 +804,13 @@ impl Store {
         self.muxbus_load_impl(true)
     }
 
+    /// [`Self::muxbus_load`] for a caller where a busy store must not read as
+    /// "no sign-in" (a GitHub connect, LAN pairing, the backfill's skip
+    /// check): wait out a busy keychain for up to `wait`.
+    pub fn muxbus_load_waiting(&self, wait: std::time::Duration) -> Result<Option<MuxBusCredentials>, StoreError> {
+        super::muxbus_lock::wait_out_busy(|| self.muxbus_load(), wait)
+    }
+
     /// Side-effect-free (no keychain/SQL WRITE, see `allow_migration` below)
     /// freshness check: valid, non-empty access token that isn't nearing
     /// expiry. Safe for `RefreshScheduler::register`'s `is_fresh` closure,
