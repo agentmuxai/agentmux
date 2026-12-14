@@ -84,6 +84,7 @@ fn turn_in_flight(block_id: &str) -> bool {
 /// `AppState` (stores, identity, broker, container manager) and is async.
 pub fn install_agent_turn_delivery(state: &AppState) {
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(state);
+    install_supervisor_turn_starter(deps.clone());
     state
         .reactive_handler
         .set_message_sender(Arc::new(move |block_id: &str, message: &str, inline: &[serde_json::Value], from: &backend::message_origin::MessageOrigin, expires_at_ms: Option<i64>| {
@@ -180,6 +181,27 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 }
             }
         }));
+}
+
+/// How the Supervisor starts the next turn of an agent whose controller takes a turn per message: the same start a typed
+/// message gets, labelled as the Supervisor's own. Not under the reactive handler's lock, but the agent is registered by
+/// construction (it is supervised), so the turn skips registering, as the delivery above does.
+fn install_supervisor_turn_starter(deps: crate::server::agent_handlers::AgentTurnDeps) {
+    backend::supervisor::send_gate::set_turn_starter(Arc::new(move |block_id: String, text: String| {
+        let deps = deps.clone();
+        Box::pin(async move {
+            crate::server::agent_handlers::run_agent_turn(
+                &deps,
+                block_id,
+                text,
+                None,
+                crate::server::agent_handlers::TurnRegistration::Skip,
+                backend::message_origin::MessageOrigin::supervisor(),
+                Vec::new(),
+            )
+            .await
+        })
+    }));
 }
 
 /// Wires `blockcontroller::close_on_exit` (see that function's own doc

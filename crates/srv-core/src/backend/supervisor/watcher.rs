@@ -544,7 +544,7 @@ impl Supervisor {
             });
             return;
         }
-        self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger);
+        self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger).await;
     }
 
     /// The end of a continuation's wait: send it unless something has taken the pane over.
@@ -601,13 +601,13 @@ impl Supervisor {
             },
             other => other,
         };
-        self.conclude(block_id, generation, &mut state, action, verdict, &next, &facts, mode, notify, trigger);
+        self.conclude(block_id, generation, &mut state, action, verdict, &next, &facts, mode, notify, trigger).await;
     }
 
     /// Carry out `action`: send a continuation (inside the fleet budget), record the outcome
     /// in `state` and the pane's meta, and send the notice its group allows.
     #[allow(clippy::too_many_arguments)]
-    fn conclude(
+    async fn conclude(
         &self,
         block_id: &str,
         generation: u64,
@@ -622,6 +622,13 @@ impl Supervisor {
     ) {
         let mut undeliverable = false;
         let mut repeat_budget_notice = false;
+        if let (Action::Continue { .. }, Some(why)) = (&action, self.send_blocker(block_id, facts.now_ms)) {
+            // Not now, and not a stop for the person: the agent is in the middle of something of its own.
+            state.status = SupervisorStatus::Watching;
+            state.reason = format!("Not continued: {why}.");
+            self.save(block_id, generation, state);
+            return;
+        }
         if let Action::Continue { n, reason } = &action {
             let hourly = settings::SupervisorSettings::current().hourly;
             let spent = self.budget.lock().unwrap_or_else(|e| e.into_inner()).spend(facts.now_ms, hourly);
@@ -634,7 +641,7 @@ impl Supervisor {
                 Ok(ticket) => {
                     self.budget_noticed.store(false, std::sync::atomic::Ordering::Relaxed);
                     let text = message::continuation(mode, *n, mode.limits().continuations, reason, next);
-                    if let Err(e) = deliver(block_id, &text) {
+                    if let Err(e) = deliver(block_id, &text).await {
                         self.budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket);
                         undeliverable = true;
                         action = Action::Pause(format!("Couldn't continue it: {e}"));
@@ -672,6 +679,12 @@ impl Supervisor {
             reason: STOPPED_BY_USER.to_string(),
         });
         self.save(block_id, generation, &state);
+    }
+
+    /// Why a continuation is not sent to this pane now (`send_gate::blocker`), or `None`.
+    fn send_blocker(&self, block_id: &str, now_ms: u64) -> Option<String> {
+        let block = self.block(block_id)?;
+        super::send_gate::blocker(&super::send_gate::facts_of(&self.mstore, &block, now_ms), now_ms)
     }
 
     fn background_running(&self, block_id: &str) -> bool {
@@ -757,17 +770,17 @@ fn turn_active(block_id: &str) -> bool {
     crate::backend::blockcontroller::get_block_controller_status(block_id).is_some_and(|s| s.turn_active)
 }
 
-/// Send the continuation the way a broadcast reaches an agent, as automated
-/// input. An agent whose process isn't running is not started (spec §3.5).
-fn deliver(block_id: &str, text: &str) -> Result<(), String> {
-    use crate::backend::reactive::SenderDelivery;
-    use crate::backend::agent_route::AgentRoute;
-    let input = TurnInput { from: crate::backend::message_origin::MessageOrigin::supervisor(), text: text.to_string(), joins_turn: None };
-    match crate::backend::agent_route::route_agent_message_from(block_id, text, Some(input), crate::backend::message_origin::MessageOrigin::supervisor(), &[], None) {
-        Ok(AgentRoute::Sent(SenderDelivery::Delivered | SenderDelivery::Deferred)) => Ok(()),
-        Ok(AgentRoute::Sent(SenderDelivery::Pty)) => Err("the pane is not an agent session".to_string()),
-        Ok(AgentRoute::StartTurn { .. }) => Err("the agent isn't running".to_string()),
-        Err(e) => Err(e),
+/// Send the continuation the way a broadcast reaches an agent, as automated input. A controller that takes a turn per
+/// message (Codex, Gemini) has its next turn started; an agent whose process stopped is not started: that is the person's
+/// or its lead's to decide (spec §3.2).
+async fn deliver(block_id: &str, text: &str) -> Result<(), String> {
+    use super::send_gate::{start_turn, step_of, Step};
+    let from = crate::backend::message_origin::MessageOrigin::supervisor();
+    let input = TurnInput { from: from.clone(), text: text.to_string(), joins_turn: None };
+    match step_of(crate::backend::agent_route::route_agent_message_from(block_id, text, Some(input), from, &[], None)) {
+        Step::Sent => Ok(()),
+        Step::StartTurn => start_turn(block_id, text).await,
+        Step::Fail(e) => Err(e),
     }
 }
 

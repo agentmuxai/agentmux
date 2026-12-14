@@ -9,6 +9,7 @@
 //!   verdict leads to.
 //! - `judge`: the prompt and the one reader of its reply.
 //! - `runner`: who runs the judge, and on whose sign-in.
+//! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
 //! - `watcher`: listens for completed turns and carries a decision out.
 //!
@@ -19,6 +20,7 @@ pub mod message;
 pub mod pacing;
 pub mod policy;
 pub mod runner;
+pub mod send_gate;
 pub mod settings;
 pub mod watcher;
 

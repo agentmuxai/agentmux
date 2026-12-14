@@ -529,6 +529,14 @@ impl SubprocessController {
     }
 }
 
+impl SubprocessController {
+    /// Messages queued behind the running turn: a container CLI can finish its turn while its exec is alive with messages
+    /// waiting, and the next turn is theirs.
+    pub fn queued_len(&self) -> usize {
+        self.inner.lock().unwrap().pending_messages.len()
+    }
+}
+
 impl Controller for SubprocessController {
     fn start(
         &self,
