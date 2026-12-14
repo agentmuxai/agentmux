@@ -266,6 +266,12 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_OMARCHY_THEMES_2026_12_04`](SPEC_OMARCHY_THEMES_2026_12_04.md) | SPEC: The Omarchy themes for AgentMux (2026-12-04) | implemented | 2026-12-04 |  |
 
+### vault
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14`](SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md) | Spec: agents use a Vault secret without a person's approval; every use is recorded with its reason | active | 2026-12-14 |  |
+
 ### unsorted
 
 No `**Area:**` line yet (or one that is not a short plain name), newest

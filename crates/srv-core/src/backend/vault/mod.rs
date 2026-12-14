@@ -36,6 +36,7 @@ pub mod lease_asks;
 pub mod lease_card;
 pub mod leases;
 pub mod linked;
+pub mod no_card;
 pub mod pace;
 pub mod pass;
 pub mod proposals;
@@ -68,6 +69,7 @@ mod sync_take_grants;
 pub mod tidy;
 pub mod totp;
 pub mod transfer;
+pub mod use_pace;
 pub mod uses;
 pub mod vaults;
 pub mod versions;
@@ -1034,6 +1036,8 @@ mod agent_place_tests;
 mod card_scan_tests;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod no_card_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

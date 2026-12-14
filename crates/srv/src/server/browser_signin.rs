@@ -363,6 +363,8 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
         kind: "login".to_string(),
         signin: true,
         shared: c.shared,
+        // An Incognito tab uses Personal's login, which is asked each time.
+        ask_each_time: incognito,
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }
@@ -440,11 +442,13 @@ pub(crate) async fn handle_signin(
         Ok(w) => w,
         Err(r) => {
             lease_outcome(&state, &agent, &c, &reason, r.lease.clone(), r.outcome).await;
-            crate::backend::vault::record_line(
-                &state.identity_store,
-                crate::backend::vault::Line { entry_id: &c.entry, label: &c.label, actor: &agent, action: signins::SIGNED_IN, target: &c.origin, outcome: r.outcome, reason: &reason },
-            );
-            super::vault_handlers::publish(&state);
+            if r.outcome != Ended::NeedsReason.outcome() || crate::backend::vault::pace::pace().may_note_refusal(&agent, agentmux_common::time::now_ms()) {
+                crate::backend::vault::record_line(
+                    &state.identity_store,
+                    crate::backend::vault::Line { entry_id: &c.entry, label: &c.label, actor: &agent, action: signins::SIGNED_IN, target: &c.origin, outcome: r.outcome, reason: &reason },
+                );
+                super::vault_handlers::publish(&state);
+            }
             noted(&state, &block_id, &agent, r.how);
             return err_response(r.code, r.why);
         }

@@ -91,11 +91,11 @@ fn no<T>(why: impl Into<String>) -> Result<T, Refusal> {
 }
 
 /// An entry's tags.
-fn tags_of(row: &VaultRow) -> Vec<String> {
+pub(super) fn tags_of(row: &VaultRow) -> Vec<String> {
     serde_json::from_str(&row.tags).unwrap_or_default()
 }
 
-fn has_tag(tags: &[String], tag: &str) -> bool {
+pub(super) fn has_tag(tags: &[String], tag: &str) -> bool {
     tags.iter().any(|t| t.trim().eq_ignore_ascii_case(tag))
 }
 

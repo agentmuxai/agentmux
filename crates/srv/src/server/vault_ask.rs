@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use crate::backend::vault::agent_set;
+use crate::backend::vault::no_card::{self, Verdict};
 use crate::backend::vault::uses::{self, Ended, UseAnswer, UseRequest};
 
 use super::browser_vault_fill::Waiting;
@@ -35,6 +36,9 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
+    if let Some(ended) = without_card(state, &request) {
+        return (ended, None);
+    }
     let was_unseen = !request.set_by.is_empty();
     let (id, entry, label, agent) = (request.id.clone(), request.entry_id.clone(), request.entry_label.clone(), request.agent.clone());
     let agent_reason = request.agent_reason.clone();
@@ -71,6 +75,23 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         crate::backend::vault::record_line(&state.identity_store, line);
     }
     (ended, answer)
+}
+
+/// An agent's plain use of a secret (a fill, a sign-in, a command) goes ahead with no card on its reason and within its pace
+/// (`no_card`); the record line of a use that goes ahead is written here, before the value moves. A refusal (no reason, over
+/// the pace) is written by the caller, with the line of the use it refused. `None` when the person is asked as before.
+fn without_card(state: &AppState, request: &UseRequest) -> Option<Ended> {
+    match no_card::decide(&state.identity_store, request, agentmux_common::time::now_ms()) {
+        Verdict::Card => None,
+        Verdict::NeedsReason => Some(Ended::NeedsReason),
+        Verdict::OverPace(_, minutes) => Some(Ended::OverPace(minutes)),
+        Verdict::Go => {
+            let target = target_of(request);
+            let line = crate::backend::vault::Line { entry_id: &request.entry_id, label: &request.entry_label, actor: &request.agent, action: ASKED, target: &target, outcome: no_card::NO_CARD_OUTCOME, reason: &request.agent_reason };
+            crate::backend::vault::record_line(&state.identity_store, line);
+            Some(Ended::Once)
+        }
+    }
 }
 
 /// The notification's text: what the agent wants, and what silence does

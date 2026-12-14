@@ -407,7 +407,9 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
             let headline = format!("{} wants to fill your {} on {}", fill.agent, target.what, field.origin);
             let (ended, answer) = super::vault_ask::ask(state, fill.block_id, request, ANSWER_WAIT, &headline).await;
             if !ended.allowed() {
-                fill.record(ended.outcome());
+                if ended.is_noted(fill.agent, agentmux_common::time::now_ms()) {
+                    fill.record(ended.outcome());
+                }
                 let code = if ended == Ended::NoAnswer { StatusCode::REQUEST_TIMEOUT } else { StatusCode::FORBIDDEN };
                 return Err(err_response(code, ended.refusal("nothing was typed")));
             }
