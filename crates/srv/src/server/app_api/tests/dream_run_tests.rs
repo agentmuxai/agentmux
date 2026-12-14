@@ -87,6 +87,22 @@ async fn a_dream_is_queued_for_an_agent_one_at_a_time() {
     assert!(e.contains("no agent"), "{e}");
 }
 
+/// A sweep queued over a memory nothing has changed since a pass read it would stay queued for good and stand in the way of
+/// the agent's next dream: it is held with its reason, and nothing is sent.
+#[tokio::test]
+async fn a_queued_sweep_over_an_unchanged_memory_is_held_and_nothing_is_sent() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
+    state.id_store.dream_insert(&Dream::queued("past", memory_kind::PERSONAL, AGENT, trigger::PERSON, 1)).unwrap();
+    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move("past", dstate::RUNNING, dstate::READY, "", "", i64::MAX / 2).unwrap());
+    let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
+    assert!(got.is_none(), "no pass ran");
+    let held = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.hold_reason.as_str()), (dstate::HELD, crate::backend::memory::dream_schedule::hold::UNCHANGED));
+    assert!(queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).is_ok(), "a held dream does not stand in the way of the next");
+}
+
 #[tokio::test]
 async fn nothing_is_sent_while_dreams_are_off() {
     let (_tmp, state) = seeded();

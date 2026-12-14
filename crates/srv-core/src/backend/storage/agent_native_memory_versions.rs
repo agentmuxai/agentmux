@@ -312,6 +312,19 @@ impl Store {
         Ok(rows)
     }
 
+    /// The time of the newest version of any of `agent_id`'s files that was not written under `except_source`, `None` when
+    /// there is none. The Dreams schedule asks it with `"dream"`: a memory that changed since the last pass was changed by
+    /// someone other than a pass (or the undo of one), so a pass is not queued over its own output.
+    pub fn agent_native_memory_last_change_ms(&self, agent_id: &str, except_source: &str) -> Result<Option<i64>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let at: Option<i64> = conn.query_row(
+            "SELECT MAX(created_at) FROM db_agent_native_memory_versions WHERE agent_id = ?1 AND source != ?2",
+            params![agent_id, except_source],
+            |row| row.get(0),
+        )?;
+        Ok(at)
+    }
+
     /// The most recently recorded version of `(agent_id, filename)`, or
     /// `None` if no version has ever been recorded. Used both to derive a
     /// new write's `parent_version_id` and (§4.5 drift detection, not yet
@@ -563,6 +576,18 @@ mod tests {
 
     fn shared_store() -> Store {
         Store::open_shared(std::path::Path::new(":memory:")).unwrap()
+    }
+
+    #[test]
+    fn the_last_change_is_the_newest_version_not_written_by_a_pass() {
+        let store = shared_store();
+        assert_eq!(store.agent_native_memory_last_change_ms("a1", "dream").unwrap(), None, "no memory, no change");
+        store.agent_native_memory_version_insert("a1", "one.md", "x", "dream", "{}", "").unwrap();
+        assert_eq!(store.agent_native_memory_last_change_ms("a1", "dream").unwrap(), None, "a pass's own write is no change");
+        let v = store.agent_native_memory_version_insert("a1", "two.md", "y", "agent_inferred", "{}", "").unwrap();
+        store.agent_native_memory_version_insert("a1", "one.md", "z", "dream", "{}", "").unwrap();
+        store.agent_native_memory_version_insert("a2", "one.md", "w", "agent_inferred", "{}", "").unwrap();
+        assert_eq!(store.agent_native_memory_last_change_ms("a1", "dream").unwrap(), Some(v.created_at), "another agent's write is not this one's");
     }
 
     /// Record that `m0023` ran at `applied_at` (ISO-8601). The relabel
