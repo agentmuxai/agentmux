@@ -176,6 +176,40 @@ pub fn refresh(data_dir: &std::path::Path, plan_id: &str, now_ms: i64) -> Result
     Ok(manifest)
 }
 
+/// Keep everything an earlier manifest named that the plan's current records no longer hold (a retry after a
+/// partial undo, or a record lost from disk), without duplicating what was just rebuilt.
+pub fn merge_missing(built: &mut Manifest, old: Manifest) {
+    if built.board.is_none() {
+        built.board = old.board.clone();
+    } else if let (Some(board), Some(old_board)) = (built.board.as_mut(), old.board) {
+        for id in old_board.task_ids {
+            if !board.task_ids.contains(&id) {
+                board.task_ids.push(id);
+            }
+        }
+    }
+    for item in old.imported {
+        if !built.imported.iter().any(|i| i.zone == item.zone && i.name == item.name) {
+            built.imported.push(item);
+        }
+    }
+    for item in old.agents {
+        if !built.agents.iter().any(|a| a.definition_id == item.definition_id) {
+            built.agents.push(item);
+        }
+    }
+    for item in old.tabs {
+        if !built.tabs.iter().any(|t| t.tab_id == item.tab_id) {
+            built.tabs.push(item);
+        }
+    }
+    for id in old.vault_requests {
+        if !built.vault_requests.contains(&id) {
+            built.vault_requests.push(id);
+        }
+    }
+}
+
 /// Whether the manifest names anything to undo.
 pub fn has_items(manifest: &Manifest) -> bool {
     !manifest.imported.is_empty()
@@ -254,6 +288,42 @@ mod tests {
         assert_eq!(manifest.tabs[0].tab_id, "tab-1");
         assert!(has_items(&manifest));
         assert_eq!(read(data, "p1").unwrap().unwrap().updated_ms, 10);
+    }
+
+    #[test]
+    fn a_retry_keeps_the_items_an_earlier_manifest_named_after_a_partial_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Manifest {
+            version: MANIFEST_VERSION,
+            plan_id: "p1".into(),
+            updated_ms: 1,
+            undone_ms: None,
+            imported: vec![ManifestImport {
+                tool: "claude_code".into(),
+                session_id: "s1".into(),
+                zone: "move-in:claude_code".into(),
+                name: "import/s1/h/transcript.jsonl".into(),
+            }],
+            agents: vec![ManifestAgent {
+                proposed_id: "a-1".into(),
+                definition_id: "def-1".into(),
+                name: "Webby".into(),
+                workspace: "/w".into(),
+                workspace_created: true,
+            }],
+            tabs: vec![ManifestTab { proposed_id: "a-1".into(), workspace_id: "w".into(), tab_id: "t".into(), block_id: "b".into() }],
+            board: Some(ManifestBoard { board_id: "b1".into(), slug: "move-in".into(), name: "Move in".into(), task_ids: vec!["w1".into()] }),
+            vault_requests: vec!["move-in:p1:s1".into()],
+        };
+        write(dir.path(), &old).unwrap();
+        let mut built = build(dir.path(), "p1", 2);
+        assert!(built.imported.is_empty(), "the checkpoint was cleared by the partial undo");
+        merge_missing(&mut built, old);
+        assert_eq!(built.imported.len(), 1);
+        assert_eq!(built.agents.len(), 1);
+        assert_eq!(built.tabs.len(), 1);
+        assert_eq!(built.board.unwrap().task_ids, vec!["w1"]);
+        assert_eq!(built.vault_requests, vec!["move-in:p1:s1"]);
     }
 
     #[test]
