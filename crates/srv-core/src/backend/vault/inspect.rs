@@ -221,8 +221,9 @@ pub(super) fn agent_origin(site: &str) -> Result<String, String> {
 
 /// Tags that are the person's or AgentMux's to set, never an agent's: AgentMux keeps a sign-in from being offered (the site
 /// refused it, or it was made on a sign-up and not yet sent), and the person says which logins are test accounts, which a
-/// lease is given on at once, and which are master, which are never leased. An agent can neither add nor clear them.
-const RESERVED_TAGS: [&str; 4] = [signins::REFUSED, signups::UNCONFIRMED, super::leases::TEST_TAG, super::leases::MASTER_TAG];
+/// lease is given on at once, which are master, which are never leased, and which are person-only, which always ask the
+/// person before an agent uses them. An agent can neither add nor clear them.
+const RESERVED_TAGS: [&str; 5] = [signins::REFUSED, signups::UNCONFIRMED, super::leases::TEST_TAG, super::leases::MASTER_TAG, super::no_card::PERSON_ONLY_TAG];
 
 /// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
 fn reserved(tag: &str) -> bool {

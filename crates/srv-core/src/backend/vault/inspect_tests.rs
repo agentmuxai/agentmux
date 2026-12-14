@@ -179,13 +179,16 @@ fn an_agent_cannot_add_or_clear_the_tags_agentmux_sets_to_keep_a_sign_in_from_be
 
     // The person's own tags for leases are the person's too: an agent can't tag a login a test account (any case) or take
     // a master flag off, and the ones the person set stay when it replaces the others.
-    for tag in ["test-account", "Test-Account", "master", " MASTER "] {
+    for tag in ["test-account", "Test-Account", "master", " MASTER ", "person-only", " Person-Only "] {
         let err = update_details(&s, &UpdateRequest { tags: Some(vec![tag.to_string()]), ..asked(&plain) }, "builder").unwrap_err();
         assert!(err.contains("set by AgentMux or the person"), "{tag}: {err}");
     }
     let flagged = create(&s, NewEntry { tags: vec!["master".into(), "work".into()], ..entry("Root", &[]) }).unwrap();
     update_details(&s, &UpdateRequest { tags: Some(vec![]), ..asked(&flagged) }, "builder").unwrap();
     assert_eq!(show(&s, &flagged, Some("builder"), &key(), today()).unwrap().tags, ["master".to_string()], "clearing the tags leaves the flag");
+    let held = create(&s, NewEntry { tags: vec!["person-only".into(), "work".into()], ..entry("Held", &[]) }).unwrap();
+    update_details(&s, &UpdateRequest { tags: Some(vec![]), ..asked(&held) }, "builder").unwrap();
+    assert_eq!(show(&s, &held, Some("builder"), &key(), today()).unwrap().tags, ["person-only".to_string()], "an agent can't clear the tag that keeps an entry behind a card");
 }
 
 #[test]
