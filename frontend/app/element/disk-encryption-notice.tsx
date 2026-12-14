@@ -8,35 +8,51 @@
 // and never prompts; `unknown` is shown as such, never guessed.
 
 import { Notice } from "@/app/element/ui";
-import { diskEncryptionTool, readDiskEncryption, type DiskEncryption } from "@/app/element/disk-encryption";
+import { diskEncryptionTool, readDiskEncryption, type DiskEncryption, type DiskEncryptionReading } from "@/app/element/disk-encryption";
 import { t } from "@/app/i18n/i18n";
 import { getPlatform } from "@/util/platformutil";
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 
-/** The notice: a warning when the disk is not encrypted, one quiet line when it is, and it says
- *  so when it could not tell. Not a modal, and nothing here asks the person to do anything else.
- *  `quietWhenOn` leaves the "on" line out where an all-good line would be clutter (the Vault pane);
- *  the Settings row keeps it, so a person checking asks once and reads the answer. */
-export function DiskEncryptionNotice(props: { class?: string; quietWhenOn?: boolean }): JSX.Element {
-    const [state, setState] = createSignal<DiskEncryption | null>(null);
+/** The words for a reading, naming the answering server's own tool when the disk is not encrypted
+ *  (the browser's platform when an older server did not say). */
+export function diskEncryptionWords(answer: DiskEncryption, server: NodeJS.Platform | null = null): string {
+    if (answer === "off") return t("security.diskEncryption.off", { tool: diskEncryptionTool(server ?? getPlatform()) });
+    if (answer === "on") return t("security.diskEncryption.on");
+    return t("security.diskEncryption.unknown");
+}
+
+/** The notice, not a modal: a warning when the disk is not encrypted, one quiet line when it is,
+ *  and it says so when it could not tell. The Settings > Devices row's control. */
+export function DiskEncryptionNotice(props: { class?: string }): JSX.Element {
+    const [reading, setReading] = createSignal<DiskEncryptionReading | null>(null);
     onMount(() => {
-        void readDiskEncryption().then(setState);
+        void readDiskEncryption().then(setReading);
     });
     return (
-        <Show when={state()}>
-            {(answer) => (
-                <Show when={!(props.quietWhenOn && answer() === "on")}>
-                    <Notice
-                        class={props.class}
-                        tone={answer() === "off" ? "warning" : answer() === "on" ? "success" : "accent"}
-                        icon="shield-halved"
-                    >
-                        <Show when={answer() === "off"} fallback={answer() === "on" ? t("security.diskEncryption.on") : t("security.diskEncryption.unknown")}>
-                            {t("security.diskEncryption.off", { tool: diskEncryptionTool(getPlatform()) })}
-                        </Show>
-                    </Notice>
-                </Show>
+        <Show when={reading()}>
+            {(r) => (
+                <Notice
+                    class={props.class}
+                    tone={r().state === "off" ? "warning" : r().state === "on" ? "success" : "accent"}
+                    icon="shield-halved"
+                >
+                    {diskEncryptionWords(r().state, r().platform)}
+                </Notice>
             )}
+        </Show>
+    );
+}
+
+/** One line for the Vault's note on where its key is kept (an item of its list): the same state,
+ *  since that note is where a person looks at how credentials are stored. */
+export function DiskEncryptionLine(): JSX.Element {
+    const [reading, setReading] = createSignal<DiskEncryptionReading | null>(null);
+    onMount(() => {
+        void readDiskEncryption().then(setReading);
+    });
+    return (
+        <Show when={reading()}>
+            {(r) => <li>{diskEncryptionWords(r().state, r().platform)}</li>}
         </Show>
     );
 }

@@ -231,6 +231,8 @@ fn unescape_mount_path(raw: &str) -> String {
 mod macos {
     use std::process::Command;
 
+    use agentmux_common::win32::NoWindow;
+
     use super::{fdesetup_policy, DiskEncryption};
 
     const FDESETUP: &str = "/usr/bin/fdesetup";
@@ -238,7 +240,7 @@ mod macos {
     pub(super) fn probe() -> DiskEncryption {
         // `status` prints "FileVault is On." / "FileVault is Off." and needs no
         // administrator. A missing or failing tool leaves the answer unknown.
-        let Ok(output) = Command::new(FDESETUP).arg("status").output() else {
+        let Ok(output) = Command::new(FDESETUP).no_window().arg("status").output() else {
             return DiskEncryption::Unknown;
         };
         if !output.status.success() {

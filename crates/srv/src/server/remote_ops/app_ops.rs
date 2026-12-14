@@ -143,12 +143,14 @@ pub(crate) fn disk_encryption_state() -> crate::backend::disk_encryption::DiskEn
         .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown)
 }
 
-/// `GET /api/v1/app/disk-encryption`: `{ "state": "on" | "off" | "unknown" }`.
+/// `GET /api/v1/app/disk-encryption`: `{ "state": "on" | "off" | "unknown", "platform": the server's OS }`.
+/// The platform travels with the answer so a page opened from another computer names the server's own
+/// tool (BitLocker/FileVault/LUKS), not the browser's.
 pub(crate) async fn handle_disk_encryption() -> axum::Json<Value> {
     let state = tokio::task::spawn_blocking(disk_encryption_state)
         .await
         .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown);
-    axum::Json(json!({ "state": state.as_str() }))
+    axum::Json(json!({ "state": state.as_str(), "platform": std::env::consts::OS }))
 }
 
 #[cfg(test)]
@@ -172,11 +174,13 @@ mod tests {
         assert_eq!(agents_by_state(&Default::default()), json!({}));
     }
 
-    /// The notice's one read: always one of the three words, never an error the page has to catch.
+    /// The notice's one read: always one of the three words, plus the answering server's OS, never an
+    /// error the page has to catch.
     #[tokio::test]
     async fn disk_encryption_answers_one_of_three_words() {
         let axum::Json(body) = handle_disk_encryption().await;
         let state = body["state"].as_str().expect("a state word");
         assert!(["on", "off", "unknown"].contains(&state), "{state}");
+        assert!(body["platform"].is_string(), "the server's OS travels with the answer: {body}");
     }
 }

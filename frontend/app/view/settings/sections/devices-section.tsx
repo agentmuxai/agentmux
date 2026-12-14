@@ -14,6 +14,7 @@ import { Show, type JSX } from "solid-js";
 
 import { pairingAvailable } from "@/app/lan-pairing/lan-pairing-state";
 
+import { DiskEncryptionNotice } from "@/app/element/disk-encryption-notice";
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { LanLocalNetworkNotice } from "@/app/statusbar/LanLocalNetworkNotice";
 import { lanDiscoverabilityAtom, settingsAtom } from "@/app/store/global";
@@ -35,6 +36,13 @@ export { ago } from "./devices-section-state";
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const DEVICES_SETTINGS = {
+    thisComputer: settingEntry({
+        id: "devices.this_computer",
+        labelKey: "settings.devices.thisComputer.label",
+        descriptionKey: "settings.devices.thisComputer.description",
+        section: "devices",
+        keywords: ["this computer", "disk encryption", "bitlocker", "filevault", "luks", "encrypted disk", "sign-ins"],
+    }),
     pairedDevices: settingEntry({
         id: "devices.paired",
         labelKey: "settings.devices.pairedDevices.label",
@@ -162,6 +170,13 @@ export function DevicesSection(): JSX.Element {
 
     return (
         <div class="settings-section-body settings-section-body--single">
+            <SettingRow
+                id={DEVICES_SETTINGS.thisComputer.id}
+                label={DEVICES_SETTINGS.thisComputer.label}
+                description={DEVICES_SETTINGS.thisComputer.description}
+                stacked
+                control={<DiskEncryptionNotice />}
+            />
             <SectionHeader label={DEVICES_SETTINGS.pairedDevices.label} />
             <LanFirewallNotice />
             <LanLocalNetworkNotice lanOn={!!settingsAtom()?.["network:lan_discovery"]} health={lanDiscoverabilityAtom()} />
