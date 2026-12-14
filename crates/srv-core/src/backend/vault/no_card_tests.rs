@@ -161,7 +161,8 @@ fn an_api_key_saved_for_a_service_is_filled_without_a_card_only_on_that_service(
     assert_eq!(decide(&s, &fill_use("nc-k", &by_host, "https://unrelated.example.net"), NOW), Verdict::Card);
     assert_eq!(decide(&s, &fill_use("nc-k", &by_host, "https://api.example.test.evil.example.net"), NOW), Verdict::Card);
     let by_name = entry(&s, "api-key", &[], &[("service", "Stripe")]);
-    assert_eq!(decide(&s, &fill_use("nc-k", &by_name, "https://js.stripe.com"), NOW), Verdict::Go);
+    assert_eq!(decide(&s, &fill_use("nc-k", &by_name, "https://js.stripe.com"), NOW), Verdict::Card, "a name is no host to check: it asks");
     assert_eq!(decide(&s, &fill_use("nc-k", &by_name, "https://stripe.evil.example"), NOW), Verdict::Card);
+    assert_eq!(decide(&s, &command_use("nc-k", &by_name), NOW), Verdict::Go, "a command has no site to check");
     assert_eq!(decide(&s, &command_use("nc-k", &by_host), NOW), Verdict::Go, "a command has no site to check");
 }

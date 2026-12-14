@@ -83,23 +83,16 @@ fn host_of(origin: &str) -> String {
     origin.split("://").nth(1).unwrap_or(origin).split(['/', ':']).next().unwrap_or("").to_ascii_lowercase()
 }
 
-/// Whether an api-key's recorded `service` fits the host of `origin`: a recorded host fits that host and its subdomains; a
-/// recorded name fits a host whose second label from the end is it (`api.stripe.com`, not `stripe.evil.example`). The same
-/// rule a drone's call is held to.
+/// Whether an api-key's recorded `service` fits the host of `origin`: only a recorded host fits (that host and its
+/// subdomains), the rule a drone's call is held to for a host. A recorded name (`Stripe`) names no host to compare with, so
+/// it fits nothing here and the fill asks.
 fn service_fits(recorded: &str, origin: &str) -> bool {
     let host = host_of(origin);
-    match host_in(recorded) {
-        Some(want) => host == want || host.ends_with(&format!(".{want}")),
-        None => {
-            let name: String = recorded.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-            let labels: Vec<&str> = host.split('.').collect();
-            !name.is_empty() && labels.len() >= 2 && labels[labels.len() - 2] == name
-        }
-    }
+    host_in(recorded).is_some_and(|want| host == want || host.ends_with(&format!(".{want}")))
 }
 
-/// Whether the web site of a use is one the entry was saved for: a login's own origins, an api-key's recorded service;
-/// always when it records none, and for a command.
+/// Whether the web site of a use is one the entry was saved for: a login's own origins, the host an api-key's service names;
+/// always when it records none, and for a command. A service that is only a name asks.
 fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
     if !req.command.is_empty() {
         return true;
