@@ -875,25 +875,8 @@ impl Handler {
             return refusal;
         }
 
-        // The other network tier's copy of a message already delivered (the relay's retry of a LAN message whose answer was late):
-        // not delivered again, and the sender is told it was delivered, which it was (`cross_tier_dup`).
-        // Keyed by the resolved pane, not the name, and never for a message that carries files (the words alone do not say the
-        // files match).
-        let source_name = req.source_agent.as_deref().unwrap_or("");
-        let carries_files = req.files.as_ref().is_some_and(|f| !f.is_empty()) || req.files_delivery.is_some();
-        if !carries_files && super::cross_tier_dup::is_cross_tier_duplicate(&block_id, source_name, req.delivery_tier.as_deref().unwrap_or("host"), &sanitized, now) {
-            tracing::info!(target = %req.target_agent, source = %source_name, tier = req.delivery_tier.as_deref().unwrap_or(""), "a copy of a message the other network tier delivered: not delivered again");
-            return InjectionResponse {
-                deferred: None,
-                success: true,
-                request_id,
-                block_id: Some(block_id),
-                error: None,
-                timestamp: now,
-                effective_tier: None,
-                requires_stop: None,
-                channel_verified: req.channel_verified,
-            };
+        if let Some(duplicate) = cross_tier_duplicate_response(&req, &sanitized, &request_id, &block_id, now) {
+            return duplicate;
         }
 
         let deliver_steps::TierDecision { effective_tier, requires_stop } = deliver_steps::decide_tier(&req, &sanitized);
@@ -929,7 +912,7 @@ impl Handler {
             outcome_on_failure,
         };
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
-        if response.success && !carries_files {
+        if response.success && !carries_files(&req) {
             super::cross_tier_dup::note_delivered(&delivery.block_id, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
         }
         // The quiet watch's record of an urgent message that names a task, made once the delivery is decided (backend::urgent_asks).
@@ -1492,6 +1475,34 @@ static GLOBAL_HANDLER: OnceLock<ReactiveHandler> = OnceLock::new();
 /// Get or initialize the global reactive handler.
 pub fn get_global_handler() -> &'static ReactiveHandler {
     GLOBAL_HANDLER.get_or_init(ReactiveHandler::new)
+}
+
+/// Whether a message carries files: the words alone then do not say a copy of it is the same message.
+fn carries_files(req: &InjectionRequest) -> bool {
+    req.files.as_ref().is_some_and(|f| !f.is_empty()) || req.files_delivery.is_some()
+}
+
+/// The answer for the other network tier's copy of a message already delivered (the relay's retry of a LAN message whose answer
+/// was late), which is not delivered again: the sender is told it was delivered, which it was (`cross_tier_dup`). Keyed by the
+/// resolved pane, not the name, and never for a message that carries files. `None` for every other message.
+fn cross_tier_duplicate_response(req: &InjectionRequest, sanitized: &str, request_id: &str, block_id: &str, now: u64) -> Option<InjectionResponse> {
+    let source = req.source_agent.as_deref().unwrap_or("");
+    let tier = req.delivery_tier.as_deref().unwrap_or("host");
+    if carries_files(req) || !super::cross_tier_dup::is_cross_tier_duplicate(block_id, source, tier, sanitized, now) {
+        return None;
+    }
+    tracing::info!(target = %req.target_agent, source = %source, tier, "a copy of a message the other network tier delivered: not delivered again");
+    Some(InjectionResponse {
+        deferred: None,
+        success: true,
+        request_id: request_id.to_string(),
+        block_id: Some(block_id.to_string()),
+        error: None,
+        timestamp: now,
+        effective_tier: None,
+        requires_stop: None,
+        channel_verified: req.channel_verified,
+    })
 }
 
 #[cfg(test)]
