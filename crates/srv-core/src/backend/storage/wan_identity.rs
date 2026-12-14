@@ -1098,14 +1098,14 @@ mod tests {
     #[test]
     fn the_boot_pass_seals_the_install_and_agent_keys() {
         use crate::backend::vault::seal;
-        seal::use_test_key();
-        crate::backend::storage::signing_key_seal::clear_unavailable();
         let (_dir, store) = temp_store();
+        // Minted before this process reads the Vault key: the old build's plaintext rows.
         let instance = store.instance_ensure("narko").unwrap();
         let agent = store.agent_key_ensure("camper", None).unwrap();
         assert_eq!(store.key_counts().unwrap(), (2, 0), "both private keys are plaintext before the pass");
-        let key = seal::cached().unwrap();
-        assert_eq!(store.seal_signing_keys(Some(&key)).unwrap(), 2);
+        seal::use_test_key();
+        crate::backend::storage::signing_key_seal::clear_unavailable();
+        assert_eq!(store.seal_signing_keys(seal::cached().as_ref()).unwrap(), 2);
         assert_eq!(store.key_counts().unwrap(), (0, 2), "none is left plaintext");
         assert_eq!(store.instance_ensure("narko").unwrap(), instance, "the install key opens back");
         assert_eq!(store.agent_key_ensure("camper", None).unwrap(), agent, "and the agent's key");
