@@ -32,12 +32,20 @@ fn channel(host: Option<&Arc<HostLanKeys>>) -> Store {
 /// What this channel itself holds under `name`, without asking the host.
 fn own_row(store: &Store, name: &str) -> Option<AgentLanKeypair> {
     let conn = store.conn.lock().unwrap();
-    conn.query_row(
-        "SELECT public_key, private_key FROM db_agent_lan_keys WHERE agent_id = ?1",
-        params![name],
-        |r| Ok(AgentLanKeypair { public_key: r.get(0)?, private_key: r.get(1)? }),
+    let (public_key, private_key, sealed): (String, String, Vec<u8>) = conn
+        .query_row(
+            "SELECT public_key, private_key, sealed FROM db_agent_lan_keys WHERE agent_id = ?1",
+            params![name],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok()?;
+    let private_key = crate::backend::storage::signing_key_seal::open_value(
+        &crate::backend::storage::signing_key_seal::aad(&crate::backend::storage::signing_key_seal::LAN, name),
+        &private_key,
+        &sealed,
     )
-    .ok()
+    .ok()?;
+    Some(AgentLanKeypair { public_key, private_key })
 }
 
 fn row(store: &Store, uid: &str, slug: &str) {

@@ -146,11 +146,35 @@ impl Store {
             .unwrap()
             .query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))
             .unwrap_or(0);
-        let any = tokens > 0 || self.sealed_env_count() > 0;
+        let any = tokens > 0 || self.sealed_env_count() > 0 || self.sealed_signing_key_count() > 0;
         if any {
             seal::note_sealed_data();
         }
         any
+    }
+
+    /// How many signing private keys this store, the host's key table and the WAN identity store hold sealed with
+    /// the Vault key ([`super::signing_key_seal`]). A count that cannot be read is 0: the boot pass then logs it and
+    /// the pass itself refuses to make a key over data it could not count.
+    pub fn sealed_signing_key_count(&self) -> i64 {
+        let mut count = 0;
+        if let Ok(conn) = self.conn.lock() {
+            count += super::signing_key_seal::sealed_count(&conn, &super::signing_key_seal::OBJECT_TABLES)
+                .unwrap_or(0);
+        }
+        if let Some(host) = self.host_lan_keys() {
+            count += host.sealed_key_count().unwrap_or(0);
+        }
+        if let Some(wan) = self.wan_identity() {
+            count += wan.sealed_key_count().unwrap_or(0);
+        }
+        count
+    }
+
+    /// Whether the process cannot read its sealed signing keys, and why, in the person's terms: set at
+    /// boot, and consulted by `GET /agentmux/agents/self/keys` so the agent is told what to do.
+    pub fn signing_keys_unavailable(&self) -> Option<String> {
+        super::signing_key_seal::unavailable()
     }
 }
 

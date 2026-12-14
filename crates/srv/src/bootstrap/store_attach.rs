@@ -140,6 +140,17 @@ pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &S
     if mstore_raw.note_sealed_agent_data() {
         tracing::info!("identity: agent data sealed with the Vault key exists; no new Vault key is made while it does");
     }
+    // The signing private keys (LAN, jekt, WAN and the host's): sealed and warmed before any agent spawns or any LAN,
+    // WAN or relay service starts. An unopenable one is fail-closed: no new Vault key and no new identity is made over
+    // it, and the status names the fix the person can do.
+    match crate::boot_timing::time("seal_signing_keys", || mstore_raw.seal_signing_keys(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "signing keys: sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "signing keys could not be sealed; they stay as they are"),
+    }
+    if let Some(reason) = crate::backend::storage::signing_key_seal::unavailable() {
+        tracing::warn!("signing keys: {reason}");
+    }
     // The environments agents launch with: a key typed into My Agents is sealed, and the shared definition record is
     // rewritten with the sealed form, before anything reads an environment. Before the tokens, whose pass rewrites the
     // database once for both.

@@ -34,7 +34,10 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rusqlite::params;
 
 use super::error::StoreError;
+use super::signing_key_seal::{self, WAN_LEGACY};
 use super::store::Store;
+
+use crate::backend::vault::seal;
 
 use agentmux_common::time::now_secs;
 
@@ -72,23 +75,28 @@ impl Store {
     }
 
     /// Load this agent's WAN keypair if one has already been minted, without
-    /// creating one.
+    /// creating one. The private half is sealed with the Vault key; a sealed row that does not open is
+    /// an error, never "no key".
     pub fn agent_wan_key_load(&self, agent_id: &str) -> Result<Option<AgentWanKeypair>, StoreError> {
         let key = agent_id.to_lowercase();
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT public_key, private_key, key_version FROM db_agent_wan_keys WHERE agent_id = ?1",
+            "SELECT public_key, private_key, sealed, key_version FROM db_agent_wan_keys WHERE agent_id = ?1",
         )?;
         match stmt.query_row(params![key], |row| {
-            Ok(AgentWanKeypair {
-                public_key: row.get(0)?,
-                private_key: row.get(1)?,
-                key_version: row.get(2)?,
-            })
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
         }) {
-            Ok(v) => {
-                crate::backend::transcript::withhold::register(&v.private_key);
-                Ok(Some(v))
+            Ok((public_key, private_key, sealed, key_version)) => {
+                let private_key =
+                    signing_key_seal::open_value(&signing_key_seal::aad(&WAN_LEGACY, &key), &private_key, &sealed)
+                        .map_err(StoreError::Other)?;
+                crate::backend::transcript::withhold::register(&private_key);
+                Ok(Some(AgentWanKeypair { public_key, private_key, key_version }))
             }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
@@ -130,26 +138,26 @@ impl Store {
         let seed = random_seed_bytes();
         let (public_bytes, private_bytes) = agentmux_common::jekt_sign::generate_wan_keypair(seed);
         let public_key = BASE64.encode(public_bytes);
-        let private_key = BASE64.encode(private_bytes);
+        let aad = signing_key_seal::aad(&WAN_LEGACY, &key);
+        let (private_key, sealed) =
+            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(private_bytes));
         conn.execute(
-            "INSERT OR IGNORE INTO db_agent_wan_keys (agent_id, public_key, private_key, key_version, created_at) \
-             VALUES (?1, ?2, ?3, 1, ?4)",
-            params![key, public_key, private_key, now_secs()],
+            "INSERT OR IGNORE INTO db_agent_wan_keys (agent_id, public_key, private_key, sealed, key_version, created_at) \
+             VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+            params![key, public_key, private_key, sealed, now_secs()],
         )?;
         // Re-read regardless of whether our insert won the race — single
         // source of truth for "what keypair does this agent have," not an
         // assumption that our own insert succeeded.
         let mut stmt = conn.prepare(
-            "SELECT public_key, private_key, key_version FROM db_agent_wan_keys WHERE agent_id = ?1",
+            "SELECT public_key, private_key, sealed, key_version FROM db_agent_wan_keys WHERE agent_id = ?1",
         )?;
-        stmt.query_row(params![key], |row| {
-            Ok(AgentWanKeypair {
-                public_key: row.get(0)?,
-                private_key: row.get(1)?,
-                key_version: row.get(2)?,
-            })
-        })
-        .map_err(Into::into)
+        let (public_key, private_key, sealed, key_version): (String, String, Vec<u8>, i64) =
+            stmt.query_row(params![key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        let private_key =
+            signing_key_seal::open_value(&signing_key_seal::aad(&WAN_LEGACY, &key), &private_key, &sealed)
+                .map_err(StoreError::Other)?;
+        Ok(AgentWanKeypair { public_key, private_key, key_version })
     }
 }
 

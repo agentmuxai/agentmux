@@ -42,6 +42,9 @@ pub(crate) struct SelfKeys {
     pub uid_lan_key: Option<String>,
     // No WAN key, name- or UID-keyed: srv signs WAN jekts itself
     // (SPEC_WAN_JEKT_SIGNED_BY_SRV_2026_10_14.md), so no agent holds one.
+    /// Why this machine's sealed signing keys cannot be read, if they cannot: the person's fix, not an
+    /// approval. `None` when the keys are fine.
+    pub unavailable: Option<String>,
 }
 
 /// The keys for `uid`, or `None` when it has no row.
@@ -63,6 +66,7 @@ pub(crate) fn self_keys_for(mstore: &crate::backend::storage::store::Store, uid:
         lan_key,
         uid: uid.to_string(),
         uid_lan_key: uid_keys.map(|k| k.lan.private_key),
+        unavailable: mstore.signing_keys_unavailable(),
     })
 }
 

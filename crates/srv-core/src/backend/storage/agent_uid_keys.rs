@@ -23,7 +23,11 @@ use super::agent_lan_keys::{aligned_name_key, random_seed_bytes, AgentLanKeypair
 use super::agents::SharedSlugs;
 use super::error::StoreError;
 use super::host_lan_keys::{short, HostKey, HostKeyKind, HostLanKeys};
+use super::signing_key_seal::{self, KeyTable};
 use super::store::Store;
+
+use crate::backend::vault::seal;
+
 use agentmux_common::time::now_secs;
 
 /// One UID-keyed keypair, both halves base64.
@@ -91,16 +95,25 @@ enum Tier {
 }
 
 impl Tier {
-    fn name_table(self) -> &'static str {
-        match self {
-            Tier::Lan => "db_agent_lan_keys",
-            Tier::Wan => "db_agent_wan_keys",
-        }
-    }
     fn uid_table(self) -> &'static str {
         match self {
             Tier::Lan => "db_agent_lan_keys_by_uid",
             Tier::Wan => "db_agent_wan_keys_by_uid",
+        }
+    }
+    /// The UID table's sealing spec (the private key is sealed with the Vault key, AAD `lan-uid:<uid>`
+    /// or `wan-uid:<uid>`).
+    fn uid_spec(self) -> &'static KeyTable {
+        match self {
+            Tier::Lan => &signing_key_seal::LAN_UID,
+            Tier::Wan => &signing_key_seal::WAN_UID,
+        }
+    }
+    /// The name table's sealing spec, which a UID key may be copied from.
+    fn name_spec(self) -> &'static KeyTable {
+        match self {
+            Tier::Lan => &signing_key_seal::LAN,
+            Tier::Wan => &signing_key_seal::WAN_LEGACY,
         }
     }
     fn generate(self) -> ([u8; 32], [u8; 32]) {
@@ -202,22 +215,44 @@ impl Store {
     }
 }
 
-fn load_uid_key(conn: &rusqlite::Connection, tier: Tier, uid: &str) -> rusqlite::Result<Option<UidKeypair>> {
-    conn.query_row(
-        &format!("SELECT public_key, private_key FROM {} WHERE uid = ?1", tier.uid_table()),
-        params![uid],
-        |r| Ok(UidKeypair { public_key: r.get(0)?, private_key: r.get(1)? }),
-    )
-    .optional()
+fn load_uid_key(conn: &rusqlite::Connection, tier: Tier, uid: &str) -> Result<Option<UidKeypair>, StoreError> {
+    let spec = tier.uid_spec();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT public_key, private_key, sealed FROM {} WHERE uid = ?1",
+        spec.table
+    ))?;
+    match stmt.query_row(params![uid], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?))
+    }) {
+        Ok((public_key, private_key, sealed)) => {
+            let private_key = signing_key_seal::open_value(&signing_key_seal::aad(spec, uid), &private_key, &sealed)
+                .map_err(StoreError::Other)?;
+            Ok(Some(UidKeypair { public_key, private_key }))
+        }
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// This channel's UID row, set to `pair` (the host's key for the UID).
-fn write_uid_key(conn: &rusqlite::Connection, tier: Tier, uid: &str, pair: &UidKeypair, created_at: i64) -> rusqlite::Result<()> {
+fn write_uid_key(
+    conn: &rusqlite::Connection,
+    tier: Tier,
+    uid: &str,
+    pair: &UidKeypair,
+    created_at: i64,
+) -> Result<(), StoreError> {
+    let spec = tier.uid_spec();
+    let aad = signing_key_seal::aad(spec, uid);
+    let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &pair.private_key);
     conn.execute(
-        &format!("INSERT OR REPLACE INTO {} (uid, public_key, private_key, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, '')", tier.uid_table()),
-        params![uid, pair.public_key, pair.private_key, created_at],
-    )
-    .map(|_| ())
+        &format!(
+            "INSERT OR REPLACE INTO {} (uid, public_key, private_key, sealed, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5, '')",
+            spec.table
+        ),
+        params![uid, pair.public_key, private_key, sealed, created_at],
+    )?;
+    Ok(())
 }
 
 fn as_host_key(pair: &UidKeypair) -> HostKey {
@@ -282,12 +317,15 @@ fn ensure_tier(
             (UidKeypair { public_key: BASE64.encode(public), private_key: BASE64.encode(private) }, String::new(), UidKeyOrigin::Fresh(reason))
         }
     };
+    let spec = tier.uid_spec();
+    let aad = signing_key_seal::aad(spec, uid);
+    let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &pair.private_key);
     conn.execute(
         &format!(
-            "INSERT OR IGNORE INTO {} (uid, public_key, private_key, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5)",
-            tier.uid_table()
+            "INSERT OR IGNORE INTO {} (uid, public_key, private_key, sealed, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            spec.table
         ),
-        params![uid, pair.public_key, pair.private_key, now_secs(), copied_from],
+        params![uid, pair.public_key, private_key, sealed, now_secs(), copied_from],
     )?;
     let mut stored = load_uid_key(conn, tier, uid)?.ok_or(StoreError::NotFound)?;
     if let Some(host) = host {
@@ -311,14 +349,29 @@ fn copyable_name_key(
     if shared.is_former(&slug) {
         return Ok(Err(FreshReason::FormerSlug));
     }
+    let spec = tier.name_spec();
     let key = conn
         .query_row(
-            &format!("SELECT public_key, private_key, created_at FROM {} WHERE agent_id = ?1", tier.name_table()),
+            &format!("SELECT public_key, private_key, sealed, created_at FROM {} WHERE agent_id = ?1", spec.table),
             params![slug],
-            |r| Ok((UidKeypair { public_key: r.get(0)?, private_key: r.get(1)? }, r.get::<_, i64>(2)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((pair, key_created_secs)) = key else { return Ok(Err(FreshReason::NoNameKey)) };
+    let Some((public_key, private_key, sealed, key_created_secs)) = key else {
+        return Ok(Err(FreshReason::NoNameKey));
+    };
+    // A sealed name key that does not open is an error, never "no key": minting a fresh UID key over
+    // it would give the agent an identity its peers do not know.
+    let private_key = signing_key_seal::open_value(&signing_key_seal::aad(spec, &slug), &private_key, &sealed)
+        .map_err(StoreError::Other)?;
+    let pair = UidKeypair { public_key, private_key };
     // Slug uniqueness is case-sensitive, the key tables are not: "Aria" and
     // "aria" share one key row, so either holding it disqualifies both.
     // Folded in Rust as the key tables fold, never with SQLite's ASCII-only

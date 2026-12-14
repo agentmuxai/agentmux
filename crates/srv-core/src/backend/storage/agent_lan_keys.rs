@@ -20,7 +20,10 @@ use rusqlite::params;
 
 use super::error::StoreError;
 use super::host_lan_keys::{short, HostKey, HostKeyKind, HostLanKeys};
+use super::signing_key_seal::{self, LAN};
 use super::store::Store;
+
+use crate::backend::vault::seal;
 
 use agentmux_common::time::now_secs;
 
@@ -45,23 +48,36 @@ pub struct AgentLanKeypair {
     pub private_key: String,
 }
 
-/// This channel's row for `key` (folded), and when it was minted.
+/// This channel's row for `key` (folded), and when it was minted. The private half is sealed with the
+/// Vault key (`signing_key_seal.rs`); a sealed row that does not open is an error, never "no key".
 fn read_local(conn: &rusqlite::Connection, key: &str) -> Result<Option<(AgentLanKeypair, i64)>, StoreError> {
     let mut stmt =
-        conn.prepare("SELECT public_key, private_key, created_at FROM db_agent_lan_keys WHERE agent_id = ?1")?;
+        conn.prepare("SELECT public_key, private_key, sealed, created_at FROM db_agent_lan_keys WHERE agent_id = ?1")?;
     match stmt.query_row(params![key], |row| {
-        Ok((AgentLanKeypair { public_key: row.get(0)?, private_key: row.get(1)? }, row.get(2)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+            row.get::<_, i64>(3)?,
+        ))
     }) {
-        Ok(v) => Ok(Some(v)),
+        Ok((public_key, private_key, sealed, created_at)) => {
+            let private_key =
+                signing_key_seal::open_value(&signing_key_seal::aad(&LAN, key), &private_key, &sealed)
+                    .map_err(StoreError::Other)?;
+            Ok(Some((AgentLanKeypair { public_key, private_key }, created_at)))
+        }
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
 
 fn write_local(conn: &rusqlite::Connection, key: &str, pair: &AgentLanKeypair, created_at: i64) -> Result<(), StoreError> {
+    let aad = signing_key_seal::aad(&LAN, key);
+    let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &pair.private_key);
     conn.execute(
-        "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (agent_id) DO UPDATE SET public_key = ?2, private_key = ?3, created_at = ?4",
-        params![key, pair.public_key, pair.private_key, created_at],
+        "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (agent_id) DO UPDATE SET public_key = ?2, private_key = ?3, sealed = ?4, created_at = ?5",
+        params![key, pair.public_key, private_key, sealed, created_at],
     )?;
     Ok(())
 }
@@ -141,9 +157,11 @@ impl Store {
         if let Some(host) = self.host_lan_keys() {
             host.replace(HostKeyKind::Name, &key, &HostKey { pair: fresh.clone(), created_at: now })?;
         }
+        let aad = signing_key_seal::aad(&LAN, &key);
+        let (private_key, sealed) = signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &fresh.private_key);
         let changed = conn.execute(
-            "UPDATE db_agent_lan_keys SET public_key = ?1, private_key = ?2, created_at = ?3 WHERE agent_id = ?4",
-            params![fresh.public_key, fresh.private_key, now, key],
+            "UPDATE db_agent_lan_keys SET public_key = ?1, private_key = ?2, sealed = ?3, created_at = ?4 WHERE agent_id = ?5",
+            params![fresh.public_key, private_key, sealed, now, key],
         )?;
         Ok(changed > 0)
     }
@@ -167,9 +185,12 @@ impl Store {
         }
         let seed = random_seed_bytes();
         let (public_bytes, private_bytes) = agentmux_common::jekt_sign::generate_lan_keypair(seed);
+        let aad = signing_key_seal::aad(&LAN, &key);
+        let (private_key, sealed) =
+            signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(private_bytes));
         conn.execute(
-            "INSERT OR IGNORE INTO db_agent_lan_keys (agent_id, public_key, private_key, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![key, BASE64.encode(public_bytes), BASE64.encode(private_bytes), now_secs()],
+            "INSERT OR IGNORE INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![key, BASE64.encode(public_bytes), private_key, sealed, now_secs()],
         )?;
         // Re-read regardless of whether our insert won the race — single
         // source of truth for "what keypair does this agent have," not an
@@ -266,5 +287,52 @@ mod tests {
         assert!(agentmux_common::jekt_sign::verify_lan_jekt(
             &public, "msg-1", "agentx", "agenty", 1_000, "hello", &sig,
         ));
+    }
+
+    fn columns(store: &Store, agent: &str) -> (String, Vec<u8>) {
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT private_key, sealed FROM db_agent_lan_keys WHERE agent_id = ?1",
+                params![agent],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_mint_after_the_vault_key_is_read_writes_the_private_key_sealed_only() {
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        let store = object_store();
+        let minted = store.agent_lan_key_ensure("agentx").unwrap();
+        let (plain, sealed) = columns(&store, "agentx");
+        assert_eq!(plain, "", "the private key is not left plaintext");
+        assert!(!sealed.is_empty());
+        assert_eq!(store.agent_lan_key_load("agentx").unwrap().unwrap(), minted, "it opens back");
+    }
+
+    #[test]
+    fn a_sealed_key_that_does_not_open_fails_closed_and_is_not_reminted() {
+        use crate::backend::vault::seal;
+        use crate::backend::storage::signing_key_seal;
+        seal::use_test_key();
+        let store = object_store();
+        // Sealed for another row, so it is present but cannot open here.
+        let sealed = signing_key_seal::seal_value(&seal::cached().unwrap(), "lan-v1:someone-else", "other-key").unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES ('agentx', 'pub', '', ?1, 1)",
+                params![sealed.clone()],
+            )
+            .unwrap();
+        assert!(store.agent_lan_key_load("agentx").is_err(), "a sealed row that cannot open is not 'no key'");
+        assert!(store.agent_lan_key_ensure("agentx").is_err(), "and is never minted over");
+        assert_eq!(columns(&store, "agentx").1, sealed, "the sealed row is left as it was");
     }
 }

@@ -71,7 +71,7 @@ pub fn sealed_data_exists() -> bool {
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
         format!(
-            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the key where it was kept",
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build)",
             secret_store::backend_name()
         )
     })
@@ -126,7 +126,7 @@ pub fn cached() -> Option<Key> {
 /// Vault: a new key would not open the entries the old one sealed.
 fn explain_key_error(err: &str) -> String {
     if secret_store::is_needs_consent(err) {
-        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: open the Vault from the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
+        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: restore it from the keychain of the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
             .to_string()
     } else {
         err.to_string()
