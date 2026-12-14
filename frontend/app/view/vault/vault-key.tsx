@@ -154,7 +154,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                         </p>
                     }
                 >
-                    <Show when={!s.done()} fallback={<div class="vault-export-done" role="status"><p>{t("vault.key.backupSaved", { file: s.done() ?? "" })}</p></div>}>
+                    <Show when={!s.done()} fallback={<div class="vault-export-done" role="status"><p class="vault-key-wrap">{t("vault.key.backupSaved", { file: s.done() ?? "" })}</p></div>}>
                         <div class="vault-export-place" role="group" aria-label={t("vault.export.placeAria")}>
                             <Show
                                 when={s.place()}
@@ -168,7 +168,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                             >
                                 {(at) => (
                                     <>
-                                        <p>
+                                        <p class="vault-key-wrap">
                                             {t("vault.key.willSave", { file: at().fileName, folder: at().folder })}{" "}
                                             <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => chooseBackupPlace(s)}>
                                                 {t("vault.export.otherPlace")}
@@ -176,7 +176,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                                         </p>
                                         <Show when={at().syncedFolder}>
                                             {(service) => (
-                                                <p class="warden-manager-error" role="alert">
+                                                <p class="warden-manager-error vault-key-wrap" role="alert">
                                                     {t("vault.export.synced", { service: service() })}
                                                 </p>
                                             )}
@@ -198,7 +198,7 @@ export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boo
                     </Show>
                 </Show>
                 <Show when={s.error()}>
-                    <div class="warden-manager-error" role="alert">
+                    <div class="warden-manager-error vault-key-wrap" role="alert">
                         {s.error()}
                     </div>
                 </Show>
@@ -281,7 +281,7 @@ export function VaultKeyRestoreDialog(props: { onClose: () => void }): JSX.Eleme
                         }
                     >
                         {(f) => (
-                            <p>
+                            <p class="vault-key-wrap">
                                 {t("vault.key.restoringFile", { file: f().fileName })}{" "}
                                 <Button density="compact" tone="quiet" disabled={s.busy()} onClick={() => chooseRestoreFile(s)}>
                                     {t("vault.key.chooseAnotherFile")}
@@ -306,7 +306,7 @@ export function VaultKeyRestoreDialog(props: { onClose: () => void }): JSX.Eleme
                     </label>
                 </Show>
                 <Show when={s.error()}>
-                    <div class="warden-manager-error" role="alert">
+                    <div class="warden-manager-error vault-key-wrap" role="alert">
                         {s.error()}
                     </div>
                 </Show>
