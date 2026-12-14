@@ -64,8 +64,8 @@ said: never sync them.
    (a GitHub OAuth app token) has only the access token as its credential.
 3. **One store handle, the `attach_store` pattern.** A `ConnectorTokens` unit struct owns the global
    `Arc<Store>` (`github_tokens::attach_store` is the existing pattern), attached in
-   `bootstrap/stores.rs` before anything can read a token. `TokenSecrets` keeps its shape, so the
-   callers change one type name.
+   `bootstrap/stores.rs` before anything can read a token. `TokenSecrets` gains `put_for_refresh` (a
+   default calling `put`), so the callers change one type name.
 4. **Migration on read, and a boot pass where the store may be read at boot.** A row does not exist
    for an account yet: read the `secret_store` entry, seal it into the row, read it back (the same
    `opens_with_key` check the signing-key pass uses), and only then delete the OS entry. The boot
@@ -76,25 +76,37 @@ said: never sync them.
    requested through `boot_key`, with the pending OS entries counted as plaintext rows, so a
    tokens-only machine gets the key under the same rule (Vault empty, platform allowed). Per-account
    failure leaves that OS entry untouched and does not stop the pass.
-5. **OS entry wins when both exist.** Only a later write (an older build running beside this one)
-   leaves an OS entry beside a sealed row, so it is the newer value. Before it may replace a sealed
-   row, the row must open (an unopenable sealed row is an error, never overwritten) and the new
-   value must seal and read back; only then is the OS entry deleted. An unopenable sealed row plus a
-   present OS entry never silently re-connects and never takes the OS entry over it.
+5. **A sealed row wins over an OS entry beside it.** After the migration an OS entry is only
+   left behind by a delete that failed (or written by an older build running beside this one). The
+   sealed row is the authority: a read of an account with a sealed row removes the OS entry (best
+   effort; the next read or the boot pass retries), and the boot pass removes a leftover OS entry
+   beside a sealed row that opens. A sealed row that does not open is fail-closed: the read is an
+   error and the OS entry is left untouched (never deleted, never used to overwrite the row). An OS
+   entry with no sealed row at all is the only migration source.
 6. **A rotated refresh token is never lost.** When a refresh rotates the refresh token, the new pair
    is sealed and read back before the new access token is used (`access_token_for` puts before it
-   returns). If the write fails (no key and the OS write also fails), the pair is kept in a
-   process-global pending map, its access token is used, the write is retried on the next read, and
-   a warning is logged; it never falls back to the previous refresh token.
-7. **Fail-closed.** A sealed row that does not open is an error, never "no token": the account reads
+   returns through `put_for_refresh`). A sealed-save database error falls through to the OS store and
+   the pending path like a `false` answer. If neither store takes the pair (no key and the OS write
+   also fails), the pair is kept in a process-global pending map (`Zeroizing`), its access token is
+   used, the write is retried on the next read (a pending pair is newer than both stores and is
+   checked first), and a warning is logged; it never falls back to the previous refresh token. The
+   connect flow's first write uses the strict `put`: when only memory took the pair it reports the
+   failure instead of a connected account that would be lost at restart.
+7. **A launch refresh is best effort, as before.** `resolve_account_secret` takes the token from
+   `access_token_for` (the sealed row is the only read). A refresh that fails for a reason other than
+   a refused grant (offline, a provider outage) logs and the stored access token is used; a grant the
+   provider refuses (reconnect-needed) is an error. Nothing reads the blob a second time.
+8. **Fail-closed.** A sealed row that does not open is an error, never "no token": the account reads
    as needing to be connected again, with the restore-the-Vault-key line. `seal::key(true)` must
    refuse while a sealed connector row exists: `seal_and_attach_token_index` counts them with
    `seal::note_sealed_data()` before any pass can make a key.
-8. **Transcript withholding.** A value read out of a sealed row is registered with
-   `transcript::withhold`, as the keychain reads were.
-9. **Deletion removes the row.** Account deletion (`cleanup_account_secrets`) and a successful
-   `revoke_before_delete` remove the sealed row, as they remove the OS entry; no orphan keeps a
-   secret.
+9. **Transcript withholding.** A value read out of a sealed row is registered with
+   `transcript::withhold`, as the keychain reads were; the token blob's access token, refresh token
+   and client secret (and a saved client's secret) are registered individually too, so a transcript
+   holding just one of them is withheld.
+10. **Deletion removes the row.** Account deletion (`cleanup_account_secrets`, the API's
+   `delete_secret`), the revoke flow and the cleanup path remove the sealed row independently of the
+   OS delete (a failed OS delete never leaves the sealed row behind); no orphan keeps a secret.
 
 ## 4. What changed
 
@@ -105,23 +117,30 @@ said: never sync them.
 - `srv/bootstrap/store_attach.rs`: a sealed connector secret sets `seal::note_sealed_data()` before
   the signing-key pass.
 - `srv/bootstrap/stores.rs`: attach the identity store, run the boot migration.
-- `identity/oauth_tokens.rs`: `ConnectorTokens` (OS entry wins, pending retry, sealed write with the
-  `secret_store` fallback), the sealed client functions, `delete_sealed_connector_token`, the boot
-  migration, and the revoke delete.
+- `identity/oauth_tokens.rs`: `ConnectorTokens` (sealed row wins, pending retry first, OS write
+  fallback, strict `put` vs `put_for_refresh`), `save_token` and its outcome, token-level
+  withholding, the sealed client functions, `delete_sealed_connector_token`, the boot migration, and
+  the revoke delete.
 - `identity/resolver/secret.rs`: an OAuth account's value comes from `access_token_for` (which reads
-  the sealed row), not from a second read of the blob.
+  the sealed row), not from a second read of the blob; a failed refresh that is not a reconnect falls
+  back to the stored access token, as the old launch path did.
 - `identity/cleanup.rs`, `srv/server/app_api/identity.rs`: an account's deletion removes the sealed
-  row beside its old OS entry.
+  row beside its old OS entry, independently of whether the OS delete succeeds.
+- `identity/oauth_tokens_tests.rs`: the ordering test (OS entry only → sealed + OS entry removed;
+  stale OS entry beside a sealed row → sealed wins, OS removed; pending pair → used and saved, OS
+  removed; unopenable sealed row + OS entry → error, OS entry untouched; access/refresh tokens
+  withheld individually).
 - `google_handlers`, `oauth_client`, `github_tokens`, `github_installs`, `identity_delete`: the one
   type name.
 
 ## 5. What breaks, and the limits
 
-- `resolve_account_secret` for an OAuth account no longer falls back to a stored access token when a
-  refresh fails: the refresh error becomes the resolution error.
 - An older build (or a rollback) reads only the OS entry. Once the pass deletes it, that build shows
   the account as not connected and the person re-connects. The OS entry is not kept to avoid it:
-  that would defeat the point. The same line as item 2's "no build older than this one".
+  that would defeat the point. And an older build running beside this one that writes the OS entry
+  after a sealed row exists is ignored: the sealed row wins and the OS entry is removed on the first
+  read (the older build's refreshed token is not used here; connect the account again in this build
+  to have one pair again).
 - The OS entry is deleted only after the sealed row reads back. A copy of the secret store, a keychain
   backup or a crash dump made before the pass can still hold the old blob; srv rewrites only what it
   writes.

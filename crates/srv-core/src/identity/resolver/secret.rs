@@ -45,8 +45,11 @@ pub fn resolve_secret(secret_ref: &SecretRef) -> Result<String, ResolverError> {
 /// into an agent's environment, so a launch after the expiry doesn't hand out a dead token. The
 /// token itself comes from the sealed connector store (or the OS store an older account still
 /// uses), never from a second read of a blob: `access_token_for` owns the refresh, the cache and
-/// the needs-reconnect status. Runs on the blocking thread the injection already uses; with no
-/// runtime (a test), `None` and the caller reads what it otherwise would.
+/// the needs-reconnect status. Best effort, as before: a refresh that fails for a reason other than
+/// a refused grant (offline, a provider outage) logs and the stored access token is used; a refused
+/// grant marks the account as needing to be reconnected and is an error. Runs on the blocking thread
+/// the injection already uses; with no runtime (a test), `None` and the caller reads what it
+/// otherwise would.
 fn oauth_access_token(
     account: &crate::backend::storage::store::IdentityAccount,
     id_store: &std::sync::Arc<Store>,
@@ -56,15 +59,34 @@ fn oauth_access_token(
         return None;
     }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return None };
-    let result = runtime.block_on(crate::identity::oauth_tokens::access_token_for(
-        &crate::identity::oauth_tokens::LiveHttp,
-        &crate::identity::oauth_tokens::ConnectorTokens,
-        id_store,
-        identity_store,
-        account,
-        Some(id_store),
-    ));
-    Some(result.map(|token| token.to_string()).map_err(ResolverError::KeychainError))
+    let result = runtime.block_on(async {
+        let refreshed = crate::identity::oauth_tokens::access_token_for(
+            &crate::identity::oauth_tokens::LiveHttp,
+            &crate::identity::oauth_tokens::ConnectorTokens,
+            id_store,
+            identity_store,
+            account,
+            Some(id_store),
+        )
+        .await;
+        match refreshed {
+            Ok(token) => Ok(token.to_string()),
+            // The grant is gone: the account has to be reconnected, so the launch is refused with it.
+            Err(e) if e.starts_with(crate::identity::oauth_tokens::RECONNECT_NEEDED) => Err(e),
+            Err(e) => {
+                use crate::identity::oauth_tokens::{ConnectorTokens, TokenSecrets};
+                match ConnectorTokens.get(&account.id).await {
+                    Ok(Some(raw)) => {
+                        tracing::info!(target: "identity", account_id = %account.id, error = %e, "identity.oauth: the token couldn't be refreshed before launch; using the stored one");
+                        Ok(crate::identity::oauth_tokens::bearer_value(raw.to_string()))
+                    }
+                    Ok(None) => Err(e),
+                    Err(store_err) => Err(format!("{e}; the stored token could not be read: {store_err}")),
+                }
+            }
+        }
+    });
+    Some(result.map_err(ResolverError::KeychainError))
 }
 
 /// [`resolve_secret`] for an account about to go into an agent's environment: an OAuth token is

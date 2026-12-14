@@ -277,8 +277,9 @@ async fn store_account(state: &AppState, account: &IdentityAccount, is_new: bool
 async fn delete_secret(account_id: &str) {
     let aid = account_id.to_string();
     let _ = tokio::task::spawn_blocking(move || {
-        crate::identity::secret_store::delete(&aid)?;
+        // Both copies go independently: a failed OS delete must not leave the sealed row behind.
         crate::identity::oauth_tokens::delete_sealed_connector_token(&aid);
+        crate::identity::secret_store::delete(&aid)?;
         Ok::<(), String>(())
     })
     .await;
