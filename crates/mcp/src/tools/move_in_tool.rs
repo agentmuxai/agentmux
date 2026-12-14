@@ -109,7 +109,7 @@ mod tests {
                 "blockId": "blk",
                 "planId": "p1",
                 "dream": true,
-                "user_instruction": "move my history in",
+                "userInstruction": "move my history in",
                 "reason": "folding old sessions"
             })
         );
