@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import { formatBytes } from "@/util/format-bytes";
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import "./move-in.scss";
 
 /** A store the srv side knows, with the paths it resolved to on this computer. */
@@ -158,6 +158,69 @@ type CreateResult = { ready: ReadyState; created: CreatedAgent[]; failed: Create
 /** What an undo removed, and what it left. */
 type UndoResult = { ready: ReadyState | null; removed: string[]; workspaces: string[]; notes: string[]; undone: boolean };
 
+/** What a memory pass is estimated to read and cost (§10, §12). */
+type DreamEstimate = {
+    sessions: number;
+    sessionsFound: number;
+    messages: number;
+    trustedBytes: number;
+    tokens: number;
+    passes: number;
+    costLowUsd: number | null;
+    costHighUsd: number | null;
+};
+
+/** One operation a memory pass proposes, as the panel shows it. */
+type DreamOp = { op: string; file: string; reason: string; flags: string[]; applied: boolean };
+
+/** What the checker said about a pass's operations. */
+type DreamChecks = { approved?: number; refused?: number; unchecked?: number };
+
+/** One created agent's dreaming job and its latest pass (§10). */
+type DreamJob = {
+    proposedId: string;
+    domainId: string;
+    agentName: string;
+    agentId: string;
+    workspace: string;
+    private: boolean;
+    sessions: number;
+    missingSessions: number;
+    estimate: DreamEstimate;
+    dreamId: string | null;
+    state: string;
+    holdReason: string;
+    error: string;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number | null;
+    capsHit: string[];
+    ops: DreamOp[];
+    checks: DreamChecks;
+    reason: string | null;
+    canRun: boolean;
+    canApply: boolean;
+    canRevert: boolean;
+};
+
+/** The Dreams route an estimate was priced at, and the jobs for the plan's created agents. */
+type Dreaming = {
+    version: number;
+    planId: string;
+    updatedMs: number;
+    route: { via: string; model: string; priced: boolean };
+    jobs: DreamJob[];
+};
+
+type DreamSkip = { proposedId: string; name: string; reason: string };
+type DreamStart = { dreaming: Dreaming | null; started: { proposedId: string; name: string; dreamId: string }[]; skipped: DreamSkip[] };
+
+/** A pass that is still running: the panel keeps refreshing while one is. */
+function dreamActive(job: DreamJob): boolean {
+    return job.state === "queued" || job.state === "running" || job.state === "checking";
+}
+
 /** The plan's team, built on first ask and then read back with the person's choices. */
 async function loadTeam(planId: string): Promise<TeamState> {
     const answer = await post<{ ok: true; team: TeamState }>("/api/v1/move-in/team", { planId });
@@ -196,15 +259,42 @@ async function post<T>(route: string, body: unknown): Promise<T> {
     return json as T;
 }
 
-/** A dry run over the chosen stores and folders. */
-async function startDryRun(tools: string[], folders: string[]): Promise<{ inventory: Inventory; plan: PlanPaths }> {
+/** A dry run over the chosen stores and folders, with whether a later step may use a model. */
+async function startDryRun(tools: string[], folders: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
     const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
         tools,
         extraFolders: folders,
         exclusions: [],
-        model: false,
+        model,
     });
     return { inventory: answer.inventory, plan: answer.plan };
+}
+
+/** The plan's dreaming jobs and their estimates; builds the record when it is not there yet. */
+async function loadDreaming(planId: string): Promise<Dreaming | null> {
+    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dreams", { planId });
+    return answer.dreaming ?? null;
+}
+
+/** The latest pass states from the read-only status route, for polling while a pass is running. */
+async function loadDreamingStatus(): Promise<Dreaming | null> {
+    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/status", {});
+    return answer.dreaming ?? null;
+}
+
+/** Queue memory passes for one created agent (or all, with an empty id). */
+async function startDreams(planId: string, proposedId: string): Promise<DreamStart> {
+    const answer = await post<{ ok: true; dreaming?: Dreaming | null; started?: DreamStart["started"]; skipped?: DreamSkip[] }>(
+        "/api/v1/move-in/dream",
+        { planId, proposedId },
+    );
+    return { dreaming: answer.dreaming ?? null, started: answer.started ?? [], skipped: answer.skipped ?? [] };
+}
+
+/** Apply, reject or undo one pass from the panel. */
+async function dreamAction(planId: string, proposedId: string, action: "apply" | "reject" | "revert"): Promise<Dreaming | null> {
+    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dream/action", { planId, proposedId, action });
+    return answer.dreaming ?? null;
 }
 
 /** The import of a plan's sessions. */
@@ -231,6 +321,7 @@ async function restoreLast(
     setDomains: (value: DomainState) => void,
     setTeam: (value: TeamState) => void,
     setReady: (value: ReadyState | null) => void,
+    setDreaming: (value: Dreaming | null) => void,
 ): Promise<void> {
     try {
         const last = await post<{
@@ -240,12 +331,14 @@ async function restoreLast(
             domains: DomainState | null;
             team: TeamState | null;
             ready: ReadyState | null;
+            dreaming?: Dreaming | null;
         }>("/api/v1/move-in/status", {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
         if (last.domains) setDomains(last.domains);
         if (last.team) setTeam(last.team);
         if (last.ready) setReady(last.ready);
+        if (last.dreaming) setDreaming(last.dreaming);
     } catch {
         // No last run is not an error.
     }
@@ -272,6 +365,8 @@ function ConsentPanel(props: {
     busy: boolean;
     loaded: boolean;
     canRun: boolean;
+    model: boolean;
+    onModel: (value: boolean) => void;
     onToggle: (id: string) => void;
     onDraft: (value: string) => void;
     onAddFolder: () => void;
@@ -343,6 +438,12 @@ function ConsentPanel(props: {
                 </For>
             </ul>
 
+            <label class="move-in-consent-model">
+                <input type="checkbox" checked={props.model} onChange={(e) => props.onModel(e.currentTarget.checked)} />
+                {t("moveIn.consent.model")}
+            </label>
+            <p class="move-in-muted">{t("moveIn.consent.modelHint")}</p>
+
             <div class="move-in-actions">
                 <Button tone="accent" pending="lock" disabled={props.busy || !props.canRun} onClick={props.onRun}>
                     {props.busy ? t("moveIn.reading") : t("moveIn.run")}
@@ -362,6 +463,7 @@ function InventoryPanel(props: {
     domains: ReturnType<typeof useDomains>;
     team: ReturnType<typeof useTeam>;
     ready: ReturnType<typeof useReady>;
+    dreaming: ReturnType<typeof useDreaming>;
     onImport: () => void;
     onAgain: () => void;
 }): JSX.Element {
@@ -412,6 +514,9 @@ function InventoryPanel(props: {
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
                 <ReadyPanel team={props.team} ready={props.ready} />
+            </Show>
+            <Show when={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}>
+                <DreamingPanel dreaming={props.dreaming} />
             </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
@@ -548,12 +653,101 @@ function useReady(planId: () => string, setError: (value: string | null) => void
     return { state, setState, busy, failed, confirming, setConfirming, undoResult, make, undo, open };
 }
 
+/** The dreaming step's state and its calls: estimate, start a pass, apply or undo it, and keep polling while one
+ *  is running so the person watches progress. */
+function useDreaming(planId: () => string, setError: (value: string | null) => void) {
+    const [state, setState] = createSignal<Dreaming | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function stop() {
+        if (timer) {
+            clearTimeout(timer);
+            timer = undefined;
+        }
+    }
+    const active = () => (state()?.jobs ?? []).some(dreamActive);
+    function schedule() {
+        stop();
+        if (!active()) return;
+        timer = setTimeout(() => {
+            void refresh();
+        }, 1500);
+    }
+    async function refresh() {
+        try {
+            const dreaming = await loadDreamingStatus();
+            if (dreaming) setState(dreaming);
+            schedule();
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        }
+    }
+    /** Build (or refresh) the estimate once, when the plan has created agents and no dreaming record was read. */
+    async function ensure() {
+        if (!planId()) return;
+        try {
+            const dreaming = await loadDreaming(planId());
+            if (dreaming) setState(dreaming);
+            schedule();
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+        }
+    }
+    onCleanup(stop);
+    const start = async (proposedId: string) => {
+        const answer = await settling(setBusy, setError, () => startDreams(planId(), proposedId));
+        if (!answer) return;
+        if (answer.dreaming) setState(answer.dreaming);
+        if (answer.skipped.length > 0) setError(answer.skipped.map((skip) => `${skip.name}: ${skip.reason}`).join("; "));
+        schedule();
+    };
+    const act = async (proposedId: string, action: "apply" | "reject" | "revert") => {
+        const dreaming = await settling(setBusy, setError, () => dreamAction(planId(), proposedId, action));
+        if (dreaming !== undefined) {
+            if (dreaming) setState(dreaming);
+            schedule();
+        }
+    };
+    const reset = () => {
+        stop();
+        setState(null);
+    };
+    return { state, setState, busy, refresh, ensure, start, act, reset };
+}
+
+/** Load the stores this computer has; every store found is checked to start, a missing one is listed unchecked. */
+async function loadStores(
+    onStores: (list: StoreRow[]) => void,
+    onChosen: (ids: Set<string>) => void,
+    setError: (value: string | null) => void,
+): Promise<void> {
+    try {
+        const answer = await post<{ ok: true; stores: StoreRow[] }>("/api/v1/move-in/stores", {});
+        onStores(answer.stores);
+        onChosen(new Set(answer.stores.filter((s) => s.found || s.repoLevel).map((s) => s.id)));
+    } catch (e) {
+        setError(String(e instanceof Error ? e.message : e));
+    }
+}
+
+/** Toggle one store in the checked set, as a new set so the signal updates. */
+function toggleChosen(
+    chosen: () => Set<string>,
+    setChosen: (value: Set<string>) => void,
+    id: string,
+): void {
+    const next = new Set(chosen());
+    next.has(id) ? next.delete(id) : next.add(id);
+    setChosen(next);
+}
+
 /** The panel's state and the calls it makes: the stores, the last run, and a new one. */
 function usePanel(ctx: PaneTabHostContext) {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
     const [chosen, setChosen] = createSignal<Set<string>>(new Set());
     const [folders, setFolders] = createSignal<string[]>([]);
     const [folderDraft, setFolderDraft] = createSignal("");
+    const [model, setModel] = createSignal(false);
     const [inventory, setInventory] = createSignal<Inventory | null>(null);
     const [plan, setPlan] = createSignal<PlanPaths | null>(null);
     const [busy, setBusy] = createSignal(false);
@@ -564,29 +758,24 @@ function usePanel(ctx: PaneTabHostContext) {
     const domains = useDomains(() => inventory()?.planId ?? "", setError);
     const team = useTeam(() => inventory()?.planId ?? "", setError);
     const ready = useReady(() => inventory()?.planId ?? "", setError);
+    const dreaming = useDreaming(() => inventory()?.planId ?? "", setError);
 
     onMount(() => {
         void (async () => {
-            try {
-                const answer = await post<{ ok: true; stores: StoreRow[] }>("/api/v1/move-in/stores", {});
-                setStores(answer.stores);
-                // Every store this computer has is checked to start; a missing one is listed unchecked.
-                setChosen(new Set(answer.stores.filter((s) => s.found || s.repoLevel).map((s) => s.id)));
-            } catch (e) {
-                setError(String(e instanceof Error ? e.message : e));
-            }
+            await loadStores(setStores, setChosen, setError);
             // A panel opened after a dry run shows that run rather than an empty form.
-            await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState);
+            await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState);
             setLoaded(true);
         })();
         ctx.setMeta({ "move-in:step": 1 }).catch(() => {});
     });
 
-    const toggle = (id: string) => {
-        const next = new Set(chosen());
-        next.has(id) ? next.delete(id) : next.add(id);
-        setChosen(next);
-    };
+    // A newly created team gets its dreaming jobs built (the estimate) when the panel has not read them yet.
+    createEffect(() => {
+        if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.ensure();
+    });
+
+    const toggle = (id: string) => toggleChosen(chosen, setChosen, id);
 
     const addFolder = () => {
         const path = folderDraft().trim();
@@ -596,7 +785,7 @@ function usePanel(ctx: PaneTabHostContext) {
     };
 
     const run = async () => {
-        const answer = await settling(setBusy, setError, () => startDryRun([...chosen()], folders()));
+        const answer = await settling(setBusy, setError, () => startDryRun([...chosen()], folders(), model()));
         if (!answer) return;
         setInventory(answer.inventory);
         setPlan(answer.plan);
@@ -604,6 +793,7 @@ function usePanel(ctx: PaneTabHostContext) {
         domains.setState(null);
         team.setState(null);
         ready.setState(null);
+        dreaming.reset();
     };
 
     const importAll = async () => {
@@ -618,6 +808,7 @@ function usePanel(ctx: PaneTabHostContext) {
         domains.setState(null);
         team.setState(null);
         ready.setState(null);
+        dreaming.reset();
     };
 
     return {
@@ -627,6 +818,8 @@ function usePanel(ctx: PaneTabHostContext) {
         setFolders,
         folderDraft,
         setFolderDraft,
+        model,
+        setModel,
         inventory,
         plan,
         busy,
@@ -638,6 +831,7 @@ function usePanel(ctx: PaneTabHostContext) {
         domains,
         team,
         ready,
+        dreaming,
         toggle,
         addFolder,
         run,
@@ -921,6 +1115,206 @@ function ReadyPanel(props: { team: ReturnType<typeof useTeam>; ready: ReturnType
     );
 }
 
+/** The tag tone for a dreaming pass state: done, waiting/running, or needs a look. */
+function dreamTone(state: string): "ok" | "warn" | "neutral" {
+    if (state === "applied" || state === "partly_applied") return "ok";
+    if (state === "ready" || state === "queued" || state === "running" || state === "checking") return "warn";
+    return "neutral";
+}
+
+/** The dreaming step (§10, §14 step 6): the estimate per agent, starting a pass, its result, and undo. */
+function DreamingPanel(props: { dreaming: ReturnType<typeof useDreaming> }): JSX.Element {
+    const jobs = () => props.dreaming.state()?.jobs ?? [];
+    const active = () => jobs().some(dreamActive);
+    const route = () => props.dreaming.state()?.route;
+    return (
+        <div class="move-in-dreams">
+            <h2>{t("moveIn.dream.title")}</h2>
+            <p class="move-in-muted">{t("moveIn.dream.hint")}</p>
+            <Show when={route()}>
+                {(r) => (
+                    <p class="move-in-muted">
+                        {t("moveIn.dream.route", {
+                            model: r().model,
+                            via: t(r().via === "bedrock" ? "moveIn.dream.viaBedrock" : "moveIn.dream.viaPlan"),
+                        })}
+                    </p>
+                )}
+            </Show>
+            <Show when={jobs().length > 0}>
+                <div class="move-in-actions">
+                    <Button
+                        tone="accent"
+                        pending="lock"
+                        disabled={props.dreaming.busy() || active() || !jobs().some((job) => job.canRun)}
+                        onClick={() => props.dreaming.start("")}
+                    >
+                        {active() ? t("moveIn.dream.running") : t("moveIn.dream.runAll")}
+                    </Button>
+                </div>
+                <ul class="move-in-dream-jobs">
+                    <For each={jobs()}>{(job) => <DreamJobRow job={job} dreaming={props.dreaming} />}</For>
+                </ul>
+            </Show>
+        </div>
+    );
+}
+
+/** What a pass proposed, its check counts, and why it is held or failed. */
+function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
+    const detail = () => {
+        if (props.job.holdReason) return props.job.holdReason;
+        if (props.job.error) return props.job.error;
+        if (props.job.reason && props.job.state === "idle") return props.job.reason;
+        return "";
+    };
+    const checkTotal = () => (props.job.checks.approved ?? 0) + (props.job.checks.refused ?? 0) + (props.job.checks.unchecked ?? 0);
+    return (
+        <>
+            <Show when={detail()}>
+                <p class="move-in-dream-detail">{detail()}</p>
+            </Show>
+            <Show when={checkTotal() > 0}>
+                <span class="move-in-muted">
+                    {t("moveIn.dream.checks", {
+                        approved: String(props.job.checks.approved ?? 0),
+                        refused: String(props.job.checks.refused ?? 0),
+                        unchecked: String(props.job.checks.unchecked ?? 0),
+                    })}
+                </span>
+            </Show>
+            <Show when={props.job.ops.length > 0}>
+                <details class="move-in-problems">
+                    <summary>
+                        {t("moveIn.dream.ops", {
+                            count: String(props.job.ops.length),
+                            applied: String(props.job.ops.filter((op) => op.applied).length),
+                        })}
+                    </summary>
+                    <ul>
+                        <For each={props.job.ops}>
+                            {(op) => (
+                                <li>
+                                    <span class="move-in-path">
+                                        {op.op} {op.file}
+                                    </span>
+                                    {" — "}
+                                    {op.reason}
+                                    <Show when={op.applied}>
+                                        {" "}
+                                        <Tag tone="ok">{t("moveIn.dream.applied")}</Tag>
+                                    </Show>
+                                </li>
+                            )}
+                        </For>
+                    </ul>
+                </details>
+            </Show>
+        </>
+    );
+}
+
+/** The state's dictionary key: a Dreams state `partly_applied` becomes `partly-applied` (keys allow no underscore). */
+function dreamStateKey(state: string): string {
+    return "moveIn.dream.state." + state.replace(/_/g, "-");
+}
+
+/** A small icon so a pass state reads without relying on the tag's colour alone, in every theme. */
+function dreamIcon(state: string): string | undefined {
+    switch (state) {
+        case "applied":
+        case "partly_applied":
+            return "circle-check";
+        case "ready":
+            return "hourglass-half";
+        case "queued":
+            return "clock";
+        case "running":
+        case "checking":
+            return "spinner";
+        case "refused":
+            return "ban";
+        case "rejected":
+            return "xmark";
+        case "reverted":
+            return "rotate-left";
+        case "held":
+            return "pause";
+        case "failed":
+            return "triangle-exclamation";
+        default:
+            return undefined;
+    }
+}
+
+/** One agent's memory pass: its estimate, state, what it wrote, and the buttons. */
+function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDreaming> }): JSX.Element {
+    const est = () => props.job.estimate;
+    const cost = () => {
+        const e = est();
+        if (e.costLowUsd == null || e.costHighUsd == null) return "";
+        return t("moveIn.dream.cost", { low: e.costLowUsd.toFixed(2), high: e.costHighUsd.toFixed(2) });
+    };
+    return (
+        <li classList={{ "move-in-dream-job": true, "move-in-dream-job-private": props.job.private }}>
+            <div class="move-in-dream-head">
+                <span class="move-in-created-name">{props.job.agentName}</span>
+                <Tag tone={dreamTone(props.job.state)} icon={dreamIcon(props.job.state)}>
+                    {t(dreamStateKey(props.job.state))}
+                </Tag>
+                <span class="move-in-muted">
+                    {t("moveIn.dream.evidence", {
+                        found: String(est().sessionsFound),
+                        total: String(est().sessions),
+                        tokens: String(est().tokens),
+                        passes: String(est().passes),
+                    })}
+                </span>
+                <Show when={props.job.missingSessions > 0}>
+                    <span class="move-in-muted">{t("moveIn.dream.missing", { count: String(props.job.missingSessions) })}</span>
+                </Show>
+                <Show when={cost()}>
+                    <span class="move-in-muted">{cost()}</span>
+                </Show>
+            </div>
+            <DreamJobDetail job={props.job} />
+            <div class="move-in-actions">
+                <Button
+                    disabled={props.dreaming.busy() || !props.job.canRun}
+                    onClick={() => props.dreaming.start(props.job.proposedId)}
+                >
+                    {t("moveIn.dream.run")}
+                </Button>
+                <Show when={props.job.canApply}>
+                    <Button
+                        tone="accent"
+                        disabled={props.dreaming.busy()}
+                        onClick={() => props.dreaming.act(props.job.proposedId, "apply")}
+                    >
+                        {t("moveIn.dream.apply")}
+                    </Button>
+                    <Button
+                        tone="quiet"
+                        disabled={props.dreaming.busy()}
+                        onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
+                    >
+                        {t("moveIn.dream.reject")}
+                    </Button>
+                </Show>
+                <Show when={props.job.canRevert}>
+                    <Button
+                        tone="danger"
+                        disabled={props.dreaming.busy()}
+                        onClick={() => props.dreaming.act(props.job.proposedId, "revert")}
+                    >
+                        {t("moveIn.dream.revert")}
+                    </Button>
+                </Show>
+            </div>
+        </li>
+    );
+}
+
 /** One proposed agent: the chosen name, the evidence, and whether the person wants it. */
 function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Promise<boolean> }): JSX.Element {
     const [name, setName] = createSignal(props.agent.name);
@@ -1008,6 +1402,8 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     busy={panel.busy()}
                     loaded={panel.loaded()}
                     canRun={panel.canRun()}
+                    model={panel.model()}
+                    onModel={panel.setModel}
                     onToggle={panel.toggle}
                     onDraft={panel.setFolderDraft}
                     onAddFolder={panel.addFolder}
@@ -1026,6 +1422,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                         domains={panel.domains}
                         team={panel.team}
                         ready={panel.ready}
+                        dreaming={panel.dreaming}
                         onImport={() => void panel.importAll()}
                         onAgain={panel.reset}
                     />

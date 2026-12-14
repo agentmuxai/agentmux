@@ -90,11 +90,16 @@ pub struct Withheld {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub tool: String,
+    /// The safe session id used in the stored path (`import/<sid>/…`).
     pub session_id: String,
     pub content_hash: String,
     pub zone: String,
     pub name: String,
     pub bytes: u64,
+    /// The session id the source tool wrote, which a domain's session reference names. Empty in checkpoints
+    /// written before this field existed.
+    #[serde(default)]
+    pub source_session_id: String,
 }
 
 /// A plan's import record: what is already in the store, so a re-run does not read the sources again for
@@ -306,6 +311,7 @@ fn ingest_session(
             zone,
             name,
             bytes: bytes.len() as u64,
+            source_session_id: session.session_id.clone(),
         });
         return Ok(Outcome::Skipped);
     }
@@ -317,6 +323,7 @@ fn ingest_session(
         zone,
         name,
         bytes: bytes.len() as u64,
+        source_session_id: session.session_id.clone(),
     });
     Ok(Outcome::Imported(bytes.len() as u64))
 }
@@ -399,6 +406,16 @@ fn hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
+}
+
+/// The checkpoint a plan's import wrote, or an empty book when this plan has not imported yet.
+pub fn read_checkpoint(data_dir: &Path, plan_id: &str) -> Result<CheckpointBook, String> {
+    let dir = plan::plan_dir(data_dir, plan_id);
+    let mut book = load(&dir)?;
+    if book.plan_id.is_empty() {
+        book.plan_id = plan_id.to_string();
+    }
+    Ok(book)
 }
 
 /// The plan's checkpoint, or an empty book when this is its first run.

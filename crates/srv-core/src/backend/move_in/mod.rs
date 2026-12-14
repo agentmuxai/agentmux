@@ -8,6 +8,7 @@
 pub mod canonical;
 pub mod create;
 pub mod domains;
+pub mod dream;
 pub mod ingest;
 pub mod inventory;
 pub mod parsers;

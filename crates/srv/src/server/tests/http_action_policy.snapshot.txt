@@ -185,6 +185,9 @@ POST /api/v1/host/widget_approval	Plumbing
 POST /api/v1/move-in/create	Always
 POST /api/v1/move-in/domains	Always
 POST /api/v1/move-in/domains/edit	Always
+POST /api/v1/move-in/dream	Always
+POST /api/v1/move-in/dream/action	Always
+POST /api/v1/move-in/dreams	Always
 POST /api/v1/move-in/ingest	Always
 POST /api/v1/move-in/inventory	Always
 POST /api/v1/move-in/status	Never

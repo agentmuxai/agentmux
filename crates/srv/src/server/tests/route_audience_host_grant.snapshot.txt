@@ -276,6 +276,9 @@
 /api/v1/move-in/create	open
 /api/v1/move-in/domains	open
 /api/v1/move-in/domains/edit	open
+/api/v1/move-in/dream	open
+/api/v1/move-in/dream/action	open
+/api/v1/move-in/dreams	open
 /api/v1/move-in/ingest	open
 /api/v1/move-in/inventory	open
 /api/v1/move-in/more	open
