@@ -29,6 +29,8 @@ pub struct Waits {
     pub new_start: Duration,
     pub old_start: Duration,
     pub poll: Duration,
+    /// How often a start that has not been answered is asked for again ([`Host::start_again`]).
+    pub retry: Duration,
 }
 
 impl Waits {
@@ -37,6 +39,7 @@ impl Waits {
         new_start: Duration::from_secs(300),
         old_start: Duration::from_secs(120),
         poll: Duration::from_millis(500),
+        retry: Duration::from_secs(5),
     };
 }
 
@@ -46,6 +49,10 @@ pub trait Host {
     fn server_running(&self, plan: &Plan) -> bool;
     /// Start the server the way the install is started, from whatever `current` leads to now.
     fn restart(&self, plan: &Plan) -> Result<(), String>;
+    /// Ask again for the start `restart` asked for, while nothing has answered. A logon task that is still ending when it is
+    /// asked to run drops the request (its policy runs one instance at a time), so the one request is not enough. Asking when
+    /// the server is already starting changes nothing. Only the task needs it: the other starters keep their request.
+    fn start_again(&self, _plan: &Plan) {}
     /// End the server that is running (the new one, when it did not come up), at once if it will not leave.
     fn stop_server(&self, plan: &Plan) -> Result<(), String>;
     /// The version of the server that answers `/health` on the plan's port, when one does.
@@ -210,6 +217,22 @@ fn wait_until(host: &dyn Host, limit: Duration, poll: Duration, mut ready: impl 
     }
 }
 
+/// Wait for `version` to answer, for at most `limit`, asking for the start again every `waits.retry` until it does.
+fn wait_for_version(host: &dyn Host, plan: &Plan, waits: &Waits, limit: Duration, version: &str) -> bool {
+    let mut since_asked = Duration::ZERO;
+    wait_until(host, limit, waits.poll, || {
+        if host.serving(plan).as_deref() == Some(version) {
+            return true;
+        }
+        since_asked += waits.poll;
+        if since_asked >= waits.retry {
+            since_asked = Duration::ZERO;
+            host.start_again(plan);
+        }
+        false
+    })
+}
+
 /// The sequence: wait for the server to leave, switch, restart, watch, and roll back when the new version does not
 /// answer. Nothing here is skipped when a step fails: a server that was stopped is always started again.
 pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&str)) -> Report {
@@ -258,7 +281,7 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
         Err(e) => Some(format!("{} could not be started: {e}", plan.to)),
         Ok(()) => {
             log("waiting for the new version to answer");
-            let up = wait_until(host, waits.new_start, waits.poll, || host.serving(plan).as_deref() == Some(plan.to.as_str()));
+            let up = wait_for_version(host, plan, waits, waits.new_start, &plan.to);
             (!up).then(|| format!("{} did not answer within {} seconds", plan.to, waits.new_start.as_secs()))
         }
     };
@@ -276,7 +299,7 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
     }
     restore_previous();
     let back = host.restart(plan).is_ok()
-        && wait_until(host, waits.old_start, waits.poll, || host.serving(plan).as_deref() == Some(plan.from.as_str()));
+        && wait_for_version(host, plan, waits, waits.old_start, &plan.from);
     if back {
         report(Outcome::RolledBack, Some(why), host)
     } else {
@@ -331,6 +354,14 @@ impl Host for RealHost<'_> {
                 let child = cmd.spawn().map_err(|e| format!("cannot run it: {e}"))?;
                 *self.launched.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
                 Ok(())
+            }
+        }
+    }
+
+    fn start_again(&self, plan: &Plan) {
+        if plan.starter == Starter::Task {
+            if let Ok(home) = super::user_home() {
+                let _ = super::service::control(&home, &plan.channel, "start");
             }
         }
     }
@@ -533,6 +564,9 @@ mod tests {
         /// `stop_server` ends the old server (what it does for a real one) unless this is set.
         cannot_be_ended: bool,
         ended: Cell<bool>,
+        /// The first start is dropped, as a task that is still ending drops it: the version answers only after `start_again`.
+        first_start_dropped: bool,
+        asked_again: Cell<u32>,
     }
 
     impl Fake {
@@ -548,6 +582,8 @@ mod tests {
                 restart_fails: false,
                 cannot_be_ended: false,
                 ended: Cell::new(false),
+                first_start_dropped: false,
+                asked_again: Cell::new(0),
             }
         }
     }
@@ -564,8 +600,13 @@ mod tests {
             if self.restart_fails && now == "0.60.55" {
                 return Err("no unit".to_string());
             }
-            *self.up.borrow_mut() = self.answers.contains(&now.as_str()).then_some(now);
+            *self.up.borrow_mut() = (!self.first_start_dropped && self.answers.contains(&now.as_str())).then_some(now);
             Ok(())
+        }
+        fn start_again(&self, _: &Plan) {
+            self.asked_again.set(self.asked_again.get() + 1);
+            let now = current_target(&self.base).unwrap_or_default();
+            *self.up.borrow_mut() = self.answers.contains(&now.as_str()).then_some(now);
         }
         fn stop_server(&self, _: &Plan) -> Result<(), String> {
             self.stopped.set(self.stopped.get() + 1);
@@ -590,6 +631,7 @@ mod tests {
         new_start: Duration::from_secs(10),
         old_start: Duration::from_secs(10),
         poll: Duration::from_secs(1),
+        retry: Duration::from_secs(3),
     };
 
     /// An install: `<base>/<version>/bin/agentmux` for each version, and `current` leading to `from`.
@@ -670,6 +712,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(base.join(UPGRADE_DIR).join(PREVIOUS_FILE)).unwrap(), "0.60.54");
         assert_eq!(host.restarts.borrow().as_slice(), ["0.60.55"], "started once, from the new folder");
         assert_eq!(host.stopped.get(), 0);
+    }
+
+    #[test]
+    fn a_start_that_was_dropped_is_asked_for_again_until_the_new_version_answers() {
+        let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        let mut host = Fake::new(&base, &["0.60.55"]);
+        host.first_start_dropped = true;
+        let report = apply(&plan(&base, "0.60.54", "0.60.55"), &host, &WAITS, &mut quiet());
+        assert_eq!((report.outcome, report.reason), (Outcome::Ok, None));
+        assert_eq!(current_target(&base).as_deref(), Some("0.60.55"));
+        assert_eq!(host.restarts.borrow().as_slice(), ["0.60.55"]);
+        assert_eq!(host.asked_again.get(), 1, "asked once more, at the first retry");
+        assert_eq!(host.stopped.get(), 0);
+    }
+
+    #[test]
+    fn a_new_version_that_answers_at_once_is_not_asked_for_again() {
+        let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        let host = Fake::new(&base, &["0.60.55"]);
+        apply(&plan(&base, "0.60.54", "0.60.55"), &host, &WAITS, &mut quiet());
+        assert_eq!(host.asked_again.get(), 0);
     }
 
     #[test]
