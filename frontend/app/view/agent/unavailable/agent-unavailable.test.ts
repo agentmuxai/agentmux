@@ -111,6 +111,28 @@ describe("resolveUnavailable: precedence", () => {
         expect(refused?.title).toBe("The model route refused the request");
     });
 
+    it("an account the provider refuses is its own state: the fix is the admin's or another account, never a sign-in", () => {
+        const noLicense = resolveUnavailable(
+            facts({
+                failure: { code: "account_refused", title: "No Antigravity license for this account", turnAttempted: true, at: NOW, detail: "ask the admin" },
+                verdict: "active",
+                canAddAccount: true,
+            })
+        );
+        expect(noLicense?.kind).toBe("account_refused");
+        expect(noLicense?.title).toBe("No Antigravity license");
+        expect(noLicense?.sentence).toContain("Gemini Enterprise license");
+        expect(noLicense?.primary).toBe("add_account");
+        expect(noLicense?.primary).not.toBe("sign_in_again");
+        expect(noLicense?.secondaries).not.toContain("sign_in_again");
+
+        const notEligible = resolveUnavailable(
+            facts({ failure: { code: "account_refused", title: "This account is not eligible for Antigravity", turnAttempted: true, at: NOW }, verdict: "active", canAddAccount: false })
+        );
+        expect(notEligible?.title).toBe("Account not eligible");
+        expect(notEligible?.primary).toBe("open_accounts");
+    });
+
     it("an account cause is one of no account, expired, or signed out", () => {
         const auth = { code: "auth" as const, turnAttempted: true, at: NOW };
         // A real turn's 401 is a refused sign-in, whether or not an identity account is linked.
@@ -343,6 +365,7 @@ describe("the small pure pieces", () => {
         expect(isAbsorbedFailure("auth")).toBe(true);
         expect(isAbsorbedFailure("usage_limit")).toBe(true);
         expect(isAbsorbedFailure("route_refused")).toBe(true);
+        expect(isAbsorbedFailure("account_refused")).toBe(true);
         expect(isAbsorbedFailure("network")).toBe(false);
         expect(isAbsorbedFailure(undefined)).toBe(false);
     });
