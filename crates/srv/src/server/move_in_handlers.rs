@@ -265,8 +265,8 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // The shared transcript store is the one agent history is read from; the per-channel store is only a
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let _import = IMPORT_LOCK.lock().await;
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let _import = IMPORT_LOCK.blocking_lock();
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
         } else {
