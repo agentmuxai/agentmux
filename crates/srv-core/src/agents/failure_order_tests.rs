@@ -46,6 +46,22 @@ fn a_quota_refusal_with_an_auth_word_beside_it_is_still_a_usage_limit() {
 }
 
 #[test]
+fn an_account_the_provider_refuses_is_named_and_never_a_sign_out() {
+    let none = "You do not have a valid license of this product. Please contact your administrator to request a license.";
+    for stderr in [none.to_string(), format!("401 unauthorized: {none}")] {
+        let f = classify(Some(1), None, &stderr, None);
+        assert_eq!((f.code, f.title.as_str()), (FailureClass::AccountRefused, ACCOUNT_NO_LICENSE_TITLE), "{stderr}");
+        assert!(!f.retryable && f.detail.contains("admin"), "{stderr}");
+    }
+    for stderr in ["Eligibility check failed: your current account is not eligible for Antigravity", "Sorry, this account is ineligible"] {
+        let f = classify(Some(1), None, stderr, None);
+        assert_eq!((f.code, f.title.as_str()), (FailureClass::AccountRefused, ACCOUNT_NOT_ELIGIBLE_TITLE), "{stderr}");
+    }
+    // A plain rejected sign-in keeps its class.
+    assert_eq!(class_of("401 Unauthorized"), FailureClass::Auth);
+}
+
+#[test]
 fn a_signal_or_a_turn_cap_frame_wins_over_whatever_the_text_says() {
     let killed = classify(Some(1), Some(9), "Rate limited · overloaded · 401", None);
     assert_eq!(killed.code, FailureClass::Killed);
