@@ -13,7 +13,7 @@
 const CLOUD_NAMES = ["AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION"] as const;
 
 /** The variables that name a sign-in route by hand (srv's `agy_signin::chosen_by_hand`): a Gemini API key, Google Cloud credentials, a project. */
-const ROUTE_NAMES = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"];
+const ROUTE_NAMES = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 /**
  * Whether the agent's launch environment (the pane's `cmd:env`: an object of strings, or a JSON string of one) names a route by

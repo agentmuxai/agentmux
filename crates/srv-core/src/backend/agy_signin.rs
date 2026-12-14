@@ -102,9 +102,9 @@ pub fn is_agy_cli(cli_path: &str) -> bool {
     Path::new(cli_path).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("agy"))
 }
 
-/// The person chose how this agent signs in: a Gemini API key, `AGY_ADC_AUTH` or a Google Cloud project in its environment.
+/// The person chose how this agent signs in: a Gemini API key, `AGY_ADC_AUTH`, a Google Cloud project or a Vertex service account (`agy_vertex`) in its environment.
 pub fn chosen_by_hand(env: &HashMap<String, String>) -> bool {
-    ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT"].iter().any(|k| env.get(*k).is_some_and(|v| !v.trim().is_empty()))
+    ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"].iter().any(|k| env.get(*k).is_some_and(|v| !v.trim().is_empty()))
 }
 
 /// The variables the launch gives an agent on Google Cloud's credentials (AgentMux's own: they are never written to the agent's
@@ -325,6 +325,7 @@ mod tests {
         assert!(chosen_by_hand(&env(&[("GEMINI_API_KEY", "vault:k")])));
         assert!(chosen_by_hand(&env(&[("AGY_ADC_AUTH", "true")])));
         assert!(chosen_by_hand(&env(&[("GOOGLE_CLOUD_PROJECT", "p")])));
+        assert!(chosen_by_hand(&env(&[("AGY_VERTEX_CREDENTIALS_ENTRY", "vault:sa")])));
         assert!(!chosen_by_hand(&env(&[("GOOGLE_CLOUD_LOCATION", "global"), ("GEMINI_API_KEY", " ")])), "a location alone, or an empty key, is no choice");
         assert!(!chosen_by_hand(&env(&[])));
     }

@@ -146,14 +146,14 @@ pub(crate) fn without_cost_estimate(line: &str) -> Option<String> {
 }
 
 /// The agent a spawn is for, as the endpoint step needs it.
-pub(super) struct Who {
-    pub(super) id: String,
-    pub(super) slug: String,
+pub(crate) struct Who {
+    pub(crate) id: String,
+    pub(crate) slug: String,
     /// The agent runs in a container.
-    pub(super) container: bool,
+    pub(crate) container: bool,
 }
 
-pub(super) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
+pub(crate) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
     let instance = mstore.instance_get_active_for_block(block_id).ok().flatten()?;
     let def = mstore.agent_def_get(&instance.definition_id).ok().flatten()?;
     let container = def.runtime().is_container();
