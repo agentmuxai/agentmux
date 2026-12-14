@@ -15,9 +15,12 @@
 //! barrier between programs running as the same user: they can ask the same service to open it.
 //!
 //! **Usable** means `systemd-creds` is on the path, its systemd is 256 or later (the release that added `--user`), and a
-//! round trip of a random test value works: the self-test is the gate, not the version. Otherwise the store stays plain
-//! files, and says why. There is no silent change either way: a store that holds sealed files and cannot open them
-//! reports it, and never falls back to anything else.
+//! round trip of a random test value works: the self-test is the gate, not the version. Where it is not usable, the file
+//! store seals each entry with the Vault key instead (see [`vault_seal`]), from the moment the key is read; only the
+//! Vault key's own file stays plain, because it is what opens the others. **The limit, plainly:** that file sits in the
+//! same folder, so no single entry can be read on its own, but a copy of the whole secrets folder is enough to open them,
+//! exactly to the protection of the folder's `0700`/`0600`. There is no silent change either way: a store that holds
+//! sealed files and cannot open them reports it, and never falls back to anything else.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -144,7 +147,9 @@ impl Sealing {
     pub fn summary(&self) -> String {
         match self {
             Sealing::Sealed => "secrets: sealed by systemd-creds".to_string(),
-            Sealing::Plain(why) => format!("secrets: plain files (systemd-creds not usable: {why})"),
+            Sealing::Plain(why) => {
+                format!("secrets: systemd-creds not usable ({why}); entries are sealed with the Vault key once it is read")
+            }
         }
     }
 }
@@ -213,6 +218,43 @@ pub fn open(creds: &dyn Creds, name: &str, bytes: Vec<u8>) -> Result<Zeroizing<S
         .decrypt(name, sealed)
         .map_err(|e| format!("secret store read failed: this entry is sealed by systemd-creds and cannot be opened here: {e}"))?;
     String::from_utf8(plain.to_vec()).map(Zeroizing::new).map_err(|_| "secret store read failed: the entry is not valid UTF-8".to_string())
+}
+
+/// The first line of a file the Vault key sealed: the fallback where `systemd-creds` is not usable, so a headless
+/// file store holds no plain entry once the key is readable.
+pub const VAULT_MARKER: &[u8] = b"agentmux-sealed-vault-v1\n";
+
+/// The bytes of a file sealed with the Vault key, bound to `name` (its file name, so a sealed file copied under
+/// another name does not open).
+pub fn vault_seal(key: &crate::backend::vault::seal::Key, name: &str, secret: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let parts = crate::backend::vault::seal::Parts(std::collections::BTreeMap::from([("value".to_string(), secret.to_string())]));
+    let sealed = crate::backend::vault::seal::seal(key, &format!("secret-store:{name}"), &parts)
+        .map_err(|e| format!("secret store write failed: could not seal the entry with the Vault key: {e}"))?;
+    let mut bytes = VAULT_MARKER.to_vec();
+    bytes.extend_from_slice(base64::engine::general_purpose::STANDARD.encode(sealed).as_bytes());
+    Ok(bytes)
+}
+
+/// The value in a file the Vault key sealed. A key that cannot be read is an error, never read as plain text.
+pub fn vault_open(name: &str, bytes: Vec<u8>) -> Result<Zeroizing<String>, String> {
+    use base64::Engine as _;
+    let sealed = bytes
+        .strip_prefix(VAULT_MARKER)
+        .ok_or_else(|| "secret store read failed: this entry is not sealed with the Vault key".to_string())?;
+    let sealed = base64::engine::general_purpose::STANDARD
+        .decode(sealed)
+        .map_err(|_| "secret store read failed: the sealed entry is damaged".to_string())?;
+    let key = crate::backend::vault::seal::key(false)
+        .map_err(|e| format!("secret store read failed: this entry is sealed with the Vault key, which cannot be read: {e}"))?;
+    let parts = crate::backend::vault::seal::open(&key, &format!("secret-store:{name}"), &sealed)
+        .map_err(|e| format!("secret store read failed: this entry is sealed with the Vault key and cannot be opened: {e}"))?;
+    parts
+        .0
+        .get("value")
+        .cloned()
+        .map(Zeroizing::new)
+        .ok_or_else(|| "secret store read failed: the sealed entry has no value".to_string())
 }
 
 #[cfg(test)]
@@ -284,7 +326,10 @@ mod tests {
     #[test]
     fn the_summary_names_the_store() {
         assert_eq!(Sealing::Sealed.summary(), "secrets: sealed by systemd-creds");
-        assert_eq!(Sealing::Plain("no tpm".into()).summary(), "secrets: plain files (systemd-creds not usable: no tpm)");
+        assert_eq!(
+            Sealing::Plain("no tpm".into()).summary(),
+            "secrets: systemd-creds not usable (no tpm); entries are sealed with the Vault key once it is read"
+        );
     }
 
     #[test]
@@ -316,5 +361,28 @@ mod tests {
     #[test]
     fn sealing_is_off_until_startup_turns_it_on() {
         assert!(!active());
+    }
+
+    #[test]
+    fn a_file_sealed_with_the_vault_key_opens_and_holds_no_plain_text() {
+        crate::backend::vault::seal::use_test_key();
+        let key = crate::backend::vault::seal::cached().expect("the test key");
+        let bytes = vault_seal(&key, "abc", "sk-secret-value").unwrap();
+        assert!(bytes.starts_with(VAULT_MARKER));
+        assert!(!String::from_utf8_lossy(&bytes).contains("sk-secret-value"));
+        assert_eq!(vault_open("abc", bytes).unwrap().as_str(), "sk-secret-value");
+    }
+
+    #[test]
+    fn a_vault_sealed_file_copied_under_another_name_does_not_open() {
+        crate::backend::vault::seal::use_test_key();
+        let key = crate::backend::vault::seal::cached().expect("the test key");
+        let bytes = vault_seal(&key, "abc", "sk-secret-value").unwrap();
+        assert!(vault_open("other", bytes).is_err());
+    }
+
+    #[test]
+    fn a_plain_file_is_not_mistaken_for_a_vault_sealed_one() {
+        assert!(vault_open("abc", b"sk-plain-value".to_vec()).is_err());
     }
 }
