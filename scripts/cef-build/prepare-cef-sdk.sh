@@ -18,6 +18,11 @@
 # CEF_SDK_FILE overrides the download with a local kit archive (a test, or a kit not published yet).
 set -euo pipefail
 
+# The hash of a file, from stdin so a file name never changes the output (macOS has shasum, not sha256sum).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi
+}
+
 platform="${1:-}"
 dest="${2:-}"
 runtime="${3:-}"
@@ -53,7 +58,7 @@ if [ -z "$archive" ]; then
     "https://github.com/agentmuxai/cef/releases/download/$tag/$asset"
 fi
 if [ -n "$want" ] && [ -z "${CEF_SDK_FILE:-}" ]; then
-  got="$(sha256sum < "$archive" | cut -d' ' -f1)"
+  got="$(sha256_of "$archive")"
   if [ "$got" != "$want" ]; then
     echo "ERROR: the SDK kit ${asset:-$archive} has sha256 $got, the pin says $want" >&2
     exit 1
@@ -61,7 +66,11 @@ if [ -n "$want" ] && [ -z "${CEF_SDK_FILE:-}" ]; then
 fi
 
 mkdir -p "$work/kit"
-tar --warning=no-unknown-keyword -xzf "$archive" -C "$work/kit"
+# GNU tar warns about the extended keywords a tar made on macOS leaves; bsdtar (macOS) has no such option and no warning.
+tar_quiet=""
+if tar --version 2>/dev/null | grep -q "GNU tar"; then tar_quiet="--warning=no-unknown-keyword"; fi
+# shellcheck disable=SC2086
+tar $tar_quiet -xzf "$archive" -C "$work/kit"
 # One top folder, named by the kit.
 top="$(find "$work/kit" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 if [ -z "$top" ] || [ ! -f "$top/CMakeLists.txt" ] || [ ! -f "$top/include/cef_api_versions.h" ]; then
@@ -97,7 +106,7 @@ if [ "$runtime" = "--download-runtime" ] && [ "$platform" != "macos" ]; then
     --output "$rt_archive" \
     "https://github.com/agentmuxai/cef/releases/download/$rt_tag/$rt_asset"
   if [ -n "$rt_want" ]; then
-    got="$(sha256sum < "$rt_archive" | cut -d' ' -f1)"
+    got="$(sha256_of "$rt_archive")"
     if [ "$got" != "$rt_want" ]; then
       echo "ERROR: $rt_tag's archive has sha256 $got, the pin says $rt_want" >&2
       exit 1
@@ -118,7 +127,7 @@ if [ "$runtime" = "--download-runtime" ] && [ "$platform" != "macos" ]; then
   lib="$(find "$work/runtime" \( -name libcef.so -o -name libcef.dll \) | head -n 1)"
   if [ -z "$lib" ]; then echo "ERROR: no libcef in the $rt_tag archive" >&2; exit 1; fi
   if [ "$platform" = "windows" ]; then
-    got="$(sha256sum < "$lib" | cut -d' ' -f1)"
+    got="$(sha256_of "$lib")"
     if [ "$got" != "${CEF_WINDOWS_LIBCEF_SHA256:-}" ]; then
       echo "ERROR: libcef.dll in $rt_tag has sha256 $got, the pin says ${CEF_WINDOWS_LIBCEF_SHA256:-none}" >&2
       exit 1
