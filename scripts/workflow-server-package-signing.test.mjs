@@ -452,6 +452,14 @@ describe("build-server-package.yml: the Headless app's icon and name", () => {
         expect(source).toContain('"%s/current/bin/agentmux"');
         expect(source).toContain("argv[0] = target;");
         expect(source).toContain("execv(target, argv);");
+        // It stays as the program's parent (what the program asks the system for is recorded for the app its parent belongs
+        // to), passes the stop signals on, and ends the way the program ended: a service kept alive after a failure restarts.
+        expect(source).toContain("pid_t pid = fork();");
+        expect(source).toContain("waitpid(pid, &status, 0)");
+        for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) expect(source).toContain(sig);
+        expect(source).toContain("kill(program, sig)");
+        expect(source).toContain("WEXITSTATUS(status)");
+        expect(source).toContain("128 + WTERMSIG(status)");
         // Four names up from the executable is the install: <install>/AgentMux Headless.app/Contents/MacOS/agentmux-headless.
         expect(source).toMatch(/up < 4/);
         const rust = readFileSync(join(ROOT, "crates/srv/src/agentmux_cli/launchd_app.rs"), "utf8");
