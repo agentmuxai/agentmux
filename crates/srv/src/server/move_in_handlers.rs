@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
-use crate::backend::move_in::{domains, ingest, inventory, plan, stores};
+use crate::backend::move_in::{domains, ingest, inventory, plan, stores, team};
 use crate::server::AppState;
 
 /// What the panel sends for a dry run. Every field is optional: the panel sends what the person chose, and
@@ -64,6 +64,24 @@ pub(crate) struct DomainsEditBody {
     plan_id: String,
     #[serde(default)]
     edit: Option<domains::Edit>,
+}
+
+/// What the panel sends for the team proposal: the plan, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeamBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
+/// What the panel sends to change the team: the plan, and the edit.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TeamEditBody {
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default)]
+    edit: Option<team::Edit>,
 }
 
 fn fail(status: StatusCode, why: &str) -> Response {
@@ -241,6 +259,78 @@ pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Jso
     }
 }
 
+/// The plan's proposed team (§9): built once from the plan's domain map, then read back with the person's
+/// choices. Nothing is created here.
+pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBody>) -> Response {
+    let data_dir = get_mux_data_dir();
+    let mstore = state.mstore.clone();
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let plan_id = if body.plan_id.trim().is_empty() {
+            plan::last_plan_id(&data_dir).ok_or("there is no dry run to propose a team for; run one first")?
+        } else {
+            body.plan_id.trim().to_string()
+        };
+        if !plan::valid_plan_id(&plan_id) {
+            return Err("that is not a plan id this build wrote".to_string());
+        }
+        if let Some(existing) = plan::read_team(&data_dir, &plan_id)? {
+            return Ok(json!({ "ok": true, "planId": plan_id, "team": existing }));
+        }
+        let domains = plan::read_domains(&data_dir, &plan_id)?.ok_or("group your work into domains first")?;
+        let texts = team::texts_for(&domains);
+        let taken: Vec<String> = mstore
+            .agent_def_list()
+            .map_err(|e| format!("the agents could not be listed: {e}"))?
+            .into_iter()
+            .map(|agent| agent.name)
+            .collect();
+        let root = agentmux_common::data_paths::agentmux_root()
+            .map(|path| path.join("agents").to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let proposal = team::build(&domains, &root, &taken, &texts, agentmux_common::time::now_ms());
+        plan::write_team(&data_dir, &proposal).map_err(|e| format!("the proposal could not be written: {e}"))?;
+        Ok(json!({ "ok": true, "planId": plan_id, "team": proposal }))
+    })
+    .await;
+    match joined {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the proposal failed: {e}")),
+    }
+}
+
+/// One edit to the proposal: the chosen name, or whether the agent is approved.
+pub(crate) async fn handle_team_edit(_state: State<AppState>, Json(body): Json<TeamEditBody>) -> Response {
+    let data_dir = get_mux_data_dir();
+    let Some(edit) = body.edit else {
+        return fail(StatusCode::BAD_REQUEST, "an edit is needed");
+    };
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // Read, apply and write as one step: a name typed on Enter and on blur must not race.
+        static EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _edits = EDITS.lock().map_err(|_| "the proposal is busy; try again".to_string())?;
+        let plan_id = if body.plan_id.trim().is_empty() {
+            plan::last_plan_id(&data_dir).ok_or("there is no dry run to propose a team for")?
+        } else {
+            body.plan_id.trim().to_string()
+        };
+        if !plan::valid_plan_id(&plan_id) {
+            return Err("that is not a plan id this build wrote".to_string());
+        }
+        let mut state = plan::read_team(&data_dir, &plan_id)?.ok_or("propose the team first")?;
+        team::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
+        state.updated_ms = agentmux_common::time::now_ms();
+        plan::write_team(&data_dir, &state).map_err(|e| format!("the proposal could not be written: {e}"))?;
+        Ok(json!({ "ok": true, "planId": plan_id, "team": state }))
+    })
+    .await;
+    match joined {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the change failed: {e}")),
+    }
+}
+
 /// The last dry run's inventory, for a panel that opens after one ran.
 pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
     let data_dir = get_mux_data_dir();
@@ -249,13 +339,14 @@ pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
             let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
             // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
             let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
-            (inventory, report, domains)
+            let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten();
+            (inventory, report, domains, team)
         })
     })
     .await;
     match joined {
-        Ok(Some((inventory, report, domains))) => Json(json!({ "ok": true, "inventory": inventory, "ingest": report, "domains": domains })).into_response(),
-        Ok(None) => Json(json!({ "ok": true, "inventory": null, "ingest": null, "domains": null })).into_response(),
+        Ok(Some((inventory, report, domains, team))) => Json(json!({ "ok": true, "inventory": inventory, "ingest": report, "domains": domains, "team": team })).into_response(),
+        Ok(None) => Json(json!({ "ok": true, "inventory": null, "ingest": null, "domains": null, "team": null })).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
     }
 }

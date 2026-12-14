@@ -29,6 +29,8 @@ pub const INVENTORY_JSON: &str = "inventory.json";
 pub const INGEST_REPORT: &str = "ingest-report.json";
 /// The plan's domain map and the person's edits to it.
 pub const DOMAINS_JSON: &str = "domains.json";
+/// The plan's proposed team and the person's choices.
+pub const TEAM_JSON: &str = "team.json";
 
 /// The plan format's version. A reader that finds another one refuses it rather than guessing.
 pub const PLAN_VERSION: u32 = 1;
@@ -242,6 +244,33 @@ pub fn read_domains(data_dir: &Path, plan_id: &str) -> Result<Option<super::doma
         serde_json::from_str(&text).map_err(|e| format!("the map could not be read: {e}"))?;
     if state.version != super::domains::DOMAINS_VERSION {
         return Err(format!("the map was written by another version ({}); this build reads {}", state.version, super::domains::DOMAINS_VERSION));
+    }
+    Ok(Some(state))
+}
+
+/// Write the plan's team proposal beside it.
+pub fn write_team(data_dir: &Path, state: &super::team::TeamState) -> std::io::Result<()> {
+    let dir = plan_dir(data_dir, &state.plan_id);
+    std::fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join(TEAM_JSON), serde_json::to_string_pretty(state)?.as_bytes())
+}
+
+/// The plan's team proposal, when one was built.
+pub fn read_team(data_dir: &Path, plan_id: &str) -> Result<Option<super::team::TeamState>, String> {
+    let path = plan_dir(data_dir, plan_id).join(TEAM_JSON);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("the team proposal could not be read: {e}")),
+    };
+    let state: super::team::TeamState =
+        serde_json::from_str(&text).map_err(|e| format!("the team proposal could not be read: {e}"))?;
+    if state.version != super::team::TEAM_VERSION {
+        return Err(format!(
+            "the team proposal was written by another version ({}); this build reads {}",
+            state.version,
+            super::team::TEAM_VERSION
+        ));
     }
     Ok(Some(state))
 }

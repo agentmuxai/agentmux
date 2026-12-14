@@ -245,7 +245,8 @@
     border-bottom: 1px solid var(--border-color);
 }
 
-.move-in-domain-name {
+.move-in-domain-name,
+.move-in-agent-name {
     width: 22ch;
     max-width: 100%;
     padding: var(--space-1);
@@ -278,6 +279,56 @@
 // A skipped domain is left out of the team: it stays readable, but it is visibly set aside.
 .move-in-domain-skipped {
     opacity: 0.6;
+}
+
+.move-in-team {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+.move-in-agent {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+// A proposed agent the person did not approve is set aside, as a skipped domain is.
+.move-in-agent-skipped {
+    opacity: 0.6;
+}
+
+.move-in-agent-flag {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
+.move-in-agent-flag input {
+    margin: 0;
+}
+
+// The workspace goes on its own line, so the flags and the evidence stay together as one row.
+.move-in-agent .move-in-path {
+    flex-basis: 100%;
+}
+
+.move-in-instructions {
+    flex-basis: 100%;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.move-in-instructions summary {
+    cursor: pointer;
+}
+
+.move-in-instructions li {
+    padding: var(--space-1) 0;
 }
 
 .move-in-report {

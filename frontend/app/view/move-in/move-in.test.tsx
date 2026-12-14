@@ -62,6 +62,38 @@ const ctx = (): PaneTabHostContext =>
 
 const DRY_RUN = { ok: true, inventory: INVENTORY, plan: { dir: "/d/p", plan: "/d/p/plan.ndjson", inventory: "/d/p/inventory.json" } };
 
+const TEAM = {
+    ok: true,
+    planId: "1-2",
+    team: {
+        version: 1,
+        planId: "1-2",
+        updatedMs: 1,
+        agents: [
+            {
+                id: "a-1",
+                domainId: "d-1",
+                domainName: "Site",
+                names: ["Webby", "Ada", "Bo"],
+                name: "Webby",
+                workspace: "/work/site",
+                workspaceExists: true,
+                tool: "claude_code",
+                model: "claude",
+                instructions: [{ text: "always use pnpm for installs", sessions: ["s1", "s2"] }],
+                sessions: [
+                    { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/work/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    { tool: "claude_code", sessionId: "s2", path: "/p", cwd: "/work/site", startedMs: 1, endedMs: 2, messages: 3 },
+                ],
+                private: false,
+                included: true,
+            },
+        ],
+    },
+};
+
+const TEAM_WITHOUT_SITE = { ok: true, planId: "1-2", team: { ...TEAM.team, agents: [{ ...TEAM.team.agents[0], included: false }] } };
+
 let status: unknown = { ok: true, inventory: null };
 
 beforeEach(() => {
@@ -216,6 +248,42 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(edited_calls).toBe(1);
         expect((container.querySelector(".move-in-domain-flag input") as HTMLInputElement).checked).toBe(false);
+    });
+
+    it("proposes the team and keeps the person's choices", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        let sent: { planId?: string; edit?: { op: string; id: string; value?: boolean } } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/team")
+                  ? TEAM
+                  : u.endsWith("/api/v1/move-in/team/edit")
+                    ? ((sent = JSON.parse(init?.body ?? "{}")), TEAM_WITHOUT_SITE)
+                    : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        expect((container.querySelector(".move-in-agent-name") as HTMLInputElement).value).toBe("Webby");
+        expect(container.textContent).toContain("1 of 1 chosen");
+        expect(container.textContent).toContain("2 sessions · 1 corrections");
+        expect(container.textContent).toContain("always use pnpm for installs");
+        expect(container.textContent).toContain("/work/site");
+        const include = container.querySelector(".move-in-agent-flag input") as HTMLInputElement;
+        fireEvent.click(include);
+        await settle();
+        await settle();
+        expect(sent?.planId).toBe("1-2");
+        expect(sent?.edit?.op).toBe("include");
+        expect(sent?.edit?.value).toBe(false);
+        expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
+        expect(container.textContent).toContain("0 of 1 chosen");
     });
 
     it("registers as a native pane tab with its label and icon", () => {
