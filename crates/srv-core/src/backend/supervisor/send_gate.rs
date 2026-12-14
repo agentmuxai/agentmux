@@ -47,11 +47,16 @@ pub fn blocker(facts: &SendFacts, now_ms: u64) -> Option<String> {
 
 /// [`SendFacts`] for the agent in `block`, as the app reads them now.
 pub fn facts_of(mstore: &Store, block: &Block, now_ms: u64) -> SendFacts {
-    let pending = blockcontroller::get_controller(&block.oid).map(|c| c.pending_for_devices()).unwrap_or_default();
+    let controller = blockcontroller::get_controller(&block.oid);
+    let pending = controller.as_ref().map(|c| c.pending_for_devices()).unwrap_or_default();
+    let subprocess_queue = controller
+        .as_ref()
+        .and_then(|c| c.as_any().downcast_ref::<blockcontroller::subprocess::SubprocessController>())
+        .map_or(0, |c| c.queued_len());
     let waiting_state = agent_state::current_state_at(mstore, &block.oid, now_ms) == Some(AgentState::Waiting);
     let agent_id = obj::meta_get_string(&block.meta, "agentId", "");
     let person_active_ms = if agent_id.is_empty() { None } else { mstore.input_last_activity_ms(&agent_id).ok().flatten().map(|ms| ms.max(0) as u64) };
-    SendFacts { waiting_on_person: waiting_state || pending.open.is_some(), queued: pending.queued, person_active_ms }
+    SendFacts { waiting_on_person: waiting_state || pending.open.is_some(), queued: pending.queued.max(subprocess_queue), person_active_ms }
 }
 
 /// How a controller's routing answer leads to the continuation going.

@@ -255,5 +255,7 @@ fn the_last_time_the_person_wrote_to_an_agent_is_its_newest_send_or_draft_change
     assert_eq!(store.input_last_activity_ms("a").unwrap(), Some(5_000), "a draft is typing too");
     store.input_history_append(&send("a", "run the tests", 9_000), 100).unwrap();
     assert_eq!(store.input_last_activity_ms("a").unwrap(), Some(9_000));
+    store.input_draft_set("a", "", 12_000).unwrap();
+    assert_eq!(store.input_last_activity_ms("a").unwrap(), Some(12_000), "erasing the draft is typing too");
     assert_eq!(store.input_last_activity_ms("b").unwrap(), None, "another agent's typing is not this one's");
 }
