@@ -54,8 +54,10 @@ fn probe_in_thread() -> Option<bool> {
     std::thread::spawn(move || {
         let value = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
             .ok()
-            .and_then(|service| service.get_default_collection().ok())
-            .and_then(|collection| collection.is_locked().ok());
+            .and_then(|service| {
+                let collection = service.get_default_collection().ok()?;
+                collection.is_locked().ok()
+            });
         let _ = tx.send(value);
     });
     rx.recv_timeout(PROBE_TIMEOUT).ok().flatten()
