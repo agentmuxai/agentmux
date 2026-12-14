@@ -300,6 +300,10 @@ fn no_model_provider(ev: &Evidence<'_>) -> Option<AgentFailure> {
 
 /// The API rejected the credentials.
 fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    // A quota refusal is the plan's limit, whatever status or word comes with it: it falls through to `usage_limit`.
+    if names_quota_refusal(&ev.hay) {
+        return None;
+    }
     if ev.hay.contains("authentication_error")
         || ev.hay.contains("authentication_failed")
         || ev.hay.contains("invalid authentication")

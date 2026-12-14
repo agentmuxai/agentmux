@@ -360,8 +360,8 @@ async function signInTerminalClosed(terminal?: number): Promise<boolean> {
 const INAPP_COMPLETION_TIMEOUT_MS = 5 * 60 * 1_000;
 
 /** How long a login that was handed its code is given to finish before it counts as stuck after the code. The
- *  CLI exchanges a code in a few seconds; this leaves room for a slow network and a person answering a dialog. */
-const CODE_SETTLE_MS = 60 * 1_000;
+ *  CLI exchanges a code in a second or two; this leaves room for a slow network. */
+const CODE_SETTLE_MS = 20 * 1_000;
 
 /** Completion detector for the awaited in-app login session
  *  (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1): the login is done

@@ -217,6 +217,12 @@ describe("DocumentRow — inline auth-error CTA", () => {
         expect(screen.getByRole("button", { name: /Login Again/i })).toBeInTheDocument();
     });
 
+    it("renders NO CTA for a 403 that says the plan's quota is used up: that is out of quota, not signed out", () => {
+        renderRow(errorNode(403, "Individual quota reached. Please upgrade your subscription to increase your limits."), vi.fn());
+        expect(screen.queryByRole("button", { name: /Login Again/i })).toBeNull();
+        expect(screen.getByText("HTTP 403")).toBeInTheDocument();
+    });
+
     it("renders NO CTA for a non-auth error code (500)", () => {
         renderRow(errorNode(500, "Internal error"), vi.fn());
         expect(screen.queryByRole("button", { name: /Login Again/i })).toBeNull();

@@ -1216,7 +1216,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(4_000);
         await loginBackend().submitCode("claude", "the-code");
         expect(hub.setProviderAuth).toHaveBeenCalledWith("claude", "the-code");
-        await vi.advanceTimersByTimeAsync(58_000);
+        await vi.advanceTimersByTimeAsync(18_000);
         await vi.advanceTimersByTimeAsync(4_000);
         const outcome = await promise;
 
@@ -1232,7 +1232,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         hub.getCliLoginStatus.mockImplementation(async () => ({ active: true, credential_changed: false, generation }));
         // Another window starts its login while the check that would call this one unfinished is away.
         hub.checkCliAuthCommand.mockImplementation(async () => {
-            if (Date.now() - codeSentAt >= 60_000) generation = 2;
+            if (Date.now() - codeSentAt >= 20_000) generation = 2;
             return { authenticated: false };
         });
 
@@ -1240,7 +1240,7 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(4_000);
         await loginBackend().submitCode("claude", "the-code");
         codeSentAt = Date.now();
-        await vi.advanceTimersByTimeAsync(62_000);
+        await vi.advanceTimersByTimeAsync(22_000);
         const outcome = await promise;
 
         expect(outcome).toBe("inapp-timeout");
