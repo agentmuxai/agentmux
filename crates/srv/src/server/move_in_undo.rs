@@ -6,7 +6,7 @@
 //! cards, the imported session files, the Vault requests it opened (never an entry the person saved) and the
 //! ongoing watcher if it watched this plan. Sources are never touched. A second undo finds nothing to do.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -274,31 +274,56 @@ async fn remove_imports(
     let items = manifest.imported.clone();
     let data_dir = data_dir.to_path_buf();
     let plan_id = plan_id.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<String>), String> {
+    let result = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<String>, bool), String> {
+        // Imported copies are named by session and hash, not by plan: another plan may still reference the same
+        // file in its checkpoint. Keep a file another plan uses; undoing one plan never removes another's history.
+        let referenced = other_plan_imports(&data_dir, &plan_id);
         let mut removed = 0usize;
+        let mut failed = false;
         let mut notes = Vec::new();
         for item in &items {
+            if referenced.contains(&(item.zone.clone(), item.name.clone())) {
+                notes.push(format!("the imported session {} is kept because another move-in still references it", item.name));
+                continue;
+            }
             let store = FsZone { fs: fs.as_ref(), zone: item.zone.as_str() };
             match store.delete(&item.name) {
                 Ok(()) => removed += 1,
-                Err(e) => notes.push(format!("an imported session {} was left: {e}", item.name)),
+                Err(e) => {
+                    failed = true;
+                    notes.push(format!("an imported session {} was left: {e}", item.name));
+                }
             }
         }
         // The checkpoint is what an ongoing or a later run reads: drop what was removed.
-        if removed > 0 || notes.is_empty() {
+        if removed > 0 || !failed {
             let _ = ingest_checkpoint_reset(&data_dir, &plan_id);
         }
-        Ok((removed, notes))
+        Ok((removed, notes, failed))
     })
     .await;
     match result {
-        Ok(Ok((count, notes))) => {
-            let failed = !notes.is_empty();
-            (count, notes, failed)
-        }
+        Ok(Ok((count, notes, failed))) => (count, notes, failed),
         Ok(Err(e)) => (0, vec![e], true),
         Err(e) => (0, vec![format!("the imported sessions could not be removed: {e}")], true),
     }
+}
+
+/// The (zone, name) files other plans' checkpoints still reference.
+fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String)> {
+    let mut referenced = HashSet::new();
+    let Ok(entries) = std::fs::read_dir(data_dir.join(plan::PLAN_ROOT)) else { return referenced };
+    for entry in entries.flatten() {
+        let Some(other) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if other == plan_id || !plan::valid_plan_id(&other) {
+            continue;
+        }
+        let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
+        for item in book.entries {
+            referenced.insert((item.zone, item.name));
+        }
+    }
+    referenced
 }
 
 fn ingest_checkpoint_reset(data_dir: &Path, plan_id: &str) -> Result<(), String> {
@@ -311,19 +336,10 @@ async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -
     let dir = data_dir.to_path_buf();
     let pid = plan_id.to_string();
     let outcome = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<String>, bool), String> {
-        let mut file = vault_store::read_requests(&dir, &pid)?;
         let now = agentmux_common::time::now_ms();
-        let mut count = 0usize;
         let mut notes = Vec::new();
-        for record in file.requests.iter_mut() {
-            if matches!(record.status.as_str(), vault_store::PENDING | vault_store::DEFERRED) {
-                record.status = vault_store::UNDONE.to_string();
-                record.answered_ms = Some(now);
-                count += 1;
-            }
-        }
+        let count = vault_store::mark_all_undone(&dir, &pid, now)?;
         if count > 0 {
-            vm_write(&dir, &file)?;
             if let Err(e) = vault_store::sync_plan(&dir, &pid) {
                 notes.push(format!("the Vault requests could not be synced: {e}"));
             }
@@ -345,10 +361,6 @@ async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -
         Ok(Err(e)) => (0, vec![format!("the Vault requests could not be removed: {e}")], true),
         Err(e) => (0, vec![format!("the Vault requests could not be removed: {e}")], true),
     }
-}
-
-fn vm_write(data_dir: &Path, file: &vault_store::VaultRequestsFile) -> Result<(), String> {
-    vault_store::write_requests_file(data_dir, file)
 }
 
 fn stop_ongoing_for(data_dir: &Path, plan_id: &str) -> bool {

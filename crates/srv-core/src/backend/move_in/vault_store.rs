@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -40,6 +41,13 @@ pub const DEFERRED: &str = "deferred";
 pub const DISMISSED: &str = "dismissed";
 pub const FILLED: &str = "filled";
 pub const UNDONE: &str = "undone";
+
+static REQUEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serialize the read-modify-write sections of the plan's Vault request and withheld-value files.
+fn lock_requests() -> MutexGuard<'static, ()> {
+    REQUEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,10 +179,6 @@ fn write_secrets(data_dir: &Path, file: &SecretsFile) -> Result<(), String> {
     write_private(&path, &bytes).map_err(|e| format!("the withheld secrets could not be written: {e}"))
 }
 
-pub fn write_requests_file(data_dir: &Path, file: &VaultRequestsFile) -> Result<(), String> {
-    write_requests(data_dir, file)
-}
-
 fn write_requests(data_dir: &Path, file: &VaultRequestsFile) -> Result<(), String> {
     let path = json_path(data_dir, &file.plan_id, REQUESTS_JSON);
     if let Some(parent) = path.parent() {
@@ -198,6 +202,7 @@ pub fn record_found(
     if found.value.is_empty() {
         return Ok(());
     }
+    let _req = lock_requests();
     let id = secret_id_for(&found.value);
     let mut secrets = read_secrets(data_dir, plan_id)?;
     let mut requests_file = read_requests(data_dir, plan_id)?;
@@ -275,6 +280,7 @@ pub fn mark_status(
     entry_id: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<VaultRequestRecord>, String> {
+    let _req = lock_requests();
     let mut file = read_requests(data_dir, plan_id)?;
     let Some(record) = file.requests.iter_mut().find(|r| r.id == id) else {
         return Ok(None);
@@ -303,12 +309,31 @@ pub fn mark_request(
 
 /// Remove the plan's host-only withheld values (undo): requests are gone and no form can fill them.
 pub fn clear_secrets(data_dir: &Path, plan_id: &str) -> Result<(), String> {
+    let _req = lock_requests();
     let path = json_path(data_dir, plan_id, SECRETS_JSON);
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("the withheld values could not be removed: {e}")),
     }
+}
+
+/// Mark every pending or deferred request of a plan undone (undo), under the request-file lock.
+pub fn mark_all_undone(data_dir: &Path, plan_id: &str, now_ms: i64) -> Result<usize, String> {
+    let _req = lock_requests();
+    let mut file = read_requests(data_dir, plan_id)?;
+    let mut count = 0usize;
+    for record in file.requests.iter_mut() {
+        if matches!(record.status.as_str(), PENDING | DEFERRED) {
+            record.status = UNDONE.to_string();
+            record.answered_ms = Some(now_ms);
+            count += 1;
+        }
+    }
+    if count > 0 {
+        write_requests(data_dir, &file)?;
+    }
+    Ok(count)
 }
 
 /// The withheld value behind a request id, for the person's Vault form only.
@@ -343,6 +368,7 @@ pub fn as_vault_request(record: &VaultRequestRecord) -> VaultRequest {
 /// Keep the Vault's request list in step with this plan's file: pending requests are registered (ordinary,
 /// persistent requests with no asking agent), and every other state is taken out of the list.
 pub fn sync_plan(data_dir: &Path, plan_id: &str) -> Result<(), String> {
+    let _req = lock_requests();
     let file = read_requests(data_dir, plan_id)?;
     for record in &file.requests {
         if record.status == PENDING {

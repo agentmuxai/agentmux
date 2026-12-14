@@ -250,7 +250,8 @@ fn record_progress(
             current.last_imported = imported;
             current.last_failed = failed;
             current.last_error = None;
-            current.last_stamp = Some(stamp);
+            // A failed session was not imported: leave the stamp unset so the next poll retries it.
+            current.last_stamp = if failed == 0 { Some(stamp) } else { None };
         }
         None => current.last_error = None,
     }
@@ -416,6 +417,9 @@ mod tests {
         assert_eq!(current.expires_ms, 999_999, "an extend is kept");
         assert_eq!(current.tools, vec!["codex".to_string()], "a store toggle is kept");
         assert_eq!((current.last_imported, current.last_failed), (3, 1));
+        assert!(current.last_stamp.is_none(), "a failed session is retried on the next poll");
+        record_progress(&data, &started, 2_100, Some((3, 0, "clean".into()))).unwrap();
+        assert_eq!(read(&data).unwrap().unwrap().last_stamp.as_deref(), Some("clean"));
     }
 
     #[test]
