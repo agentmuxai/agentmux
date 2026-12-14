@@ -169,12 +169,17 @@ pub struct ProbePaths {
 /// above it (`<home>/channels/<channel>/versions/<version>/data/db/objects.db`, or
 /// `<home>/dev/<branch>/data/db/objects.db`).
 pub fn agentmux_home_from_db_path(db: &Path) -> Option<PathBuf> {
+    let mut dev: Option<&Path> = None;
     for anc in db.ancestors().skip(1) {
-        if matches!(anc.file_name().and_then(|n| n.to_str()), Some("channels") | Some("dev")) {
+        let name = anc.file_name().and_then(|n| n.to_str());
+        if name == Some("channels") && anc.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) != Some("channels") {
             return anc.parent().map(Path::to_path_buf);
         }
+        if name == Some("dev") && dev.is_none() {
+            dev = Some(anc);
+        }
     }
-    None
+    dev.and_then(|d| d.parent().map(Path::to_path_buf))
 }
 
 /// Every sealed-store database under `home`: shared identity store, legacy root-level files, and each
