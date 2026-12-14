@@ -144,7 +144,10 @@ class WSControl {
         } finally {
             this.gettingTicket = false;
         }
-        this.connectNow(desc);
+        // A connection made while the ticket was awaited stands; a second one would leave it open beside it.
+        if (!this.open && !this.opening) {
+            this.connectNow(desc);
+        }
     }
 
     connectNow(desc: string) {
@@ -182,10 +185,14 @@ class WSControl {
             return;
         }
         this.authOpts = { ...this.authOpts, windowLabel: label };
+        if (this.gettingTicket) {
+            // The connection that is waiting for its ticket names the window by the new label when it opens.
+            return;
+        }
         if (this.open || this.opening) {
             this.wsConn?.close();
         } else {
-            this.connectNow("windowLabel");
+            void this.connectWithTicket("windowLabel");
         }
     }
 

@@ -22,6 +22,7 @@ class FakeSocket {
 let lastSocket: FakeSocket = null;
 let lastCall: { url: string; headers: Record<string, string> | null } = null;
 let lastUrl: string = null;
+let socketsMade = 0;
 
 const cmd = (fields: Record<string, unknown>) => fields as unknown as WSCommandType;
 
@@ -29,6 +30,7 @@ vi.mock("@/util/wsutil", () => ({
     newWebSocket: (url: string, headers: Record<string, string> | null) => {
         lastCall = { url, headers };
         lastUrl = url;
+        socketsMade++;
         lastSocket = new FakeSocket();
         return lastSocket;
     },
@@ -289,6 +291,7 @@ describe("WSControl connecting with a ticket", () => {
         const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, AUTH(ticket));
         await ws.connectWithTicket("first");
         expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab&ticket=t-1", headers: null });
+        ws.opening = false; // the first connection closed
         await ws.connectWithTicket("second");
         expect(lastCall.url).toBe("ws://127.0.0.1:1/ws?tabid=tab&ticket=t-2");
         expect(ticket).toHaveBeenCalledTimes(2);
@@ -307,6 +310,20 @@ describe("WSControl connecting with a ticket", () => {
         lastCall = null;
         void ws.connectWithTicket("test");
         expect(lastCall).toEqual({ url: "ws://127.0.0.1:1/ws?tabid=tab", headers: { "X-AuthKey": "the-key" } });
+    });
+
+    it("opens one connection when the window is renamed while it waits for its ticket, named by the new label", async () => {
+        let give: (ticket: string) => void = () => {};
+        const ticket = vi.fn(() => new Promise<string | null>((resolve) => (give = resolve)));
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, { ...AUTH(ticket), windowLabel: "floating-pool-1" });
+        socketsMade = 0;
+        const connecting = ws.connectWithTicket("first");
+        ws.updateWindowLabel("floating-abc");
+        expect(socketsMade).toBe(0);
+        give("t-1");
+        await connecting;
+        expect(socketsMade).toBe(1);
+        expect(lastCall.url).toBe("ws://127.0.0.1:1/ws?tabid=tab&windowLabel=floating-abc&ticket=t-1");
     });
 
     it("uses a ticket once: the connection after it asks for its own", async () => {
