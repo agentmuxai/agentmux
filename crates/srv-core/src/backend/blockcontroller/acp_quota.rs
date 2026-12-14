@@ -43,6 +43,18 @@ fn reply_failure(reply: &str) -> Option<AgentFailure> {
 }
 
 impl AcpStdoutReader {
+    /// The failure an Antigravity agent's whole reply amounts to when it is the harness's own warning that the plan's quota is
+    /// used up ("⚠ Individual quota reached ..."): agy says it as a reply and ends the turn as answered, so the pane would read
+    /// as idle and well, and clear any limit it had. Only a short reply that opens with the warning mark is taken for it.
+    fn warned_limit(&self, reply: &str) -> Option<AgentFailure> {
+        let reply = reply.trim();
+        if !reply.starts_with('\u{26a0}') || reply.len() > REPLY_KEPT || self.pane_provider().as_deref() != Some("agy") {
+            return None;
+        }
+        let failure = classify(None, None, reply, None);
+        matches!(failure.code, FailureClass::UsageLimit | FailureClass::AccountRefused).then(|| self.named_for_account(failure))
+    }
+
     /// A used-up quota of an Antigravity agent on a Google Workspace account is the free starter quota: it is stored under its own
     /// title, so the pane can say so and offer the business route. Any other failure, and any other account, is as it was.
     fn named_for_account(&self, mut failure: AgentFailure) -> AgentFailure {
@@ -92,7 +104,7 @@ impl AcpStdoutReader {
         let stop = json.pointer("/result/stopReason").and_then(Value::as_str);
         if state.turn_over && stop.is_some_and(|s| s != "cancelled" && s != "error") {
             // An answered turn whose whole answer is the gateway's refusal did not work: it shows as that, not as an agent at ease.
-            if let Some(failure) = reply_failure(&reply) {
+            if let Some(failure) = reply_failure(&reply).or_else(|| self.warned_limit(&reply)) {
                 crate::backend::blockcontroller::persistent::surface_failure(
                     block_id,
                     &failure,
