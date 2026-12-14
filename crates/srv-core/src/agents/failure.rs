@@ -36,6 +36,10 @@ pub enum FailureClass {
     /// on a route has no sign-in to fix, so this is not `Auth`: the agent stays able to take messages, and a model change
     /// or a retry is what clears it.
     RouteRefused,
+    /// The provider answered for the account, not the sign-in: an Antigravity account with no license, or one the provider calls
+    /// not eligible (a Workspace account whose admin has not enabled it). The sign-in is fine and signing in again changes
+    /// nothing: the fix is with the account's admin, or a different account.
+    AccountRefused,
     /// Conversation exceeded the model's context window.
     ContextExceeded,
     /// Hit the configured `--max-turns` cap.
@@ -106,6 +110,10 @@ pub struct AgentFailure {
 
 /// The title of a `UsageLimit` failure whose cause is a model route with no credits left (HTTP 402).
 pub const ROUTE_CREDITS_TITLE: &str = "The model route is out of credits";
+
+/// The titles of the two `AccountRefused` failures (the panel and the row say which fix goes with which).
+pub const ACCOUNT_NO_LICENSE_TITLE: &str = "No Antigravity license for this account";
+pub const ACCOUNT_NOT_ELIGIBLE_TITLE: &str = "This account is not eligible for Antigravity";
 
 /// The title of a `RouteRefused` failure.
 pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";

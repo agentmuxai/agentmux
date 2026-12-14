@@ -46,6 +46,7 @@ export type UnavailableKind =
     | "signed_out"
     | "route_credits"
     | "route_refused"
+    | "account_refused"
     | "out_of_quota"
     | "spend_cap"
     | "api_offline"
@@ -226,7 +227,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
 
 /** The classes a failure row no longer draws: the panel is that row now. */
 export function isAbsorbedFailure(code: AgentFailure["code"] | null | undefined): boolean {
-    return code === "auth" || code === "usage_limit" || code === "route_refused";
+    return code === "auth" || code === "usage_limit" || code === "route_refused" || code === "account_refused";
 }
 
 /** `five_hour` → "5-hour"; `seven_day` → "weekly"; anything unknown is a plain "quota". */
@@ -303,6 +304,8 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             return { sentence: t("unavailable.sentence.routeCredits") };
         case "route_refused":
             return { sentence: t("unavailable.sentence.routeRefused") };
+        case "account_refused":
+            return { sentence: t(isNoLicense(f.failure) ? "unavailable.sentence.noLicense" : "unavailable.sentence.notEligible") };
         case "out_of_quota": {
             const resets = f.failure?.resetsAtMs ?? f.runtime?.resetsAt;
             const known = typeof resets === "number" && Number.isFinite(resets) && resets > f.now;
@@ -429,6 +432,31 @@ function describeRoute(kind: "route_credits" | "route_refused", f: UnavailableFa
     };
 }
 
+/** The failure's title srv gives a refusal for lack of a license (failure.rs `ACCOUNT_NO_LICENSE_TITLE`): the other account refusal is "not eligible". */
+const NO_LICENSE_TITLE = "No Antigravity license for this account";
+
+function isNoLicense(failure: UnavailableFacts["failure"]): boolean {
+    return failure?.title === NO_LICENSE_TITLE;
+}
+
+/** The provider refused the account, not the sign-in: the fix is with the account's admin, or another account. Never a sign-in. */
+function describeAccountRefused(f: UnavailableFacts): DescribedState {
+    const failure = f.failure;
+    return {
+        tone: "error",
+        sigil: "🏢",
+        title: t(isNoLicense(failure) ? "unavailable.title.noLicense" : "unavailable.title.notEligible"),
+        primary: f.canAddAccount ? "add_account" : "open_accounts",
+        secondaries: [...(f.canAddAccount ? (["open_accounts"] as UnavailableActionId[]) : []), "copy_details", "details", "dismiss"],
+        ...(failure?.detail ? { detail: failure.detail } : {}),
+        codeLine: codeLineOf(failure),
+        dismissible: true,
+        dismissKey: `account_refused:${failure?.at ?? ""}`,
+        ...(failure?.detail ? { rawDetail: failure.detail } : {}),
+        ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+    };
+}
+
 /** A plan window used up: the account it can move to decides the primary. */
 function describeQuota(f: UnavailableFacts): DescribedState {
     const failure = f.failure;
@@ -541,7 +569,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
               ? describeAccount(kind, f)
               : kind === "route_credits" || kind === "route_refused"
                 ? describeRoute(kind, f)
-                : kind === "out_of_quota"
+                : kind === "account_refused"
+                  ? describeAccountRefused(f)
+                  : kind === "out_of_quota"
                   ? describeQuota(f)
                   : kind === "spend_cap"
                     ? describeSpend(f)
@@ -587,6 +617,7 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     // 6–8. The model route, then the plan's quota.
     if (failure?.code === "usage_limit" && failure.title === ROUTE_CREDITS_TITLE) return describe("route_credits", f);
     if (failure?.code === "route_refused") return describe("route_refused", f);
+    if (failure?.code === "account_refused") return describe("account_refused", f);
     if (failure?.code === "usage_limit" && !(failure.resetsAtMs != null && failure.resetsAtMs <= f.now)) {
         return describe("out_of_quota", f);
     }

@@ -24,7 +24,7 @@ fn quota_failure(error: &Value) -> Option<AgentFailure> {
     }
     let failure = classify(None, None, &said, None);
     // A harness with no sign-in to run on (Hermes: "No LLM provider configured") is stored too, so its pane shows the login.
-    matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth).then_some(failure)
+    matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth | FailureClass::AccountRefused).then_some(failure)
 }
 
 /// The most of a turn's reply kept, and the longest one that can be the gateway's refusal and nothing else.
