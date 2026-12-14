@@ -184,6 +184,30 @@ fn mark_compacted(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Clears what an earlier pass recorded. A pass that sealed new rows describes a file the marker
+/// does not: if the rewrite that follows does not run, the next start must retry it even though no
+/// plaintext is left.
+fn clear_compacted(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM db_agent_token_seal", [])?;
+    Ok(())
+}
+
+/// Rewrites the database so it holds nothing of the plaintext just cleared: `VACUUM` with
+/// `secure_delete` on rewrites the file, then a truncating checkpoint drops the WAL frames.
+///
+/// The checkpoint reports a busy connection in its first column instead of failing, so it is read
+/// as a query: a busy result means the WAL may still hold the value, and the pass is a failure.
+fn rewrite_database(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute_batch("VACUUM;")?;
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        return Err(StoreError::Other(
+            "the WAL checkpoint is busy: another connection holds a read transaction".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// `secure_delete`'s value: 0 OFF, 1 ON, 2 FAST. A persistent setting, so a
 /// pass that turns it on puts the old value back.
 fn secure_delete(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
@@ -418,9 +442,15 @@ impl Store {
             if prior != 1 {
                 changed_setting = true;
             }
-            if let Err(e) = set_secure_delete(&conn, 1)
-                .and_then(|()| conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(Into::into))
-            {
+            if sealed_rows > 0 {
+                // This pass sealed new rows, so an earlier pass's marker no longer
+                // describes the file: clear it first, so a rewrite that does not run
+                // is retried at the next start even though no plaintext is left.
+                if let Err(e) = clear_compacted(&conn) {
+                    tracing::warn!(error = %e, "identity: the seal marker could not be cleared; a failed rewrite may not be retried");
+                }
+            }
+            if let Err(e) = set_secure_delete(&conn, 1).and_then(|()| rewrite_database(&conn)) {
                 tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be rewritten; the next start retries");
             } else if let Err(e) = mark_compacted(&conn) {
                 tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
@@ -1124,6 +1154,81 @@ mod tests {
             compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0,
             "the retry ran the rewrite"
         );
+    }
+
+    /// A checkpoint that reports busy (another connection holds a read transaction) is a failure,
+    /// not a rewrite: the WAL may still hold the plaintext, so the marker is not stamped, and a
+    /// start after the reader is gone retries and stamps it.
+    #[test]
+    fn a_busy_wal_checkpoint_does_not_stamp_the_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        let store = Store::open(&path).unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_tokens (agent_id, token, sealed, created_at) VALUES ('uid-busy', '', x'0102', 1)",
+                [],
+            )
+            .unwrap();
+        // A read transaction held open by a second connection keeps the truncating checkpoint busy.
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        reader.execute_batch("BEGIN; SELECT COUNT(*) FROM db_agent_tokens;").unwrap();
+        // The busy flag is what the rewrite refuses on (VACUUM itself runs with a reader present):
+        // without this the test would pass on a VACUUM lock and never exercise the checkpoint.
+        {
+            let conn = store.conn.lock().unwrap();
+            let err = rewrite_database(&conn).unwrap_err().to_string();
+            assert!(err.contains("WAL checkpoint is busy"), "the checkpoint's busy flag is the failure: {err}");
+        }
+        assert_eq!(store.seal_agent_tokens_with_key(None).unwrap(), 0);
+        assert_eq!(
+            compaction_marker(&store.conn.lock().unwrap()).unwrap(),
+            0,
+            "a busy checkpoint is not a rewrite: the marker must not be stamped"
+        );
+        reader.execute_batch("COMMIT;").unwrap();
+        drop(reader);
+        // No plaintext is left; the unset marker and the sealed row make the next start retry.
+        assert_eq!(store.seal_agent_tokens_with_key(None).unwrap(), 0);
+        assert!(compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0, "the retry stamped it");
+    }
+
+    /// A later pass that seals a new plaintext row clears the earlier pass's marker first, so a
+    /// rewrite that cannot run is retried at the next start even though no plaintext is left.
+    #[test]
+    fn a_later_pass_clears_an_earlier_marker_so_a_failed_rewrite_is_retried() {
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        let store = Store::open(&path).unwrap();
+        let identity = identity_store();
+        insert_plaintext_row(&store, "uid-first", "a-token");
+        // The first boot seals it and records the rewrite.
+        assert_eq!(store.seal_agent_tokens(&identity).unwrap(), 1);
+        assert!(compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0);
+        // A token minted after that (the documented no-key fallback) is plaintext for the next boot.
+        insert_plaintext_row(&store, "uid-second", "b-token");
+        // This pass seals it, clears the earlier marker, and its rewrite cannot run: a reader holds
+        // the WAL open.
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        reader.execute_batch("BEGIN; SELECT COUNT(*) FROM db_agent_tokens;").unwrap();
+        let key = seal::cached().unwrap();
+        assert_eq!(store.seal_agent_tokens_with_key(Some(&key)).unwrap(), 1);
+        assert_eq!(
+            compaction_marker(&store.conn.lock().unwrap()).unwrap(),
+            0,
+            "the earlier marker is cleared before the failed rewrite"
+        );
+        reader.execute_batch("COMMIT;").unwrap();
+        drop(reader);
+        // The next start retries the rewrite although no plaintext is left, and the row reads back.
+        assert_eq!(store.seal_agent_tokens(&identity).unwrap(), 0);
+        assert!(compaction_marker(&store.conn.lock().unwrap()).unwrap() > 0, "the retry stamped it");
+        assert_eq!(store.agent_token_load("uid-second").unwrap().as_deref(), Some("b-token"));
     }
 
     /// The rewrite needs no key: a sealed row whose key is gone still gets the
