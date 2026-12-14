@@ -442,6 +442,10 @@ async fn run_loop(
             tokio::task::spawn_blocking(move || mstore.muxbus_load()).await
         };
         let nothing_stored = matches!(has_stored_creds_load, Ok(Ok(None)));
+        // Why the store couldn't be read, when it couldn't: the status bar
+        // says this instead of a generic "couldn't refresh", so a locked
+        // keyring tells the person to unlock it (2026-12-13).
+        let mut load_problem: Option<String> = None;
         let (has_stored_creds, stale) = match has_stored_creds_load {
             Ok(Ok(Some(c))) => {
                 // A torn sign-in keeps only its refresh token; it is still a
@@ -455,11 +459,13 @@ async fn run_loop(
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
+                load_problem = Some(e.to_string());
                 (true, None)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "cloud_subscriber: muxbus_load task panicked — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
+                load_problem = Some(format!("the sign-in store could not be read: {e}"));
                 (true, None)
             }
         };
@@ -506,7 +512,11 @@ async fn run_loop(
                     delay_secs
                 );
                 delivery_status::set_link(delivery_status::Link::Unreachable(
-                    "couldn't refresh the sign-in".to_string(),
+                    // The store's own words (a locked keyring says so and how
+                    // to fix it) beat a generic sentence.
+                    load_problem
+                        .take()
+                        .unwrap_or_else(|| "couldn't refresh the sign-in".to_string()),
                 ));
                 let sleep = tokio::time::sleep(Duration::from_secs(delay_secs));
                 tokio::pin!(sleep);
