@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setPlatform } from "@/util/platformutil";
 import type { CodeCommitted, CodeFound } from "./vault-store";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 
@@ -135,6 +136,17 @@ describe("Add one-time code", () => {
         fireEvent.change(input, { target: { files: [new File(["x"], "rest.png", { type: "image/png" })] } });
         await waitFor(() => expect(screen.getByText("All 5 export codes were read.")).toBeTruthy());
         expect(screen.queryByText(/of 5 export codes: add/)).toBeNull();
+    });
+
+    it("names the paste shortcut of the platform", () => {
+        setPlatform("darwin");
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        expect(screen.getByText(/\(⌘V\)/)).toBeTruthy();
+        cleanup();
+        setPlatform("linux");
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        expect(screen.getByText(/\(Ctrl\+V\)/)).toBeTruthy();
+        setPlatform("darwin");
     });
 
     it("tells the limit, and says when an image holds more codes than that", async () => {
