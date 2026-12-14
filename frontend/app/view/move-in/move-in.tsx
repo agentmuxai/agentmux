@@ -592,10 +592,11 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
         if (!(await props.onEdit({ op: "rename", id: props.domain.id, name: next }))) setName(props.domain.name);
     };
     return (
-        <div class="move-in-domain">
+        <div classList={{ "move-in-domain": true, "move-in-domain-skipped": props.domain.skipped }}>
             <TextInput
                 class="move-in-domain-name"
                 value={name()}
+                title={name()}
                 aria-label={t("moveIn.domains.rename")}
                 onInput={(e) => setName(e.currentTarget.value)}
                 onBlur={() => void save()}
@@ -612,32 +613,34 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
                     to: formatDay(props.domain.lastMs),
                 })}
             </span>
-            <label class="move-in-domain-flag">
-                <input
-                    type="checkbox"
-                    checked={!props.domain.skipped}
-                    onChange={(e) => {
-                        const input = e.currentTarget;
-                        void props.onEdit({ op: "skip", id: props.domain.id, value: !input.checked }).then((ok) => {
-                            if (!ok) input.checked = !props.domain.skipped;
-                        });
-                    }}
-                />
-                {t("moveIn.domains.include")}
-            </label>
-            <label class="move-in-domain-flag">
-                <input
-                    type="checkbox"
-                    checked={props.domain.private}
-                    onChange={(e) => {
-                        const input = e.currentTarget;
-                        void props.onEdit({ op: "private", id: props.domain.id, value: input.checked }).then((ok) => {
-                            if (!ok) input.checked = props.domain.private;
-                        });
-                    }}
-                />
-                {t("moveIn.domains.private")}
-            </label>
+            <span class="move-in-domain-flags">
+                <label class="move-in-domain-flag">
+                    <input
+                        type="checkbox"
+                        checked={!props.domain.skipped}
+                        onChange={(e) => {
+                            const input = e.currentTarget;
+                            void props.onEdit({ op: "skip", id: props.domain.id, value: !input.checked }).then((ok) => {
+                                if (!ok) input.checked = !props.domain.skipped;
+                            });
+                        }}
+                    />
+                    {t("moveIn.domains.include")}
+                </label>
+                <label class="move-in-domain-flag">
+                    <input
+                        type="checkbox"
+                        checked={props.domain.private}
+                        onChange={(e) => {
+                            const input = e.currentTarget;
+                            void props.onEdit({ op: "private", id: props.domain.id, value: input.checked }).then((ok) => {
+                                if (!ok) input.checked = props.domain.private;
+                            });
+                        }}
+                    />
+                    {t("moveIn.domains.private")}
+                </label>
+            </span>
             <Show when={props.domain.folders.length > 0}>
                 <span class="move-in-path">{props.domain.folders.join(" · ")}</span>
             </Show>

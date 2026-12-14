@@ -246,7 +246,8 @@
 }
 
 .move-in-domain-name {
-    width: 18ch;
+    width: 22ch;
+    max-width: 100%;
     padding: var(--space-1);
     color: inherit;
     background: var(--main-bg-color);
@@ -255,11 +256,28 @@
     font-weight: 600;
 }
 
+// The two flags read as a pair and wrap together, never split across lines.
+.move-in-domain-flags {
+    display: inline-flex;
+    gap: var(--space-2);
+    align-items: center;
+    white-space: nowrap;
+}
+
 .move-in-domain-flag {
     display: inline-flex;
     gap: var(--space-1);
-    align-items: baseline;
+    align-items: center;
     cursor: pointer;
+}
+
+.move-in-domain-flag input {
+    margin: 0;
+}
+
+// A skipped domain is left out of the team: it stays readable, but it is visibly set aside.
+.move-in-domain-skipped {
+    opacity: 0.6;
 }
 
 .move-in-report {

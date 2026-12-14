@@ -187,6 +187,10 @@ pub(crate) async fn handle_domains(_state: State<AppState>, Json(body): Json<Dom
         } else {
             body.plan_id.trim().to_string()
         };
+        // The id is joined onto the plans folder, so it must be one this build wrote: no separators, no `..`.
+        if !plan::valid_plan_id(&plan_id) {
+            return Err("that is not a plan id this build wrote".to_string());
+        }
         match plan::read_domains(&data_dir, &plan_id)? {
             Some(state) => return Ok(json!({ "ok": true, "planId": plan_id, "domains": state })),
             None => {}
@@ -220,6 +224,9 @@ pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Jso
         } else {
             body.plan_id.trim().to_string()
         };
+        if !plan::valid_plan_id(&plan_id) {
+            return Err("that is not a plan id this build wrote".to_string());
+        }
         let mut state = plan::read_domains(&data_dir, &plan_id)?.ok_or("build the map first")?;
         domains::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
         state.updated_ms = agentmux_common::time::now_ms();

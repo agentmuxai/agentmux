@@ -185,18 +185,15 @@ fn display_name(key: &str) -> String {
 }
 
 /// A working folder as one key: separators unified to `/`, a trailing separator dropped, and on Windows the
-/// drive letter lowercased so `C:\Work` and `c:/work` are one folder.
+/// whole path lowercased, because a Windows path is case-insensitive: `C:\Work\Site` and `c:/work/site` are
+/// one folder. The panel's name comes from the last segment and is capitalised whatever its case.
 pub fn normalise(cwd: &str) -> String {
     let mut key = cwd.trim().replace('\\', "/");
     while key.len() > 1 && key.ends_with('/') {
         key.pop();
     }
     if cfg!(windows) || key.as_bytes().get(1) == Some(&b':') {
-        let mut chars: Vec<char> = key.chars().collect();
-        if chars.len() > 1 && chars[1] == ':' && chars[0].is_ascii_alphabetic() {
-            chars[0] = chars[0].to_ascii_lowercase();
-        }
-        key = chars.into_iter().collect();
+        key = key.to_lowercase();
     }
     key
 }
@@ -443,8 +440,9 @@ mod tests {
 
     #[test]
     fn a_windows_folder_is_one_folder_however_it_is_spelled() {
-        assert_eq!(normalise("C:\\Work\\Site\\"), "c:/Work/Site");
-        assert_eq!(normalise("c:/work/site"), "c:/work/site");
+        // On every host, a drive-letter path is case-insensitive: the two spellings make one key.
+        assert_eq!(normalise("C:\\Work\\Site\\"), normalise("c:/work/site"));
+        assert_eq!(normalise("C:\\Work\\Site\\"), "c:/work/site");
         assert_eq!(normalise("/work/site///"), "/work/site");
     }
 
