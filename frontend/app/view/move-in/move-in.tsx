@@ -1219,6 +1219,34 @@ function dreamStateKey(state: string): string {
     return "moveIn.dream.state." + state.replace(/_/g, "-");
 }
 
+/** A small icon so a pass state reads without relying on the tag's colour alone, in every theme. */
+function dreamIcon(state: string): string | undefined {
+    switch (state) {
+        case "applied":
+        case "partly_applied":
+            return "circle-check";
+        case "ready":
+            return "hourglass-half";
+        case "queued":
+            return "clock";
+        case "running":
+        case "checking":
+            return "spinner";
+        case "refused":
+            return "ban";
+        case "rejected":
+            return "xmark";
+        case "reverted":
+            return "rotate-left";
+        case "held":
+            return "pause";
+        case "failed":
+            return "triangle-exclamation";
+        default:
+            return undefined;
+    }
+}
+
 /** One agent's memory pass: its estimate, state, what it wrote, and the buttons. */
 function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDreaming> }): JSX.Element {
     const est = () => props.job.estimate;
@@ -1231,7 +1259,9 @@ function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDrea
         <li classList={{ "move-in-dream-job": true, "move-in-dream-job-private": props.job.private }}>
             <div class="move-in-dream-head">
                 <span class="move-in-created-name">{props.job.agentName}</span>
-                <Tag tone={dreamTone(props.job.state)}>{t(dreamStateKey(props.job.state))}</Tag>
+                <Tag tone={dreamTone(props.job.state)} icon={dreamIcon(props.job.state)}>
+                    {t(dreamStateKey(props.job.state))}
+                </Tag>
                 <span class="move-in-muted">
                     {t("moveIn.dream.evidence", {
                         found: String(est().sessionsFound),
