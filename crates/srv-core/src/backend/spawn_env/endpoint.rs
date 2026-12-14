@@ -345,11 +345,11 @@ mod tests {
         assert_eq!(spawn["CLAUDE_CONFIG_DIR"], "C:/shared/providers/claude-endpoint/lolly-0a1b2c3d");
         assert_eq!(spawn["ANTHROPIC_BASE_URL"], format!("http://127.0.0.1:4000{}own", crate::backend::model_gateway::PATH_PREFIX));
         let token = &spawn["ANTHROPIC_AUTH_TOKEN"];
-        assert!(token.starts_with(crate::backend::model_gateway::token::TOKEN_PREFIX), "{token}");
+        assert!(token.starts_with(crate::backend::model_gateway::token::TOKEN_PREFIX), "the token is a gateway token");
         assert_eq!(crate::backend::model_gateway::token::grant_for(token).map(|g| (g.def_id, g.route)), Some(("ae-def".to_string(), "own".to_string())));
         assert_eq!((spawn["ANTHROPIC_API_KEY"].as_str(), spawn["CLAUDE_CODE_OAUTH_TOKEN"].as_str()), ("", ""));
         let everything = format!("{spawn:?}");
-        assert!(!everything.contains("192.0.2.68") && !everything.contains("PERSONS") && !everything.contains("vault:"), "{everything}");
+        assert!(!everything.contains("192.0.2.68") && !everything.contains("PERSONS") && !everything.contains("vault:"), "the environment holds the server, the login or a key reference");
         assert_eq!(spawn["TZ"], "UTC");
         // What it asked for is srv's, as written.
         assert_eq!(crate::backend::model_gateway::own_endpoint::get("ae-def"), Some(endpoint));
