@@ -41,6 +41,7 @@ pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) -> 
         return super::grok_route::prepare_home(env);
     }
     if provider == "pi" {
+        super::pi_route::skip_version_check(env);
         return super::pi_route::prepare_home(env);
     }
     if provider == "hermes" {

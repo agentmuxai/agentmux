@@ -81,6 +81,30 @@ fn grok_off_a_route_has_its_own_folder_with_no_route_file() {
 }
 
 #[test]
+fn the_brokered_aws_profile_is_not_in_pis_environment_and_reaches_its_tool_commands() {
+    use crate::backend::model_gateway::launch::{ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
+    // Off a route: Pi's own folder gets a settings file with the profile as a prefix, and the process does not hold it.
+    let mut e = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi"), ("AWS_PROFILE", "reader"), ("AWS_CONFIG_FILE", "/opt/agentmux/aws/config")]);
+    let files = pi_container_env(&mut e);
+    assert!(!e.contains_key("AWS_PROFILE"), "Pi starts on Amazon Bedrock whenever it is set");
+    assert_eq!(e["AWS_CONFIG_FILE"], "/opt/agentmux/aws/config", "the rest of the broker's names stay for the tools");
+    assert_eq!(e["PI_SKIP_VERSION_CHECK"], "1");
+    let settings = files.iter().find(|f| f.file == "settings.json").expect("a settings file off a route");
+    let text: serde_json::Value = serde_json::from_str(&(settings.edit)(Some(r#"{"theme":"mine"}"#), &pairs(&e)).unwrap()).unwrap();
+    assert_eq!((text["theme"].as_str(), text["shellCommandPrefix"].as_str()), (Some("mine"), Some("export AWS_PROFILE='reader'")));
+    // On a route: the same prefix goes in the route's settings, with the route's model.
+    let mut r = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi"), ("AWS_PROFILE", "reader"), (ROUTE_FILE_VAR, "{}"), (ROUTE_MODEL_VAR, "a/model")]);
+    let files = pi_container_env(&mut r);
+    assert!(!r.contains_key("AWS_PROFILE"));
+    assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["route/models.json", "route/settings.json"]);
+    let text: serde_json::Value = serde_json::from_str(&(files[1].edit)(None, &pairs(&r)).unwrap()).unwrap();
+    assert_eq!((text["defaultModel"].as_str(), text["shellCommandPrefix"].as_str()), (Some("a/model"), Some("export AWS_PROFILE='reader'")));
+    // No brokered profile: nothing is written for it.
+    let mut none = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi")]);
+    assert!(pi_container_env(&mut none).iter().all(|f| f.file != "settings.json"));
+}
+
+#[test]
 fn pi_off_a_route_gets_no_files_and_keeps_its_own_keys() {
     let mut e = env(&[("PI_CODING_AGENT_DIR", "C:/Users/u/.pi"), ("ANTHROPIC_API_KEY", "k")]);
     let files = pi_container_env(&mut e);

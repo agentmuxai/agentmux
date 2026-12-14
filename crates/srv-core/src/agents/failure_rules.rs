@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 18] = [
+pub(super) const RULES: [Rule; 19] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -44,6 +44,7 @@ pub(super) const RULES: [Rule; 18] = [
     ambient_home,
     unprotected_config,
     route_refused,
+    model_not_available,
     no_model_provider,
     not_authenticated,
     route_credits,
@@ -281,6 +282,24 @@ fn route_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
         &format!("{sentence} This agent runs on a model route, so there is no sign-in to fix: change its model, or send the message again once the route allows it."),
         true,
     ))
+}
+
+/// A harness that sent a model request with credentials that were never meant for models, as Pi did with an agent's AWS access
+/// for its own reads: the cloud provider's refusal names the account and the role, which the pane does not show.
+fn model_not_available(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    if ev.hay.contains("accessdeniedexception") && (ev.hay.contains("bedrock:") || ev.hay.contains("inference profile")) {
+        // No stderr tail either: the provider's message is the one that names the account and the role.
+        return Some(build(
+            FailureClass::UnknownNonZero,
+            "This model isn't available to this agent",
+            "Pick another model for this agent, or sign it in to a provider it can use.",
+            false,
+            ev.exit_code,
+            ev.signal,
+            "",
+        ));
+    }
+    None
 }
 
 /// A harness that opens with no model provider to talk to, as Hermes Agent does before its first sign-in: "No LLM

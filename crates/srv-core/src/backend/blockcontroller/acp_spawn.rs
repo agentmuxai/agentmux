@@ -737,10 +737,16 @@ impl AcpStdoutReader {
                 choice["model"] = model;
             }
         }
-        // On a route the model is the route's: a pick among the harness's own models does not apply to it.
+        // On a route the model is the route's: a pick among the harness's own models does not apply to it. A harness that keeps
+        // the model a session began with (Pi, resuming one from before the route) is moved to the route's.
         if crate::backend::model_gateway::launch::pane_on_route(&block.meta) {
+            let route_model = block.meta.get(crate::backend::model_gateway::launch::BLOCK_META_KEY).and_then(|m| m.get("model")).and_then(|m| m.as_str());
+            let in_menu = self.pane_provider().zip(route_model).and_then(|(provider, model)| crate::backend::model_gateway::launch::route_model_in_menu(&provider, model));
             if let Some(picked) = choice.as_object_mut() {
                 picked.remove("model");
+                if let Some(value) = in_menu {
+                    picked.insert("model".to_string(), serde_json::json!(value));
+                }
             }
         }
         let held = local_to_hosted_fallback(&choice, options);
