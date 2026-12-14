@@ -25,10 +25,10 @@ pub const KEEP_PREVIOUS: usize = 1;
 /// came up and stayed up is the one to keep.
 pub const HEALTHY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-type Version = (u64, u64, u64);
+pub(crate) type Version = (u64, u64, u64);
 
 /// `major.minor.patch` and nothing else (no prerelease or build suffix).
-fn parse_version(v: &str) -> Option<Version> {
+pub(crate) fn parse_version(v: &str) -> Option<Version> {
     let mut parts = v.split('.').map(|p| (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).then(|| p.parse::<u64>().ok()).flatten());
     let version = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some(version)
