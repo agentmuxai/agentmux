@@ -129,6 +129,7 @@ POST /api/v1/agent/spawn_many	Always
 POST /api/v1/agent/start	Always
 POST /api/v1/agent/status	Always
 POST /api/v1/agent/stop	Always
+POST /api/v1/agent/supervisor	Always
 POST /api/v1/agent/takeover	Always
 POST /api/v1/agent/tool-chunk	Never
 POST /api/v1/agent/unhide	Handler

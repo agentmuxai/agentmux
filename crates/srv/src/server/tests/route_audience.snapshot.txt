@@ -197,6 +197,7 @@
 /api/v1/agent/start	everyone	open
 /api/v1/agent/status	everyone	open
 /api/v1/agent/stop	everyone	open
+/api/v1/agent/supervisor	everyone	open
 /api/v1/agent/takeover	everyone	open
 /api/v1/agent/tool-chunk	everyone	open
 /api/v1/agent/unhide	everyone	open

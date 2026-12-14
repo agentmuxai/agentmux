@@ -1,6 +1,6 @@
 # Spec: the Swarm Supervisor for every harness, with a MuxAPI interface and stuck-turn recovery
 
-**Status:** active. Approved for building before beta as an exception to the feature freeze. Shipped: the neutral digest and the decision log (section 11 step 1, #10073) and the delivery fixes (step 2, #10084). Built, in review: the judge runners and the daily caps (step 3). Remaining: steps 4 to 7 (the `Supervisor` tool, policy, stuck detection, the UI). Public spec: no quotes from the person, host names, agent names or task numbers.
+**Status:** active. Approved for building before beta as an exception to the feature freeze. Shipped: the neutral digest and the decision log (section 11 step 1, #10073), the delivery fixes (step 2, #10084) and the judge runners and daily caps (step 3, #10093). Built, in review: the `Supervisor` tool (step 4). Remaining: steps 5 to 7 (policy, stuck detection, the UI). Public spec: no quotes from the person, host names, agent names or task numbers.
 
 Extends `SPEC_SWARM_SUPERVISOR_2026_10_16.md` (implemented) and `SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md` (settings built; sections and Kanban move not built).
 
@@ -100,6 +100,8 @@ A new tool, **`Supervisor`** (the Agents tool is already large), with actions:
 **Who may set what.** "Leads" means a seat lead or the spawner of a worker, the same check the quiet-watch mute uses (`NOT_ITS_LEAD` otherwise). An agent whose seat has no lead (the person's own agents) is set **only by the person** (the Swarm UI). Every change records `set_by` as a rank: person, lead, or self, and **a lower rank cannot lower what a higher rank set** (an agent cannot switch off what its lead or the person turned on). Every call is audited as the calling agent's id, never as the person. The Supervisor never nudges the person's own agents unless the person set it.
 
 **Self-supervision:** an agent may put itself in Steady or Drive. Off is available to it only if it set the mode itself.
+
+**As built (step 4):** the tool posts to `/api/v1/agent/supervisor` and the answer names who set what. The rank of whoever set a mode is kept in the pane's meta (`supervisor:setby`); a mode that is on can be changed only by that rank or a higher one, in either direction, so an agent cannot switch off or change what its lead or the person set, and a lead cannot override the person. A mode with no record (set in the Swarm before this) is the person's, and off holds nobody's setting. A mute (`supervisor:mute`) stops the judge and the continuation until its time and is held the same way. The limits a lead sets (`supervisor:limits`: continuations, minutes, judge calls a day) can only be lower than the settings' own, and an agent cannot set its own. `default` is answered with the settings that hold the fleet's values, never changed from here. Each call is audited as the calling agent and each change is also written to the decision log.
 
 ## 7. Policy and Kanban-aware judging (requirement 4)
 

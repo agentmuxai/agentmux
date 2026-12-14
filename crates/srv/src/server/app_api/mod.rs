@@ -30,6 +30,7 @@ mod editor_pick;
 mod agent_config_parity_tests;
 pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_mute_quiet;
+pub(crate) mod agent_supervisor;
 pub(crate) mod agent_watch;
 #[cfg(test)]
 mod agent_attach_tests;

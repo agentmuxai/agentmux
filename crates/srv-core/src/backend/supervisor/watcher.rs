@@ -22,6 +22,7 @@ use crate::backend::storage::background_tasks::BackgroundTaskStatus;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+use super::control::{self, AgentLimits, Mute, Rank, SetBy};
 use super::judge::{self, Judgement};
 use super::runner::JudgeTarget;
 use super::pacing::{self, WaitOver};
@@ -362,7 +363,8 @@ impl Supervisor {
             None => (super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed),
             Some(target) => {
                 let agent = judge::agent_of(block);
-                let current = settings::SupervisorSettings::current();
+                let mut current = settings::SupervisorSettings::current();
+                current.daily_agent = AgentLimits::from_meta(&block.meta).unwrap_or_default().daily_cap(current.daily_agent);
                 match super::caps::admit(&self.mstore, &self.budget, &agent, facts.now_ms, &current) {
                     Ok(_) => return Some(target),
                     Err(why) => (why, NoticeGroup::Limit),
@@ -386,16 +388,14 @@ impl Supervisor {
         &self,
         block_id: &str,
         generation: u64,
-        mode: SupervisorMode,
-        digest: &str,
-        continuations: u32,
+        turn: &judge::Turn<'_>,
         target: &JudgeTarget,
     ) -> Option<(Option<Judgement>, u64)> {
         let mut generation = generation;
-        let mut outcome = judge::judge(&self.mstore, block_id, generation, mode, digest, continuations, target).await;
+        let mut outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
         if matches!(outcome, judge::Outcome::Failed) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
             generation = self.next_generation(block_id);
-            outcome = judge::judge(&self.mstore, block_id, generation, mode, digest, continuations, target).await;
+            outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
         }
         Some((self.note_judgement(block_id, outcome)?, generation))
     }
@@ -463,6 +463,24 @@ impl Supervisor {
         self.notify(block_id, NotifyKind::TurnCompleted, None);
     }
 
+    /// The router's "finished" notice for a turn that was not judged: never for AgentMux's own hidden turn, and not for the
+    /// judgement a mode change asks for.
+    fn finish_notice(&self, block_id: &str, trigger: Option<TriggerKind>, notify: bool) {
+        if notify && trigger != Some(TriggerKind::System) {
+            self.notify_finished(block_id, trigger);
+        }
+    }
+
+    /// Whether the pane is muted (`Supervisor mute`): then its turn is neither judged nor continued, and the pane says so.
+    pub(super) fn muted(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, now_ms: u64) -> bool {
+        let Some(mute) = Mute::active_in(&block.meta, now_ms) else { return false };
+        let mut state = self.state_for(block_id, block, mode, now_ms);
+        state.status = SupervisorStatus::Watching;
+        state.reason = mute.describe(now_ms);
+        self.save(block_id, generation, &state);
+        true
+    }
+
     /// Judge `block_id`'s last turn and act on it. `notify` is false for the
     /// judgement a mode change asks for: the user is looking at the pane.
     pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool) {
@@ -478,6 +496,9 @@ impl Supervisor {
             return;
         }
         let now_ms = agentmux_common::time::now_ms_u64();
+        if self.muted(block_id, generation, &block, mode, now_ms) {
+            return self.finish_notice(block_id, trigger, notify);
+        }
         // The user's Stop ended this turn: their override wins, and their own
         // action needs no notice (the router doesn't send one either).
         if super::stopped_by_user(block_id) {
@@ -487,10 +508,7 @@ impl Supervisor {
         // No readable conversation (none yet, or a hidden memory reinjection):
         // nothing to judge, so the notice the router left to us goes out as usual.
         let Some(activity) = self.read_activity(&block) else {
-            if notify && trigger != Some(TriggerKind::System) {
-                self.notify_finished(block_id, trigger);
-            }
-            return;
+            return self.finish_notice(block_id, trigger, notify);
         };
         let facts = TurnFacts {
             trigger,
@@ -500,6 +518,7 @@ impl Supervisor {
             reply: fingerprint(&activity.text),
             now_ms,
             unavailable: crate::backend::agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms).map(|u| u.reason()),
+            limits: AgentLimits::from_meta(&block.meta).map(|own| own.applied_to(mode.limits())),
         };
         let mut state = self.state_for(block_id, &block, mode, now_ms);
         match policy::on_turn_end(&mut state, mode, &facts) {
@@ -507,10 +526,7 @@ impl Supervisor {
                 self.save(block_id, generation, &state);
                 // Nothing judged: the notice the router left to us goes out as
                 // usual (never for AgentMux's own hidden turn).
-                if notify && trigger != Some(TriggerKind::System) {
-                    self.notify_finished(block_id, trigger);
-                }
-                return;
+                return self.finish_notice(block_id, trigger, notify);
             }
             PreJudge::Wait => {
                 policy::apply_wait(&mut state, &facts);
@@ -535,7 +551,7 @@ impl Supervisor {
         state.reason.clear();
         self.save(block_id, generation, &state);
 
-        let Some((judged, judged_generation)) = self.run_judge(block_id, generation, mode, &activity.text, state.continuations, &target).await else { return };
+        let Some((judged, judged_generation)) = self.run_judge(block_id, generation, &judge::Turn::new(mode, &activity.text, &state, &facts), &target).await else { return };
         generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.
@@ -550,10 +566,7 @@ impl Supervisor {
         if !settings::enabled() {
             state.status = SupervisorStatus::Watching;
             self.save(block_id, generation, &state);
-            if notify && trigger != Some(TriggerKind::System) {
-                self.notify_finished(block_id, trigger);
-            }
-            return;
+            return self.finish_notice(block_id, trigger, notify);
         }
         if turn_active(block_id) {
             state.status = SupervisorStatus::Watching;
@@ -684,7 +697,7 @@ impl Supervisor {
                 }
                 Ok(ticket) => {
                     self.budget_noticed.store(false, std::sync::atomic::Ordering::Relaxed);
-                    let text = message::continuation(mode, *n, mode.limits().continuations, reason, next);
+                    let text = message::continuation(mode, *n, facts.limits_for(mode).continuations, reason, next);
                     if let Err(e) = deliver(block_id, &text).await {
                         self.budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket);
                         undeliverable = true;
@@ -741,7 +754,15 @@ impl Supervisor {
     /// Set a pane's mode: a new run, recorded in its history. An idle agent's
     /// last turn is judged at once (spec §3.1).
     pub async fn set_mode(self: &Arc<Self>, block_id: &str, mode: SupervisorMode) -> Result<(), String> {
+        let person = SetBy { rank: Rank::Person, by: String::new(), at_ms: agentmux_common::time::now_ms_u64() };
+        self.set_mode_by(block_id, mode, person).await
+    }
+
+    /// [`Supervisor::set_mode`] on behalf of `by`: refused when a higher rank set the mode now in force
+    /// (`control::may_set_mode`). What is on records who set it; off clears it.
+    pub async fn set_mode_by(self: &Arc<Self>, block_id: &str, mode: SupervisorMode, by: SetBy) -> Result<(), String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
+        control::may_set_mode(&block.meta, by.rank)?;
         if mode != SupervisorMode::Off && !settings::enabled() {
             return Err(settings::SWITCHED_OFF.to_string());
         }
@@ -756,24 +777,22 @@ impl Supervisor {
         let before = self.state_for(block_id, &block, mode, now_ms);
         let mut state = SupervisorState { history: before.history, decisions: before.decisions, ..SupervisorState::new(mode, now_ms) };
         let label = match mode {
-            SupervisorMode::Off => "Turned off.",
-            SupervisorMode::Steady => "Set to Steady.",
-            SupervisorMode::Drive => "Set to Drive.",
+            SupervisorMode::Off => "Turned off",
+            SupervisorMode::Steady => "Set to Steady",
+            SupervisorMode::Drive => "Set to Drive",
         };
-        state.record(SupervisorDecision {
-            at_ms: now_ms,
-            action: SupervisorAction::ModeSet,
-            verdict: None,
-            reason: label.to_string(),
-        });
+        let reason = if by.rank == Rank::Person { format!("{label}.") } else { format!("{label} by {}.", by.rank.word()) };
+        state.record(SupervisorDecision { at_ms: now_ms, action: SupervisorAction::ModeSet, verdict: None, reason });
         let value = serde_json::to_value(&state).map_err(|e| e.to_string())?;
         self.mstore
             .with_tx(|tx| {
                 let mut block = tx.must_get::<Block>(block_id)?;
                 if mode == SupervisorMode::Off {
                     block.meta.remove(META_MODE);
+                    block.meta.remove(control::META_SET_BY);
                 } else {
                     block.meta.insert(META_MODE.to_string(), serde_json::Value::String(mode.as_str().to_string()));
+                    block.meta.insert(control::META_SET_BY.to_string(), by.to_value());
                 }
                 block.meta.insert(META_STATE.to_string(), value);
                 tx.update(&mut block)?;
@@ -790,6 +809,71 @@ impl Supervisor {
             tokio::spawn(async move { sup.evaluate(&block_id, None, 0, false).await });
         }
         Ok(())
+    }
+}
+
+impl Supervisor {
+    /// Mute the pane for `minutes` (0 lifts a mute) on behalf of `by`: nothing is judged or continued until then. Refused over
+    /// a mute a higher rank set. The mute in force afterwards, if any.
+    pub fn mute(&self, block_id: &str, minutes: u64, by: &SetBy, reason: &str) -> Result<Option<Mute>, String> {
+        let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
+        let now_ms = agentmux_common::time::now_ms_u64();
+        control::may_mute(&block.meta, by.rank, now_ms, minutes == 0)?;
+        let reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+        let mute = (minutes > 0).then(|| Mute { until_ms: now_ms + minutes * 60_000, rank: by.rank, by: by.by.clone(), reason });
+        self.write_meta(block_id, control::META_MUTE, mute.as_ref().map(Mute::to_value))?;
+        let note = mute.as_ref().map_or_else(|| "No longer muted.".to_string(), |m| m.describe(now_ms));
+        self.note(block_id, &block, note, now_ms);
+        Ok(mute)
+    }
+
+    /// Set the limits of one agent (`control::AgentLimits`, lower than the settings' own); empty limits clear them.
+    pub fn set_limits(&self, block_id: &str, limits: AgentLimits, by: &SetBy) -> Result<(), String> {
+        let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
+        let value = (!limits.is_empty()).then(|| serde_json::to_value(limits).unwrap_or(serde_json::Value::Null));
+        self.write_meta(block_id, control::META_LIMITS, value)?;
+        let note = if limits.is_empty() { format!("Limits of its own cleared by {}.", by.rank.word()) } else { format!("Limits set by {}: {}.", by.rank.word(), limits.words()) };
+        self.note(block_id, &block, note, agentmux_common::time::now_ms_u64());
+        Ok(())
+    }
+
+    /// Write or remove one key of the pane's meta, and tell the windows.
+    fn write_meta(&self, block_id: &str, key: &str, value: Option<serde_json::Value>) -> Result<(), String> {
+        self.mstore
+            .with_tx(|tx| {
+                let mut block = tx.must_get::<Block>(block_id)?;
+                match value {
+                    Some(v) => {
+                        block.meta.insert(key.to_string(), v);
+                    }
+                    None => {
+                        block.meta.remove(key);
+                    }
+                }
+                tx.update(&mut block)?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        broadcast_block_update(&self.mstore, &self.event_bus, block_id);
+        Ok(())
+    }
+
+    /// Record `text` in the history and the decision log of a supervised pane (a mute or a limit changed). An evaluation in
+    /// flight gives way: what it would send was judged under what was in force before.
+    fn note(&self, block_id: &str, block: &Block, text: String, now_ms: u64) {
+        let mode = SupervisorMode::from_meta(&block.meta);
+        if mode == SupervisorMode::Off {
+            return;
+        }
+        let generation = self.next_generation(block_id);
+        let mut state = self.state_for(block_id, block, mode, now_ms);
+        // The evaluation or the wait that was running gave way with the generation: it cannot clear what it showed.
+        if matches!(state.status, SupervisorStatus::Judging | SupervisorStatus::Waiting) {
+            state.status = SupervisorStatus::Watching;
+            state.reason.clear();
+        }
+        state.record(SupervisorDecision { at_ms: now_ms, action: SupervisorAction::Waited, verdict: None, reason: text });
+        self.save(block_id, generation, &state);
     }
 }
 

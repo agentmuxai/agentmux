@@ -27,6 +27,15 @@ pub struct TurnFacts {
     /// Why the agent can't work (`Unavailable::reason`) when it is `limited`
     /// or `signed_out`; `None` otherwise.
     pub unavailable: Option<String>,
+    /// The limits that apply to this agent when a lead set lower ones than the settings give (`control::AgentLimits`).
+    pub limits: Option<Limits>,
+}
+
+impl TurnFacts {
+    /// The limits in force for `mode`: this agent's own, or the settings'.
+    pub fn limits_for(&self, mode: SupervisorMode) -> Limits {
+        self.limits.unwrap_or_else(|| mode.limits())
+    }
 }
 
 /// What happens before any model is asked.
@@ -106,7 +115,7 @@ pub fn decide(state: &SupervisorState, mode: SupervisorMode, verdict: Option<(Ve
 
 /// Why another continuation would pass a limit, or `None`.
 pub fn limit_reached(state: &SupervisorState, mode: SupervisorMode, facts: &TurnFacts) -> Option<String> {
-    limit_reached_in(&mode.limits(), state, facts)
+    limit_reached_in(&facts.limits_for(mode), state, facts)
 }
 
 /// `limit_reached` under explicit `limits` (the settings, read once).
@@ -162,7 +171,7 @@ pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdi
     state.last_reply = facts.reply.clone();
     state.status = status;
     state.reason = reason.clone();
-    state.limit = state.mode.limits().continuations;
+    state.limit = facts.limits_for(state.mode).continuations;
     state.record(SupervisorDecision { at_ms: facts.now_ms, action: history_action, verdict, reason });
 }
 
