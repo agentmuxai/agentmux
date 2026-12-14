@@ -774,7 +774,7 @@ jobs:
       # The app that stands for AgentMux Headless in macOS's Local Network list (crates/srv/src/agentmux_cli/launchd_app.rs says
       # why). macOS keeps a person's answer for a program's signing identity and executable, so a service that runs a new
       # agentmux-srv after every upgrade is asked about again each time, with nobody at the screen; the answer is kept for the
-      # app the service's file names, which nothing replaces. The app is a stub that does nothing, with an identifier no program
+      # app the service's file names, which nothing replaces. The app's executable is a launcher (below), with an identifier no program
       # shares, built here from the text below (this job runs nothing of the built ref) and signed by our team with the hardened
       # runtime. It sits outside `programs/`: that folder holds the four programs the digest was checked against.
       - name: Build and sign the AgentMux Headless app
@@ -786,7 +786,34 @@ jobs:
           [ -n "$CERT" ] || { echo "::error::no 'Developer ID Application' identity in the keychain"; exit 1; }
           app="app/AgentMux Headless.app"
           /bin/rm -rf app && /bin/mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          /usr/bin/printf '%s\n' 'int main(void) { return 0; }' | /usr/bin/cc -x c - -o "$app/Contents/MacOS/agentmux-headless"
+          # The executable is the launcher the service's file runs, so the system lists the service under this app's name and icon:
+          # it starts <install>/current/bin/agentmux, beside the app's own folder, with the arguments it was given.
+          /usr/bin/cc -x c - -o "$app/Contents/MacOS/agentmux-headless" <<'LAUNCHER'
+          #include <limits.h>
+          #include <mach-o/dyld.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <unistd.h>
+          int main(int argc, char **argv) {
+              (void)argc;
+              char self[PATH_MAX];
+              uint32_t size = sizeof self;
+              if (_NSGetExecutablePath(self, &size) != 0) { fputs("agentmux-headless: cannot locate itself\n", stderr); return 111; }
+              /* <install>/AgentMux Headless.app/Contents/MacOS/agentmux-headless: four names up is the install. */
+              for (int up = 0; up < 4; up++) {
+                  char *slash = strrchr(self, '/');
+                  if (slash == NULL) { fputs("agentmux-headless: not in an install\n", stderr); return 111; }
+                  *slash = 0;
+              }
+              char target[PATH_MAX + 32];
+              if (snprintf(target, sizeof target, "%s/current/bin/agentmux", self) >= (int)sizeof target) { fputs("agentmux-headless: path too long\n", stderr); return 111; }
+              argv[0] = target;
+              execv(target, argv);
+              perror(target);
+              return 111;
+          }
+          LAUNCHER
           # AgentMux.icns from the 1024 px icon, the way scripts/package-macos.sh builds the desktop's. Without it every list
           # that draws the app (Login Items, the privacy lists, the Dock) shows the generic program icon.
           # The icon is written in this file (the job has no checkout) and checked against the digest of assets/macos/agentmux-1024.png;
@@ -1055,8 +1082,8 @@ jobs:
           <key>CFBundleIconFile</key><string>AgentMux</string>
           <key>CFBundleExecutable</key><string>agentmux-headless</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>2</string>
-          <key>CFBundleShortVersionString</key><string>2</string>
+          <key>CFBundleVersion</key><string>3</string>
+          <key>CFBundleShortVersionString</key><string>3</string>
           <key>LSBackgroundOnly</key><true/>
           <key>NSLocalNetworkUsageDescription</key><string>AgentMux Headless uses your local network to reach your other AgentMux computers.</string>
           <key>NSBonjourServices</key><array><string>_agentmux._tcp</string></array>

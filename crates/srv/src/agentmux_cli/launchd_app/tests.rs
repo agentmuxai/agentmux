@@ -158,9 +158,10 @@ fn a_service_that_was_not_there_is_not_left_behind_by_a_change_that_failed() {
 fn the_service_file_a_person_has_gets_the_app_named_once_and_still_reads_as_a_plist() {
     let plist = crate::service::render_plist(Path::new("/h/.agentmux/headless/current/bin/agentmux"), "headless", Path::new("/h/log"), "/usr/bin", Path::new("/h"), None);
     assert!(!names_app(&plist));
-    let named = with_app(&plist);
+    let named = with_app(&plist, None);
     assert!(names_app(&named));
-    assert_eq!(with_app(&named), named, "naming it again changes nothing");
+    assert_eq!(with_app(&named, None), named, "naming it again changes nothing");
+    assert!(runs_program(&named, Path::new("/h/.agentmux/headless/current/bin/agentmux")), "without a launcher the program stays");
     assert!(named.trim_end().ends_with("</dict>\n</plist>"), "the key is inside the top dictionary: {named}");
     assert_eq!(named.matches("<key>AssociatedBundleIdentifiers</key>").count(), 1);
     assert!(named.contains("<key>ProgramArguments</key>") && named.contains("<key>KeepAlive</key>"), "what was there stays");
@@ -286,4 +287,112 @@ fn a_link_to_the_program_leads_to_its_install() {
     // Run through `current`, or from the version's own folder: the same install.
     assert_eq!(base_of(&base.join("current").join("bin").join("agentmux")), Some(base.clone()));
     assert_eq!(base_of(&bin.join("agentmux")), Some(base));
+}
+
+const LAUNCHER_PATH: &str = "/h/.agentmux/headless/AgentMux Headless.app/Contents/MacOS/agentmux-headless";
+
+fn plist_of(program: &str) -> String {
+    crate::service::render_plist(Path::new(program), "headless", Path::new("/h/log"), "/usr/bin", Path::new("/h"), None)
+}
+
+#[test]
+fn the_service_runs_the_launcher_of_the_app_and_keeps_every_other_argument() {
+    let plist = plist_of("/h/.local/bin/agentmux");
+    let launcher = Path::new(LAUNCHER_PATH);
+    assert!(!runs_program(&plist, launcher));
+    let named = with_app(&plist, Some(launcher));
+    assert!(runs_program(&named, launcher) && names_app(&named));
+    assert!(!named.contains("/h/.local/bin/agentmux"), "the old program is gone: {named}");
+    // What the program is given is what it was given.
+    assert!(named.contains("<string>--channel</string>\n\t\t<string>headless</string>\n\t\t<string>run</string>"), "{named}");
+    assert_eq!(with_app(&named, Some(launcher)), named, "again changes nothing");
+    assert_eq!(named.matches("<key>AssociatedBundleIdentifiers</key>").count(), 1);
+    // A file that already names the app but runs the bare program (an install of the version before) gets only the program.
+    let only_named = with_app(&plist, None);
+    let moved = with_app(&only_named, Some(launcher));
+    assert_eq!(moved, named);
+    assert_eq!(moved.matches("<key>AssociatedBundleIdentifiers</key>").count(), 1);
+}
+
+#[test]
+fn the_launcher_path_is_written_the_way_a_plist_spells_it() {
+    let launcher = Path::new("/Users/a&b/.agentmux/headless/AgentMux Headless.app/Contents/MacOS/agentmux-headless");
+    let named = with_app(&plist_of("/x/agentmux"), Some(launcher));
+    assert!(named.contains("<string>/Users/a&amp;b/.agentmux/headless/AgentMux Headless.app/Contents/MacOS/agentmux-headless</string>"), "{named}");
+    assert!(runs_program(&named, launcher));
+}
+
+#[test]
+fn a_file_without_a_program_is_not_given_one() {
+    assert_eq!(with_app(OLD, Some(Path::new(LAUNCHER_PATH))), with_app(OLD, None));
+}
+
+fn app_of_version(dir: &Path, version: &str, with_exe: bool) -> PathBuf {
+    let app = dir.join(APP_NAME);
+    std::fs::create_dir_all(app.join("Contents").join("MacOS")).unwrap();
+    std::fs::write(app.join("Contents").join("Info.plist"), format!("<plist><dict><key>CFBundleVersion</key><string>{version}</string></dict></plist>")).unwrap();
+    if with_exe {
+        std::fs::write(launcher_of(&app), "x").unwrap();
+    }
+    app
+}
+
+/// An app of the versions before the launcher has an executable that returns at once: a service file that ran it would be a
+/// service that is down.
+#[test]
+fn only_an_app_with_the_launcher_is_one_the_service_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = tempfile::tempdir().unwrap();
+    let bare = tempfile::tempdir().unwrap();
+    assert_eq!(launcher_in(&app_of_version(dir.path(), &LAUNCHER_FROM.to_string(), true)), Some(launcher_of(&dir.path().join(APP_NAME))));
+    assert_eq!(launcher_in(&app_of_version(dir.path(), &(LAUNCHER_FROM + 1).to_string(), true)), Some(launcher_of(&dir.path().join(APP_NAME))));
+    assert_eq!(launcher_in(&app_of_version(old.path(), &(LAUNCHER_FROM - 1).to_string(), true)), None, "an older app");
+    assert_eq!(launcher_in(&app_of_version(bare.path(), &LAUNCHER_FROM.to_string(), false)), None, "no executable");
+    assert_eq!(launcher_in(&bare.path().join("nowhere")), None);
+}
+
+#[test]
+fn an_app_that_has_the_launcher_is_what_the_service_is_changed_to_run_and_that_is_done_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("ai.agentmux.server.plist");
+    let before = plist_of("/h/.local/bin/agentmux");
+    std::fs::write(&file, &before).unwrap();
+    let shipped = shipped_app_with(dir.path(), &LAUNCHER_FROM.to_string(), "launcher");
+    let installed = dir.path().join(APP_NAME);
+    let fake = Fake::new();
+    let said = name_app_in_service(&fake, &WAITS, 501, "ai.agentmux.server", &file, &shipped, &installed).unwrap();
+    assert!(said.contains("runs it"), "{said}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(runs_program(&text, &launcher_of(&installed)) && names_app(&text));
+    let loads = fake.loads.borrow().len();
+    assert!(name_app_in_service(&fake, &WAITS, 501, "ai.agentmux.server", &file, &shipped, &installed).unwrap().contains("already"));
+    assert_eq!(fake.loads.borrow().len(), loads, "a service that runs it is not touched");
+    // An app that only names itself leaves the program as it was.
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let file = other.join("ai.agentmux.server.plist");
+    std::fs::write(&file, &before).unwrap();
+    let shipped = shipped_app_with(&other, &(LAUNCHER_FROM - 1).to_string(), "stub");
+    name_app_in_service(&Fake::new(), &WAITS, 501, "ai.agentmux.server", &file, &shipped, &other.join(APP_NAME)).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(names_app(&text) && runs_program(&text, Path::new("/h/.local/bin/agentmux")));
+}
+
+/// The doctor asks whether the service's file names this command's own program: it does when the file runs the launcher of
+/// the install this command is in.
+#[cfg(unix)]
+#[test]
+fn a_service_that_runs_the_launcher_names_the_program_of_its_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let base = home.join(".agentmux").join("headless");
+    let bin = base.join("0.60.77").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("agentmux"), "x").unwrap();
+    std::os::unix::fs::symlink(base.join("0.60.77"), base.join("current")).unwrap();
+    let exe = base.join("current").join("bin").join("agentmux");
+    let launcher = launcher_of(&installed_app(&base));
+    let text = with_app(&plist_of("/elsewhere/agentmux"), Some(&launcher));
+    assert!(crate::service::file_names_exe(&text, &exe));
+    assert!(!crate::service::file_names_exe(&plist_of("/elsewhere/agentmux"), &exe));
 }

@@ -442,4 +442,23 @@ describe("build-server-package.yml: the Headless app's icon and name", () => {
         expect(version).not.toBeNull();
         expect(Number(version[1])).toBeGreaterThan(1);
     });
+
+    // The service's file runs the app's executable, so the system lists the service under the app's name (launchd_app.rs says
+    // why). It must start the server of the install, and no service is pointed at an app older than LAUNCHER_FROM.
+    it("builds an executable that starts <install>/current/bin/agentmux with its arguments, in an app at least as new as the Rust side asks", () => {
+        const found = /cc -x c - -o "\$app\/Contents\/MacOS\/agentmux-headless" <<'LAUNCHER'\n([\s\S]*?)\n\s*LAUNCHER\n/.exec(job());
+        expect(found).not.toBeNull();
+        const source = found[1];
+        expect(source).toContain('"%s/current/bin/agentmux"');
+        expect(source).toContain("argv[0] = target;");
+        expect(source).toContain("execv(target, argv);");
+        // Four names up from the executable is the install: <install>/AgentMux Headless.app/Contents/MacOS/agentmux-headless.
+        expect(source).toMatch(/up < 4/);
+        const rust = readFileSync(join(ROOT, "crates/srv/src/agentmux_cli/launchd_app.rs"), "utf8");
+        const from = /pub const LAUNCHER_FROM: u32 = (\d+);/.exec(rust);
+        expect(from).not.toBeNull();
+        const version = /<key>CFBundleVersion<\/key><string>(\d+)<\/string>/.exec(code(job()));
+        expect(Number(version[1])).toBeGreaterThanOrEqual(Number(from[1]));
+        expect(rust).toContain('pub const LAUNCHER: &str = "agentmux-headless";');
+    });
 });

@@ -375,7 +375,7 @@ pub fn render_unit(exe: &Path, channel: &str, log: &Path, path_env: &str, home: 
     )
 }
 
-fn xml_escape(text: &str) -> String {
+pub(crate) fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -433,7 +433,13 @@ pub fn file_names_exe(text: &str, exe: &Path) -> bool {
         text.contains(exe.as_ref()) || text.contains(&xml_escape(&exe)) || text.contains(&systemd_quote(&exe))
     };
     // A Windows task runs the program that starts the server with no window, which is beside `agentmux`.
-    named(exe) || (cfg!(windows) && named(&task_program(&plain_path(exe))))
+    named(exe) || (cfg!(windows) && named(&task_program(&plain_path(exe)))) || runs_launcher_of(text, exe)
+}
+
+/// A macOS agent whose program is the Headless app's launcher runs this command's install: the launcher starts the program
+/// `<install>/current/bin/agentmux`.
+fn runs_launcher_of(text: &str, exe: &Path) -> bool {
+    launchd_app::base_of(exe).is_some_and(|base| launchd_app::runs_program(text, &launchd_app::launcher_of(&launchd_app::installed_app(&base))))
 }
 
 /// Is a service of this channel installed for this person?
@@ -561,7 +567,7 @@ pub fn install(user_home: &Path, exe: &Path, channel: &str, log: &Path, data_hom
 fn launchd_text(exe: &Path, text: String) -> String {
     let Some(base) = launchd_app::base_of(exe) else { return text };
     match launchd_app::keep_app(&launchd_app::shipped_app(&base), &launchd_app::installed_app(&base)) {
-        Ok(true) => launchd_app::with_app(&text),
+        Ok(true) => launchd_app::with_app(&text, launchd_app::launcher_in(&launchd_app::installed_app(&base)).as_deref()),
         Ok(false) => text,
         Err(e) => {
             eprintln!("AgentMux Headless.app was not put in place: {e}");
