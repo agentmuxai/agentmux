@@ -676,7 +676,7 @@ export type AgentPaneCommand =
      */
     | { type: "PendingMessageFlushStarted"; id: string }
     /**
-     * `AgentInputCommand` for a held message came back ok at `at`: srv has taken it (it publishes the acceptance before
+     * The send of a held message came back ok from srv at `at`: srv has taken it (it publishes the acceptance before
      * it answers). The entry keeps waiting for the `agent-message-accepted` event, which normally arrived already;
      * this stamp is what lets the pane settle it when that event never reaches the pane.
      */
