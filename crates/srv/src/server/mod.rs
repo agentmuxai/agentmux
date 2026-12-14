@@ -81,6 +81,7 @@ mod container_workspace;
 mod model_gateway_bedrock;
 mod model_gateway_handlers;
 mod model_gateway_key;
+mod model_gateway_own;
 mod model_oneshot;
 pub(crate) mod compact_backstop;
 pub(crate) mod spend_watch;
@@ -341,6 +342,9 @@ mod key_route_gateway_tests;
 #[cfg(test)]
 #[path = "tests/bedrock_gateway_tests.rs"]
 mod bedrock_gateway_tests;
+#[cfg(test)]
+#[path = "tests/own_server_gateway_tests.rs"]
+mod own_server_gateway_tests;
 #[cfg(test)]
 #[path = "tests/gateway_bound_peer_tests.rs"]
 mod gateway_bound_peer_tests;

@@ -131,6 +131,9 @@ pub struct ContainerMountSpec {
     /// The AWS config folder (`identity::aws_broker::container`) and the tools folder (`::tools`), both read-only; in the drift check only when set, so not sharing never rebuilds.
     pub aws_config_host_dir: Option<String>,
     pub aws_tools_host_dir: Option<String>,
+    /// The key of the server of its own the agent is on (`mounts::server_key_of`), which names the volume its conversations
+    /// are in; `None` for every other agent, whose volume is the container's.
+    pub claude_volume_key: Option<String>,
     /// The agent's own CPU and memory limits (the app-wide setting and the default fill in what it leaves unset).
     pub limits: limits::ContainerLimits,
 }

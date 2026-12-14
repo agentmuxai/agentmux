@@ -151,8 +151,8 @@ fn audit(state: &AppState, actor: &Actor, target: &AgentDefinition, ok: bool, er
 
 /// Why this change to `target`'s model endpoint is refused, if it is. Not for what it does (the notice and its
 /// undo window answer that) but for where it would not work: an agent on a model route keeps the route's
-/// server and keys, a container agent gets the person's account mounted in its image, which a custom
-/// server must not receive, and a key must be a Vault entry the person opened to that agent. A key is
+/// server and keys, a container agent's address is one srv will not call (its own, a link-local one), and a key must be a
+/// Vault entry the person opened to that agent. A key is
 /// also one the acting agent could use itself: srv does not put a key in a server's hands for an agent
 /// that could not have read it. (An agent on another machine names none: it has no agent here.) The
 /// answer is the same for an entry that is missing, of another kind or closed to an agent, so it never
@@ -164,13 +164,24 @@ fn endpoint_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, c
             target.name
         )));
     }
-    if target.runtime().is_container() {
-        return Some(bad_request(format!(
-            "{} is a container agent: its image is given the person's account, which a server of its own must not receive. Use a model route, or ask the operator to set the endpoint in My Agents",
-            target.name
-        )));
+    if let refusal @ Some(_) = container_address_refusal(target, new) {
+        return refusal;
     }
     key_refusal(state, actor, target, current, new)
+}
+
+/// A container agent's server is called by srv (`model_gateway::own_endpoint`), which will not call itself or a link-local
+/// address: the call that writes such an address is refused with the reason, where a request would only fail later.
+fn container_address_refusal(target: &AgentDefinition, new: &str) -> Option<Refusal> {
+    if !target.runtime().is_container() {
+        return None;
+    }
+    let url = agent_env::effective(new).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("ANTHROPIC_BASE_URL")).map(|(_, v)| v)?;
+    if agent_env::is_anthropic_url(&url) {
+        return None;
+    }
+    crate::backend::model_gateway::own_endpoint::address_problem(&url, &crate::backend::model_gateway::own_endpoint::srv_addresses())
+        .map(|why| bad_request(format!("ANTHROPIC_BASE_URL: {} is a container agent, which reaches its server through AgentMux, and AgentMux will not call that address: {why}", target.name)))
 }
 
 /// The refusal for a Vault entry (`vault:<entry id>` written to `name`) that the acting agent could not use itself or

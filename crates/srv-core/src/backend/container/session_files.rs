@@ -23,6 +23,7 @@ use bollard::models::{HostConfig, Mount, MountTypeEnum};
 use futures_util::StreamExt as _;
 
 use super::mounts::claude_volume_name;
+use bollard::models::ContainerInspectResponse;
 use super::{ContainerManager, CONTAINER_CLAUDE_DIR};
 use crate::backend::transcript::provider_end::valid_sid;
 
@@ -187,7 +188,7 @@ impl ContainerManager {
         let name = format!("agentmux-session-end-{}", uuid::Uuid::new_v4().simple());
         let docker = &self.inner.docker;
         docker
-            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), helper_config(&image, user.as_deref(), &claude_volume_name(container_name), &paths))
+            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), helper_config(&image, user.as_deref(), &claude_volume_of(&info, container_name), &paths))
             .await
             .map_err(|e| format!("couldn't create the helper container: {e}"))?;
         let ran = async {
@@ -203,6 +204,18 @@ impl ContainerManager {
         let _ = docker.remove_container(&name, Some(RemoveContainerOptions { force: true, v: true, ..Default::default() })).await;
         ran
     }
+}
+
+/// The volume the container has at the provider's home: the one its own mount names (an agent on a server of its own has one per
+/// server), or the container's own when the inspect says none.
+fn claude_volume_of(info: &ContainerInspectResponse, container_name: &str) -> String {
+    info.mounts
+        .iter()
+        .flatten()
+        .find(|m| m.destination.as_deref() == Some(CONTAINER_CLAUDE_DIR))
+        .and_then(|m| m.name.clone())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| claude_volume_name(container_name))
 }
 
 #[cfg(test)]

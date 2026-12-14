@@ -38,6 +38,15 @@ pub(super) fn gateway_client() -> &'static reqwest::Client {
     })
 }
 
+/// The client for a model server of an agent's own: [`gateway_client`], and a redirect is not followed, so the key it is
+/// sent with goes only where the agent said.
+pub(super) fn gateway_client_without_redirects() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        crate::http_client::client_with(|b| b.redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(300)))
+    })
+}
+
 /// [`refuse`], and the refusal in the log: its status, why, the route and, when the token is known, the agent and the account.
 /// Nothing of the token or of any key. A harness shows a refused request as a bare "HTTP 401 Not logged in", so this line is
 /// where the cause is.
@@ -134,6 +143,10 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     if let Err(refused) = check_bound_peer(&state, &grant, &parts) {
         return refused;
     }
+    // A container agent's own server has no catalog entry: its address and key are the agent's, kept by srv.
+    if crate::backend::model_gateway::own_endpoint::is_own(&grant.route) {
+        return super::model_gateway_own::forward(&state, &grant, &route_id, &tail, &parts, body).await;
+    }
     let Some(route) = catalog::gateway_route(&route_id).filter(|r| r.id == grant.route) else {
         return denied(Some(&grant), &route_id, StatusCode::FORBIDDEN, "permission_error", "this token is not for that model route");
     };
@@ -221,7 +234,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
 
 /// The upstream's answer, streamed through a meter that reads its usage. `price_factor` is what the route's listed prices are
 /// multiplied by when the response has no charge of its own to count (Bedrock's `us` profile costs more).
-fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+pub(super) fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
     let status = response.status();
     let mut headers = HeaderMap::new();
     for (name, value) in response.headers() {
