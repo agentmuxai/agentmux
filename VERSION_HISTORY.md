@@ -1,5 +1,50 @@
 # AgentMux Version History
 
+## 0.60.76 — 2026-12-13
+
+- Vault pane: Add one-time code reads authenticator QR codes, exports and keys into a login's code part, never through an agent
+- Menus keep at least 12px between a row's label and its key hint
+- A sign-in link in a narrow terminal pane stays clickable: a web address that wraps over several rows no longer gets file links laid over it
+- Review notice: the late-signature rule (SIG=verified, expired or invalid) is one function that the marker, the record and delivery all read
+- The Kanban loads faster and stays smoother: the board's list now carries a task's long texts as a short excerpt, and the task panel reads them whole when it opens
+- Keep a typing person's keystrokes ahead of streaming flushes: a streaming pane flushes every other frame while typing, and pending input goes first
+- Bundles become Instruction sets, under Advanced: the new-agent form and the Memory pane stop showing them; the manager is in Settings > Agents > Advanced, and an agent's own list is under Advanced in My Agents
+- One "agent can't run" panel: no account, signed out, out of quota, spend cap, API offline, a removed account, a move, and a stopped or blocked start in one responsive panel in the agent pane
+- Move in: a read-only dry-run inventory of the other agent tools on this computer (Claude Code, Codex, Gemini, Copilot, OpenCode, Cursor, Windsurf, Aider, Antigravity and chat exports), with a panel that shows what is there and imports nothing
+- A message that wants no reply no longer starts a stopped agent; it waits for the agent's next turn
+- Vault pane: the list Accounts agents can use without asking, with time left, today's use and Turn off
+- Drone canvas nodes are as wide as their own content, with no empty band after a short summary
+- Leases: widening a lease no longer drops a site added at the same moment; a leased sign-in is counted unless it is known that nothing was typed
+- A Message send queued at the cloud relay says it is unconfirmed and may already have arrived, so senders do not resend it
+- The New Agent cards are A to Z for a new person; the agent harnesses they use, then the ones installed, move to the top
+- The browser pane's address bar ends flush against the Bookmarks button, in the wide and the narrow layout
+- An agent's runtime row counts the messages AgentMux holds for it (held_for_you), and a switch records where the agent moved on the panes it restarted (agent:account_move), for the agent pane's one can't-run panel
+- The Kanban reads the board once for every view of a window that follows it, so a change to the task queue no longer costs three or four full reads
+- The agent pane's can't-run panel takes the messages AgentMux holds for the agent and the move a failover recorded, and the Swarm and the runtime chip say the same words as the panel
+- The Kanban no longer compares every task's text on each refresh: srv marks each task with a row version and the window compares those
+- A Kanban in a minimized or hidden window no longer reads the board on every change, and reads it once when the window is seen again; a window another one covers reads a quarter as often
+- perf(theme): a theme click paints the visible window at once; the JS theme, the palette and the save follow the frame
+- Vault: the person's card for an agent's lease on a real account, with limits they can shorten
+- The NATIVE and CONTAINER tags in the agent composer strip are the same colour in every pane
+- Move in: import the chosen sessions into AgentMux history in its own zone, with a secret scan and a resumable checkpoint
+- A sign-in for a CLI that opens its page through the system browser (Grok) runs confined on a Windows server with no screen, so it opens no browser there and still shows its link and code
+- The host log notes now and then which fields hold the bytes of the Kanban board's list answer, so the next cut is chosen from real data
+- Seal Codex sign-ins at rest with the Vault key, materialized only for a run (Codex first)
+- A theme click restyles the displayed tab and the window chrome in its own frame; the other window tabs are restyled once, after the painted frame (instant theme switch, Phase B)
+- Vault pane: the whole pane scrolls as one, sections flow into columns as it widens, and the wheel over a popup scrolls the list
+- The tab-switch cover's clip reaches child-window browser panes on the host's UI thread, and a pane created or placed under the cover is cut as it appears, so no page is over the cover before it lifts
+- Agent identity tokens are sealed at rest with the Vault key
+- srv ends an account-move notice on the pane's first completed turn on the new account, so the "Moved to" line no longer depends on a pane being open to record the turn
+- Container agents: a refresh the container made is no longer thrown away when its .claude.json keeps an earlier account's id, which could leave every copy of the login unusable
+- A message held while the agent works no longer leaves the Sending row up for good when its acceptance event is lost
+- AgentMux Headless's macOS app carries the AgentMux icon and the name AgentMux Headless, so the lists that draw it no longer show a bare program
+- An AgentMux Headless service on macOS whose program is a link into the install (the agentmux command on the PATH) now gets the AgentMux Headless app named in its file, so the system's lists show it as one entry that an upgrade does not replace
+- A Linux AgentMux Headless service's unit is described as AgentMux Headless, as the Windows task and the macOS app are named
+- The pane's right-click menu no longer lists Dock Left, Dock Right or Magnify Pane; they stay on the keyboard, the palette and the control bar
+- A Copilot 403 for a feature its plan lacks (Connected Connectors) no longer reads as signed out, so the sign-in loop stops
+- An agent-token seal pass that seals new rows clears the earlier rewrite marker, and a busy WAL checkpoint no longer counts as a completed rewrite, so the database scrub that removes the plaintext is retried instead of skipped
+- A Muse agent that is not signed in shows the Sign in panel, and one whose account was bound after it started runs on that account's sign-in
+
 ## 0.60.75 — 2026-12-13
 
 - Every sign-in terminal step opens in an AgentMux Sign in pane, never a window of the system's terminal
