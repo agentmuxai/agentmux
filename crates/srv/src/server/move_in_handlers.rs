@@ -8,7 +8,7 @@
 //! source, and returns the same inventory the panel shows. An agent asks the same routes the panel does
 //! (§15), so nothing here is a second implementation of the scan.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
-use crate::backend::move_in::{domains, ingest, inventory, plan, stores, team};
+use crate::backend::move_in::{create, domains, ingest, inventory, plan, stores, team};
 use crate::server::AppState;
 
 /// What the panel sends for a dry run. Every field is optional: the panel sends what the person chose, and
@@ -84,12 +84,47 @@ pub(crate) struct TeamEditBody {
     edit: Option<team::Edit>,
 }
 
+/// What the panel sends to make the approved agents: the plan, or nothing for the last one.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreateBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
+/// What the panel sends to undo the ready step: the plan, and whether the person keeps the agents it made.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UndoBody {
+    #[serde(default)]
+    plan_id: String,
+    #[serde(default)]
+    keep_agents: bool,
+}
+
 fn fail(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "ok": false, "error": why }))).into_response()
 }
 
 /// One lock for the team proposal's read-modify-write: a rebuild and an edit must not overwrite each other.
 static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// One ready step at a time: a double click must not make two agents for one proposal, and an undo must not run
+/// while a create is still making them.
+static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The plan a call is about, checked as one this build wrote.
+fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
+    let plan_id = if asked.trim().is_empty() {
+        plan::last_plan_id(data_dir).ok_or("there is no dry run to use; run one first")?
+    } else {
+        asked.trim().to_string()
+    };
+    if !plan::valid_plan_id(&plan_id) {
+        return Err("that is not a plan id this build wrote".to_string());
+    }
+    Ok(plan_id)
+}
 
 /// The stores this build knows, with the paths they resolve to here and what each can give. Reads the disk
 /// for existence only; nothing is opened.
@@ -345,6 +380,162 @@ pub(crate) async fn handle_team_edit(_state: State<AppState>, Json(body): Json<T
     }
 }
 
+/// Make the approved agents (§9.1, §14.1): one at a time through the host's own definition path, so a name
+/// already taken or a folder that is gone fails that agent alone and the others are still made. Nothing is
+/// started; an agent runs when the person opens it. What was made is recorded beside the plan, and undo reads
+/// that record.
+pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<CreateBody>) -> Response {
+    let _ready = READY_LOCK.lock().await;
+    let data_dir = get_mux_data_dir();
+    let plan_id = match plan_id_of(&data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let team = match plan::read_team(&data_dir, &plan_id) {
+        Ok(Some(team)) => team,
+        Ok(None) => return fail(StatusCode::BAD_REQUEST, "propose the team first"),
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let mut ready = match plan::read_ready(&data_dir, &plan_id) {
+        Ok(Some(ready)) => ready,
+        Ok(None) => create::new_ready(&plan_id, agentmux_common::time::now_ms()),
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let Some(root) = agentmux_common::data_paths::agentmux_root() else {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, "the AgentMux data folder is not known");
+    };
+    let moved_in = root.join("agents").join(team::MOVED_IN);
+    let pending = create::pending(&team, &ready);
+    let mut failed: Vec<create::CreateFailure> = create::duplicate_names(&pending).into_iter().map(create::CreateFailure::from).collect();
+    let mut created = Vec::new();
+    for proposed in pending {
+        if failed.iter().any(|failure| failure.proposed_id == proposed.id) {
+            continue;
+        }
+        match make_agent(&state, proposed, &moved_in).await {
+            Ok(agent) => {
+                create::record(&mut ready, agent.clone());
+                created.push(agent);
+            }
+            Err(reason) => failed.push(create::CreateFailure { proposed_id: proposed.id.clone(), name: proposed.name.clone(), reason }),
+        }
+    }
+    if !created.is_empty() {
+        if let Err(e) = plan::write_ready(&data_dir, &ready) {
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the agents were made but the record could not be written: {e}"));
+        }
+    }
+    Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "created": created, "failed": failed })).into_response()
+}
+
+/// Make one agent: its folder first (nothing is started, so no launch can meet a missing one), then the host's
+/// own definition call. A definition that fails takes back the folder this step made, so nothing is half-made.
+async fn make_agent(state: &AppState, proposed: &team::ProposedAgent, moved_in: &Path) -> Result<create::CreatedAgent, String> {
+    let agent = proposed.clone();
+    let root = moved_in.to_path_buf();
+    let prepared = tokio::task::spawn_blocking(move || create::prepare(&agent, &root))
+        .await
+        .map_err(|e| format!("the workspace could not be prepared: {e}"))??;
+    let made = crate::server::app_api::agent_define_core(state.mstore.clone(), state.broker.clone(), create::definition(&prepared)).await;
+    match made {
+        Ok(result) => Ok(create::created(proposed, &prepared, result, agentmux_common::time::now_ms())),
+        Err(e) => {
+            create::forget_workspace(&prepared);
+            Err(e)
+        }
+    }
+}
+
+/// Undo the ready step (§16): stop and remove the agents it made, take back a folder it made when the folder is
+/// empty, and keep the record as undone. Keeping the agents forgets the record only. A removal that fails keeps
+/// the record, so undo can be run again instead of forgetting what is still there.
+pub(crate) async fn handle_undo(state: State<AppState>, Json(body): Json<UndoBody>) -> Response {
+    let _ready = READY_LOCK.lock().await;
+    let data_dir = get_mux_data_dir();
+    let plan_id = match plan_id_of(&data_dir, &body.plan_id) {
+        Ok(id) => id,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let ready = match plan::read_ready(&data_dir, &plan_id) {
+        Ok(Some(ready)) => ready,
+        Ok(None) => {
+            return Json(json!({ "ok": true, "planId": plan_id, "ready": null, "removed": [], "workspaces": [], "notes": ["there is nothing to undo"], "undone": false })).into_response();
+        }
+        Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+    };
+    let mut notes = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut workspaces: Vec<String> = Vec::new();
+    let mut failed = false;
+    if ready.undone_ms.is_some() || ready.agents.is_empty() {
+        return Json(json!({ "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [], "notes": ["there is nothing to undo"], "undone": false })).into_response();
+    }
+    if body.keep_agents {
+        notes.push("the agents it made are kept".to_string());
+    } else {
+        for agent in &ready.agents {
+            match remove_agent(&state, agent).await {
+                Ok(()) => removed.push(agent.name.clone()),
+                Err(e) => {
+                    failed = true;
+                    notes.push(format!("{} was left: {e}", agent.name));
+                }
+            }
+        }
+        if !failed {
+            let made = ready.clone();
+            match tokio::task::spawn_blocking(move || created_folders(&made)).await {
+                Ok((folders, mut folder_notes)) => {
+                    workspaces.extend(folders);
+                    notes.append(&mut folder_notes);
+                }
+                Err(e) => notes.push(format!("the folders could not be checked: {e}")),
+            }
+        }
+    }
+    let mut answer = json!({ "ok": true, "planId": plan_id, "ready": ready.clone(), "removed": removed, "workspaces": workspaces, "notes": notes, "undone": false });
+    if !failed {
+        let undone = create::undone(&ready, agentmux_common::time::now_ms());
+        if let Err(e) = plan::write_ready(&data_dir, &undone) {
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("what was made was removed but the record could not be written: {e}"));
+        }
+        answer["ready"] = json!(undone);
+        answer["undone"] = json!(true);
+    }
+    Json(answer).into_response()
+}
+
+/// Remove one made agent: its panes first (a placed pane is in one of the person's tabs, which deleting the
+/// definition does not close), then the definition itself, which stops it and takes its parked block.
+async fn remove_agent(state: &AppState, agent: &create::CreatedAgent) -> Result<(), String> {
+    if let Ok(blocks) = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, &agent.definition_id) {
+        for found in blocks {
+            let Some(tab_id) = found.tab_id.clone() else { continue };
+            if let Err(e) = crate::sagas::delete_block::run(state, tab_id, found.block.oid).await {
+                tracing::warn!(agent = %agent.name, error = %e, "move-in undo: a pane was left open");
+            }
+        }
+    }
+    crate::server::agent_handlers::delete_agent_definition(state, &agent.definition_id, "move-in undo").await
+}
+
+/// Take back the folders this step made, when they are empty, and say which ones still hold files.
+fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
+    let mut removed = Vec::new();
+    let mut notes = Vec::new();
+    for agent in &ready.agents {
+        if !agent.workspace_created {
+            continue;
+        }
+        match std::fs::remove_dir(&agent.workspace) {
+            Ok(()) => removed.push(agent.workspace.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => notes.push(format!("the folder {} still has files in it, so it was left", agent.workspace)),
+        }
+    }
+    (removed, notes)
+}
+
 /// The last dry run's inventory, for a panel that opens after one ran.
 pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
     let data_dir = get_mux_data_dir();
@@ -362,13 +553,19 @@ pub(crate) async fn handle_status(_state: State<AppState>) -> Response {
                     .map(|domains| domains.updated_ms == team.domains_ms)
                     .unwrap_or(false)
             });
-            (inventory, report, domains, team)
+            // What the ready step made: the panel shows it, and undo names it.
+            let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
+            (inventory, report, domains, team, ready)
         })
     })
     .await;
     match joined {
-        Ok(Some((inventory, report, domains, team))) => Json(json!({ "ok": true, "inventory": inventory, "ingest": report, "domains": domains, "team": team })).into_response(),
-        Ok(None) => Json(json!({ "ok": true, "inventory": null, "ingest": null, "domains": null, "team": null })).into_response(),
+        Ok(Some((inventory, report, domains, team, ready))) => {
+            Json(json!({ "ok": true, "inventory": inventory, "ingest": report, "domains": domains, "team": team, "ready": ready })).into_response()
+        }
+        Ok(None) => {
+            Json(json!({ "ok": true, "inventory": null, "ingest": null, "domains": null, "team": null, "ready": null })).into_response()
+        }
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
     }
 }
