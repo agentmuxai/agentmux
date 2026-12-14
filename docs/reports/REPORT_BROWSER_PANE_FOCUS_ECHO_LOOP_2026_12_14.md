@@ -1,37 +1,43 @@
-# Report: a browser pane's focus bounced about ten times a second (the window-focus echo loop)
+# Report: browser pane focus bounced, and a second window's click was taken back (two causes)
 
 **Date:** 2026-12-14
 **Author:** Korp@narko
-**Status:** analysis and fix (the fix is in the PR that adds this file)
-**Platform:** macOS seen; the code path is shared by Windows (Views panes) and Linux
-**Symptoms reported:** a page in a Browser pane jittered, and a skip link ("Jump to content" on Wikipedia) showed and hid; with two windows open, clicking the background window activated it for an instant and the first window took the keyboard back.
+**Status:** analysis and fix (the fixes are in the PR that adds this file)
+**Platform:** macOS seen. Cause A's code path is shared with Windows (Views panes) and Linux. Cause B is macOS only.
+**Symptoms reported:**
+1. A page in a Browser pane jittered, and a skip link ("Jump to content" on Wikipedia) showed and hid.
+2. With two windows open, clicking the background window activated it for an instant, and the first window took the keyboard back.
+
+They looked like one bug (code taking focus back after the person moved it). They are two, with different code and different triggers.
 
 ## Summary
 
-- **Cause.** The frontend's window-focus net (`installFocusFollowsSelection`, `frontend/app/store/focusManager.ts`) answers every window `focus` event, 100 ms later, by asking the host to give the selected browser pane the keyboard. When the pane cannot hold the keyboard, focus goes straight back to the app, which fires a new window `focus`, and the net asks again. Nothing in the chain recognised that the `focus` event was the echo of its own request.
-- **Trigger.** On macOS a pane's page lives in an overlay window that has to become the key window for the page to keep focus. `give_pane_overlay_key` (`crates/cef/src/ui_tasks/platform_macos.rs`) asks for that with `makeKeyWindow`, and on one runtime the call did not take: the host logged `pane overlay made key ... is_key=false` on every request.
-- **Effect.** About 340 pane-focus events a minute, constantly, while the window was idle. The page's focus came and went with each cycle (a page's `:focus` styles flicker). A second window's click lost to the loop, because the first window's next request took the keys back.
-- **Fix.** The net ignores a window `focus` that arrives within 1.5 s of its own request (`WINDOW_FOCUS_ECHO_MS`). A real return to the window arrives after the person did something else and still works. A unit test covers it.
-- **Scope.** See §2. The net has been in every release since 0.59.28; the loop needs a pane that can't take the keyboard, which is what the macOS CEF 160 dev runtime produced.
-- **Why it got through.** See §3: the net's tests mock the pane's `giveFocus`, so none can show a request that fails to hold; no check counts focus events.
-- **Prevention.** See §4: a test for the echo (added), and a loop warning in the host when one window logs more than a set number of pane-focus requests a minute (proposed, not in this PR).
+| | A. window-focus echo loop | B. a pane registered under the wrong window |
+|---|---|---|
+| Symptom | focus bounces off a browser pane about ten times a second, constantly, while idle; a page's `:focus` styles flicker | a click on the second window is taken back by the first, within a millisecond |
+| Where | `installFocusFollowsSelection` (`frontend/app/store/focusManager.ts`) | `SetPaneBoundsViewsTask` (`crates/cef/src/ui_tasks/pane_geometry.rs`) |
+| Needs | a pane request that can't hold the keyboard (the pane's overlay can't become key) | two windows, and a pane whose bounds are re-measured while the other window is in front |
+| Seen on | the CEF 160 dev runtime on macOS | macOS, with a second window |
+| Fix | the net ignores the `focus` event its own request caused (`WINDOW_FOCUS_ECHO_MS`) | the bounds task uses the pane's own window, and makes a window key only when it is that window |
 
-## 1. The chain, with evidence
+## A. The window-focus echo loop
 
-Evidence below is from the host log of a long-running macOS dev build of the CEF 160 runtime branch, which had a browser pane selected and nobody using it. Times are offsets from the first line shown.
+### Chain, with evidence
 
-| offset | log line (shortened) | meaning |
+The trace below is from a long-running macOS dev build of the CEF 160 runtime branch that had a browser pane selected and nobody using it. Offsets are from the first line shown.
+
+| offset | trace line (shortened) | meaning |
 |---|---|---|
 | 0 ms | `[ipc] input_select win=main <pane>` | the frontend asks the host to select the pane |
 | +0 | `[input] win=main select(pane): have=app -> pending(pane) fx=[focus-pane, verify]` | the window's input owner requests the pane |
 | +0 | `[pane-focus] on_set_focus source=SYSTEM` | `set_focus(1)` on the pane's browser |
-| +9 | `[input] win=main focus-gained(pane): have=pending(pane) -> pane` | CEF reports the pane has focus |
+| +9 | `[input] win=main focus-gained(pane): pending(pane) -> pane` | CEF reports the pane has focus |
 | +10 | `[pane-key] pane overlay made key ... is_key=false responder_ok=true` | the overlay did not become the key window |
-| +10 | `[input] win=main focus-gained(app): have=pane -> app` | focus is back on the app |
+| +10 | `[input] win=main focus-gained(app): pane -> app` | focus is back on the app |
 | +11 to +50 | `[fe] [perf] attention active>watching focus=false`, then `watching>active focus=true` | the app page gets `blur`, then `focus` |
 | +100 | `[fe] ... giveFocus closed=false page=true` | the net's 100 ms timer fires and gives the selection the caret: the cycle starts again |
 
-The next cycle started 52 ms after the first, then 104 ms, then 96 ms. The counter of the machine's check requests had reached 28 thousand in the run.
+The next cycles started 52, 104 and 96 ms apart. In that run the trace shows 326 to 351 pane-focus events a minute, for over an hour, until the loop stopped on its own.
 
 The code at each step:
 
@@ -41,38 +47,72 @@ The code at each step:
 4. `focus_pane_browser` calls `set_focus(1)`; `give_pane_overlay_key` calls `makeKeyWindow` on the overlay. If the overlay is not key, Views gives focus back to the app within milliseconds.
 5. The app window gets `focus`: step 1.
 
-The host's own guard against pages that refocus themselves (`RESTORE_MIN_INTERVAL_MS`, 100 ms) covers the host's corrections of a page that took focus. It does not cover a selection asked for by the frontend, so it did not apply here.
+The host's own guard against pages that refocus themselves (`RESTORE_MIN_INTERVAL_MS`, 100 ms) covers the host's corrections of a page that took focus. It does not cover a selection asked for by the frontend, so it did not apply.
 
-**Code at fault:** the net (step 1) has no memory of having just asked, so it treats the echo of its own request as a person returning to the window. The runtime behaviour that fed it (an overlay that cannot be key) is separate, §4.
+**Code at fault:** the net has no memory of having just asked, so it treats the echo of its own request as a person returning to the window.
 
-## 2. Scope
+### Scope of A
 
-- **Frontend (the net):** `window.addEventListener("focus", ...)` was added in #4479 (first in 0.59.28) and the 100 ms settle in #4958. 103 tagged releases from 0.59.28 to 0.60.76 contain the net.
-- **macOS overlay:** the input owner on macOS (#4987) and `give_pane_overlay_key` with its `is_key` log line are in the same releases.
-- **What decides whether the loop runs:** whether a pane request leaves the app with the keyboard. On the CEF 156 runtime (the released 0.60.76), a dev window with a pane selected logged `is_key=true` on every request and showed no loop, in the frontmost case tried (two windows, real mouse, one pane). On the CEF 160 dev runtime the same host code logged `is_key=false` and looped. The CEF 160 branch changes the runtime pins only: it has no change under `crates/cef/src`, so the difference is the runtime.
-- **Open:** whether an idle macOS app that is not the frontmost application also loops on CEF 156 (a request made while the app isn't active can't make the overlay key). The run to answer it is described in §6.
-- **Windows and Linux:** Windows with child-window panes does not use this key-status path; the host log of a Windows 0.60.76 session of a full working day shows 13 pane focus events in total, so no loop there. Windows with Views panes and Linux use the same input owner as macOS, and the same net; they have no overlay-key step, and no loop has been observed on them.
+- **The net:** `window.addEventListener("focus", ...)` was added in #4479 (first in 0.59.28) and the 100 ms settle in #4958. 103 tagged releases from 0.59.28 to 0.60.76 contain it.
+- **What decides whether it loops:** whether a pane request leaves the app with the keyboard. On the CEF 156 runtime (the released 0.60.76), a dev window with a pane selected logged `is_key=true` on every request and no loop, both with AgentMux in front and idle and with another application in front (zero pane-focus events a minute in both). On the CEF 160 dev runtime the same host code logged `is_key=false` and looped. The 160 branch changes the runtime pins only, with no change under `crates/cef/src`, so the difference is the runtime.
+- **Windows and Linux:** Windows with child-window panes has no overlay-key step: a full working day of a Windows 0.60.76 session logged 13 pane focus events in total. Windows with Views panes and Linux use the same input owner and net but no overlay-key step, and no loop has been observed on them.
 
-## 3. Why it got through
+### Fix for A
 
-- **The net's tests mock the pane.** `focusManager.test.ts` replaces the view model's `giveFocus` with a function that always returns true, so no test can show a request that does not hold. The 100 ms settle was added for a different failure (typing into a pane just clicked went nowhere, #4958); its test checks that one `focus` produces one request, not that a request's own echo produces none.
-- **No host check counts focus.** The host logs each transition (`[input] ...`) but nothing compares the rate to a limit, so a constant 340 events a minute only shows to a person who reads the log.
-- **Look checks are short and frontmost.** The macOS and Linux look check a visual change gets is a person clicking through a few states with the app in front. This loop needs a pane that fails to take key status and shows as a flicker of page styling, which a pane that holds focus never shows. On the CEF 156 runtime the failure didn't occur, so those checks could not have seen it.
-- **The runtime upgrade is a pin change.** A CEF upgrade changes no host code, so no PR diff touches the focus path, and the checks it runs (build, start-up, a smoke test) do not exercise a selected pane left idle.
+The net ignores a window `focus` within `WINDOW_FOCUS_ECHO_MS` (1.5 s) of its own request. A real return arrives later and still asks. `focusManager.test.ts` covers it: five echoes ask nothing, a later return asks once.
 
-## 4. Prevention
+## B. A pane registered under the wrong window
 
-- **Done here:** the net ignores a window `focus` within `WINDOW_FOCUS_ECHO_MS` of its own request; a test asserts five echoes ask nothing and a later return asks once.
-- **Proposed, a follow-up:** a host warning when one window's input owner logs more than 30 pane requests in a minute (`[input] win=... pane focus is looping: n requests in 60 s`), with the machine suppressing a repeat selection of a pane that was already requested and did not stick. That turns an unseen loop into one log line the soak and the dev checks can grep for.
-- **Proposed, a follow-up:** a soak or smoke check that leaves a browser pane selected for a minute and asserts the pane-focus count stays below a small bound.
-- **CEF 160, overlay cannot become key:** if `makeKeyWindow` on a pane overlay does not take on the 160 runtime, pane keyboard focus on macOS does not work on it regardless of this fix: the page would not receive keys. The runtime branch's owner should confirm and either find what changed (visibility, parent/child ordering of the overlay, `canBecomeKeyWindow`) or file it for the runtime. This is not fixed in this PR.
+### Chain, with evidence
 
-## 5. The jitter on a page's skip link
+The trace is from the same macOS dev build, at a time when the loop in A was no longer running (zero pane-focus events a minute). Two windows were open, here called the first window and the second window. Presses alternated between them.
 
-A skip link is hidden until it has keyboard focus. A page that gains and loses focus ten times a second shows and hides it ten times a second, which is the symptom reported. That matches this loop on macOS. A Windows 0.60.76 session's host log for the same day has no focus loop, so if the same jitter was seen on Windows it has another cause; that is not established. The fix does not claim to cover it.
+- A press on the first window worked: it became key and nothing took it back.
+- A press on the second window did not: five of five times, within about 20 ms of the press, the trace showed the same four changes in under a millisecond: first window deactivated, second window activated, second window deactivated, first window activated, and the first window's input owner asked for the keyboard. Each time `[pane-key] press on a window that was not key: app activated, window made key` had just run on the second window.
 
-## 6. Still to confirm
+The pattern says the press handler made the second window key and then something gave the keys back to the first window in the same dispatch.
 
-- The idle, not-frontmost case on the released runtime (§2).
-- The loop stops on the CEF 160 runtime with the fix applied (count of pane-focus events a minute before and after).
-- Where the jitter was seen (macOS or Windows).
+The code that does it, in `swizzled_nsapp_send_event` (`ui_tasks/platform_macos.rs`): for a press on a window found in `PANE_WIN_TO_HOST`, it makes the window key, then calls `set_focus(1)` on the browser host stored for that window ("restore main browser focus so Blink doesn't drop the event"). `PANE_WIN_TO_HOST` maps an NSWindow to a browser host, and `SetPaneBoundsViewsTask` fills it in on every bounds update of a pane, with the host of the pane's window and the NSWindow `main_win` that its scan found.
+
+The scan chooses `main_win` as the window AppKit reports as main (`isMainWindow`), or the first window on screen. That is the window in front, not the pane's window. With two windows open, when a pane of the first window has its bounds re-measured while the second window is in front, the first window's browser host is stored under the second window's NSWindow. A press on the second window then focuses the first window's browser, which activates the first window and takes the keys.
+
+Evidence that the scan picks a different window: the bounds task logs the frame and window number of the window it chose, once per pane per run (`ObjC task overlay setFrame + z-order diag`). Over the whole run, 42 of 44 such lines name one window number (and one frame); two lines, a re-measurement of one pane about ten seconds before the first press pair, name the other window number and its frame, and the next re-measurement of the other panes, thirty seconds later, names the first again. All of these panes belong to the first window.
+
+The same wrong window was also used for the key restoration at the end of the task ("restore main as key", run on every bounds change), so a layout change in a window behind another could make the front window key, and for the frame the overlay is placed by.
+
+**Code at fault:** `SetPaneBoundsViewsTask` takes the front window for the pane's window. Everything else is correct once it is given the right window.
+
+### Scope of B
+
+macOS only (the code is `cfg(target_os = "macos")`). The `isMainWindow` pick and `PANE_WIN_TO_HOST` came in with #1819 (2026-06-27) and the file split #1891; the registration on every bounds update is the same since #2013. With one window the front window is always the pane's window, so it needs a second window and a bounds update while the other one is in front. It is in every macOS release that contains those PRs.
+
+### Fix for B
+
+`SetPaneBoundsViewsTask` takes the NSWindow of `window_label` from the registered window and uses it for the frame, the `PANE_WIN_TO_HOST` entry and the pane's registration. It makes a window key at the end of the task only when the scan and the pane's window are the same, so a bounds update in a window behind another never raises it. A divergence is logged once per task (`the window the scan picked is not the pane's own; using the pane's own`), so the next report shows whether it happened.
+
+A second copy of the same scan exists when the overlay is first created (`creation_views.rs`, "pre-hide"). It only places the overlay frame, and the bounds task corrects it straight after, so it is left as is.
+
+## Why it got through
+
+- **A's tests mock the pane.** `focusManager.test.ts` replaces the view model's `giveFocus` with a function that always returns true, so no test could show a request that doesn't hold. The 100 ms settle was added for another failure (typing into a pane just clicked went nowhere, #4958); its test checks that one `focus` produces one request, not that a request's own echo produces none.
+- **No check counts focus.** The host logs each transition but nothing compares the rate to a limit, so a constant 340 events a minute shows only to a person reading the log.
+- **Look checks are short and frontmost, with one window.** The macOS and Linux look check is a person clicking through a few states. A needs a pane that fails to take key status, which the released runtime doesn't do. B needs a second window, a pane whose layout changes while it is behind, and a click on the other window; a second window is not part of the usual pass.
+- **A runtime upgrade is a pin change.** No PR diff touches the focus path, and the checks a runtime change runs (build, start-up, a smoke test) don't leave a pane selected and idle.
+- **B hid behind the older single-window design.** The scan was written when the app had one window; windows were added later with no test of a pane's registration against the window it belongs to.
+
+## Prevention
+
+- **Done here:** the echo test (A); the divergence log line (B).
+- **Proposed, a follow-up:** a host warning when one window logs more than 30 pane requests in a minute, and a soak check that leaves a pane selected for a minute and asserts the pane-focus count stays near zero. That turns an unseen loop into one log line the soak and dev checks can grep.
+- **Proposed, a follow-up:** replace the scan with the registered window everywhere on macOS (the pre-hide copy in `creation_views.rs`), and add the two-window pass (click each window as the background one ten times, with a browser pane in each) to the macOS look check.
+- **CEF 160, the overlay cannot become key:** if `makeKeyWindow` on a pane overlay does not take on the 160 runtime, a page in a pane doesn't hold the keyboard on macOS regardless of these fixes. The runtime branch's owner should confirm and either find what changed (visibility, ordering of the overlay against its parent, `canBecomeKeyWindow`) or file it for the runtime. Not fixed here.
+
+## The skip-link jitter
+
+A skip link is hidden until it has keyboard focus. A page that gains and loses focus ten times a second shows and hides it ten times a second, which is what A does, and it matches the report. A full day's host log of a Windows 0.60.76 session has no focus loop, so if the same jitter was seen on Windows it has another cause. That is not established, and the fixes don't claim to cover it.
+
+## Still to confirm
+
+- A stops on the CEF 160 runtime with the fix applied (the pane-focus count a minute before and after).
+- B: a press on the second window comes to the front and stays, ten of ten, in a dev build of the fix, with the divergence line in the log when it applies.
+- Where the skip-link jitter was seen (macOS or Windows).

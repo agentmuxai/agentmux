@@ -122,6 +122,10 @@ wrap_task! {
             let (task_dip_x, task_dip_y, task_dip_w, task_dip_h): (i32, i32, i32, i32);
             #[cfg(target_os = "macos")]
             let task_main_win:    *mut std::ffi::c_void;
+            // The window made key after the bounds are set: only the window the scan
+            // picked AND the pane's own, never a different window (see `own_win`).
+            #[cfg(target_os = "macos")]
+            let task_key_win:     *mut std::ffi::c_void;
             #[cfg(target_os = "macos")]
             let task_overlay_win: *mut std::ffi::c_void;
             #[cfg(target_os = "macos")]
@@ -238,6 +242,37 @@ wrap_task! {
                     }
                 }
 
+                // The pane's OWN window, not whichever window AppKit calls main (or the
+                // first one on screen): with two windows open the scan above picks the
+                // frontmost one, which is not the pane's window when its layout changes
+                // while the other window is in front. That put the pane in
+                // PANE_WIN_TO_HOST under the other window, so a click on that window
+                // focused this window's browser and took the keys back (the second
+                // window "flickered" to the front and was taken back), made the other
+                // window key on every bounds change, and placed the overlay by the other
+                // window's frame.
+                let scanned_win = main_win;
+                {
+                    let own_win: Id = self
+                        .state
+                        .windows
+                        .lock()
+                        .get(&self.window_label)
+                        .map(|w| w.window_handle() as Id)
+                        .map(crate::ui_tasks::ns_window_of_view)
+                        .unwrap_or(std::ptr::null_mut());
+                    if !own_win.is_null() {
+                        if own_win != main_win {
+                            tracing::info!(
+                                label = %self.label, window_label = %self.window_label,
+                                scanned = main_win as usize, own = own_win as usize,
+                                "[browser-pane] the window the scan picked is not the pane's own; using the pane's own"
+                            );
+                        }
+                        main_win = own_win;
+                    }
+                }
+
                 // Fallback: if wnum-based lookup missed (e.g. overlay_wnum==0 because
                 // the pre-hide scan ran before the NSWindow existed), use the newest
                 // NativeWidgetMacNSWindow (highest windowNumber = most recently created).
@@ -350,6 +385,10 @@ wrap_task! {
                 task_dip_h = pane_h as i32;
                 // Export window refs for post-set_bounds key restoration.
                 task_main_win    = main_win;
+                // Making a window key raises it: the pane's window only when it already is the one
+                // the scan found (the one in front), so a layout change in a window behind another
+                // never takes the keys from the one in front.
+                task_key_win     = if scanned_win == main_win { main_win } else { std::ptr::null_mut() };
                 task_overlay_win = overlay_win;
                 task_sel_make_key_front = sel_make_key_front;
                 task_sel_order_front    = sel_order_front;
@@ -417,10 +456,10 @@ wrap_task! {
                     // every bounds change (resize, split animation, tab switch),
                     // so re-keying main here took the keyboard away from the
                     // page mid-typing.
-                    if !task_main_win.is_null() && !task_sel_make_key_front.is_null()
+                    if !task_key_win.is_null() && !task_sel_make_key_front.is_null()
                         && !crate::ui_tasks::key_window_is_pane_overlay()
                     {
-                        make_key(task_main_win, task_sel_make_key_front, std::ptr::null_mut());
+                        make_key(task_key_win, task_sel_make_key_front, std::ptr::null_mut());
                     }
                     // Keep overlay frontmost.
                     if !task_sel_order_front.is_null() {

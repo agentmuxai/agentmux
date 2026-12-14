@@ -2,4 +2,4 @@
 type: patch
 ---
 
-A browser pane no longer loses and regains keyboard focus ten times a second when its window can't hold the keys, which made a page's skip link flicker and took a click on a second window back
+On macOS, clicking a second AgentMux window is no longer taken back by the first, and a browser pane that can't hold the keyboard no longer loses and regains focus ten times a second
