@@ -78,7 +78,7 @@ pub struct UseRequest {
     #[ts(skip)]
     pub shared: bool,
     /// A use that never goes ahead when nobody answers, whatever its kind: a one-time code (a second factor) is typed only
-    /// on the person's yes or under a lease. Only srv reads it.
+    /// on the person's yes or on the agent's reason. Only srv reads it.
     #[serde(skip)]
     #[ts(skip)]
     pub silence_is_no: bool,

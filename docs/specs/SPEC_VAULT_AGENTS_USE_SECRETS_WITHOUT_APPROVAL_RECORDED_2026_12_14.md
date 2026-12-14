@@ -1,6 +1,6 @@
 # Spec: agents use a Vault secret without a person's approval; every use is recorded with its reason
 
-**Status:** active — the design is approved; slice 1 (the decision point for a fill, a sign-in and a command: reason, record line, pace, switch back to cards) is in PR #10077 and slice 2 (a login's share, the share of an imported login, a value an agent set and nobody saw) in PR #10087, both merged; slice 3a (no new lease, none read; the one-time code of a sign-in keeps its card, silence a no) is in the PR that follows them. Remaining: deleting the lease code and card, the agent list with the per-agent and per-entry off switch, the notices, the user docs for this release, the Global Memory entries. Verified 2026-12-14.
+**Status:** active — the design is approved; slice 1 (the decision point for a fill, a sign-in and a command: reason, record line, pace, switch back to cards) is in PR #10077 and slice 2 (a login's share, the share of an imported login, a value an agent set and nobody saw) in PR #10087, both merged; slice 3a (no new lease, none read; the one-time code of a sign-in keeps its card, silence a no) is in PR #10097, merged, and slice 3b-i (the lease code, card, list, table, `Vault lease` action and route are deleted) is in the PR that follows. Remaining: the agent list with the per-agent and per-entry off switch, the notices, the user docs for this release, the Global Memory entries. Verified 2026-12-14.
 **Area:** Vault
 
 ## 1. Goal and non-goals

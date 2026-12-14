@@ -404,11 +404,6 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
             Ok((json!({}), false))
         }
-        // The person turns off a lease (the list "Accounts agents can use without asking").
-        "lease_end" => {
-            let ended = vault::leases::end(store, &text_arg(&body, "id"), vault::PERSON)?;
-            Ok((json!({ "ended": ended.is_some() }), true))
-        }
         // The person adds one-time code keys from QR codes, links or a pasted key (Add one-time code): what the pane
         // read comes in, the accounts it holds go back without any key, and the person's picks attach the keys.
         "code_inspect" => {
@@ -422,16 +417,6 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "code_cancel" => {
             vault::code_import::cancel(&text_arg(&body, "token"));
             Ok((json!({}), false))
-        }
-        // The person's answer to an agent's request for a lease on a real account (the card in the Vault pane).
-        "lease_allow" => {
-            let limits = (body.get("hours").and_then(Value::as_i64).unwrap_or(0), body.get("cap").and_then(Value::as_i64).unwrap_or(0));
-            let issued = vault::lease_card::allow(store, &text_arg(&body, "id"), limits, agentmux_common::time::now_ms())?;
-            Ok((json!({ "lease": issued.lease.id }), true))
-        }
-        "lease_decline" => {
-            let declined = vault::lease_card::decline(store, &text_arg(&body, "id"), agentmux_common::time::now_ms())?;
-            Ok((json!({ "declined": declined }), true))
         }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
@@ -448,9 +433,6 @@ fn op_list(store: &Store) -> OpResult {
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
             "archived": vault::tidy::list(store)?,
-            // Leases are retired (no new one is made and none is read): the lists stay, empty, for the pane that reads them.
-            "leases": Vec::<Value>::new(),
-            "lease_asks": Vec::<Value>::new(),
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,

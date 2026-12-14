@@ -8,8 +8,7 @@
 //! into a code field in the page's own frame, and only if that frame is of exactly the origin the login is saved for
 //! (`browser_api/totp_fill.rs`). The agent is told `typed` or why not: never the seed or the digits.
 //!
-//! No question is asked while the agent holds a lease on the login for that site; otherwise the person is asked each time,
-//! and there is no "Always". A code is typed once for each time step of its period in a pane: a second use in the same step
+//! The person is asked each time (the one-time code of a sign-in is still theirs to allow), and there is no "Always". A code is typed once for each time step of its period in a pane: a second use in the same step
 //! is refused, so a page cannot have the agent type one code twice.
 
 use std::collections::HashMap;
@@ -27,11 +26,10 @@ use super::browser_signin::{noted, NOT_SHARED};
 use super::ui_handlers::err_response;
 use super::AppState;
 use crate::backend::vault::uses::UseRequest;
-use crate::backend::vault::{self, leases, signins, totp};
+use crate::backend::vault::{self, login_tags, signins, totp};
 
 const ANSWER_WAIT: Duration = Duration::from_secs(10 * 60);
 const HOST_WAIT: Duration = Duration::from_secs(30);
-/// How long the pane shows "is signing in" before a code under a lease is typed.
 
 /// The time step of the last code typed for a pane and an entry: a second code in the same step is refused.
 static LAST: LazyLock<Mutex<HashMap<(String, String), u64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -85,7 +83,7 @@ async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Re
     let page = super::browser_bypass_routes::page_url(state, a.block_id).await.ok().and_then(|u| agentmux_common::allowed_origins::target_origin(&u));
     let found = tokio::task::spawn_blocking(move || {
         let row = store.vault_get(&entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no sign-in {entry_id}"))?;
-        let origins = site_of_page(leases::own_origins(&row), page.as_deref());
+        let origins = site_of_page(login_tags::own_origins(&row), page.as_deref());
         let offered = signins::offered_for_agent(&store, &profile, &origins, &who, own.as_deref())?;
         let Some((_, origin, user)) = offered.into_iter().find(|(e, _, _)| *e == entry_id) else {
             let unshared = own.as_deref().is_some_and(|uid| signins::unshared_for(&store, &entry_id, &origins, &who, uid));

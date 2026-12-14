@@ -67,23 +67,6 @@ async fn share(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String
     post_waiting(cx, &format!("{base}/api/v1/vault/share"), &body, "Vault share", wait).await
 }
 
-/// `lease`: retired. No lease is made or needed: a sign-in with `Browser` `signin` goes ahead on the agent's reason and is recorded in the login's
-/// History. The server answers `not_needed` and says so; the action stays so that an agent following older instructions is told what to do.
-async fn lease(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
-    let id = arguments.get("id").and_then(Value::as_str).unwrap_or("").trim();
-    if id.is_empty() {
-        anyhow::bail!("Vault lease needs an id: the login to lease (list shows the logins you may use)");
-    }
-    let sites: Vec<&str> = arguments.get("sites").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    let body = json!({
-        "id": id,
-        "sites": sites,
-        "reason": arguments.get("reason").and_then(Value::as_str),
-        "auth": crate::identity::sign_ui_automation_auth().map_err(|e| anyhow::anyhow!("Vault lease needs this agent's signed identity: {e}"))?,
-    });
-    post_waiting(cx, &format!("{base}/api/v1/vault/lease"), &body, "Vault lease", 0).await
-}
-
 /// `check`: whether an entry's machine copy still holds the entry's value. The answer is `same`, `different` or
 /// `could not read` with why; neither value comes back.
 async fn check(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
@@ -317,11 +300,10 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "import" => import(arguments, cx, base).await,
                 "import_batch" => import_batch(arguments, cx, base).await,
                 "share" => share(arguments, cx, base).await,
-                "lease" => lease(arguments, cx, base).await,
                 "check" => check(arguments, cx, base).await,
                 action @ ("show" | "update" | "verify" | "health") => inspect(action, arguments, cx, base).await,
                 action @ ("archive" | "merge") => tidy(action, arguments, cx, base).await,
-                other => anyhow::bail!("Vault: unknown action {other:?}; use list, request, generate, share, rotate, history, import, import_batch, check, show, update, archive, merge, verify, health or lease"),
+                other => anyhow::bail!("Vault: unknown action {other:?}; use list, request, generate, share, rotate, history, import, import_batch, check, show, update, archive, merge, verify or health"),
             }
         }
         _ => Err(not_in_family()),
@@ -336,7 +318,7 @@ mod tests {
     fn the_schema_lists_every_action_and_every_kind_srv_knows() {
         let schema: Value = serde_json::from_str(crate::tool_schemas::VAULT_TOOL).unwrap();
         let actions = &schema["inputSchema"]["properties"]["action"]["enum"];
-        assert_eq!(actions, &json!(["list", "request", "generate", "share", "rotate", "history", "import", "import_batch", "check", "show", "update", "archive", "merge", "verify", "health", "lease"]));
+        assert_eq!(actions, &json!(["list", "request", "generate", "share", "rotate", "history", "import", "import_batch", "check", "show", "update", "archive", "merge", "verify", "health"]));
         // srv's catalog (backend/vault/kinds.rs) is the source; this list
         // must name the same kinds.
         let srv = include_str!("../../../srv-core/src/backend/vault/kinds.rs");
