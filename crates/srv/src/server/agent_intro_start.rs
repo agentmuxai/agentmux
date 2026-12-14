@@ -1,0 +1,161 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The first turn of a new agent's first session, when nothing else starts one
+//! (`docs/specs/SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09.md`, section 11.2).
+//!
+//! The introduction rides the first turn of any kind (`backend::agent_intro::hold_for_first_message`): the person's message,
+//! a leader's brief, or the context AgentMux hands a new session on its own. Some sessions get none of those, so a pane
+//! that has registered its agent while the agent is still on the list of agents not yet introduced is watched here: after a
+//! short grace (the turns above start within a second or two), if nothing has started a turn, AgentMux starts one itself.
+//! The turn is one short line; the held introduction goes with it, so the agent speaks first with no typing from the person.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use super::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+use super::AppState;
+
+/// What the turn says. The introduction note is attached after it.
+const START_MESSAGE: &str = "Your first session has started. Nothing has been asked yet.";
+
+/// Wait this long before starting the turn: a person's message, a brief or AgentMux's own context turn usually starts the first
+/// turn within this time, and then there is nothing to do.
+const GRACE: Duration = Duration::from_secs(8);
+const POLL: Duration = Duration::from_secs(3);
+/// Give up after this many looks: the agent is introduced with the first turn that does come.
+const LOOKS: u32 = 60;
+
+/// What to do at one look.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// The agent has been introduced (or is not on the list): nothing more to do.
+    Done,
+    /// A turn is running, or the grace has not passed: look again later.
+    Wait,
+    /// Nothing has started a turn: start one.
+    Start,
+}
+
+/// The decision at one look: `pending` the agent is still on the list, `turn_active` a turn is running, `waited` the time since
+/// the pane registered the agent.
+pub(super) fn step(pending: bool, turn_active: bool, waited: Duration) -> Step {
+    if !pending {
+        Step::Done
+    } else if turn_active || waited < GRACE {
+        Step::Wait
+    } else {
+        Step::Start
+    }
+}
+
+fn watching() -> &'static Mutex<HashSet<String>> {
+    static WATCHING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    WATCHING.get_or_init(Default::default)
+}
+
+/// Takes `block_id` off the set of watched panes when dropped, so a pane is watched once at a time.
+struct Watch(String);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Ok(mut set) = watching().lock() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+/// A pane has registered its agent: watch it for a first turn when the agent has not been introduced. A no-op for every other
+/// agent, and for a pane already watched.
+pub(in crate::server) fn watch(state: &AppState, block_id: &str) {
+    let agent_id = state
+        .mstore
+        .get::<crate::backend::obj::Block>(block_id)
+        .ok()
+        .flatten()
+        .map(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", ""))
+        .unwrap_or_default();
+    if agent_id.is_empty() || !state.mstore.agent_intro_is_pending(&agent_id).unwrap_or(false) {
+        return;
+    }
+    let first = watching().lock().map(|mut set| set.insert(block_id.to_string())).unwrap_or(false);
+    if !first {
+        return;
+    }
+    let guard = Watch(block_id.to_string());
+    let state = state.clone();
+    let block_id = block_id.to_string();
+    tokio::spawn(async move {
+        let _guard = guard;
+        run(&state, &block_id, &agent_id).await;
+    });
+}
+
+async fn run(state: &AppState, block_id: &str, agent_id: &str) {
+    let deps = AgentTurnDeps::from_state(state);
+    let started = tokio::time::Instant::now();
+    for _ in 0..LOOKS {
+        let pending = state.mstore.agent_intro_is_pending(agent_id).unwrap_or(false);
+        let turn_active = crate::backend::blockcontroller::get_block_controller_status(block_id).is_some_and(|s| s.turn_active);
+        match step(pending, turn_active, started.elapsed()) {
+            Step::Done => return,
+            Step::Wait => {}
+            Step::Start => {
+                let outcome = run_agent_turn(
+                    &deps,
+                    block_id.to_string(),
+                    START_MESSAGE.to_string(),
+                    None,
+                    TurnRegistration::Register,
+                    crate::backend::message_origin::MessageOrigin::system(),
+                    Vec::new(),
+                )
+                .await;
+                match outcome {
+                    Ok(()) => {
+                        tracing::info!(block_id, "agent intro: the first turn was started by AgentMux");
+                        return;
+                    }
+                    // The session may not be open yet: the introduction stays held for the turn that does start.
+                    Err(e) => tracing::info!(block_id, error = %e, "agent intro: the first turn could not be started yet"),
+                }
+            }
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    tracing::info!(block_id, "agent intro: no first turn was started; the introduction goes with the next one");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_already_introduced_is_left_alone() {
+        assert_eq!(step(false, false, Duration::from_secs(60)), Step::Done);
+        assert_eq!(step(false, true, Duration::ZERO), Step::Done);
+    }
+
+    #[test]
+    fn it_waits_for_the_turns_that_start_on_their_own_and_for_a_turn_in_progress() {
+        assert_eq!(step(true, false, Duration::from_secs(2)), Step::Wait);
+        assert_eq!(step(true, true, Duration::from_secs(60)), Step::Wait);
+    }
+
+    #[test]
+    fn it_starts_the_turn_when_nothing_has_after_the_grace() {
+        assert_eq!(step(true, false, GRACE), Step::Start);
+        assert_eq!(step(true, false, Duration::from_secs(60)), Step::Start);
+    }
+
+    #[test]
+    fn a_pane_is_watched_once_at_a_time() {
+        let id = "block-watch-once";
+        assert!(watching().lock().unwrap().insert(id.to_string()));
+        assert!(!watching().lock().unwrap().insert(id.to_string()), "a second registration adds no second watcher");
+        drop(Watch(id.to_string()));
+        assert!(watching().lock().unwrap().insert(id.to_string()), "the watch ending frees the pane");
+        drop(Watch(id.to_string()));
+    }
+}
