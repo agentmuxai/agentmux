@@ -113,6 +113,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                     labelKey: "settings.sections.supervisor"
                                 },
                                 {
+                                    id: "security",
+                                    labelKey: "settings.sections.security"
+                                },
+                                {
                                     id: "kanban",
                                     labelKey: "settings.sections.kanban"
                                 },

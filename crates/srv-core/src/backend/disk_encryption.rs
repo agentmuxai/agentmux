@@ -93,9 +93,10 @@ fn fdesetup_policy(text: &str) -> DiskEncryption {
 }
 
 /// The Linux answer from the facts the mounts give. `has_block_device` is
-/// false for an in-memory or pseudo filesystem, where there is no disk to be
-/// encrypted; `crypt_ancestor` is a dm-crypt device under the mount, and
-/// `encrypt_flag` the inode's fscrypt flag.
+/// false when no block device is behind the mount (an in-memory or pseudo
+/// filesystem, or a btrfs/ZFS source that names no device path); `crypt_ancestor`
+/// is a dm-crypt device under the mount, and `encrypt_flag` the inode's fscrypt
+/// flag.
 #[cfg(any(target_os = "linux", test))]
 fn linux_policy(fstype: &str, has_block_device: bool, crypt_ancestor: bool, encrypt_flag: bool) -> DiskEncryption {
     if fstype == "ecryptfs" || is_encrypting_fuse(fstype) {
@@ -124,6 +125,82 @@ fn is_remote_fs(fstype: &str) -> bool {
         fstype,
         "nfs" | "nfs4" | "cifs" | "smb3" | "afs" | "9p" | "ceph" | "glusterfs" | "fuse.sshfs" | "davfs"
     )
+}
+
+/// One mount entry from `/proc/self/mountinfo`. Only Linux reads these, but the
+/// parsing and the selection live here, outside the Linux-only module, so their
+/// tests run on every platform.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone)]
+struct Mount {
+    mount_point: std::path::PathBuf,
+    fstype: String,
+    /// The source mountinfo names: a device path for most filesystems, a pool
+    /// or dataset name for ZFS.
+    source: String,
+    device: DeviceNumber,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy)]
+struct DeviceNumber {
+    major: u32,
+    minor: u32,
+}
+
+/// `Path::starts_with` is component-wise, so `/home` does not answer for
+/// `/homeother`; among the mounts that do hold the path, the longest wins.
+#[cfg(any(target_os = "linux", test))]
+fn best_mount_for(path: &std::path::Path, entries: impl Iterator<Item = Mount>) -> Option<Mount> {
+    entries.filter(|m| path.starts_with(&m.mount_point)).max_by_key(|m| m.mount_point.components().count())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_mountinfo(line: &str) -> Option<Mount> {
+    let fields: Vec<&str> = line.split(' ').collect();
+    if fields.len() < 10 {
+        return None;
+    }
+    let (major, minor) = fields[2].split_once(':')?;
+    let mount_point = std::path::PathBuf::from(unescape_mount_path(fields[4]));
+    // Optional fields sit between the mount options and "-"; the type and the
+    // source follow it.
+    let dash = fields.iter().position(|f| *f == "-")?;
+    let fstype = *fields.get(dash + 1)?;
+    let source = *fields.get(dash + 2)?;
+    Some(Mount {
+        mount_point,
+        fstype: fstype.to_string(),
+        source: unescape_mount_path(source),
+        device: DeviceNumber { major: major.parse().ok()?, minor: minor.parse().ok()? },
+    })
+}
+
+/// mountinfo escapes space, tab, newline and backslash in a mount point.
+#[cfg(any(target_os = "linux", test))]
+fn unescape_mount_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match (chars.next(), chars.next(), chars.next()) {
+            (Some('0'), Some('4'), Some('0')) => out.push(' '),
+            (Some('0'), Some('1'), Some('1')) => out.push('\t'),
+            (Some('0'), Some('1'), Some('2')) => out.push('\n'),
+            (Some('1'), Some('3'), Some('4')) => out.push('\\'),
+            (Some(a), Some(b), Some(c)) => {
+                out.push('\\');
+                out.push(a);
+                out.push(b);
+                out.push(c);
+            },
+            _ => out.push('\\'),
+        }
+    }
+    out
 }
 
 #[cfg(target_os = "macos")]
@@ -217,7 +294,7 @@ mod linux {
     use std::collections::{HashSet, VecDeque};
     use std::path::{Path, PathBuf};
 
-    use super::{linux_policy, DiskEncryption};
+    use super::{best_mount_for, linux_policy, parse_mountinfo, DeviceNumber, DiskEncryption, Mount};
 
     /// `_IOR('f', 1, long)`: the inode's file flags.
     const FS_IOC_GETFLAGS: libc::c_ulong = 0x8008_6601;
@@ -231,8 +308,9 @@ mod linux {
         let Some(mount) = mount_for(&path) else {
             return DiskEncryption::Unknown;
         };
-        let has_block_device = mount.device.major != 0;
-        let crypt = has_block_device && dm_crypt_ancestor(mount.device.major, mount.device.minor);
+        let device = mount_device(&mount);
+        let has_block_device = device.is_some();
+        let crypt = device.map(|d| dm_crypt_ancestor(d.major, d.minor)).unwrap_or(false);
         linux_policy(&mount.fstype, has_block_device, crypt, fscrypt_flag(&path))
     }
 
@@ -248,78 +326,32 @@ mod linux {
         }
     }
 
-    struct Mount {
-        mount_point: PathBuf,
-        fstype: String,
-        device: DeviceNumber,
+    /// The block device a mount sits on. Most filesystems report their device
+    /// number in mountinfo; btrfs (and ZFS) report an anonymous `0:xx`, so the
+    /// source path is resolved instead. `None` when there is nothing to resolve
+    /// (a pool name, an in-memory filesystem).
+    fn mount_device(mount: &Mount) -> Option<DeviceNumber> {
+        if mount.device.major != 0 {
+            return Some(mount.device);
+        }
+        device_number_for_path(&mount.source)
     }
 
-    #[derive(Clone, Copy)]
-    struct DeviceNumber {
-        major: u32,
-        minor: u32,
+    /// `/dev/mapper/home` → the `dm-0` it points at → its `major:minor`, from
+    /// `/sys/class/block`.
+    fn device_number_for_path(source: &str) -> Option<DeviceNumber> {
+        let relative = source.strip_prefix("/dev/")?;
+        let resolved = std::fs::canonicalize(Path::new("/dev").join(relative)).ok()?;
+        let name = resolved.file_name()?.to_str()?;
+        let number = std::fs::read_to_string(Path::new("/sys/class/block").join(name).join("dev")).ok()?;
+        let (major, minor) = number.trim().split_once(':')?;
+        Some(DeviceNumber { major: major.parse().ok()?, minor: minor.parse().ok()? })
     }
 
-    /// The mount whose mount point holds `path`, best (longest) match first.
+    /// The mount whose mount point holds `path`, longest (closest) match first.
     fn mount_for(path: &Path) -> Option<Mount> {
         let text = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
-        text.lines().filter_map(parse_mountinfo).fold(None, |best: Option<Mount>, entry| {
-            if !path.starts_with(&entry.mount_point) {
-                return best;
-            }
-            let longer = best
-                .as_ref()
-                .map(|b| entry.mount_point.components().count() > b.mount_point.components().count())
-                .unwrap_or(true);
-            if longer {
-                Some(entry)
-            } else {
-                best
-            }
-        })
-    }
-
-    fn parse_mountinfo(line: &str) -> Option<Mount> {
-        let fields: Vec<&str> = line.split(' ').collect();
-        if fields.len() < 10 {
-            return None;
-        }
-        let (major, minor) = fields[2].split_once(':')?;
-        let mount_point = PathBuf::from(unescape_mount_path(fields[4]));
-        // Optional fields sit between the mount options and "-"; the type follows it.
-        let dash = fields.iter().position(|f| *f == "-")?;
-        let fstype = *fields.get(dash + 1)?;
-        Some(Mount {
-            mount_point,
-            fstype: fstype.to_string(),
-            device: DeviceNumber { major: major.parse().ok()?, minor: minor.parse().ok()? },
-        })
-    }
-
-    /// mountinfo escapes space, tab, newline and backslash in a mount point.
-    fn unescape_mount_path(raw: &str) -> String {
-        let mut out = String::with_capacity(raw.len());
-        let mut chars = raw.chars();
-        while let Some(c) = chars.next() {
-            if c != '\\' {
-                out.push(c);
-                continue;
-            }
-            match (chars.next(), chars.next(), chars.next()) {
-                (Some('0'), Some('4'), Some('0')) => out.push(' '),
-                (Some('0'), Some('1'), Some('1')) => out.push('\t'),
-                (Some('0'), Some('1'), Some('2')) => out.push('\n'),
-                (Some('1'), Some('3'), Some('4')) => out.push('\\'),
-                (Some(a), Some(b), Some(c)) => {
-                    out.push('\\');
-                    out.push(a);
-                    out.push(b);
-                    out.push(c);
-                },
-                _ => out.push('\\'),
-            }
-        }
-        out
+        best_mount_for(path, text.lines().filter_map(parse_mountinfo))
     }
 
     /// Whether a dm-crypt device sits under `major:minor`: itself, or any
@@ -358,13 +390,17 @@ mod linux {
         let rc = unsafe { libc::ioctl(file.as_raw_fd(), FS_IOC_GETFLAGS, &mut flags) };
         rc == 0 && flags & FS_ENCRYPT_FL != 0
     }
+}
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
+/// The Linux mount table's parsing and selection, on every platform.
+#[cfg(test)]
+mod mount_tests {
+    use std::path::{Path, PathBuf};
 
-        #[test]
-        fn a_mount_line_is_read_with_its_device_and_type() {
+    use super::{best_mount_for, parse_mountinfo, unescape_mount_path};
+
+    #[test]
+    fn a_mount_line_is_read_with_its_device_and_type() {
             let mount = parse_mountinfo("36 35 253:0 / /home rw,relatime shared:1 - ext4 /dev/mapper/vg-home rw")
                 .expect("a mount line");
             assert_eq!(mount.mount_point, Path::new("/home"));
@@ -379,26 +415,31 @@ mod linux {
         }
 
         #[test]
-        fn a_mount_point_is_matched_by_whole_components() {
-            let entries = "/proc/self/mountinfo";
-            let _ = entries;
-            let mount = |point: &str| Mount {
-                mount_point: PathBuf::from(point),
-                fstype: "ext4".into(),
-                device: DeviceNumber { major: 8, minor: 1 },
-            };
-            // `/home` must not claim `/homeother/x`; the longest mount wins.
-            let best = |path: &str, mounts: &[Mount]| {
-                mounts
-                    .iter()
-                    .filter(|m| Path::new(path).starts_with(&m.mount_point))
-                    .max_by_key(|m| m.mount_point.components().count())
-                    .map(|m| m.mount_point.clone())
-            };
-            assert_eq!(best("/homeother/x", &[mount("/home"), mount("/")]), Some(PathBuf::from("/")));
-            assert_eq!(best("/home/me/x", &[mount("/home"), mount("/")]), Some(PathBuf::from("/home")));
+        fn a_mount_line_carries_its_source_too() {
+            let mount = parse_mountinfo("36 35 0:32 / /home rw,relatime shared:1 - btrfs /dev/sda2 rw")
+                .expect("a mount line");
+            assert_eq!((mount.fstype.as_str(), mount.source.as_str()), ("btrfs", "/dev/sda2"));
         }
-    }
+
+        #[test]
+        fn a_mount_point_is_matched_by_whole_components_and_the_longest_wins() {
+            let entries = || {
+                [
+                    "1 0 8:1 / / rw - ext4 /dev/sda1 rw",
+                    "2 1 8:2 / /home rw - ext4 /dev/sda2 rw",
+                    "3 1 253:0 / /home/me rw - ext4 /dev/mapper/home rw",
+                ]
+                .into_iter()
+                .filter_map(parse_mountinfo)
+            };
+            let best = |path: &str| best_mount_for(Path::new(path), entries()).map(|m| m.mount_point);
+            // `/home` must not claim `/homeother/x`; the longest mount wins.
+            assert_eq!(best("/homeother/x"), Some(PathBuf::from("/")));
+            assert_eq!(best("/home/you/x"), Some(PathBuf::from("/home")));
+            assert_eq!(best("/home/me/x"), Some(PathBuf::from("/home/me")));
+            assert_eq!(best("/var/log/x"), Some(PathBuf::from("/")), "the root mount holds everything else");
+            assert_eq!(best("relative/x"), None, "a relative path is held by nothing");
+        }
 }
 
 #[cfg(test)]
@@ -445,7 +486,8 @@ mod tests {
         assert_eq!(linux_policy("ecryptfs", true, false, false), DiskEncryption::On, "ecryptfs home");
         assert_eq!(linux_policy("fuse.gocryptfs", true, false, false), DiskEncryption::On);
         assert_eq!(linux_policy("ext4", true, false, false), DiskEncryption::Off);
-        assert_eq!(linux_policy("btrfs", true, false, false), DiskEncryption::Off);
+        assert_eq!(linux_policy("btrfs", true, false, false), DiskEncryption::Off, "device resolved from its source");
+        assert_eq!(linux_policy("btrfs", false, false, false), DiskEncryption::Unknown, "a pool name names no device");
         assert_eq!(linux_policy("overlay", true, false, false), DiskEncryption::Unknown, "a container's view");
         assert_eq!(linux_policy("tmpfs", false, false, false), DiskEncryption::Unknown);
         assert_eq!(linux_policy("nfs4", false, false, false), DiskEncryption::Unknown, "not this disk");
