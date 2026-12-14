@@ -9,7 +9,10 @@
 //! - the pane's own message, written for every harness: `{"type":"user","message":{"content":"…"}}`;
 //! - ACP and Muse: JSON-RPC `session/update` notifications (`agent_message_chunk`, `tool_call`, `tool_call_update`) and the
 //!   answer to the prompt (`result.stopReason`);
-//! - Codex's app server: `item/completed` for a message or a tool, `turn/completed`;
+//! - Codex's app server and Muse's session protocol: `item/completed` for a message or a tool (the item's `type`, or
+//!   Muse's `kind`), `turn/completed`; Muse's carry `jsonrpc` too, so a notification with a method other than
+//!   `session/update` is read this way, not as ACP;
+//! - Codex's exec stream: the same items as `item.completed` with snake_case types, and `turn.completed`, `turn.failed`;
 //! - Gemini's stream: `message` with a role (in deltas), `tool_use`, `tool_result`, `result`.
 //!
 //! Reasoning is left out, as it is for Claude. A line that is not JSON (a window that starts mid-line) is skipped.
@@ -53,13 +56,26 @@ impl Reader {
         if self.hiding {
             return;
         }
+        if let Some(method) = v.get("method").and_then(Value::as_str) {
+            return if method == "session/update" { self.json_rpc(v) } else { self.codex(method, v) };
+        }
+        // A JSON-RPC answer to a request: the end of a prompt, or an error.
         if v.get("jsonrpc").is_some() {
             return self.json_rpc(v);
         }
-        if let Some(method) = v.get("method").and_then(Value::as_str) {
-            return self.codex(method, v);
+        match v.get("type").and_then(Value::as_str) {
+            Some("item.completed") => {
+                if let Some(item) = v.get("item") {
+                    self.item(item);
+                }
+            }
+            Some("turn.completed") => self.flush(),
+            Some("turn.failed") => {
+                self.flush();
+                self.error(v.pointer("/error/message").and_then(Value::as_str).unwrap_or("the turn failed"));
+            }
+            _ => self.gemini(v),
         }
-        self.gemini(v);
     }
 
     /// The pane's own message: a string, or blocks of text.
@@ -129,36 +145,54 @@ impl Reader {
     fn codex(&mut self, method: &str, v: &Value) {
         match method {
             "item/completed" => {
-                let Some(item) = v.pointer("/params/item") else { return };
-                match item.get("type").and_then(Value::as_str).unwrap_or("") {
-                    "agentMessage" => {
-                        if let Some(text) = item.get("text").and_then(Value::as_str) {
-                            self.reply.clear();
-                            self.reply.push_str(text);
-                            self.flush();
-                        }
-                    }
-                    // The user's message is the pane's own line; reasoning is not shown.
-                    "userMessage" | "reasoning" | "" => {}
-                    "mcpToolCall" | "dynamicToolCall" => {
-                        self.flush();
-                        let name = item.get("tool").and_then(Value::as_str).unwrap_or("tool");
-                        self.tool(name);
-                    }
-                    other => {
-                        self.flush();
-                        self.tool(other);
-                    }
+                if let Some(item) = v.pointer("/params/item") {
+                    self.item(item);
                 }
             }
             "turn/completed" => {
                 self.flush();
-                if v.pointer("/params/turn/status").and_then(Value::as_str) == Some("failed") {
-                    let message = v.pointer("/params/turn/error/message").and_then(Value::as_str).unwrap_or("the turn failed");
+                // Codex says it in the turn; Muse in the notification's own `error`.
+                let failed = v.pointer("/params/turn/status").and_then(Value::as_str) == Some("failed");
+                let error = v.pointer("/params/turn/error").or_else(|| v.pointer("/params/error")).filter(|e| e.is_object());
+                if failed || error.is_some() {
+                    let message = error.and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or("the turn failed");
                     self.error(message);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A finished item of Codex's or Muse's transcript: a message, or a tool. The kind is the item's `type` (Codex) or
+    /// `kind` (Muse); the exec stream spells them in snake_case.
+    fn item(&mut self, item: &Value) {
+        let kind = ["type", "kind"].iter().find_map(|k| item.get(*k).and_then(Value::as_str)).unwrap_or("");
+        match kind {
+            "agentMessage" | "agent_message" => {
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    self.reply.clear();
+                    self.reply.push_str(text);
+                    self.flush();
+                }
+            }
+            // An assistant message in blocks, as the exec stream can write one.
+            "message" if item.get("role").and_then(Value::as_str) == Some("assistant") => {
+                let text: Vec<&str> = item.get("content").and_then(Value::as_array).into_iter().flatten().filter_map(|b| b.get("text").and_then(Value::as_str)).collect();
+                self.reply.clear();
+                self.reply.push_str(&text.join("\n"));
+                self.flush();
+            }
+            // The user's message is the pane's own line; reasoning is not shown.
+            "userMessage" | "user_message" | "message" | "reasoning" | "" => {}
+            "mcpToolCall" | "mcp_tool_call" | "dynamicToolCall" | "toolCall" => {
+                self.flush();
+                let name = item.get("tool").and_then(Value::as_str).unwrap_or("tool");
+                self.tool(name);
+            }
+            other => {
+                self.flush();
+                self.tool(other);
+            }
         }
     }
 
@@ -274,6 +308,34 @@ mod tests {
         assert_eq!(got, vec!["[user] fix it", "[tool] commandExecution", "[assistant] an answer"]);
         let failed = parts(vec![json!({ "method": "turn/completed", "params": { "turn": { "id": "u1", "status": "failed", "error": { "message": "boom" } } } })]);
         assert_eq!(failed, vec!["[error] boom"]);
+    }
+
+    #[test]
+    fn a_muse_turn_is_read_by_its_kind_though_its_lines_are_json_rpc() {
+        let note = |method: &str, item: Value| json!({ "jsonrpc": "2.0", "method": method, "params": { "item": item } });
+        let got = parts(vec![
+            user("fix it"),
+            note("item/completed", json!({ "itemId": "i0", "kind": "toolCall", "tool": "read_file", "args": "{}" })),
+            note("item/completed", json!({ "itemId": "i1", "kind": "agentMessage", "text": "an answer" })),
+            note("item/completed", json!({ "itemId": "i2", "kind": "reasoning" })),
+            json!({ "jsonrpc": "2.0", "method": "turn/completed", "params": { "error": { "message": "boom" } } }),
+        ]);
+        assert_eq!(got, vec!["[user] fix it", "[tool] read_file", "[assistant] an answer", "[error] boom"]);
+    }
+
+    #[test]
+    fn a_codex_exec_turn_reads_its_dotted_items() {
+        let got = parts(vec![
+            user("fix it"),
+            json!({ "type": "item.started", "item": { "id": "c1", "type": "command_execution", "command": "ls" } }),
+            json!({ "type": "item.completed", "item": { "id": "c1", "type": "command_execution", "command": "ls" } }),
+            json!({ "type": "item.completed", "item": { "id": "m1", "type": "agent_message", "text": "an answer" } }),
+            json!({ "type": "item.completed", "item": { "id": "m2", "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "more" }] } }),
+            json!({ "type": "item.completed", "item": { "id": "u1", "type": "message", "role": "user", "content": [] } }),
+            json!({ "type": "turn.completed", "usage": { "input_tokens": 3 } }),
+            json!({ "type": "turn.failed", "error": { "message": "quota exceeded" } }),
+        ]);
+        assert_eq!(got, vec!["[user] fix it", "[tool] command_execution", "[assistant] an answer", "[assistant] more", "[error] quota exceeded"]);
     }
 
     #[test]
