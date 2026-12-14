@@ -64,6 +64,7 @@ pub mod record_flags;
 pub mod record_notice;
 pub mod panic_watch;
 pub mod disk_notice;
+pub mod disk_encryption;
 pub mod old_versions;
 pub mod old_versions_service;
 pub mod bundle_conversation;

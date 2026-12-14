@@ -69,15 +69,26 @@ fn refuse(state: &AppState, a: &Ask<'_>, code: StatusCode, why: impl Into<String
     err_response(code, why)
 }
 
+/// The origins a login is looked up for: only the one the page is on when it is one of the login's own, else all of them.
+fn site_of_page(own: Vec<String>, page: Option<&str>) -> Vec<String> {
+    match page.and_then(|p| own.iter().find(|o| o.as_str() == p)) {
+        Some(o) => vec![o.clone()],
+        None => own,
+    }
+}
+
 /// The login the agent named, if the tab may use it: saved for this tab's profile or shared with the agent, in a Vault open
 /// to it, with a site this page could be of.
 async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Response> {
     let (store, entry_id, profile, who) = (state.identity_store.clone(), entry.to_string(), a.profile.to_string(), a.agent.to_string());
     let own = super::browser_signin::own_uid(state, a.agent, a.profile);
     let uid = super::vault_agent_grant::uid_for(state, a.agent, "login").unwrap_or_default();
+    // The address the host reads from the page itself, not block meta: a login that lists several sites gets its code for
+    // the one the page is on. Unreadable, or not one of the login's own origins: the login's first site, as before.
+    let page = super::browser_bypass_routes::page_url(state, a.block_id).await.ok().and_then(|u| agentmux_common::allowed_origins::target_origin(&u));
     let found = tokio::task::spawn_blocking(move || {
         let row = store.vault_get(&entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no sign-in {entry_id}"))?;
-        let origins = leases::own_origins(&row);
+        let origins = site_of_page(leases::own_origins(&row), page.as_deref());
         let offered = signins::offered_for_agent(&store, &profile, &origins, &who, own.as_deref())?;
         let Some((_, origin, user)) = offered.into_iter().find(|(e, _, _)| *e == entry_id) else {
             let unshared = own.as_deref().is_some_and(|uid| signins::unshared_for(&store, &entry_id, &origins, &who, uid));
@@ -253,4 +264,26 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
 /// The history line of a code typed or refused.
 fn line(state: &AppState, a: &Ask<'_>, t: &Target, outcome: &str) {
     vault::record_line(&state.identity_store, vault::Line { entry_id: &t.entry, label: &t.label, actor: a.agent, action: totp::TYPED, target: &t.origin, outcome, reason: a.reason });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::site_of_page;
+
+    fn own() -> Vec<String> {
+        vec!["https://a.example.com".to_string(), "https://login.example.net".to_string()]
+    }
+
+    #[test]
+    fn a_page_on_a_listed_site_gets_the_code_for_that_site() {
+        assert_eq!(site_of_page(own(), Some("https://login.example.net")), vec!["https://login.example.net".to_string()]);
+    }
+
+    #[test]
+    fn a_page_on_no_listed_site_or_an_unreadable_one_keeps_the_logins_own_order() {
+        assert_eq!(site_of_page(own(), Some("https://evil.example.org")), own());
+        assert_eq!(site_of_page(own(), Some("https://a.example.com.evil.org")), own());
+        assert_eq!(site_of_page(own(), Some("http://a.example.com")), own());
+        assert_eq!(site_of_page(own(), None), own());
+    }
 }

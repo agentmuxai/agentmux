@@ -14,6 +14,7 @@ pub mod plan;
 pub mod secrets;
 pub mod session;
 pub mod stores;
+pub mod team;
 
 pub use inventory::Inventory;
 pub use session::{Message, Role, Session};

@@ -600,6 +600,11 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             id           INTEGER PRIMARY KEY CHECK (id = 1),
             compacted_at INTEGER NOT NULL DEFAULT 0
         );
+        -- The same marker for the pass that seals agent environments (storage/env_seal.rs).
+        CREATE TABLE IF NOT EXISTS db_agent_env_seal (
+            id           INTEGER PRIMARY KEY CHECK (id = 1),
+            compacted_at INTEGER NOT NULL DEFAULT 0
+        );
 
         -- v38: names of deleted agents, lowercased -- identity M4a,
         -- SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md §6.5.4. A

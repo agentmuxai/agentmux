@@ -210,6 +210,32 @@ pub fn apply(state: &AppState, rows: Vec<Value>, p: &Params, now_ms: u64) -> (Ve
     decorate_page(&ctx, kept, p)
 }
 
+/// `apply` without reading anything but the rows: the agents the directory gave, paged, each as it was. Used when the facts were not
+/// read in time; the filters need facts and are not applied.
+pub fn degraded_list(rows: Vec<Value>, p: &Params) -> (Vec<Value>, Value) {
+    let total = rows.len();
+    let out: Vec<Value> = rows.into_iter().skip(p.offset).take(p.limit.unwrap_or(usize::MAX)).collect();
+    let page = json!({ "total": total, "returned": out.len(), "offset": p.offset, "limit": p.limit, "truncated": false, "partial": true });
+    (out, page)
+}
+
+/// `status` without reading anything but the rows: a line of name and state for each agent, and the counts by state.
+pub fn degraded_status(host: &str, rows: &[Value], p: &Params) -> Value {
+    let (mut lines, mut by_state): (Vec<String>, BTreeMap<String, usize>) = (Vec::new(), BTreeMap::new());
+    for row in rows.iter().skip(p.offset).take(p.limit.unwrap_or(usize::MAX)) {
+        let Some(a) = agent_of(row) else { continue };
+        lines.push(format!("{} | {} | facts unavailable", a.name, a.state));
+        *by_state.entry(a.state.to_string()).or_default() += 1;
+    }
+    json!({
+        "host": host,
+        "total": rows.len(),
+        "returned": lines.len(),
+        "lines": lines,
+        "counts": { "by_state": by_state, "by_model": {}, "by_host": { host: lines.len() } },
+    })
+}
+
 /// "4m", "2h 5m", "30s": a duration a person reads at a glance.
 pub fn short_duration(ms: u64) -> String {
     let s = ms / 1000;

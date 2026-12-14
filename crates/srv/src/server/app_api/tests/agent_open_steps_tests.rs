@@ -259,3 +259,13 @@ async fn an_agent_that_runs_the_copy_on_this_computer_is_refused_rather_than_giv
         assert!(!home.path().join("cli").exists(), "nothing was installed");
     }
 }
+
+#[test]
+fn a_sealed_environment_that_cannot_be_opened_stops_the_launch() {
+    let mut def = test_agent_def("agent-env-3", "Env Three", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    // A cell no key opens: the launch must say so, not start the agent without its environment.
+    set_content(&store, "agent-env-3", "env", "agentmux-sealed-env:1:00ff");
+    let err = launch_env(&store, &def, claude(), "/auth/dir", "env-three", "persistent").unwrap_err();
+    assert!(err.contains("Env Three") && err.contains("Vault key"), "{err}");
+}

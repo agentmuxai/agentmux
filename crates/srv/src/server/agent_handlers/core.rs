@@ -763,8 +763,16 @@ async fn export_agents(
     let mut agent_exports: Vec<AgentDefinitionExport> = Vec::new();
 
     for agent in agents {
-        let content_map = mstore.agent_content_get_all(&agent.id)
-            .unwrap_or_default()
+        let contents = mstore.agent_content_get_all(&agent.id).unwrap_or_default();
+        // A sealed environment that can't be opened would be exported as the editor's placeholder, and an import would skip it:
+        // the bundle would look complete with no environment. Fail the export and say which agent.
+        if contents.iter().any(|c| c.is_unreadable_env_placeholder()) {
+            return Err(format!(
+                "exportagents: the environment of {} is sealed with the Vault key, which is not available here, so it can't be exported; nothing was exported",
+                agent.name
+            ));
+        }
+        let content_map = contents
             .into_iter()
             .map(|fc| (fc.content_type, fc.content))
             .collect::<std::collections::HashMap<String, String>>();

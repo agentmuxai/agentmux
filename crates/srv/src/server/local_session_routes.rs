@@ -605,13 +605,17 @@ pub(crate) async fn session_ended(session: Option<SessionId>) {
 /// 'self'` lets a library resolve a relative address against a base on this origin (the drag-preview
 /// picture does, for the fonts) and no other. `media-src 'self' blob:` is for the Editor's audio and video viewer, which plays a
 /// file from a `blob:` URL of its bytes: left out, media falls back to `default-src 'none'` and every video and audio file is
-/// refused ("Media load rejected by URL safety check") whatever its codec.
+/// refused ("Media load rejected by URL safety check") whatever its codec. `frame-src 'self'` is for a sandboxed widget's
+/// pane, an `<iframe>` of a file this server serves (`/agentmux/widget-files/…`; its own policy allows no network): left
+/// out, frames fall back to `default-src 'none'` and every widget pane stays blank. `connect-src … blob: data:` is for the
+/// right-click Copy of a picture or video frame, which reads the bytes back from the `blob:` or `data:` URL the page
+/// shows; a request to either address never leaves the page.
 fn content_security_policy(shape: &Shape) -> String {
     let ws: Vec<String> = shape.origins.iter().map(|o| o.replacen("http://", "ws://", 1)).collect();
     format!(
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
-         media-src 'self' blob:; font-src 'self' data:; connect-src 'self' {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
-         form-action 'self'; frame-ancestors 'none'",
+         media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: data: {}; worker-src 'self' blob:; object-src 'none'; \
+         frame-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         ws.join(" ")
     )
 }
