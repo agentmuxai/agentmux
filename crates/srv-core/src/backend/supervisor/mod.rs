@@ -199,6 +199,10 @@ pub struct SupervisorState {
     pub updated_at_ms: u64,
     #[serde(default)]
     pub history: Vec<SupervisorDecision>,
+    /// Decisions recorded over the pane's life, never reset: the decision log writes the ones past what it has.
+    #[serde(default)]
+    #[ts(skip)]
+    pub decisions: u64,
 }
 
 impl SupervisorState {
@@ -221,6 +225,7 @@ impl SupervisorState {
     }
 
     pub fn record(&mut self, decision: SupervisorDecision) {
+        self.decisions += 1;
         self.updated_at_ms = decision.at_ms;
         self.history.push(decision);
         if self.history.len() > HISTORY_MAX {

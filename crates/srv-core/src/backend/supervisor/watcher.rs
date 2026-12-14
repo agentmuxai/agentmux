@@ -147,8 +147,8 @@ pub struct Supervisor {
     last_turn: Mutex<HashMap<String, u64>>,
     /// What each pane's last judgement ran on, for the decision log.
     judged_by: Mutex<HashMap<String, JudgeNote>>,
-    /// The newest decision of each pane already written to the decision log (its time and action).
-    logged: Mutex<HashMap<String, (u64, SupervisorAction)>>,
+    /// How many of each pane's decisions (`SupervisorState::decisions`) are in the decision log.
+    logged: Mutex<HashMap<String, u64>>,
 }
 
 static INSTANCE: OnceLock<Arc<Supervisor>> = OnceLock::new();
@@ -265,11 +265,16 @@ impl Supervisor {
     }
 
     fn state_for(&self, block_id: &str, block: &Block, mode: SupervisorMode, now_ms: u64) -> SupervisorState {
-        let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-        runs.get(block_id)
-            .cloned()
-            .or_else(|| SupervisorState::from_meta(&block.meta))
-            .unwrap_or_else(|| SupervisorState::new(mode, now_ms))
+        let state = {
+            let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            runs.get(block_id)
+                .cloned()
+                .or_else(|| SupervisorState::from_meta(&block.meta))
+                .unwrap_or_else(|| SupervisorState::new(mode, now_ms))
+        };
+        // What a state loaded from the pane's meta already holds was logged when it was recorded, before a restart.
+        self.logged.lock().unwrap_or_else(|e| e.into_inner()).entry(block_id.to_string()).or_insert(state.decisions);
+        state
     }
 
     /// Keep `state` and write it to the pane's meta, for Swarm, unless a newer
@@ -294,17 +299,22 @@ impl Supervisor {
         self.log_decision(block_id, state);
     }
 
-    /// Write the newest decision in `state` to the durable decision log, once.
+    /// Write the decisions `state` has recorded since the last save to the durable decision log, each once.
     fn log_decision(&self, block_id: &str, state: &SupervisorState) {
-        let Some(d) = state.history.last() else { return };
-        {
+        let new = {
             let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
-            if logged.get(block_id) == Some(&(d.at_ms, d.action)) {
-                return;
-            }
-            logged.insert(block_id.to_string(), (d.at_ms, d.action));
-        }
+            let seen = logged.entry(block_id.to_string()).or_insert(state.decisions);
+            let new = state.decisions.saturating_sub(*seen) as usize;
+            *seen = state.decisions;
+            new.min(state.history.len())
+        };
         let Some(block) = self.block(block_id) else { return };
+        for d in &state.history[state.history.len() - new..] {
+            self.log_one(block_id, &block, state, d);
+        }
+    }
+
+    fn log_one(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision) {
         let note = if d.verdict.is_some() {
             self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().unwrap_or_default()
         } else {
@@ -334,6 +344,27 @@ impl Supervisor {
         if let Err(e) = self.mstore.supervisor_log_add(&row) {
             tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not write its decision log");
         }
+    }
+
+    /// What a judgement came to as a verdict (`None` when it gave none), after keeping what ran it for the decision log;
+    /// `None` outright when a newer request took the pane over.
+    fn note_judgement(&self, block_id: &str, outcome: judge::Outcome) -> Option<Option<Judgement>> {
+        let judged = match outcome {
+            judge::Outcome::Superseded => return None,
+            judge::Outcome::Failed | judge::Outcome::NoVerdict => None,
+            judge::Outcome::Judged(j) => Some(j),
+        };
+        let mut notes = self.judged_by.lock().unwrap_or_else(|e| e.into_inner());
+        match &judged {
+            Some(j) => {
+                let note = JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out };
+                notes.insert(block_id.to_string(), note);
+            }
+            None => {
+                notes.remove(block_id);
+            }
+        }
+        Some(judged)
     }
 
     /// The pane's recent conversation as the judge reads it: Claude's stream as before, any other harness's record in
@@ -461,25 +492,7 @@ impl Supervisor {
             outcome = judge::judge(&self.mstore, block_id, retry, mode, &activity.text, state.continuations).await;
             generation = retry;
         }
-        let judged: Option<Judgement> = match outcome {
-            judge::Outcome::Superseded => return,
-            judge::Outcome::Failed | judge::Outcome::NoVerdict => None,
-            judge::Outcome::Judged(j) => Some(j),
-        };
-        {
-            let mut notes = self.judged_by.lock().unwrap_or_else(|e| e.into_inner());
-            match &judged {
-                Some(j) => {
-                    notes.insert(
-                        block_id.to_string(),
-                        JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out },
-                    );
-                }
-                None => {
-                    notes.remove(block_id);
-                }
-            }
-        }
+        let Some(judged) = self.note_judgement(block_id, outcome) else { return };
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.
         if !self.is_current(block_id, generation) {
@@ -683,8 +696,8 @@ impl Supervisor {
         // without saving, so this never waits behind a judgement.
         self.next_generation(block_id);
 
-        let history = self.state_for(block_id, &block, mode, now_ms).history;
-        let mut state = SupervisorState { history, ..SupervisorState::new(mode, now_ms) };
+        let before = self.state_for(block_id, &block, mode, now_ms);
+        let mut state = SupervisorState { history: before.history, decisions: before.decisions, ..SupervisorState::new(mode, now_ms) };
         let label = match mode {
             SupervisorMode::Off => "Turned off.",
             SupervisorMode::Steady => "Set to Steady.",

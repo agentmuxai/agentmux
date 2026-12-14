@@ -49,7 +49,7 @@ pub fn on_turn_end(state: &mut SupervisorState, mode: SupervisorMode, facts: &Tu
         return PreJudge::Ignore;
     }
     if state.mode != mode {
-        *state = SupervisorState { history: std::mem::take(&mut state.history), ..SupervisorState::new(mode, facts.now_ms) };
+        *state = SupervisorState { history: std::mem::take(&mut state.history), decisions: state.decisions, ..SupervisorState::new(mode, facts.now_ms) };
     }
     // Out of quota or signed out: every turn fails until that ends, and the
     // judge runs on the same account, so pause without asking it.

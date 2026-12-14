@@ -811,3 +811,26 @@ async fn a_mode_change_on_a_non_claude_agent_is_accepted_and_logged() {
     assert_eq!(log[0].block_id, codex);
     assert!(store.supervisor_log_list(Some("agent-terminal"), 0, 10).unwrap().is_empty());
 }
+
+/// Decisions a pane's stored state already holds were logged when they were made: after a restart only the new one is
+/// written, and two in the same millisecond are two rows.
+#[tokio::test]
+async fn only_decisions_made_since_the_last_save_are_logged_each_once() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let old = |at_ms| SupervisorDecision { at_ms, action: SupervisorAction::Continued, verdict: Some(Verdict::Continue), reason: "old".into() };
+    let stored = SupervisorState { mode: SupervisorMode::Steady, history: vec![old(1), old(2)], decisions: 2, ..Default::default() };
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("agentProvider", "codex"), ("agentOutputFormat", "codex-json"), ("agentId", "agent-restart")] {
+        block.meta.insert(k.into(), serde_json::json!(v));
+    }
+    block.meta.insert(META_STATE.into(), serde_json::to_value(&stored).unwrap());
+    store.insert(&mut block).unwrap();
+
+    // A fresh Supervisor, as after a restart: the stored decisions are not logged again.
+    let sup = watcher::for_test(store.clone());
+    sup.set_mode(&block.oid, SupervisorMode::Drive).await.unwrap();
+    sup.set_mode(&block.oid, SupervisorMode::Steady).await.unwrap();
+    let log = store.supervisor_log_list(Some("agent-restart"), 0, 10).unwrap();
+    assert_eq!(log.iter().map(|r| (r.mode.as_str(), r.outcome.as_str())).collect::<Vec<_>>(), [("steady", "mode_set"), ("drive", "mode_set")]);
+}
