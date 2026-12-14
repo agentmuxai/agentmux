@@ -9,6 +9,7 @@
 //! hold. Sources are never written, renamed, relinked or deleted.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,14 @@ pub const MAX_DAYS: i64 = 365;
 pub const DAY_MS: i64 = 86_400_000;
 /// How often the watcher looks for new sessions.
 pub const CHECK_EVERY_MS: i64 = 5 * 60 * 1000;
+
+static STATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serialize the short read-modify-write sections of ongoing state, so a person's turn off, extend or store
+/// toggle is never overwritten by a poll that read the state earlier.
+pub fn lock_state() -> MutexGuard<'static, ()> {
+    STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The ongoing-mode state kept across restarts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,10 +230,37 @@ fn checked_tools(tools: Vec<String>) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Write a poll's result back onto the state as it is now, keeping any stop, extend or store toggle made
+/// while the poll was reading the sources. Skips if the ongoing plan changed in the meantime.
+fn record_progress(
+    data_dir: &Path,
+    started: &State,
+    now_ms: i64,
+    imported: Option<(usize, usize, String)>,
+) -> Result<(), String> {
+    let _state = lock_state();
+    let Some(mut current) = read(data_dir)? else { return Ok(()) };
+    if current.plan_id != started.plan_id {
+        return Ok(());
+    }
+    current.last_check_ms = Some(now_ms);
+    match imported {
+        Some((imported, failed, stamp)) => {
+            current.last_success_ms = Some(now_ms);
+            current.last_imported = imported;
+            current.last_failed = failed;
+            current.last_error = None;
+            current.last_stamp = Some(stamp);
+        }
+        None => current.last_error = None,
+    }
+    write(data_dir, &current)
+}
+
 /// Run one poll from the plan's saved consent. Only sessions not already in the plan's checkpoint are handed
 /// to the importer; the sources are read only.
 pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<PollOutcome, String> {
-    let mut state = read(data_dir)?.ok_or("ongoing mode is off")?;
+    let state = read(data_dir)?.ok_or("ongoing mode is off")?;
     if !effective(&state, now_ms) {
         return Err(if state.enabled {
             "the transition period has ended; extend it to keep importing".to_string()
@@ -233,18 +269,14 @@ pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<
         });
     }
     if state.tools.is_empty() {
-        state.last_check_ms = Some(now_ms);
-        state.last_error = None;
-        write(data_dir, &state)?;
+        record_progress(data_dir, &state, now_ms, None)?;
         return Ok(PollOutcome::default());
     }
     let inventory = plan::read(data_dir, &state.plan_id).ok_or("the plan for ongoing mode could not be read")?;
     let request = request_from(&inventory, &state, home, now_ms);
     let stamp = inventory::source_stamp(&request);
     if state.last_stamp.as_deref() == Some(stamp.as_str()) {
-        state.last_check_ms = Some(now_ms);
-        state.last_error = None;
-        write(data_dir, &state)?;
+        record_progress(data_dir, &state, now_ms, None)?;
         return Ok(PollOutcome::default());
     }
     let mut found = inventory::scan(&request);
@@ -261,14 +293,9 @@ pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<
     let report = ingest::run(fs, &found, data_dir)?;
     let _ = super::manifest::refresh(data_dir, &state.plan_id, now_ms);
     let imported = report.imported + report.appended;
-    state.last_check_ms = Some(now_ms);
-    state.last_success_ms = Some(now_ms);
-    state.last_imported = imported;
-    state.last_failed = report.failed.len();
-    state.last_error = None;
-    state.last_stamp = Some(stamp);
-    write(data_dir, &state)?;
-    Ok(PollOutcome { checked: true, imported, failed: report.failed.len() })
+    let failed = report.failed.len();
+    record_progress(data_dir, &state, now_ms, Some((imported, failed, stamp)))?;
+    Ok(PollOutcome { checked: true, imported, failed })
 }
 
 fn request_from(inventory: &Inventory, state: &State, home: Home, now_ms: i64) -> Request {
@@ -371,6 +398,24 @@ mod tests {
         assert_eq!(fresh.imported, 1);
         let book = ingest::read_checkpoint(&data, &inv.plan_id).unwrap();
         assert_eq!(book.entries.len(), 2);
+    }
+
+    #[test]
+    fn a_poll_result_keeps_a_stop_extend_or_toggle_made_while_it_ran() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = data_dir(dir.path());
+        let started = start(&data, "p1", 1_000, vec!["claude_code".into(), "codex".into()]).unwrap();
+        let mut stopped = started.clone();
+        stop_polling(&mut stopped);
+        stopped.expires_ms = 999_999;
+        stopped.tools = vec!["codex".into()];
+        write(&data, &stopped).unwrap();
+        record_progress(&data, &started, 2_000, Some((3, 1, "stamp".into()))).unwrap();
+        let current = read(&data).unwrap().unwrap();
+        assert!(!current.enabled, "the person's turn off is kept");
+        assert_eq!(current.expires_ms, 999_999, "an extend is kept");
+        assert_eq!(current.tools, vec!["codex".to_string()], "a store toggle is kept");
+        assert_eq!((current.last_imported, current.last_failed), (3, 1));
     }
 
     #[test]

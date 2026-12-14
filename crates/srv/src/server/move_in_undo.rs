@@ -25,6 +25,9 @@ pub(crate) async fn undo_plan(
     keep_agents: bool,
     keep_record: bool,
 ) -> Result<Value, String> {
+    // Undo names and removes a plan's imports as one step; an import or ongoing poll waits until it ends, and
+    // a poll already running finishes before the manifest is built, so nothing imported during undo is missed.
+    let _import = crate::server::move_in_handlers::IMPORT_LOCK.lock().await;
     let ready = plan::read_ready(data_dir, plan_id)?;
     // Rebuild from the plan's current records: ongoing-mode imports after the ready step are in the checkpoint,
     // not in an older undo.json, and must be named here so undo removes them too. Anything an earlier manifest
@@ -349,6 +352,7 @@ fn vm_write(data_dir: &Path, file: &vault_store::VaultRequestsFile) -> Result<()
 }
 
 fn stop_ongoing_for(data_dir: &Path, plan_id: &str) -> bool {
+    let _state = ongoing::lock_state();
     let Ok(Some(mut state)) = ongoing::read(data_dir) else { return false };
     if state.plan_id != plan_id || !state.enabled {
         return false;

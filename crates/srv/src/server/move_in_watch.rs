@@ -52,6 +52,7 @@ async fn run_due(state: AppState) {
     let st = state.clone();
     let poll_dir = data_dir.clone();
     let polled = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let _import = crate::server::move_in_handlers::IMPORT_LOCK.blocking_lock();
         let fs = st.global_transcript_store.clone().unwrap_or_else(|| st.filestore.clone());
         ongoing::poll(&fs, &poll_dir, Home::current(), now)?;
         if let Ok(Some(current)) = ongoing::read(&poll_dir) {
@@ -66,6 +67,7 @@ async fn run_due(state: AppState) {
         Err(e) => Some(format!("the ongoing check failed: {e}")),
     };
     if let Some(error) = error {
+        let _state = ongoing::lock_state();
         if let Ok(Some(mut current)) = ongoing::read(&data_dir) {
             if !current.enabled || now >= current.expires_ms {
                 return;

@@ -249,6 +249,10 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
     }
 }
 
+/// One import at a time per host: a manual import, an ongoing-mode poll and undo all take this lock, so they
+/// cannot interleave their reads and writes of a plan's checkpoint, withheld secrets or Vault request list.
+pub(crate) static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The import: every parsed session of a plan into its tool's zone in the history store (§7). Off the async
 /// runtime, so a long import does not stall the server; a session that fails is named in the report and the
 /// rest carry on.
@@ -262,10 +266,7 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        // One import at a time: two panels writing the same tool's zone together would each see a partial
-        // view of what the other wrote.
-        static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _import = IMPORT.lock().map_err(|_| "an import is already running; try again".to_string())?;
+        let _import = IMPORT_LOCK.blocking_lock();
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
         } else {
