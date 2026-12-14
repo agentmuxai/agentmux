@@ -155,6 +155,19 @@ class WSControl {
         // this.wsConn.onerror = this.onerror;
     }
 
+    /** A pane-pool floater adopts the host's new label on promotion; reconnect so srv identifies it. */
+    updateWindowLabel(label: string) {
+        if (!this.authOpts || !label || this.authOpts.windowLabel === label) {
+            return;
+        }
+        this.authOpts = { ...this.authOpts, windowLabel: label };
+        if (this.open || this.opening) {
+            this.wsConn?.close();
+        } else {
+            this.connectNow("windowLabel");
+        }
+    }
+
     reconnect(forceClose?: boolean) {
         if (this.noReconnect) {
             return;

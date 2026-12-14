@@ -171,6 +171,8 @@ export async function awaitPanePoolPromote(): Promise<void> {
                 // carries `windowLabel` today.
                 if (payload.windowLabel) {
                     url.searchParams.set("windowLabel", payload.windowLabel);
+                    // If the socket is already open, tell it the new label (reconnect before srv reports this window).
+                    window.globalWS?.updateWindowLabel?.(payload.windowLabel);
                 }
                 url.searchParams.delete("pane-pool");
                 window.history.replaceState({}, "", url.toString());

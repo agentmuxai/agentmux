@@ -48,6 +48,20 @@ describe("WSControl window identity", () => {
         ws.connectNow("test");
         expect(lastUrl).not.toContain("windowLabel");
     });
+
+    it("reconnects with the new label when a pane-pool floater is renamed", () => {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {}, {
+            authKey: "k",
+            windowLabel: "floating-pool-1",
+        });
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        ws.updateWindowLabel("floating-abc");
+        expect(lastSocket.closed).toBe(1);
+        ws.open = false;
+        ws.connectNow("test");
+        expect(lastUrl).toContain("windowLabel=floating-abc");
+    });
 });
 
 describe("WSControl stream liveness", () => {
