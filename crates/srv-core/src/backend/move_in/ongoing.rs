@@ -256,7 +256,10 @@ pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<
                 .as_deref()
                 .is_some_and(|hash| checkpoint.entries.iter().any(|e| e.tool == row.tool && e.content_hash == hash))
     });
+    // The scan makes its own plan id; what it imports belongs to the ongoing plan's folder, checkpoint and undo.
+    found.plan_id = state.plan_id.clone();
     let report = ingest::run(fs, &found, data_dir)?;
+    let _ = super::manifest::refresh(data_dir, &state.plan_id, now_ms);
     let imported = report.imported + report.appended;
     state.last_check_ms = Some(now_ms);
     state.last_success_ms = Some(now_ms);

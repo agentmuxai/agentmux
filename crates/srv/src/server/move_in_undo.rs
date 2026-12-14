@@ -26,12 +26,10 @@ pub(crate) async fn undo_plan(
     keep_record: bool,
 ) -> Result<Value, String> {
     let ready = plan::read_ready(data_dir, plan_id)?;
-    let stored_manifest = manifest::read(data_dir, plan_id)?;
-    let already = stored_manifest.as_ref().is_some_and(|m| m.undone_ms.is_some()) || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
-    let mut manifest = match stored_manifest {
-        Some(m) => m,
-        None => manifest::build(data_dir, plan_id, agentmux_common::time::now_ms()),
-    };
+    // Rebuild from the plan's current records: ongoing-mode imports after the ready step are in the checkpoint,
+    // not in an older undo.json, and must be named here so undo removes them too.
+    let mut manifest = manifest::build(data_dir, plan_id, agentmux_common::time::now_ms());
+    let already = manifest.undone_ms.is_some() || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
     let has_dreams = plan::read_dreaming(data_dir, plan_id)
         .ok()
         .flatten()
