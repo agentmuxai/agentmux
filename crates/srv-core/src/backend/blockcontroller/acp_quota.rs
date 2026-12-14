@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 use super::*;
-use crate::agents::failure::{classify, AgentFailure, FailureClass};
+use crate::agents::failure::{classify, AgentFailure, FailureClass, STARTER_QUOTA_TITLE};
 
 /// The failure a harness's turn error (the JSON-RPC `error` object) amounts to, when it says the balance or quota
 /// is used up, or that the agent is not signed in. Any other error is `None`.
@@ -43,6 +43,20 @@ fn reply_failure(reply: &str) -> Option<AgentFailure> {
 }
 
 impl AcpStdoutReader {
+    /// A used-up quota of an Antigravity agent on a Google Workspace account is the free starter quota: it is stored under its own
+    /// title, so the pane can say so and offer the business route. Any other failure, and any other account, is as it was.
+    fn named_for_account(&self, mut failure: AgentFailure) -> AgentFailure {
+        if failure.code != FailureClass::UsageLimit || self.pane_provider().as_deref() != Some("agy") {
+            return failure;
+        }
+        let block = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten());
+        let env = block.map(|b| crate::backend::blockcontroller::meta_string_map(&b.meta, crate::backend::blockcontroller::META_KEY_CMD_ENV)).unwrap_or_default();
+        if crate::backend::agy_signin::signed_in_address(&env).is_some_and(|a| crate::backend::agy_signin::is_workspace_address(&a)) {
+            failure.title = STARTER_QUOTA_TITLE.to_string();
+        }
+        failure
+    }
+
     /// Add what the agent says to the turn's reply, while it is short.
     fn keep_reply(&self, json: &Value) {
         if json.pointer("/params/update/sessionUpdate").and_then(Value::as_str) != Some("agent_message_chunk") {
@@ -63,7 +77,7 @@ impl AcpStdoutReader {
         }
         let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
         if state.turn_ended_by_error {
-            if let Some(failure) = json.get("error").and_then(quota_failure) {
+            if let Some(failure) = json.get("error").and_then(quota_failure).map(|f| self.named_for_account(f)) {
                 crate::backend::blockcontroller::persistent::surface_failure(
                     block_id,
                     &failure,
