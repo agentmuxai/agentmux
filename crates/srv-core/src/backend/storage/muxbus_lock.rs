@@ -70,7 +70,7 @@ pub(super) fn lock_keychain(lock: &Mutex<()>, wait: Duration) -> Result<MutexGua
 
 /// Whether `err` is [`KEYRING_BUSY`]: the store answered "another keychain
 /// operation is still inside", not "there is no sign-in".
-pub(super) fn is_busy(err: &StoreError) -> bool {
+pub fn is_busy(err: &StoreError) -> bool {
     matches!(err, StoreError::Other(message) if message.as_str() == KEYRING_BUSY)
 }
 
