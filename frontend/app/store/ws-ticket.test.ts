@@ -62,6 +62,15 @@ describe("windowSocketTicket", () => {
         expect(await pending).toBe("t-2");
     });
 
+    it("gives the request a limit, so a srv that does not answer cannot hold a connect", async () => {
+        api.getWindowKey = async () => "k";
+        const fetchMock = vi.fn(async () => reply({ success: true, data: { ticket: "t" } }));
+        vi.stubGlobal("fetch", fetchMock);
+        await windowSocketTicket();
+        const init = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+        expect(init[1].signal).toBeInstanceOf(AbortSignal);
+    });
+
     it("gives null for a refusal, a failed call or an answer with no ticket", async () => {
         api.getWindowKey = async () => "k";
         for (const answer of [reply({}, false), reply({ success: false, error: "no" }), reply({ success: true, data: {} }), reply({ success: true, data: { ticket: "" } })]) {

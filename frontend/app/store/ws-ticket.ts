@@ -9,6 +9,8 @@ import { AUTH_KEY_HEADER } from "@/util/sharedconst";
  *  a moment after the host starts or restarts it, and a window can ask first. */
 const ASKS = 3;
 const ASK_GAP_MS = 250;
+/** How long srv has to give a ticket: past it the connection opens with the key, as it does when no ticket comes. */
+const TICKET_TIMEOUT_MS = 5000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -36,6 +38,7 @@ export async function windowSocketTicket(): Promise<string | null> {
             method: "POST",
             headers: { "Content-Type": "application/json", [AUTH_KEY_HEADER]: key },
             body: JSON.stringify({ service: "window_credential", method: "IssueWsTicket", args: [], uicontext: null }),
+            signal: AbortSignal.timeout(TICKET_TIMEOUT_MS),
         });
         if (!resp.ok) return null;
         const answer = await resp.json();
