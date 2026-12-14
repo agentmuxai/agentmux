@@ -15,7 +15,11 @@ import { formatBytes } from "@/util/format-bytes";
 
 vi.mock("@/app/store/auth-headers", () => ({ authHeaders: () => ({}) }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
-vi.mock("@/app/store/agent-runtime-live", () => ({ openAgentInNewTab: vi.fn(async () => undefined) }));
+vi.mock("@/app/store/agent-runtime-live", () => ({
+    openAgentInNewTab: vi.fn(async () => undefined),
+    startAgent: vi.fn(async () => undefined),
+    sharedAgentRuntime: () => ({ rowOf: () => undefined }),
+}));
 
 const STORES = {
     ok: true,
