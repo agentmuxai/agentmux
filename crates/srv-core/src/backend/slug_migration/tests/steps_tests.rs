@@ -150,6 +150,43 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     assert_eq!(mcp["mcpServers"]["mine"]["command"], "my-server");
 }
 
+/// A pane whose `cmd:env` is stored sealed is renamed like any other: S7 opens it to match and seals it again, and
+/// its undo gives the old identity back, sealed.
+#[test]
+fn s7_renames_the_identity_in_a_sealed_pane_and_keeps_it_sealed() {
+    use crate::backend::storage::block_env_seal::{open_row, seal_row, PREFIX};
+    crate::backend::vault::seal::use_test_key();
+    let fx = Fx::standard();
+    let installs = fx.home.installs().unwrap();
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
+    let a = loap2();
+    let db = fx.home.root.join("channels/stable/versions/0.59.2/data/db/objects.db");
+    let stored = |db: &std::path::Path| -> Vec<u8> { query::<Vec<u8>>(db, "SELECT data FROM db_block WHERE oid = 'block-loap2'").unwrap() };
+    let mut block: serde_json::Value = serde_json::from_slice(&stored(&db)).unwrap();
+    seal_row("block-loap2", &mut block);
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("UPDATE db_block SET data = ?1 WHERE oid = 'block-loap2'", [serde_json::to_vec(&block).unwrap()])
+        .unwrap();
+    let sealed_before = stored(&db);
+    assert!(sealed_before.windows(PREFIX.len()).any(|w| w == PREFIX.as_bytes()));
+    assert!(!sealed_before.windows(8).any(|w| w == b"loap-2@a"), "no identity text in the row");
+
+    let before = steps::before(&ctx, &a, Step::S7).unwrap();
+    steps::apply(&ctx, &a, Step::S7, &before).unwrap();
+    let after = stored(&db);
+    assert!(after.windows(PREFIX.len()).any(|w| w == PREFIX.as_bytes()), "sealed again");
+    let mut opened: serde_json::Value = serde_json::from_slice(&after).unwrap();
+    assert_eq!(open_row("block-loap2", &mut opened), None);
+    assert_eq!(opened["meta"]["cmd:env"]["AGENTMUX_AGENT_ID"], "loap-2");
+    assert_eq!(opened["meta"]["cmd:env"]["API_TOKEN"], "keep-me");
+
+    steps::undo(&ctx, &a, Step::S7, &before).unwrap();
+    let mut back: serde_json::Value = serde_json::from_slice(&stored(&db)).unwrap();
+    assert_eq!(open_row("block-loap2", &mut back), None);
+    assert_eq!(back["meta"]["cmd:env"]["AGENTMUX_AGENT_ID"], "loap-loap-2");
+}
+
 /// S8 keeps both folders when the new name's exists, and moves nothing.
 #[test]
 fn s8_keeps_both_folders_when_the_target_exists() {

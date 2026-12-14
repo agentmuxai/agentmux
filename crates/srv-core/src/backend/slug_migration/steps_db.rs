@@ -648,7 +648,21 @@ pub(super) fn s7_rows(db: &Path, a: &Agent) -> Result<Vec<S7Found>, String> {
             .map_err(err)?;
         for row in rows {
             let (oid, version, data) = row.map_err(err)?;
-            let Ok(value) = serde_json::from_slice::<Value>(&data) else { continue };
+            let Ok(mut value) = serde_json::from_slice::<Value>(&data) else { continue };
+            // A pane's environment is stored sealed: its identity variables are matched opened.
+            if *table == "db_block" {
+                if let Some(var) = crate::backend::storage::block_env_seal::open_row(&oid, &mut value) {
+                    // A pane of this agent (by its owner field) that can't be opened would be left with the old identity while the step reports success: stop. Any other pane is another Vault's, left as it is.
+                    let owner = ["agentId", "agent:id"].iter().find_map(|k| value.pointer(&format!("/meta/{k}")).and_then(Value::as_str));
+                    if owner == Some(a.uid.as_str()) {
+                        return Err(format!(
+                            "pane {oid} of {} has its environment variable {var} sealed with a Vault key this AgentMux does not have, so its identity can't be renamed: restore the Vault key and run the rename again",
+                            a.old
+                        ));
+                    }
+                    tracing::warn!(oid, var, "slug migration: a pane's sealed environment can't be opened here; it is left as it is");
+                }
+            }
             let Some(start) = value.pointer(root) else { continue };
             let mut changes = Vec::new();
             collect(start, root, a, &mut changes);
@@ -683,6 +697,11 @@ fn s7_write(a: &Agent, before: &Value, forward: bool) -> Result<Vec<String>, Str
                 let data: Option<Vec<u8>> =
                     c.query_row(&format!("SELECT data FROM {} WHERE oid = ?1", row.table), [&row.oid], |r| r.get(0)).optional().map_err(err)?;
                 let Some(mut value) = data.and_then(|d| serde_json::from_slice::<Value>(&d).ok()) else { continue };
+                // Opened to match, sealed again to store (`block_env_seal`); a value this process can't open stays as it is.
+                let is_block = row.table == "db_block";
+                if is_block {
+                    crate::backend::storage::block_env_seal::open_row(&row.oid, &mut value);
+                }
                 let mut changed = false;
                 for ch in &row.changes {
                     let Some(new) = rewrite(&ch.key, &ch.old, a) else { continue };
@@ -694,6 +713,9 @@ fn s7_write(a: &Agent, before: &Value, forward: bool) -> Result<Vec<String>, Str
                     }
                 }
                 if changed {
+                    if is_block {
+                        crate::backend::storage::block_env_seal::seal_row(&row.oid, &mut value);
+                    }
                     let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
                     if forward {
                         c.execute(&format!("UPDATE {} SET data = ?1, version = version + 1 WHERE oid = ?2", row.table), params![bytes, row.oid])

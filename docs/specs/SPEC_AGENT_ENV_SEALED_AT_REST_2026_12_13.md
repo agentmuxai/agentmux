@@ -92,6 +92,10 @@ the pane keeps for as long as it exists. That copy is sealed too, in the object 
    tree stores that shape today (the writers are object-shaped: `agent_open_steps.rs`, `account_episodes/switch.rs`,
    `identity/foreign_dir.rs`); it is handled so a block from elsewhere does not keep plain text.
 
+6. **Code that reads `db_block` itself opens and seals through the same module.** The slug migration's S7 opens a pane's
+   sealed values to find the identity variables, and seals the pane again when it writes; a pane of the agent being renamed
+   whose values it can't open stops the rename, naming the pane, instead of leaving the old identity behind.
+
 ## 4. What this does not protect
 
 - No rollback: an older build reads a sealed pane value as the sealed text and starts the pane with that text as the

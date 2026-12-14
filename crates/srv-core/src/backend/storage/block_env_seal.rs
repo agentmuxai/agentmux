@@ -151,6 +151,18 @@ pub(crate) fn unopened_var(meta: &crate::backend::obj::MetaMapType) -> Option<St
     with_env(&mut block, |env| env.iter().filter(|(_, v)| v.as_str().is_some_and(is_sealed)).map(|(k, _)| k.clone()).min()).flatten()
 }
 
+/// For code that reads `db_block` rows itself (the slug migration): opens the sealed values of the block `value`,
+/// stored under `oid`, with the key this process holds, and returns the name of the first one that stays sealed.
+pub(crate) fn open_row(oid: &str, value: &mut Value) -> Option<String> {
+    open_value(OTYPE_BLOCK, oid, value);
+    with_env(value, |env| env.iter().filter(|(_, v)| v.as_str().is_some_and(is_sealed)).map(|(k, _)| k.clone()).min()).flatten()
+}
+
+/// The other half of [`open_row`]: seals the plain values of the block `value` again before it is written back.
+pub(crate) fn seal_row(oid: &str, value: &mut Value) {
+    seal_value(OTYPE_BLOCK, oid, value);
+}
+
 /// Whether `value` (a `cmd:env` value) is a sealed one that was not opened.
 pub(crate) fn is_unopened(value: &str) -> bool {
     is_sealed(value)
