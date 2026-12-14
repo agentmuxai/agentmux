@@ -528,7 +528,7 @@ impl Supervisor {
         }
         let (mode, auto) = task_facts::mode_in_force(&self.mstore, &block);
         if mode == SupervisorMode::Off {
-            return;
+            return self.release_auto(block_id, generation, &block);
         }
         let now_ms = agentmux_common::time::now_ms_u64();
         if self.muted(block_id, generation, &block, mode, now_ms) {
@@ -633,6 +633,17 @@ impl Supervisor {
             return self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
         }
         self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger).await;
+    }
+
+    /// A pane that was supervised on its own (a worker holding a task) and no longer is: its stored state says so once, at
+    /// the turn that ended without the Supervisor, so the Swarm stops showing a mode nobody holds.
+    fn release_auto(&self, block_id: &str, generation: u64, block: &Block) {
+        let Some(mut state) = SupervisorState::from_meta(&block.meta).filter(|s| s.auto) else { return };
+        state.auto = false;
+        state.mode = SupervisorMode::Off;
+        state.status = SupervisorStatus::Watching;
+        state.reason.clear();
+        self.save(block_id, generation, &state);
     }
 
     /// Whether the mode in force is no longer `mode`, which with the mode set by nobody means the task it came from is gone:

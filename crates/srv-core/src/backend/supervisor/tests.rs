@@ -836,6 +836,30 @@ async fn only_decisions_made_since_the_last_save_are_logged_each_once() {
     assert_eq!(log.iter().map(|r| (r.mode.as_str(), r.outcome.as_str())).collect::<Vec<_>>(), [("steady", "mode_set"), ("drive", "mode_set")]);
 }
 
+/// A worker that was in Steady on its own (it held a task) and holds none now: the turn that ends says so in its stored
+/// state, so the Swarm stops showing a mode nobody holds.
+#[tokio::test]
+async fn a_pane_that_lost_its_own_steady_is_released_at_the_next_turn_end() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let stored = SupervisorState { mode: SupervisorMode::Steady, auto: true, status: SupervisorStatus::Continued, reason: "kept going".into(), ..Default::default() };
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("agentProvider", "codex"), ("agentOutputFormat", "codex-json"), ("agentId", "agent-released")] {
+        block.meta.insert(k.into(), serde_json::json!(v));
+    }
+    block.meta.insert(META_STATE.into(), serde_json::to_value(&stored).unwrap());
+    store.insert(&mut block).unwrap();
+
+    let sup = watcher::for_test(store.clone());
+    sup.evaluate(&block.oid, None, 1, false).await;
+
+    let after = store.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
+    let state = SupervisorState::from_meta(&after.meta).expect("the state stays");
+    assert!(!state.auto, "no longer supervised on its own");
+    assert_eq!((state.mode, state.status), (SupervisorMode::Off, SupervisorStatus::Watching));
+    assert!(state.reason.is_empty());
+}
+
 /// An ACP or Muse turn reports no step count; its tool calls in the transcript stand in, so a turn that used tools makes
 /// progress and one that only talked does not.
 #[test]
