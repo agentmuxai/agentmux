@@ -970,15 +970,18 @@ mod tests {
             // extra column on an existing one.
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(SCHEMA).unwrap();
-            conn.execute_batch(
-                "INSERT INTO wan_meta (key, value) VALUES ('schema_version', 7);
+            // One above this build's own version: a stamp equal to it would make the MAX upsert a no-op
+            // and the assertion below could not fail.
+            let future = SCHEMA_VERSION + 1;
+            conn.execute_batch(&format!(
+                "INSERT INTO wan_meta (key, value) VALUES ('schema_version', {future});
                  CREATE TABLE wan_future (x INTEGER);
-                 ALTER TABLE wan_agent_keys ADD COLUMN future_col TEXT;",
-            )
+                 ALTER TABLE wan_agent_keys ADD COLUMN future_col TEXT;"
+            ))
             .unwrap();
         }
         let store = WanIdentityStore::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 7, "an older binary must not lower the stamp");
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION + 1, "an older binary must not lower the stamp");
         store.instance_ensure("narko").unwrap();
         store.agent_key_ensure("camper", None).unwrap();
     }
@@ -1099,16 +1102,42 @@ mod tests {
     fn the_boot_pass_seals_the_install_and_agent_keys() {
         use crate::backend::vault::seal;
         let (_dir, store) = temp_store();
-        // Minted before this process reads the Vault key: the old build's plaintext rows.
-        let instance = store.instance_ensure("narko").unwrap();
-        let agent = store.agent_key_ensure("camper", None).unwrap();
+        // An older build's rows: plaintext private keys. Written directly, not minted, so the test
+        // does not depend on whether another test in this binary has cached a Vault key yet.
+        let (install_public, install_private) = agentmux_common::jekt_sign::generate_wan_keypair([21u8; 32]);
+        let (agent_public, agent_private) = agentmux_common::jekt_sign::generate_wan_keypair([22u8; 32]);
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO wan_instance (singleton, public_key, private_key, sealed, instance_id, host_hint, created_at) \
+                 VALUES (1, ?1, ?2, x'', ?3, 'narko', 1)",
+                params![
+                    BASE64.encode(install_public),
+                    BASE64.encode(install_private),
+                    agentmux_common::jekt_sign::wan_instance_id(&install_public)
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO wan_agent_keys (agent_id, public_key, private_key, sealed, created_at) \
+                 VALUES ('camper', ?1, ?2, x'', 1)",
+                params![BASE64.encode(agent_public), BASE64.encode(agent_private)],
+            )
+            .unwrap();
+        }
         assert_eq!(store.key_counts().unwrap(), (2, 0), "both private keys are plaintext before the pass");
         seal::use_test_key();
         crate::backend::storage::signing_key_seal::clear_unavailable();
         assert_eq!(store.seal_signing_keys(seal::cached().as_ref()).unwrap(), 2);
         assert_eq!(store.key_counts().unwrap(), (0, 2), "none is left plaintext");
-        assert_eq!(store.instance_ensure("narko").unwrap(), instance, "the install key opens back");
-        assert_eq!(store.agent_key_ensure("camper", None).unwrap(), agent, "and the agent's key");
+        let install = store.instance_get().unwrap().unwrap();
+        assert_eq!(install.private_key, install_private, "the install key opens back");
+        assert_eq!(install.public_key, install_public);
+        assert_eq!(
+            store.agent_key_ensure("camper", None).unwrap().private_key,
+            BASE64.encode(agent_private),
+            "and the agent's key"
+        );
         assert!(store.first_unopenable().unwrap().is_none());
         // The rewrite that scrubs what SQLite held is recorded.
         {

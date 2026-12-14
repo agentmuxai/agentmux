@@ -303,6 +303,10 @@ pub(super) fn seal_tables(
     marker: &str,
 ) -> Result<usize, StoreError> {
     let mut sealed_rows = 0usize;
+    // Whether this pass has invalidated the rewrite marker. The marker is cleared **before** the
+    // first plaintext is cleared: a crash between the UPDATEs and the rewrite then leaves a zero
+    // marker, and the next start scrubs the file instead of trusting a marker an earlier pass left.
+    let mut marker_cleared = false;
     // secure_delete is a persistent setting: only a pass that clears a value pays the overwrite
     // cost, and the old value is put back even when the pass fails part-way.
     let prior = begin_seal(conn)?;
@@ -341,6 +345,10 @@ pub(super) fn seal_tables(
                     }
                     // The plaintext value is part of the WHERE, so a value that changed since this pass
                     // read it is never cleared without its replacement.
+                    if !marker_cleared {
+                        super::seal_boot::clear_compacted_in(conn, marker)?;
+                        marker_cleared = true;
+                    }
                     match conn.execute(
                         &format!(
                             "UPDATE {} SET sealed = ?2, {} = '' WHERE {} = ?1 AND {} = ?3",

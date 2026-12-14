@@ -94,12 +94,24 @@ impl Store {
 
     /// Replace this agent's signing key with a fresh one, if it has one (none is minted for an agent
     /// that never had one). The old key signs nothing from then on. `true` when a key was replaced.
+    /// An existing row is opened first: a sealed key that does not open refuses the rotation, it is
+    /// never silently replaced.
     pub fn agent_jekt_key_rotate(&self, agent_id: &str) -> Result<bool, StoreError> {
         let key = agent_id.to_lowercase();
         let aad = signing_key_seal::aad(&JEKT, &key);
         let (hmac_key, sealed) =
             signing_key_seal::columns_for(seal::cached().as_ref(), &aad, &BASE64.encode(random_seed_bytes()));
         let conn = self.conn.lock().unwrap();
+        let existing = {
+            let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
+            match stmt.query_row(params![key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))) {
+                Ok(row) => Some(row),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let Some((encoded, existing_sealed)) = existing else { return Ok(false) };
+        open_hmac(&key, &encoded, &existing_sealed)?;
         let changed = conn.execute(
             "UPDATE db_agent_jekt_keys SET hmac_key = ?1, sealed = ?2, created_at = ?3 WHERE agent_id = ?4",
             params![hmac_key, sealed, now_secs(), key],
@@ -310,6 +322,10 @@ mod tests {
             .unwrap();
         assert!(store.agent_jekt_key_load("agentx").is_err());
         assert!(store.agent_jekt_key_ensure("agentx").is_err(), "a key that cannot open is never rotated over");
+        assert!(
+            store.agent_jekt_key_rotate("agentx").is_err(),
+            "a direct rotate refuses over a sealed key it cannot open"
+        );
         let now: Vec<u8> = store
             .conn
             .lock()
