@@ -31,7 +31,7 @@ submitCode claude "pasted-code"
         <span data-stand="Button" data-class="grey solid" data-disabled="false">
           "Submit"
       <div class="in-app-login-hint">
-        "Code accepted — signing you in…"
+        "Code sent — signing you in…"
     <div class="in-app-login-actions">
       <span data-stand="Button" data-disabled="false">
         "Cancel login"
@@ -73,7 +73,7 @@ submitCode claude "from-clipboard"
         <span data-stand="Button" data-class="grey solid" data-disabled="false">
           "Submit"
       <div class="in-app-login-hint">
-        "Code accepted — signing you in…"
+        "Code sent — signing you in…"
     <div class="in-app-login-actions">
       <span data-stand="Button" data-disabled="false">
         "Cancel login"

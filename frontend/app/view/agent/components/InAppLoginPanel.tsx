@@ -46,7 +46,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 setProviderAuth, whose host handler falls through to the
                 non-CLI config-file branch (cli_login_stdin already cleared)
                 and silently writes the code as a plain auth_token while
-                showing "Code accepted…", misleading the user while the real
+                showing "Code sent…", misleading the user while the real
                 login runs in the separately-opened terminal instead. */}
             <Show
                 when={

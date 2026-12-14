@@ -32,6 +32,20 @@ fn the_plain_billing_words_are_a_usage_limit_that_a_retry_cannot_fix() {
 }
 
 #[test]
+fn a_quota_refusal_with_an_auth_word_beside_it_is_still_a_usage_limit() {
+    for stderr in [
+        "403 Forbidden: Individual quota reached. Please upgrade your subscription to increase your limits.",
+        "unauthorized (401): quota reached for this account",
+    ] {
+        let f = classify(Some(1), None, stderr, None);
+        assert_eq!(f.code, FailureClass::UsageLimit, "{stderr}");
+        assert_ne!(f.code, FailureClass::Auth, "{stderr}");
+    }
+    // A plain sign-in error keeps its class.
+    assert_eq!(class_of("401 Unauthorized"), FailureClass::Auth);
+}
+
+#[test]
 fn a_signal_or_a_turn_cap_frame_wins_over_whatever_the_text_says() {
     let killed = classify(Some(1), Some(9), "Rate limited · overloaded · 401", None);
     assert_eq!(killed.code, FailureClass::Killed);

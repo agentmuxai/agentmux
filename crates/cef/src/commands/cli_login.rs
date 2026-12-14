@@ -34,11 +34,17 @@ pub enum CliLoginStdin {
     Pty(Box<dyn std::io::Write + Send>),
 }
 
+/// What ends a line sent to a login child: a pipe's reader wants the newline, a terminal's Enter is the carriage return (a
+/// raw-mode prompt such as Antigravity's takes a bare newline as Ctrl+J and never submits the code typed before it).
+fn line_end(pty: bool) -> &'static str {
+    if pty { "\r" } else { "\n" }
+}
+
 impl CliLoginStdin {
-    /// Write a line (terminated with `\n`) to the child's stdin. Used
+    /// Write a line to the child's stdin, ended as its kind of stdin ends a line (`line_end`). Used
     /// by `set_provider_auth` to deliver an OAuth code.
     pub async fn write_line(&mut self, line: &str) -> std::io::Result<()> {
-        let payload = format!("{}\n", line);
+        let payload = format!("{}{}", line, line_end(matches!(self, CliLoginStdin::Pty(_))));
         match self {
             CliLoginStdin::Pipe(s) => {
                 use tokio::io::AsyncWriteExt;
@@ -1088,6 +1094,17 @@ use agentmux_common::process::kill_pid;
 
 fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     agentmux_common::make_cli_cmd(cli_path)
+}
+
+#[cfg(test)]
+mod line_end_tests {
+    use super::line_end;
+
+    #[test]
+    fn a_terminal_gets_enter_and_a_pipe_gets_a_newline() {
+        assert_eq!(line_end(true), "\r");
+        assert_eq!(line_end(false), "\n");
+    }
 }
 
 #[cfg(test)]

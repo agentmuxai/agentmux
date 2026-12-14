@@ -291,7 +291,7 @@ mod login_writer_tests {
 
         restore_pty_writer(&slot, &active, &AtomicU64::new(3), 3, stdin);
 
-        assert_eq!(written.lock().as_slice(), b"the-code\n");
+        assert_eq!(written.lock().as_slice(), b"the-code\r");
         assert!(!dropped.load(Ordering::SeqCst), "the writer must outlive the code delivery");
         assert!(slot.lock().is_some(), "the writer is back in the slot for the reaper");
         *slot.lock() = None;

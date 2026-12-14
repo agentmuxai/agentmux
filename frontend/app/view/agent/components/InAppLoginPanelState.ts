@@ -78,7 +78,7 @@ export function createLoginPaste(p: InAppLoginPanelProps): LoginPasteState {
             // observes the CLI finishing. SECURITY: the code is single-use
             // and PKCE-bound to the spawned process (spec §5) — never logged.
             await loginBackend().submitCode(p.providerId, code);
-            setPasteResult("Code accepted — signing you in…");
+            setPasteResult("Code sent — signing you in…");
             setPasteCode("");
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);

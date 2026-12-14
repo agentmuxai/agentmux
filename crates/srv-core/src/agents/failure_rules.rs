@@ -324,6 +324,10 @@ const COPILOT_FEATURE_REFUSAL: &str = "unauthorized: not authorized to use this 
 
 /// The API rejected the credentials.
 fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    // A quota refusal is the plan's limit, whatever status or word comes with it: it falls through to `usage_limit`.
+    if names_quota_refusal(&ev.hay) {
+        return None;
+    }
     // The words "unauthorized" in a feature refusal are not a rejected credential: leave them out of the match, so a
     // real rejection beside them still counts.
     let hay = ev.hay.replace(COPILOT_FEATURE_REFUSAL, "");

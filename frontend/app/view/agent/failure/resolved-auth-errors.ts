@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isSignedInNotice } from "../sign-in-notice";
+import { isSignInError } from "./sign-in-error";
 import type { DocumentNode } from "../../../agent-model/types";
 
 /** What begins a turn: a message of the person's, a jekt, or a note the pane sends on AgentMux's behalf. */
 const STARTS_A_TURN = new Set<string>(["user_message", "jekt_message", "system_note"]);
 
 /** An auth error is in the transcript for good; a sign-in is not the last word on it. */
-const isAuthError = (n: DocumentNode) => n.type === "agent_error" && (n.code === 401 || n.code === 403);
+const isAuthError = (n: DocumentNode) => n.type === "agent_error" && isSignInError(n);
 
 /** The resolved copy of each error, so a row keeps its identity across updates. */
 const RESOLVED = new WeakMap<DocumentNode, DocumentNode>();
