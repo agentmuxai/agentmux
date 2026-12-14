@@ -11,6 +11,7 @@ use axum::{
     response::Response,
 };
 use base64::Engine as _;
+use futures_util::SinkExt as _;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -39,8 +40,12 @@ const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_secs(6
 const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Send one frame, ending the connection when the peer has not accepted it within
-/// [`EGRESS_WRITE_STALL`]. `true` means it was written.
-async fn send_message(socket: &mut WebSocket, msg: Message, conn_id: &str) -> bool {
+/// [`EGRESS_WRITE_STALL`]. `true` means it was written. Generic so a test can drive it with a sink
+/// that never accepts anything, which is what a client that stopped reading looks like.
+async fn send_message<S>(socket: &mut S, msg: Message, conn_id: &str) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
     match tokio::time::timeout(EGRESS_WRITE_STALL, socket.send(msg)).await {
         Ok(result) => result.is_ok(),
         Err(_) => {
@@ -1376,6 +1381,40 @@ mod tests {
         assert_eq!(ev["data"]["command"], "eventrecv");
         assert_eq!(ev["data"]["data"]["event"], "laninstances");
         assert!(ev["data"]["data"]["data"].is_array());
+    }
+}
+
+/// The stall bound itself, with no real socket whose buffers depend on the OS.
+#[cfg(test)]
+mod egress_stall_tests {
+    use super::*;
+    use std::convert::Infallible;
+    use std::task::{Context, Poll};
+
+    /// A sink that never accepts anything: what a client that stopped reading looks like to a write.
+    struct NeverAccepts;
+
+    impl futures_util::Sink<Message> for NeverAccepts {
+        type Error = Infallible;
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+        fn start_send(&mut self, _item: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn poll_flush(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+        fn poll_close(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_the_peer_never_accepts_gives_up_at_the_bound() {
+        let started = std::time::Instant::now();
+        assert!(!send_message(&mut NeverAccepts, Message::Text(String::from("x").into()), "conn-never-reads").await);
+        assert!(started.elapsed() >= EGRESS_WRITE_STALL, "the bound fired early");
     }
 }
 

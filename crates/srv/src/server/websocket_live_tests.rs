@@ -179,8 +179,10 @@ async fn a_closing_client_is_unregistered_from_the_event_bus() {
 async fn a_client_that_stops_reading_loses_the_connection_instead_of_holding_it() {
     let mut live = connect().await;
     live.until("the srv info", |f| is_event(f, "srvinfo")).await;
-    // From here the client never polls its socket again.
-    let payload = "A".repeat(16 * 1024 * 1024);
+    // From here the client never polls its socket again. 64 MiB is larger than any OS socket
+    // buffer a peer can bring to the handshake (Windows' autotuned receive window tops out well
+    // below it), so the write cannot complete.
+    let payload = "A".repeat(64 * 1024 * 1024);
     let too_big_for_a_socket_buffer = serde_json::json!({
         "eventtype": "rpc",
         "data": {"command": "eventrecv", "data": {
