@@ -1000,6 +1000,12 @@ async fn a_mute_is_held_by_the_rank_that_set_it_and_stops_the_judge() {
     assert!(control::Mute::active_in(&meta_of_pane(&store, &pane), now).is_none());
     let own = sup.mute(&pane, 10, &by(Rank::Own, "worker"), "waiting on a build").unwrap().unwrap();
     assert_eq!(own.rank, Rank::Own);
+
+    // A mute is a way to switch the Supervisor off, so over a mode its lead set the agent cannot mute itself.
+    sup.set_mode_by(&pane, SupervisorMode::Drive, by(Rank::Lead, "boss")).await.unwrap();
+    let err = sup.mute(&pane, 5, &by(Rank::Own, "worker"), "").unwrap_err();
+    assert!(err.contains("SET_BY_HIGHER"), "{err}");
+    assert!(sup.mute(&pane, 5, &by(Rank::Lead, "boss"), "").unwrap().is_some(), "its lead may");
     let reasons: Vec<String> = store.supervisor_log_list(Some("agent-muted"), 0, 20).unwrap().into_iter().map(|r| r.reason).collect();
     assert!(reasons.iter().any(|r| r.starts_with("Muted for 30 more minutes by its lead: building the release")), "{reasons:?}");
     assert!(reasons.contains(&"No longer muted.".to_string()));

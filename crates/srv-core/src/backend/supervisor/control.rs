@@ -125,10 +125,15 @@ pub fn may_set_mode(meta: &MetaMapType, actor: Rank) -> Result<(), String> {
     }
 }
 
-/// Whether `actor` may set or lift a mute on a pane whose meta is `meta` at `now_ms`: not over one a higher rank set.
-pub fn may_mute(meta: &MetaMapType, actor: Rank, now_ms: u64) -> Result<(), String> {
-    match Mute::active_in(meta, now_ms) {
-        Some(held) if held.rank > actor => Err(format!("MUTED_BY_HIGHER: {} muted it, so only that rank or a higher one can change that", held.rank.word())),
+/// Whether `actor` may set a mute (`lifting` false) or lift one on a pane whose meta is `meta` at `now_ms`. Not over a mute a
+/// higher rank set; and a mute is a way to switch the Supervisor off for a while, so not over a mode a higher rank set either.
+/// Lifting a mute of one's own over such a mode is allowed: it only brings back what the higher rank set.
+pub fn may_mute(meta: &MetaMapType, actor: Rank, now_ms: u64, lifting: bool) -> Result<(), String> {
+    if let Some(held) = Mute::active_in(meta, now_ms).filter(|held| held.rank > actor) {
+        return Err(format!("MUTED_BY_HIGHER: {} muted it, so only that rank or a higher one can change that", held.rank.word()));
+    }
+    match mode_rank(meta) {
+        Some(held) if !lifting && held > actor => Err(format!("SET_BY_HIGHER: {} set its mode, and a mute would switch that off for a while, so only that rank or a higher one can mute it", held.word())),
         _ => Ok(()),
     }
 }
@@ -330,9 +335,22 @@ mod tests {
         meta.insert(META_MUTE.into(), Mute { until_ms: 5_000, rank: Rank::Lead, by: "boss".into(), reason: "building".into() }.to_value());
         assert!(Mute::active_in(&meta, 4_999).is_some());
         assert!(Mute::active_in(&meta, 5_000).is_none(), "over at its time");
-        assert!(may_mute(&meta, Rank::Own, 1_000).unwrap_err().contains("MUTED_BY_HIGHER"));
-        assert!(may_mute(&meta, Rank::Lead, 1_000).is_ok());
-        assert!(may_mute(&meta, Rank::Own, 6_000).is_ok(), "an old mute protects nothing");
+        assert!(may_mute(&meta, Rank::Own, 1_000, false).unwrap_err().contains("MUTED_BY_HIGHER"));
+        assert!(may_mute(&meta, Rank::Own, 1_000, true).unwrap_err().contains("MUTED_BY_HIGHER"), "nor lift it");
+        assert!(may_mute(&meta, Rank::Lead, 1_000, false).is_ok());
+        assert!(may_mute(&meta, Rank::Own, 6_000, false).is_ok(), "an old mute protects nothing");
+    }
+
+    #[test]
+    fn a_mute_is_a_way_to_switch_off_so_it_needs_the_rank_that_set_the_mode() {
+        let by_lead = meta_of(Some("drive"), Some(Rank::Lead));
+        assert!(may_mute(&by_lead, Rank::Own, 1_000, false).unwrap_err().contains("SET_BY_HIGHER"));
+        assert!(may_mute(&by_lead, Rank::Lead, 1_000, false).is_ok());
+        assert!(may_mute(&by_lead, Rank::Person, 1_000, false).is_ok());
+        assert!(may_mute(&by_lead, Rank::Own, 1_000, true).is_ok(), "lifting its own mute only brings the Supervisor back");
+        let by_self = meta_of(Some("steady"), Some(Rank::Own));
+        assert!(may_mute(&by_self, Rank::Own, 1_000, false).is_ok(), "an agent may quiet what it turned on itself");
+        assert!(may_mute(&meta_of(None, None), Rank::Own, 1_000, false).is_ok(), "nothing is on, so nothing is switched off");
     }
 
     fn fleet() -> Limits {

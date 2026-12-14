@@ -818,7 +818,7 @@ impl Supervisor {
     pub fn mute(&self, block_id: &str, minutes: u64, by: &SetBy, reason: &str) -> Result<Option<Mute>, String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         let now_ms = agentmux_common::time::now_ms_u64();
-        control::may_mute(&block.meta, by.rank, now_ms)?;
+        control::may_mute(&block.meta, by.rank, now_ms, minutes == 0)?;
         let reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
         let mute = (minutes > 0).then(|| Mute { until_ms: now_ms + minutes * 60_000, rank: by.rank, by: by.by.clone(), reason });
         self.write_meta(block_id, control::META_MUTE, mute.as_ref().map(Mute::to_value))?;
@@ -867,6 +867,11 @@ impl Supervisor {
         }
         let generation = self.next_generation(block_id);
         let mut state = self.state_for(block_id, block, mode, now_ms);
+        // The evaluation or the wait that was running gave way with the generation: it cannot clear what it showed.
+        if matches!(state.status, SupervisorStatus::Judging | SupervisorStatus::Waiting) {
+            state.status = SupervisorStatus::Watching;
+            state.reason.clear();
+        }
         state.record(SupervisorDecision { at_ms: now_ms, action: SupervisorAction::Waited, verdict: None, reason: text });
         self.save(block_id, generation, &state);
     }
