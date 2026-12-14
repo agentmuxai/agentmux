@@ -62,11 +62,12 @@ struct ActionBody {
     block_id: String,
 }
 
-/// Who asked, and where the person is asked.
+/// Who asked, and where the person is asked. The pane is resolved only when an action shows a card, so
+/// `plan` and `status` work for an agent without a pane.
 struct Asker {
     agent_id: String,
     name: String,
-    block_id: String,
+    requested_block: String,
     requested_by: String,
     reason: String,
 }
@@ -83,35 +84,49 @@ impl Asker {
             .ok()
             .flatten()
             .ok_or_else(|| fail(StatusCode::NOT_FOUND, "the agent this token names is no longer here"))?;
-        let blocks = agent_blocks_by_uid(&state.mstore, &def.id).unwrap_or_default();
-        let own = if block_id.trim().is_empty() {
-            blocks.first().map(|b| b.block.oid.clone())
-        } else {
-            blocks.iter().find(|b| b.block.oid.as_str() == block_id.trim()).map(|b| b.block.oid.clone())
-        };
-        let block_id = own.ok_or_else(|| {
-            fail(
-                StatusCode::CONFLICT,
-                "Move in asks the person in your agent pane, and this agent has no open pane: open it in a pane and retry",
-            )
-        })?;
         let slug = if def.slug.trim().is_empty() { def.id.clone() } else { def.slug.clone() };
         Ok(Self {
             agent_id: def.id.clone(),
             name: def.name.clone(),
-            block_id,
+            requested_block: block_id.trim().to_string(),
             requested_by: format!("{} ({})", def.name, slug),
             reason: reason.trim().to_string(),
         })
     }
 
+    /// This agent's pane to show the approval card in: the block id the tool sent when it is one of this
+    /// agent's panes, else its first pane when none was sent.
+    fn pane(&self, state: &AppState) -> Result<String, Response> {
+        let blocks = agent_blocks_by_uid(&state.mstore, &self.agent_id).unwrap_or_default();
+        if self.requested_block.is_empty() {
+            return blocks.first().map(|b| b.block.oid.clone()).ok_or_else(|| {
+                fail(
+                    StatusCode::CONFLICT,
+                    "Move in asks the person in your agent pane, and this agent has no open pane: open it in a pane and retry",
+                )
+            });
+        }
+        blocks
+            .iter()
+            .find(|b| b.block.oid.as_str() == self.requested_block)
+            .map(|b| b.block.oid.clone())
+            .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Move in: that block id is not one of your agent panes"))
+    }
+
     /// Ask the person in this agent's pane, unless their own turn asked for it. Returns the outcome and
     /// whether it lets the action run, with how the answer was given.
-    async fn ask(&self, state: &AppState, user_instruction: &str, headline: &str, body: String) -> (Outcome, bool, &'static str) {
-        let waived = waived_for(state, &self.block_id, user_instruction);
+    async fn ask(
+        &self,
+        state: &AppState,
+        user_instruction: &str,
+        headline: &str,
+        body: String,
+    ) -> Result<(Outcome, bool, &'static str), Response> {
+        let block_id = self.pane(state)?;
+        let waived = waived_for(state, &block_id, user_instruction);
         let notice = Notice {
             kind: Kind::MoveIn,
-            block_id: self.block_id.clone(),
+            block_id: block_id.clone(),
             agent_id: self.agent_id.clone(),
             agent: self.name.clone(),
             connection: String::new(),
@@ -122,10 +137,10 @@ impl Asker {
             waived,
         };
         let st = state.clone();
-        let block = self.block_id.clone();
+        let block = block_id;
         let outcome = agent_notice::announce(state, notice, move || agent_spawn::requester_here(&st, &block)).await;
         let (approved, via) = answer_of(outcome);
-        (outcome, approved, via)
+        Ok((outcome, approved, via))
     }
 }
 
@@ -149,16 +164,17 @@ fn waived_for(state: &AppState, block_id: &str, user_instruction: &str) -> Optio
     crate::sagas::self_quit::gate(provenance.as_ref(), user_instruction).ok().map(|_| Waiver::UserTurn)
 }
 
-/// Whether the person's answer lets the action run, and how it was given.
+/// Whether the person's answer lets the action run, and how it was given. Only an explicit Allow now, an
+/// "Always" grant or the person's own turn runs it: a 30 s timeout or no connected window is a refusal, so a
+/// container agent cannot have the host read folders, make agents or undo without the person answering.
 fn answer_of(outcome: Outcome) -> (bool, &'static str) {
     match outcome {
         Outcome::Go(Go::Waived(Waiver::UserTurn)) => (true, "user_turn"),
-        Outcome::Go(Go::Waived(Waiver::Setting)) => (true, "setting"),
-        Outcome::Go(Go::Granted) => (true, "always"),
-        Outcome::Go(Go::Headless) => (true, "headless"),
-        Outcome::Go(Go::Deadline) => (true, "deadline"),
         Outcome::Go(Go::Now) => (true, "now"),
-        Outcome::Go(Go::Always) => (true, "always"),
+        Outcome::Go(Go::Always) | Outcome::Go(Go::Granted) => (true, "always"),
+        Outcome::Go(Go::Deadline) => (false, "deadline"),
+        Outcome::Go(Go::Headless) => (false, "headless"),
+        Outcome::Go(Go::Waived(Waiver::Setting)) => (false, "setting"),
         Outcome::Stopped => (false, "stopped"),
         Outcome::Gone => (false, "gone"),
     }
@@ -188,6 +204,29 @@ fn parse<T: serde::de::DeserializeOwned + Default>(value: Value) -> Result<T, Re
     serde_json::from_value(value).map_err(|e| fail(StatusCode::BAD_REQUEST, &format!("MoveIn: {e}")))
 }
 
+fn append_approval(
+    data_dir: &Path,
+    plan_id: &str,
+    asker: &Asker,
+    action: &str,
+    outcome: &str,
+    via: &str,
+    detail: Value,
+) {
+    let approval = plan::Approval {
+        action: action.to_string(),
+        at_ms: agentmux_common::time::now_ms(),
+        requested_by: asker.requested_by.clone(),
+        outcome: outcome.to_string(),
+        via: via.to_string(),
+        detail,
+    };
+    if let Err(e) = plan::append_approval(data_dir, plan_id, &approval) {
+        tracing::warn!(plan_id, action, outcome, error = %e, "move-in: the approval could not be recorded");
+    }
+}
+
+/// The person's yes or no to an action, recorded before any work starts.
 fn record_approval(
     data_dir: &Path,
     plan_id: &str,
@@ -197,20 +236,16 @@ fn record_approval(
     via: &str,
     detail: Value,
 ) {
-    let approval = plan::Approval {
-        action: action.to_string(),
-        at_ms: agentmux_common::time::now_ms(),
-        requested_by: asker.requested_by.clone(),
-        outcome: if approved { "approved" } else { "refused" }.to_string(),
-        via: via.to_string(),
-        detail,
-    };
-    if let Err(e) = plan::append_approval(data_dir, plan_id, &approval) {
-        tracing::warn!(plan_id, action, error = %e, "move-in: the approval could not be recorded");
-    }
+    append_approval(data_dir, plan_id, asker, action, if approved { "approved" } else { "refused" }, via, detail);
 }
 
-/// The person's stop or closed pane, as the action's answer and the approval log's refusal.
+/// How an approved step ended: recorded after the work, so a failure after partial writes is kept too.
+fn record_result(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, ok: bool, via: &str, detail: Value) {
+    append_approval(data_dir, plan_id, asker, action, if ok { "completed" } else { "failed" }, via, detail);
+}
+
+/// The person's stop, timeout, missing window or closed pane, as the action's answer and the approval log's
+/// refusal. Nothing runs on a timeout or with no window connected.
 fn refused_by_person(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, outcome: Outcome, via: &str, detail: Value) -> Response {
     if !plan_id.is_empty() {
         record_approval(data_dir, plan_id, asker, action, false, via, detail);
@@ -218,7 +253,10 @@ fn refused_by_person(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str
     let message = match outcome {
         Outcome::Stopped => "the person stopped it, so nothing was done",
         Outcome::Gone => "your pane was closed before the person answered, so nothing was done",
-        _ => "the person stopped it, so nothing was done",
+        Outcome::Go(Go::Deadline) => "the person did not answer in time, so nothing was done",
+        Outcome::Go(Go::Headless) => "no AgentMux window is connected to ask the person, so nothing was done",
+        Outcome::Go(Go::Waived(Waiver::Setting)) => "this action needs the person's own answer, and none was given, so nothing was done",
+        _ => "the person did not allow it, so nothing was done",
     };
     fail(StatusCode::FORBIDDEN, message)
 }
@@ -331,9 +369,13 @@ async fn inventory_action(state: &AppState, data_dir: &Path, asker: &Asker, body
     let mut via = "existing_consent";
     let prior = consent_already_given(data_dir, &consent);
     if prior.is_none() {
-        let (outcome, approved, answer_via) = asker
+        let (outcome, approved, answer_via) = match asker
             .ask(state, &body.user_instruction, "Move in: read your history for a dry run?", describe_consent(&consent))
-            .await;
+            .await
+        {
+            Ok(answer) => answer,
+            Err(response) => return response,
+        };
         if !approved {
             return refused_by_person(data_dir, "", asker, "inventory", outcome, answer_via, Value::Null);
         }
@@ -433,19 +475,29 @@ async fn run_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Act
         .flatten()
         .map(|t: team::TeamState| t.agents.iter().filter(|a| a.included).count());
     let ask_body = import_card_body(&plan_id, &inventory, approved);
-    let (outcome, approved_import, via) = asker
+    let (outcome, approved_import, via) = match asker
         .ask(state, &body.user_instruction, "Move in: import your history and set up your agents?", ask_body)
-        .await;
+        .await
+    {
+        Ok(answer) => answer,
+        Err(response) => return response,
+    };
     let import_detail = json!({ "stage": "import_and_create", "sessions": inventory.summary.sessions, "bytes": inventory.summary.bytes });
     if !approved_import {
         return refused_by_person(data_dir, &plan_id, asker, "run", outcome, via, import_detail);
     }
+    // Record the person's approval before any work starts, so a failure after partial writes is still
+    // covered by the record; the outcome is a second entry after the steps return.
+    record_approval(data_dir, &plan_id, asker, "run", true, via, import_detail.clone());
     let (ingest_value, domains_value, team_value, ready_value) = match import_and_create(state, &plan_id).await {
         Ok(values) => values,
-        Err(response) => return response,
+        Err(response) => {
+            record_result(data_dir, &plan_id, asker, "run", false, via, json!({ "stage": "import_and_create", "status": response.status().as_u16() }));
+            return response;
+        }
     };
     let made = ready_value["ready"]["agents"].as_array().map(|a| a.len()).unwrap_or(0);
-    record_approval(
+    record_result(
         data_dir,
         &plan_id,
         asker,
@@ -464,7 +516,7 @@ async fn run_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Act
         "ready": ready_value.get("ready"),
     });
     if body.dream {
-        match run_dreams(state, data_dir, asker, body, &plan_id).await {
+        match run_dreams(state, data_dir, asker, &plan_id).await {
             Ok(extra) => {
                 if let (Some(answer), Some(extra)) = (answer.as_object_mut(), extra.as_object()) {
                     for (key, value) in extra {
@@ -493,8 +545,9 @@ async fn import_and_create(state: &AppState, plan_id: &str) -> Result<(Value, Va
 }
 
 /// The `dream: true` half of `run`: estimate each pass, ask the person with the cost, then queue them. The
-/// returned object is merged into `run`'s answer; a stop at the cost card keeps the agents it made.
-async fn run_dreams(state: &AppState, data_dir: &Path, asker: &Asker, body: &ActionBody, plan_id: &str) -> Result<Value, Response> {
+/// returned object is merged into `run`'s answer; a stop at the cost card keeps the agents it made. The cost
+/// card is never waived by `user_instruction`: the person sees the estimate and answers on the card.
+async fn run_dreams(state: &AppState, data_dir: &Path, asker: &Asker, plan_id: &str) -> Result<Value, Response> {
     let dreams_body = parse::<DreamsBody>(json!({ "planId": plan_id }))?;
     let dreams_value = step_json(move_in_handlers::handle_dreams(State(state.clone()), Json(dreams_body)).await).await?;
     let dreaming = dreams_value.get("dreaming").cloned().unwrap_or(Value::Null);
@@ -503,20 +556,27 @@ async fn run_dreams(state: &AppState, data_dir: &Path, asker: &Asker, body: &Act
     }
     let cost_body = dream_card_body(&dreaming);
     let (_, approved_dream, dream_via) = asker
-        .ask(state, &body.user_instruction, "Move in: run memory passes for your agents?", cost_body.clone())
-        .await;
+        .ask(state, "", "Move in: run memory passes for your agents?", cost_body.clone())
+        .await?;
     let dream_detail = json!({ "stage": "dreams", "estimate": cost_body });
     if !approved_dream {
         record_approval(data_dir, plan_id, asker, "run", false, dream_via, dream_detail);
         return Ok(json!({
             "dreaming": null,
             "dreamingStopped": true,
-            "note": "the person stopped the memory passes; the agents were created and no passes were started",
+            "note": "the person did not allow the memory passes; the agents were created and no passes were started",
         }));
     }
+    record_approval(data_dir, plan_id, asker, "run", true, dream_via, dream_detail.clone());
     let dream_body = parse::<DreamBody>(json!({ "planId": plan_id, "proposedId": "" }))?;
-    let started = step_json(move_in_handlers::handle_dream(State(state.clone()), Json(dream_body)).await).await?;
-    record_approval(
+    let started = match step_json(move_in_handlers::handle_dream(State(state.clone()), Json(dream_body)).await).await {
+        Ok(value) => value,
+        Err(response) => {
+            record_result(data_dir, plan_id, asker, "run", false, dream_via, json!({ "stage": "dreams", "status": response.status().as_u16() }));
+            return Err(response);
+        }
+    };
+    record_result(
         data_dir,
         plan_id,
         asker,
@@ -558,22 +618,30 @@ async fn undo_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Ac
         "Remove what Move in plan {plan_id} made: the agents it created and the folders it made, and undo its memory passes. Your own folders, the imported sessions and your source tools stay. {}",
         if body.keep_agents { "The created agents are kept (stopped)." } else { "The created agents are removed with their folded history." }
     );
-    let (outcome, approved, via) = asker
+    let (outcome, approved, via) = match asker
         .ask(state, &body.user_instruction, "Move in: undo this plan?", card_body)
-        .await;
+        .await
+    {
+        Ok(answer) => answer,
+        Err(response) => return response,
+    };
     let detail = json!({ "keepAgents": body.keep_agents });
     if !approved {
         return refused_by_person(data_dir, &plan_id, asker, "undo", outcome, via, detail);
     }
+    record_approval(data_dir, &plan_id, asker, "undo", true, via, detail.clone());
     let undo_body = match parse::<UndoBody>(json!({ "planId": plan_id, "keepAgents": body.keep_agents })) {
         Ok(b) => b,
         Err(response) => return response,
     };
     let value = match step_json(move_in_handlers::handle_undo(State(state.clone()), Json(undo_body)).await).await {
         Ok(value) => value,
-        Err(response) => return response,
+        Err(response) => {
+            record_result(data_dir, &plan_id, asker, "undo", false, via, json!({ "keepAgents": body.keep_agents, "status": response.status().as_u16() }));
+            return response;
+        }
     };
-    record_approval(data_dir, &plan_id, asker, "undo", true, via, detail);
+    record_result(data_dir, &plan_id, asker, "undo", true, via, detail);
     let mut answer = value;
     if let Some(obj) = answer.as_object_mut() {
         obj.insert("action".to_string(), json!("undo"));
@@ -589,10 +657,29 @@ mod tests {
     fn the_person_s_answer_is_recorded_as_approved_or_refused_with_how_it_was_given() {
         assert_eq!(answer_of(Outcome::Go(Go::Waived(Waiver::UserTurn))), (true, "user_turn"));
         assert_eq!(answer_of(Outcome::Go(Go::Now)), (true, "now"));
-        assert_eq!(answer_of(Outcome::Go(Go::Deadline)), (true, "deadline"));
-        assert_eq!(answer_of(Outcome::Go(Go::Headless)), (true, "headless"));
+        assert_eq!(answer_of(Outcome::Go(Go::Always)), (true, "always"));
+        // A timeout or no connected window never lets a Move in action run: the person did not answer.
+        assert_eq!(answer_of(Outcome::Go(Go::Deadline)), (false, "deadline"));
+        assert_eq!(answer_of(Outcome::Go(Go::Headless)), (false, "headless"));
+        assert_eq!(answer_of(Outcome::Go(Go::Waived(Waiver::Setting))), (false, "setting"));
         assert_eq!(answer_of(Outcome::Stopped), (false, "stopped"));
         assert_eq!(answer_of(Outcome::Gone), (false, "gone"));
+    }
+
+    #[test]
+    fn a_refusal_says_whether_the_person_stopped_it_or_did_not_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let asker = Asker {
+            agent_id: "ag-1".to_string(),
+            name: "Deephar".to_string(),
+            requested_block: "blk".to_string(),
+            requested_by: "Deephar (deephar)".to_string(),
+            reason: String::new(),
+        };
+        let response = refused_by_person(dir.path(), "p1", &asker, "run", Outcome::Go(Go::Deadline), "deadline", Value::Null);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let kept = plan::read_approvals(dir.path(), "p1").unwrap();
+        assert_eq!((kept[0].outcome.as_str(), kept[0].via.as_str()), ("refused", "deadline"));
     }
 
     #[test]
@@ -638,16 +725,18 @@ mod tests {
         let asker = Asker {
             agent_id: "ag-1".to_string(),
             name: "Deephar".to_string(),
-            block_id: "blk".to_string(),
+            requested_block: "blk".to_string(),
             requested_by: "Deephar (deephar)".to_string(),
             reason: String::new(),
         };
         record_approval(dir.path(), "p1", &asker, "inventory", true, "now", json!({ "model": true }));
+        record_result(dir.path(), "p1", &asker, "inventory", true, "now", json!({ "stage": "done" }));
         let kept = plan::read_approvals(dir.path(), "p1").unwrap();
-        assert_eq!(kept.len(), 1);
+        assert_eq!(kept.len(), 2);
         assert_eq!(kept[0].action, "inventory");
         assert_eq!(kept[0].requested_by, "Deephar (deephar)");
         assert_eq!((kept[0].outcome.as_str(), kept[0].via.as_str()), ("approved", "now"));
         assert_eq!(kept[0].detail["model"], true);
+        assert_eq!(kept[1].outcome, "completed");
     }
 }

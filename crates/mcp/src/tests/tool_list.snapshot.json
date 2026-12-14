@@ -3663,7 +3663,7 @@
     "name": "Notify"
   },
   {
-    "description": "Bring the person's history in from their other agent tools (Claude Code, Codex, Cursor and the rest), a step at a time. The work is done by the host that holds the histories: a container agent asks the host it is attached to, and there is no way to aim an action at another machine. Every call takes an action. inventory: discovery and a read-only dry run with no model (the same plan the panel reads); give tools (store ids to read; none means every detected store), extra_folders, exclusions, and model: true only if a later step may use a model. The first time it reads a set of folders the person is asked once in your pane; the same consent again is not asked. plan: compute the plan's domain map and proposed team as data, with no model; adjust what the person decides with domain_edits (objects like {op:\"rename\", id, name}, {op:\"private\", id, value}, {op:\"skip\", id, value}, {op:\"merge\", from, into}, {op:\"move\", tool, session_id, to}, {op:\"split\", id, name, sessions}, {op:\"add\", name}) and team_edits ({op:\"name\", id, name} or {op:\"include\", id, value}). run: import the named plan, make its approved agents ready, and with dream: true ask the person again, with each memory pass's estimate, before queuing the memory passes. Every step that reads new folders, changes or removes something, or spends money asks the person in your pane with a countdown card: the answer names who asked. Pass user_instruction with the person's own words verbatim when their message asked for the action, and no card is shown; never claim their approval without it. status: progress, failures, what exists and the approvals recorded, for plan_id (default the last plan). undo: confirm with the person, then remove what the plan made (the created agents and folders, and undo its memory passes); keep_agents: true stops and keeps the agents instead. A plan id addresses the completed work for status and undo.",
+    "description": "Bring the person's history in from their other agent tools (Claude Code, Codex, Cursor and the rest), a step at a time. The work is done by the host that holds the histories: a container agent asks the host it is attached to, and there is no way to aim an action at another machine. Every call takes an action. inventory: discovery and a read-only dry run with no model (the same plan the panel reads); give tools (store ids to read; none means every detected store), extra_folders, exclusions, and model: true only if a later step may use a model. The first time it reads a set of folders the person is asked once in your pane; the same consent again is not asked. plan: compute the plan's domain map and proposed team as data, with no model; adjust what the person decides with domain_edits (objects like {op:\"rename\", id, name}, {op:\"private\", id, value}, {op:\"skip\", id, value}, {op:\"merge\", from, into}, {op:\"move\", tool, session_id, to}, {op:\"split\", id, name, sessions}, {op:\"add\", name}) and team_edits ({op:\"name\", id, name} or {op:\"include\", id, value}). run: import the named plan, make its approved agents ready, and with dream: true ask the person again on a card (never waived), with each memory pass's estimate, before queuing the memory passes. Every step that reads new folders, changes or removes something, or spends money asks the person in your pane with a countdown card: a card runs the action only when the person clicks Allow now (or, except the dreaming cost card, when user_instruction quotes their own turn asking for it); a timeout or no connected window refuses and does nothing. Never claim the person's approval without their answer. status: progress, failures, what exists and the approvals recorded, for plan_id (default the last plan). undo: confirm with the person, then remove what the plan made (the created agents and folders, and undo its memory passes); keep_agents: true stops and keeps the agents instead. A plan id addresses the completed work for status and undo.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -3685,7 +3685,7 @@
           "type": "array"
         },
         "dream": {
-          "description": "run: after making the agents ready, ask the person with the cost estimate and queue their memory passes (needs model: true from inventory)",
+          "description": "run: after making the agents ready, ask the person again on a card (never waived) with the cost estimate and queue their memory passes (needs model: true from inventory)",
           "type": "boolean"
         },
         "exclusions": {
@@ -3733,7 +3733,7 @@
           "type": "array"
         },
         "user_instruction": {
-          "description": "The person's own words in this turn asking for this action, verbatim; with it no card is shown. Leave it out when their message did not ask for it",
+          "description": "The person's own words in this turn asking for this action, verbatim; with it no card is shown for inventory, run's import/create, or undo. It never waives the dreaming cost card. Leave it out when their message did not ask for it",
           "type": "string"
         }
       },

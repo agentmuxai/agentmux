@@ -52,9 +52,9 @@ pub struct Approval {
     pub at_ms: i64,
     /// The agent that asked, as the srv recorded it (its name and slug).
     pub requested_by: String,
-    /// `approved` or `refused`.
+    /// The person's answer (`approved` or `refused`), or how an approved step ended (`completed` or `failed`).
     pub outcome: String,
-    /// How the answer was given: `user_turn`, `now`, `deadline`, `headless`, `always`, `existing_consent`,
+    /// How the answer was given: `user_turn`, `now`, `deadline`, `headless`, `setting`, `existing_consent`,
     /// `stopped` or `gone`.
     pub via: String,
     /// What the person approved: the consent choices, or what the steps did.
