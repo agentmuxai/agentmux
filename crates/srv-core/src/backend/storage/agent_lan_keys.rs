@@ -64,7 +64,7 @@ fn read_local(conn: &rusqlite::Connection, key: &str) -> Result<Option<(AgentLan
         Ok((public_key, private_key, sealed, created_at)) => {
             let private_key =
                 signing_key_seal::open_value(&signing_key_seal::aad(&LAN, key), &private_key, &sealed)
-                    .map_err(StoreError::Other)?;
+                    .map_err(StoreError::SealedKeyUnopenable)?;
             Ok(Some((AgentLanKeypair { public_key, private_key }, created_at)))
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -103,6 +103,9 @@ pub(super) fn aligned_name_key(
             Ok(Some(h.pair))
         }
         Ok(None) => Ok(local.map(|(pair, _)| pair)),
+        // A sealed host key that does not open is not an unreachable table: minting a fresh key over it
+        // would change the identity every peer pins. Let it fail the call.
+        Err(e @ StoreError::SealedKeyUnopenable(_)) => Err(e),
         Err(e) => {
             tracing::warn!(agent = key, error = %e, "LAN key: the host's key table is unreachable, using this channel's own");
             Ok(local.map(|(pair, _)| pair))

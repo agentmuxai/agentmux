@@ -116,7 +116,7 @@ fn read_raw(conn: &Connection, kind: HostKeyKind, subject: &str) -> rusqlite::Re
 
 fn open_raw(raw: RawHostKey, kind: HostKeyKind, subject: &str) -> Result<HostKey, StoreError> {
     let private_key = signing_key_seal::open_value(&host_aad(kind, subject), &raw.private_key, &raw.sealed)
-        .map_err(StoreError::Other)?;
+        .map_err(StoreError::SealedKeyUnopenable)?;
     Ok(HostKey {
         pair: AgentLanKeypair { public_key: raw.public_key, private_key },
         created_at: raw.created_at,
@@ -384,8 +384,9 @@ impl HostLanKeys {
             for row in rows {
                 let (kind, subject, private_key, sealed) = row?;
                 let kind = HostKeyKind::from_str(&kind);
-                if let Err(e) = signing_key_seal::open_value(&host_aad(kind, &subject), &private_key, &sealed) {
-                    return Ok(Some(e));
+                match signing_key_seal::open_value(&host_aad(kind, &subject), &private_key, &sealed) {
+                    Ok(value) => crate::backend::transcript::withhold::register(&value),
+                    Err(e) => return Ok(Some(e)),
                 }
             }
             Ok(None)

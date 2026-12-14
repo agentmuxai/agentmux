@@ -30,16 +30,20 @@ ChaCha20-Poly1305, a fresh nonce and associated data (`backend/vault/seal.rs`).
 ## 3. Design
 
 1. **Sealed columns, not Vault entries.** Each table gains a `sealed BLOB` column through the
-   additive-column step, so no schema-version bump: an older build ignores it and reads the plaintext
-   rows a failed seal leaves behind. An entry would drag in versions, history, sync, shares, merge and
-   export; these keys must never touch any of them.
+   additive-column step, so no schema-version bump. Once a row is sealed, a build older than this one
+   reads `private_key` as empty (and can overwrite the host pair with its own), so a downgrade must not
+   run beside or after the sealing build; before that, the older build reads the plaintext rows a failed
+   seal leaves behind. An entry would drag in versions, history, sync, shares, merge and export; these
+   keys must never touch any of them.
 2. **Bound to the row.** Each value is sealed with the Vault key and associated data naming the table
    and the row (`lan:<agent_id>`, `lan-uid:<uid>`, `jekt:<agent_id>`, `wan-legacy:<agent_id>`,
    `wan-uid:<uid>`, `wan-agent:<agent_id>`, `wan-instance:1`, `host-lan:<kind>:<subject>`), so a
    sealed value copied to another row does not open.
 3. **Mint, rotate and adopt write the sealed column only.** The plaintext column is written `''` when
    the Vault key is already in hand; a mint before the key is read keeps the plaintext fallback, which
-   the boot pass seals at the next start. No mint ever reads the keychain on its own.
+   the boot pass seals at the next start. No mint ever reads the keychain on its own. A non-empty
+   plaintext column wins over a sealed value on read: only a later write (an older build running beside
+   this one) leaves one, and the boot pass re-seals it over the stale sealed value.
 4. **Boot pass, before anything signs.** `Store::seal_signing_keys` runs once in
    `open_stores_and_migrate` (`bootstrap/store_attach.rs::seal_and_attach_token_index`), which is
    before agents spawn, before `bind_listeners_and_network` and therefore before LAN discovery, the
@@ -76,8 +80,10 @@ person), so the keys stay plaintext until a Vault operation makes the key; the n
 
 ## 5. Limits
 
-A backup, a copy of the data directory, the WAL/SHM files or a crash dump taken **before** the
-migration can still hold the old plaintext; the pass rewrites the live files, not copies of them. The
+A backup, a copy of the data directory, WAL/SHM, a crash dump or a **build older than this one** taken
+or run **before** the migration can still hold or read the old plaintext; the pass rewrites the live
+files, not copies. After a row is sealed, a build older than this one must not run: it reads the
+private key as empty (and, for the host table, can overwrite the pair). The release notes say so. The
 Vault key itself stays in the OS keychain, or the headless file store, whose protection is the file's
 permissions (`SPEC_VAULT_KEY_ON_HEADLESS_HOSTS_2026_12_13.md`, item 9).
 

@@ -1044,8 +1044,9 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
 }
 
 /// The signing private keys sealed with the Vault key (`storage/signing_key_seal.rs`): the plaintext
-/// column is cleared once the boot pass has sealed and verified it. No bump: an older build reads the
-/// plaintext column, and the boot pass leaves a row it could not seal plaintext.
+/// column is cleared once the boot pass has sealed and verified it. No bump: before a row is sealed an
+/// older build reads the plaintext column and the boot pass leaves a row it could not seal plaintext;
+/// once sealed, a build older than this one reads an empty key, so a downgrade must not run.
 pub(super) fn add_signing_key_columns(conn: &Connection) -> Result<(), StoreError> {
     apply_additive_columns(conn, [
         "ALTER TABLE db_agent_jekt_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",

@@ -46,7 +46,7 @@ pub const JEKT_KEY_TTL_SECS: i64 = 24 * 60 * 60;
 /// agent's row does not open.
 fn open_hmac(key: &str, encoded: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
     let encoded = signing_key_seal::open_value(&signing_key_seal::aad(&JEKT, key), encoded, sealed)
-        .map_err(StoreError::Other)?;
+        .map_err(StoreError::SealedKeyUnopenable)?;
     crate::backend::transcript::withhold::register(&encoded);
     BASE64
         .decode(&encoded)

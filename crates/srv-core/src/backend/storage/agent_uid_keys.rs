@@ -208,7 +208,19 @@ impl Store {
         if local.is_none() {
             return Ok(None);
         }
-        Ok(match host.and_then(|h| h.claim(HostKeyKind::Uid, uid, None).ok().flatten()) {
+        let host_key = match host {
+            Some(host) => match host.claim(HostKeyKind::Uid, uid, None) {
+                Ok(found) => found,
+                // The host row is sealed and cannot be opened: fail, never answer with another key.
+                Err(e @ StoreError::SealedKeyUnopenable(_)) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(uid, error = %e, "LAN key: the host key table is unreachable, using this channel's own");
+                    None
+                }
+            },
+            None => None,
+        };
+        Ok(match host_key {
             Some(h) => Some(h.pair.public_key),
             None => local,
         })
@@ -226,7 +238,7 @@ fn load_uid_key(conn: &rusqlite::Connection, tier: Tier, uid: &str) -> Result<Op
     }) {
         Ok((public_key, private_key, sealed)) => {
             let private_key = signing_key_seal::open_value(&signing_key_seal::aad(spec, uid), &private_key, &sealed)
-                .map_err(StoreError::Other)?;
+                .map_err(StoreError::SealedKeyUnopenable)?;
             Ok(Some(UidKeypair { public_key, private_key }))
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -279,6 +291,8 @@ fn host_aligned_uid_key(
             Ok(Some(pair))
         }
         Ok(None) => Ok(local),
+        // A sealed host key that does not open is not an unreachable table: never fall back to a fresh key.
+        Err(e @ StoreError::SealedKeyUnopenable(_)) => Err(e),
         Err(e) => {
             tracing::warn!(uid, error = %e, "LAN key: the host key table is unreachable, using this channel's own");
             Ok(local)
@@ -370,7 +384,7 @@ fn copyable_name_key(
     // A sealed name key that does not open is an error, never "no key": minting a fresh UID key over
     // it would give the agent an identity its peers do not know.
     let private_key = signing_key_seal::open_value(&signing_key_seal::aad(spec, &slug), &private_key, &sealed)
-        .map_err(StoreError::Other)?;
+        .map_err(StoreError::SealedKeyUnopenable)?;
     let pair = UidKeypair { public_key, private_key };
     // Slug uniqueness is case-sensitive, the key tables are not: "Aria" and
     // "aria" share one key row, so either holding it disqualifies both.

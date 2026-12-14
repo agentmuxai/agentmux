@@ -141,14 +141,15 @@ pub(super) fn seal_value(key: &seal::Key, aad: &str, value: &str) -> Result<Vec<
     seal::seal(key, aad, &secret_parts(value))
 }
 
-/// Opens a stored secret: the sealed column when it is not empty, else the plaintext column. A
-/// sealed value that does not open is an error, never "no key": a caller must not mint over it.
+/// Opens a stored secret: a non-empty plaintext column wins (only a later write, such as one from an older
+/// build running beside this one, leaves one beside a sealed value), else the sealed column. A sealed value
+/// that does not open is an error, never "no key": a caller must not mint over it.
 pub(super) fn open_value(aad: &str, plain: &str, sealed: &[u8]) -> Result<String, String> {
-    if sealed.is_empty() {
-        if plain.is_empty() {
-            return Err(format!("the stored signing key for {aad} is empty"));
-        }
+    if !plain.is_empty() {
         return Ok(plain.to_string());
+    }
+    if sealed.is_empty() {
+        return Err(format!("the stored signing key for {aad} is empty"));
     }
     // A sealed key exists: no new Vault key may be made from here on, whatever this process could count at
     // startup (a WAN store that failed to attach before the boot pass still holds sealed keys).
@@ -417,8 +418,9 @@ pub(super) fn first_unopenable(conn: &rusqlite::Connection, specs: &[KeyTable]) 
         })?;
         for row in rows {
             let (id, plain, sealed) = row?;
-            if let Err(e) = open_value(&aad(spec, &id), &plain, &sealed) {
-                return Ok(Some(e));
+            match open_value(&aad(spec, &id), &plain, &sealed) {
+                Ok(value) => crate::backend::transcript::withhold::register(&value),
+                Err(e) => return Ok(Some(e)),
             }
         }
     }
@@ -723,5 +725,50 @@ mod tests {
         store.seal_signing_keys(&vault).unwrap();
         assert!(store.sealed_signing_key_count() >= 5);
         assert!(store.note_sealed_agent_data(), "a sealed signing key forbids making a new Vault key");
+    }
+
+    #[test]
+    fn a_plaintext_column_wins_over_a_stale_sealed_value() {
+        seal::use_test_key();
+        clear_unavailable();
+        let store = store();
+        // A later write from an older build: plaintext filled in, the sealed column left as it was.
+        let stale = seal_value(&seal::cached().unwrap(), &aad(&LAN, "agentx"), "older-key").unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES ('agentx', 'pub', 'newer-key', ?1, 1)",
+                params![stale],
+            )
+            .unwrap();
+        {
+            let conn = store.conn.lock().unwrap();
+            assert_eq!(
+                read_opened(&conn, &LAN, "agentx").unwrap().as_deref(),
+                Some("newer-key"),
+                "the later plaintext value is the one read"
+            );
+            let key = seal::cached().unwrap();
+            assert_eq!(seal_tables(&conn, &[LAN], Some(&key), OBJECT_MARKER).unwrap(), 1);
+            assert_eq!(read_opened(&conn, &LAN, "agentx").unwrap().as_deref(), Some("newer-key"), "re-sealed over the stale value");
+        }
+    }
+
+    #[test]
+    fn the_boot_warm_registers_every_sealed_key_with_the_transcript_withhold() {
+        use crate::backend::transcript::withhold;
+        seal::use_test_key();
+        clear_unavailable();
+        let store = store();
+        insert(&store, "agentx", "registry-canary-key");
+        let key = seal::cached().unwrap();
+        {
+            let conn = store.conn.lock().unwrap();
+            seal_tables(&conn, &[LAN], Some(&key), OBJECT_MARKER).unwrap();
+            assert_eq!(first_unopenable(&conn, &[LAN]).unwrap(), None);
+        }
+        assert_eq!(withhold::text("registry-canary-key"), withhold::MARK, "a warm-opened key is withheld");
     }
 }

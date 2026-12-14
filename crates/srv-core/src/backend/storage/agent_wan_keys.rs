@@ -69,7 +69,9 @@ impl Store {
         wan: &super::wan_identity::WanIdentityStore,
         agent_id: &str,
     ) -> Result<super::wan_identity::WanAgentKey, StoreError> {
-        let legacy = self.agent_wan_key_load(agent_id).ok().flatten();
+        // A sealed legacy row that does not open fails this call: passing `None` on would let
+        // `agent_key_ensure` mint a fresh WAN identity over it.
+        let legacy = self.agent_wan_key_load(agent_id)?;
         let import = legacy.as_ref().map(|k| (k.public_key.as_str(), k.private_key.as_str()));
         wan.agent_key_ensure(agent_id, import)
     }
@@ -94,7 +96,7 @@ impl Store {
             Ok((public_key, private_key, sealed, key_version)) => {
                 let private_key =
                     signing_key_seal::open_value(&signing_key_seal::aad(&WAN_LEGACY, &key), &private_key, &sealed)
-                        .map_err(StoreError::Other)?;
+                        .map_err(StoreError::SealedKeyUnopenable)?;
                 crate::backend::transcript::withhold::register(&private_key);
                 Ok(Some(AgentWanKeypair { public_key, private_key, key_version }))
             }
@@ -156,7 +158,7 @@ impl Store {
             stmt.query_row(params![key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
         let private_key =
             signing_key_seal::open_value(&signing_key_seal::aad(&WAN_LEGACY, &key), &private_key, &sealed)
-                .map_err(StoreError::Other)?;
+                .map_err(StoreError::SealedKeyUnopenable)?;
         Ok(AgentWanKeypair { public_key, private_key, key_version })
     }
 }
@@ -241,5 +243,32 @@ mod tests {
         let lan = store.agent_lan_key_ensure("agentx").unwrap();
         assert_ne!(wan.public_key, lan.public_key);
         assert_ne!(wan.private_key, lan.private_key);
+    }
+
+    #[test]
+    fn channel_wan_key_propagates_an_unopenable_sealed_legacy_key() {
+        use crate::backend::storage::error::StoreError;
+        use crate::backend::storage::signing_key_seal;
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        signing_key_seal::clear_unavailable();
+        let store = object_store();
+        let (_dir, wan) = crate::backend::storage::wan_identity::attach_temp_wan_identity(&store);
+        let sealed =
+            signing_key_seal::seal_value(&seal::cached().unwrap(), "wan-legacy-v1:someone-else", "another-key").unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_wan_keys (agent_id, public_key, private_key, sealed, key_version, created_at) VALUES ('aria', 'pub', '', ?1, 1, 1)",
+                params![sealed],
+            )
+            .unwrap();
+        assert!(
+            matches!(store.channel_wan_key(&wan, "aria"), Err(StoreError::SealedKeyUnopenable(_))),
+            "a sealed legacy key that cannot open fails the call, never imports as 'no key'"
+        );
+        assert!(wan.agent_key_load("aria").unwrap().is_none(), "and no fresh WAN key is minted");
     }
 }

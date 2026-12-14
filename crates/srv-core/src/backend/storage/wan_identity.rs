@@ -510,7 +510,7 @@ impl WanIdentityStore {
             &private_b64,
             &sealed,
         )
-        .map_err(StoreError::Other)?;
+        .map_err(StoreError::SealedKeyUnopenable)?;
         let Some(private_key) = decode_32(&private_b64) else {
             return Err(StoreError::Other("wan_instance holds a malformed key".into()));
         };
@@ -544,7 +544,7 @@ impl WanIdentityStore {
     fn open_agent_key(raw: RawAgentKey, agent_id: &str) -> Result<WanAgentKey, StoreError> {
         let private_key =
             signing_key_seal::open_value(&signing_key_seal::aad(&signing_key_seal::WAN_AGENT, agent_id), &raw.private_key, &raw.sealed)
-                .map_err(StoreError::Other)?;
+                .map_err(StoreError::SealedKeyUnopenable)?;
         Ok(WanAgentKey {
             public_key: raw.public_key,
             private_key,
