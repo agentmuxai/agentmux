@@ -31,9 +31,31 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::agent_lan_keys::AgentLanKeypair;
 use super::error::StoreError;
+use super::seal_probe::{table_exists, SealedProbe};
 use super::signing_key_seal;
 
 use crate::backend::vault::seal;
+
+/// Opens every sealed host LAN key row with `key`; a plain row passes.
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    if !table_exists(conn, "db_host_lan_keys")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT kind, subject, sealed FROM db_host_lan_keys WHERE length(sealed) > 0")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?))
+    })?;
+    for row in rows {
+        let (kind, subject, sealed) = row?;
+        let kind = HostKeyKind::from_str(&kind);
+        probe.note_checked(1);
+        if seal::open(key, &host_aad(kind, &subject), &sealed).is_err() {
+            probe.note_failure("a host LAN signing key");
+        }
+    }
+    Ok(probe)
+}
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_host_lan_keys (
     kind        TEXT NOT NULL,
@@ -372,6 +394,11 @@ impl HostLanKeys {
                 }
             }
         })
+    }
+
+    /// Opens every sealed row with `key` (a restore's verification).
+    pub(crate) fn probe_sealed_with(&self, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+        self.with_store(|conn| probe_sealed(conn, key))
     }
 
     /// Opens every sealed row once; returns the first failure, in the person's terms.

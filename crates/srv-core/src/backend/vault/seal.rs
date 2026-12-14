@@ -137,6 +137,35 @@ pub fn stored_key() -> Result<Option<Key>, String> {
     Ok(Some(key))
 }
 
+/// Puts `key` in the process cache after a restore installed it in the secret store, and seals any
+/// file-store entries still plain with it (as reading a key does).
+pub(crate) fn install_key(key: Key) {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+}
+
+/// The key as stored now, read from the secret store without using or setting the cache and never
+/// created; `Ok(None)` when none is stored. An unreadable key (consent, damage) is an error in the
+/// Vault's words, as [`stored_key`] gives it.
+pub(crate) fn stored_key_fresh() -> Result<Option<Key>, String> {
+    match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The stored key as hex text, as backup writes it; `None` when no key exists.
+pub(crate) fn stored_key_hex() -> Result<Option<Zeroizing<String>>, String> {
+    Ok(stored_key_fresh()?.map(|key| Zeroizing::new(hex::encode(&key[..]))))
+}
+
+/// A key from its hex text (a backup file's `key`), the same checks as a stored key.
+pub(crate) fn key_from_hex(hex_key: &str) -> Result<Key, String> {
+    decode_key(hex_key)
+}
+
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item
 /// another build wrote can't be read here without asking (a `task dev` or unsigned
 /// build sharing the key); the generic advice, to save it again, is wrong for the

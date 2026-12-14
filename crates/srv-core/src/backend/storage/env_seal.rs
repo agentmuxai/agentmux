@@ -97,6 +97,38 @@ fn open_cell(key: &seal::Key, agent_id: &str, cell: &str) -> Result<String, Stri
     parts.get("env").map(str::to_string).ok_or_else(|| format!("the sealed environment of {agent_id} holds no text"))
 }
 
+/// Opens one stored environment cell with `key` (a restore's verification): a plain cell passes
+/// (`Ok(false)`), a sealed one is checked and opens (`Ok(true)`).
+pub(crate) fn probe_cell(key: &seal::Key, agent_id: &str, cell: &str) -> Result<bool, String> {
+    if !is_sealed(cell) {
+        return Ok(false);
+    }
+    open_cell(key, agent_id, cell)?;
+    Ok(true)
+}
+
+/// Opens every sealed agent environment in `conn` with `key`.
+pub(crate) fn probe_sealed(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    let mut probe = super::seal_probe::SealedProbe::default();
+    if !super::seal_probe::table_exists(conn, "db_agent_content")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT agent_id, content FROM db_agent_content WHERE content_type = ?1")?;
+    let rows = stmt.query_map(params![agent_env::CONTENT_TYPE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (agent_id, content) = row?;
+        match probe_cell(key, &agent_id, &content) {
+            Ok(true) => probe.note_checked(1),
+            Ok(false) => {}
+            Err(_) => {
+                probe.note_checked(1);
+                probe.note_failure(format!("the environment of {agent_id:?}"));
+            }
+        }
+    }
+    Ok(probe)
+}
+
 /// What My Agents is shown in place of a sealed environment the Vault key can't open here, so the agent does not
 /// appear to have none. Saving it unchanged keeps the sealed environment as it is ([`Store::env_write_check`]).
 pub(super) const SEALED_PLACEHOLDER: &str =

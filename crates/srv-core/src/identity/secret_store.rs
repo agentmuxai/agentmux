@@ -460,6 +460,41 @@ pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
     }
 }
 
+/// Check the file store's entries against a candidate Vault key (a restore's verification): every file
+/// sealed with the Vault key must open with `key`; a plain file, or one sealed by `systemd-creds` or
+/// DPAPI, is not checked and passes. `Ok(None)` when the keychain is the store (no files to check).
+pub(crate) fn probe_vault_sealed_entries(
+    key: &crate::backend::vault::seal::Key,
+) -> Result<crate::backend::storage::seal_probe::SealedProbe, String> {
+    use crate::backend::storage::seal_probe::SealedProbe;
+    let Some(dir) = FILE_STORE.get() else { return Ok(SealedProbe::default()) };
+    let mut probe = SealedProbe::default();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(probe),
+        Err(e) => return Err(format!("secret store read failed: {e}")),
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("secret store read failed: {e}"))?;
+        if !bytes.starts_with(crate::identity::secret_sealing::VAULT_MARKER) {
+            continue;
+        }
+        probe.note_checked(1);
+        if crate::identity::secret_sealing::vault_open_with(key, &name, bytes).is_err() {
+            probe.note_failure("a secret-store entry sealed with the Vault key");
+        }
+    }
+    Ok(probe)
+}
+
 /// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
 /// (`systemd-creds`, or Windows DPAPI; the Vault key's own file is sealed too), else by reading the Vault key (which
 /// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the

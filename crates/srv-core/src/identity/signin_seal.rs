@@ -58,6 +58,11 @@ fn aad(provider: &str, account_id: &str, role: &str) -> String {
     format!("signin:{provider}:{account_id}:{role}")
 }
 
+/// The associated data of a sealed sign-in, for a restore checking its candidate key.
+pub(crate) fn aad_of(provider: &str, account_id: &str, role: &str) -> String {
+    aad(provider, account_id, role)
+}
+
 fn parts(text: &str) -> Parts {
     Parts(BTreeMap::from([("file".to_string(), text.to_string())]))
 }

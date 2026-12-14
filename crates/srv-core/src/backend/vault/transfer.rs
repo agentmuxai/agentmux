@@ -560,6 +560,7 @@ fn settle_incoming(kind: &kinds::Kind, fields: &mut BTreeMap<String, String>, pa
 
 /// Writes `incoming`, all of it or none of it.
 fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_id: &str, profile: &str) -> Result<ImportResult, String> {
+    let _writing = super::write_lock();
     store.vault_info(vault_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Vault {vault_id}"))?;
     let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
     let now = now_ms();
@@ -654,6 +655,11 @@ fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_
 /// Drops a staged import (the person cancelled).
 pub fn cancel(token: &str) {
     staged().lock().unwrap_or_else(|p| p.into_inner()).remove(token);
+}
+
+/// Drops every staged import and the decrypted entries it holds (a restore of a Vault key ends them).
+pub fn clear_staged() {
+    staged().lock().unwrap_or_else(|p| p.into_inner()).clear();
 }
 
 #[cfg(test)]

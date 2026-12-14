@@ -834,6 +834,12 @@ impl WanIdentityStore {
         signing_key_seal::seal_tables(&conn, &WAN_TABLES, key, signing_key_seal::WAN_MARKER)
     }
 
+    /// Opens every sealed row with `key` (a restore's verification).
+    pub(crate) fn probe_sealed_with(&self, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        signing_key_seal::probe_wan_signing_keys(&conn, key)
+    }
+
     /// Opens every sealed row once; returns the first failure, in the person's terms.
     pub fn first_unopenable(&self) -> Result<Option<String>, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());

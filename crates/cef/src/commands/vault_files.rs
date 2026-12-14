@@ -27,6 +27,10 @@ static PLAIN_PICKED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 /// well as, or instead of, its password), by the same id. Only its path is held: the bytes are read
 /// when srv is asked, and go to srv only.
 static KEY_PICKED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
+/// Where the person chose to save a Vault key backup, by the id the page was given.
+static KEY_BACKUP_PLACE: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
+/// The backup file the person chose to restore the Vault key from, by the id the page was given.
+static KEY_RESTORE_PICKED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 /// The most a key file may be (srv refuses more).
 const MAX_KEY_FILE: u64 = 1024 * 1024;
 
@@ -38,7 +42,13 @@ fn key_file_for(pick_id: &str) -> Option<PathBuf> {
 /// A file name the save dialog may suggest: letters, digits, `.`, `_` and `-`.
 fn suggested_name(raw: &str, extension: &str) -> String {
     let clean: String = raw.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).take(80).collect();
-    let stem = clean.trim_end_matches(".vault").trim_end_matches(".kdbx").trim_end_matches(".csv").trim_end_matches(".json").trim_matches('.');
+    let stem = clean
+        .trim_end_matches(".vaultkey")
+        .trim_end_matches(".vault")
+        .trim_end_matches(".kdbx")
+        .trim_end_matches(".csv")
+        .trim_end_matches(".json")
+        .trim_matches('.');
     format!("{}.{extension}", if stem.is_empty() { "agentmux" } else { stem })
 }
 
@@ -134,6 +144,83 @@ async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, Stri
     *PLAIN_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     tracing::info!("[vault] unencrypted export to a file the person chose");
     relay(state, json!({ "op": "export", "format": format, "path": path.to_string_lossy(), "ids": args.get("ids") })).await
+}
+
+/// `vault_key_backup`: in two steps so the person sees where the file will go (and whether the
+/// folder is synced) before anything is written: with no `pick_id`, ask where to save and answer the
+/// place; with `pick_id` and the passphrase, have srv write the `.vaultkey` backup there.
+pub async fn key_backup(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    let wanted = args.get("pick_id").and_then(Value::as_str).unwrap_or("").to_string();
+    if !wanted.is_empty() {
+        let held = KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let path = match held {
+            Some((id, path)) if id == wanted => path,
+            _ => return Err("choose where to save the file again".into()),
+        };
+        let passphrase = args.get("passphrase").and_then(Value::as_str).unwrap_or("");
+        if passphrase.chars().count() < 8 {
+            return Err("a passphrase is at least 8 characters".into());
+        }
+        *KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tracing::info!("[vault] key backup to a file the person chose");
+        return relay(state, json!({ "op": "key_backup", "path": path.to_string_lossy(), "passphrase": passphrase })).await;
+    }
+    if args.get("cancel").and_then(Value::as_bool) == Some(true) {
+        *KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return Ok(json!({ "cancelled": true }));
+    }
+    let name = suggested_name(args.get("default_name").and_then(Value::as_str).unwrap_or(""), "vaultkey");
+    let spec = DialogSpec::new(Kind::Save, "Back up the Vault key")
+        .file_name(name)
+        .filter("AgentMux Vault key", &["vaultkey"]);
+    let Some(mut path) = ask(spec, "vault_key_backup").await? else { return Ok(json!({ "cancelled": true })) };
+    if path.extension().is_none() {
+        path.set_extension("vaultkey");
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let answer = json!({
+        "pick_id": id,
+        "file_name": path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        "folder": path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        "synced_folder": synced_folder(&path),
+    });
+    *KEY_BACKUP_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, path));
+    Ok(answer)
+}
+
+/// `vault_key_restore`: with no `pick_id`, ask which backup file and answer its name; with one and
+/// the passphrase, have srv check and install the key.
+pub async fn key_restore(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    let wanted = args.get("pick_id").and_then(Value::as_str).unwrap_or("").to_string();
+    if wanted.is_empty() {
+        if args.get("cancel").and_then(Value::as_bool) == Some(true) {
+            *KEY_RESTORE_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            return Ok(json!({ "cancelled": true }));
+        }
+        let spec = DialogSpec::new(Kind::Open, "Restore the Vault key")
+            .filter("AgentMux Vault key", &["vaultkey"])
+            .filter("All files", &["*"]);
+        let Some(path) = ask(spec, "vault_key_restore").await? else { return Ok(json!({ "cancelled": true })) };
+        let id = uuid::Uuid::new_v4().to_string();
+        let answer = json!({
+            "pick_id": id,
+            "file_name": path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        });
+        *KEY_RESTORE_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, path));
+        return Ok(answer);
+    }
+    let held = KEY_RESTORE_PICKED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let path = match held {
+        Some((id, path)) if id == wanted => path,
+        _ => return Err("choose the backup file again".into()),
+    };
+    let passphrase = args.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let answer = relay(state, json!({ "op": "key_restore", "path": path.to_string_lossy(), "passphrase": passphrase })).await;
+    if answer.is_ok() {
+        *KEY_RESTORE_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tracing::info!("[vault] Vault key restored from a backup the person chose");
+    }
+    answer
 }
 
 /// `vault_import`: with no `pick_id`, ask which file, then have srv read it; with

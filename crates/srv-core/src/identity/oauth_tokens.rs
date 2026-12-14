@@ -396,6 +396,12 @@ static PENDING: std::sync::LazyLock<Mutex<HashMap<String, Zeroizing<String>>>> =
 static TOKEN_WRITE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
+/// Drops the token pairs kept only in memory because they could not be sealed (a restore of a Vault key
+/// starts again from the sealed rows).
+pub fn clear_pending() {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Register a token blob's secrets individually, so a transcript holding just one of them (not the
 /// whole JSON string) is still withheld.
 fn withhold_blob(raw: &str) {

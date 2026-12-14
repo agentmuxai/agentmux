@@ -85,6 +85,24 @@ fn token_parts(token: &str) -> Parts {
     Parts(BTreeMap::from([("token".to_string(), token.to_string())]))
 }
 
+/// Opens every sealed agent identity token with `key`; a plain row passes.
+pub(crate) fn probe_sealed(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    let mut probe = super::seal_probe::SealedProbe::default();
+    if !super::seal_probe::table_exists(conn, "db_agent_tokens")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT agent_id, sealed FROM db_agent_tokens WHERE length(sealed) > 0")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    for row in rows {
+        let (uid, sealed) = row?;
+        probe.note_checked(1);
+        if open_token(key, &uid, &sealed).is_err() {
+            probe.note_failure("an agent identity token");
+        }
+    }
+    Ok(probe)
+}
+
 fn seal_token(key: &seal::Key, uid: &str, token: &str) -> Result<Vec<u8>, String> {
     seal::seal(key, &token_aad(uid), &token_parts(token))
 }

@@ -17,13 +17,39 @@
 //! This module is storage only. `identity::oauth_tokens` owns the migration from `secret_store`
 //! (which is where an older account's blob lives) and the read/write seams the OAuth code uses.
 
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 use super::error::StoreError;
+use super::seal_probe::{table_exists, SealedProbe};
 use super::signing_key_seal;
 use super::store::Store;
 
 use crate::backend::vault::seal;
+
+/// Opens every sealed connector token and saved client with `key`.
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    if !table_exists(conn, "db_connector_tokens")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT account_id, sealed FROM db_connector_tokens")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    for row in rows {
+        let (account_id, sealed) = row?;
+        if sealed.is_empty() {
+            continue;
+        }
+        probe.note_checked(1);
+        let aad = match account_id.strip_prefix("client:") {
+            Some(provider) => client_aad(provider),
+            None => token_aad(&account_id),
+        };
+        if seal::open(key, &aad, &sealed).is_err() {
+            probe.note_failure("a connector secret sealed with the Vault key");
+        }
+    }
+    Ok(probe)
+}
 
 /// Additive, no schema-version bump: an older build keeps opening the identity store and simply
 /// never reads this table. The secrets must never be synced, so the table is in no collection.

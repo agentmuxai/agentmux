@@ -133,7 +133,69 @@ fn kept(state: &AppState) -> Vec<Value> {
     for p in crate::backend::tower::peers::Peers::global().list() {
         out.push(json!({ "label": p.hostname, "what": "paired Tower computer's token", "managed_in": "tower" }));
     }
+    // The Vault key: where it lives on this platform, and whether it can be read (its backup and restore
+    // live on this row; no agent route reaches them).
+    let key_home = if crate::identity::secret_store::backend_name() == "file" { "headless file store" } else { "OS keychain" };
+    let key_readable = vault::seal::stored_key().ok().flatten().is_some();
+    out.push(json!({
+        "label": "Vault key",
+        "what": "unlocks the Vault and this machine's sealed keys",
+        "managed_in": "vault-key",
+        "key_home": key_home,
+        "key_readable": key_readable,
+    }));
     out
+}
+
+/// `key_backup`: writes a backup of the Vault key to the file the person chose, encrypted to the passphrase.
+/// The host picks the path (its native save dialog); an agent never chooses one.
+fn op_key_backup(store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match vault::key_backup::backup_key(&path, passphrase) {
+        Ok(info) => {
+            vault::key_backup::record_activity(store, "backed up the Vault key", &info.file_name, "done");
+            Ok((json!({ "file_name": info.file_name }), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, "backed up the Vault key", &file_name, &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
+/// `key_restore`: checks the backup key against every sealed row on this machine, then installs it.
+/// Refuses a backup that does not match the sealed data and never replaces a key that opens it; no reset
+/// is done or mentioned.
+fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Only one restore at a time in this process, so two cannot race each other's check and write.
+    static RESTORING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = RESTORING.lock().unwrap_or_else(|e| e.into_inner());
+    let probe = |key: &vault::seal::Key| -> Result<crate::backend::storage::seal_probe::SealedProbe, String> {
+        vault::key_backup::probe_live(&state.identity_store, &state.mstore, key)
+    };
+    match vault::key_backup::restore_key(&path, passphrase, &probe) {
+        Ok(vault::key_backup::RestoreOutcome::AlreadyKey) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, "already the key");
+            Ok((json!({ "status": "already" }), false))
+        }
+        Ok(vault::key_backup::RestoreOutcome::Restored { replaced, checked }) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, "done");
+            // The restored key is cached and the refusal cleared; verify the sealed signing keys with it
+            // and rebuild the agent-token index so running agents attribute again.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!({ "status": "restored", "replaced": replaced, "checked": checked }), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
 }
 
 /// Who may use a Vault, from a host op's body: `agents` is `all`, `none`, or `named` with `agent_ids`.
@@ -397,6 +459,8 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         // Export and import: the host picks the file in its native dialog and
         // passes the path, so no agent chooses one (spec section 8.1).
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
+        "key_backup" => op_key_backup(store, &body),
+        "key_restore" => op_key_restore(state, store, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),

@@ -480,6 +480,8 @@ async fn route_command(
         "vault_copy" => commands::vault::copy(state, args).await,
         "vault_confirm_begin" | "vault_confirm_answer" | "vault_confirm_status" | "vault_confirm_passphrase" => commands::vault_confirm::route(state, cmd, args).await,
         "vault_export" => commands::vault_files::export(state, args).await,
+        "vault_key_backup" => commands::vault_files::key_backup(state, args).await,
+        "vault_key_restore" => commands::vault_files::key_restore(state, args).await,
         "vault_import" => commands::vault_files::import(state, args).await,
         "vault_import_delete" => commands::vault_files::delete_picked(args).await,
         // ---- Clipboard (CEF can't use navigator.clipboard without permission policy) ----

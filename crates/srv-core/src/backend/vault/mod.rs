@@ -31,6 +31,7 @@ pub mod import;
 pub mod inspect;
 pub mod kdbx_export;
 pub mod kdbx_names;
+pub mod key_backup;
 pub mod kinds;
 pub mod lease_asks;
 pub mod lease_card;
@@ -75,7 +76,9 @@ pub mod vaults;
 pub mod versions;
 pub mod wordlist;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
 
 use agentmux_common::time::now_ms;
 use serde::{Deserialize, Serialize};
@@ -87,6 +90,39 @@ use seal::Parts;
 
 /// The actor the activity log names for the person.
 pub const PERSON: &str = "you";
+
+/// Serializes a Vault write that seals a row with the Vault key against a key restore's
+/// verify-then-write (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md` §3.4 step 5): a row written
+/// while the key is being restored cannot be sealed with the old key and land under the new one.
+/// Re-entrant within one thread, so a write that calls another write does not deadlock.
+static VAULT_WRITE_LOCK: Mutex<()> = Mutex::new(());
+thread_local! {
+    static VAULT_WRITE_HELD: Cell<bool> = Cell::new(false);
+}
+
+/// Holds the Vault write lock until dropped.
+pub(crate) struct VaultWriteLock {
+    guard: Option<MutexGuard<'static, ()>>,
+}
+
+impl Drop for VaultWriteLock {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            VAULT_WRITE_HELD.with(|held| held.set(false));
+        }
+    }
+}
+
+/// Takes the Vault write lock for a write that seals a row with the Vault key, or for a key restore's
+/// verify-then-write.
+pub(crate) fn write_lock() -> VaultWriteLock {
+    if VAULT_WRITE_HELD.with(|held| held.get()) {
+        return VaultWriteLock { guard: None };
+    }
+    let guard = VAULT_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    VAULT_WRITE_HELD.with(|held| held.set(true));
+    VaultWriteLock { guard: Some(guard) }
+}
 
 const MAX_LABEL: usize = 200;
 const MAX_FIELD: usize = 4096;
@@ -475,6 +511,7 @@ fn insert_unrecorded(store: &Store, entry: NewEntry, vault_id: &str) -> Result<(
 }
 
 fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, link_id: Option<&str>) -> Result<(String, String), String> {
+    let _writing = write_lock();
     store.vault_info(vault_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Vault {vault_id}"))?;
     let kind = kinds::kind(&entry.kind).ok_or_else(|| format!("unknown kind {:?}", entry.kind))?;
     drop_empty(&mut entry.parts);
@@ -619,6 +656,7 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
 
 /// Changes an entry's label, fields, tags and the parts given.
 pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
+    let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     drop_empty(&mut change.parts);

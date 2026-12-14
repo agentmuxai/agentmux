@@ -183,6 +183,7 @@ pub fn start_rotation(store: &Store, id: &str, value: &str, agent: &str) -> Resu
 /// [`start_rotation`] for a value that is called `how` in the entry's history: a password change on a site
 /// (`changes.rs`) keeps its new password the same way, pending until the site was sent it.
 pub(super) fn start_pending(store: &Store, id: &str, value: &str, agent: &str, how: &str) -> Result<Rotation, String> {
+    let _writing = super::write_lock();
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
     let key = seal::key(false)?;

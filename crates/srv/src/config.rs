@@ -215,6 +215,30 @@ pub enum SrvCommand {
     /// a few seconds at most and showing no prompt. Prints one word (`works`, `absent`, `no-answer` or `failed`), then
     /// optionally `: why`. Run by `agentmux setup` on Linux to choose between the keychain and owner-only files.
     ProbeKeychain,
+    /// Back up the Vault key to a `.vaultkey` file, or restore it from one. Run by `agentmux vault-key`; it
+    /// runs as this program so the OS keychain item (macOS) is the one it is trusted for. No server is started.
+    VaultKey {
+        #[arg(value_parser = ["backup", "restore"])]
+        action: String,
+        /// The backup file to write (backup) or read (restore).
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Which secret store the server uses.
+        #[arg(long, value_enum)]
+        secret_store: SecretStoreKind,
+        /// The shared folder (identity store and file-store secrets).
+        #[arg(long, value_name = "DIR")]
+        shared_dir: PathBuf,
+        /// The channel's versioned data folder (db/objects.db).
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// The channel's instance folder (wan-identity/wan.db).
+        #[arg(long, value_name = "DIR")]
+        instance_dir: PathBuf,
+        /// A file holding the passphrase (its first line), instead of typing it at the terminal.
+        #[arg(long, value_name = "FILE")]
+        passphrase_file: Option<PathBuf>,
+    },
     /// Ask a headless srv that serves its own UI to shut down, as a termination signal does (`agentmux stop` on
     /// Windows, which has no such signal). Proves the key to the server the way `open` does. Run by the same user.
     Shutdown {
