@@ -423,6 +423,7 @@ dependencies = [
  "rust-argon2",
  "rustls",
  "same-file",
+ "secret-service",
  "security-framework",
  "serde",
  "serde_json",

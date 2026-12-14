@@ -576,34 +576,6 @@ pub fn backend_name() -> &'static str {
     }
 }
 
-/// On Linux, whether the default Secret Service collection is locked. Reads the collection's Locked
-/// property only and never unlocks (an unlock is what can show a dialog; reading does not). `None` on
-/// another platform, or when the service or the property cannot be reached.
-#[cfg(target_os = "linux")]
-pub fn secret_service_locked() -> Option<bool> {
-    let service = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh).ok()?;
-    let collection = service.get_default_collection().ok()?;
-    collection.is_locked().ok()
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn secret_service_locked() -> Option<bool> {
-    None
-}
-
-/// What a mint does about the keyring's lock state: on Linux with the OS keyring, a locked Secret
-/// Service collection refuses the mint with this sentence instead of unlocking (a fresh install's
-/// first agent must never show a keyring unlock dialog). `None` when the mint may go on and try the
-/// store, which reports its own error.
-pub fn locked_keyring_error(backend: &str, locked: Option<bool>) -> Option<&'static str> {
-    if backend != "keychain" || locked != Some(true) {
-        return None;
-    }
-    Some(
-        "the OS keyring is locked: unlock it, or open the Vault once, then try again; no key was created and nothing was written in plaintext",
-    )
-}
-
 /// Store (or overwrite) the secret for `account_id` in the OS keychain.
 ///
 /// Deliberately unbounded — see this module's doc comment for why a
@@ -1507,13 +1479,5 @@ mod tests {
     fn run_outcome_message_distinguishes_timeout_from_panic() {
         assert!(run_outcome_message("read", RunOutcome::TimedOut).contains("timed out"));
         assert!(run_outcome_message("read", RunOutcome::WorkerPanicked).contains("panicked"));
-    }
-
-    #[test]
-    fn a_locked_keyring_refuses_a_mint_without_unlocking() {
-        assert!(super::locked_keyring_error("keychain", Some(true)).is_some(), "the OS keyring is locked");
-        assert!(super::locked_keyring_error("keychain", Some(false)).is_none(), "an unlocked keyring may be used");
-        assert!(super::locked_keyring_error("file", Some(true)).is_none(), "the file store has no keyring to unlock");
-        assert!(super::locked_keyring_error("keychain", None).is_none(), "unknown: the store reports its own error");
     }
 }
