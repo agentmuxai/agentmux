@@ -146,6 +146,15 @@ async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, Stri
     relay(state, json!({ "op": "export", "format": format, "path": path.to_string_lossy(), "ids": args.get("ids") })).await
 }
 
+/// Routes the Vault's file commands: export, and the Vault key backup and restore.
+pub async fn route(state: &Arc<AppState>, cmd: &str, args: &Value) -> Result<Value, String> {
+    match cmd {
+        "vault_export" => export(state, args).await,
+        "vault_key_backup" => key_backup(state, args).await,
+        _ => key_restore(state, args).await,
+    }
+}
+
 /// `vault_key_backup`: in two steps so the person sees where the file will go (and whether the
 /// folder is synced) before anything is written: with no `pick_id`, ask where to save and answer the
 /// place; with `pick_id` and the passphrase, have srv write the `.vaultkey` backup there.
