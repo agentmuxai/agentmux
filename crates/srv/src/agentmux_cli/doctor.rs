@@ -213,7 +213,8 @@ pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
         (None, Err(e)) => return crate::fail(&e),
     };
     let mut checks = evaluate(&crate::facts(paths, port, None, None));
-    checks.extend(secrets_check_here());
+    let store = crate::settings::read(&paths.instance_dir).map_or(crate::settings::SecretStore::File, |s| s.secret_store);
+    checks.extend(secrets_check_here(store));
     let checks = crate::said(checks);
     if json {
         println!("{}", serde_json::json!({ "ok": !failed(&checks), "checks": checks }));
@@ -225,13 +226,15 @@ pub fn command(paths: &crate::DataPaths, json: bool, port: Option<u16>) -> i32 {
     if failed(&checks) { 1 } else { 0 }
 }
 
-/// How the file store keeps secrets on this machine (Linux): sealed by `systemd-creds`, or plain files and why not.
-fn secrets_check_here() -> Option<Check> {
-    if !cfg!(target_os = "linux") {
-        return None;
+/// How this machine keeps secrets: in the operating system's keychain, or in the file store, which is sealed by `systemd-creds`
+/// (Linux) or protected by Windows DPAPI (Windows) where it can be, and else plain owner-only files, and why.
+fn secrets_check_here(store: crate::settings::SecretStore) -> Option<Check> {
+    if store == crate::settings::SecretStore::Keychain {
+        return Some(check("secrets", Level::Ok, "headless entries are in the operating system's keychain", None));
     }
-    let sealing = agentmux_srv_core::identity::secret_sealing::probe(&agentmux_srv_core::identity::secret_sealing::SystemCreds);
-    Some(secrets_check(&sealing, tpm2_answer().as_deref()))
+    let sealing = agentmux_srv_core::identity::secret_sealing::probe_this_machine();
+    let tpm2 = if cfg!(target_os = "linux") { tpm2_answer() } else { None };
+    Some(secrets_check(&sealing, tpm2.as_deref()))
 }
 
 /// What `systemd-analyze has-tpm2` prints (yes, partial or no), when it can be run.
@@ -241,12 +244,17 @@ fn tpm2_answer() -> Option<String> {
 }
 
 fn secrets_check(sealing: &agentmux_srv_core::identity::secret_sealing::Sealing, tpm2: Option<&str>) -> Check {
+    use agentmux_srv_core::identity::secret_dpapi::Scope;
     use agentmux_srv_core::identity::secret_sealing::Sealing;
     let tpm = tpm2.map_or(String::new(), |t| format!(" (TPM2: {t})"));
-    match sealing {
-        Sealing::Sealed => check("secrets", Level::Ok, format!("headless entries are sealed by systemd-creds{tpm}"), None),
-        Sealing::Plain(why) => check("secrets", Level::Ok, format!("plain owner-only files: systemd-creds is not usable ({why}){tpm}"), None),
-    }
+    let detail = match sealing {
+        Sealing::Sealed => format!("headless entries are sealed by systemd-creds{tpm}"),
+        Sealing::Dpapi(Scope::User) => "headless entries are protected by Windows DPAPI: only this account on this machine can open them".to_string(),
+        Sealing::Dpapi(Scope::Machine) => "headless entries are protected by Windows DPAPI for this machine: any account on it can open them, a copy elsewhere cannot".to_string(),
+        Sealing::Plain(why) => format!("plain owner-only files: systemd-creds is not usable ({why}){tpm}"),
+        Sealing::FilesOnly(why) => format!("plain owner-only files, protected only by their permissions ({why})"),
+    };
+    check("secrets", Level::Ok, detail, None)
 }
 
 pub fn evaluate(f: &Facts) -> Vec<Check> {
@@ -506,6 +514,13 @@ mod tests {
         assert_eq!((sealed.level, sealed.detail.as_str()), (Level::Ok, "headless entries are sealed by systemd-creds (TPM2: yes)"));
         let plain = secrets_check(&Sealing::Plain("systemd 255 is older than 256, which added --user".into()), None);
         assert!(plain.detail.starts_with("plain owner-only files: systemd-creds is not usable (systemd 255"));
+        use agentmux_srv_core::identity::secret_dpapi::Scope;
+        let user = secrets_check(&Sealing::Dpapi(Scope::User), None);
+        assert!(user.detail.starts_with("headless entries are protected by Windows DPAPI: only this account"), "{}", user.detail);
+        let machine = secrets_check(&Sealing::Dpapi(Scope::Machine), None);
+        assert!(machine.detail.contains("any account on it can open them"), "{}", machine.detail);
+        let files = secrets_check(&Sealing::FilesOnly("no sealing".into()), None);
+        assert_eq!((files.level, files.detail.as_str()), (Level::Ok, "plain owner-only files, protected only by their permissions (no sealing)"));
     }
 
     fn good() -> Facts {

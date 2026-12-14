@@ -428,6 +428,20 @@ pub fn use_file_store(dir: PathBuf) -> Result<(), String> {
         .map_err(|_| "the secret store was already chosen".to_string())
 }
 
+/// Seal the entries an older build left plain in the file store, with the way [`crate::identity::secret_sealing::enable`]
+/// chose; the Vault key's own entry is one of them. Where nothing is usable the store is left as it is. A failure leaves
+/// the entries where they were and is told to the start-up log. Called once at headless startup, right after `enable`.
+pub fn seal_plain_entries_at_startup() {
+    let Some(dir) = FILE_STORE.get() else { return };
+    if !crate::identity::secret_sealing::active() {
+        return;
+    }
+    match file::seal_plain(dir) {
+        Ok(sealed) => crate::identity::secret_sealing::note_migration(sealed, None),
+        Err(e) => crate::identity::secret_sealing::note_migration(0, Some(e)),
+    }
+}
+
 /// Where an isolated instance keeps its secrets: files under its own shared folder, or `None` only when it is not
 /// isolated (no `AGENTMUX_HOME_OVERRIDE`) or the keychain was asked for (`AGENTMUX_SECRET_STORE=keychain`, for a
 /// test of the keychain itself).
@@ -678,10 +692,14 @@ pub mod file {
     /// Write via a fresh `0600` temp file and a rename, so a reader never
     /// sees a partial secret and a crash never leaves one behind.
     pub(super) fn put(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
-        let path = path_for(dir, key);
-        // Sealed by systemd-creds where startup found it usable (headless srv); else the value itself.
-        let body = if secret_sealing::active() { secret_sealing::seal(&secret_sealing::SystemCreds, &name_of(key), secret)? } else { secret.as_bytes().to_vec() };
-        let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4().simple()));
+        // Sealed by the way startup found usable (headless srv: `systemd-creds`, or Windows DPAPI); else the value itself.
+        let body = secret_sealing::seal_active(&name_of(key), secret)?.unwrap_or_else(|| secret.as_bytes().to_vec());
+        write_body(dir, &path_for(dir, key), &body)
+    }
+
+    /// Write `body` to `path` through a fresh `0600` temp file and a rename.
+    fn write_body(dir: &Path, path: &Path, body: &[u8]) -> Result<(), String> {
+        let tmp = dir.join(format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4().simple()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -691,12 +709,78 @@ pub mod file {
         }
         let written = opts
             .open(&tmp)
-            .and_then(|mut f| f.write_all(&body).and_then(|()| f.sync_all()))
-            .and_then(|()| std::fs::rename(&tmp, &path));
+            .and_then(|mut f| f.write_all(body).and_then(|()| f.sync_all()))
+            .and_then(|()| std::fs::rename(&tmp, path));
         written.map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("secret store write failed: {e}")
         })
+    }
+
+    /// The start of the name of a file a write is still making.
+    const TEMP_PREFIX: &str = ".tmp-";
+
+    /// Seal what an older build left plain, with the way startup chose, and say how many were sealed. An entry is sealed
+    /// only when what was written opens back to the same value; any entry that cannot be sealed stays exactly as it was.
+    /// Only a file this store made (named by a SHA-256, as [`name_of`] makes it) is touched, never a temp file a write is
+    /// still making. Called once at startup, before anything else reads or writes a secret.
+    pub(super) fn seal_plain(dir: &Path) -> Result<usize, String> {
+        seal_plain_with(dir, &secret_sealing::seal_active, &|name, body| secret_sealing::open(&secret_sealing::SystemCreds, name, body))
+    }
+
+    /// What seals a plain value for a file name (`None`: no way is usable), and what opens a sealed file's bytes.
+    type Sealer<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Vec<u8>>, String>;
+    type Opener<'a> = &'a dyn Fn(&str, Vec<u8>) -> Result<Zeroizing<String>, String>;
+
+    /// [`seal_plain`] with the way to seal and to open in hand, so a test needs neither `systemd-creds` nor Windows.
+    pub(super) fn seal_plain_with(dir: &Path, seal: Sealer, open: Opener) -> Result<usize, String> {
+        let mut sealed = 0;
+        let mut first_error = None;
+        for entry in std::fs::read_dir(dir).map_err(|e| format!("secret store read failed: {e}"))?.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+            if !is_entry_name(&name) || !path.is_file() {
+                continue;
+            }
+            match seal_one(dir, &path, &name, seal, open) {
+                Ok(true) => sealed += 1,
+                Ok(false) => {}
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        match first_error {
+            Some(e) if sealed == 0 => Err(e),
+            Some(e) => {
+                tracing::warn!(error = %e, "secret store: some entries could not be sealed");
+                Ok(sealed)
+            }
+            None => Ok(sealed),
+        }
+    }
+
+    /// Whether `name` is one this store makes: 64 hex digits, the SHA-256 of an entry's key.
+    fn is_entry_name(name: &str) -> bool {
+        name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    /// Seals the file `path` if it is a plain entry; true when it did.
+    fn seal_one(dir: &Path, path: &Path, name: &str, seal: Sealer, open: Opener) -> Result<bool, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("secret store read failed: {e}"))?;
+        if bytes.is_empty() || secret_sealing::is_sealed(&bytes) {
+            return Ok(false);
+        }
+        let Ok(plain) = String::from_utf8(bytes) else { return Ok(false) };
+        let plain = Zeroizing::new(plain);
+        let Some(body) = seal(name, &plain)? else { return Ok(false) };
+        // What is about to replace the plain file must give the value back.
+        let back = open(name, body.clone())?;
+        if back.as_str() != plain.as_str() {
+            return Err("a sealed entry did not open back to its value; it stays as it was".to_string());
+        }
+        write_body(dir, path, &body)?;
+        Ok(true)
     }
 
     pub(super) fn get_optional(dir: &Path, key: &str) -> Result<Option<Zeroizing<String>>, String> {
@@ -719,6 +803,7 @@ pub mod file {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::{secret_dpapi, secret_sealing};
 
     #[test]
     fn a_write_over_an_entry_that_does_not_trust_this_build_replaces_it() {
@@ -837,6 +922,79 @@ mod tests {
             assert_eq!(name.len(), 64);
             assert!(name.bytes().all(|c| c.is_ascii_hexdigit()));
         }
+    }
+
+    /// What a test seals with: the fake DPAPI, so no `systemd-creds` and no Windows is needed.
+    fn fake_seal(name: &str, secret: &str) -> Result<Option<Vec<u8>>, String> {
+        secret_sealing::seal_dpapi(&secret_dpapi::fake::Fake::working(), secret_dpapi::Scope::User, name, secret).map(Some)
+    }
+
+    fn fake_open(name: &str, body: Vec<u8>) -> Result<Zeroizing<String>, String> {
+        secret_sealing::open_with(&secret_sealing::SystemCreds, &secret_dpapi::fake::Fake::working(), name, body)
+    }
+
+    fn plain_dir() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("secrets");
+        file::prepare_dir(&dir).unwrap();
+        (tmp, dir)
+    }
+
+    #[test]
+    fn startup_seals_every_plain_entry_the_vault_key_included_and_only_once() {
+        let (_tmp, dir) = plain_dir();
+        let root = account_key("vault-key");
+        std::fs::write(file::path_for(&dir, &root), b"0123abcd").unwrap();
+        std::fs::write(file::path_for(&dir, "muxbus:global"), b"plain-token").unwrap();
+
+        assert_eq!(file::seal_plain_with(&dir, &fake_seal, &fake_open).unwrap(), 2);
+        for (key, value) in [(root.as_str(), "0123abcd"), ("muxbus:global", "plain-token")] {
+            let body = std::fs::read(file::path_for(&dir, key)).unwrap();
+            assert!(body.starts_with(secret_sealing::DPAPI_MARKER), "{key} is sealed");
+            assert!(!String::from_utf8_lossy(&body).contains(value), "{key} holds no plain text");
+            let name = file::path_for(&dir, key).file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(fake_open(&name, body).unwrap().as_str(), value);
+        }
+        assert_eq!(file::seal_plain_with(&dir, &fake_seal, &fake_open).unwrap(), 0, "a sealed entry is not sealed again");
+    }
+
+    #[test]
+    fn startup_leaves_a_temp_file_and_a_file_this_store_did_not_make_alone() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(dir.join(".tmp-0123456789abcdef"), b"half a secret").unwrap();
+        std::fs::write(dir.join("README"), b"not an entry").unwrap();
+        assert_eq!(file::seal_plain_with(&dir, &fake_seal, &fake_open).unwrap(), 0);
+        assert_eq!(std::fs::read(dir.join(".tmp-0123456789abcdef")).unwrap(), b"half a secret");
+        assert_eq!(std::fs::read(dir.join("README")).unwrap(), b"not an entry");
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_sealed_stays_as_it_was_and_the_others_are_sealed() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        std::fs::write(file::path_for(&dir, "b"), b"value-b").unwrap();
+        let bad = file::path_for(&dir, "a").file_name().unwrap().to_string_lossy().into_owned();
+        let seal = |name: &str, secret: &str| if name == bad { Err("no key".to_string()) } else { fake_seal(name, secret) };
+        assert_eq!(file::seal_plain_with(&dir, &seal, &fake_open).unwrap(), 1);
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a", "left exactly as it was");
+        assert!(std::fs::read(file::path_for(&dir, "b")).unwrap().starts_with(secret_sealing::DPAPI_MARKER));
+    }
+
+    #[test]
+    fn a_sealed_value_that_does_not_open_back_is_never_written_over_the_plain_one() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        let wrong = |_: &str, _: Vec<u8>| Ok(Zeroizing::new("something else".to_string()));
+        assert!(file::seal_plain_with(&dir, &fake_seal, &wrong).is_err());
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a");
+    }
+
+    #[test]
+    fn with_no_way_to_seal_the_store_is_left_alone() {
+        let (_tmp, dir) = plain_dir();
+        std::fs::write(file::path_for(&dir, "a"), b"value-a").unwrap();
+        assert_eq!(file::seal_plain_with(&dir, &|_: &str, _: &str| Ok(None), &fake_open).unwrap(), 0);
+        assert_eq!(std::fs::read(file::path_for(&dir, "a")).unwrap(), b"value-a");
     }
 
     #[cfg(unix)]

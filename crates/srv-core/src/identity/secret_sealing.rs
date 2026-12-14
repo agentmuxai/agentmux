@@ -21,14 +21,19 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use agentmux_common::win32::NoWindow;
 use zeroize::Zeroizing;
 
+use super::secret_dpapi::{self, Dpapi, Scope, WindowsDpapi};
+
 /// The first line of a sealed file. A file without it is a plain entry (written before sealing, or where it was not usable).
 pub const MARKER: &[u8] = b"agentmux-sealed-v1\n";
+
+/// The first line of a file protected by Windows DPAPI ([`secret_dpapi`]), the Windows counterpart of [`MARKER`].
+pub const DPAPI_MARKER: &[u8] = b"agentmux-sealed-dpapi-v1\n";
 
 /// The first systemd that has `systemd-creds --user`.
 const MIN_SYSTEMD: u32 = 256;
@@ -133,10 +138,15 @@ fn parse_version(text: &str) -> Result<u32, String> {
 /// Whether sealing can be used on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sealing {
-    /// Entries written from now are sealed.
+    /// Entries written from now are sealed by `systemd-creds`.
     Sealed,
-    /// Entries stay plain `0600` files, and why.
+    /// Entries written from now are protected by Windows DPAPI, for this scope.
+    Dpapi(Scope),
+    /// Entries stay plain `0600` files, and why `systemd-creds` is not usable.
     Plain(String),
+    /// Entries stay plain files where this system has no sealing to use, and why: only the file's owner-only permissions
+    /// protect them.
+    FilesOnly(String),
 }
 
 impl Sealing {
@@ -144,7 +154,10 @@ impl Sealing {
     pub fn summary(&self) -> String {
         match self {
             Sealing::Sealed => "secrets: sealed by systemd-creds".to_string(),
+            Sealing::Dpapi(Scope::User) => "secrets: protected by Windows DPAPI (this account only)".to_string(),
+            Sealing::Dpapi(Scope::Machine) => "secrets: protected by Windows DPAPI (this machine: any account on it can open them)".to_string(),
             Sealing::Plain(why) => format!("secrets: plain files (systemd-creds not usable: {why})"),
+            Sealing::FilesOnly(why) => format!("secrets: plain files, protected only by their owner-only permissions ({why})"),
         }
     }
 }
@@ -170,28 +183,91 @@ pub fn probe(creds: &dyn Creds) -> Sealing {
     }
 }
 
-/// Whether the file store seals what it writes: set once at startup by [`enable`], never by a test.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// How the file store seals what it writes: set once at startup by [`enable`], never by a test.
+/// 0 not sealed, 1 `systemd-creds`, 2 Windows DPAPI for this account, 3 Windows DPAPI for this machine.
+static WAY: AtomicU8 = AtomicU8::new(0);
 
 /// What [`enable`] found, kept for the start-up log, which is not running yet when the store is chosen.
 static FOUND: std::sync::OnceLock<Sealing> = std::sync::OnceLock::new();
 
+/// What [`note_migration`] was told at startup, for the same log.
+static MIGRATED: AtomicUsize = AtomicUsize::new(0);
+static MIGRATION_PROBLEM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// What this machine can seal with: DPAPI on Windows, `systemd-creds` on Linux (the self-test is the gate), and on any
+/// other system, files only.
+pub fn probe_this_machine() -> Sealing {
+    if cfg!(windows) {
+        return match secret_dpapi::probe(&WindowsDpapi) {
+            Ok(scope) => Sealing::Dpapi(scope),
+            Err(why) => Sealing::FilesOnly(format!("Windows DPAPI is not usable: {why}")),
+        };
+    }
+    if cfg!(target_os = "linux") {
+        return probe(&SystemCreds);
+    }
+    Sealing::FilesOnly("this system has no sealing for files; its keychain is the protected store, chosen with --secret-store keychain".to_string())
+}
+
 /// Tries sealing on this machine and, where it works, seals what the file store writes from now on.
 pub fn enable() -> Sealing {
-    let sealing = probe(&SystemCreds);
-    ACTIVE.store(sealing == Sealing::Sealed, Ordering::Relaxed);
+    let sealing = probe_this_machine();
+    let way = match sealing {
+        Sealing::Sealed => 1,
+        Sealing::Dpapi(Scope::User) => 2,
+        Sealing::Dpapi(Scope::Machine) => 3,
+        Sealing::Plain(_) | Sealing::FilesOnly(_) => 0,
+    };
+    WAY.store(way, Ordering::Relaxed);
     let _ = FOUND.set(sealing.clone());
     sealing
 }
 
+/// Records what the startup pass that seals the entries older builds left plain did: how many it sealed, and the first
+/// reason one could not be.
+pub fn note_migration(sealed: usize, problem: Option<String>) {
+    MIGRATED.store(sealed, Ordering::Relaxed);
+    if let Some(problem) = problem {
+        let _ = MIGRATION_PROBLEM.set(problem);
+    }
+}
+
 /// The line for the start-up log: what [`enable`] found, or that sealing was not tried (not headless, or not the file store).
 pub fn summary() -> String {
-    FOUND.get().map_or_else(|| "secrets: sealing not used".to_string(), Sealing::summary)
+    let mut line = FOUND.get().map_or_else(|| "secrets: sealing not used".to_string(), Sealing::summary);
+    let sealed = MIGRATED.load(Ordering::Relaxed);
+    if sealed > 0 {
+        line.push_str(&format!("; {sealed} entries an older build left plain are sealed now"));
+    }
+    if let Some(problem) = MIGRATION_PROBLEM.get() {
+        line.push_str(&format!("; some entries could not be sealed and stay as they were: {problem}"));
+    }
+    line
 }
 
 /// Whether the file store seals what it writes.
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    WAY.load(Ordering::Relaxed) != 0
+}
+
+/// The bytes of a sealed file for `secret`, bound to `name`, by the way startup chose; `None` where the store writes the
+/// value as it is.
+pub fn seal_active(name: &str, secret: &str) -> Result<Option<Vec<u8>>, String> {
+    match WAY.load(Ordering::Relaxed) {
+        1 => seal(&SystemCreds, name, secret).map(Some),
+        2 => seal_dpapi(&WindowsDpapi, Scope::User, name, secret).map(Some),
+        3 => seal_dpapi(&WindowsDpapi, Scope::Machine, name, secret).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// The bytes of a file DPAPI protected for `secret`, bound to `name`.
+pub fn seal_dpapi(dpapi: &dyn Dpapi, scope: Scope, name: &str, secret: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let blob = dpapi.protect(name, secret.as_bytes(), scope).map_err(|e| format!("secret store write failed: could not protect the entry: {e}"))?;
+    let mut bytes = DPAPI_MARKER.to_vec();
+    bytes.extend_from_slice(base64::engine::general_purpose::STANDARD.encode(blob).as_bytes());
+    Ok(bytes)
 }
 
 /// The bytes of a sealed file for `secret`, bound to `name`.
@@ -205,14 +281,35 @@ pub fn seal(creds: &dyn Creds, name: &str, secret: &str) -> Result<Vec<u8>, Stri
 /// The value in a file's bytes: opened when sealed, as it is when plain. A sealed file that cannot be opened is an
 /// error, never read as plain text.
 pub fn open(creds: &dyn Creds, name: &str, bytes: Vec<u8>) -> Result<Zeroizing<String>, String> {
+    open_with(creds, &WindowsDpapi, name, bytes)
+}
+
+/// [`open`] with the DPAPI in hand too, so a test can open a file DPAPI protected without Windows.
+pub fn open_with(creds: &dyn Creds, dpapi: &dyn Dpapi, name: &str, bytes: Vec<u8>) -> Result<Zeroizing<String>, String> {
+    let utf8 = |plain: Vec<u8>| String::from_utf8(plain).map(Zeroizing::new).map_err(|_| "secret store read failed: the entry is not valid UTF-8".to_string());
+    if let Some(sealed) = bytes.strip_prefix(DPAPI_MARKER) {
+        use base64::Engine as _;
+        let blob = base64::engine::general_purpose::STANDARD
+            .decode(sealed)
+            .map_err(|_| "secret store read failed: the protected entry is damaged".to_string())?;
+        let plain = dpapi
+            .unprotect(name, &blob)
+            .map_err(|e| format!("secret store read failed: this entry is protected by Windows DPAPI and cannot be opened here: {e}"))?;
+        return utf8(plain.to_vec());
+    }
     let Some(sealed) = bytes.strip_prefix(MARKER) else {
-        return String::from_utf8(bytes).map(Zeroizing::new).map_err(|_| "secret store read failed: the entry is not valid UTF-8".to_string());
+        return utf8(bytes);
     };
     let sealed = std::str::from_utf8(sealed).map_err(|_| "secret store read failed: the sealed entry is damaged".to_string())?;
     let plain = creds
         .decrypt(name, sealed)
         .map_err(|e| format!("secret store read failed: this entry is sealed by systemd-creds and cannot be opened here: {e}"))?;
-    String::from_utf8(plain.to_vec()).map(Zeroizing::new).map_err(|_| "secret store read failed: the entry is not valid UTF-8".to_string())
+    utf8(plain.to_vec())
+}
+
+/// Whether a file's bytes are an entry a sealing way wrote, rather than a plain one.
+pub fn is_sealed(bytes: &[u8]) -> bool {
+    bytes.starts_with(MARKER) || bytes.starts_with(DPAPI_MARKER)
 }
 
 #[cfg(test)]
@@ -311,6 +408,53 @@ mod tests {
         let bytes = seal(&Fake::working(), "abc", "sk-secret-value").unwrap();
         let err = open(&Fake { fail_decrypt: true, ..Fake::working() }, "abc", bytes).unwrap_err();
         assert!(err.contains("sealed by systemd-creds") && !err.contains("sk-secret-value"), "{err}");
+    }
+
+    #[test]
+    fn the_summary_says_how_the_entries_are_kept_on_each_way() {
+        assert_eq!(Sealing::Dpapi(Scope::User).summary(), "secrets: protected by Windows DPAPI (this account only)");
+        assert!(Sealing::Dpapi(Scope::Machine).summary().contains("any account on it can open them"));
+        let files = Sealing::FilesOnly("no sealing".into()).summary();
+        assert!(files.contains("protected only by their owner-only permissions") && files.contains("no sealing"), "{files}");
+    }
+
+    #[test]
+    fn a_dpapi_file_opens_to_the_value_and_holds_no_plain_text() {
+        let fake = secret_dpapi::fake::Fake::working();
+        let bytes = seal_dpapi(&fake, Scope::User, "abc", "sk-secret-value").unwrap();
+        assert!(bytes.starts_with(DPAPI_MARKER) && is_sealed(&bytes));
+        assert!(!String::from_utf8_lossy(&bytes).contains("sk-secret-value"));
+        assert_eq!(open_with(&Fake::working(), &fake, "abc", bytes).unwrap().as_str(), "sk-secret-value");
+    }
+
+    #[test]
+    fn a_dpapi_file_copied_under_another_name_does_not_open() {
+        let fake = secret_dpapi::fake::Fake::working();
+        let bytes = seal_dpapi(&fake, Scope::User, "abc", "sk-secret-value").unwrap();
+        assert!(open_with(&Fake::working(), &fake, "other", bytes).is_err());
+    }
+
+    #[test]
+    fn a_dpapi_file_that_cannot_be_opened_is_an_error_and_never_read_as_plain_text() {
+        let bytes = seal_dpapi(&secret_dpapi::fake::Fake::working(), Scope::User, "abc", "sk-secret-value").unwrap();
+        let broken = secret_dpapi::fake::Fake { fail_unprotect: true, ..secret_dpapi::fake::Fake::working() };
+        let err = open_with(&Fake::working(), &broken, "abc", bytes).unwrap_err();
+        assert!(err.contains("Windows DPAPI") && !err.contains("sk-secret-value"), "{err}");
+    }
+
+    #[test]
+    fn a_plain_file_is_not_sealed_and_still_opens_beside_dpapi() {
+        assert!(!is_sealed(b"sk-plain-value"));
+        let fake = secret_dpapi::fake::Fake::working();
+        assert_eq!(open_with(&Fake::working(), &fake, "abc", b"sk-plain-value".to_vec()).unwrap().as_str(), "sk-plain-value");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_dpapi_file_on_another_system_is_an_error_naming_dpapi() {
+        let bytes = seal_dpapi(&secret_dpapi::fake::Fake::working(), Scope::User, "abc", "sk-secret-value").unwrap();
+        let err = open(&Fake::working(), "abc", bytes).unwrap_err();
+        assert!(err.contains("Windows DPAPI"), "{err}");
     }
 
     #[test]
