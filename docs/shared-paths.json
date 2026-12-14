@@ -313,6 +313,23 @@
       ]
     },
     {
+      "name": "Vault key backup and restore",
+      "paths": [
+        "secrets/",
+        "identity-store.db",
+        "agents/definitions/"
+      ],
+      "why": "A Vault key backup or restore on a headless host reads and writes the same shared secret store and checks the same shared identity store and definition environments the server uses (SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14).",
+      "gate": "Restore checks the candidate key against every sealed row in the channel's stores, the shared identity store, shared definition environments and the file store before writing the key; an unknown format version or a key fingerprint mismatch is refused.",
+      "lock": "Restore runs only with the channel's server stopped (the CLI checks its process record and refuses while it runs); a desktop restore takes the in-process Vault write lock across check and write; the key file is written via temp file and rename, owner-only.",
+      "users": [
+        "crates/srv/src/agentmux_cli/vault_key.rs",
+        "crates/srv/src/config.rs",
+        "crates/srv/src/open_cli.rs",
+        "crates/srv/src/vault_key_cli.rs"
+      ]
+    },
+    {
       "name": "Vault confirmation passphrase",
       "paths": [
         "vault-confirm.json",
