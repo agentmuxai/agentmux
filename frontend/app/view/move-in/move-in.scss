@@ -339,6 +339,8 @@
     margin-top: var(--space-3);
     padding-top: var(--space-2);
     border-top: 1px solid var(--border-color);
+    // A failed agent's reason and an undo note can carry a long folder path: break it rather than widen the panel.
+    overflow-wrap: anywhere;
 }
 
 .move-in-created,
@@ -370,4 +372,5 @@
     padding: var(--space-1) 0;
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
 }

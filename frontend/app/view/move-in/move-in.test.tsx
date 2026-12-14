@@ -180,6 +180,8 @@ describe("MoveInView dry run", () => {
         // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
         expect(scss).toContain("white-space: normal;");
         expect(scss).toContain("overflow-x: auto;");
+        // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
+        expect(scss).toContain("overflow-wrap: anywhere;");
     });
 
     it("imports the sessions and shows what the run did", async () => {
