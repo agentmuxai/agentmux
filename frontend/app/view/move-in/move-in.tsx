@@ -7,6 +7,7 @@
 //! the only thing written is the run's own plan under the AgentMux data directory.
 
 import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-registry";
+import { openAgentInNewTab } from "@/app/store/agent-runtime-live";
 import { authHeaders } from "@/app/store/auth-headers";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
@@ -129,6 +130,34 @@ type TeamState = { version: number; planId: string; updatedMs: number; agents: P
 /** An edit the person makes to the proposal: the chosen name, or whether the agent is approved. */
 type TeamEdit = { op: "name"; id: string; name: string } | { op: "include"; id: string; value: boolean };
 
+/** One agent the ready step made (§9.1, §14.1), as the plan's record keeps it. */
+type CreatedAgent = {
+    proposedId: string;
+    domainId: string;
+    domainName: string;
+    definitionId: string;
+    slug: string;
+    name: string;
+    provider: string;
+    workspace: string;
+    workspaceCreated: boolean;
+    instanceStubId: string | null;
+    sessions: DomainSession[];
+    createdMs: number;
+};
+
+/** An approved agent that was not made, and why. The others are still made. */
+type CreateFailure = { proposedId: string; name: string; reason: string };
+
+/** What the ready step made for the plan, and whether undo has run. */
+type ReadyState = { version: number; planId: string; createdMs: number; undoneMs: number | null; agents: CreatedAgent[] };
+
+/** What a create call did. */
+type CreateResult = { ready: ReadyState; created: CreatedAgent[]; failed: CreateFailure[] };
+
+/** What an undo removed, and what it left. */
+type UndoResult = { ready: ReadyState | null; removed: string[]; workspaces: string[]; notes: string[]; undone: boolean };
+
 /** The plan's team, built on first ask and then read back with the person's choices. */
 async function loadTeam(planId: string): Promise<TeamState> {
     const answer = await post<{ ok: true; team: TeamState }>("/api/v1/move-in/team", { planId });
@@ -184,12 +213,24 @@ async function importPlan(planId: string): Promise<ImportReport> {
     return answer.report;
 }
 
+/** Make the approved agents, one at a time, and say what was made and what was not. */
+async function createAgents(planId: string): Promise<CreateResult> {
+    const answer = await post<{ ok: true } & CreateResult>("/api/v1/move-in/create", { planId });
+    return { ready: answer.ready, created: answer.created, failed: answer.failed };
+}
+
+/** Remove what the ready step made, or only forget the record when the person keeps the agents. */
+async function undoMoveIn(planId: string, keepAgents: boolean): Promise<UndoResult> {
+    return post<{ ok: true } & UndoResult>("/api/v1/move-in/undo", { planId, keepAgents });
+}
+
 /** Show the last dry run and import when the pane opens after one. */
 async function restoreLast(
     setInventory: (value: Inventory) => void,
     setReport: (value: ImportReport) => void,
     setDomains: (value: DomainState) => void,
     setTeam: (value: TeamState) => void,
+    setReady: (value: ReadyState | null) => void,
 ): Promise<void> {
     try {
         const last = await post<{
@@ -198,11 +239,13 @@ async function restoreLast(
             ingest: ImportReport | null;
             domains: DomainState | null;
             team: TeamState | null;
+            ready: ReadyState | null;
         }>("/api/v1/move-in/status", {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
         if (last.domains) setDomains(last.domains);
         if (last.team) setTeam(last.team);
+        if (last.ready) setReady(last.ready);
     } catch {
         // No last run is not an error.
     }
@@ -318,6 +361,7 @@ function InventoryPanel(props: {
     ingesting: boolean;
     domains: ReturnType<typeof useDomains>;
     team: ReturnType<typeof useTeam>;
+    ready: ReturnType<typeof useReady>;
     onImport: () => void;
     onAgain: () => void;
 }): JSX.Element {
@@ -366,6 +410,9 @@ function InventoryPanel(props: {
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
             <DomainsPanel domains={props.domains} onEdited={() => props.team.setState(null)} />
             <TeamPanel team={props.team} />
+            <Show when={props.team.state() || props.ready.state()}>
+                <ReadyPanel team={props.team} ready={props.ready} />
+            </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
                 <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
@@ -473,6 +520,34 @@ function useTeam(planId: () => string, setError: (value: string | null) => void)
     return { state, setState, busy, build, edit };
 }
 
+/** The ready step's state and its calls: make the approved agents, open one, and the undo. */
+function useReady(planId: () => string, setError: (value: string | null) => void) {
+    const [state, setState] = createSignal<ReadyState | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    const [failed, setFailed] = createSignal<CreateFailure[]>([]);
+    const [confirming, setConfirming] = createSignal(false);
+    const [undoResult, setUndoResult] = createSignal<UndoResult | null>(null);
+    const make = async () => {
+        const answer = await settling(setBusy, setError, () => createAgents(planId()));
+        if (!answer) return;
+        setState(answer.ready);
+        setFailed(answer.failed);
+        setUndoResult(null);
+    };
+    const undo = async (keepAgents: boolean) => {
+        setConfirming(false);
+        const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents));
+        if (!answer) return;
+        setState(answer.ready);
+        setUndoResult(answer);
+    };
+    const open = async (agent: CreatedAgent) => {
+        const reason = await openAgentInNewTab({ agent_id: agent.definitionId, name: agent.name });
+        if (reason) setError(t("moveIn.ready.openFailed", { name: agent.name, reason }));
+    };
+    return { state, setState, busy, failed, confirming, setConfirming, undoResult, make, undo, open };
+}
+
 /** The panel's state and the calls it makes: the stores, the last run, and a new one. */
 function usePanel(ctx: PaneTabHostContext) {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
@@ -488,6 +563,7 @@ function usePanel(ctx: PaneTabHostContext) {
     const [report, setReport] = createSignal<ImportReport | null>(null);
     const domains = useDomains(() => inventory()?.planId ?? "", setError);
     const team = useTeam(() => inventory()?.planId ?? "", setError);
+    const ready = useReady(() => inventory()?.planId ?? "", setError);
 
     onMount(() => {
         void (async () => {
@@ -500,7 +576,7 @@ function usePanel(ctx: PaneTabHostContext) {
                 setError(String(e instanceof Error ? e.message : e));
             }
             // A panel opened after a dry run shows that run rather than an empty form.
-            await restoreLast(setInventory, setReport, domains.setState, team.setState);
+            await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState);
             setLoaded(true);
         })();
         ctx.setMeta({ "move-in:step": 1 }).catch(() => {});
@@ -527,6 +603,7 @@ function usePanel(ctx: PaneTabHostContext) {
         // A new plan has its own map; the old plan's ids are not this run's.
         domains.setState(null);
         team.setState(null);
+        ready.setState(null);
     };
 
     const importAll = async () => {
@@ -540,6 +617,7 @@ function usePanel(ctx: PaneTabHostContext) {
         setReport(null);
         domains.setState(null);
         team.setState(null);
+        ready.setState(null);
     };
 
     return {
@@ -559,6 +637,7 @@ function usePanel(ctx: PaneTabHostContext) {
         report,
         domains,
         team,
+        ready,
         toggle,
         addFolder,
         run,
@@ -758,9 +837,85 @@ function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
                             })}
                         </p>
                         <For each={state().agents}>{(agent) => <TeamRow agent={agent} onEdit={props.team.edit} />}</For>
-                        <p class="move-in-muted">{t("moveIn.team.createLater")}</p>
                     </>
                 )}
+            </Show>
+        </div>
+    );
+}
+
+/** The ready step (§14.1): make the approved agents, open one in a tab of its own, and undo what it made (§16). */
+function ReadyPanel(props: { team: ReturnType<typeof useTeam>; ready: ReturnType<typeof useReady> }): JSX.Element {
+    const approved = () => props.team.state()?.agents.filter((agent) => agent.included).length ?? 0;
+    const made = () => props.ready.state()?.agents ?? [];
+    const undone = () => props.ready.state()?.undoneMs != null;
+    return (
+        <div class="move-in-ready">
+            <h2>{t("moveIn.ready.title")}</h2>
+            <Show when={props.ready.undoResult()}>
+                {(result) => (
+                    <p class="move-in-muted">
+                        {result().undone
+                            ? t("moveIn.ready.removed", { agents: String(result().removed.length), folders: String(result().workspaces.length) })
+                            : t("moveIn.ready.notUndone")}
+                        <For each={result().notes}>{(note) => <span class="move-in-muted"> · {note}</span>}</For>
+                    </p>
+                )}
+            </Show>
+            <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
+                <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
+                <div class="move-in-actions">
+                    <Button tone="accent" pending="lock" disabled={props.ready.busy() || approved() === 0} onClick={props.ready.make}>
+                        {props.ready.busy() ? t("moveIn.ready.creating") : t("moveIn.ready.create", { count: String(approved()) })}
+                    </Button>
+                </div>
+                <Show when={props.ready.failed().length > 0}>
+                    <ul class="move-in-failures">
+                        <For each={props.ready.failed()}>
+                            {(failure) => <li>{t("moveIn.ready.failed", { name: failure.name, reason: failure.reason })}</li>}
+                        </For>
+                    </ul>
+                </Show>
+                <Show when={made().length > 0}>
+                    <p class="move-in-total">{t("moveIn.ready.count", { count: String(made().length) })}</p>
+                    <ul class="move-in-created">
+                        <For each={made()}>
+                            {(agent) => (
+                                <li>
+                                    <span class="move-in-created-name">{agent.name}</span>
+                                    <Tag tone="ok">{agent.provider}</Tag>
+                                    <Button disabled={props.ready.busy()} onClick={() => props.ready.open(agent)}>
+                                        {t("moveIn.ready.open")}
+                                    </Button>
+                                    <span class="move-in-path">{agent.workspace}</span>
+                                </li>
+                            )}
+                        </For>
+                    </ul>
+                    <Show
+                        when={props.ready.confirming()}
+                        fallback={
+                            <div class="move-in-actions">
+                                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)}>
+                                    {t("moveIn.ready.undo")}
+                                </Button>
+                            </div>
+                        }
+                    >
+                        <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
+                        <div class="move-in-actions">
+                            <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false)}>
+                                {t("moveIn.ready.undoRemove")}
+                            </Button>
+                            <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true)}>
+                                {t("moveIn.ready.undoKeep")}
+                            </Button>
+                            <Button tone="quiet" onClick={() => props.ready.setConfirming(false)}>
+                                {t("moveIn.ready.cancel")}
+                            </Button>
+                        </div>
+                    </Show>
+                </Show>
             </Show>
         </div>
     );
@@ -870,6 +1025,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                         ingesting={panel.ingesting()}
                         domains={panel.domains}
                         team={panel.team}
+                        ready={panel.ready}
                         onImport={() => void panel.importAll()}
                         onAgain={panel.reset}
                     />

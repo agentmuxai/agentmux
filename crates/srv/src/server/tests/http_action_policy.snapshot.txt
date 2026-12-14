@@ -182,6 +182,7 @@ POST /api/v1/host/shutdown	Plumbing
 POST /api/v1/host/upgrade_request	Plumbing
 POST /api/v1/host/vault	Plumbing
 POST /api/v1/host/widget_approval	Plumbing
+POST /api/v1/move-in/create	Always
 POST /api/v1/move-in/domains	Always
 POST /api/v1/move-in/domains/edit	Always
 POST /api/v1/move-in/ingest	Always
@@ -190,6 +191,7 @@ POST /api/v1/move-in/status	Never
 POST /api/v1/move-in/stores	Never
 POST /api/v1/move-in/team	Always
 POST /api/v1/move-in/team/edit	Always
+POST /api/v1/move-in/undo	Always
 POST /api/v1/muxspect/dock/clear	Always
 POST /api/v1/pane/open	Always
 POST /api/v1/pane/open_link	Handler

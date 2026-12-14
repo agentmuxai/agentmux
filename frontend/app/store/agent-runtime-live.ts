@@ -10,11 +10,13 @@ import { isSlowShow, isWorkspaceClosedFailure, revealFailureText, slowShowText }
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { reopenParkedWhereItWas, type ParkedReopenDeps } from "@/app/store/agent-parked";
-import { atoms, MOS, pushNotification, removeNotificationById } from "@/app/store/global";
+import { atoms, MOS, pushNotification, removeNotificationById, workspace } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { WorkspaceService } from "@/app/store/services";
+import { setActiveTab } from "@/app/store/tab-actions";
 import { isSharedFolderRefusal, OPEN_ASK_META } from "@/app/store/shared-folder-open";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createRoot } from "solid-js";
@@ -92,6 +94,30 @@ export async function openAgentInActiveTab(
         const message = e instanceof Error ? e.message : String(e);
         if (isSharedFolderRefusal(message)) return askInAPane(agent, message);
         console.warn(`[agent-runtime] opening ${agent.name} failed`, e);
+        return message;
+    } finally {
+        stopStartingNotice();
+    }
+}
+
+/** Open an agent in a tab of its own: a tab per agent, the agent starting in it. My Agents and the Swarm use
+ *  `openAgentInActiveTab`; this is for a caller arranging several agents (Move in's ready step), where each one
+ *  gets the tab the spec asks for. Resolves to why srv refused, as `openAgentInActiveTab` does. */
+export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
+    const ws = workspace();
+    if (!ws) return t("agentRuntime.noWindow");
+    noteOpenedByPerson(agent.agent_id);
+    const stopStartingNotice = noteStarting(agent.name, agent.agent_id);
+    try {
+        const tabId = await WorkspaceService.CreateTab(ws.oid, agent.name, false, false);
+        // Show the new tab before the open: a layout update for a tab whose model is not mounted yet is missed,
+        // which would leave the agent's pane created on the server and invisible here (see editor-open.ts).
+        await setActiveTab(tabId);
+        await RpcApi.AgentOpenCommand(TabRpcClient, { agent_id: agent.agent_id, tab_id: tabId, focus: true });
+        return undefined;
+    } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.warn(`[agent-runtime] opening ${agent.name} in a new tab failed`, e);
         return message;
     } finally {
         stopStartingNotice();
