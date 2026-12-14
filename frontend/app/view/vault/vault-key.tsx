@@ -1,13 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Back up and restore the Vault key
-// (docs/specs/SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md).
-//
-// Back up writes a passphrase-protected `.vaultkey` file holding only the Vault key; Restore checks a
-// backup against this machine's sealed data before writing the key into the same secret store entry.
-// Both are the person's, through the host; no agent can reach them, and nothing here offers or
-// performs a reset.
+// Back up and restore the Vault key (SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md): the person's,
+// through the host only; no agent reaches these and nothing here resets a key.
 
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 
