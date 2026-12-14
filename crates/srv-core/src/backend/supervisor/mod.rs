@@ -210,7 +210,7 @@ pub struct SupervisorState {
     pub history: Vec<SupervisorDecision>,
     // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(optional)]
+    #[ts(optional, as = "Option<bool>")]
     pub auto: bool,
     /// Continuations sent in this run: each doubles the wait before the next (`pacing::backed_off`). Reset when a person
     /// or another agent starts a turn.
