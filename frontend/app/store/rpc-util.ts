@@ -10,7 +10,7 @@ import { addWSCloseHandler, addWSReconnectHandler, globalWS, initGlobalWS, WSCon
 import { DefaultRouter, setDefaultRouter } from "./rpc-util-base";
 import { getApi } from "./global";
 import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } from "./srv-info";
-import { noteEventsDroppedMessage } from "./resync";
+import { noteEventsDroppedMessage, noteWSReconnected } from "./resync";
 import { expectOperatorProof, proveOperatorConnection } from "./operator-proof";
 import { RpcApi } from "./rpc-api";
 
@@ -54,6 +54,8 @@ function initWshrpc(tabId: string): WSControl {
         DefaultRouter.reannounceRoutes();
     });
     addWSReconnectHandler(mpsReconnectHandler);
+    // A reconnect may have missed object updates while the socket was closed; fetch what is in use.
+    addWSReconnectHandler(noteWSReconnected);
     return globalWS;
 }
 
