@@ -329,3 +329,16 @@ fn a_start_that_sealed_environments_and_tokens_rewrites_the_file_once() {
     assert!(compaction_marker_in(&store.conn.lock().unwrap(), ENV_MARKER_TABLE).unwrap() > 0, "the token pass's rewrite covers the environments");
     assert!(!rewrite_pending(&store.conn.lock().unwrap()).unwrap());
 }
+
+#[test]
+fn a_dreams_pass_is_held_when_the_agents_environment_cannot_be_opened() {
+    use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    put_unopenable(&store, "agent-1");
+    // The environment may hold the agent's own config folder: not read as "none", so not the machine's default sign-in.
+    match agent_dream_account(&store, "agent-1") {
+        DreamAccount::Unresolved(why) => assert!(why.contains("environment can't be read"), "{why}"),
+        other => panic!("expected the pass to be held, got {other:?}"),
+    }
+}

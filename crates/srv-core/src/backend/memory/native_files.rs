@@ -108,12 +108,15 @@ pub fn agent_claude_config_dir(mstore: &crate::backend::storage::store::Store, a
     if let Some(dir) = linked {
         return dir.to_string_lossy().into_owned();
     }
-    mstore
-        .agent_content_get(agent_id, "env")
-        .ok()
-        .flatten()
-        .map(|c| parse_claude_config_dir(&c.content))
-        .unwrap_or_default()
+    match mstore.agent_content_get(agent_id, "env") {
+        Ok(env) => env.map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default(),
+        Err(e) => {
+            // A sealed environment this process can't open: no override is known, so memory is looked up in the default
+            // config folder. Nothing is written by this lookup; the launch of the agent itself stops (`launch_env`).
+            tracing::warn!(agent_id, error = %e, "memory: the agent's environment can't be read; its config folder override is not applied");
+            String::new()
+        }
+    }
 }
 
 /// The account a Dreams pass of an agent's memory runs on.
@@ -149,7 +152,13 @@ pub fn agent_dream_account(mstore: &crate::backend::storage::store::Store, agent
                 .map(|d| d.to_string_lossy().into_owned())
         })
     });
-    let env_dir = mstore.agent_content_get(agent_id, "env").ok().flatten().map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default();
+    let env_dir = match mstore.agent_content_get(agent_id, "env") {
+        Ok(env) => env.map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default(),
+        // A sealed environment that can't be opened may hold the agent's own config override: the pass is held rather than run
+        // on the machine's default sign-in. An agent with a recorded account does not need the override.
+        Err(e) if bound.is_none() => return DreamAccount::Unresolved(format!("the agent's environment can't be read: {e}")),
+        Err(_) => String::new(),
+    };
     dream_account_from(bound, env_dir)
 }
 
