@@ -832,7 +832,7 @@ async fn complete(ctx: &FlowCtx, json: &serde_json::Value) -> OAuthStatus {
             }
         }
     }
-    let status = match finish(ctx, &oauth_tokens::KeychainSecrets, json).await {
+    let status = match finish(ctx, &oauth_tokens::ConnectorTokens, json).await {
         Ok(s) => s,
         Err(error) => return OAuthStatus::Failed { error },
     };

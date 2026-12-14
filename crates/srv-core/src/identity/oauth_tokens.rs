@@ -308,27 +308,131 @@ impl OAuthHttp for LiveHttp {
     }
 }
 
-/// Reads and writes of an account's keychain entry.
+/// Reads and writes of an account's connector tokens.
 pub trait TokenSecrets: Sync {
     fn get(&self, account_id: &str) -> impl Future<Output = Result<Option<Zeroizing<String>>, String>> + Send;
     fn put(&self, account_id: &str, value: &str) -> impl Future<Output = Result<(), String>> + Send;
+    /// Remove the account's tokens (the account is being deleted). The default does nothing.
+    fn delete(&self, _account_id: &str) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
 }
 
-/// [`TokenSecrets`] over `secret_store`, off the async workers (the keyring
-/// calls block).
-pub struct KeychainSecrets;
+/// The identity store (`shared/identity-store.db`) holding sealed connector tokens, attached once at
+/// startup. `None` in a test or a process with no store: the `secret_store` path is used as before.
+static CONNECTOR_STORE: OnceLock<Arc<Store>> = OnceLock::new();
 
-impl TokenSecrets for KeychainSecrets {
+/// Attach the identity store the sealed connector tokens live in. Called once at startup, before any
+/// connector reads a token.
+pub fn attach_store(store: Arc<Store>) {
+    let _ = CONNECTOR_STORE.set(store);
+}
+
+fn connector_store() -> Option<&'static Arc<Store>> {
+    CONNECTOR_STORE.get()
+}
+
+/// Delete an account's sealed connector token, when the identity store is attached. Blocking and
+/// best effort: account deletion must never be blocked by a token row. The `secret_store` copy is
+/// deleted by the caller, as before.
+pub fn delete_sealed_connector_token(account_id: &str) {
+    let Some(store) = connector_store() else { return };
+    if let Err(e) = store.connector_token_delete(account_id) {
+        tracing::warn!(account_id, error = %e, "identity.delete: the sealed connector token could not be removed");
+    }
+}
+
+/// Move every OAuth account's token out of `secret_store` into a sealed row, at startup: a token
+/// nobody reads still moves, and the same verified order as a read applies (seal, then delete the OS
+/// entry). Offline (the keychain and the store are blocking) and best effort: a failure leaves the OS
+/// entry where it was and the next read tries again. Returns how many moved.
+pub fn migrate_legacy_connector_tokens(identity_store: &Store) -> usize {
+    let Ok(accounts) = identity_store.identity_list(None) else { return 0 };
+    let mut moved = 0usize;
+    for account in accounts {
+        if account.kind != "oauth" || !matches!(account.secret_ref, SecretRef::Keychain { .. }) {
+            continue;
+        }
+        if identity_store.connector_token_load(&account.id).ok().flatten().is_some() {
+            continue;
+        }
+        let Ok(Some(value)) = crate::identity::secret_store::get_optional(&account.id) else { continue };
+        if identity_store.connector_token_save(&account.id, &value).unwrap_or(false) {
+            let _ = crate::identity::secret_store::delete(&account.id);
+            moved += 1;
+        }
+    }
+    moved
+}
+
+/// [`TokenSecrets`] over the sealed connector tokens in the identity store, moving an older
+/// `secret_store` entry on the first read. Off the async workers: the store and the keychain both
+/// block.
+pub struct ConnectorTokens;
+
+impl TokenSecrets for ConnectorTokens {
     async fn get(&self, account_id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        if let Some(store) = connector_store() {
+            let id = account_id.to_string();
+            let store = store.clone();
+            match tokio::task::spawn_blocking(move || store.connector_token_load(&id))
+                .await
+                .map_err(|e| format!("connector token task: {e}"))?
+            {
+                Ok(Some(value)) => return Ok(Some(Zeroizing::new(value))),
+                Ok(None) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        // An older account's blob is in `secret_store`: read it, seal it, and only then drop the OS entry.
         let id = account_id.to_string();
-        tokio::task::spawn_blocking(move || crate::identity::secret_store::get_optional(&id))
+        let legacy = tokio::task::spawn_blocking(move || crate::identity::secret_store::get_optional(&id))
+            .await
+            .map_err(|e| format!("keychain task: {e}"))??;
+        if let (Some(value), Some(store)) = (legacy.as_ref(), connector_store()) {
+            let (store, id, value) = (store.clone(), account_id.to_string(), value.to_string());
+            let sealed = tokio::task::spawn_blocking(move || store.connector_token_save(&id, &value))
+                .await
+                .map_err(|e| format!("connector token task: {e}"))?
+                .unwrap_or(false);
+            if sealed {
+                let id = account_id.to_string();
+                let _ = tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&id)).await;
+            }
+        }
+        Ok(legacy)
+    }
+
+    async fn put(&self, account_id: &str, value: &str) -> Result<(), String> {
+        if let Some(store) = connector_store() {
+            let (store, id, value) = (store.clone(), account_id.to_string(), value.to_string());
+            let sealed = tokio::task::spawn_blocking(move || store.connector_token_save(&id, &value))
+                .await
+                .map_err(|e| format!("connector token task: {e}"))?
+                .map_err(|e| e.to_string())?;
+            if sealed {
+                // The OS copy is stale now; a failure here costs nothing.
+                let id = account_id.to_string();
+                let _ = tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&id)).await;
+                return Ok(());
+            }
+        }
+        let (id, value) = (account_id.to_string(), Zeroizing::new(value.to_string()));
+        tokio::task::spawn_blocking(move || crate::identity::secret_store::put(&id, &value))
             .await
             .map_err(|e| format!("keychain task: {e}"))?
     }
 
-    async fn put(&self, account_id: &str, value: &str) -> Result<(), String> {
-        let (id, value) = (account_id.to_string(), Zeroizing::new(value.to_string()));
-        tokio::task::spawn_blocking(move || crate::identity::secret_store::put(&id, &value))
+    async fn delete(&self, account_id: &str) -> Result<(), String> {
+        if let Some(store) = connector_store() {
+            let (store, id) = (store.clone(), account_id.to_string());
+            tokio::task::spawn_blocking(move || store.connector_token_delete(&id))
+                .await
+                .map_err(|e| format!("connector token task: {e}"))?
+                .map_err(|e| e.to_string())?;
+        }
+        let id = account_id.to_string();
+        tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&id))
             .await
             .map_err(|e| format!("keychain task: {e}"))?
     }

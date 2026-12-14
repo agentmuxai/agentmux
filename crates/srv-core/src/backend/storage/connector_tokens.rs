@@ -121,3 +121,68 @@ impl Store {
         conn.query_row("SELECT COUNT(*) FROM db_connector_tokens", [], |r| r.get(0)).unwrap_or(0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::vault::seal;
+
+    fn store() -> Store {
+        let store = Store::open_in_memory().unwrap();
+        store.conn.lock().unwrap().execute_batch(SCHEMA).unwrap();
+        store
+    }
+
+    fn sealed_bytes(store: &Store, account_id: &str) -> Vec<u8> {
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT sealed FROM db_connector_tokens WHERE account_id = ?1", params![account_id], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_saved_token_reads_back_and_holds_no_plaintext() {
+        seal::use_test_key();
+        let store = store();
+        let blob = r#"{"access_token":"an-access-token","refresh_token":"a-refresh-token"}"#;
+        assert!(store.connector_token_save("acct-1", blob).unwrap(), "a readable key seals it");
+        assert!(
+            !sealed_bytes(&store, "acct-1").windows(7).any(|w| w == b"refresh"),
+            "the sealed bytes hold no plaintext"
+        );
+        assert_eq!(store.connector_token_load("acct-1").unwrap().as_deref(), Some(blob));
+        assert_eq!(store.sealed_connector_token_count(), 1);
+    }
+
+    #[test]
+    fn a_sealed_row_moved_to_another_account_does_not_open() {
+        seal::use_test_key();
+        let store = store();
+        store.connector_token_save("owner", r#"{"refresh_token":"r"}"#).unwrap();
+        // Read the bytes before taking the connection: both lock the same mutex.
+        let sealed = sealed_bytes(&store, "owner");
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_connector_tokens (account_id, sealed, updated_at) VALUES ('thief', ?1, 1)",
+                params![sealed],
+            )
+            .unwrap();
+        let err = store.connector_token_load("thief").unwrap_err().to_string();
+        assert!(err.contains("can't be opened") || err.contains("not open"), "{err}");
+    }
+
+    #[test]
+    fn deleting_removes_the_row() {
+        seal::use_test_key();
+        let store = store();
+        store.connector_token_save("acct-1", r#"{"refresh_token":"r"}"#).unwrap();
+        store.connector_token_delete("acct-1").unwrap();
+        assert!(store.connector_token_load("acct-1").unwrap().is_none());
+        assert_eq!(store.sealed_connector_token_count(), 0);
+    }
+}

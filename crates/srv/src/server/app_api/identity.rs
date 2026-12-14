@@ -276,7 +276,12 @@ async fn store_account(state: &AppState, account: &IdentityAccount, is_new: bool
 
 async fn delete_secret(account_id: &str) {
     let aid = account_id.to_string();
-    let _ = tokio::task::spawn_blocking(move || crate::identity::secret_store::delete(&aid)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::identity::secret_store::delete(&aid)?;
+        crate::identity::oauth_tokens::delete_sealed_connector_token(&aid);
+        Ok::<(), String>(())
+    })
+    .await;
 }
 
 /// Step 2/4: (re)point the agent's provider link at this account.
@@ -515,8 +520,8 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     // it is near expiry; a grant the provider dropped answers "Reconnect
     // needed" (and marks the account) rather than probing a dead token.
     if acct.kind == "oauth" && matches!(acct.secret_ref, crate::backend::storage::identities::SecretRef::Keychain { .. }) {
-        use crate::identity::oauth_tokens::{access_token_for, KeychainSecrets, LiveHttp};
-        let token = match access_token_for(&LiveHttp, &KeychainSecrets, &state.id_store, &state.identity_store, &acct, Some(&state.id_store)).await {
+        use crate::identity::oauth_tokens::{access_token_for, ConnectorTokens, LiveHttp};
+        let token = match access_token_for(&LiveHttp, &ConnectorTokens, &state.id_store, &state.identity_store, &acct, Some(&state.id_store)).await {
             Ok(t) => t,
             Err(e) => return Ok(IdentityAccountValidateResult {
                 valid: false,
