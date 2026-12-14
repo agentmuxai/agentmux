@@ -48,6 +48,8 @@ mod mem_supervisor;
 // Windows and Linux supervisors; macOS has no backend yet (§6.2).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod notify;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod old_appimages;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod old_versions;
 mod start_at_login;
@@ -185,7 +187,7 @@ fn main() {
     // Windows: the launcher keeps the handles CreateProcess gave it for srv and the host, so its
     // own access list matters as much as theirs. Linux and macOS have no such handle to take.
     #[cfg(windows)]
-    agentmux_common::process_hardening::deny_memory_access(false);
+    agentmux_common::process_hardening::deny_memory_access();
 
     // macOS: paint the splash FIRST, on the main thread, before any heavy work
     // — this is the whole reason the splash lives in the small fast launcher
@@ -527,6 +529,8 @@ fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_dir: &std::path::P
         agentmux_common::srv_binary::VERSION,
         data_dir,
     );
+    #[cfg(target_os = "linux")]
+    old_appimages::prune_when_healthy(agentmux_common::srv_binary::VERSION);
 }
 
 /// Show a modal error dialog before the launcher exits. Used for

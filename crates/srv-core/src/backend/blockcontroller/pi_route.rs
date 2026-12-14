@@ -6,7 +6,7 @@
 //! Pi takes a custom endpoint from `models.json` in `PI_CODING_AGENT_DIR`, which is the account's. So an agent on a route
 //! gets a folder of its own (`route_home`) with that file and a `settings.json`: the account's settings, with the route's
 //! model as the default and the only enabled one. Sessions stay where the account keeps them, so a conversation carries
-//! over to the route and back. The folder holds no sign-in. Checked on pi 1.8.0 through pi-acp 0.0.36 against a local
+//! over to the route and back. The folder holds no sign-in. Checked on pi 1.10.0 through pi-acp 0.0.36 against a local
 //! stand-in for the gateway.
 
 use crate::backend::model_gateway::launch::{PI_PROVIDER, ROUTE_FILE_VAR, ROUTE_MODEL_VAR};
@@ -57,22 +57,6 @@ pub(super) fn skip_version_check(env: &mut HashMap<String, String>) {
     env.entry("PI_SKIP_VERSION_CHECK".to_string()).or_insert_with(|| "1".to_string());
 }
 
-/// The line that gives a tool command the AWS profile (a brokered grant's name) without Pi's own environment holding it: Pi
-/// offers Amazon Bedrock, and makes it its default model, whenever `AWS_PROFILE` is set, so the profile is set per command
-/// (`shellCommandPrefix`) and not for the process.
-const PROFILE_LINE: &str = "export AWS_PROFILE=";
-
-/// `settings` (Pi's `settings.json`, if there is one) with `profile` set for every tool command Pi runs. A line this put in an
-/// earlier launch is replaced; a prefix the person set is kept after it.
-pub(super) fn with_aws_profile(settings: Option<&str>, profile: &str) -> String {
-    let mut settings = settings.and_then(|text| serde_json::from_str::<Value>(text).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let kept = settings["shellCommandPrefix"].as_str().unwrap_or("").lines().filter(|l| !l.starts_with(PROFILE_LINE)).collect::<Vec<_>>().join("\n");
-    let quoted = format!("'{}'", profile.replace('\'', "'\\''"));
-    let line = format!("{PROFILE_LINE}{quoted}");
-    settings["shellCommandPrefix"] = json!(if kept.trim().is_empty() { line } else { format!("{line}\n{kept}") });
-    settings.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,18 +89,6 @@ mod tests {
         assert_eq!(written["enabledModels"], json!(["agentmux/a/model"]));
         assert_eq!(written["sessionDir"], shared.path().join("sessions").to_string_lossy().as_ref());
         assert_eq!(std::fs::read_to_string(shared.path().join("settings.json")).unwrap(), account_settings, "the account's own is not written");
-    }
-
-    #[test]
-    fn the_aws_profile_goes_to_tool_commands_and_is_replaced_not_stacked() {
-        let first = with_aws_profile(Some(r#"{"theme":"mine","shellCommandPrefix":"export CI=1"}"#), "reader");
-        let v: Value = serde_json::from_str(&first).unwrap();
-        assert_eq!(v["theme"], "mine");
-        assert_eq!(v["shellCommandPrefix"], "export AWS_PROFILE='reader'\nexport CI=1");
-        let again: Value = serde_json::from_str(&with_aws_profile(Some(&first), "other")).unwrap();
-        assert_eq!(again["shellCommandPrefix"], "export AWS_PROFILE='other'\nexport CI=1");
-        let bare: Value = serde_json::from_str(&with_aws_profile(None, "a'b")).unwrap();
-        assert_eq!(bare["shellCommandPrefix"], "export AWS_PROFILE='a'\\''b'");
     }
 
     #[test]
