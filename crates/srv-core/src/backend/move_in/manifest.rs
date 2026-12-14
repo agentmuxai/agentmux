@@ -87,6 +87,11 @@ pub fn write(data_dir: &std::path::Path, manifest: &Manifest) -> Result<(), Stri
     plan::write_atomic(&dir.join(MANIFEST_JSON), &bytes).map_err(|e| format!("the undo manifest could not be written: {e}"))
 }
 
+#[derive(Deserialize)]
+struct VersionCheck {
+    version: u32,
+}
+
 /// Read the manifest, refusing one another version wrote.
 pub fn read(data_dir: &std::path::Path, plan_id: &str) -> Result<Option<Manifest>, String> {
     let path = path_of(data_dir, plan_id);
@@ -95,10 +100,15 @@ pub fn read(data_dir: &std::path::Path, plan_id: &str) -> Result<Option<Manifest
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("the undo manifest could not be read: {e}")),
     };
-    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("the undo manifest could not be read: {e}"))?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(format!("the undo manifest was written by another version ({}); this build reads {MANIFEST_VERSION}", manifest.version));
+    let version: VersionCheck = serde_json::from_str(&text)
+        .map_err(|e| format!("the undo manifest could not be read: {e}"))?;
+    if version.version != MANIFEST_VERSION {
+        return Err(format!(
+            "the undo manifest was written by another version ({}); this build reads {MANIFEST_VERSION}",
+            version.version
+        ));
     }
+    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("the undo manifest could not be read: {e}"))?;
     Ok(Some(manifest))
 }
 

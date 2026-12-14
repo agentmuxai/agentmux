@@ -148,6 +148,9 @@ fn scan_key_value_pairs(text: &str, found: &mut Vec<FoundSecret>) {
             continue;
         }
         let mut key_end_idx = idx;
+        while key_end_idx > 0 && matches!(chars[key_end_idx - 1].1, ' ' | '\t') {
+            key_end_idx -= 1;
+        }
         if key_end_idx > 0 && matches!(chars[key_end_idx - 1].1, '"' | '\'') {
             key_end_idx -= 1;
         }

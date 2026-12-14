@@ -69,6 +69,11 @@ pub struct Environment {
     pub board: Option<SeededBoard>,
 }
 
+#[derive(Deserialize)]
+struct VersionCheck {
+    version: u32,
+}
+
 pub fn new_environment(plan_id: &str, now_ms: i64) -> Environment {
     Environment { version: ENV_VERSION, plan_id: plan_id.to_string(), created_ms: now_ms, tabs: Vec::new(), board: None }
 }
@@ -105,10 +110,15 @@ pub fn read(data_dir: &Path, plan_id: &str) -> Result<Option<Environment>, Strin
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("the ready environment record could not be read: {e}")),
     };
-    let env: Environment = serde_json::from_str(&text).map_err(|e| format!("the ready environment record could not be read: {e}"))?;
-    if env.version != ENV_VERSION {
-        return Err(format!("the ready environment record was written by another version ({}); this build reads {ENV_VERSION}", env.version));
+    let version: VersionCheck = serde_json::from_str(&text)
+        .map_err(|e| format!("the ready environment record could not be read: {e}"))?;
+    if version.version != ENV_VERSION {
+        return Err(format!(
+            "the ready environment record was written by another version ({}); this build reads {ENV_VERSION}",
+            version.version
+        ));
     }
+    let env: Environment = serde_json::from_str(&text).map_err(|e| format!("the ready environment record could not be read: {e}"))?;
     Ok(Some(env))
 }
 

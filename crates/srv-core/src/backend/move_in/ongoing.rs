@@ -393,7 +393,11 @@ mod tests {
         assert!(!again.checked, "nothing changed, so the sources were not scanned again");
         // A new session file is picked up on the next check.
         let second = home.path().join(".claude/projects/-work-site/s2.jsonl");
-        std::fs::write(&second, CLAUDE_ONE.replace("\"s1\"", "\"s2\"")).unwrap();
+        std::fs::write(
+            &second,
+            CLAUDE_ONE.replace("\"s1\"", "\"s2\"").replace("why is it slow?", "why is it slow now?"),
+        )
+        .unwrap();
         let fresh = poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_002).unwrap();
         assert!(fresh.checked);
         assert_eq!(fresh.imported, 1);
