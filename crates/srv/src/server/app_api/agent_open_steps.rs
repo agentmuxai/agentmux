@@ -285,7 +285,12 @@ pub(super) fn launch_env(
     // Merge env vars from the definition's persisted env content blob (KEY=VALUE lines).
     // Provider/auth entries inserted above take precedence; definition-level vars
     // are merged after so they can extend (but not override) the auth env.
-    if let Ok(Some(env_blob)) = mstore.agent_content_get(&agent.id, "env") {
+    // An environment that can't be read (sealed with a Vault key this AgentMux does not have) stops the launch: an agent
+    // started without it would run against the provider's defaults instead of the endpoint and keys it was given.
+    let env_blob = mstore.agent_content_get(&agent.id, "env").map_err(|e| {
+        format!("{}'s environment can't be read: {e}. The agent is not started without it; restore the Vault key and open it again", agent.name)
+    })?;
+    if let Some(env_blob) = env_blob {
         // Read the way the My Agents editor shows it (`backend::agent_env`): comments
         // and lines without a valid `NAME=` are skipped, and a repeated name takes its last value.
         for (k, v) in crate::backend::agent_env::effective(&env_blob.content) {

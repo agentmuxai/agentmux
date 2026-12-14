@@ -60,6 +60,8 @@ use rusqlite::params;
 
 use super::agent_lan_keys::random_seed_bytes;
 use super::error::StoreError;
+use super::env_seal;
+use super::seal_boot::{boot_key, mark_compacted_in, rewrite_database, secure_delete, set_secure_delete, ENV_MARKER_TABLE};
 use super::store::Store;
 
 use crate::backend::vault::seal::{self, Parts};
@@ -146,49 +148,6 @@ fn columns_for(key: Option<&seal::Key>, uid: &str, token: &str) -> (String, Vec<
     }
 }
 
-/// A key may be made only while the Vault has no entries: one made over
-/// entries would leave every one of them unopenable. A count that cannot be
-/// read is not a licence to create one.
-fn may_create_vault_key(vault: &Store) -> bool {
-    vault.vault_count().map(|n| n == 0).unwrap_or(false)
-}
-
-/// Whether a Vault key may be made at startup, which must never wait on a
-/// person. The file store is a file write. The OS stores on Windows create a
-/// new item without asking. A Linux Secret Service can be locked and block the
-/// write on an unlock prompt, so there the key is left to a Vault operation and
-/// the tokens are sealed at the next start after it exists.
-///
-/// macOS is release builds only. The Keychain item is trusted by the build that
-/// wrote it, so a dev or unsigned build that made the key first would leave the
-/// installed (signed) app with "saved by a different build" when the person
-/// opens the Vault. The file store is the exception: it is that build's own
-/// file, so `task dev` is unaffected.
-fn may_make_key_at_boot() -> bool {
-    may_make_key_at_boot_for(
-        crate::identity::secret_store::backend_name(),
-        std::env::consts::OS,
-        !cfg!(debug_assertions),
-    )
-}
-
-/// The policy above as a pure function, so every target's answer is tested on
-/// any runner. `backend` is `secret_store::backend_name()`, `target_os` is
-/// `std::env::consts::OS`, and `release` is `!cfg!(debug_assertions)`.
-fn may_make_key_at_boot_for(backend: &str, target_os: &str, release: bool) -> bool {
-    if backend == "file" {
-        return true;
-    }
-    match target_os {
-        // Trusted by the build that wrote it, so a non-release build must wait
-        // for a Vault operation to make the key.
-        "macos" => release,
-        // A locked Secret Service can block the write on an unlock prompt.
-        "linux" => false,
-        _ => true,
-    }
-}
-
 /// When the rewrite that scrubs what SQLite held of a sealed token last
 /// finished (0 = not yet). A later start retries while it is 0.
 fn compaction_marker(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
@@ -213,38 +172,6 @@ fn mark_compacted(conn: &rusqlite::Connection) -> Result<(), StoreError> {
 /// plaintext is left.
 fn clear_compacted(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute("DELETE FROM db_agent_token_seal", [])?;
-    Ok(())
-}
-
-/// Rewrites the database so it holds nothing of the plaintext just cleared: `VACUUM` with
-/// `secure_delete` on rewrites the file, then a truncating checkpoint drops the WAL frames.
-///
-/// The checkpoint reports a busy connection in its first column instead of failing, so it is read
-/// as a query: a busy result means the WAL may still hold the value, and the pass is a failure.
-fn rewrite_database(conn: &rusqlite::Connection) -> Result<(), StoreError> {
-    conn.execute_batch("VACUUM;")?;
-    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-    if busy != 0 {
-        return Err(StoreError::Other(
-            "the WAL checkpoint is busy: another connection holds a read transaction".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// `secure_delete`'s value: 0 OFF, 1 ON, 2 FAST. A persistent setting, so a
-/// pass that turns it on puts the old value back.
-fn secure_delete(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
-    Ok(conn.query_row("PRAGMA secure_delete", [], |r| r.get(0))?)
-}
-
-fn set_secure_delete(conn: &rusqlite::Connection, value: i64) -> Result<(), StoreError> {
-    let value = match value {
-        2 => "FAST",
-        1 => "ON",
-        _ => "OFF",
-    };
-    conn.execute_batch(&format!("PRAGMA secure_delete={value};"))?;
     Ok(())
 }
 
@@ -361,35 +288,7 @@ impl Store {
         if plaintext_rows == 0 && sealed_rows == 0 {
             return Ok(0);
         }
-        let key = match seal::cached() {
-            Some(key) => Some(key),
-            None => match seal::key(false) {
-                Ok(key) => Some(key),
-                Err(missing) => {
-                    // A new key can't open a sealed row and is only made to
-                    // seal a plaintext one, only while the Vault is empty, and
-                    // only where that cannot wait on a person at startup.
-                    if plaintext_rows > 0 && may_create_vault_key(vault) && may_make_key_at_boot() {
-                        match seal::key(true) {
-                            Ok(key) => Some(key),
-                            Err(e) => {
-                                tracing::warn!(error = %e, "identity: the Vault key could not be made; agent tokens stay plaintext");
-                                None
-                            }
-                        }
-                    } else if plaintext_rows > 0 && may_create_vault_key(vault) {
-                        // A Linux keychain may be locked: making the key would
-                        // wait on a person at startup. A Vault operation makes
-                        // it, and the next start seals what is here.
-                        tracing::info!("identity: the Vault key is not made at startup here; agent tokens stay plaintext until a Vault operation makes it");
-                        None
-                    } else {
-                        tracing::warn!(error = %missing, "identity: the Vault key is unavailable; agent tokens stay as they are");
-                        None
-                    }
-                }
-            },
-        };
+        let key = boot_key(vault, plaintext_rows, sealed_rows, "agent tokens");
         self.seal_agent_tokens_with_key(key.as_ref())
     }
 
@@ -458,7 +357,10 @@ impl Store {
         }
         let sealed_total: i64 = conn.query_row("SELECT COUNT(*) FROM db_agent_tokens WHERE length(sealed) > 0", [], |r| r.get(0))?;
         let marker = compaction_marker(&conn)?;
-        if sealed_rows > 0 || (marker == 0 && sealed_total > 0) {
+        // The environment pass runs first and leaves its rewrite to this one while tokens exist, so a start that
+        // sealed both rewrites the file once.
+        let env_pending = env_seal::rewrite_pending(&conn)?;
+        if sealed_rows > 0 || (marker == 0 && sealed_total > 0) || env_pending {
             // The rows are sealed; overwrite what SQLite still holds of the
             // plaintext. VACUUM rewrites the file with secure_delete on, and a
             // truncating checkpoint drops the WAL frames that wrote it. The
@@ -476,8 +378,15 @@ impl Store {
             }
             if let Err(e) = set_secure_delete(&conn, 1).and_then(|()| rewrite_database(&conn)) {
                 tracing::warn!(error = %e, "identity: the agent tokens are sealed, but the database could not be rewritten; the next start retries");
-            } else if let Err(e) = mark_compacted(&conn) {
-                tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
+            } else {
+                if let Err(e) = mark_compacted(&conn) {
+                    tracing::warn!(error = %e, "identity: the database was rewritten but could not be marked; the next start rewrites it again");
+                }
+                if env_pending {
+                    if let Err(e) = mark_compacted_in(&conn, ENV_MARKER_TABLE) {
+                        tracing::warn!(error = %e, "identity: the database was rewritten but the environments could not be marked; the next start rewrites it again");
+                    }
+                }
             }
         }
         if changed_setting {
@@ -595,6 +504,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::super::seal_boot::{may_create_vault_key, may_make_key_at_boot_for};
     use super::*;
 
     fn object_store() -> Store {
