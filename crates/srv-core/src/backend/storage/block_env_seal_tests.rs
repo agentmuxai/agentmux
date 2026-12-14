@@ -131,9 +131,93 @@ fn the_boot_pass_seals_the_environment_of_blocks_stored_plain_and_does_nothing_t
 }
 
 #[test]
+fn a_raw_update_seals_for_the_row_it_is_stored_under_whatever_oid_the_value_says() {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    let mut block = block_with_env("blk-1");
+    store.insert(&mut block).unwrap();
+
+    // A replacement object with no oid, and one naming another pane: both are stored sealed, for blk-1.
+    for claimed in [None, Some("some-other-block")] {
+        let mut value = json!({ "otype": "block", "meta": { "view": "agent", "cmd:env": { "FOO": "replaced-secret-123" } } });
+        if let Some(oid) = claimed {
+            value["oid"] = json!(oid);
+        }
+        store.update_raw("block", "blk-1", &value).unwrap();
+        let data = stored(&store, "blk-1");
+        assert!(!contains(&data, "replaced-secret-123"), "stored sealed ({claimed:?})");
+        assert!(contains(&data, PREFIX));
+        let raw = store.get_raw("block", "blk-1").unwrap().unwrap();
+        assert_eq!(raw["meta"]["cmd:env"]["FOO"], "replaced-secret-123", "read back plain ({claimed:?})");
+        let typed: Block = store.must_get("blk-1").unwrap();
+        assert_eq!(typed.oid, "blk-1");
+        assert_eq!(env_of_block(&typed)["FOO"], "replaced-secret-123");
+    }
+}
+
+#[test]
+fn a_raw_read_opens_with_the_row_id_not_the_one_in_the_stored_value() {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    let key = seal::cached().unwrap();
+    let cell = seal_one(&key, "blk-1", "FOO", SECRET).unwrap();
+    // A row whose stored value carries no oid (or another one): the row id decides.
+    let data = serde_json::to_vec(&json!({ "otype": "block", "version": 1, "meta": { "cmd:env": { "FOO": cell } } })).unwrap();
+    store.conn.lock().unwrap().execute("INSERT INTO db_block (oid, version, data) VALUES ('blk-1', 1, ?1)", params![data]).unwrap();
+    let raw = store.get_raw("block", "blk-1").unwrap().unwrap();
+    assert_eq!(raw["meta"]["cmd:env"]["FOO"], SECRET);
+}
+
+#[test]
+fn the_json_string_form_of_cmd_env_is_sealed_and_kept_a_string() {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    let mut block = Block { oid: "blk-1".to_string(), ..Default::default() };
+    block.meta.insert("cmd:env".to_string(), json!(format!("{{\"ANTHROPIC_AUTH_TOKEN\":\"{SECRET}\"}}")));
+    store.insert(&mut block).unwrap();
+
+    let data = stored(&store, "blk-1");
+    assert!(!contains(&data, SECRET) && contains(&data, PREFIX));
+    let read: Block = store.must_get("blk-1").unwrap();
+    let text = read.meta.get("cmd:env").and_then(|v| v.as_str()).expect("still a string");
+    let parsed: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(parsed["ANTHROPIC_AUTH_TOKEN"], SECRET);
+}
+
+#[test]
+fn a_block_holding_a_sealed_and_a_plain_value_is_still_sealed_by_the_boot_pass() {
+    seal::use_test_key();
+    let store = Store::open_in_memory().unwrap();
+    let key = seal::cached().unwrap();
+    let sealed_before = seal_one(&key, "blk-mixed", "OLD", "old-secret-value").unwrap();
+    let data = serde_json::to_vec(&json!({
+        "oid": "blk-mixed", "otype": "block", "version": 1, "meta": { "cmd:env": { "OLD": sealed_before.clone(), "NEW": SECRET } }
+    }))
+    .unwrap();
+    store.conn.lock().unwrap().execute("INSERT INTO db_block (oid, version, data) VALUES ('blk-mixed', 1, ?1)", params![data]).unwrap();
+    let vault = identity_store();
+    assert_eq!(store.seal_agent_envs(&vault).unwrap(), 1);
+    let data = stored(&store, "blk-mixed");
+    assert!(!contains(&data, SECRET), "the plain value is sealed");
+    assert!(contains(&data, &sealed_before), "the one sealed earlier is untouched");
+}
+
+#[test]
+fn a_value_sealed_for_another_pane_is_named_as_unopened() {
+    seal::use_test_key();
+    let key = seal::cached().unwrap();
+    let foreign = seal_one(&key, "other-block", "FOO", SECRET).unwrap();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("cmd:env".to_string(), json!({ "A": "plain", "FOO": foreign }));
+    assert_eq!(unopened_var(&meta).as_deref(), Some("FOO"));
+    meta.insert("cmd:env".to_string(), json!({ "A": "plain" }));
+    assert_eq!(unopened_var(&meta), None);
+}
+
+#[test]
 fn another_kind_of_object_is_never_touched() {
     seal::use_test_key();
     let mut value = json!({ "oid": "t-1", "otype": "tab", "meta": { "cmd:env": { "FOO": "bar" } } });
-    assert_eq!(seal_value("tab", &mut value), 0);
+    assert_eq!(seal_value("tab", "t-1", &mut value), 0);
     assert_eq!(value["meta"]["cmd:env"]["FOO"], "bar");
 }

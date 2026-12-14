@@ -60,9 +60,22 @@ fn open_one(key: &seal::Key, oid: &str, name: &str, cell: &str) -> Result<String
     parts.get("v").map(str::to_string).ok_or_else(|| format!("the sealed value of {name} holds no text"))
 }
 
-/// The block's `meta.cmd:env` object, if it has one.
-fn env_of(block: &mut Value) -> Option<&mut Map<String, Value>> {
-    block.get_mut("meta")?.get_mut(ENV_KEY)?.as_object_mut()
+/// Runs `f` on the block's `meta.cmd:env` as a map of values, if it has one. `cmd:env` is an object, or a JSON string
+/// encoding one (`blockcontroller::meta_string_map` reads both): a string form is parsed, `f` runs on it, and it is
+/// written back as a string, so the shape the writer chose is kept. Anything else is left alone.
+fn with_env<R>(block: &mut Value, f: impl FnOnce(&mut Map<String, Value>) -> R) -> Option<R> {
+    match block.get_mut("meta")?.get_mut(ENV_KEY)? {
+        Value::Object(map) => Some(f(map)),
+        Value::String(text) => {
+            let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(text) else {
+                return None;
+            };
+            let result = f(&mut map);
+            *text = Value::Object(map).to_string();
+            Some(result)
+        }
+        _ => None,
+    }
 }
 
 /// Whether serialised block `data` may hold an environment (a cheap test before any parsing).
@@ -77,79 +90,70 @@ pub(crate) fn holds_sealed(data: &[u8]) -> bool {
 
 /// Seals every plain non-empty value of a block's `cmd:env` in `value` (the block as JSON), in place, when this
 /// process holds the Vault key; else leaves it as it is. Returns how many it sealed. Only blocks.
-pub(crate) fn seal_value(otype: &str, value: &mut Value) -> usize {
-    if otype != OTYPE_BLOCK {
+///
+/// `oid` is the id the block is stored under, never the `oid` the value says: a value written under another id, or
+/// with none, is sealed (and opened) for the row it lands in.
+pub(crate) fn seal_value(otype: &str, oid: &str, value: &mut Value) -> usize {
+    if otype != OTYPE_BLOCK || oid.is_empty() {
         return 0;
     }
-    let oid = value.get("oid").and_then(Value::as_str).unwrap_or("").to_string();
-    if oid.is_empty() {
-        return 0;
-    }
-    let Some(env) = env_of(value) else {
-        return 0;
-    };
-    if !env.values().any(|v| v.as_str().is_some_and(|s| !s.is_empty() && !is_sealed(s))) {
+    if plain_in(value) == 0 {
         return 0;
     }
     let Some(key) = seal::cached() else {
+        // Left plain until the boot pass; the plain text is in the row meanwhile, so say so.
+        tracing::warn!(oid, "identity: a pane environment could not be sealed: the Vault key is not held yet; it is stored as it is until the next start");
         return 0;
     };
-    let mut sealed = 0;
-    for (name, v) in env.iter_mut() {
-        let Value::String(text) = v else { continue };
-        if text.is_empty() || is_sealed(text) {
-            continue;
-        }
-        match seal_one(&key, &oid, name, text) {
-            Ok(cell) => {
-                *text = cell;
-                sealed += 1;
-            }
-            Err(e) => tracing::warn!(oid, name = name.as_str(), error = %e, "identity: a pane environment value could not be sealed; it is stored as it is"),
-        }
-    }
-    sealed
+    seal_value_with(&key, otype, oid, value)
 }
 
 /// Opens every sealed value of a block's `cmd:env` in `value`, in place. A value the key can't open stays as it
-/// was stored. Only blocks.
-pub(crate) fn open_value(otype: &str, value: &mut Value) {
-    if otype != OTYPE_BLOCK {
+/// was stored. Only blocks. `oid` as for [`seal_value`].
+pub(crate) fn open_value(otype: &str, oid: &str, value: &mut Value) {
+    if otype != OTYPE_BLOCK || !holds_sealed_value(value) {
         return;
     }
-    let oid = value.get("oid").and_then(Value::as_str).unwrap_or("").to_string();
-    let Some(env) = env_of(value) else {
-        return;
-    };
-    if !env.values().any(|v| v.as_str().is_some_and(is_sealed)) {
-        return;
-    }
-    let key = seal::cached();
-    for (name, v) in env.iter_mut() {
-        let Value::String(text) = v else { continue };
-        if !is_sealed(text) {
-            continue;
-        }
-        let opened = match &key {
-            Some(key) => open_one(key, &oid, name, text),
-            None => Err("the Vault key is not available".to_string()),
-        };
-        match opened {
-            Ok(plain) => *text = plain,
-            Err(e) => tracing::warn!(oid, name = name.as_str(), error = %e, "identity: a sealed pane environment value can't be opened here; it is returned as stored"),
-        }
+    match seal::cached() {
+        Some(key) => open_value_with(&key, oid, value),
+        None => tracing::warn!(oid, "identity: a sealed pane environment can't be opened here: the Vault key is not available; it is returned as stored"),
     }
 }
 
-/// `data` (a block's stored JSON) with its sealed values opened, or `None` when it holds none.
+/// `data` (a block's stored JSON) with its sealed values opened, or `None` when it holds none. The object being
+/// read has no row id to hand, so its own `oid` is used: every write path seals with the id the row is stored under.
 pub(crate) fn opened_bytes(data: &[u8]) -> Option<Result<Value, serde_json::Error>> {
     if !holds_sealed(data) {
         return None;
     }
     Some(serde_json::from_slice::<Value>(data).map(|mut v| {
-        open_value(OTYPE_BLOCK, &mut v);
+        let oid = v.get("oid").and_then(Value::as_str).unwrap_or("").to_string();
+        open_value(OTYPE_BLOCK, &oid, &mut v);
         v
     }))
+}
+
+/// How many plain non-empty values the block `value` holds in `cmd:env`.
+fn plain_in(value: &mut Value) -> usize {
+    with_env(value, |env| env.values().filter(|v| v.as_str().is_some_and(|s| !s.is_empty() && !is_sealed(s))).count()).unwrap_or(0)
+}
+
+/// Whether the block `value` holds a sealed value in `cmd:env`.
+fn holds_sealed_value(value: &mut Value) -> bool {
+    with_env(value, |env| env.values().any(|v| v.as_str().is_some_and(is_sealed))).unwrap_or(false)
+}
+
+/// The name of the first variable of `meta`'s `cmd:env` whose value is still sealed (so it could not be opened here), if any.
+/// The pane's process must not be started with it: it would get the ciphertext in place of the value.
+pub(crate) fn unopened_var(meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+    let env = meta.get(ENV_KEY)?;
+    let mut block = serde_json::json!({ "meta": { ENV_KEY: env } });
+    with_env(&mut block, |env| env.iter().filter(|(_, v)| v.as_str().is_some_and(is_sealed)).map(|(k, _)| k.clone()).min()).flatten()
+}
+
+/// Whether `value` (a `cmd:env` value) is a sealed one that was not opened.
+pub(crate) fn is_unopened(value: &str) -> bool {
+    is_sealed(value)
 }
 
 /// How many plain non-empty values the block JSON in `data` holds in `cmd:env`.
@@ -160,7 +164,7 @@ fn plain_values(data: &[u8]) -> usize {
     let Ok(mut block) = serde_json::from_slice::<Value>(data) else {
         return 0;
     };
-    env_of(&mut block).map(|env| env.values().filter(|v| v.as_str().is_some_and(|s| !s.is_empty() && !is_sealed(s))).count()).unwrap_or(0)
+    plain_in(&mut block)
 }
 
 impl Store {
@@ -191,7 +195,9 @@ impl Store {
                 continue;
             }
             let Ok(mut block) = serde_json::from_slice::<Value>(&data) else { continue };
-            let original = block.clone();
+            // What the block must open back to: a value sealed earlier opens too, so a block holding both is checked fairly.
+            let mut original = block.clone();
+            open_value_with(key, &oid, &mut original);
             if seal_value_with(key, OTYPE_BLOCK, &oid, &mut block) == 0 {
                 continue;
             }
@@ -212,41 +218,45 @@ impl Store {
     }
 }
 
-/// [`seal_value`] with the key and the block's oid given, for the boot pass.
+/// [`seal_value`] with the key given (the boot pass, which holds it).
 fn seal_value_with(key: &seal::Key, otype: &str, oid: &str, value: &mut Value) -> usize {
     if otype != OTYPE_BLOCK {
         return 0;
     }
-    let Some(env) = env_of(value) else {
-        return 0;
-    };
-    let mut sealed = 0;
-    for (name, v) in env.iter_mut() {
-        let Value::String(text) = v else { continue };
-        if text.is_empty() || is_sealed(text) {
-            continue;
-        }
-        if let Ok(cell) = seal_one(key, oid, name, text) {
-            *text = cell;
-            sealed += 1;
-        }
-    }
-    sealed
-}
-
-/// [`open_value`] with the key given.
-fn open_value_with(key: &seal::Key, oid: &str, value: &mut Value) {
-    let Some(env) = env_of(value) else {
-        return;
-    };
-    for (name, v) in env.iter_mut() {
-        let Value::String(text) = v else { continue };
-        if is_sealed(text) {
-            if let Ok(plain) = open_one(key, oid, name, text) {
-                *text = plain;
+    with_env(value, |env| {
+        let mut sealed = 0;
+        for (name, v) in env.iter_mut() {
+            let Value::String(text) = v else { continue };
+            if text.is_empty() || is_sealed(text) {
+                continue;
+            }
+            match seal_one(key, oid, name, text) {
+                Ok(cell) => {
+                    *text = cell;
+                    sealed += 1;
+                }
+                Err(e) => tracing::warn!(oid, name = name.as_str(), error = %e, "identity: a pane environment value could not be sealed; it is stored as it is"),
             }
         }
-    }
+        sealed
+    })
+    .unwrap_or(0)
+}
+
+/// [`open_value`] with the key given. A value that does not open stays as stored.
+fn open_value_with(key: &seal::Key, oid: &str, value: &mut Value) {
+    with_env(value, |env| {
+        for (name, v) in env.iter_mut() {
+            let Value::String(text) = v else { continue };
+            if !is_sealed(text) {
+                continue;
+            }
+            match open_one(key, oid, name, text) {
+                Ok(plain) => *text = plain,
+                Err(e) => tracing::warn!(oid, name = name.as_str(), error = %e, "identity: a sealed pane environment value can't be opened here; it is returned as stored"),
+            }
+        }
+    });
 }
 
 #[cfg(test)]

@@ -77,16 +77,25 @@ the pane keeps for as long as it exists. That copy is sealed too, in the object 
 2. **Nothing that reads or writes a block changes.** Values are plain in memory, in events and on the wire; they are sealed
    when the block is written and opened when it is read. A write made before this process holds the key stays plain and the
    boot pass seals it.
-3. **A value the key can't open is returned as stored**, never blank, so a block written back keeps it. Such a value reaches
-   a process as text that is not the secret; the agent's launch itself stops first when its definition environment can't be
-   read (section 3, point 8).
+3. **A value the key can't open is returned as stored**, never blank, so a block written back keeps it. It never reaches a
+   process: the readers that build a process's environment (`meta_string_map`, so `cmd_env_of` and the agent controllers)
+   skip it, and every start that reads the pane's environment (`resync_controller`, an agent message, `agent.send`) is refused
+   first, naming the pane, the variable and the Vault key (`blockcontroller::refuse_sealed_env`). The agent's launch itself
+   stops first when its definition environment can't be read (section 3, point 8).
+   The row id is the argument of `get_raw`/`update_raw` (and the object's own id on a typed write), never an `oid` inside the
+   value; a raw update stores the value with that id.
 4. **The boot pass seals the blocks already stored.** It runs with the agent environments (same key policy, same
    "no new Vault key while sealed data exists" guard, which counts sealed panes too), seals each block after opening the sealed
    copy back and comparing it, replaces the row only if it still holds the data that was read, makes no version change, and
    shares the one `VACUUM` and WAL checkpoint of the start.
-5. A `cmd:env` held as a JSON string (an older shape the readers still accept) is not sealed.
+5. A `cmd:env` held as a JSON string (a shape the readers accept) is sealed the same way and stays a string. No writer in the
+   tree stores that shape today (the writers are object-shaped: `agent_open_steps.rs`, `account_episodes/switch.rs`,
+   `identity/foreign_dir.rs`); it is handled so a block from elsewhere does not keep plain text.
 
 ## 4. What this does not protect
+
+- No rollback: an older build reads a sealed pane value as the sealed text and starts the pane with that text as the
+  variable's value; downgrading after this change leaves the panes' sealed values unreadable there.
 
 - A process running as the person can read the Vault key and the database, exactly as it can reach the Vault.
 - While a row is one the pass could not seal (no key made at startup: a Linux keychain with no Vault key yet, a macOS

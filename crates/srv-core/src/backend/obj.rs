@@ -553,7 +553,7 @@ pub fn mux_obj_to_json<T: StoreObj>(obj: &T) -> Result<Vec<u8>, serde_json::Erro
         m.insert("otype".to_string(), serde_json::Value::String(T::get_otype().to_string()));
     }
     // A pane's environment is stored sealed (`storage/block_env_seal.rs`); the object in memory stays plain.
-    crate::backend::storage::block_env_seal::seal_value(T::get_otype(), &mut map);
+    crate::backend::storage::block_env_seal::seal_value(T::get_otype(), obj.get_oid(), &mut map);
     serde_json::to_vec(&map)
 }
 
