@@ -222,6 +222,14 @@ pub fn env_for_key_route(token: &str, local_url: &str) -> Vec<(String, String)> 
     ]
 }
 
+/// The model of the route as the harness lists it in its own menu, for a harness that keeps the model a session began with
+/// and does not take the route's from its config on resuming it: Pi lists the route's provider as `agentmux/<model>`. A
+/// session that began before the agent was on the route is moved to it with this (`acp_spawn::move_to_choice`). `None` for a
+/// harness whose route model is its only one.
+pub(crate) fn route_model_in_menu(provider: &str, model: &str) -> Option<String> {
+    (provider == "pi").then(|| format!("{PI_PROVIDER}/{model}"))
+}
+
 /// The block meta key the pane, its footer and its header read for the model the agent really runs: the route's
 /// and the model's names, or absent on the harness's own sign-in. Without it they show the harness's nominal model
 /// (the alias the pane was configured with), which on a route is not what answers.
@@ -312,6 +320,14 @@ fn merge_route_env(env_vars: &mut HashMap<String, String>, route: &Route, model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pi_lists_the_routes_model_under_the_routes_provider_and_no_other_harness_needs_a_switch() {
+        assert_eq!(route_model_in_menu("pi", "a/model").as_deref(), Some("agentmux/a/model"));
+        for other in ["claude", "codex", "grok", "hermes", "opencode"] {
+            assert_eq!(route_model_in_menu(other, "a/model"), None, "{other}");
+        }
+    }
 
     #[test]
     fn only_a_codex_agent_in_a_container_on_a_route_is_refused() {
