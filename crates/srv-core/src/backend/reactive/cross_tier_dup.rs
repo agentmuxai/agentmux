@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 
+use super::types::{InjectionRequest, InjectionResponse};
+
 /// How long a delivered message is remembered: the relay's retry lands within this.
 pub const WINDOW_MS: u64 = 120_000;
 
@@ -79,6 +81,34 @@ pub fn note_delivered(target: &str, source: &str, tier: &str, text: &str, now_ms
         }
     }
     kept.insert(key_of(target, source, text), Seen { tier, at: now_ms });
+}
+
+/// Whether a message carries files: the words alone then do not say a copy of it is the same message.
+pub fn carries_files(req: &InjectionRequest) -> bool {
+    req.files.as_ref().is_some_and(|f| !f.is_empty()) || req.files_delivery.is_some()
+}
+
+/// The answer for the other network tier's copy of a message already delivered (the relay's retry of a LAN message whose answer
+/// was late), which is not delivered again: the sender is told it was delivered, which it was (this module). Keyed by the
+/// resolved pane, not the name, and never for a message that carries files. `None` for every other message.
+pub fn duplicate_response(req: &InjectionRequest, sanitized: &str, request_id: &str, block_id: &str, now: u64) -> Option<InjectionResponse> {
+    let source = req.source_agent.as_deref().unwrap_or("");
+    let tier = req.delivery_tier.as_deref().unwrap_or("host");
+    if carries_files(req) || !super::cross_tier_dup::is_cross_tier_duplicate(block_id, source, tier, sanitized, now) {
+        return None;
+    }
+    tracing::info!(target = %req.target_agent, source = %source, tier, "a copy of a message the other network tier delivered: not delivered again");
+    Some(InjectionResponse {
+        deferred: None,
+        success: true,
+        request_id: request_id.to_string(),
+        block_id: Some(block_id.to_string()),
+        error: None,
+        timestamp: now,
+        effective_tier: None,
+        requires_stop: None,
+        channel_verified: req.channel_verified,
+    })
 }
 
 #[cfg(test)]
