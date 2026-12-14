@@ -235,6 +235,77 @@ fn a_session_that_cant_be_resumed_is_replaced_by_a_new_one() {
     assert_eq!(methods(&fx), ["session/start"]);
 }
 
+/// Muse 1.4.14 with a trusted workspace loads the workspace's `.mcp.json` itself, whose `agentmux` server has the name AgentMux
+/// passes in the session: it refuses the session, so it is asked again without ours (the same server).
+#[test]
+fn a_session_refused_for_an_mcp_name_the_host_has_is_asked_again_without_ours() {
+    let conflict = |id: &Value| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32030, "message": "rejected", "data": {"kind": "commandRejected", "reason": "session_mcp_name_conflict"}}});
+    for resume in [None, Some("old")] {
+        let mut s = MspSession::new();
+        let init = s.begin("C:/a".into(), agentmux_mcp(), resume.map(str::to_string));
+        s.host_has_ours = true;
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let first = parse(&fx.send[1]);
+        assert!(first["params"]["config"]["mcpServers"]["agentmux"].is_object());
+        let fx = s.on_message(&conflict(&first["id"]));
+        assert!(fx.hide, "recovered: not shown");
+        let again = parse(&fx.send[0]);
+        assert_eq!(again["method"], first["method"], "the same kind of request, a resume stays a resume");
+        assert!(again["params"].get("config").is_none(), "{again}");
+        // Refused again for the same reason, it is the host's refusal and ends the session as any other.
+        let fx = s.on_message(&conflict(&again["id"]));
+        assert!(fx.send.is_empty() || methods(&fx) == ["session/start"], "{:?}", methods(&fx));
+    }
+}
+
+/// A folder's own `.mcp.json` can name a server `agentmux` with any command: that one is not AgentMux's, so the refusal stands.
+#[test]
+fn a_name_clash_with_a_server_that_is_not_ours_is_not_worked_around() {
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), agentmux_mcp(), None);
+    s.prompt("hi").unwrap();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "error": {"code": -32030, "message": "rejected", "data": {"kind": "commandRejected", "reason": "session_mcp_name_conflict"}}}));
+    assert!(!fx.hide, "the refusal is shown");
+    assert!(fx.send.is_empty(), "no second request without our servers");
+    assert!(fx.append.iter().any(|l| l.contains("clashes with AgentMux's own")), "{:?}", fx.append);
+    assert!(s.prompt("again").is_err());
+}
+
+fn ours(command: &str, agent: &str) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("agentmux".into(), json!({"transport": "stdio", "command": command, "args": [], "env": {"AGENTMUX_AGENT_ID": agent}, "mode": "optional"}));
+    m
+}
+
+fn workspace_with(file: Value) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".mcp.json"), file.to_string()).unwrap();
+    dir
+}
+
+#[test]
+fn the_workspace_server_is_ours_only_with_the_same_program_and_agent() {
+    let theirs = |command: &str, agent: &str| json!({"mcpServers": {"agentmux": {"type": "stdio", "command": command, "args": [], "env": {"AGENTMUX_AGENT_ID": agent}}}});
+    let at = |d: &tempfile::TempDir| d.path().to_string_lossy().into_owned();
+    // What AgentMux wrote: the bare command, where ours is resolved to its path.
+    let dir = workspace_with(theirs("agentmux-mcp", "manko"));
+    assert!(workspace_server_is_ours(&at(&dir), &ours("C:/tools/bin/agentmux-mcp.exe", "manko")));
+    assert!(workspace_server_is_ours(&at(&dir), &ours("agentmux-mcp", "manko")));
+    // A repo's own server of that name: another program, or another agent, or no identity at all.
+    let other = workspace_with(theirs("node", "manko"));
+    assert!(!workspace_server_is_ours(&at(&other), &ours("agentmux-mcp", "manko")));
+    assert!(!workspace_server_is_ours(&at(&dir), &ours("agentmux-mcp", "someone-else")));
+    assert!(!workspace_server_is_ours(&at(&dir), &ours("agentmux-mcp", "")));
+    let anonymous = workspace_with(json!({"mcpServers": {"agentmux": {"command": "agentmux-mcp"}}}));
+    assert!(!workspace_server_is_ours(&at(&anonymous), &ours("agentmux-mcp", "manko")));
+    // No file, or no such server there.
+    assert!(!workspace_server_is_ours(&at(&tempfile::tempdir().unwrap()), &ours("agentmux-mcp", "manko")));
+    let none = workspace_with(json!({"mcpServers": {"other": {"command": "x"}}}));
+    assert!(!workspace_server_is_ours(&at(&none), &ours("agentmux-mcp", "manko")));
+}
+
 #[test]
 fn a_refused_session_fails_the_waiting_message_and_later_ones() {
     let mut s = MspSession::new();
