@@ -106,7 +106,7 @@ async fn local_person(state: &AppState, wan: &WanIdentityStore) -> (String, Stri
         return (crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub));
     }
     let store = state.mstore.clone();
-    let sub = tokio::task::spawn_blocking(move || store.muxbus_load().ok().flatten().map(|c| c.user_sub).filter(|s| !s.is_empty())).await.ok().flatten();
+    let sub = tokio::task::spawn_blocking(move || store.muxbus_load_waiting(std::time::Duration::from_secs(20)).ok().flatten().map(|c| c.user_sub).filter(|s| !s.is_empty())).await.ok().flatten();
     if let Some(sub) = sub {
         return (crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub));
     }

@@ -84,7 +84,7 @@ async fn cloud_signed_in(mstore: &Arc<Store>, provider: &str) -> bool {
         return false;
     }
     let store = mstore.clone();
-    tokio::task::spawn_blocking(move || store.muxbus_load().ok().flatten().is_some()).await.unwrap_or(false)
+    tokio::task::spawn_blocking(move || store.muxbus_load_waiting(std::time::Duration::from_secs(20)).ok().flatten().is_some()).await.unwrap_or(false)
 }
 
 /// The user's own OAuth client saved for a provider (D8): whether there is one. Accounts made with it keep

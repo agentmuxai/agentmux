@@ -72,6 +72,16 @@
 //! the correct tradeoff for anything that mutates state. A stuck consent
 //! prompt on a write still blocks its caller indefinitely; only reads are
 //! protected today.
+//!
+//! **A caller that must answer a person may bound its own wait for a write,
+//! without bounding the write** (the MuxBus sign-in: `finish_login` in
+//! `crates/srv/src/server/muxbus_handlers.rs`). It stops waiting after a
+//! deadline and says the keychain hasn't taken it yet, while the write runs
+//! to the end on its own thread; the cloud subscriber adopts the sign-in
+//! when it lands. That is safe for this caller specifically because the value
+//! written is the one it wanted, and it does not roll anything back after
+//! giving up — the hazard above is a caller acting as if a write failed and
+//! then writing again.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -311,8 +321,20 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
     match keychain_status(e) {
         Some(ERR_SEC_AUTH_FAILED) => NEEDS_CONSENT.to_string(),
         Some(ERR_SEC_INTERACTION_NOT_ALLOWED) => format!("keychain {op} failed: the keychain is locked ({e})"),
+        // Linux's Secret Service answers `IsLocked` (rather than showing a
+        // prompt) when the keyring is locked: name the person's fix.
+        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring and try again ({e})"),
         _ => format!("keychain {op} failed: {e}"),
     }
+}
+
+/// Whether an error's words say the OS keyring is locked. Linux's Secret
+/// Service has no dialog for a locked collection: it answers `IsLocked` (on
+/// the collection, or as `org.freedesktop.Secret.Error.IsLocked`), while
+/// macOS uses `errSecInteractionNotAllowed` (handled by status above).
+fn is_locked_keyring(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("is locked") || message.contains("locked keyring") || message.contains("islocked") || message.contains("not unlocked")
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.
@@ -659,8 +681,9 @@ pub fn delete(account_id: &str) -> Result<(), String> {
 fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
     match outcome {
         RunOutcome::TimedOut => format!(
-            "keychain {op} timed out after {TIMEOUT:?} — likely an unanswered OS access-consent \
-             prompt (see docs/retro/retro-macos-muxbus-keychain-prompt-storm-2026-08-19.md §5)"
+            "keychain {op} timed out after {TIMEOUT:?} — the OS keychain never answered: an unanswered access-consent \
+             prompt, or (on Linux) a locked keyring; unlock your keyring (or answer the prompt) and this retries on \
+             its own (see docs/retro/retro-macos-muxbus-keychain-prompt-storm-2026-08-19.md §5)"
         ),
         RunOutcome::WorkerPanicked => {
             format!("keychain {op} failed: the background thread performing it panicked")
@@ -908,6 +931,23 @@ mod tests {
         assert!(is_needs_consent(NEEDS_CONSENT));
         assert!(is_needs_consent(&format!("muxbus: keychain read failed: {NEEDS_CONSENT}")));
         assert!(!is_needs_consent("keychain read failed: the keychain is locked"));
+    }
+
+    /// A locked keyring is answered with what the person can do, and a read
+    /// that never answers names the locked keyring too.
+    #[test]
+    fn a_locked_keyring_is_named_with_the_fix() {
+        for message in [
+            "org.freedesktop.Secret.Error.IsLocked: the collection is locked",
+            "the keyring is locked",
+            "Secret Service: collection not unlocked",
+        ] {
+            assert!(is_locked_keyring(message), "{message}");
+        }
+        assert!(!is_locked_keyring("keychain entry not found"));
+        assert!(!is_locked_keyring("no such entry"));
+        let timed = run_outcome_message("read", RunOutcome::TimedOut);
+        assert!(timed.contains("unlock your keyring"), "{timed}");
     }
 
     #[cfg(target_os = "macos")]

@@ -442,6 +442,7 @@ async fn run_loop(
             tokio::task::spawn_blocking(move || mstore.muxbus_load()).await
         };
         let nothing_stored = matches!(has_stored_creds_load, Ok(Ok(None)));
+        let mut load_problem: Option<String> = None;
         let (has_stored_creds, stale) = match has_stored_creds_load {
             Ok(Ok(Some(c))) => {
                 // A torn sign-in keeps only its refresh token; it is still a
@@ -455,11 +456,13 @@ async fn run_loop(
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
+                load_problem = Some(e.to_string());
                 (true, None)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "cloud_subscriber: muxbus_load task panicked — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
+                load_problem = Some(format!("the sign-in store could not be read: {e}"));
                 (true, None)
             }
         };
@@ -501,13 +504,10 @@ async fn run_loop(
                 // Credentials present but refresh failed transiently — back off and retry.
                 // Loop inside the select! so AddAgent/RemoveAgent messages drain without
                 // cancelling the sleep; only ReloadToken (or sleep expiry) breaks out.
-                tracing::warn!(
-                    "cloud_subscriber: token refresh failed, retrying in {}s",
-                    delay_secs
-                );
-                delivery_status::set_link(delivery_status::Link::Unreachable(
-                    "couldn't refresh the sign-in".to_string(),
-                ));
+                tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+                // The store's own words (a locked keyring says so) beat a generic sentence.
+                let why = load_problem.take().unwrap_or_else(|| "couldn't refresh the sign-in".to_string());
+                delivery_status::set_link(delivery_status::Link::Unreachable(why));
                 let sleep = tokio::time::sleep(Duration::from_secs(delay_secs));
                 tokio::pin!(sleep);
                 'backoff: loop {
