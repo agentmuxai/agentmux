@@ -460,6 +460,11 @@ pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
     }
 }
 
+/// The file store's folder when the file store is in use, for a restore's verification of its entries.
+pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
+    FILE_STORE.get().map(|p| p.as_path())
+}
+
 /// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
 /// (`systemd-creds`, or Windows DPAPI; the Vault key's own file is sealed too), else by reading the Vault key (which
 /// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the

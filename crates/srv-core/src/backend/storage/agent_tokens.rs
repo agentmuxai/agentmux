@@ -85,6 +85,24 @@ fn token_parts(token: &str) -> Parts {
     Parts(BTreeMap::from([("token".to_string(), token.to_string())]))
 }
 
+/// Opens every sealed agent identity token with `key`; a plain row passes.
+pub(crate) fn probe_sealed(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    let mut probe = super::seal_probe::SealedProbe::default();
+    if !super::seal_probe::table_exists(conn, "db_agent_tokens")? || !super::seal_probe::column_exists(conn, "db_agent_tokens", "sealed")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT agent_id, sealed FROM db_agent_tokens WHERE length(sealed) > 0")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    for row in rows {
+        let (uid, sealed) = row?;
+        probe.note_checked(1);
+        if open_token(key, &uid, &sealed).is_err() {
+            probe.note_failure("an agent identity token");
+        }
+    }
+    Ok(probe)
+}
+
 fn seal_token(key: &seal::Key, uid: &str, token: &str) -> Result<Vec<u8>, String> {
     seal::seal(key, &token_aad(uid), &token_parts(token))
 }
@@ -272,6 +290,7 @@ impl Store {
     /// Returns how many rows it sealed: 0 when there was nothing to do or the
     /// key is unavailable, which leaves every row as it was.
     pub fn seal_agent_tokens(&self, vault: &Store) -> Result<usize, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let (plaintext_rows, sealed_rows) = self.token_row_counts()?;
         if plaintext_rows == 0 && sealed_rows == 0 {
             return Ok(0);
@@ -426,6 +445,7 @@ impl Store {
     /// agent spawns without a token (attribution only), and the row survives
     /// for a later start.
     pub fn agent_token_ensure(&self, uid: &str) -> Result<String, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         if uid.trim().is_empty() {
             return Err(StoreError::Other(
                 "agent_token_ensure: refusing to mint a token for an empty uid".to_string(),
@@ -470,6 +490,7 @@ impl Store {
     /// spawn environment (`agent_token_ensure`), and nothing else needs it. An empty `uid` is refused, as in
     /// `agent_token_ensure`.
     pub fn agent_token_rotate(&self, uid: &str) -> Result<(), StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         if uid.trim().is_empty() {
             return Err(StoreError::Other("agent_token_rotate: refusing to rotate the token of an empty uid".to_string()));
         }

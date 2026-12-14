@@ -31,6 +31,11 @@ fn held() -> std::sync::MutexGuard<'static, Vec<Pass>> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Drops every pass held (a restore of a Vault key ends the confirmations given for the old key).
+pub fn clear() {
+    held().clear();
+}
+
 /// Makes a pass for `action` (`revealed`, `copied` or `exported`) on one part of one entry.
 pub fn issue(id: &str, part: &str, action: &str) {
     issue_at(id, part, action, Instant::now());

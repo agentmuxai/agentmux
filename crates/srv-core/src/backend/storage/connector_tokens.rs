@@ -17,13 +17,39 @@
 //! This module is storage only. `identity::oauth_tokens` owns the migration from `secret_store`
 //! (which is where an older account's blob lives) and the read/write seams the OAuth code uses.
 
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 use super::error::StoreError;
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::signing_key_seal;
 use super::store::Store;
 
 use crate::backend::vault::seal;
+
+/// Opens every sealed connector token and saved client with `key`.
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    if !table_exists(conn, "db_connector_tokens")? || !column_exists(conn, "db_connector_tokens", "sealed")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT account_id, sealed FROM db_connector_tokens")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    for row in rows {
+        let (account_id, sealed) = row?;
+        if sealed.is_empty() {
+            continue;
+        }
+        probe.note_checked(1);
+        let aad = match account_id.strip_prefix("client:") {
+            Some(provider) => client_aad(provider),
+            None => token_aad(&account_id),
+        };
+        if seal::open(key, &aad, &sealed).is_err() {
+            probe.note_failure("a connector secret sealed with the Vault key");
+        }
+    }
+    Ok(probe)
+}
 
 /// Additive, no schema-version bump: an older build keeps opening the identity store and simply
 /// never reads this table. The secrets must never be synced, so the table is in no collection.
@@ -128,6 +154,7 @@ impl Store {
     /// readable (or the sealed value did not open back), in which case the caller keeps the value in
     /// `secret_store` and a later read or the boot pass seals it.
     fn sealed_row_save(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
         let written = conn.execute(
@@ -147,6 +174,7 @@ impl Store {
     /// `true` when this call wrote the row; `false` when a row already exists or nothing could be
     /// sealed.
     fn sealed_row_insert(&self, row_id: &str, aad: &str, value: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let Some(sealed) = Self::sealed_for(aad, value, row_id) else { return Ok(false) };
         let conn = self.conn.lock().unwrap();
         let written = conn.execute(

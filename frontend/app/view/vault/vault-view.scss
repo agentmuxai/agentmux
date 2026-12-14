@@ -1375,6 +1375,12 @@
     overflow-wrap: anywhere;
 }
 
+// A chosen backup file or folder is a long path with no spaces: it breaks inside the dialog instead of
+// widening it past a narrow pane (the macOS look check).
+.vault-key-wrap {
+    overflow-wrap: anywhere;
+}
+
 .vault-import-region {
     white-space: nowrap;
 }

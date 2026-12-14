@@ -125,6 +125,7 @@ impl Store {
     /// without creating one. The host's key when it has one (see `host_lan_keys.rs`).
     /// The private key is withheld from transcripts from here on (`transcript::withhold`).
     pub fn agent_lan_key_load(&self, agent_id: &str) -> Result<Option<AgentLanKeypair>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         let host = self.host_lan_keys();
         let conn = self.conn.lock().unwrap();
@@ -147,6 +148,7 @@ impl Store {
     /// that never had one). The old private key signs nothing that verifies from then on. `true` when a
     /// keypair was replaced. The host's key is replaced too, so every channel signs with the new one.
     pub fn agent_lan_key_rotate(&self, agent_id: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let (public_bytes, private_bytes) = agentmux_common::jekt_sign::generate_lan_keypair(random_seed_bytes());
         let key = agent_id.to_lowercase();
         let fresh = AgentLanKeypair { public_key: BASE64.encode(public_bytes), private_key: BASE64.encode(private_bytes) };
@@ -180,6 +182,7 @@ impl Store {
     }
 
     fn agent_lan_key_ensure_unwithheld(&self, agent_id: &str) -> Result<AgentLanKeypair, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         let host = self.host_lan_keys();
         let conn = self.conn.lock().unwrap();

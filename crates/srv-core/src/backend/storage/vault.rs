@@ -6,10 +6,48 @@
 //! `db_vault_activity` (what was done with them, never a value).
 //! docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.5.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::error::StoreError;
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::store::Store;
+
+use crate::backend::vault::seal;
+
+/// Opens every sealed Vault row (every entry in every Vault, archived or not, and every earlier value)
+/// with `key`; a row that is still plain passes (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md`).
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    if table_exists(conn, "db_vault_entries")? && column_exists(conn, "db_vault_entries", "sealed")? {
+        let mut stmt = conn.prepare("SELECT id, sealed FROM db_vault_entries")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        for row in rows {
+            let (id, sealed) = row?;
+            if sealed.is_empty() {
+                continue;
+            }
+            probe.note_checked(1);
+            if seal::open(key, &id, &sealed).is_err() {
+                probe.note_failure(format!("the Vault entry {id:?}"));
+            }
+        }
+    }
+    if table_exists(conn, "db_vault_versions")? && column_exists(conn, "db_vault_versions", "sealed")? {
+        let mut stmt = conn.prepare("SELECT entry_id, sealed FROM db_vault_versions")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        for row in rows {
+            let (entry_id, sealed) = row?;
+            if sealed.is_empty() {
+                continue;
+            }
+            probe.note_checked(1);
+            if seal::open(key, &entry_id, &sealed).is_err() {
+                probe.note_failure(format!("an earlier value of the Vault entry {entry_id:?}"));
+            }
+        }
+    }
+    Ok(probe)
+}
 
 /// The Vault's tables, in the identity store (`run_identity_store_schema`
 /// runs it): one store for every AgentMux on the computer, like the Vault key

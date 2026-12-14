@@ -88,6 +88,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/keyring_probe.rs", "srv", 1,
      "no-window: calls no_window() in this file"),
+    ("crates/srv/src/agentmux_cli/vault_key.rs", "&srv", 1,
+     "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/main.rs", "&srv", 2,
      "no-window: calls no_window() in this file; of these two, one is the Unix-only exec that becomes the server and the other is `update --offline` when no server runs, which keeps the person's console for its question"),
     ("crates/srv/src/agentmux_cli/client.rs", "&srv", 1,

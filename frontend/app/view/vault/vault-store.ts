@@ -31,8 +31,13 @@ import { errorText } from "./vault-action";
 export interface KeptSecret {
     label: string;
     what: string;
-    /** Where it is managed: `accounts`, `muxbus` or `tower`. */
+    /** Where it is managed: `accounts`, `muxbus`, `tower`, `browser`, or `vault-key` (the Vault key). */
     managed_in: string;
+    /** For the Vault key: where it lives on this platform (`OS keychain` or `headless file store`). */
+    key_home?: string;
+    /** For the Vault key: true when this process already holds the key; absent when it was not read
+     *  (drawing the list never reads the secret store, so it cannot ask for consent/unlock). */
+    key_readable?: boolean;
 }
 
 /** An entry an agent archived: kept sealed until `removed_at`. Never a value. */
@@ -440,6 +445,82 @@ export async function exportPlain(args: { format: PlainFormat; pickId: string; i
 /** The person backed out after choosing the place: the host forgets it. */
 export async function cancelPlainPlace(format: PlainFormat): Promise<void> {
     await getApi()?.approvals?.vaultExport?.({ format, cancel: true }).catch(() => undefined);
+}
+
+/** Where a Vault key backup will be written, as the host chose it (a `.vaultkey` file). */
+export interface KeyBackupPlace {
+    pickId: string;
+    fileName: string;
+    folder: string;
+    syncedFolder: string | null;
+}
+
+/** Asks the host where to save a Vault key backup. `null` if the person closed the dialog. */
+export async function chooseKeyBackupPlace(defaultName: string): Promise<KeyBackupPlace | null> {
+    const relay = getApi()?.approvals?.vaultKeyBackup;
+    if (!relay) throw new Error("Backing up the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ default_name: defaultName })) as {
+        cancelled?: boolean;
+        pick_id?: string;
+        file_name?: string;
+        folder?: string;
+        synced_folder?: string | null;
+    };
+    if (res?.cancelled || !res?.pick_id) return null;
+    return {
+        pickId: res.pick_id,
+        fileName: res.file_name ?? "",
+        folder: res.folder ?? "",
+        syncedFolder: res.synced_folder ?? null,
+    };
+}
+
+/** Writes the Vault key backup to the place already chosen, encrypted to `passphrase`. */
+export async function writeKeyBackup(place: KeyBackupPlace, passphrase: string): Promise<{ file_name: string }> {
+    const relay = getApi()?.approvals?.vaultKeyBackup;
+    if (!relay) throw new Error("Backing up the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ pick_id: place.pickId, passphrase })) as { file_name?: string };
+    return { file_name: res?.file_name ?? place.fileName };
+}
+
+/** The person backed out after choosing where to save: the host forgets it. */
+export async function cancelKeyBackup(): Promise<void> {
+    await getApi()?.approvals?.vaultKeyBackup?.({ cancel: true }).catch(() => undefined);
+}
+
+/** A Vault key backup file the person picked, by the host's id (the path stays in the host). */
+export interface KeyRestoreFile {
+    pickId: string;
+    fileName: string;
+}
+
+/** Asks the host which `.vaultkey` file to restore. `null` if the person closed the dialog. */
+export async function chooseKeyRestoreFile(): Promise<KeyRestoreFile | null> {
+    const relay = getApi()?.approvals?.vaultKeyRestore;
+    if (!relay) throw new Error("Restoring the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({})) as { cancelled?: boolean; pick_id?: string; file_name?: string };
+    if (res?.cancelled || !res?.pick_id) return null;
+    return { pickId: res.pick_id, fileName: res.file_name ?? "" };
+}
+
+/** Restores the Vault key from the picked backup file: srv checks it against the sealed data first. */
+export async function restoreVaultKey(
+    file: KeyRestoreFile,
+    passphrase: string
+): Promise<{ status: "restored" | "already"; replaced?: boolean; checked?: number }> {
+    const relay = getApi()?.approvals?.vaultKeyRestore;
+    if (!relay) throw new Error("Restoring the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ pick_id: file.pickId, passphrase })) as {
+        status?: "restored" | "already";
+        replaced?: boolean;
+        checked?: number;
+    };
+    return { status: res?.status === "restored" ? "restored" : "already", replaced: res?.replaced, checked: res?.checked };
+}
+
+/** The person backed out after picking the backup file: the host forgets it. */
+export async function cancelKeyRestore(): Promise<void> {
+    await getApi()?.approvals?.vaultKeyRestore?.({ pick_id: "", cancel: true }).catch(() => undefined);
 }
 
 export type Duplicates = "skip" | "replace" | "keep_both";
