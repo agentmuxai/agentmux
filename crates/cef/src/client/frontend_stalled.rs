@@ -357,7 +357,9 @@ pub(crate) fn renderer_on_message(
     if source_process != ProcessId::BROWSER {
         return true;
     }
-    let nonce = message.argument_list().map(|args| args.int(0)).unwrap_or(0);
+    let Some(nonce) = message.argument_list().map(|args| args.int(0)) else {
+        return true;
+    };
     let Some(frame) = frame.cloned() else {
         return true;
     };
@@ -388,7 +390,9 @@ pub(crate) fn record_ack(
     let Some(browser) = browser else {
         return true;
     };
-    let nonce = message.argument_list().map(|args| args.int(0)).unwrap_or(0);
+    let Some(nonce) = message.argument_list().map(|args| args.int(0)) else {
+        return true;
+    };
     let browser_id = browser.identifier();
     let matched = core().note_ack(browser_id, nonce);
     tracing::info!(

@@ -28,13 +28,15 @@ use super::AppState;
 /// and the frontend's own stall timeout is 120 s.
 pub(crate) const STALL_SILENCE_MS: u64 = 90_000;
 /// A single WebSocket write that has not completed in this long means the client
-/// stopped reading (under the 60 s write bound that ends the connection).
-pub(crate) const STALL_WRITE_MS: u64 = 45_000;
+/// stopped reading. The 60 s write bound that ends the connection must leave room
+/// for two reports ten seconds apart, so this is well under it.
+pub(crate) const STALL_WRITE_MS: u64 = 30_000;
 /// How often the watchdog checks a window connection.
 pub(crate) const STALL_CHECK_MS: u64 = 5_000;
 /// How often a still-stalled window is reported again, so the host receives two
-/// signals before it kills the renderer.
-pub(crate) const STALL_REPORT_EVERY_MS: u64 = 15_000;
+/// signals ten seconds apart (its minimum probe gap) before the write bound closes
+/// the connection.
+pub(crate) const STALL_REPORT_EVERY_MS: u64 = 10_000;
 
 /// Why a window connection was reported stalled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,6 +391,37 @@ mod tests {
         assert!(generation_is_current("window-pool-supersede-test", new), "old close keeps the new one");
         forget_window("window-pool-supersede-test", new);
         assert!(!generation_is_current("window-pool-supersede-test", new));
+    }
+
+    #[test]
+    fn production_policy_fits_two_reports_before_the_sixty_second_write_close() {
+        let mut d = Detector::new(0, StallPolicy::PRODUCTION);
+        d.write_started(0);
+        let mut reports = Vec::new();
+        for t in (5_000..60_000).step_by(5_000) {
+            if let Some(r) = d.poll(t) {
+                reports.push((t, r));
+            }
+        }
+        assert!(reports.len() >= 2, "two write-stalled reports before 60 s: {reports:?}");
+        assert_eq!(reports[0].1.reason, StallReason::WriteStalled);
+        assert!(reports[1].0 < 60_000, "second report at {} ms is before the close", reports[1].0);
+        assert!(reports[1].0 - reports[0].0 >= STALL_REPORT_EVERY_MS);
+    }
+
+    #[test]
+    fn production_policy_gives_a_silent_window_two_reports_before_the_frontend_timeout() {
+        let mut d = Detector::new(0, StallPolicy::PRODUCTION);
+        let mut reports = Vec::new();
+        for t in (5_000..120_000).step_by(5_000) {
+            if let Some(r) = d.poll(t) {
+                reports.push((t, r));
+            }
+        }
+        assert!(reports.len() >= 2, "two silent-window reports before 120 s: {reports:?}");
+        assert_eq!(reports[0].1.reason, StallReason::NoClientPing);
+        assert!(reports[0].0 >= STALL_SILENCE_MS);
+        assert!(reports[1].0 - reports[0].0 >= STALL_REPORT_EVERY_MS);
     }
 
     #[test]
