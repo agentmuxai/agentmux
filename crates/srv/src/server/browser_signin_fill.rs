@@ -197,10 +197,13 @@ pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, p
     // A password the page had and refused is not a failure to type it.
     let refused_after_typing = typed.as_ref().ok().filter(|v| v.get("typed").and_then(Value::as_bool) == Some(true) && v.get("filled").and_then(Value::as_bool) == Some(false)).and_then(|v| v.get("note").and_then(Value::as_str)).map(str::to_string);
     let outcome = if typed.is_ok() && refused_after_typing.is_none() { "done" } else { "failed" };
-    crate::backend::vault::record_line(
-        &state.identity_store,
-        crate::backend::vault::Line { entry_id: entry, label: &label, actor, action: signins::SIGNED_IN, target: &origin, outcome, reason },
-    );
+    let line = crate::backend::vault::Line { entry_id: entry, label: &label, actor, action: signins::SIGNED_IN, target: &origin, outcome, reason };
+    // An agent's step leaves the pane's picture in the history; the person's own pick does not.
+    if actor == crate::backend::vault::PERSON {
+        crate::backend::vault::record_line(&state.identity_store, line);
+    } else {
+        super::browser_signin_shot::record_with_shot(state, block_id, line).await;
+    }
     if let Some(note) = refused_after_typing {
         return Err((note, false));
     }

@@ -33,17 +33,30 @@ const rows: VaultActivity[] = [
     row({ seq: 3, actor: "builder", actor_kind: "agent", action: "rotated", version: 2, reason: "after the leak" }),
     row({ seq: 2, actor: "builder", actor_kind: "agent", action: "revealed", version: 1, is_use: true }),
     row({ seq: 1, actor: "old", actor_kind: "", host: "", action: "copied", version: 0, is_use: true }),
+    row({ seq: 5, actor: "builder", actor_kind: "agent", action: "signed in", target: "https://example.com", is_use: true, reason: "test run", refs: [`shot:${"b".repeat(64)}`] }),
+    row({ seq: 6, actor: "builder", actor_kind: "agent", action: "signed in", target: "https://example.org", is_use: true, reason: "test run", refs: ["noshot:no picture of the pane: the host returned no image"] }),
 ];
+// A plain function, not a spy: a spy keeps the rejected promise it returned and vitest reports it as the test's own failure.
+let shot: (file: string) => Promise<string> = async () => "";
+const shotCalls: string[] = [];
 const chain = vi.fn<() => Promise<VaultChain>>();
 vi.mock("./vault-store", () => ({
     loadHistory: () => Promise.resolve(rows),
     loadChain: () => chain(),
     loadEntryChanges: () => Promise.resolve([]),
     undoChange: () => Promise.resolve({}),
+    loadAuditShot: (file: string) => {
+        shotCalls.push(file);
+        return shot(file);
+    },
 }));
 
 import { chainNote, historyFilter, VaultHistoryDialog, whyOf } from "./vault-history";
 
+beforeEach(() => {
+    shotCalls.length = 0;
+    shot = async () => "iVBORw0KGgo=";
+});
 beforeEach(() => chain.mockReset().mockResolvedValue({ intact: true, checked: 3, before_chain: 1, unchained_after: 0, broken_at: null, head_checked: true, problem: "" }));
 afterEach(cleanup);
 
@@ -56,8 +69,8 @@ describe("what a row's reason says", () => {
     });
 
     it("filters changes from uses", () => {
-        expect(historyFilter(rows, "all")).toHaveLength(4);
-        expect(historyFilter(rows, "uses").map((r) => r.seq)).toEqual([4, 2, 1]);
+        expect(historyFilter(rows, "all")).toHaveLength(6);
+        expect(historyFilter(rows, "uses").map((r) => r.seq)).toEqual([4, 2, 1, 5, 6]);
         expect(historyFilter(rows, "changes").map((r) => r.seq)).toEqual([3]);
     });
 
@@ -73,7 +86,7 @@ describe("what a row's reason says", () => {
 describe("the History dialog", () => {
     it("lists every row with who, what, version and why, and the record's state", async () => {
         render(() => <VaultHistoryDialog entryId="api-key-stripe" label="Stripe" onClose={() => {}} />);
-        await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(4));
+        await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(6));
         const first = document.querySelector('tr[data-seq="4"]')!;
         expect(first.textContent).toContain("builder");
         expect(first.textContent).toContain("ran a command");
@@ -84,11 +97,36 @@ describe("the History dialog", () => {
         await waitFor(() => expect(document.body.textContent).toContain("Each line follows the one before it"));
     });
 
+    it("shows a sign-in's picture inside its row when asked, and says why a step has none", async () => {
+        render(() => <VaultHistoryDialog entryId="api-key-stripe" label="Stripe" onClose={() => {}} />);
+        await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(6));
+        const withShot = document.querySelector('tr[data-seq="5"]')!;
+        expect(withShot.textContent).not.toContain("shot:");
+        expect(withShot.querySelector("img")).toBeNull();
+        fireEvent.click(withShot.querySelector("button")!);
+        await waitFor(() => expect(withShot.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo="));
+        expect(shotCalls).toEqual([`${"b".repeat(64)}.png`]);
+        fireEvent.click(withShot.querySelector("button")!);
+        expect(withShot.querySelector("img")).toBeNull();
+        const without = document.querySelector('tr[data-seq="6"]')!;
+        expect(without.textContent).toContain("No picture: no picture of the pane: the host returned no image");
+        expect(without.querySelector("button")).toBeNull();
+    });
+
+    it("says so when a picture is gone", async () => {
+        shot = () => Promise.reject(new Error("the picture is gone or unreadable"));
+        render(() => <VaultHistoryDialog entryId="api-key-stripe" label="Stripe" onClose={() => {}} />);
+        await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(6));
+        const row5 = document.querySelector('tr[data-seq="5"]')!;
+        fireEvent.click(row5.querySelector("button")!);
+        await waitFor(() => expect(row5.textContent).toContain("The picture is gone"));
+    });
+
     it("filters to uses and to changes", async () => {
         render(() => <VaultHistoryDialog entryId="api-key-stripe" label="Stripe" onClose={() => {}} />);
-        await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(4));
+        await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(6));
         fireEvent.click(screen.getByRole("button", { name: "Uses" }));
-        expect(Array.from(document.querySelectorAll("tr[data-seq]")).map((r) => r.getAttribute("data-seq"))).toEqual(["4", "2", "1"]);
+        expect(Array.from(document.querySelectorAll("tr[data-seq]")).map((r) => r.getAttribute("data-seq"))).toEqual(["4", "2", "1", "5", "6"]);
         fireEvent.click(screen.getByRole("button", { name: "Changes" }));
         expect(Array.from(document.querySelectorAll("tr[data-seq]")).map((r) => r.getAttribute("data-seq"))).toEqual(["3"]);
     });

@@ -232,7 +232,7 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
     drop(code);
     // The page may have had the code and refused it: that still used the step, and says so.
     let refused = typed.as_ref().ok().filter(|v| v.get("filled").and_then(|f| f.as_bool()) == Some(false)).map(|v| v.get("note").and_then(|n| n.as_str()).unwrap_or("the page refused it").to_string());
-    line(state, &a, &t, if typed.is_ok() && refused.is_none() { "done" } else { "failed" });
+    line_after_step(state, &a, &t, if typed.is_ok() && refused.is_none() { "done" } else { "failed" }).await;
     if let Some(note) = refused {
         return refuse(state, &a, StatusCode::BAD_GATEWAY, format!("the code was typed but the page did not keep it ({note}): wait for the next step before asking again"));
     }
@@ -264,6 +264,13 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
 /// The history line of a code typed or refused.
 fn line(state: &AppState, a: &Ask<'_>, t: &Target, outcome: &str) {
     vault::record_line(&state.identity_store, vault::Line { entry_id: &t.entry, label: &t.label, actor: a.agent, action: totp::TYPED, target: &t.origin, outcome, reason: a.reason });
+}
+
+/// The history line of a code the host was asked to type, with the pane's picture: the step ran, so the person can see what
+/// the page showed after it.
+async fn line_after_step(state: &AppState, a: &Ask<'_>, t: &Target, outcome: &str) {
+    let line = vault::Line { entry_id: &t.entry, label: &t.label, actor: a.agent, action: totp::TYPED, target: &t.origin, outcome, reason: a.reason };
+    super::browser_signin_shot::record_with_shot(state, a.block_id, line).await;
 }
 
 #[cfg(test)]

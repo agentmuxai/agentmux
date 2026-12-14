@@ -406,6 +406,11 @@ pub struct Line<'a> {
 
 /// [`record`] for an agent's use or change, with its reason.
 pub fn record_line(store: &Store, l: Line<'_>) {
+    record_line_with_refs(store, l, &[]);
+}
+
+/// [`record_line`] with references on the row (a sign-in's picture is `shot:<sha256>`, see `history::refs_text`).
+pub fn record_line_with_refs(store: &Store, l: Line<'_>, refs: &[String]) {
     record_row(
         store,
         VaultActivityRow {
@@ -416,6 +421,7 @@ pub fn record_line(store: &Store, l: Line<'_>) {
             target: l.target.into(),
             outcome: l.outcome.into(),
             reason: l.reason.into(),
+            refs: history::refs_text(refs),
             ..Default::default()
         },
     );

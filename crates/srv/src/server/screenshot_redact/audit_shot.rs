@@ -9,7 +9,8 @@
 //! named by its own SHA-256 and kept under `<mux data dir>/audit/signin-shots/`, a folder no agent route hands a path
 //! to, and is pruned after 30 days. Nothing here is returned to an agent: the Vault's history row carries `refs()`.
 
-// The Vault's sign-in history calls `take` and `read` (the lease and audit build, #49972); until it lands nothing does.
+// The sign-in steps call `take` (`browser_signin_shot.rs`) and the Vault's history view reads a picture back with `read`; the
+// fields of `AuditShot` beyond the hash are for the module's own tests and callers that want a size or a time.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
