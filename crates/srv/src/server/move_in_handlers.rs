@@ -112,6 +112,14 @@ pub(crate) struct DreamsBody {
     plan_id: String,
 }
 
+/// What a caller sends to read a plan's progress: the plan, or nothing for the last dry run.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusBody {
+    #[serde(default)]
+    plan_id: String,
+}
+
 /// What the panel sends to start memory passes: the plan, and one proposed agent or all.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -149,7 +157,7 @@ static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
-fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
+pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
     let plan_id = if asked.trim().is_empty() {
         plan::last_plan_id(data_dir).ok_or("there is no dry run to use; run one first")?
     } else {
@@ -929,33 +937,56 @@ fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
     (removed, notes)
 }
 
-/// The last dry run's inventory, for a panel that opens after one ran.
-pub(crate) async fn handle_status(state: State<AppState>) -> Response {
+/// The pieces of one plan's progress that status reports.
+type PlanStatus = (
+    inventory::Inventory,
+    Option<ingest::Report>,
+    Option<domains::DomainState>,
+    Option<team::TeamState>,
+    Option<create::ReadyState>,
+    Option<dream::State>,
+    Vec<plan::Approval>,
+);
+
+/// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
+/// MuxAPI `status` action (§15).
+pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<StatusBody>) -> Response {
     let data_dir = get_mux_data_dir();
-    let joined = tokio::task::spawn_blocking(move || {
-        plan::read_last(&data_dir).map(|inventory| {
-            let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
-            // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
-            let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
-            // A proposal built before the map changed is not shown as current: the pane offers to propose
-            // again, and the team route rebuilds it with the person's choices carried over.
-            let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
-                plan::read_domains(&data_dir, &inventory.plan_id)
-                    .ok()
-                    .flatten()
-                    .map(|domains| domains.updated_ms == team.domains_ms)
-                    .unwrap_or(false)
-            });
-            // What the ready step made: the panel shows it, and undo names it.
-            let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
-            // The dreaming record as written: status only reads it, the dreams route builds it.
-            let dreaming = plan::read_dreaming(&data_dir, &inventory.plan_id).ok().flatten();
-            (inventory, report, domains, team, ready, dreaming)
-        })
+    let asked = body.plan_id.trim().to_string();
+    if !asked.is_empty() && !plan::valid_plan_id(&asked) {
+        return fail(StatusCode::BAD_REQUEST, "that is not a plan id this build wrote");
+    }
+    let joined = tokio::task::spawn_blocking(move || -> Result<Option<PlanStatus>, String> {
+        let inventory = if asked.is_empty() {
+            match plan::read_last(&data_dir) {
+                Some(inventory) => inventory,
+                None => return Ok(None),
+            }
+        } else {
+            plan::read(&data_dir, &asked).ok_or_else(|| "that plan could not be read".to_string())?
+        };
+        let report = plan::read_ingest_report(&data_dir, &inventory.plan_id);
+        // A map that cannot be read is not shown as no map: the pane says nothing rather than rebuild it.
+        let domains = plan::read_domains(&data_dir, &inventory.plan_id).ok().flatten();
+        // A proposal built before the map changed is not shown as current: the pane offers to propose
+        // again, and the team route rebuilds it with the person's choices carried over.
+        let team = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten().filter(|team| {
+            plan::read_domains(&data_dir, &inventory.plan_id)
+                .ok()
+                .flatten()
+                .map(|domains| domains.updated_ms == team.domains_ms)
+                .unwrap_or(false)
+        });
+        // What the ready step made: the panel shows it, and undo names it.
+        let ready = plan::read_ready(&data_dir, &inventory.plan_id).ok().flatten();
+        // The dreaming record as written: status only reads it, the dreams route builds it.
+        let dreaming = plan::read_dreaming(&data_dir, &inventory.plan_id).ok().flatten();
+        let approvals = plan::read_approvals(&data_dir, &inventory.plan_id).unwrap_or_default();
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals)))
     })
     .await;
     match joined {
-        Ok(Some((inventory, report, domains, team, ready, dreaming))) => {
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -969,10 +1000,11 @@ pub(crate) async fn handle_status(state: State<AppState>) -> Response {
                 "team": team,
                 "ready": ready,
                 "dreaming": dreaming_json,
+                "approvals": approvals,
             }))
             .into_response()
         }
-        Ok(None) => {
+        Ok(Ok(None)) => {
             Json(json!({
                 "ok": true,
                 "inventory": null,
@@ -981,9 +1013,11 @@ pub(crate) async fn handle_status(state: State<AppState>) -> Response {
                 "team": null,
                 "ready": null,
                 "dreaming": null,
+                "approvals": [],
             }))
             .into_response()
         }
-        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the last dry run could not be read: {e}")),
+        Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the plan could not be read: {e}")),
     }
 }

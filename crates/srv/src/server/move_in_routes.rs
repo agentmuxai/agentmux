@@ -4,13 +4,16 @@
 //! The Move in's routes, declared with what is decided about each: the dry run writes its own plan, so it
 //! is recorded; reading the stores and the last plan changes nothing.
 
+use super::move_in_agent;
 use super::move_in_handlers;
 use super::route_table::declared_routes;
 
 declared_routes! {
     /// Move in, the dry run half: the stores this build knows, a read-only inventory, and the last one's
-    /// report. A dry run writes only its own plan under the AgentMux data directory.
+    /// report. A dry run writes only its own plan under the AgentMux data directory. The agent action route
+    /// is served to every agent (native or container) by the host that holds the histories (§15).
     pub(super) fn move_in_routes, MOVE_IN_ROUTES;
+    POST "/api/v1/agent/move-in", Always => move_in_agent::handle_move_in_action;
     POST "/api/v1/move-in/stores", Never => move_in_handlers::handle_stores;
     POST "/api/v1/move-in/inventory", Always => move_in_handlers::handle_inventory;
     POST "/api/v1/move-in/ingest", Always => move_in_handlers::handle_ingest;

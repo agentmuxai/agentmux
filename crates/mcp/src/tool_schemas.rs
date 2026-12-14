@@ -956,6 +956,31 @@ pub(crate) const GOOGLE_TOOL: &str = r#"{
 /// `/api/v1/google/self/services` says which, when the agent's MCP starts.
 pub(crate) const GRANTED: &[(&str, &str)] = &[("calendar", CALENDAR_TOOL), ("drive", DRIVE_TOOL), ("gmail", GMAIL_TOOL)];
 
+/// Move in: bring a person's history from other agent tools into AgentMux through five actions that mirror
+/// the Move in panel (docs/specs/SPEC_MOVE_IN_MIGRATION_2026_12_11.md §15). Every call takes an action.
+pub(crate) const MOVE_IN_TOOL: &str = r#"{
+  "name": "MoveIn",
+  "description": "Bring the person's history in from their other agent tools (Claude Code, Codex, Cursor and the rest), a step at a time. The work is done by the host that holds the histories: a container agent asks the host it is attached to, and there is no way to aim an action at another machine. Every call takes an action. inventory: discovery and a read-only dry run with no model (the same plan the panel reads); give tools (store ids to read; none means every detected store), extra_folders, exclusions, and model: true only if a later step may use a model. The first time it reads a set of folders the person is asked once in your pane; the same consent again is not asked. plan: compute the plan's domain map and proposed team as data, with no model; adjust what the person decides with domain_edits (objects like {op:\"rename\", id, name}, {op:\"private\", id, value}, {op:\"skip\", id, value}, {op:\"merge\", from, into}, {op:\"move\", tool, session_id, to}, {op:\"split\", id, name, sessions}, {op:\"add\", name}) and team_edits ({op:\"name\", id, name} or {op:\"include\", id, value}). run: import the named plan, make its approved agents ready, and with dream: true ask the person again on a card (never waived), with each memory pass's estimate, before queuing the memory passes. Every step that reads new folders, changes or removes something, or spends money asks the person in your pane with a countdown card: a card runs the action only when the person clicks Allow now (or, except the dreaming cost card, when user_instruction quotes their own turn asking for it); a timeout or no connected window refuses and does nothing. Never claim the person's approval without their answer. status: progress, failures, what exists and the approvals recorded, for plan_id (default the last plan). undo: confirm with the person, then remove what the plan made (the created agents and folders, and undo its memory passes); keep_agents: true stops and keeps the agents instead. A plan id addresses the completed work for status and undo.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action":   { "type": "string", "enum": ["inventory", "plan", "run", "status", "undo"], "description": "What to do" },
+      "plan_id":  { "type": "string", "description": "plan, run, status, undo: the plan's id from inventory's answer; absent means the last dry run" },
+      "tools":    { "type": "array", "items": { "type": "string" }, "description": "inventory: the store ids to read (from the panel's stores, e.g. claude_code, codex); none means every detected store" },
+      "extra_folders": { "type": "array", "items": { "type": "string" }, "description": "inventory: folders beyond the known stores to read (repositories, exports)" },
+      "exclusions": { "type": "array", "items": { "type": "string" }, "description": "inventory: paths or globs never read" },
+      "model":    { "type": "boolean", "description": "inventory: whether a later step may use a model for labelling or memory drafts (default false; the dry run itself never uses one)" },
+      "domain_edits": { "type": "array", "items": { "type": "object" }, "description": "plan: the person's changes to the domain map, applied in order; each is an object with op and its fields (rename, private, skip, merge, move, split, add)" },
+      "team_edits": { "type": "array", "items": { "type": "object" }, "description": "plan: the person's changes to the proposed team, applied in order; each is {op:\"name\", id, name} or {op:\"include\", id, value}" },
+      "dream":    { "type": "boolean", "description": "run: after making the agents ready, ask the person again on a card (never waived) with the cost estimate and queue their memory passes (needs model: true from inventory)" },
+      "keep_agents": { "type": "boolean", "description": "undo: stop and keep the agents the plan created instead of removing them (default false: removed with their folded history)" },
+      "user_instruction": { "type": "string", "description": "The person's own words in this turn asking for this action, verbatim; with it no card is shown for inventory, run's import/create, or undo. It never waives the dreaming cost card. Leave it out when their message did not ask for it" },
+      "reason":   { "type": "string", "description": "A line from you shown on the person's approval card: why the action is wanted" }
+    },
+    "required": ["action"]
+  }
+}"#;
+
 /// Every tool `tools/list` advertises, in order. One list, so a test can
 /// check exactly what agents are shown.
 pub(crate) const ADVERTISED: &[&str] = &[
@@ -983,6 +1008,7 @@ pub(crate) const ADVERTISED: &[&str] = &[
     GOOGLE_TOOL,
     ZOOM_TOOL,
     NOTIFY_TOOL,
+    MOVE_IN_TOOL,
 ];
 
 /// [`ADVERTISED`] parsed for the `tools/list` answer.

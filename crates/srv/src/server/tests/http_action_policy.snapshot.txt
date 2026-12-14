@@ -100,6 +100,7 @@ POST /api/v1/agent/memory/session-start/part	Never
 POST /api/v1/agent/memory/write	Always
 POST /api/v1/agent/migrate-ids	Handler
 POST /api/v1/agent/move	Handler
+POST /api/v1/agent/move-in	Always
 POST /api/v1/agent/move_status	Handler
 POST /api/v1/agent/mute-quiet	Always
 POST /api/v1/agent/open	Always
