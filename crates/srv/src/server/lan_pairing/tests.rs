@@ -552,3 +552,28 @@ async fn my_agents_look_only_to_my_own_fleet_and_send_to_another_person_only_wha
     // My own machine is sent to as before.
     assert!(crate::server::lan_gate::forward_refusal(&state, &req("korp"), "lan-peer", own_url, false).await.is_none());
 }
+
+#[test]
+fn a_busy_store_is_an_error_not_an_absent_sign_in() {
+    let err = super::person_sub_from_load(Err(crate::backend::storage::error::StoreError::Other(
+        crate::backend::storage::muxbus::KEYRING_BUSY.to_string(),
+    )))
+    .expect_err("busy must not read as signed out");
+    assert!(err.contains("unlock your keyring"), "{err}");
+}
+
+#[test]
+fn a_present_or_absent_credential_keeps_its_meaning() {
+    let creds = crate::backend::storage::muxbus::MuxBusCredentials {
+        cognito_domain: String::new(),
+        client_id: String::new(),
+        access_token: String::new(),
+        refresh_token: String::new(),
+        id_token: String::new(),
+        expires_at: 0,
+        user_email: String::new(),
+        user_sub: "sub-1".into(),
+    };
+    assert_eq!(super::person_sub_from_load(Ok(Some(creds))).unwrap(), Some("sub-1".to_string()));
+    assert_eq!(super::person_sub_from_load(Ok(None)).unwrap(), None);
+}
