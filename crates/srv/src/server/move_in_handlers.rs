@@ -273,10 +273,15 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
         if !plan::valid_plan_id(&plan_id) {
             return Err("that is not a plan id this build wrote".to_string());
         }
-        if let Some(existing) = plan::read_team(&data_dir, &plan_id)? {
-            return Ok(json!({ "ok": true, "planId": plan_id, "team": existing }));
-        }
         let domains = plan::read_domains(&data_dir, &plan_id)?.ok_or("group your work into domains first")?;
+        let previous = plan::read_team(&data_dir, &plan_id)?;
+        if let Some(existing) = &previous {
+            // A proposal built before the map changed describes the old grouping: rebuild it below, and only
+            // the person's choices are carried over.
+            if existing.domains_ms == domains.updated_ms {
+                return Ok(json!({ "ok": true, "planId": plan_id, "team": existing }));
+            }
+        }
         let texts = team::texts_for(&domains);
         let taken: Vec<String> = mstore
             .agent_def_list()
@@ -287,7 +292,10 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
         let root = agentmux_common::data_paths::agentmux_root()
             .map(|path| path.join("agents").to_string_lossy().into_owned())
             .unwrap_or_default();
-        let proposal = team::build(&domains, &root, &taken, &texts, agentmux_common::time::now_ms());
+        let mut proposal = team::build(&domains, &root, &taken, &texts, agentmux_common::time::now_ms());
+        if let Some(previously) = &previous {
+            team::carry_choices(&mut proposal, previously);
+        }
         plan::write_team(&data_dir, &proposal).map_err(|e| format!("the proposal could not be written: {e}"))?;
         Ok(json!({ "ok": true, "planId": plan_id, "team": proposal }))
     })

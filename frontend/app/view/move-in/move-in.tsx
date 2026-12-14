@@ -364,7 +364,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
-            <DomainsPanel domains={props.domains} />
+            <DomainsPanel domains={props.domains} onEdited={() => props.team.setState(null)} />
             <TeamPanel team={props.team} />
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
@@ -627,7 +627,15 @@ function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; o
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
 function DomainsPanel(props: {
     domains: { state: () => DomainState | null; busy: () => boolean; build: () => void | Promise<void>; edit: (edit: DomainEdit) => Promise<boolean> };
+    onEdited: () => void;
 }): JSX.Element {
+    // A change to the map makes the team proposal describe the old grouping: clear it so the person can
+    // propose again from the map they just changed (the server rebuilds and keeps their choices).
+    const edit = async (change: DomainEdit): Promise<boolean> => {
+        const ok = await props.domains.edit(change);
+        if (ok) props.onEdited();
+        return ok;
+    };
     return (
         <div class="move-in-domains">
             <h2>{t("moveIn.domains.title")}</h2>
@@ -646,7 +654,7 @@ function DomainsPanel(props: {
             >
                 {(state) => (
                     <For each={state().domains}>
-                        {(domain) => <DomainRow domain={domain} onEdit={props.domains.edit} />}
+                        {(domain) => <DomainRow domain={domain} onEdit={edit} />}
                     </For>
                 )}
             </Show>

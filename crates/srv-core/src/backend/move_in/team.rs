@@ -44,6 +44,8 @@ pub struct TeamState {
     pub version: u32,
     pub plan_id: String,
     pub updated_ms: i64,
+    /// The domain map's stamp this proposal was built from: when the map changes, the proposal is rebuilt.
+    pub domains_ms: i64,
     pub agents: Vec<ProposedAgent>,
 }
 
@@ -121,7 +123,22 @@ pub fn build(
         version: TEAM_VERSION,
         plan_id: state.plan_id.clone(),
         updated_ms: now_ms,
+        domains_ms: state.updated_ms,
         agents: propose(state, workspace_root, taken, texts),
+    }
+}
+
+/// Carry the person's choices onto a fresh proposal: a name and an approval follow the domain they were made
+/// for, and a domain that is gone takes its agent with it. Called when the domain map changed since the
+/// proposal was built.
+pub fn carry_choices(fresh: &mut TeamState, previous: &TeamState) {
+    for agent in &mut fresh.agents {
+        let Some(old) = previous.agents.iter().find(|old| old.domain_id == agent.domain_id) else { continue };
+        agent.name = old.name.clone();
+        agent.included = old.included;
+        if !agent.names.iter().any(|suggested| suggested.eq_ignore_ascii_case(&agent.name)) {
+            agent.names.insert(0, agent.name.clone());
+        }
     }
 }
 
@@ -478,5 +495,30 @@ mod tests {
         let id = team.agents[0].id.clone();
         assert!(apply(&mut team, &Edit::Name { id: id.clone(), name: "   ".into() }).is_err());
         assert!(apply(&mut team, &Edit::Include { id: "a-nope".into(), value: true }).is_err());
+    }
+
+    #[test]
+    fn a_changed_map_rebuilds_and_keeps_the_choices_of_the_domains_that_survive() {
+        let before = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("d-2", "/w/api", "Api", vec![session("codex", "s2", Some("/w/api"))]),
+        ]);
+        let mut team = build(&before, "/home/u", &[], &BTreeMap::new(), 1);
+        assert_eq!(team.domains_ms, before.updated_ms, "the proposal remembers the map it came from");
+        let site = team.agents.iter().find(|agent| agent.domain_id == "d-1").unwrap().id.clone();
+        apply(&mut team, &Edit::Name { id: site.clone(), name: "Webby".into() }).unwrap();
+        apply(&mut team, &Edit::Include { id: site, value: false }).unwrap();
+        // The person merges d-2 away and adds a new domain.
+        let after = state(vec![
+            domain("d-1", "/w/site", "Site", vec![session("claude_code", "s1", Some("/w/site"))]),
+            domain("d-3", "/w/new", "New", vec![]),
+        ]);
+        let mut rebuilt = build(&after, "/home/u", &[], &BTreeMap::new(), 2);
+        carry_choices(&mut rebuilt, &team);
+        let site = rebuilt.agents.iter().find(|agent| agent.domain_id == "d-1").unwrap();
+        assert_eq!(site.name, "Webby");
+        assert!(!site.included, "the person's unapproval survives the rebuild");
+        assert!(rebuilt.agents.iter().all(|agent| agent.domain_id != "d-2"), "a removed domain's agent is gone");
+        assert!(rebuilt.agents.iter().any(|agent| agent.domain_id == "d-3"), "a new domain gets an agent");
     }
 }
