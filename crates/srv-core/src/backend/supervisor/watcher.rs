@@ -22,6 +22,8 @@ use crate::backend::storage::background_tasks::BackgroundTaskStatus;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+mod stuck_watch;
+
 use super::control::{self, AgentLimits, Mute, Rank, SetBy};
 use super::judge::{self, Judgement};
 use super::runner::JudgeTarget;
@@ -49,6 +51,8 @@ struct PublishedTurn {
     absorbed: Vec<TurnTrigger>,
     #[serde(default)]
     steps: u32,
+    #[serde(default)]
+    started_at_ms: Option<u64>,
 }
 
 impl PublishedTurn {
@@ -70,6 +74,9 @@ struct TurnEnded {
     block_id: String,
     turn_id: u64,
     ended_at_ms: u64,
+    /// When the turn started (0 when the ledger did not say), and whether it ended by finishing, not by being cancelled.
+    started_at_ms: u64,
+    completed: bool,
     trigger: Option<TriggerKind>,
     steps: u32,
 }
@@ -88,9 +95,20 @@ fn parse_turn_ended(data: &serde_json::Value) -> Option<TurnEnded> {
         block_id: t.block_id,
         turn_id: t.turn_id,
         ended_at_ms: t.ended_at_ms.unwrap_or(0),
+        started_at_ms: t.started_at_ms.unwrap_or(0),
+        completed: matches!(t.end, Some(TurnEnd::Completed)),
         trigger,
         steps: t.steps,
     })
+}
+
+/// A turn that has not ended, from an `agentturn` payload: the pane and when the turn started.
+fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
+    let t = PublishedTurn::deserialize(data).ok()?;
+    if t.end.is_some() {
+        return None;
+    }
+    t.started_at_ms.filter(|started| *started > 0).map(|started| (t.block_id, started))
 }
 
 /// What the last judgement of a pane was run on and used, kept for the decision log.
@@ -113,6 +131,8 @@ fn outcome_of(action: SupervisorAction) -> &'static str {
         SupervisorAction::NoVerdict => "no_verdict",
         SupervisorAction::ModeSet => "mode_set",
         SupervisorAction::Stopped => "stopped",
+        SupervisorAction::Stuck => "stuck",
+        SupervisorAction::Cancelled => "cancelled",
     }
 }
 
@@ -152,6 +172,8 @@ pub struct Supervisor {
     judged_by: Mutex<HashMap<String, JudgeNote>>,
     /// How many of each pane's decisions (`SupervisorState::decisions`) are in the decision log.
     logged: Mutex<HashMap<String, u64>>,
+    /// The watch on running turns: which run, how long turns usually take, where a stuck one is on the ladder.
+    stuck: stuck_watch::Monitor,
 }
 
 static INSTANCE: OnceLock<Arc<Supervisor>> = OnceLock::new();
@@ -177,6 +199,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
+        stuck: Default::default(),
     });
     if INSTANCE.set(sup.clone()).is_err() {
         return;
@@ -185,19 +208,25 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
     sup.drop_restarted_waits();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TurnEnded>();
     // On the broker's publish path: parse and enqueue only.
+    let watching = sup.clone();
     broker.add_observer(Arc::new(move |ev: &MuxEvent| {
         if ev.event != EVENT_AGENT_TURN {
             return;
         }
-        if let Some(end) = ev.data.as_ref().and_then(parse_turn_ended) {
+        let Some(data) = ev.data.as_ref() else { return };
+        if let Some(end) = parse_turn_ended(data) {
             let _ = tx.send(end);
+        } else if let Some((block_id, started_ms)) = parse_turn_running(data) {
+            watching.stuck.running(&block_id, started_ms);
         }
     }));
+    sup.spawn_stuck_sweep();
     tokio::spawn(async move {
         while let Some(end) = rx.recv().await {
             if !sup.first_sighting(&end) {
                 continue;
             }
+            sup.stuck.ended(&end);
             sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), end.turn_id);
             let sup = sup.clone();
             tokio::spawn(async move {
@@ -349,6 +378,17 @@ impl Supervisor {
         }
     }
 
+    /// The judge that may be asked now: one that exists (`supervisor:judge`), inside the daily caps and the hourly budget,
+    /// which this call takes a unit of. When not, why not, and the notice group of that stop.
+    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<JudgeTarget, (String, NoticeGroup)> {
+        let Some(target) = super::runner::target_for(&self.mstore, block).await else {
+            return Err((super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed));
+        };
+        let mut current = settings::SupervisorSettings::current();
+        current.daily_agent = AgentLimits::from_meta(&block.meta).unwrap_or_default().daily_cap(current.daily_agent);
+        super::caps::admit(&self.mstore, &self.budget, &judge::agent_of(block), now_ms, &current).map(|_| target).map_err(|why| (why, NoticeGroup::Limit))
+    }
+
     /// Whether a judge may be asked about this turn now, and which: one that exists (`supervisor:judge`), inside the daily
     /// caps and the hourly budget. When not, the pane is paused with the reason, and the person told once.
     pub(super) async fn admit_judge(
@@ -360,19 +400,10 @@ impl Supervisor {
         facts: &TurnFacts,
         notify: bool,
     ) -> Option<JudgeTarget> {
-        let refused = match super::runner::target_for(&self.mstore, block).await {
-            None => (super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed),
-            Some(target) => {
-                let agent = judge::agent_of(block);
-                let mut current = settings::SupervisorSettings::current();
-                current.daily_agent = AgentLimits::from_meta(&block.meta).unwrap_or_default().daily_cap(current.daily_agent);
-                match super::caps::admit(&self.mstore, &self.budget, &agent, facts.now_ms, &current) {
-                    Ok(_) => return Some(target),
-                    Err(why) => (why, NoticeGroup::Limit),
-                }
-            }
+        let (why, group) = match self.judge_target(block, facts.now_ms).await {
+            Ok(target) => return Some(target),
+            Err(refused) => refused,
         };
-        let (why, group) = refused;
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
         policy::apply_pause(state, &why, facts);
         self.save(block_id, generation, state);
@@ -745,7 +776,12 @@ impl Supervisor {
                 }
                 Ok(ticket) => {
                     self.budget_noticed.store(false, std::sync::atomic::Ordering::Relaxed);
-                    let text = message::continuation(mode, *n, facts.limits_for(mode).continuations, reason, next);
+                    // A turn the Supervisor cancelled as stuck: the agent is told what happened to it.
+                    let reason = match self.stuck.take_note(block_id, facts.now_ms) {
+                        Some(note) => format!("{note} {reason}"),
+                        None => reason.clone(),
+                    };
+                    let text = message::continuation(mode, *n, facts.limits_for(mode).continuations, &reason, next);
                     if let Err(e) = deliver(block_id, &text).await {
                         self.budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket);
                         undeliverable = true;
@@ -994,5 +1030,6 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
+        stuck: Default::default(),
     })
 }

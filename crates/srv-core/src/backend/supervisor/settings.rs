@@ -35,13 +35,18 @@ pub const KEY_JUDGE_MODEL: &str = "supervisor:judge:model";
 pub const KEY_JUDGE_LOCAL: &str = "supervisor:judge:local";
 /// `supervisor:autoworkers`: a worker or specialist that holds a Kanban task is supervised in Steady while it holds it.
 pub const KEY_AUTOWORKERS: &str = "supervisor:autoworkers";
+/// `supervisor:stuck:minutes`: a running turn with no output for this long is flagged (0 turns the monitor off); `:toolminutes`:
+/// the same while a tool the agent started has not returned; `:overlong`: the least a turn runs to be overlong.
+pub const KEY_STUCK_MINUTES: &str = "supervisor:stuck:minutes";
+pub const KEY_STUCK_TOOL_MINUTES: &str = "supervisor:stuck:toolminutes";
+pub const KEY_STUCK_OVERLONG_MINUTES: &str = "supervisor:stuck:overlong";
 pub const KEY_NOTIFY_NEEDS_YOU: &str = "supervisor:notify:needsyou";
 pub const KEY_NOTIFY_LIMIT: &str = "supervisor:notify:limit";
 pub const KEY_NOTIFY_FAILED: &str = "supervisor:notify:failed";
 pub const KEY_NOTIFY_DONE: &str = "supervisor:notify:done";
 
 /// Every key the Supervisor reads, for callers that watch for a change.
-pub const KEYS: [&str; 19] = [
+pub const KEYS: [&str; 22] = [
     KEY_ENABLED,
     KEY_STEADY_CONTINUATIONS,
     KEY_STEADY_MINUTES,
@@ -57,6 +62,9 @@ pub const KEYS: [&str; 19] = [
     KEY_JUDGE_MODEL,
     KEY_JUDGE_LOCAL,
     KEY_AUTOWORKERS,
+    KEY_STUCK_MINUTES,
+    KEY_STUCK_TOOL_MINUTES,
+    KEY_STUCK_OVERLONG_MINUTES,
     KEY_NOTIFY_NEEDS_YOU,
     KEY_NOTIFY_LIMIT,
     KEY_NOTIFY_FAILED,
@@ -78,6 +86,9 @@ const DEFAULT_DAILY_AGENT: u32 = 60;
 const DEFAULT_JUDGE: &str = "auto";
 const DEFAULT_NOTIFY: bool = true;
 const DEFAULT_AUTOWORKERS: bool = true;
+const DEFAULT_STUCK_MINUTES: u32 = 20;
+const DEFAULT_STUCK_TOOL_MINUTES: u32 = 60;
+const DEFAULT_STUCK_OVERLONG_MINUTES: u32 = 45;
 
 /// Bounds a value is clamped to (a hand edit can be anything).
 const CONTINUATIONS_RANGE: (u32, u32) = (1, 100);
@@ -86,6 +97,9 @@ const NO_PROGRESS_RANGE: (u32, u32) = (1, 10);
 const COOLDOWN_RANGE: (u32, u32) = (0, 600);
 const HOURLY_RANGE: (u32, u32) = (0, 1000);
 const DAILY_RANGE: (u32, u32) = (0, 100_000);
+const STUCK_RANGE: (u32, u32) = (0, 1440);
+/// The two that have no "off": a threshold of 0 would flag every turn.
+const STUCK_LONG_RANGE: (u32, u32) = (1, 1440);
 
 static CONFIG: OnceLock<Arc<ConfigState>> = OnceLock::new();
 
@@ -112,6 +126,11 @@ pub struct SupervisorSettings {
     pub daily_agent: u32,
     /// A worker or specialist holding a Kanban task is in Steady while it holds it (when nobody set its mode).
     pub autoworkers: bool,
+    /// Minutes of silence that flag a running turn (0: no monitor), the same with a tool still running, and the least a turn
+    /// runs to be overlong.
+    pub stuck_minutes: u32,
+    pub stuck_tool_minutes: u32,
+    pub stuck_overlong_minutes: u32,
     pub notify_needs_you: bool,
     pub notify_limit: bool,
     pub notify_failed: bool,
@@ -145,6 +164,9 @@ impl Default for SupervisorSettings {
             daily: DEFAULT_DAILY,
             daily_agent: DEFAULT_DAILY_AGENT,
             autoworkers: DEFAULT_AUTOWORKERS,
+            stuck_minutes: DEFAULT_STUCK_MINUTES,
+            stuck_tool_minutes: DEFAULT_STUCK_TOOL_MINUTES,
+            stuck_overlong_minutes: DEFAULT_STUCK_OVERLONG_MINUTES,
             notify_needs_you: DEFAULT_NOTIFY,
             notify_limit: DEFAULT_NOTIFY,
             notify_failed: DEFAULT_NOTIFY,
@@ -195,6 +217,9 @@ impl SupervisorSettings {
             daily: number(config, KEY_DAILY, DEFAULT_DAILY, DAILY_RANGE),
             daily_agent: number(config, KEY_DAILY_AGENT, DEFAULT_DAILY_AGENT, DAILY_RANGE),
             autoworkers: config.extra_bool(KEY_AUTOWORKERS).unwrap_or(DEFAULT_AUTOWORKERS),
+            stuck_minutes: number(config, KEY_STUCK_MINUTES, DEFAULT_STUCK_MINUTES, STUCK_RANGE),
+            stuck_tool_minutes: number(config, KEY_STUCK_TOOL_MINUTES, DEFAULT_STUCK_TOOL_MINUTES, STUCK_LONG_RANGE),
+            stuck_overlong_minutes: number(config, KEY_STUCK_OVERLONG_MINUTES, DEFAULT_STUCK_OVERLONG_MINUTES, STUCK_LONG_RANGE),
             notify_needs_you: config.extra_bool(KEY_NOTIFY_NEEDS_YOU).unwrap_or(DEFAULT_NOTIFY),
             notify_limit: config.extra_bool(KEY_NOTIFY_LIMIT).unwrap_or(DEFAULT_NOTIFY),
             notify_failed: config.extra_bool(KEY_NOTIFY_FAILED).unwrap_or(DEFAULT_NOTIFY),

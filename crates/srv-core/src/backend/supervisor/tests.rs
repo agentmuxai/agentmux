@@ -1078,7 +1078,7 @@ fn the_prompt_names_waiting_and_shows_the_tasks_only_when_there_are_some() {
     let plain = build_prompt(SupervisorMode::Steady, "[assistant] hi", 0, 5);
     assert!(plain.contains("blocked, waiting"));
     assert!(!plain.contains("kanban_tasks"));
-    let turn = judge::Turn { mode: SupervisorMode::Steady, digest: "[assistant] hi", continuations: 0, limit: 5, tasks: "- #1 Fix it" };
+    let turn = judge::Turn { mode: SupervisorMode::Steady, digest: "[assistant] hi", continuations: 0, limit: 5, tasks: "- #1 Fix it", stuck: "" };
     let with = judge::build_prompt_for(&turn);
     assert!(with.contains("<kanban_tasks>\n- #1 Fix it\n</kanban_tasks>"), "{with}");
     assert!(with.find("<kanban_tasks>").unwrap() < with.find("<agent_conversation>").unwrap());
@@ -1180,4 +1180,38 @@ async fn off_is_kept_as_a_mode_somebody_set() {
     let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
     assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Drive, false));
     assert!(is_supervised_in(&store, &block));
+}
+
+// ── Stuck turns ─────────────────────────────────────────────────────────────
+
+#[test]
+fn the_stuck_settings_default_to_the_specs_thresholds_and_zero_turns_the_monitor_off() {
+    let s = SupervisorSettings::default();
+    assert_eq!((s.stuck_minutes, s.stuck_tool_minutes, s.stuck_overlong_minutes), (20, 60, 45));
+    assert!(stuck::Thresholds::from_settings(&s).on());
+    let off = SupervisorSettings::from_config(&config_with(&[(settings::KEY_STUCK_MINUTES, serde_json::json!(0))]));
+    assert!(!stuck::Thresholds::from_settings(&off).on());
+    for key in [settings::KEY_STUCK_MINUTES, settings::KEY_STUCK_TOOL_MINUTES, settings::KEY_STUCK_OVERLONG_MINUTES] {
+        assert!(settings::KEYS.contains(&key), "{key}");
+    }
+}
+
+#[test]
+fn a_stuck_turn_is_shown_to_the_judge_under_its_own_label() {
+    let turn = judge::Turn { mode: SupervisorMode::Drive, digest: "[assistant] building", continuations: 0, limit: 15, tasks: "", stuck: "no output for 22 min" };
+    let prompt = judge::build_prompt_for(&turn);
+    assert!(prompt.contains("<what_is_wrong>\nno output for 22 min\n</what_is_wrong>"), "{prompt}");
+    assert!(prompt.contains("not a finished turn") && prompt.contains("Say waiting when"));
+    assert!(prompt.find("<what_is_wrong>").unwrap() < prompt.find("<agent_conversation>").unwrap());
+    assert!(!build_prompt(SupervisorMode::Drive, "[assistant] done", 0, 15).contains("what_is_wrong"), "a finished turn has nothing wrong");
+}
+
+#[test]
+fn the_stuck_row_clears_when_the_turn_ends() {
+    let mut state = running(SupervisorMode::Steady);
+    state.status = SupervisorStatus::Stuck;
+    state.reason = "Stuck: no output for 22 min.".to_string();
+    policy::on_turn_end(&mut state, SupervisorMode::Steady, &facts(Some(TriggerKind::Supervisor)));
+    assert_eq!(state.status, SupervisorStatus::Watching);
+    assert!(state.reason.is_empty());
 }

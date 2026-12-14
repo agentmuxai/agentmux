@@ -396,6 +396,12 @@ pub trait Controller: Send + Sync {
         self.send_input(BlockInputUnion::signal("SIGINT"), None)
     }
 
+    /// [`Self::interrupt_turn`], for a turn the Supervisor found stuck: a controller that records why it ended the turn says
+    /// so as the Supervisor's, and answers `Err` when no turn is in flight.
+    fn interrupt_stuck_turn(&self) -> Result<(), String> {
+        self.interrupt_turn()
+    }
+
     /// Ask the harness to end the turn in progress and keep its session, as the protocol offers it (ACP's `session/cancel`).
     /// `Err` for a controller that has no such request; the turn then ends only by itself or by [`Self::interrupt_turn`].
     fn cancel_turn(&self) -> Result<(), String> {

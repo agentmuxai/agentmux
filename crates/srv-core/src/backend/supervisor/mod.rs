@@ -11,6 +11,7 @@
 //! - `runner`: who runs the judge, and on whose sign-in.
 //! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
+//! - `stuck`: a turn that is running but going nowhere: the evidence, the ladder and what the look at it leads to.
 //! - `task_facts`: what the Kanban says about the agent: the tasks it holds, and the default mode of a worker that holds one.
 //! - `watcher`: listens for completed turns and carries a decision out.
 //!
@@ -26,6 +27,7 @@ pub mod remote;
 pub mod runner;
 pub mod send_gate;
 pub mod settings;
+pub mod stuck;
 pub mod task_facts;
 pub mod watcher;
 
@@ -137,6 +139,8 @@ pub enum SupervisorStatus {
     Paused,
     /// The judge found the work done.
     Done,
+    /// The turn in flight is going nowhere (`stuck`); `reason` says how.
+    Stuck,
 }
 
 /// What the Supervisor did after a turn, for the history.
@@ -155,6 +159,10 @@ pub enum SupervisorAction {
     ModeSet,
     /// The user's Stop ended the turn: nothing was judged or sent.
     Stopped,
+    /// A turn in flight was flagged as stuck.
+    Stuck,
+    /// A stuck turn was cancelled, to be continued.
+    Cancelled,
 }
 
 /// One decision, newest last in `SupervisorState::history`.

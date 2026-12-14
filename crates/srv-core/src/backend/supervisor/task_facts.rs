@@ -44,7 +44,7 @@ pub struct HeldTask {
 }
 
 /// The agent's UID, from its registration (a bounded lock, so it never waits on a spawn that holds the registry).
-fn uid_of(block_id: &str) -> Option<String> {
+pub(super) fn uid_of(block_id: &str) -> Option<String> {
     let reg = crate::backend::reactive::get_global_handler().try_get_agent_by_block(block_id)?;
     reg.uid.clone().filter(|u| !u.is_empty())
 }
