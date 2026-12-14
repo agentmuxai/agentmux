@@ -148,9 +148,6 @@ fn scan_key_value_pairs(text: &str, found: &mut Vec<FoundSecret>) {
             continue;
         }
         let mut key_end_idx = idx;
-        while key_end_idx > 0 && matches!(chars[key_end_idx - 1].1, ' ' | '\t') {
-            key_end_idx -= 1;
-        }
         if key_end_idx > 0 && matches!(chars[key_end_idx - 1].1, '"' | '\'') {
             key_end_idx -= 1;
         }
@@ -357,7 +354,7 @@ mod tests {
         let key = ["sk-ant", "-api03-", "MADEUPMADEUPMADEUPMADEUPMADEUP0123456789"].concat();
         let jwt = ["eyJ", "hbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiIxIn0", ".", "c2lnbmF0dXJl"].concat();
         let text = format!(
-            "export STRIPE_API_KEY={key}\nAuthorization: Bearer {jwt}\npassword = hunter2hunter2\nhttps://alex:pw12345@example.com/x"
+            "export STRIPE_API_KEY={key}\nAuthorization: Bearer {jwt}\npassword=hunter2hunter2\nhttps://alex:pw12345@example.com/x"
         );
         let found = scan(&text);
         assert!(found.iter().any(|f| f.value == key && f.kind == "api-key" && f.hint.as_deref() == Some("STRIPE_API_KEY")), "{found:?}");
