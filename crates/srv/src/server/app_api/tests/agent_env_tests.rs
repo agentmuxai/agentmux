@@ -649,6 +649,29 @@ async fn the_change_is_undone_inside_the_window_and_only_once() {
     assert!(entries.iter().any(|e| e.success && e.reason.as_deref().is_some_and(|r| r.contains("undid"))), "{entries:?}");
 }
 
+/// The pane the agent already has was pointed at the server too, so the Undo has to point it back.
+#[tokio::test]
+async fn an_undo_puts_the_environment_of_the_pane_the_agent_already_has_back_too() {
+    let state = test_state();
+    let (me, lolly) = (agent(&state, "host", false), agent(&state, "host", false));
+    call(&state, Some(&me), json!({ "action": "set", "agent": lolly.id, "set": { "TZ": "1" } })).await;
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(lolly.id));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+    block.meta.insert("cmd:env".into(), json!({ "TZ": "1", "AGENTMUX_AGENT_ID": "x" }));
+    state.mstore.insert(&mut block).unwrap();
+
+    let (_, body) = call(&state, Some(&me), point(&lolly)).await;
+    let notice = body["notice"]["id"].as_str().unwrap().to_string();
+    let env = |state: &AppState| state.mstore.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap().meta.get("cmd:env").cloned().unwrap();
+    let pointed = env(&state);
+    assert_eq!(pointed["ANTHROPIC_BASE_URL"], SERVER, "the pane is pointed at the server");
+    assert_eq!(pointed["ANTHROPIC_AUTH_TOKEN"], "ollama", "a key is written as it is, not as the hidden mark the answer shows");
+
+    undo_endpoint(&state, &notice, "you").unwrap();
+    assert_eq!(env(&state), json!({ "TZ": "1", "AGENTMUX_AGENT_ID": "x" }), "the pane is pointed back with the definition");
+}
+
 #[tokio::test]
 async fn an_undo_after_the_environment_was_edited_again_is_refused() {
     let state = test_state();

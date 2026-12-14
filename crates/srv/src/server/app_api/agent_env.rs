@@ -380,31 +380,31 @@ fn run_as(state: &AppState, actor: Actor, req: AgentEnvRequest) -> Result<Value,
 }
 
 /// A pane the agent already has launches with the `cmd:env` it was made with (copied from the definition once, when the
-/// pane was opened), so a saved change would never reach it. Applies `change` to each such pane: a name the definition
-/// added is added unless the pane already has it from the provider's own entries, a name it changed is changed where the
-/// pane still has the old value, and a name it removed is removed where the pane has the old value. Returns how many
-/// panes were updated. A running process keeps the environment it started with.
-fn update_panes(state: &AppState, agent_id: &str, old_text: &str, change: &agent_env::Change) -> usize {
+/// pane was opened), so a saved change would never reach it. Moves each such pane from the definition's environment in
+/// `old_text` to the one in `new_text`: a name that is new is added unless the pane already has it from the provider's own
+/// entries, a name that changed is changed where the pane still has the old value, and a name that is gone is removed
+/// where the pane has the old value. Reads the texts themselves, not a `Change`, whose values are hidden for a key.
+/// Returns how many panes were updated. A running process keeps the environment it started with.
+fn update_panes(state: &AppState, agent_id: &str, old_text: &str, new_text: &str) -> usize {
     let Ok(blocks) = super::agent_block::agent_blocks_by_uid(&state.mstore, agent_id) else { return 0 };
-    let old = agent_env::effective(old_text);
+    let (old, new) = (agent_env::effective(old_text), agent_env::effective(new_text));
     let mut updated = 0;
     for found in blocks {
         let Some(mut env) = found.block.meta.get("cmd:env").and_then(|v| v.as_object()).cloned() else { continue };
         let before = env.clone();
-        for (name, value) in &change.added {
-            if !env.contains_key(name) {
+        for (name, value) in &new {
+            let to = match old.get(name) {
+                None if !env.contains_key(name) => true,
+                Some(was) if was != value => env.get(name).and_then(Value::as_str) == Some(was.as_str()),
+                _ => false,
+            };
+            if to {
                 crate::backend::transcript::withhold_sources::env_credential(agent_id, name, value);
                 env.insert(name.clone(), json!(value));
             }
         }
-        for (name, to) in &change.changed {
-            if env.get(name).and_then(Value::as_str) == Some(to.from.as_str()) {
-                crate::backend::transcript::withhold_sources::env_credential(agent_id, name, &to.to);
-                env.insert(name.clone(), json!(to.to));
-            }
-        }
-        for name in &change.removed {
-            if env.get(name).and_then(Value::as_str) == old.get(name).map(String::as_str) {
+        for (name, was) in &old {
+            if !new.contains_key(name) && env.get(name).and_then(Value::as_str) == Some(was.as_str()) {
                 env.remove(name);
             }
         }
@@ -451,7 +451,7 @@ fn set_env(state: &AppState, actor: &Actor, target: &AgentDefinition, current: &
         audit(state, actor, target, false, Some(&message), "not saved");
         return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, message));
     }
-    let panes = update_panes(state, &target.id, current, &change);
+    let panes = update_panes(state, &target.id, current, &new);
     let mut summary = if endpoint { format!("{} [model endpoint]", change.summary()) } else { change.summary() };
     let refs = vault_refs_written(current, &new);
     if !refs.is_empty() {
@@ -500,10 +500,12 @@ pub(crate) fn undo_endpoint(state: &AppState, notice_id: &str, by: &str) -> Resu
     let _writing = write_lock();
     let current = current_text(state, &def.id).map_err(|r| r.message)?;
     let (previous, event) = endpoint_notice::check_for_undo(notice_id, &current, agentmux_common::time::now_ms()).map_err(|r| r.words().to_string())?;
-    if let Err(message) = save_text(state, &def.id, previous) {
+    if let Err(message) = save_text(state, &def.id, previous.clone()) {
         audit(state, &actor, &def, false, Some(&message), "undo of a model endpoint change: not saved");
         return Err(message);
     }
+    // The pane the agent already has was given the endpoint too: it goes back with the definition.
+    update_panes(state, &def.id, &current, &previous);
     endpoint_notice::finish_undo(notice_id);
     audit(state, &actor, &def, true, None, &format!("undid the model endpoint change {} made", event.by));
     state.broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
