@@ -56,6 +56,18 @@ fn the_sign_in_is_read_from_the_account_folder_above_an_agents_profile() {
 }
 
 #[test]
+fn a_key_that_is_there_with_no_value_is_not_a_model() {
+    assert!(is_a_model("openai/gpt-5
+"));
+    assert!(is_a_model("z-ai/glm-5.2"));
+    for none in ["", "
+", "None
+", "null", "~", "\"\"", "''", "  "] {
+        assert!(!is_a_model(none), "{none:?}");
+    }
+}
+
+#[test]
 fn only_a_plain_model_id_is_written() {
     assert_eq!(model_id("z-ai/glm-5.2\n").as_deref(), Some("z-ai/glm-5.2"));
     assert_eq!(model_id("  upstage/solar-mini-4-5:free  ").as_deref(), Some("upstage/solar-mini-4-5:free"));

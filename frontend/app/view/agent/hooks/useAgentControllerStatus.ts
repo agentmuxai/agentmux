@@ -478,6 +478,11 @@ async function recoveryAuthEnv(blockId: string, prov: ProviderDefinition): Promi
 
 type ReportLoginStep = (s: LoginStep) => void;
 
+/** Whether this pane's sign-in is run in its agent's container (a container agent of a harness that signs in there). */
+function runsInContainer(blockId: string, prov: ProviderDefinition): boolean {
+    return prov.signInInContainer === true && isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
+}
+
 /** The CLI path for a login: block meta's once the agent has launched, else resolved now.
  *  Null when it can't be found (the failure is already reported). */
 async function loginCliPath(
@@ -487,6 +492,8 @@ async function loginCliPath(
     id: number,
     step: ReportLoginStep,
 ): Promise<string | null> {
+    // A container agent's sign-in runs in its container: this computer's copy of the CLI is not asked for (or installed).
+    if (via !== "terminal" && runsInContainer(c.opts.blockId, prov)) return prov.cliCommand;
     // The CLI path and auth env are in block meta once the agent has
     // launched; reuse them.
     const known = getBlockMetaKeyAtom(c.opts.blockId, "cmd")() as string | undefined;
@@ -533,6 +540,7 @@ async function runLoginAndConfirm(
         // and orphaning a new one on every retry.
         existingAccountId: agentDefinitionId ? await linkedAccountFor(agentDefinitionId, prov.id) : undefined,
         skipTier1,
+        containerBlockId: via !== "terminal" && runsInContainer(opts.blockId, prov) ? opts.blockId : undefined,
         // Relogin keeps the in-app session open in runProviderLogin
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).
         ...(via === "relogin" ? { awaitTier1Completion: true } : {}),

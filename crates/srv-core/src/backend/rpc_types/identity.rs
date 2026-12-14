@@ -130,6 +130,11 @@ pub struct StartProviderAuthReq {
     /// e.g. `["auth", "status", "--json"]` — used to confirm
     /// authentication after the CLI emits its success line.
     pub auth_check_args: Vec<String>,
+    /// A container agent's pane: the sign-in runs in that agent's container (its harness's own sign-in, written into the agent's own
+    /// volume), not on this computer. `cli_path` and the argument lists are then not used: srv runs the harness's one sign-in.
+    #[serde(default)]
+    #[ts(optional)]
+    pub container_block_id: Option<String>,
     /// Env vars to inject at spawn time. Per-provider auth
     /// isolation env vars come here (CLAUDE_CONFIG_DIR, CODEX_HOME,
     /// GEMINI_CLI_HOME, etc.).

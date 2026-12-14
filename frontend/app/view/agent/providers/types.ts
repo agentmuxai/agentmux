@@ -174,6 +174,9 @@ export interface ProviderDefinition {
     /** The login's first output is a question the app answers with Enter (Pi's GitHub Copilot asks for an Enterprise
      *  domain, blank for github.com), before the link and code come. */
     loginEnterFirst?: boolean;
+    /** The harness's own sign-in runs in the agent's container when the agent is a container agent (srv's `auth.start` with
+     *  `containerBlockId`: Hermes's Nous Portal sign-in, written into the agent's own volume). Without it a container agent's sign-in is the host's. */
+    signInInContainer?: boolean;
     /** System tools the provider's CLI needs at runtime. Probed before
      *  the user launches the agent so we can show install links
      *  instead of letting the CLI fail with cryptic stderr. */

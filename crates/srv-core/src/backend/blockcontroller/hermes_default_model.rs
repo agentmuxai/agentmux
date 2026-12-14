@@ -46,8 +46,8 @@ fn seed(cli: &str, env: &HashMap<String, String>) -> Result<Option<String>, Stri
     }
     let python = python_beside(&install_program(cli)).ok_or("no Python beside the hermes program")?;
     // The file said none; Hermes has the last word, since it reads other shapes of the file.
-    let (set, _) = run(cli, &["config", "get", "model.default"], &home)?;
-    if set {
+    let (ok, shown) = run(cli, &["config", "get", "model.default"], &home)?;
+    if ok && is_a_model(&shown) {
         return Ok(None);
     }
     let (ok, out) = run(&python.to_string_lossy(), &["-I", "-c", SNIPPET], &home)?;
@@ -109,6 +109,12 @@ fn value_of<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 fn has_value(rest: &str) -> bool {
     let value = rest.split(" #").next().unwrap_or("").trim();
     !matches!(value, "" | "\"\"" | "''" | "{}" | "~" | "null") && !value.starts_with('#')
+}
+
+/// Whether what `hermes config get model.default` printed is a model: it exits 0 for a key that is there with no value too (empty,
+/// `None`, `null`).
+fn is_a_model(shown: &str) -> bool {
+    !matches!(shown.trim(), "" | "None" | "null" | "~" | "\"\"" | "''")
 }
 
 /// The model Hermes printed, when it is one: a single plain id (letters, digits and `. _ : / @ + -`).

@@ -518,6 +518,12 @@ function inAppFailure(ended?: boolean, notStored?: NotStoredWhy): ProviderLoginO
     return ended ? "inapp-ended" : "inapp-timeout";
 }
 
+/** A container agent's sign-in that gave no link has no terminal of this computer to fall back to: the host's CLI is not the agent's. */
+async function endContainerSignIn(): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel().catch(() => {});
+    return "inapp-ended";
+}
+
 export async function runProviderLogin(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
     // Mint the account dir ONCE, up front — before ANY tier runs — for
     // EVERY oauth-class provider, not just Claude. Account minting itself
@@ -560,6 +566,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // Another surface's login holds the slot now: leave it alone (no
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
+        if (tier1 !== "opened" && p.containerBlockId) return endContainerSignIn();
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {
                 // Default contract: return immediately; the caller shows the

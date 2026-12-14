@@ -24,6 +24,7 @@ import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 import type { ProviderDefinition } from "../providers";
 import { installPackageField } from "../providers/install-request";
 import type { NotStoredWhy } from "@/app/agent-model/login-store-notice";
+import { loginBackend } from "./login-backend";
 import { persistAndLinkAccount, runProviderLogin, type RunProviderLoginParams } from "./run-provider-login";
 
 /** How long a login page or terminal is given to finish: the same window
@@ -99,6 +100,23 @@ export async function pollUntilAuthenticated(p: {
     return null;
 }
 
+/** A container agent's sign-in is over when srv's session for it is: signed in when the harness's own sign-in finished and it says so. */
+async function confirmContainerSignIn(isCancelled: () => boolean, deadlineMs: number): Promise<LoginConfirmation> {
+    // The sign-in slot is shared: a newer login (another pane's) replaces this one, and its result is not this pane's.
+    const mine = (await loginBackend().status().catch(() => undefined))?.generation;
+    while (!isCancelled() && Date.now() < deadlineMs) {
+        await sleep(2000);
+        try {
+            const status = await loginBackend().status();
+            if (mine !== undefined && status.generation !== mine) return { kind: "not-detected", stage: "inapp" };
+            if (!status.active) return status.credential_changed ? { kind: "signed-in", email: null } : { kind: "not-detected", stage: "inapp" };
+        } catch {
+            // keep polling on transient RPC errors
+        }
+    }
+    return { kind: "not-detected", stage: "inapp" };
+}
+
 export type LoginConfirmation =
     /** The credential landed and its account is saved and linked (or the
      *  CLI keeps its own login and has no account). */
@@ -142,6 +160,7 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             p.log("auth", "waiting for login to complete...");
             const deadlineMs = Date.now() + LOGIN_COMPLETION_TIMEOUT_MS;
             p.onTierChange?.({ tier: "polling", deadlineMs });
+            if (p.containerBlockId) return confirmContainerSignIn(p.isCancelled, deadlineMs);
             const authed = await pollUntilAuthenticated({
                 cliPath: p.cliPath,
                 authCheckArgs: p.provider.authCheckCommand,

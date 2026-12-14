@@ -811,6 +811,8 @@ mod spawn_site_coverage {
          "sanitized: file manager, strict policy (I7 fix, this PR)"),
         ("src/server/identity_auth_spawn_steps.rs", "&spawn_program", 1,
          "sanitized: provider OAuth CLI under a PTY (the resolved npm shim), strict policy"),
+        ("src/server/identity_auth_container_tests.rs", "\"sh\"", 2,
+         "test: unix only; runs the container sign-in's input wrapper and its seed script against stand-ins in a temp dir, to prove what each leaves"),
         ("src/server/install_task.rs", "if cfg!(windows", 1,
          "sanitized: installer shell, sanitize_external_command"),
         ("src/server/shell_handlers.rs", "&shell", 1,
