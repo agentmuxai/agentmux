@@ -469,18 +469,26 @@ async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dre
     if !current.is_some_and(|d| d.state == dstate::QUEUED) {
         return Ok(true);
     }
-    let dir = SelfOwner::Uid(&dream.agent_id).dir_for_write(&state.mstore).map_err(|e| e.to_string())?;
-    let files = memory_files(&dir).map_err(|e| format!("{L}: the memory could not be read: {e}"))?;
-    let sessions = match read_scope_sessions(state, dream) {
-        ScopedSessions::Sessions(sessions) => sessions,
-        ScopedSessions::Held(why) => {
-            let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms);
-            return Ok(true);
+    let dir = match SelfOwner::Uid(&dream.agent_id).dir_for_write(&state.mstore) {
+        Ok(dir) => dir,
+        Err(e) => {
+            let why = format!("the agent's memory folder could not be resolved: {e}");
+            return hold_move_in_pass(state, dream, &why, now_ms);
         }
     };
+    let files = match memory_files(&dir) {
+        Ok(files) => files,
+        Err(e) => {
+            let why = format!("the memory could not be read: {e}");
+            return hold_move_in_pass(state, dream, &why, now_ms);
+        }
+    };
+    let sessions = match read_scope_sessions(state, dream) {
+        ScopedSessions::Sessions(sessions) => sessions,
+        ScopedSessions::Held(why) => return hold_move_in_pass(state, dream, &why, now_ms),
+    };
     if let Some(reason) = move_in_hold_reason(state, dream, &files, now_ms)? {
-        let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, reason, "", now_ms);
-        return Ok(true);
+        return hold_move_in_pass(state, dream, reason, now_ms);
     }
     let proposer_family = match settings.via {
         Via::Cli => "anthropic".to_string(),
@@ -498,7 +506,7 @@ async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dre
     });
     let called = state.clone();
     let call = move |c: Call, prompt: String| async move { call_model(&called, c, prompt).await };
-    let end = run_core(
+    let end = match run_core(
         state,
         settings,
         now_ms,
@@ -509,9 +517,36 @@ async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dre
         call,
         second,
     )
-    .await?;
+    .await
+    {
+        Ok(end) => end,
+        Err(e) => {
+            let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, &format!("the pass could not start: {e}"), "", now_ms);
+            return Err(e);
+        }
+    };
     tracing::info!(dream = %dream.id, ?end, "move-in dream pass ended");
     Ok(true)
+}
+
+/// End a queued Move in pass as `held` with `why`, so the drain moves on to the next pass and the panel shows the
+/// reason. A pass that is no longer queued (another caller took it) is left as it is; a store error stops the drain
+/// instead of looping on the same pass.
+fn hold_move_in_pass(state: &AppState, dream: &Dream, why: &str, now_ms: i64) -> Result<bool, String> {
+    state
+        .id_store
+        .dream_move(&dream.id, dstate::QUEUED, dstate::HELD, why, "", now_ms)
+        .map(|_| true)
+        .map_err(|e| format!("dream.move_in: the pass could not be held: {e}"))
+}
+
+/// Whether any Move in pass is queued and needs the drain started again (for example after a restart).
+pub(crate) fn has_queued_move_in(state: &AppState) -> bool {
+    state
+        .id_store
+        .dream_list(Some(memory_kind::PERSONAL), None, None, 200)
+        .map(|all| all.iter().any(|d| d.state == dstate::QUEUED && !d.scope.is_empty()))
+        .unwrap_or(false)
 }
 
 /// Why the cap and one-pass rules hold this pass back now, if they do. The person asked for it, so only the pause
@@ -657,6 +692,7 @@ pub(crate) fn start_loop(state: &AppState) {
         return;
     }
     let state = state.clone();
+    let resume = state.clone();
     runtime.spawn(async move {
         // A pass left `running` by the srv that quit before this one is over: nothing of this srv has begun.
         let ended = sweep_interrupted(&state, agentmux_common::time::now_ms(), 0);
@@ -668,6 +704,12 @@ pub(crate) fn start_loop(state: &AppState) {
         loop {
             every.tick().await;
             tick(&state).await;
+        }
+    });
+    // Move in passes a person asked for are not tied to the nightly switch: resume any left queued by a restart.
+    runtime.spawn(async move {
+        if has_queued_move_in(&resume) {
+            run_move_in_queue(&resume).await;
         }
     });
 }

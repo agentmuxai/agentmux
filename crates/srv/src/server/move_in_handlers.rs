@@ -662,6 +662,10 @@ pub(crate) async fn handle_dreams(state: State<AppState>, Json(body): Json<Dream
     }
     match ensure_dreaming(&state, &data_dir, &plan_id).await {
         Ok(setup) => {
+            if dream_run::has_queued_move_in(&state) {
+                let st: AppState = (*state).clone();
+                tokio::spawn(async move { dream_run::run_move_in_queue(&st).await });
+            }
             let dreaming = live_dreaming_json(&state, &setup.state, setup.consent_model, &setup.settings, setup.priced);
             Json(json!({ "ok": true, "planId": plan_id, "dreaming": dreaming })).into_response()
         }

@@ -498,6 +498,19 @@ async fn a_private_domains_move_in_pass_is_held_and_nothing_is_sent() {
 }
 
 #[tokio::test]
+async fn a_move_in_pass_whose_agent_is_gone_is_held_and_the_drain_moves_on() {
+    let state = crate::server::tests::test_state();
+    let scope = scoped_scope(false);
+    let mut dream = Dream::queued("mi-gone", memory_kind::PERSONAL, "no-such-agent", trigger::PERSON, NOW);
+    dream.scope = serde_json::to_string(&scope).unwrap();
+    state.id_store.dream_insert(&dream).unwrap();
+    assert!(run_move_in_one(&state, &on(), NOW, &dream).await.unwrap());
+    let dream = state.id_store.dream_get("mi-gone").unwrap().unwrap();
+    assert_eq!(dream.state, "held");
+    assert!(dream.hold_reason.contains("memory folder could not be resolved"), "{}", dream.hold_reason);
+}
+
+#[tokio::test]
 async fn a_move_in_pass_held_by_the_daily_cap_is_marked_held_so_the_person_can_retry() {
     let tmp = tempfile::tempdir().unwrap();
     let state = crate::server::tests::test_state();
