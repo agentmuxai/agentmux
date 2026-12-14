@@ -61,7 +61,7 @@ pub(crate) enum UnresponsiveAction {
 /// safe once we positively know it is ours, and unregistered browsers include
 /// DevTools windows, which share the inspected window's client and so carry
 /// `is_browser_pane = false`. A hang there keeps CEF's default.
-fn is_app_ui_renderer(kind: Option<&BrowserKind>) -> bool {
+pub(crate) fn is_app_ui_renderer(kind: Option<&BrowserKind>) -> bool {
     matches!(
         kind,
         Some(BrowserKind::TopLevel { .. }) | Some(BrowserKind::Floater { .. })
