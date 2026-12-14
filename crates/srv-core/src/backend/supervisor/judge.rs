@@ -3,9 +3,9 @@
 
 //! The judge: one Haiku call through the ambient gateway that reads a
 //! supervised agent's recent conversation and says whether to keep it going.
-//! Spec §3.3.
+//! Spec §3.3. Which CLI runs it is `runner`'s question.
 
-use crate::ambient::call::{self, CliTarget};
+use crate::ambient::call;
 use crate::ambient::purpose;
 use crate::ambient::reply::{judge_line, FORMAT_RULES};
 use crate::backend::obj::Block;
@@ -23,6 +23,11 @@ pub struct Judgement {
     pub reason: String,
     /// The suggested next step; Drive only, empty otherwise.
     pub next: String,
+    /// What ran the judge and on which model, and what it used: for the decision log. Empty and 0 as parsed.
+    pub runner: String,
+    pub model: String,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
 }
 
 const ROLE: &str = "You supervise an AI coding agent that has just ended its turn. Read the end of its \
@@ -79,7 +84,7 @@ pub fn parse_answer(answer: &str, mode: SupervisorMode) -> Option<Judgement> {
     }
     let next = clip(parts.next().unwrap_or(""));
     let next = if mode == SupervisorMode::Drive && verdict == Verdict::Continue && next != "-" { next } else { String::new() };
-    Some(Judgement { verdict, reason, next })
+    Some(Judgement { verdict, reason, next, runner: String::new(), model: String::new(), tokens_in: 0, tokens_out: 0 })
 }
 
 /// One line, at most `TEXT_MAX_CHARS`.
@@ -123,13 +128,17 @@ pub async fn judge(
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
         return Outcome::NoVerdict;
     }
-    let Some(target) = mstore.get::<Block>(block_id).ok().flatten().and_then(|b| CliTarget::from_meta(&b.meta)) else {
+    let Some(block) = mstore.get::<Block>(block_id).ok().flatten() else {
+        slot.abandon(crate::ambient::outcome::Outcome::Gated);
+        return Outcome::NoVerdict;
+    };
+    let Some(target) = super::runner::target_for(mstore, &block).await else {
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
         return Outcome::NoVerdict;
     };
     let prompt = build_prompt(mode, digest, continuations, mode.limits().continuations);
     let reply = slot
-        .run_held(&target, &prompt, |raw| {
+        .run_held(&target.cli, &prompt, |raw| {
             judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()))
         })
         .await;
@@ -140,7 +149,15 @@ pub async fn judge(
         return Outcome::Failed;
     }
     match parse_answer(&reply.text, mode) {
-        Some(j) => Outcome::Judged(j),
+        Some(mut j) => {
+            j.runner = target.runner.to_string();
+            j.model = target.model.to_string();
+            if let Some(t) = &reply.tokens {
+                j.tokens_in = t.input + t.cache_creation + t.cache_read;
+                j.tokens_out = t.output;
+            }
+            Outcome::Judged(j)
+        }
         None => Outcome::NoVerdict,
     }
 }

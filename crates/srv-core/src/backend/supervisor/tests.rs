@@ -54,16 +54,35 @@ fn a_mode_is_read_from_meta_and_anything_else_is_off() {
 }
 
 #[test]
-fn only_claude_agents_can_be_supervised() {
+fn an_agent_whose_conversation_can_be_read_can_be_supervised_whatever_its_harness() {
     settings::set_enabled_for_test(true);
     let mut meta = MetaMapType::new();
     meta.insert(META_MODE.into(), serde_json::json!("drive"));
-    meta.insert("agentProvider".into(), serde_json::json!("codex"));
-    meta.insert("agentOutputFormat".into(), serde_json::json!("codex-json"));
+    let set = |meta: &mut MetaMapType, provider: &str, format: &str| {
+        meta.insert("agentProvider".into(), serde_json::json!(provider));
+        meta.insert("agentOutputFormat".into(), serde_json::json!(format));
+    };
+    for (provider, format) in [
+        ("claude", "claude-stream-json"),
+        ("claude", ""),
+        ("codex", "codex-json"),
+        ("gemini", "gemini-json"),
+        ("copilot", "acp"),
+        ("opencode", "opencode-acp"),
+        ("muse", "msp"),
+    ] {
+        set(&mut meta, provider, format);
+        assert!(is_supervised(&meta), "{provider} on {format:?}");
+    }
+    // A harness whose record is not read: nothing to judge.
+    set(&mut meta, "codex", "");
+    assert!(!is_supervised(&meta), "a non-Claude agent with no recorded format");
+    set(&mut meta, "claude", "raw");
     assert!(!is_supervised(&meta));
-    meta.insert("agentProvider".into(), serde_json::json!("claude"));
-    meta.insert("agentOutputFormat".into(), serde_json::json!("claude-stream-json"));
-    assert!(is_supervised(&meta));
+    // A terminal has no agent provider and publishes no turns.
+    set(&mut meta, "", "");
+    assert!(!is_supervised(&meta));
+    set(&mut meta, "codex", "codex-json");
     meta.remove(META_MODE);
     assert!(!is_supervised(&meta), "no mode is Off");
 }
@@ -763,4 +782,32 @@ fn every_key_is_watched_for_changes() {
     ] {
         assert!(settings::KEYS.contains(&key), "{key}");
     }
+}
+
+fn harness_pane(store: &Store, provider: &str, format: &str, agent_id: &str) -> String {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentProvider".into(), serde_json::json!(provider));
+    block.meta.insert("agentOutputFormat".into(), serde_json::json!(format));
+    block.meta.insert("agentId".into(), serde_json::json!(agent_id));
+    store.insert(&mut block).unwrap();
+    block.oid
+}
+
+/// A mode change on an agent of any harness is accepted and written to the durable decision log under the agent's id.
+#[tokio::test]
+async fn a_mode_change_on_a_non_claude_agent_is_accepted_and_logged() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let codex = harness_pane(&store, "codex", "codex-json", "agent-codex");
+    let terminal = harness_pane(&store, "", "", "agent-terminal");
+
+    sup.set_mode(&codex, SupervisorMode::Drive).await.expect("a Codex agent can be supervised");
+    sup.set_mode(&codex, SupervisorMode::Steady).await.unwrap();
+    assert!(sup.set_mode(&terminal, SupervisorMode::Steady).await.is_err(), "a terminal has no turns to judge");
+
+    let log = store.supervisor_log_list(Some("agent-codex"), 0, 10).unwrap();
+    assert_eq!(log.iter().map(|r| (r.mode.as_str(), r.outcome.as_str(), r.turn_id)).collect::<Vec<_>>(), [("steady", "mode_set", 0), ("drive", "mode_set", 0)]);
+    assert_eq!(log[0].block_id, codex);
+    assert!(store.supervisor_log_list(Some("agent-terminal"), 0, 10).unwrap().is_empty());
 }

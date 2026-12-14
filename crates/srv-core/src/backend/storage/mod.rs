@@ -81,6 +81,7 @@ pub mod builtin_seeds;
 pub mod skill_app;
 pub mod agent_cli_source;
 pub mod agent_intro;
+pub mod supervisor_log;
 pub mod jekt_seen;
 pub mod skill_optout;
 pub mod skill_reach;

@@ -8,6 +8,7 @@
 //! - `policy`: the rules, pure: when a turn is judged, the limits, and what a
 //!   verdict leads to.
 //! - `judge`: the prompt and the one reader of its reply.
+//! - `runner`: who runs the judge, and on whose sign-in.
 //! - `message`: the continuation the agent receives.
 //! - `watcher`: listens for completed turns and carries a decision out.
 //!
@@ -17,6 +18,7 @@ pub mod judge;
 pub mod message;
 pub mod pacing;
 pub mod policy;
+pub mod runner;
 pub mod settings;
 pub mod watcher;
 
@@ -241,11 +243,16 @@ pub fn stopped_since(block_id: &str, since_ms: u64) -> bool {
     crate::backend::user_stop::stopped_since(block_id, since_ms as i64)
 }
 
-/// Whether the Supervisor can work on this pane at all: a Claude agent, whose
-/// conversation srv can read and whose CLI runs the judge (spec §2.1).
+/// Whether the Supervisor can work on this pane at all: an agent whose conversation srv can read, in Claude's stream or
+/// in the shape of another harness's record (`ambient::digest_neutral`). A pane with no agent provider (a terminal)
+/// publishes no turns and is not one. Who runs the judge is `runner`'s question, not the agent's harness's.
 pub fn supports(meta: &MetaMapType) -> bool {
-    obj::meta_get_string(meta, "agentProvider", "") == "claude"
-        && crate::ambient::digest::reads_output_format(&obj::meta_get_string(meta, "agentOutputFormat", ""))
+    let format = obj::meta_get_string(meta, "agentOutputFormat", "");
+    match obj::meta_get_string(meta, "agentProvider", "").as_str() {
+        "" => false,
+        "claude" => crate::ambient::digest::reads_output_format(&format),
+        _ => crate::ambient::digest_neutral::neutral_format(&format),
+    }
 }
 
 /// Whether a pane is supervised now: a mode is set and the pane supports it.
