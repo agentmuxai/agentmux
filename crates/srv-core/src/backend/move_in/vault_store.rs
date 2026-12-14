@@ -301,6 +301,16 @@ pub fn mark_request(
     mark_status(data_dir, plan_id, request_id, status, entry_id, now_ms)
 }
 
+/// Remove the plan's host-only withheld values (undo): requests are gone and no form can fill them.
+pub fn clear_secrets(data_dir: &Path, plan_id: &str) -> Result<(), String> {
+    let path = json_path(data_dir, plan_id, SECRETS_JSON);
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("the withheld values could not be removed: {e}")),
+    }
+}
+
 /// The withheld value behind a request id, for the person's Vault form only.
 pub fn secret_value(data_dir: &Path, request_id: &str) -> Result<String, String> {
     let Some((plan_id, secret_id)) = parse_request_id(request_id) else {
@@ -436,6 +446,9 @@ mod tests {
         assert_eq!(secret_value(dir.path(), &request_id("p2", "sx")), Err("the withheld value for this request is no longer stored".to_string()));
         assert_eq!(parse_request_id("move-in:../x:s1"), None);
         assert_eq!(parse_request_id("other"), None);
+        clear_secrets(dir.path(), "p1").unwrap();
+        assert!(secret_value(dir.path(), &id).is_err(), "undo clears the host-only values");
+        clear_secrets(dir.path(), "p1").unwrap();
     }
 
     #[test]

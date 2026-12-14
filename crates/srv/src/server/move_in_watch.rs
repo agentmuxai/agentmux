@@ -30,11 +30,11 @@ pub(crate) fn start(state: AppState) {
     let notify = wake();
     tokio::spawn(async move {
         loop {
+            run_due(state.clone()).await;
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(ongoing::CHECK_EVERY_MS as u64)) => {}
                 _ = notify.notified() => {}
             }
-            run_due(state.clone()).await;
         }
     });
 }

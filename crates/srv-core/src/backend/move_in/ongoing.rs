@@ -179,7 +179,8 @@ pub fn set_tool(state: &mut State, tool: &str, enabled: bool) -> Result<(), Stri
 /// The status the panel and status route show for a state at `now_ms`.
 pub fn status_of(state: &State, now_ms: i64) -> Status {
     let active = effective(state, now_ms);
-    let days_left = if active { (state.expires_ms - now_ms).div_ceil(DAY_MS).max(0) } else { 0 };
+    let left = state.expires_ms - now_ms;
+    let days_left = if active && left > 0 { (left + DAY_MS - 1) / DAY_MS } else { 0 };
     Status {
         version: state.version,
         enabled: state.enabled,
@@ -319,7 +320,8 @@ mod tests {
         assert!(effective(&state, 1_001));
         assert_eq!(state.expires_ms, 1_000 + 30 * DAY_MS);
         assert!(!effective(&state, state.expires_ms + 1));
-        extend(&mut state, state.expires_ms + 1, Some(10)).unwrap();
+        let base = state.expires_ms + 1;
+        extend(&mut state, base, Some(10)).unwrap();
         assert_eq!(state.expires_ms, 1_000 + 30 * DAY_MS + 1 + 10 * DAY_MS);
         stop_polling(&mut state);
         assert!(!effective(&state, 1_001));

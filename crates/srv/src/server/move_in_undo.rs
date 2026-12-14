@@ -83,7 +83,7 @@ pub(crate) async fn undo_plan(
     let mut answer = json!({
         "ok": true,
         "planId": plan_id,
-        "ready": undone_ready.clone(),
+        "ready": ready.clone(),
         "removed": removed,
         "workspaces": workspaces,
         "tabs": tabs_closed,
@@ -108,6 +108,7 @@ pub(crate) async fn undo_plan(
     } else {
         remove_plan_record(data_dir, plan_id);
     }
+    answer["ready"] = json!(undone_ready);
     answer["undone"] = json!(true);
     Ok(answer)
 }
@@ -322,7 +323,10 @@ async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -
                 notes.push(format!("the Vault requests could not be synced: {e}"));
             }
         }
-        Ok((count, notes, false))
+        if let Err(e) = vault_store::clear_secrets(&dir, &pid) {
+            notes.push(e);
+        }
+        Ok((count, notes, !notes.is_empty()))
     })
     .await;
     match outcome {
