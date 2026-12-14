@@ -1218,18 +1218,18 @@ mod cmd_env_tests {
         let sealed = format!("{}00ff", crate::backend::storage::block_env_seal::PREFIX);
         let mut meta = MetaMapType::new();
         meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({"K": "v", "TOKEN": sealed}));
-        let err = refuse_sealed_env("blk-9", &meta).unwrap_err();
+        let err = super::refuse_sealed_env("blk-9", &meta).unwrap_err();
         assert!(err.contains("blk-9") && err.contains("TOKEN") && err.contains("Vault key"), "{err}");
         let env = cmd_env_of(&meta);
         assert_eq!(env.get("K").map(String::as_str), Some("v"));
         assert!(!env.contains_key("TOKEN"), "no ciphertext is handed to a process");
 
         meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!(format!("{{\"TOKEN\":\"{sealed}\"}}")));
-        assert!(refuse_sealed_env("blk-9", &meta).is_err(), "the JSON-string form too");
+        assert!(super::refuse_sealed_env("blk-9", &meta).is_err(), "the JSON-string form too");
 
         meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({"K": "v"}));
-        assert!(refuse_sealed_env("blk-9", &meta).is_ok());
-        assert!(refuse_sealed_env("blk-9", &MetaMapType::new()).is_ok());
+        assert!(super::refuse_sealed_env("blk-9", &meta).is_ok());
+        assert!(super::refuse_sealed_env("blk-9", &MetaMapType::new()).is_ok());
     }
 
     #[test]
