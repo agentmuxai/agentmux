@@ -151,7 +151,7 @@ pub(crate) fn clear_for_restore() {
 pub(crate) fn probe_tables(conn: &rusqlite::Connection, specs: &[KeyTable], key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
     let mut probe = super::seal_probe::SealedProbe::default();
     for spec in specs {
-        if !super::seal_probe::table_exists(conn, spec.table)? {
+        if !super::seal_probe::table_exists(conn, spec.table)? || !super::seal_probe::column_exists(conn, spec.table, "sealed")? {
             continue;
         }
         let mut stmt = conn.prepare(&format!(

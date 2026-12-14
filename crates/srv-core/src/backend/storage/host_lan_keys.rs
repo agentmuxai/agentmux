@@ -31,7 +31,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::agent_lan_keys::AgentLanKeypair;
 use super::error::StoreError;
-use super::seal_probe::{table_exists, SealedProbe};
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::signing_key_seal;
 
 use crate::backend::vault::seal;
@@ -39,7 +39,7 @@ use crate::backend::vault::seal;
 /// Opens every sealed host LAN key row with `key`; a plain row passes.
 pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
     let mut probe = SealedProbe::default();
-    if !table_exists(conn, "db_host_lan_keys")? {
+    if !table_exists(conn, "db_host_lan_keys")? || !column_exists(conn, "db_host_lan_keys", "sealed")? {
         return Ok(probe);
     }
     let mut stmt = conn.prepare("SELECT kind, subject, sealed FROM db_host_lan_keys WHERE length(sealed) > 0")?;

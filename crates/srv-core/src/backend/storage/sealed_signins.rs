@@ -12,7 +12,7 @@
 use rusqlite::{params, Connection};
 
 use super::error::StoreError;
-use super::seal_probe::{table_exists, SealedProbe};
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::store::Store;
 
 use crate::backend::vault::seal;
@@ -20,7 +20,7 @@ use crate::backend::vault::seal;
 /// Opens every sealed provider sign-in with `key`.
 pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
     let mut probe = SealedProbe::default();
-    if !table_exists(conn, "db_sealed_signins")? {
+    if !table_exists(conn, "db_sealed_signins")? || !column_exists(conn, "db_sealed_signins", "sealed")? {
         return Ok(probe);
     }
     let mut stmt = conn.prepare("SELECT provider, account_id, role, sealed FROM db_sealed_signins")?;

@@ -88,7 +88,7 @@ fn token_parts(token: &str) -> Parts {
 /// Opens every sealed agent identity token with `key`; a plain row passes.
 pub(crate) fn probe_sealed(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
     let mut probe = super::seal_probe::SealedProbe::default();
-    if !super::seal_probe::table_exists(conn, "db_agent_tokens")? {
+    if !super::seal_probe::table_exists(conn, "db_agent_tokens")? || !super::seal_probe::column_exists(conn, "db_agent_tokens", "sealed")? {
         return Ok(probe);
     }
     let mut stmt = conn.prepare("SELECT agent_id, sealed FROM db_agent_tokens WHERE length(sealed) > 0")?;

@@ -130,7 +130,7 @@ The commands run as the `agentmux-srv` program (the CLI hands them to it, as `ag
 
 No blocking finding. Agreed and folded in above:
 1. Separate `.vaultkey` file — entries export must never carry the machine key.
-2. Verify by opening the existing sealed rows, no schema change. A row still plain passes; archived versions (`db_vault_versions`) and entries of every Vault are counted; a shared Vault sealed under its own key is left out of the check and the spec says so; a sealed copy a browser profile keeps of a shared login is included when sealed with this key (§3.4 step 3).
+2. Verify by opening the existing sealed rows, no schema change. A row still plain passes (including a table in an older version's store that predates the `sealed` column); archived versions (`db_vault_versions`) and entries of every Vault are counted; a shared Vault sealed under its own key is left out of the check and the spec says so; a sealed copy a browser profile keeps of a shared login is included when sealed with this key (§3.4 step 3).
 3. Overwrite rule agreed, plus: take the Vault's write lock for verify-then-write, and drop the in-memory key bytes after (§3.4 steps 5–6).
 4. After restore also clear what holds decrypted material: pending one-time-code import tokens, pending import/export tokens, and cached sealed-part reads (§3.4 step 6).
 5. Activity records who, when, file name and `key_check` outcome, never key bytes; a failed restore is a line too. Both ops stay host-only; no agent route can reach them (§3.2, §3.4 step 7).

@@ -20,7 +20,7 @@
 use rusqlite::{params, Connection};
 
 use super::error::StoreError;
-use super::seal_probe::{table_exists, SealedProbe};
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::signing_key_seal;
 use super::store::Store;
 
@@ -29,7 +29,7 @@ use crate::backend::vault::seal;
 /// Opens every sealed connector token and saved client with `key`.
 pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
     let mut probe = SealedProbe::default();
-    if !table_exists(conn, "db_connector_tokens")? {
+    if !table_exists(conn, "db_connector_tokens")? || !column_exists(conn, "db_connector_tokens", "sealed")? {
         return Ok(probe);
     }
     let mut stmt = conn.prepare("SELECT account_id, sealed FROM db_connector_tokens")?;

@@ -9,7 +9,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::error::StoreError;
-use super::seal_probe::{table_exists, SealedProbe};
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::store::Store;
 
 use crate::backend::vault::seal;
@@ -18,7 +18,7 @@ use crate::backend::vault::seal;
 /// with `key`; a row that is still plain passes (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md`).
 pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
     let mut probe = SealedProbe::default();
-    if table_exists(conn, "db_vault_entries")? {
+    if table_exists(conn, "db_vault_entries")? && column_exists(conn, "db_vault_entries", "sealed")? {
         let mut stmt = conn.prepare("SELECT id, sealed FROM db_vault_entries")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
         for row in rows {
@@ -32,7 +32,7 @@ pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedP
             }
         }
     }
-    if table_exists(conn, "db_vault_versions")? {
+    if table_exists(conn, "db_vault_versions")? && column_exists(conn, "db_vault_versions", "sealed")? {
         let mut stmt = conn.prepare("SELECT entry_id, sealed FROM db_vault_versions")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
         for row in rows {

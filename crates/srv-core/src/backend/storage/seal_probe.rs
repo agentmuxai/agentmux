@@ -58,6 +58,20 @@ pub(crate) fn table_exists(conn: &Connection, table: &str) -> Result<bool, Store
     Ok(n > 0)
 }
 
+/// Whether `table` has `column`. A table that predates the sealed column (an older version's store
+/// kept under the home) holds only plain rows, which pass; the probe must not query a column it lacks.
+pub(crate) fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Every sealed row in `conn`'s database (whichever of the sealed tables this store has), opened with `key`.
 pub fn probe_connection(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
     let mut probe = SealedProbe::default();
@@ -301,6 +315,19 @@ mod tests {
             .unwrap();
             conn.execute("INSERT INTO db_vault_entries (id, sealed) VALUES (?1, ?2)", rusqlite::params!["e1", sealed])
                 .unwrap();
+        }
+        // An older version's store whose tables predate the `sealed` column holds only plain rows:
+        // it must pass, not fail on a missing column.
+        let old_dir = home.join("channels").join("dev").join("versions").join("0.0.1").join("data").join("db");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        {
+            let conn = Connection::open(old_dir.join("objects.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE db_agent_tokens (agent_id TEXT PRIMARY KEY, token TEXT NOT NULL);
+                 CREATE TABLE db_vault_entries (id TEXT PRIMARY KEY);
+                 CREATE TABLE db_agent_lan_keys (agent_id TEXT PRIMARY KEY, private_key TEXT NOT NULL);",
+            )
+            .unwrap();
         }
         assert_eq!(agentmux_home_from_db_path(&db), Some(home.to_path_buf()));
         let scope = ProbePaths { home_dir: Some(home.to_path_buf()), shared_dir: Some(home.join("shared")), extra: Vec::new() };
