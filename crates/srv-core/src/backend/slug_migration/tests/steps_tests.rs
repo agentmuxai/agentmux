@@ -158,8 +158,14 @@ fn s7_renames_the_identity_in_a_sealed_pane_and_keeps_it_sealed() {
     crate::backend::vault::seal::use_test_key();
     let fx = Fx::standard();
     let installs = fx.home.installs().unwrap();
-    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
     let a = loap2();
+    // The undo restores the workspace `.mcp.json` from its backup, so the run's backups are taken first.
+    let run_dir = fx.home.backups().join("slug-migration-test");
+    let entries = {
+        let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: run_dir.clone(), backups: &[], retired_at: 1 };
+        backup::take(&run_dir, &super::super::run::backup_list(&ctx, std::slice::from_ref(&a)).unwrap()).unwrap()
+    };
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir, backups: &entries, retired_at: 1 };
     let db = fx.home.root.join("channels/stable/versions/0.59.2/data/db/objects.db");
     let stored = |db: &std::path::Path| -> Vec<u8> { query::<Vec<u8>>(db, "SELECT data FROM db_block WHERE oid = 'block-loap2'").unwrap() };
     let mut block: serde_json::Value = serde_json::from_slice(&stored(&db)).unwrap();
