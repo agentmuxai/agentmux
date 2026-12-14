@@ -93,7 +93,8 @@ pub fn path_of(data_dir: &Path, plan_id: &str) -> PathBuf {
 pub fn write(data_dir: &Path, env: &Environment) -> std::io::Result<()> {
     let dir = plan::plan_dir(data_dir, &env.plan_id);
     std::fs::create_dir_all(&dir)?;
-    plan::write_atomic(&dir.join(ENVIRONMENT_JSON), serde_json::to_string_pretty(env)?.as_bytes())
+    let bytes = serde_json::to_vec_pretty(env).map_err(std::io::Error::other)?;
+    plan::write_atomic(&dir.join(ENVIRONMENT_JSON), &bytes)
 }
 
 /// Read the record, refusing one another version wrote.

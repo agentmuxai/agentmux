@@ -122,7 +122,7 @@ async fn create_agent_tab(state: &AppState, workspace: &str, agent: &CreatedAgen
         service: "workspace".to_string(),
         method: "CreateTab".to_string(),
         uicontext: None,
-        args: vec![json!(workspace), json!(agent.name), json!(false)],
+        args: vec![json!(workspace), json!(agent.name.as_str()), json!(false)],
     };
     let made = crate::server::service::handle_create_tab(state, &call).await;
     let tab_id = match made.data.as_ref().and_then(|d| d.as_str()) {

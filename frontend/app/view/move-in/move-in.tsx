@@ -9,6 +9,7 @@
 import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { openAgentInNewTab } from "@/app/store/agent-runtime-live";
 import { workspace } from "@/app/store/global";
+import { WorkspaceService } from "@/app/store/services";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
@@ -669,6 +670,11 @@ function toggleChosen(
     setChosen(next);
 }
 
+/** Bring an already open Move in tab forward without starting its held agent. */
+function showTab(workspaceId: string, tabId: string): void {
+    WorkspaceService.SetActiveTab(workspaceId, tabId).catch(() => {});
+}
+
 /** The panel's signals and sub-hooks. */
 function usePanelState() {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
@@ -1014,16 +1020,26 @@ function ReadyPanel(props: {
                     <p class="move-in-total">{t("moveIn.ready.count", { count: String(made().length) })}</p>
                     <ul class="move-in-created">
                         <For each={made()}>
-                            {(agent) => (
-                                <li>
-                                    <span class="move-in-created-name">{agent.name}</span>
-                                    <Tag tone="ok">{agent.provider}</Tag>
-                                    <Button disabled={props.ready.busy()} onClick={() => props.ready.open(agent)}>
-                                        {t("moveIn.ready.open")}
-                                    </Button>
-                                    <span class="move-in-path">{agent.workspace}</span>
-                                </li>
-                            )}
+                            {(agent) => {
+                                const tab = () => props.environment?.tabs.find((t) => t.proposedId === agent.proposedId);
+                                return (
+                                    <li>
+                                        <span class="move-in-created-name">{agent.name}</span>
+                                        <Tag tone="ok">{agent.provider}</Tag>
+                                        <Button
+                                            disabled={props.ready.busy()}
+                                            onClick={() =>
+                                                tab()
+                                                    ? showTab(tab()!.workspaceId, tab()!.tabId)
+                                                    : props.ready.open(agent)
+                                            }
+                                        >
+                                            {tab() ? t("moveIn.ready.show") : t("moveIn.ready.open")}
+                                        </Button>
+                                        <span class="move-in-path">{agent.workspace}</span>
+                                    </li>
+                                );
+                            }}
                         </For>
                     </ul>
                     <ReadyUndo ready={props.ready} />
