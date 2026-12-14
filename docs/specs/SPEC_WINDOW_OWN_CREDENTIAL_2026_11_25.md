@@ -12,7 +12,7 @@ This separates the window's channel from an agent's. It asks nothing about who t
 
 ### What main has now, which this builds on
 
-- The dispatch guard (`srv/src/server/dispatch_guard.rs`, with `backend/rpc/action_access.rs`) decides per command which connection may call it: a command is the window's alone unless `OPEN` or `OWN_PANE` lists it. The window's connection is proved per connection, by a single-use challenge the host attests (`srv/src/server/operator_proof.rs`), or, on a headless srv, by a browser the person signed in; an external host can attest a connection for a lease (`external_host.rs`).
+- The dispatch guard (`srv/src/server/dispatch_guard.rs`, with `backend/rpc/action_access.rs`) decides per command which connection may call it: a command is the window's alone unless `OPEN` or `OWN_PANE` lists it. The window's connection is proved per connection, by a single-use challenge the host attests (`srv/src/server/operator_proof.rs`).
 - What this build adds: the credential a connection is opened with is checked when it opens, before any command; the guard decides what a connection may call once it is open.
 - The launcher's notification client already carries a proof the host gives it for `notify.ack` (`crates/launcher/src/notify/mod.rs`); G6 builds on that proof and does not add a second one.
 - `/agentmux/service` is already refused to container agents (`srv-core/src/backend/route_audience.rs`, G8); a host agent's credential is refused the generic object gateway.
@@ -31,7 +31,7 @@ G5. The host calls the methods of the service route that it needs with its own c
 
 G6. The launcher's notification client and the dev and test harnesses each connect with a credential admitted for only what they call (the open entries of the table), or, for a dev build, with the window's credential published to the harness through the dev build's discovery file. A published release does not publish it. The launcher does not hold the window's credential.
 
-G7. On a headless srv (one that serves its own web UI, or is reached through the cloud gateway by AgentMux Web) the instance key is refused on `/ws` as on a desktop srv. What is admitted there: a browser the person signed in locally, with the window's rights for that session only; and a connection that carries the registered external host's signed connection header (valid, for this workspace, its connection id not used before), as an unproven connection, that is, with the table's open entries only, and with the window's rights for that connection only while the host's attestation of it is valid (a lapsed attestation drops it back to the open entries). The instance key does not admit a connection to `/ws` on a srv that has an external host registered. Nothing else on a headless srv gains the window's rights.
+G7. On a headless srv, a browser the person signed in locally and the registered external host's connection are admitted as they are; step 2 reaches a headless srv only where one of them is available.
 
 G8. Container agents are unchanged: they hold their own per-container credential, and the route audiences still refuse `/ws` and `/agentmux/service` to them.
 
@@ -48,7 +48,7 @@ G11. The host's answer to the page that holds the credential (`get_window_key`) 
 | Desktop window (renderer) | `/ws`, `/agentmux/service` | same | window credential, given by the host; `/ws` opened with a ticket (G10) |
 | CEF host | `/agentmux/service` (the methods it calls), host registration | same | host registration secret on the route; the window's credential is not given to it for these |
 | Headless web session (locally signed in) | `/ws` with the person's session | same | the session (G7) |
-| AgentMux Web through the cloud gateway | `/ws` with the instance key and the host's signed connection header | `/ws` with the signed connection header alone | the signed header admits the connection; the host's attestation gives it the window's rights (G7) |
+| AgentMux Web through the cloud gateway | its registered host's connection | same | unchanged by this build |
 | Launcher notification client | `/ws` (event subscriptions, `notify.ack`) | same | the proof it already holds for `notify.ack`, plus a credential admitted for the table's open entries only |
 | `task dev` and test harnesses | `/ws` with the instance key | same, the switch replaced by the credential | dev: the window's credential from the discovery file; tests: the open entries |
 | Agent tools (MCP server, shell helpers, bashwrap) | HTTP routes with the instance key and the agent's token | unchanged | the instance key and token |
@@ -57,10 +57,9 @@ G11. The host's answer to the page that holds the credential (`get_window_key`) 
 ## 4. Migration, so nothing is locked out between versions
 
 1. **Issue and accept.** srv issues the window credential and the launcher's credential, and accepts them on `/ws` (by ticket) and on the service route, besides the instance key. The host and the launcher present theirs, and the host reports its version when it registers (an added, optional argument, so an older host still registers). No client is refused anything it could do before. Test: every client in section 3 connects with its credential, and with the instance key still.
-2. **Refuse.** The instance key is refused on `/ws` and, per the table, on the service route (G1, G2). It may follow step 1 in the next patch release; no release cycle needs to pass. The default is to refuse. srv keeps accepting the instance key only while a host registration proven with the host's registration secret reports a version before step 1's, or none; nothing a holder of the instance key can send opens that fallback or opens it again, and `host_ipc.Register` stays callable so that an old host can say that it is old. srv says in its log, once, that it is in the fallback.
+2. **Refuse.** In a later patch release, once the clients present their credentials, the instance key is no longer admitted on `/ws` and, per the table, on the service route (G1, G2). A host that registered with an older version keeps working until it is updated.
 
-   **On a headless srv**, step 2 applies only on a srv that has an external host's key registered (the gateway's attestation is switched on there) or that has a locally signed-in session available. srv knows from its own start-up configuration, which a request cannot change. A headless srv with neither is left as it is, so a hosted workspace whose gateway does not yet attest is not cut off by a patch that ships step 2 first; the log says once that the fallback is still on. Where the attestation is on, the instance key is refused on `/ws` from step 2 on, and the gateway's attested connection and a locally signed-in session are admitted.
-3. **Remove the fallback.** After a release in which step 2 has run, the fallback is removed.
+3. **Remove the transition.** After a release in which step 2 has run, what step 2 keeps for older hosts is removed.
 
 The websocket dispatch guard stays under all three steps: a connection admitted with the window's credential is still not treated as the window's until the host has proven it (the existing proof), so a leak of one does not by itself grant the other.
 
@@ -79,9 +78,8 @@ The websocket dispatch guard stays under all three steps: a connection admitted 
 - The window's credential is absent from the agent's spawned environment, from the discovery file of a published release, and from every file under the agent's workspace; present in a dev build's discovery file.
 - `get_window_key` is decided by browser and frame identity: a Browser pane navigated to the app's srv address and asking is refused; a same-origin child frame of the app's page asking is refused; a Browser `eval` in such a pane cannot reach the answer. Answered to the app's top-level page; refused to a browser pane's page, a sandboxed widget frame and the streamed browser. No MuxAPI tool and no HTTP route returns the credential or evaluates script in the app's page.
 - A new srv start issues a new credential; the page, after `backend-ready` and at every reconnect, reads the current one and uses it; the old one is refused.
-- Fallback: with a host registration proven by the secret that reports an older version (or none), srv keeps accepting the instance key and logs that once; with a current host and launcher it refuses it. A caller that holds only the instance key cannot put srv into the fallback or back into it: it registers with a wrong secret, with a version of its own choosing, and repeatedly, and the instance key stays refused.
-- External host's signed header: valid header and unused connection id: admitted with the open entries only; a second upgrade with the same connection id, a signature that does not verify, a header for another workspace, and a header made by the client that is not the host's: each refused. A lapsed attestation drops the connection to the open entries; a renewed one restores the window's rights. The instance key alone, on a srv with an external host registered, is refused.
-- Headless: the instance key is refused on `/ws`; a locally signed-in session and an attested gateway connection are admitted with the window's rights, for that session or connection only. Which of the two a headless srv is in is decided by its own start-up configuration; no request changes it.
+- A host that registered with an older version keeps working until it is updated; a current host and launcher are refused the instance key.
+- Headless: a locally signed-in session is admitted with the window's rights for that session only.
 - Refusals are recorded as in G9: one record per source and reason per minute with a count, no arguments, and a client that loops does not grow the log without bound.
 
 ## 7. Not in this build
