@@ -1179,3 +1179,35 @@ fn a_second_container_refreshing_while_the_first_is_written_waits_and_does_not_o
     assert_eq!(kc.log.lock().unwrap().iter().filter(|e| **e == "write").count(), 1, "one write to the account");
     assert_eq!(json(&held(&b)), json(&login(300, "a")), "the second container's copy, made from the replaced refresh token, gets the account's login");
 }
+
+/// The provider's answer about whose login a copy is holds for the login it was asked about. The container can change
+/// its copy while the provider is asked (a refresh verified, then a sign-in as someone else); the answer must not carry
+/// over to the new login.
+#[test]
+fn an_owner_the_provider_named_is_used_only_for_the_login_it_was_asked_about() {
+    let sync = |proof: Option<&str>, kc: &Fake, tmp: &tempfile::TempDir, config: &str| {
+        let mut moved = Vec::new();
+        let result = sync_account_with(kc, &tmp.path().join("root"), "agentmux-c1", config, Some(ACCOUNT), proof, &mut |m| moved.push(m));
+        (result, moved)
+    };
+    // The login that was looked at: written back.
+    let (tmp, config) = setup();
+    let service = service_name(&config);
+    let kc = Fake::with(&service, Some(login(100, "old")));
+    let dir = run(&kc, &tmp, &config, None).0.unwrap();
+    std::fs::write(dir.join(".credentials.json"), login(300, "refreshed")).unwrap();
+    let asked_about = refresh_digest(&login(300, "refreshed"));
+    let (_, moved) = sync(Some(asked_about.as_str()), &kc, &tmp, &config);
+    assert_eq!(json(&kc.entries.borrow()[&service]), json(&login(300, "refreshed")), "{moved:?}");
+
+    // The copy changed after the question was asked: the answer is dropped and the container's login is kept.
+    let (tmp, config) = setup();
+    let service = service_name(&config);
+    let kc = Fake::with(&service, Some(login(100, "old")));
+    let dir = run(&kc, &tmp, &config, None).0.unwrap();
+    std::fs::write(dir.join(".credentials.json"), login(300, "signed-in-after")).unwrap();
+    let (_, moved) = sync(Some(asked_about.as_str()), &kc, &tmp, &config);
+    assert_eq!(kc.entries.borrow()[&service], login(100, "old"), "the account is untouched: {moved:?}");
+    assert_eq!(held(&dir), login(300, "signed-in-after"), "and the container keeps its login");
+    assert!(!kc.touched.borrow().iter().any(|t| t.starts_with("write")));
+}
