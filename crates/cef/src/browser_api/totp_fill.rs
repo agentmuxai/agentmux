@@ -51,7 +51,7 @@ const WAIT: Duration = Duration::from_secs(8);
 const POLL: Duration = Duration::from_millis(400);
 
 /// The one visible code field of a page with no visible password field: marked as a one-time code by the page, or the only
-/// visible text, phone or number field named like one. More than one candidate is not a code step, and nothing is typed.
+/// visible text, phone or number field named like one (by its name, id, aria-label, placeholder or the text of its label). More than one candidate is not a code step, and nothing is typed.
 fn find_code() -> String {
     format!(
         r#"(() => {{
@@ -61,7 +61,7 @@ fn find_code() -> String {
   const marked = fields.filter((i) => (i.getAttribute("autocomplete") || "").toLowerCase().includes("one-time-code"));
   if (marked.length) return marked.length === 1 ? marked[0] : null;
   const hint = /(otp|one.?time|verification|security.?code|authenticator|totp|2fa|mfa|passcode|\bcode\b|\btoken\b)/i;
-  const named = fields.filter((i) => hint.test([i.name, i.id, i.getAttribute("aria-label"), i.placeholder].join(" ")));
+  const named = fields.filter((i) => hint.test([i.name, i.id, i.getAttribute("aria-label"), i.placeholder, ...(i.labels ? [...i.labels].map((l) => l.textContent) : [])].join(" ")));
   return named.length === 1 ? named[0] : null;
 }})()"#
     )
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn the_script_takes_one_visible_code_field_and_never_a_password_page() {
         let find = find_code();
-        for needle in ["input[type=password]", ".some(visible)", "one-time-code", "marked.length === 1", "named.length === 1", "visible"] {
+        for needle in ["input[type=password]", ".some(visible)", "one-time-code", "marked.length === 1", "named.length === 1", "visible", "i.labels"] {
             assert!(find.contains(needle), "{needle}");
         }
         // Only a plain text, phone or number field; never an email or a hidden or password one.
