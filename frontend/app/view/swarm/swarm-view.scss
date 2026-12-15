@@ -97,6 +97,7 @@
 
     .swarm-tree .swarm-agent-row .swarm-row-chips {
         flex-basis: 100%;
+        min-width: 5ch;
     }
 }
 
@@ -119,7 +120,8 @@
     }
 }
 
-// Narrower: the name gives way down to 5ch, about three letters and the ellipsis, before the chip is cut.
+// Narrower: the name and its chip group give way down to 5ch, about three letters and the ellipsis, before the
+// chip is cut.
 @container swarm-tree (max-width: 280px) {
     .swarm-tree .swarm-agent-row .swarm-agent-label {
         min-width: calc-size(max-content, min(size, 5ch));
@@ -134,8 +136,8 @@
     }
 }
 
-// A pane too narrow for the row's fixed parts and the name's least width: the name goes down to nothing, and the
-// row never grows past the pane.
+// A pane too narrow for the row's fixed parts and the name's least width: the name and its chip group go down to
+// nothing, and the row never grows past the pane. Both floors drop together so neither holds room the other gave up.
 @container swarm-tree (max-width: 200px) {
     .swarm-agent-row {
         overflow: hidden;
@@ -145,6 +147,10 @@
             min-width: 0;
             overflow: hidden;
         }
+    }
+
+    .swarm-tree .swarm-agent-row .swarm-row-chips {
+        min-width: 0;
     }
 
     .swarm-tree .swarm-agent-row .swarm-agent-label {
@@ -238,10 +244,11 @@
     // own line, and a chip moves to the next line only when the row is too narrow for them, never cut to a stub
     // (#49688). The group takes the room that is left, which keeps the row's other parts at its end, and it gives
     // way before they do, so the chips wrap rather than the age, the context size or the state going first.
-    // Its floor is zero, not its content: a long name shrinks with an ellipsis (the look check found a 32-letter
-    // name running 55 px past a 300 px pane when the floor was the content's width), and a chip gives its words up
-    // with an ellipsis (down to 4ch) only when a line is too narrow for the chip itself. The state word at the
-    // row's end keeps its room: it is the last thing to give way, not the chips.
+    // Its floor is the name's floor (6ch; 5ch under 280 px, 0 under 200 px), not the content's width: a long name
+    // shrinks with an ellipsis (the look check found a 32-letter name running 55 px past a 300 px pane when the
+    // floor was the content's width), and a chip gives its words up with an ellipsis (down to 4ch) only when a
+    // line is too narrow for the chip itself. The state word at the row's end keeps its room: it is the last
+    // thing to give way, not the chips.
     .swarm-row-chips {
         display: flex;
         flex-wrap: wrap;
@@ -250,7 +257,10 @@
         row-gap: 2px;
         flex: 1 1 auto;
         flex-shrink: 100000000000000000000000000;
-        min-width: 0;
+        // The group gives way down to the name's own floor, never past it: the label's floor would otherwise
+        // overflow the collapsed group and paint over the state chip (#50065). Below 280 px the group takes a
+        // full line of its own; under 200 px both floors go to zero with the row clipped.
+        min-width: 6ch;
     }
 
     // In the chip group the slot may use the whole line: a chip too wide for a line goes whole onto the next one.
