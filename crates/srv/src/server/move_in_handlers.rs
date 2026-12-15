@@ -270,18 +270,21 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let _import = IMPORT_LOCK.lock().await;
+    // The import runs off the async runtime on its own copy of the path: `data_dir` stays for the
+    // dreaming refresh after it (below), which runs in this handler under DREAMING_LOCK.
+    let import_dir = data_dir.clone();
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let plan_id = if body.plan_id.trim().is_empty() {
-            plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
+            plan::last_plan_id(&import_dir).ok_or("there is no dry run to import; run one first")?
         } else {
             body.plan_id.trim().to_string()
         };
-        let inventory = plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
-        let report = ingest::run(&fs, &inventory, &data_dir)?;
-        plan::write_ingest_report(&data_dir, &plan_id, &report)
+        let inventory = plan::read(&import_dir, &plan_id).ok_or("the plan could not be read")?;
+        let report = ingest::run(&fs, &inventory, &import_dir)?;
+        plan::write_ingest_report(&import_dir, &plan_id, &report)
             .map_err(|e| format!("the import report could not be written: {e}"))?;
-        let _ = manifest::refresh(&data_dir, &plan_id, agentmux_common::time::now_ms());
-        let _ = vault_store::sync_plan(&data_dir, &plan_id);
+        let _ = manifest::refresh(&import_dir, &plan_id, agentmux_common::time::now_ms());
+        let _ = vault_store::sync_plan(&import_dir, &plan_id);
         Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
     })
     .await;
