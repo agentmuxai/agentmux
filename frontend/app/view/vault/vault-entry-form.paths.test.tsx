@@ -161,6 +161,17 @@ describe("title and description", () => {
         expect(h.loadMoveInSecret).not.toHaveBeenCalled();
     });
 
+    it("says the key is required until it has a value: not for one a Move in request starts with, nor one typed", async () => {
+        h.loadMoveInSecret.mockResolvedValue({ value: "sk-from-move-in-123456" });
+        mountNew("api-keys", { request: req({ id: "move-in:p1:s1", agent: "Move in", label: "Stripe key" }) });
+        await waitFor(() => expect(field("Key").value).toBe("sk-from-move-in-123456"));
+        expect(hintOf("Key")).toBeNull();
+        fireEvent.input(field("Key"), { target: { value: "" } });
+        expect(hintOf("Key")).toBe("Required.");
+        fireEvent.input(field("Key"), { target: { value: "sk-typed" } });
+        expect(hintOf("Key")).toBeNull();
+    });
+
     it("says no reason when the request has none", () => {
         mountNew("api-keys", { request: req({ why: "" }) });
         expect(screen.getByText("Clamk asks for: Stripe key")).toBeTruthy();

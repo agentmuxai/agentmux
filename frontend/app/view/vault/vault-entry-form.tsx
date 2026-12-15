@@ -381,7 +381,8 @@ function partExample(s: FormState, p: VaultInput): string | undefined {
 
 function partHint(s: FormState, p: VaultInput): string | undefined {
     if (s.editing && s.isSet(p.name)) return s.clear[p.name] ? t("vault.form.willClear") : t("vault.form.partSet");
-    return p.name === s.main() ? t("vault.form.required") : undefined;
+    // Required until the main part has a value, typed or given (a Move in request starts with its own).
+    return p.name === s.main() && !s.parts[p.name] ? t("vault.form.required") : undefined;
 }
 
 /** The brand the number typed so far belongs to; before anything is typed, the saved card's. */
