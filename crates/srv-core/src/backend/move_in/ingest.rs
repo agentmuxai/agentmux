@@ -10,9 +10,9 @@
 //!
 //! Idempotency, in the order it is checked: the checkpoint says this exact version is done; the file is already
 //! there and reads back byte-for-byte; the previous version's stored copy is a prefix of the new one, so only
-//! the tail is appended (a session that grew while it was open). A file is written to `<name>.part`, read back,
-//! compared, and only then appended under its real name, so a crash leaves a `.part` the next run deletes rather
-//! than a half a session that reads as one.
+//! the tail is appended (a session that grew while it was open). A file is written to `<name>.part`, read back
+//! and compared, then renamed over its real name in one store transaction, so a crash leaves a `.part` the next
+//! run deletes rather than a half a session that reads as one.
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,12 @@ pub const CHECKPOINT: &str = "ingest.json";
 
 /// The room left on the volume beyond the import itself.
 const FREE_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// How many sources this test thread parsed; lets the parse-once test count reads.
+    static PARSED_SOURCES: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
 
 /// The zone a tool's imported sessions are kept in.
 pub fn zone_of(tool: &str) -> String {
@@ -174,9 +180,13 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
     let mut withheld = std::mem::take(&mut report.withheld);
     let plan_id = inventory.plan_id.clone();
     let mut since_save = 0usize;
-    for path in source_order(&parsed) {
-        let rows: Vec<&SessionRow> = parsed.iter().copied().filter(|row| row.path == path).collect();
-        let Some(tool) = Tool::of_id(&rows[0].tool) else {
+    for (tool_id, path) in source_order(&parsed) {
+        let rows: Vec<&SessionRow> = parsed
+            .iter()
+            .copied()
+            .filter(|row| row.tool == tool_id && row.path == path)
+            .collect();
+        let Some(tool) = Tool::of_id(tool_id) else {
             for row in rows {
                 report.failed.push(Failed {
                     tool: row.tool.clone(),
@@ -199,6 +209,8 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
                     outcomes.push((row, ingest_session(fs, row, session, &mut checkpoint, &mut withheld, data_dir, &plan_id)));
                 }
             };
+            #[cfg(test)]
+            PARSED_SOURCES.with(|count| count.set(count.get() + 1));
             if let Err(reason) = parsers::parse_into(tool, Path::new(path), &mut sink) {
                 parse_error = Some(reason);
             }
@@ -252,13 +264,14 @@ fn needed_bytes(rows: &[&SessionRow]) -> u64 {
     rows.iter().filter(|row| seen.insert(row.path.as_str())).map(|row| row.bytes).sum()
 }
 
-/// The distinct source paths of these rows, in the order the inventory lists them.
-fn source_order<'a>(rows: &[&'a SessionRow]) -> Vec<&'a str> {
+/// The distinct sources of these rows as `(tool, path)`, in the order the inventory lists them.
+fn source_order<'a>(rows: &[&'a SessionRow]) -> Vec<(&'a str, &'a str)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for row in rows {
-        if seen.insert(row.path.as_str()) {
-            out.push(row.path.as_str());
+        let source = (row.tool.as_str(), row.path.as_str());
+        if seen.insert(source) {
+            out.push(source);
         }
     }
     out
@@ -395,27 +408,27 @@ fn scrub_session(session: &Session) -> (Session, Scanned) {
     (clean, scanned)
 }
 
-/// Write `bytes` as `name` in `zone`: to `<name>.part` first, read back and compared, then appended under its
-/// real name. An empty or different file already at `name` is replaced; a version path never changes.
+/// Write `bytes` as `name` in `zone`: stage them in `<name>.part` in chunks, read the staging copy back and
+/// compare it, then rename it over its real name in one store transaction. A reader sees the old file or the
+/// complete new one, never a partial transcript; a crash leaves only `.part`, which the next run clears.
 fn put(fs: &FileStore, zone: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     let store = FsZone { fs, zone };
     let part = format!("{name}.part");
     let _ = store.delete(&part);
-    for chunk in bytes.chunks(CHUNK_BYTES) {
-        store.append(&part, chunk)?;
+    if bytes.is_empty() {
+        fs.make_file(zone, &part, Default::default(), Default::default())
+            .map_err(|e| e.to_string())?;
+    } else {
+        for chunk in bytes.chunks(CHUNK_BYTES) {
+            store.append(&part, chunk)?;
+        }
     }
     let back = store.read_all(&part)?;
     if back != bytes {
         let _ = store.delete(&part);
         return Err("the written copy did not read back the same".to_string());
     }
-    if store.size(name)? > 0 {
-        store.delete(name)?;
-    }
-    for chunk in back.chunks(CHUNK_BYTES) {
-        store.append(name, chunk)?;
-    }
-    store.delete(&part)?;
+    fs.rename_file(zone, &part, name).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -698,5 +711,69 @@ mod tests {
         let other = row("s3", "other.jsonl", 50);
         let rows: Vec<&SessionRow> = vec![&first, &second, &other];
         assert_eq!(needed_bytes(&rows), 1050, "one source's bytes are counted once");
+    }
+
+    #[test]
+    fn a_multi_session_source_is_parsed_once() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("exports");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("conversations.json");
+        std::fs::write(
+            &file,
+            r#"[{"uuid":"e1","chat_messages":[{"sender":"human","text":"one"}]},{"uuid":"e2","chat_messages":[{"sender":"human","text":"two"}]}]"#,
+        )
+        .unwrap();
+        let inv = inventory::scan(&inventory::Request {
+            home: Home::for_os(Os::Linux, home.path()),
+            extra_folders: vec![file],
+            exclusions: Vec::new(),
+            tools: vec![Tool::Exports],
+            consent: Consent::default(),
+            now_ms: 1_700_000_000_001,
+        });
+        assert_eq!(inv.sessions.len(), 2, "the export holds two sessions");
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        PARSED_SOURCES.with(|count| count.set(0));
+        let report = run(&fs, &inv, &data).unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.imported, 2);
+        assert_eq!(PARSED_SOURCES.with(|count| count.get()), 1, "the shared source is parsed once");
+    }
+
+    #[test]
+    fn a_failure_mid_publish_leaves_no_partial_transcript_and_the_next_run_repairs_it() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        let source = home.path().join(".claude").join("projects").join("-work-site").join("s1.jsonl");
+        let first = canonical_bytes(&parsers::parse_session(Tool::ClaudeCode, &source, "s1").unwrap()).0;
+        let name = format!("import/s1/{}/transcript.jsonl", &hex(&first)[..8]);
+        let zone = zone_of("claude_code");
+        let store = FsZone { fs: &fs, zone: zone.as_str() };
+        // Fail the rename that would publish the staged copy over its final name.
+        fs.conn()
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER inject_publish_failure BEFORE UPDATE OF name ON db_wave_file
+                 WHEN OLD.name LIKE '%.part'
+                 BEGIN SELECT RAISE(ABORT, 'injected publish failure'); END;",
+            )
+            .unwrap();
+        let report = run(&fs, &inv, &data).unwrap();
+        assert_eq!((report.imported, report.failed.len()), (0, 1), "{:?}", report.failed);
+        assert!(fs.stat(&zone, &name).unwrap().is_none(), "no partial final transcript is visible");
+        assert_eq!(store.size(&name).unwrap(), 0);
+        assert_eq!(store.size(&format!("{name}.part")).unwrap(), first.len() as u64, "only the staged copy remains");
+        // Once the failure clears, the next run removes the stale part and publishes the transcript.
+        fs.conn().lock().unwrap().execute_batch("DROP TRIGGER inject_publish_failure;").unwrap();
+        let again = run(&fs, &inv, &data).unwrap();
+        assert!(again.failed.is_empty(), "{:?}", again.failed);
+        assert_eq!(again.imported, 1);
+        assert_eq!(store.read_all(&name).unwrap(), first);
+        assert_eq!(store.size(&format!("{name}.part")).unwrap(), 0, "the staged copy is gone");
     }
 }

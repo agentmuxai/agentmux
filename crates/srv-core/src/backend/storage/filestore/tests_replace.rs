@@ -49,6 +49,19 @@ fn replace_file_creates_writes_and_drops_the_sidecars_together() {
 }
 
 #[test]
+fn rename_file_moves_a_staged_file_over_the_final_one() {
+    let fs = mem();
+    fs.make_file(ZONE, "staged", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "staged", b"new\n").unwrap();
+    put(&fs, "final", b"old\n");
+    fs.rename_file(ZONE, "staged", "final").unwrap();
+    assert_eq!(fs.read_bytes_db(ZONE, "final", 0, 4).unwrap(), b"new\n");
+    assert!(!exists(&fs, "staged"));
+    assert!(fs.rename_file(ZONE, "missing", "final").is_err());
+    assert_eq!(fs.read_bytes_db(ZONE, "final", 0, 4).unwrap(), b"new\n", "a missing source changes nothing");
+}
+
+#[test]
 fn a_failed_replace_changes_nothing() {
     let fs = mem();
     put(&fs, "output", b"old\n");
