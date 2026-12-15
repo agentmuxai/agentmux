@@ -809,13 +809,19 @@ impl AcpController {
             }
             (rx, id)
         };
-        match tokio::time::timeout(std::time::Duration::from_secs(15), rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err("the agent stopped before it answered".to_string()),
+        // A slow harness is waited for: the switch ends with its answer, or with the agent stopping (which drops
+        // the sender). Giving up at a clock left the pick unknown (a late answer still applied it).
+        let mut rx = rx;
+        let answered = match tokio::time::timeout(std::time::Duration::from_secs(15), &mut rx).await {
+            Ok(answered) => answered,
             Err(_) => {
-                self.inner.lock().unwrap().option_switches.remove(&id);
-                Err("the harness did not answer the switch within 15 seconds".to_string())
+                tracing::warn!(block_id = %self.block_id, kind, request_id = id, "[acp] the harness has not answered a switch after 15 s; still waiting for it or for the agent to stop");
+                rx.await
             }
+        };
+        match answered {
+            Ok(answer) => answer,
+            Err(_) => Err("the agent stopped before it answered".to_string()),
         }
     }
 
