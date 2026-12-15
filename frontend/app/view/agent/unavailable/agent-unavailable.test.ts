@@ -31,6 +31,7 @@ function facts(over: Partial<UnavailableFacts> = {}): UnavailableFacts {
         account: { linked: true, label: "Work", status: "valid" },
         signedOut: false,
         candidates: [],
+        bindCandidates: [],
         canAddAccount: true,
         spend: null,
         api: { offline: false, degraded: false, retrying: false },
@@ -378,6 +379,37 @@ describe("resolveUnavailable: the account action follows the candidates", () => 
         )!;
         expect(d.primary).toBe("switch_account");
         expect(d.switchTo).toBeUndefined();
+    });
+
+    it("offers Use an existing account when a signed-out agent can adopt its linked account", () => {
+        // The linked account is not a switch candidate while signed out, but it is the one the
+        // action can adopt: hiding the button forced a fresh sign-in instead (#50059).
+        const d = resolveUnavailable(
+            facts({
+                failure: { code: "auth", turnAttempted: true, at: NOW },
+                verdict: "active",
+                account: { linked: true, label: "Work", status: "valid" },
+                signedOut: true,
+                candidates: [],
+                bindCandidates: [{ id: "acc-1", label: "Work" }],
+            })
+        )!;
+        expect(d.kind).toBe("signed_out");
+        expect(d.secondaries).toContain("use_account");
+    });
+
+    it("does not offer Use an existing account when nothing can be adopted", () => {
+        const d = resolveUnavailable(
+            facts({
+                failure: { code: "auth", turnAttempted: true, at: NOW },
+                verdict: "active",
+                account: { linked: true, label: "Work", status: "expired" },
+                signedOut: true,
+                candidates: [],
+                bindCandidates: [],
+            })
+        )!;
+        expect(d.secondaries).not.toContain("use_account");
     });
 });
 

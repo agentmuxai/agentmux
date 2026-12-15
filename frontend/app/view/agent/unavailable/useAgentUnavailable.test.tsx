@@ -138,6 +138,7 @@ function mount(over: Record<string, unknown> = {}) {
         account: {
             currentAccount: () => undefined,
             switchCandidates: () => [],
+            bindCandidates: () => [],
             switchToAccount: () => {},
             onBindAccount: () => {},
             onSwitchAccount: () => {},
@@ -195,7 +196,19 @@ afterEach(() => {
 });
 
 describe("useAgentUnavailable: the Google Cloud project", () => {
-    const workspaceAgy = () => ({ providerId: () => "agy", account: { currentAccount: () => undefined, switchCandidates: () => [], switchToAccount: () => {}, onBindAccount: () => {}, onSwitchAccount: () => {}, signInAnother: () => {}, authEmail: () => "me@acme-example.com" } });
+    const workspaceAgy = () => ({
+        providerId: () => "agy",
+        account: {
+            currentAccount: () => undefined,
+            switchCandidates: () => [],
+            bindCandidates: () => [],
+            switchToAccount: () => {},
+            onBindAccount: () => {},
+            onSwitchAccount: () => {},
+            signInAnother: () => {},
+            authEmail: () => "me@acme-example.com",
+        },
+    });
 
     async function openForm() {
         const c = mount(workspaceAgy());
@@ -376,6 +389,7 @@ describe("useAgentUnavailable", () => {
             account: {
                 currentAccount: () => personal,
                 switchCandidates: () => [work, personal],
+                bindCandidates: () => [work, personal],
                 switchToAccount,
                 onBindAccount: () => {},
                 onSwitchAccount: () => {},
@@ -405,6 +419,7 @@ describe("useAgentUnavailable", () => {
             account: {
                 currentAccount: () => personal,
                 switchCandidates: () => [work, personal],
+                bindCandidates: () => [work, personal],
                 switchToAccount,
                 onBindAccount: () => {},
                 onSwitchAccount: () => {},
@@ -598,6 +613,7 @@ describe("useAgentUnavailable", () => {
             account: {
                 currentAccount: () => expired,
                 switchCandidates: () => [],
+                bindCandidates: () => [],
                 switchToAccount: () => {},
                 onBindAccount: () => {},
                 onSwitchAccount: () => {},
@@ -628,5 +644,32 @@ describe("useAgentUnavailable", () => {
         const click2 = new MouseEvent("click");
         signedOut.result().view()!.primary.onClick(click2);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: true, event: click2 });
+    });
+
+    it("signed out with a linked account it can adopt: Use an existing account binds it", async () => {
+        const onBindAccount = vi.fn();
+        const linked = { id: "acct-1", name: "work", display_name: "Work", status: "valid" };
+        const c = mount({
+            // switchCandidates excludes the linked account while signed out; bindCandidates includes it.
+            account: {
+                currentAccount: () => linked,
+                switchCandidates: () => [],
+                bindCandidates: () => [linked],
+                switchToAccount: () => {},
+                onBindAccount,
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+                authEmail: () => undefined,
+            },
+        });
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("signed_out");
+        const use = view.actions.find((a) => a.id === "use_account");
+        expect(use).toBeDefined();
+        use!.onClick(new MouseEvent("click"));
+        expect(onBindAccount).toHaveBeenCalledTimes(1);
     });
 });
