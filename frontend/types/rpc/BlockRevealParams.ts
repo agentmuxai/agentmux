@@ -2,9 +2,9 @@
 
 export type BlockRevealParams = { block_id: string, 
 /**
- * Wait for the window to say whether it showed the block (`block.revealed`), up to
- * `REVEAL_ACK_WAIT`; the answer is in `revealed`. Without it the call returns once the
- * window has been told.
+ * Wait for the window to say whether it showed the block (`block.revealed`), for as long
+ * as that window stays open; the answer is in `revealed`. Without it the call returns once
+ * the window has been told.
  */
 await_ack?: boolean, 
 /**

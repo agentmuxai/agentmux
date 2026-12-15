@@ -1314,7 +1314,7 @@ export const GeneratedApi = {
   },
   // command "block.reveal"
   BlockRevealCommand(client: RpcClient, data: BlockRevealParams, opts?: RpcOpts): Promise<BlockRevealResult> {
-    return client.rpcCall("block.reveal", data, opts);
+    return client.rpcCall("block.reveal", data, { timeout: 86400000, ...opts });
   },
   // command "block.revealed"
   BlockRevealedCommand(client: RpcClient, data: BlockRevealedParams, opts?: RpcOpts): Promise<BlockRevealedResult> {

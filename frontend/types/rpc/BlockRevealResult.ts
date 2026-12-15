@@ -11,8 +11,8 @@ found: boolean,
  */
 window_id?: string, 
 /**
- * With `await_ack`: whether that window showed the block. Absent when it did not answer
- * in time, or the caller did not wait.
+ * With `await_ack`: whether that window showed the block. Absent when the caller did not
+ * wait, or the answer was lost.
  */
 revealed?: boolean, 
 /**
