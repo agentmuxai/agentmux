@@ -825,6 +825,10 @@ async fn export_agents(
 /// identity rows, and a container agent's container and volumes. The `deleteagent` RPC and `Agents delete` both
 /// come here; `via` names the caller in the log.
 pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'static str) -> Result<(), String> {
+    // Its scheduled jobs are paused first, while their rows still name it: a job outliving its agent would keep starting
+    // turns nobody wants, and nobody but the dead creator could stop it (wish #139).
+    let slug = state.mstore.agent_def_get(id).ok().flatten().map(|d| d.slug).unwrap_or_default();
+    crate::server::cron_authority::pause_jobs_of(state, id, &slug);
     // Deleting an agent is the one thing that deletes its parked block (and stops it).
     crate::sagas::park_agents::delete_parked_blocks_of(state, id).await;
     state.mstore.agent_def_delete(id).map_err(|e| format!("{via}: {e}"))?;

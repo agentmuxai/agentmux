@@ -244,7 +244,7 @@ fn jobs_store_or_503(state: &AppState) -> Result<Arc<Store>, Answer> {
     jobs_store(state).ok_or_else(|| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "shared store unavailable"}))))
 }
 
-fn publish_cron_changed(state: &AppState) {
+pub(super) fn publish_cron_changed(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::CronChanged>(&(), vec![], 0);
 }
 
@@ -835,8 +835,8 @@ fn job_for_change(
 ) -> Result<(Arc<Store>, CronJob), Answer> {
     let store = jobs_store_or_503(state)?;
     match store.cron_get(id) {
-        Ok(Some(job)) if may_change_job(caller, &job) => Ok((store, job)),
-        Ok(Some(_)) => Err(forbidden("an agent can change only a scheduled job it created or one aimed at it")),
+        Ok(Some(job)) if may_change_job(caller, &job) || super::cron_authority::may_change(state, caller, &job) => Ok((store, job)),
+        Ok(Some(_)) => Err(forbidden(super::cron_authority::REFUSED)),
         Ok(None) => Err((StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
     }
