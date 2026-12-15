@@ -1,6 +1,6 @@
 # Spec: prompt cards coloured by type, so what the person must do is clear at a glance
 
-**Status:** approved; built in three PRs (Kanban #50268). Requirements only; no code. Owner: AgentX. Task: Kanban #50267 (build #50268 starts after approval). Not a new feature: polish of existing cards, allowed under the beta freeze. Inventory read from current main (`a3db17a5e7`).
+**Status:** active — approved; PR 1 of 3 is #10194 (Kanban #50268). Requirements only; no code. Owner: AgentX. Task: Kanban #50267 (build #50268 starts after approval). Not a new feature: polish of existing cards, allowed under the beta freeze. Inventory read from current main (`a3db17a5e7`).
 
 ## 1. Problem and goal
 
