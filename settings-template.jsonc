@@ -886,6 +886,11 @@
     // native). Applies to agents created after the change.
     // "agents:defaultruntime": "container",
 
+    // What AgentMux does when an agent that a message it could not prove reached (a message
+    // marked ESCALATE=required) calls a dangerous operation before the person has spoken in its
+    // pane: shadow only counts the call, enforce refuses it, off does nothing.
+    // "turn_gate": "shadow",
+
     // The most agents one sender (an agent, a job) may start in a minute; a start over it is
     // refused. 0 turns the limit off.
     // "agents:start_per_minute": 5,
