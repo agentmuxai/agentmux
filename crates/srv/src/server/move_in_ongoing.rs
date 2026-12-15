@@ -50,6 +50,8 @@ fn store_toggles(selected: &[String]) -> Vec<Value> {
                 "id": id,
                 "label": store.tool.label(),
                 "found": store.found,
+                // Read from the folders the person added, so it has no place of its own to be found in.
+                "repoLevel": store.tool.repo_level(),
                 "enabled": selected.iter().any(|s| s == id),
             })
         })
@@ -149,5 +151,23 @@ pub(crate) fn status_json(data_dir: &std::path::Path) -> Value {
     match ongoing::read(data_dir) {
         Ok(Some(state)) => json!(ongoing::status_of(&state, now)),
         _ => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_store_read_from_added_folders_is_marked_so_and_the_others_are_not() {
+        let toggles = store_toggles(&["aider".to_string()]);
+        assert!(!toggles.is_empty());
+        for toggle in &toggles {
+            let id = toggle["id"].as_str().unwrap();
+            let added = matches!(id, "aider" | "exports");
+            assert_eq!(toggle["repoLevel"], added, "{id}");
+        }
+        let aider = toggles.iter().find(|t| t["id"] == "aider").expect("aider is an importable store");
+        assert_eq!(aider["enabled"], true);
     }
 }
