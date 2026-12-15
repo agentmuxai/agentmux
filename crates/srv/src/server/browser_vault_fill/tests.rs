@@ -993,3 +993,11 @@ async fn an_id_keeps_its_site_grant_and_is_offered_no_agent_grant() {
     let shown = ask.await.unwrap();
     assert!(shown.offer_always && !shown.agent_grant);
 }
+
+#[test]
+fn auto_approve_covers_a_login_fill_and_no_other_kind() {
+    assert!(covered_by_auto_approve("login"));
+    for kind in ["api-key", "note", "card", "ssn", "passport", "bank-account"] {
+        assert!(!covered_by_auto_approve(kind), "{kind} still asks");
+    }
+}
