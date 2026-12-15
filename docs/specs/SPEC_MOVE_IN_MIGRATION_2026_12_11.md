@@ -113,7 +113,7 @@ promising it. `%USERPROFILE%` is `$HOME` on macOS/Linux.
 | **Claude Code** | `~/.claude/projects/<escaped-cwd>/<session-id>.jsonl`; a `<session-id>/` folder beside it for spilled tool output; `~/.claude/history.jsonl` (prompt history) | JSONL: `user`, `assistant`, `summary`, `system` records with `uuid`, `parentUuid`, `sessionId`, `cwd`, `timestamp`; assistant records carry content blocks including tool calls and results | **verified** (projects directory can be a symlink into a shared identity store: resolve it) |
 | **Codex CLI** | `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl` or `.jsonl.zst`; `~/.codex/history.jsonl`; `~/.codex/archived_sessions/` | JSONL, zstd-compressed in newer builds: `session_meta`, `turn_context`, `response_item`, `event_msg` records | **verified** |
 | **Gemini CLI** | `~/.gemini/tmp/<project>/chats/session-<ISO8601>-<short>.json` (legacy envelope) or `.jsonl` (newer); `~/.gemini/history/<project>/.project_root` names the project root | Legacy: one object `{sessionId, projectHash, startTime, messages:[...]}`; newer: a header line then one message per line | **verified** (both shapes exist across versions) |
-| **GitHub Copilot CLI** | `~/.copilot/session-state/<session>/` (one directory per session; the complete record plus checkpoints), with a subset in a local SQLite session store | Session files plus SQLite | documented ([session data](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/session-data)); shape to pin in the build |
+| **GitHub Copilot CLI** | `~/.copilot/session-state/<session>/` (one directory per session; `events.jsonl` is the complete record, with checkpoints and scratch areas beside it), with a subset in a local SQLite session store | JSONL (`session.start`, `user.message`, `assistant.message` with `toolRequests`, `tool.execution_complete`, all versioned by `session.start.data.version`) | **verified** (real Copilot CLI 1.0.122 session, format version 1; `session-store.db` is only a search index) |
 | **OpenCode** | `~/.local/share/opencode/opencode.db` (SQLite: `project`, `session`, `message`, `part`; message/part payloads are JSON in `data`); `repos/` | SQLite with JSON columns | **verified** |
 | **Cursor** | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` (SQLite: `cursorDiskKV` keys `composerData:<id>`, `composerHeaders`; `ItemTable` for UI state); `globalStorage\conversation-search.db` (SQLite FTS: `conversations`, `conversation_fts`); `workspaceStorage\<hash>\state.vscdb` | SQLite key-value + FTS; composer JSON | **verified** (19 composers and an 18-conversation FTS index on the machine read) |
 | **Windsurf** | `~/.codeium/windsurf/cascade/<cascade-id>.pb` (one protobuf per Cascade conversation); `~/.config/Codeium/Windsurf/`, `%APPDATA%\Codeium\Windsurf\`; the editor's `state.vscdb` holds no Cascade transcripts on current builds | Protobuf | reported by a community importer; pin in the build |
@@ -154,10 +154,11 @@ root.
 
 - **Full:** Claude Code, Codex, Gemini CLI, OpenCode, Aider (text and code), ChatGPT/Claude exports.
 - **Full but pinned to a version:** Cursor (the composer JSON and the FTS index change between releases; the
-  parser records the app version and refuses an unknown shape with a report instead of guessing).
-- **Partial, best-effort:** Windsurf (protobuf, no public schema), Antigravity (protobuf state; the app's own
-  transcript JSONL is the reliable source when present), and Copilot CLI (its session directory format is
-  documented but versioned).
+  parser records the app version and refuses an unknown shape with a report instead of guessing) and GitHub
+  Copilot CLI (`events.jsonl`, format version 1: a session directory without `events.jsonl` or with another
+  version is refused with its reason; `workspace.yaml` and the SQLite session store are not read).
+- **Partial, best-effort:** Windsurf (protobuf, no public schema) and Antigravity (protobuf state; the app's
+  own transcript JSONL is the reliable source when present).
 - **Not chat history:** editor settings, extensions, snippets and keybindings (the tools' own import wizards do
   those); `~/.copilot/logs`, `~/.gemini/log`, OpenCode's `log/`, and Codex's `log/` and `memories/` are never
   read.
