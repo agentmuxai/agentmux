@@ -250,6 +250,7 @@ pub mod own_instance;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub mod commit_owner;
 pub mod stall_load;
+pub mod stall_probe;
 pub mod stall_watch;
 pub mod thread_roles;
 pub mod net_counters;
