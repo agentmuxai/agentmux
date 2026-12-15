@@ -145,3 +145,22 @@ describe("agents' widget install requests", () => {
         expect(paneRequests.of("").filter((c) => c.source === "widget-install")).toHaveLength(0);
     });
 });
+
+describe("the class of a widget install card", () => {
+    it("is Allow, with its label, and Confirm when the publisher's key changed", async () => {
+        onEvent!({ requests: [REQUEST] });
+        await Promise.resolve();
+        let card = cardOf()!;
+        let Card = card.Component;
+        const first = render(() => <Card {...card.props} close={vi.fn()} />);
+        expect(first.container.querySelector("[data-prompt-class]")?.getAttribute("data-prompt-class")).toBe("allow");
+        expect(first.container.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
+        cleanup();
+        onEvent!({ requests: [{ ...REQUEST, id: "r-key", signature: { state: "key_changed" } }] });
+        await Promise.resolve();
+        card = paneRequests.of("b1").filter((c) => c.source === "widget-install").at(-1)!;
+        Card = card.Component;
+        const changed = render(() => <Card {...card.props} close={vi.fn()} />);
+        expect(changed.container.querySelector("[data-prompt-class]")?.getAttribute("data-prompt-class")).toBe("confirm");
+    });
+});

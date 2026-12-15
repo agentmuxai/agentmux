@@ -14,10 +14,10 @@ import { t } from "@/app/i18n/i18n";
 import { PROMPT_CLASS_LOOK, type PromptClass } from "./prompt-class";
 import "./prompt-frame.scss";
 
-export function PromptHeader(props: { class: PromptClass }): JSX.Element {
+export function PromptHeader(props: { class: PromptClass; inline?: boolean }): JSX.Element {
     const look = () => PROMPT_CLASS_LOOK[props.class];
     return (
-        <div class="prompt-frame__head" data-prompt-head>
+        <div class="prompt-frame__head" classList={{ "prompt-frame__head--inline": props.inline }} data-prompt-head>
             <i class={`fa-solid ${look().icon}`} aria-hidden="true" />
             <span class="prompt-frame__label">{t(look().labelKey)}</span>
         </div>

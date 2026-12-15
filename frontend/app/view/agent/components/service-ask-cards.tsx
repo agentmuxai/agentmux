@@ -12,6 +12,8 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -42,7 +44,8 @@ export function ServiceAskCard(props: ServiceAskCardProps): JSX.Element {
     const title = () => t("serviceAsk.title", { agent: ask().agent, name: ask().name });
     const respond = (allow: boolean) => answer(() => props.answer(allow));
     return (
-        <section class="vault-request-card" aria-label={title()} data-testid="service-ask-card">
+        <section class="vault-request-card" data-prompt-class={promptClassOf("pane.service")} aria-label={title()} data-testid="service-ask-card">
+            <PromptHeader class={promptClassOf("pane.service")} />
             <h3 class="vault-request-card-title">{title()}</h3>
             {/* What is added comes first and the explanation after it: in a short pane the body scrolls, and Allow stays in view. */}
             <div class="vault-request-card-body">
