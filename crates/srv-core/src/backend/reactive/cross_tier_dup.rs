@@ -32,9 +32,10 @@ fn seen() -> &'static Mutex<HashMap<(String, String, u64), Seen>> {
     SEEN.get_or_init(Default::default)
 }
 
-/// The sender as the same name on every tier: lower case, without a `@host`.
+/// The sender's name as it arrived, in lower case. Not shortened at an `@`: a person's agent reaches a LAN peer as `name@handle`
+/// (apart from the recipient's own fleet's `name`), and the two must never be taken for one sender.
 fn sender_key(source: &str) -> String {
-    source.split('@').next().unwrap_or_default().trim().to_ascii_lowercase()
+    source.trim().to_ascii_lowercase()
 }
 
 fn words_hash(text: &str) -> u64 {
@@ -57,14 +58,20 @@ fn tier_of(tier: &str) -> Option<&'static str> {
 
 /// Whether the other network tier already delivered this message to `target` (the resolved pane's id, not a name that can be re-bound): `tier` is the tier of the copy that has just
 /// arrived (`"lan"` or `"wan"`; any other is never a duplicate). Nothing is noted here: a copy is a duplicate only of a
-/// message that was delivered ([`note_delivered`]), so a delivery that failed is still retried by the other tier.
+/// message that was delivered ([`note_delivered`]), so a delivery that failed is still retried by the other tier. A match is
+/// used up: one delivered message makes one copy a duplicate, never every later message with the same words.
 pub fn is_cross_tier_duplicate(target: &str, source: &str, tier: &str, text: &str, now_ms: u64) -> bool {
     let Some(tier) = tier_of(tier) else { return false };
     if text.trim().is_empty() {
         return false;
     }
-    let kept = seen().lock().unwrap_or_else(|e| e.into_inner());
-    kept.get(&key_of(target, source, text)).is_some_and(|earlier| earlier.tier != tier && now_ms.saturating_sub(earlier.at) <= WINDOW_MS)
+    let mut kept = seen().lock().unwrap_or_else(|e| e.into_inner());
+    let key = key_of(target, source, text);
+    let matched = kept.get(&key).is_some_and(|earlier| earlier.tier != tier && now_ms.saturating_sub(earlier.at) <= WINDOW_MS);
+    if matched {
+        kept.remove(&key);
+    }
+    matched
 }
 
 /// Note that a message was delivered to `target` over `tier`, so the other tier's copy of it is dropped.
@@ -121,7 +128,14 @@ mod tests {
     fn the_other_tiers_copy_of_a_delivered_message_is_a_duplicate() {
         assert!(!is_cross_tier_duplicate("dup-narko-a", "Masty", "lan", "the result", T0), "nothing was delivered yet");
         note_delivered("dup-narko-a", "Masty", "lan", "the result", T0);
-        assert!(is_cross_tier_duplicate("dup-narko-a", "masty@starpower", "wan", "the result", T0 + 28_000));
+        assert!(is_cross_tier_duplicate("dup-narko-a", "MASTY", "wan", "the result", T0 + 28_000));
+        assert!(!is_cross_tier_duplicate("dup-narko-a", "masty", "wan", "the result", T0 + 29_000), "one delivery makes one copy a duplicate, not every later message");
+    }
+
+    #[test]
+    fn another_persons_agent_is_not_the_recipients_own_agent_of_the_same_name() {
+        note_delivered("dup-narko-g", "helper@pat", "lan", "same words", T0);
+        assert!(!is_cross_tier_duplicate("dup-narko-g", "helper", "wan", "same words", T0 + 1_000));
     }
 
     #[test]
