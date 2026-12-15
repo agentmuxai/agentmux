@@ -82,7 +82,7 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
     let mut guard = state.host_ipc.lock().await;
     if let Some(existing) = guard.as_ref() {
         if existing.port == port && secret_eq(existing.token.as_bytes(), token.as_bytes()) {
-            return WebReturnType::success_empty();
+            return registered();
         }
 
         if registered_host_is_alive(state, existing.port).await {
@@ -111,7 +111,13 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
     tracing::info!(port, "[host_ipc] registered CEF host CDP-automation credentials");
     drop(guard);
     reset_host_state(state);
-    WebReturnType::success_empty()
+    registered()
+}
+
+/// The answer to a registration that passed the host's secret: the window credential of this srv start, for the host to give the app's
+/// page. Only a caller that proved the secret is answered with it.
+fn registered() -> WebReturnType {
+    WebReturnType::success(serde_json::json!({ "window_key": super::super::window_credential::window_key() }))
 }
 
 /// The port and token a Register call carries.

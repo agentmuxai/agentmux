@@ -153,6 +153,7 @@ mod websocket;
 pub(crate) mod ws_stall;
 mod pane_caller;
 mod ws_register;
+mod window_credential;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
