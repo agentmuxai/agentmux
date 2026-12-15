@@ -51,6 +51,8 @@
  * stopping the other panes' flushes in the same frame.
  */
 
+import { tabSwitchCoverFading, tabSwitchCoverHoldsPanes, whenTabSwitchCoverNotFading } from "@/app/store/tab-switch-cover";
+
 /** How often a pane flushes: see the policy above. */
 export type FlushRate = "full" | "background" | "hidden";
 
@@ -96,6 +98,23 @@ let timerDueAt = 0;
 let drainId: ReturnType<typeof setTimeout> | null = null;
 let lastInputAt = Number.NEGATIVE_INFINITY;
 let inputListening = false;
+let awaitingCover = false;
+let cancelCoverWait: (() => void) | null = null;
+
+/**
+ * The reveal animation owns the frames: no stream flush runs while the cover fades, and every pending pane
+ * resumes once it has gone (or a newer switch re-covered the tab). During the opaque part one pane a frame is
+ * the ceiling, so the swap's work yields to the mark's turn.
+ */
+function waitForCover(): void {
+    if (awaitingCover) return;
+    awaitingCover = true;
+    cancelCoverWait = whenTabSwitchCoverNotFading(() => {
+        cancelCoverWait = null;
+        awaitingCover = false;
+        arm();
+    });
+}
 
 const now = (): number => performance.now();
 
@@ -175,6 +194,10 @@ function clearDrain(): void {
 /** Wake the scheduler when the earliest request is due: on a frame if that is within one, else on a timer. */
 function arm(): void {
     if (pending.size === 0) return;
+    if (tabSwitchCoverFading()) {
+        waitForCover();
+        return;
+    }
     // Before the pending-frame return: a frame requested before the page was hidden never fires.
     armDrain();
     if (rafId != null) return;
@@ -209,6 +232,10 @@ function armDrain(): void {
     drainId = setTimeout(() => {
         drainId = null;
         if (!document.hidden) return arm();
+        if (tabSwitchCoverFading()) {
+            void whenTabSwitchCoverNotFading(() => armDrain());
+            return;
+        }
         const oldest = pending.entries().next().value as [string, Request] | undefined;
         if (oldest) {
             runOne(oldest[0], oldest[1]);
@@ -315,8 +342,15 @@ export function streamSchedulerStats(): Readonly<StreamSchedulerStats> {
 
 function runFrame(): void {
     rafId = null;
+    if (pending.size === 0) return;
+    if (tabSwitchCoverFading()) {
+        stats.yielded++;
+        waitForCover();
+        return;
+    }
+    const animating = tabSwitchCoverHoldsPanes();
     const t = now();
-    const interacting = t - lastInputAt < INPUT_WINDOW_MS;
+    const interacting = animating || t - lastInputAt < INPUT_WINDOW_MS;
     const due: { id: string; req: Request; rate: FlushRate; rank: number }[] = [];
     for (const [id, req] of pending) {
         const rate = rateOf(req);
@@ -329,11 +363,13 @@ function runFrame(): void {
     // Class first, then oldest request (Map order, and Array.sort is stable).
     due.sort((a, b) => a.rank - b.rank);
     const oldestWait = due.length > 0 ? t - Math.min(...due.map((d) => d.req.requestedAt)) : 0;
-    const cap = interacting
-        ? oldestWait >= STARVATION_MS
-            ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
-            : 1
-        : MAX_PANES_PER_FRAME_IDLE;
+    const cap = animating
+        ? 1
+        : interacting
+            ? oldestWait >= STARVATION_MS
+                ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
+                : 1
+            : MAX_PANES_PER_FRAME_IDLE;
     // Input the page has not been handed yet goes first: its handlers run in the gap this frame leaves.
     if (due.length > 0 && oldestWait < STARVATION_MS && inputIsPending()) {
         stats.yielded++;
@@ -415,6 +451,9 @@ export function __resetStreamSchedulerForTests(): void {
     clearTimer();
     clearDrain();
     lastInputAt = Number.NEGATIVE_INFINITY;
+    cancelCoverWait?.();
+    cancelCoverWait = null;
+    awaitingCover = false;
     slowWindowStart = Number.NEGATIVE_INFINITY;
     slowInWindow = 0;
     slowSkipped = 0;

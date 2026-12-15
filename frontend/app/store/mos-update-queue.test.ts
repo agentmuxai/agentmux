@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 import {
+    COVER_FLUSH_BUDGET_MS,
     FLUSH_BUDGET_MS,
     ORDER_INDEPENDENT_EVENTS,
     SLOW_SLICE_MS,
@@ -165,6 +166,55 @@ describe("mux update queue", () => {
         r.runAllFrames();
         expect(r.lines).toHaveLength(2);
         expect(SLOW_SLICE_MS).toBeGreaterThan(FLUSH_BUDGET_MS);
+    });
+
+    it("holds slices while the tab-switch cover fades and forgets them in the cover's smaller budget after", () => {
+        let paused = true;
+        let resume: (() => void) | null = null;
+        let frame: (() => void) | null = null;
+        let clock = 0;
+        const batches: MuxObjUpdate[][] = [];
+        const queue = createMuxUpdateQueue({
+            applyBatch: (updates) => {
+                batches.push(updates);
+                clock += updates.length;
+            },
+            now: () => clock,
+            schedule: (fn) => {
+                frame = fn;
+            },
+            log: () => {},
+            paused: () => paused,
+            budgetMs: () => COVER_FLUSH_BUDGET_MS,
+            waitUntilResumed: (cb) => {
+                resume = cb;
+                return () => {
+                    resume = null;
+                };
+            },
+        });
+        const runFrame = () => {
+            const fn = frame;
+            frame = null;
+            fn?.();
+        };
+        for (let i = 0; i < 10; i++) queue.enqueue(update(`h${i}`, 1));
+        expect(frame).not.toBeNull();
+        runFrame();
+        expect(batches).toHaveLength(0);
+        expect(queue.pendingCount()).toBe(10);
+        expect(resume).not.toBeNull();
+        paused = false;
+        resume!();
+        expect(frame).not.toBeNull();
+        runFrame();
+        // 1 ms per update and the cover budget (8 ms): the first slice holds 8, the rest follow.
+        expect(batches).toHaveLength(1);
+        expect(batches[0]).toHaveLength(COVER_FLUSH_BUDGET_MS);
+        expect(COVER_FLUSH_BUDGET_MS).toBeLessThan(FLUSH_BUDGET_MS);
+        runFrame();
+        expect(batches.flat()).toHaveLength(10);
+        expect(queue.pendingCount()).toBe(0);
     });
 
     it("the output stream and telemetry leave updates pending; everything else flushes first", () => {
