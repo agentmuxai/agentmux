@@ -94,6 +94,12 @@ describe("the Move in summary's narrow layout", () => {
         expect(path.flexBasis).toBe("100%");
         expect(name.minWidth).toMatch(/^0(px)?$/);
         expect(name.maxWidth).toBe("100%");
+        // The Include/Private pair must be able to split in a ~220px pane: nowrap (the old rule) held the
+        // panel open sideways and cut "Private" at the edge.
+        const flags = getComputedStyle(document.querySelector(".move-in-domain-flags")!);
+        expect(flags.flexWrap).toBe("wrap");
+        expect(flags.whiteSpace).toBe("normal");
+        expect(flags.minWidth).toMatch(/^0(px)?$/);
     });
 
     it("wraps the report's long inventory path instead of widening the pane", () => {

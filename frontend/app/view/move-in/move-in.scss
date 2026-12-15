@@ -274,12 +274,16 @@
     font-weight: 600;
 }
 
-// The two flags read as a pair and wrap together, never split across lines.
+// The two flags read as a pair and wrap together on one line when there is room. In a very narrow pane
+// (~220px at zoom 1.25+) the pair must be allowed to split across lines instead: nowrap held the panel
+// open sideways and cut "Private" at the pane edge (#50115).
 .move-in-domain-flags {
     display: inline-flex;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
     align-items: center;
-    white-space: nowrap;
+    min-width: 0;
+    white-space: normal;
 }
 
 .move-in-domain-flag {
