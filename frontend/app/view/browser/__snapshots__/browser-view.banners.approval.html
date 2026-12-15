@@ -1,7 +1,11 @@
-<div class="browser-attention browser-attention--agent" data-operator-only="" role="alertdialog" aria-live="assertive" data-kind="approval">
-<div class="browser-attention-head">
-<i aria-hidden="true" class="fa-solid fa-hand">
+<div class="browser-attention prompt-frame" data-operator-only="" role="alertdialog" aria-live="assertive" data-kind="approval" data-prompt-class="confirm">
+<div class="prompt-frame__head" data-prompt-head="">
+<i aria-hidden="true" class="fa-solid fa-shield-halved">
 </i>
+<span class="prompt-frame__label">Confirm</span>
+</div>
+<div class="browser-attention-body">
+<div class="browser-attention-head">
 <span>
 <strong>Korp</strong> wants to: Click "Submit"</span>
 </div>
@@ -22,7 +26,8 @@
 </table>
 <div class="browser-attention-target">Sends to https://a.example/post</div>
 <div class="browser-attention-actions">
-<button type="button" class="ui-button ui-tone-attention ui-density-comfortable">Approve</button>
+<button type="button" class="ui-button ui-tone-danger ui-density-comfortable">Approve</button>
 <button type="button" class="ui-button ui-tone-neutral ui-density-comfortable">Cancel</button>
+</div>
 </div>
 </div>

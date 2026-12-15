@@ -354,16 +354,21 @@ $browser-nav-stack-below: 388px;
     color: var(--error-text-color);
 }
 
+// A request is a card of its class (prompt-frame.scss: the 4px bar, the tinted header with the class icon and label,
+// and the body in the neutral panel colour). Only magenta is the hand-off's: a card in it waits for the person's hands.
 .browser-attention {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-4);
-    background: var(--highlight-bg-color);
-    color: var(--main-text-color);
     font-size: var(--text-base);
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
+
+    .browser-attention-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-4);
+    }
 
     .browser-attention-head {
         display: flex;
@@ -371,21 +376,11 @@ $browser-nav-stack-below: 388px;
         gap: var(--space-2);
     }
 
-    // An agent waits on the user: the attention colour, a heavy left line,
-    // and a larger head (REPORT_AGENT_ATTENTION_CTA_CONTRAST_AND_TONE_2026_10_10.md §1).
-    &--agent {
-        background: var(--attention-bg-color);
-        border-left: 3px solid var(--attention-color);
-        border-bottom-color: color-mix(in srgb, var(--attention-color) 45%, transparent);
-
-        .browser-attention-head {
-            font-size: var(--text-md);
-
-            > i {
-                color: var(--attention-color);
-                font-size: var(--text-lg);
-            }
-        }
+    // "Nothing in the page has changed yet. Did you finish?": the hand-off's Done check, inside the card.
+    .browser-attention-check {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
     }
 
     // The canvas an approval is about, with the point marked: small, in a frame of its own.
@@ -473,16 +468,6 @@ $browser-nav-stack-below: 388px;
 
     .browser-attention-error {
         color: var(--error-text-color);
-    }
-
-    // Why a navigation stopped: information, not a question, so it stays
-    // quieter than one (REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md §6.2).
-    &[data-kind="notice"] {
-        background: var(--highlight-bg-color);
-
-        .browser-attention-head > i {
-            color: var(--accent-color);
-        }
     }
 }
 
