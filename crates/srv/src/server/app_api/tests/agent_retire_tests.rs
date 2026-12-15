@@ -80,7 +80,7 @@ async fn a_request_starts_a_countdown_anyone_can_keep_and_a_new_one_is_blocked_f
     let (status, body) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lost.slug, "reason": "a finished trial" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["proposed"], json!(true));
-    assert_eq!(body["retirement"]["proposed_by"], json!("Lead"), "recorded as who asked");
+    assert_eq!(body["retirement"]["proposed_by"], json!(lead.slug), "recorded as who asked");
     assert_eq!(body["retirement"]["reason"], json!("a finished trial"));
 
     let (_, again) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lost.slug, "reason": "again" })).await;
@@ -88,7 +88,7 @@ async fn a_request_starts_a_countdown_anyone_can_keep_and_a_new_one_is_blocked_f
 
     let (status, body) = call(&state, Some(&other), json!({ "step": "retire_keep", "agent": lost.slug })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["retirement"]["kept_by"], json!("Other"));
+    assert_eq!(body["retirement"]["kept_by"], json!(other.slug));
     let (_, blocked) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lost.slug, "reason": "still lost" })).await;
     assert!(blocked["kept_until_ms"].is_i64(), "{blocked}");
     let (status, _) = call(&state, Some(&other), json!({ "step": "retire_keep", "agent": lost.slug })).await;
@@ -157,7 +157,7 @@ async fn only_a_lead_a_leader_or_the_person_ends_a_countdown_at_once() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "lost" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["retirement"]["accelerated_by"], json!("Lead"));
+    assert_eq!(body["retirement"]["accelerated_by"], json!(lead.slug));
     assert_eq!(state.id_store.retirements_due(i64::MAX).unwrap().len(), 1);
 }
 
@@ -184,7 +184,7 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     assert_eq!(status, StatusCode::CONFLICT, "bring_back does not undo a retirement: {body}");
     let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
     assert_eq!(row.state, record::state::RETIRED);
-    assert_eq!(row.retired_by, "Lead");
+    assert_eq!(row.retired_by, lead.slug);
     let file = std::path::PathBuf::from(&row.archive_path);
     assert!(file.starts_with(out.path()), "the archive is under the retired store: {file:?}");
     let mut r = crate::backend::agent_archive::ArchiveReader::open(std::fs::File::open(&file).unwrap(), crate::backend::agent_archive::Limits::default()).unwrap();
@@ -200,7 +200,7 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!hidden(&state, &lost));
     assert!(state.mstore.agent_handover_get(&lost.id).unwrap().is_none(), "the retired mark is gone");
-    assert_eq!(state.id_store.retirement_latest(&lost.id).unwrap().unwrap().restored_by, "Lead");
+    assert_eq!(state.id_store.retirement_latest(&lost.id).unwrap().unwrap().restored_by, lead.slug);
     let (status, _) = call(&state, Some(&lead), json!({ "step": "retire_restore", "agent": lost.slug })).await;
     assert_eq!(status, StatusCode::CONFLICT, "it is not retired now");
 }
