@@ -43,7 +43,7 @@ pub fn register_with_srv(app_state: &Arc<AppState>, runtime: &tokio::runtime::Ru
     let state = app_state.clone();
     runtime.spawn_blocking(move || {
         let window_key = crate::client::register_ipc_with_backend(&web_endpoint, &auth_key, ipc_port, &state.ipc_token, &host_reg_secret);
-        *state.window_key.lock() = window_key;
+        crate::dev_authfile::keep_window_key(&state, window_key);
         hand_over_launch_link(&state);
     });
 }

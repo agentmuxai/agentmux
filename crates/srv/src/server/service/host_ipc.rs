@@ -75,6 +75,9 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
         return refusal;
     }
 
+    // The host reports its version here too (an optional fourth argument; an older host sends none).
+    super::super::window_credential::note_host_version(call.args.get(3));
+
     // A conflicting re-registration is not rejected outright: srv survives a CEF host crash, and the relaunched
     // host legitimately gets a fresh ipc_port/ipc_token that must overwrite the dead registration. So the
     // registered host is probed on its own `/health`: alive, the claim is rejected (the hijack case);

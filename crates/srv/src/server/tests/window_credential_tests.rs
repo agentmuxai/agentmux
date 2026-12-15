@@ -78,6 +78,21 @@ async fn the_window_credential_opens_no_other_route() {
     assert_eq!(status_of("GET", "/ws", window_key(), "").await, StatusCode::UNAUTHORIZED);
 }
 
+#[test]
+fn the_host_version_is_kept_when_it_is_a_plain_version_and_forgotten_when_a_registration_gives_none() {
+    let slot = Mutex::new(None);
+    let kept = |slot: &Mutex<Option<String>>| slot.lock().unwrap().clone();
+    note_version_in(&slot, Some(&serde_json::json!("0.60.78")));
+    assert_eq!(kept(&slot).as_deref(), Some("0.60.78"));
+    note_version_in(&slot, None);
+    assert_eq!(kept(&slot), None, "a registration with none replaces the last");
+    for odd in [serde_json::json!(""), serde_json::json!(60), serde_json::json!("a b"), serde_json::json!("x".repeat(65)), serde_json::json!(["0.60.78"])] {
+        note_version_in(&slot, Some(&serde_json::json!("0.60.78")));
+        note_version_in(&slot, Some(&odd));
+        assert_eq!(kept(&slot), None, "{odd}");
+    }
+}
+
 fn uri(text: &str) -> axum::http::Uri {
     text.parse().unwrap()
 }
