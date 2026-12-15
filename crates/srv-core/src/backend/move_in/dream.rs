@@ -103,9 +103,44 @@ pub struct Job {
     /// Domain sessions not yet in the imported store, which cannot be read by a pass.
     pub missing_sessions: usize,
     pub estimate: Estimate,
-    /// The latest pass queued or run for this job.
-    pub dream_id: Option<String>,
+    /// Every pass queued or run for this job, oldest first. Undo needs all of them: an applied pass may be
+    /// followed by another, and reverting only the latest would leave earlier passes' changes in place (#50157).
+    #[serde(default)]
+    pub dream_ids: Vec<String>,
+    /// The latest pass, as records written before the list existed hold it (`dreamId`). Read for compatibility
+    /// and never written again: `pass_ids` folds it in ahead of the list.
+    #[serde(default, rename = "dreamId", skip_serializing)]
+    pub legacy_dream_id: Option<String>,
     pub updated_ms: i64,
+}
+
+impl Job {
+    /// Every pass id this job must account for, oldest first: a pre-list record's single latest id ahead of
+    /// the recorded list (the two never coexist in a written record; the fold only guards hand-edited ones).
+    pub fn pass_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(legacy) = &self.legacy_dream_id {
+            ids.push(legacy.clone());
+        }
+        for id in &self.dream_ids {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+
+    /// The most recent pass queued or run for this job, when any: what the panel decides about.
+    pub fn latest_dream_id(&self) -> Option<String> {
+        self.pass_ids().last().cloned()
+    }
+
+    /// Record a newly queued pass, keeping every earlier one so undo can revert them all.
+    pub fn record_pass(&mut self, id: String) {
+        self.dream_ids = self.pass_ids();
+        self.legacy_dream_id = None;
+        self.dream_ids.push(id);
+    }
 }
 
 /// The dreaming record kept beside the plan (`dreaming.json`).
@@ -316,7 +351,7 @@ pub fn estimate(trusted: &TrustedText, sessions_total: usize, price: Option<Pric
     }
 }
 
-/// Build the jobs for the plan's created agents, keeping an existing job's latest dream id. Privacy comes from the
+/// Build the jobs for the plan's created agents, keeping an existing job's pass history. Privacy comes from the
 /// domain map so a private domain is never given a cloud price or queued for a cloud pass.
 pub fn build_state(
     plan_id: &str,
@@ -339,7 +374,8 @@ pub fn build_state(
             let private = private_of.get(agent.domain_id.as_str()).copied().unwrap_or(false);
             let previous = existing
                 .and_then(|state| state.jobs.iter().find(|job| job.proposed_id == agent.proposed_id))
-                .and_then(|job| job.dream_id.clone());
+                .map(|job| job.pass_ids())
+                .unwrap_or_default();
             job_for(plan_id, agent, private, checkpoint, fs, if private { None } else { price }, max_input_tokens, now_ms, previous)
         })
         .collect();
@@ -357,7 +393,7 @@ fn job_for(
     price: Option<Price>,
     max_input_tokens: u64,
     now_ms: i64,
-    dream_id: Option<String>,
+    dream_ids: Vec<String>,
 ) -> Job {
     let (sessions, missing_sessions) = stored_sessions(&agent.sessions, checkpoint);
     let scope = Scope {
@@ -380,7 +416,8 @@ fn job_for(
         sessions,
         missing_sessions,
         estimate,
-        dream_id,
+        dream_ids,
+        legacy_dream_id: None,
         updated_ms: now_ms,
     }
 }
@@ -558,14 +595,41 @@ mod tests {
                 sessions: vec![],
                 missing_sessions: 0,
                 estimate: Estimate::default(),
-                dream_id: Some("dream-1".into()),
+                dream_ids: vec!["dream-0".into(), "dream-1".into()],
+                legacy_dream_id: None,
                 updated_ms: 1,
             }],
         };
         let state = sample_build(&fs, None, Some(&existing));
         assert_eq!(state.jobs.len(), 1);
-        assert_eq!(state.jobs[0].dream_id.as_deref(), Some("dream-1"));
+        assert_eq!(state.jobs[0].dream_ids, vec!["dream-0".to_string(), "dream-1".to_string()], "the whole pass history survives a rebuild");
+        assert_eq!(state.jobs[0].latest_dream_id().as_deref(), Some("dream-1"));
         assert_eq!(state.jobs[0].estimate.sessions_found, 1, "the stored file is read");
+    }
+
+    #[test]
+    fn a_pre_list_record_reads_its_latest_id_and_a_new_pass_appends_after_it() {
+        // A dreaming.json written before the pass list existed: one `dreamId`, no `dreamIds`.
+        let text = serde_json::json!({
+            "proposedId": "a-1", "domainId": "d-1", "agentName": "Webby", "agentId": "def-1",
+            "workspace": "/w/site", "private": false, "sessions": [], "missingSessions": 0,
+            "estimate": {
+                "sessions": 0, "sessionsFound": 0, "messages": 0, "trustedBytes": 0,
+                "tokens": 0, "passes": 0, "costLowUsd": null, "costHighUsd": null,
+            },
+            "dreamId": "dream-0",
+            "updatedMs": 1,
+        })
+        .to_string();
+        let mut job: Job = serde_json::from_str(&text).unwrap();
+        assert_eq!(job.pass_ids(), vec!["dream-0".to_string()], "the recorded pass still counts for undo");
+        assert_eq!(job.latest_dream_id().as_deref(), Some("dream-0"));
+        job.record_pass("dream-1".into());
+        assert_eq!(job.pass_ids(), vec!["dream-0".to_string(), "dream-1".to_string()]);
+        assert_eq!(job.legacy_dream_id, None);
+        let written = serde_json::to_string(&job).unwrap();
+        assert!(written.contains("\"dreamIds\":[\"dream-0\",\"dream-1\"]"), "written with the list: {written}");
+        assert!(!written.contains("\"dreamId\":"), "the pre-list field is not written again: {written}");
     }
 
     #[test]
