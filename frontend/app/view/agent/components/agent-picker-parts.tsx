@@ -22,6 +22,7 @@ import { AgentCreatePanel } from "./AgentCreatePanel";
 import { AgentPickerFilterBar } from "./AgentPickerFilterBar";
 import { SharedFolderPanel } from "./SharedFolderPanel";
 import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
+import { RetiredAgentsSection } from "./RetiredAgentsSection";
 import { MyAgentsList } from "./MyAgentsList";
 import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent-picker-omarchy";
 import { createComputerChipName } from "./my-agents-computer-live";
@@ -358,6 +359,8 @@ export function PickerContent(part: { s: AgentPickerState; props: AgentPickerPro
         <div class="agent-view" style={{ zoom: s.zoomFactor() }}>
             <div class="agent-picker">
                 <MyAgentsTier s={s} props={part.props} />
+                {/* Lost agents sit right under My Agents: a countdown asks for a look, so it is not left below the template cards. */}
+                <RetiredAgentsSection />
                 <OmarchyTier s={s} props={part.props} />
                 <TemplatesTier s={s} props={part.props} />
                 {/* Phase 2 (Q2 Decision Y): collapsible

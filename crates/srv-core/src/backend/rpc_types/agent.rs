@@ -624,6 +624,18 @@ pub struct CommandAgentBringBackData {
     pub force: Option<bool>,
 }
 
+/// Request for `agent.retire`: one step of retiring a lost agent from the window (SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES
+/// section 9). `step` is `retired` (what is counting down and what is retired; no agent), `retire_keep` or `retire_restore` (the
+/// agent). The person's own window only; the answer is what `Agents <step>` answers.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentRetireData {
+    pub step: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent: Option<String>,
+}
+
 /// Request for `agent.move-status`: where `agent`'s move stands. The operator's own client only.
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

@@ -110,6 +110,8 @@ export interface UnavailableFacts {
     signedOut: boolean;
     /** Other signed-in accounts this agent could switch to. */
     candidates: Array<{ id: string; label: string }>;
+    /** The accounts "Use an existing account…" can adopt; may include the linked account while signed out. */
+    bindCandidates: Array<{ id: string; label: string }>;
     /** The in-app sign-in can add an account for this provider. */
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
@@ -396,8 +398,9 @@ function describeLifecycle(kind: "cant_start" | "stopped", f: UnavailableFacts):
 /** No account, a sign-in that expired, and a provider that refused the sign-in. */
 function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", f: UnavailableFacts): DescribedState {
     const failure = f.failure;
-    const candidates = f.candidates;
-    const useAccount = candidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : [];
+    // The button runs onBindAccount, so offer it for the accounts that action can actually adopt:
+    // while signed out the linked account is one of them, though it is not a switch candidate.
+    const useAccount = f.bindCandidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : [];
     if (kind === "no_account") {
         return {
             tone: "accent",

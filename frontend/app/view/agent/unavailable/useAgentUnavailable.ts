@@ -87,6 +87,10 @@ export interface UseAgentUnavailableOptions {
     account: {
         currentAccount: () => Account | undefined;
         switchCandidates: () => Account[];
+        /** The accounts "Use an existing account…" can adopt: the pane's bind candidates.
+         *  Unlike switchCandidates these include the linked account while the agent is signed out,
+         *  because adopting it is exactly what that action does. */
+        bindCandidates: () => Account[];
         switchToAccount: (account: Account) => void;
         onBindAccount: (e?: MouseEvent) => void;
         onSwitchAccount: (e: MouseEvent) => void;
@@ -201,6 +205,7 @@ function readFacts(args: {
         account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status } : { linked: false },
         signedOut: opts.signedOut(),
         candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
         api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
