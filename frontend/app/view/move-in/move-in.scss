@@ -10,6 +10,7 @@
     zoom: var(--pane-zoom, 1);
     flex: 1 1 auto;
     box-sizing: border-box;
+    min-width: 0;
     width: 100%;
     height: 100%;
     overflow: auto;
@@ -439,15 +440,21 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     background: var(--panel-bg-color);
+    min-width: 0;
 }
 
 .move-in-summary__grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    // min(240px, 100%) keeps the two-column feel while letting one column shrink below 240px:
+    // in a narrow split pane at zoom 125% the panel's content box is under 240px, and a hard
+    // minmax(240px, 1fr) floor pushed the whole summary sideways.
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
     gap: var(--space-3);
+    min-width: 0;
 }
 
-.move-in-summary__section {
+.move-in-summary__section,
+.move-in-summary__next {
     margin-top: var(--space-3);
     min-width: 0;
 }
@@ -472,6 +479,11 @@
     gap: var(--space-1) var(--space-2);
     padding: var(--space-2) 0;
     border-bottom: 1px solid var(--border-color);
+    min-width: 0;
+}
+
+.move-in-summary__row > * {
+    min-width: 0;
 }
 
 .move-in-summary__row-main {
@@ -480,6 +492,22 @@
     gap: 2px;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+// A summary action can be as long as an agent's name. The shared .move-in-actions
+// already wraps; inside the summary the buttons themselves must shrink and break
+// rather than hold the row open past the pane (ui-button's default is nowrap).
+.move-in-summary .move-in-actions {
+    min-width: 0;
+}
+
+.move-in-summary .move-in-actions button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    min-height: var(--ui-height);
+    text-align: center;
 }
 
 .move-in-summary__strong {
