@@ -153,6 +153,18 @@ impl WindowLiveness {
         }
     }
 
+    /// A standalone liveness for tests that drive a send boundary without a watchdog task.
+    #[cfg(test)]
+    pub(crate) fn for_test(now_ms: u64, policy: StallPolicy) -> Self {
+        Self::new(now_ms, policy)
+    }
+
+    /// The report due now, for tests that hold the liveness directly.
+    #[cfg(test)]
+    pub(crate) fn poll_for_test(&self, now_ms: u64) -> Option<StallReport> {
+        self.poll(now_ms)
+    }
+
     pub(crate) fn note_ping(&self, now_ms: u64) {
         self.lock().note_ping(now_ms);
     }

@@ -38,6 +38,7 @@ pub(super) async fn report_when_drained(
     priority_rx: &Receiver<serde_json::Value>,
     pending: &VecDeque<serde_json::Value>,
     conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
 ) -> bool {
     if !drops.has_unreported() || !drained(priority_rx, pending) {
         return false;
@@ -50,7 +51,7 @@ pub(super) async fn report_when_drained(
     let Ok(msg) = serde_json::to_string(&events_dropped_frame(dropped)) else {
         return false;
     };
-    !super::websocket::send_text(socket, msg, conn_id).await
+    !super::websocket::send_text(socket, msg, conn_id, liveness).await
 }
 
 #[cfg(test)]
