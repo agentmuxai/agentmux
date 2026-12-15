@@ -143,7 +143,9 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(getByText("Claude Code")).toBeTruthy();
         expect(getByText("Windsurf")).toBeTruthy();
-        expect(getAllByText("not found on this computer")).toHaveLength(2);
+        // Windsurf has nothing here; Aider is read from the folders the person adds, so it is not "not found".
+        expect(getAllByText("not found on this computer")).toHaveLength(1);
+        expect(getAllByText("read from folders you add")).toHaveLength(1);
         expect(container.textContent).toContain("/home/u/.claude/projects");
         expect(container.textContent).toContain("protobuf with no public schema");
         expect(container.textContent).toContain("binary");

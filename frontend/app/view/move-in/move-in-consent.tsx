@@ -41,7 +41,7 @@ export function ConsentPanel(props: {
             <ul class="move-in-stores">
                 <For each={props.stores}>
                     {(store) => (
-                        <li classList={{ "move-in-store": true, "move-in-store-missing": !store.found }}>
+                        <li classList={{ "move-in-store": true, "move-in-store-missing": !store.found && !store.repoLevel }}>
                             <label>
                                 <input
                                     type="checkbox"
@@ -61,7 +61,7 @@ export function ConsentPanel(props: {
                             <Show when={!store.repoLevel}>
                                 <span class="move-in-path">{store.paths.join(" · ")}</span>
                             </Show>
-                            <Show when={!store.found}>
+                            <Show when={!store.found && !store.repoLevel}>
                                 <span class="move-in-muted">{t("moveIn.notFound")}</span>
                             </Show>
                         </li>
