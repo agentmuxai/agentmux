@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import fs from "node:fs";
 import path from "node:path";
+import * as sass from "sass";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
@@ -190,6 +191,22 @@ describe("MoveInView dry run", () => {
         // the wrapped one, and the last fact has no trailing dot.
         expect(scss).toContain(".move-in-muted:has(+ .move-in-muted)::after");
         expect(scss).not.toContain(".move-in-muted + .move-in-muted::before");
+        // #50233: the separator's space is non-breaking, so at 368-380px the dot cannot break
+        // onto a line of its own. Check the compiled CSS the browser gets.
+        const css = sass.compile(path.resolve(__dirname, "move-in.scss")).css;
+        const rule = css.match(/\.move-in-dream-head \.move-in-muted:has\(\+ \.move-in-muted\)::after \{[^}]*\}/)?.[0] ?? "";
+        expect(rule).toContain(`content: "${String.fromCharCode(0xa0)}·"`);
+        expect(rule).not.toMatch(/content: " ·"/);
+        // The last fact has no separator: the only ::after rule requires a
+        // following muted fact, so a lone last fact gets no trailing dot.
+        const style = document.createElement("style");
+        style.textContent = css;
+        document.head.appendChild(style);
+        const rules = [...style.sheet!.cssRules] as CSSStyleRule[];
+        const sep = rules.filter((r) => r.selectorText?.includes("move-in-dream-head") && r.selectorText.includes("::after"));
+        document.head.removeChild(style);
+        expect(sep.length).toBeGreaterThan(0);
+        expect(sep.every((r) => r.selectorText.includes(":has(+ .move-in-muted)"))).toBe(true);
     });
 
     it("imports the sessions and shows what the run did", async () => {
