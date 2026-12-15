@@ -54,7 +54,9 @@ pub(crate) async fn undo_plan(
     }
     let mut notes = Vec::new();
     let mut failed = false;
-    notes.extend(undo_dreams(state, data_dir, plan_id));
+    let (mut dream_notes, dreams_failed) = undo_dreams(state, data_dir, plan_id);
+    notes.append(&mut dream_notes);
+    failed |= dreams_failed;
     let (removed, workspaces, failed_proposed, agents_failed) =
         undo_agents_and_folders(state, ready.as_ref(), keep_agents, &mut notes).await;
     failed |= agents_failed;
@@ -98,24 +100,42 @@ pub(crate) async fn undo_plan(
         "notes": notes,
         "undone": false,
     });
-    if failed {
-        manifest.updated_ms = now;
-        let _ = manifest::write(data_dir, &manifest);
+    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record, failed, now)?;
+    if !sealed {
         return Ok(answer);
-    }
-    manifest.undone_ms = Some(now);
-    manifest.updated_ms = now;
-    if let Some(ready_state) = &undone_ready {
-        plan::write_ready(data_dir, ready_state).map_err(|e| format!("what was made was removed but the record could not be written: {e}"))?;
-    }
-    if keep_record {
-        manifest::write(data_dir, &manifest)?;
-    } else {
-        remove_plan_record(data_dir, plan_id);
     }
     answer["ready"] = json!(undone_ready);
     answer["undone"] = json!(true);
     Ok(answer)
+}
+
+/// Record the outcome: a failed step keeps the manifest retryable; a clean undo marks it undone and
+/// writes the undone ready record (or drops the plan record when nothing is kept).
+fn seal_undo(
+    data_dir: &Path,
+    plan_id: &str,
+    manifest: &mut manifest::Manifest,
+    undone_ready: &Option<create::ReadyState>,
+    keep_record: bool,
+    failed: bool,
+    now: i64,
+) -> Result<bool, String> {
+    if failed {
+        manifest.updated_ms = now;
+        let _ = manifest::write(data_dir, manifest);
+        return Ok(false);
+    }
+    manifest.undone_ms = Some(now);
+    manifest.updated_ms = now;
+    if let Some(ready_state) = undone_ready {
+        plan::write_ready(data_dir, ready_state).map_err(|e| format!("what was made was removed but the record could not be written: {e}"))?;
+    }
+    if keep_record {
+        manifest::write(data_dir, manifest)?;
+    } else {
+        remove_plan_record(data_dir, plan_id);
+    }
+    Ok(true)
 }
 
 /// Stop the kept agents, or remove the created ones and the folders Move in made. Returns what went, the
@@ -166,18 +186,23 @@ async fn undo_agents_and_folders(
 }
 
 /// The memory passes this plan ran: applied ones reverted, a ready one rejected, a queued one held.
-fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> Vec<String> {
-    let Ok(Some(dreaming)) = plan::read_dreaming(data_dir, plan_id) else { return Vec::new() };
+/// The second value is whether any pass was not undone, so the caller keeps the plan retryable instead
+/// of marking it undone while imported memory is still active.
+fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> (Vec<String>, bool) {
+    let Ok(Some(dreaming)) = plan::read_dreaming(data_dir, plan_id) else { return (Vec::new(), false) };
     let mut notes = Vec::new();
+    let mut failed = false;
     let now = agentmux_common::time::now_ms();
     for job in &dreaming.jobs {
         let Some(id) = &job.dream_id else { continue };
         let Ok(Some(dream)) = state.id_store.dream_get(id) else { continue };
         match dream.state.as_str() {
-            dstate::APPLIED | dstate::PARTLY => match super::app_api::dream_exec::dream_revert_impl(state, id, "person", now) {
-                Ok(_) => notes.push(format!("{}'s memory pass was undone", job.agent_name)),
-                Err(e) => notes.push(format!("{}'s memory pass could not be undone: {e}", job.agent_name)),
-            },
+            dstate::APPLIED | dstate::PARTLY => {
+                let ran = super::app_api::dream_exec::dream_revert_impl(state, id, "person", now);
+                let (note, undone) = revert_outcome(&job.agent_name, ran);
+                failed |= !undone;
+                notes.push(note);
+            }
             dstate::READY => {
                 let _ = super::app_api::dream_exec::dream_reject_impl(state, id, "person", now);
             }
@@ -185,12 +210,30 @@ fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> Vec<String> 
                 let _ = state.id_store.dream_move(id, dstate::QUEUED, dstate::HELD, "the move-in was undone", "", now);
             }
             dstate::RUNNING | dstate::CHECKING => {
+                failed = true;
                 notes.push(format!("{}'s memory pass was still running; undo it in Memory when it ends", job.agent_name));
             }
             _ => {}
         }
     }
-    notes
+    (notes, failed)
+}
+
+/// Read one revert attempt as its note and whether the pass was actually undone. Only `Ran::Done` counts:
+/// a stale pass changed nothing and left the dream where it was, so it is a failure the caller must surface.
+fn revert_outcome(agent_name: &str, ran: Result<super::app_api::dream_exec::Ran, String>) -> (String, bool) {
+    use super::app_api::dream_exec::Ran;
+    match ran {
+        Ok(Ran::Done { .. }) => (format!("{agent_name}'s memory pass was undone"), true),
+        Ok(Ran::Stale(files)) => (
+            format!(
+                "{agent_name}'s memory pass could not be undone: files changed since the pass read them: {}",
+                files.join(", ")
+            ),
+            false,
+        ),
+        Err(e) => (format!("{agent_name}'s memory pass could not be undone: {e}"), false),
+    }
 }
 
 /// Stop an agent the person chose to keep: its process ends and it stays wanted stopped.
@@ -396,4 +439,35 @@ fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
         }
     }
     (removed, notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::server::app_api::dream_exec::Ran;
+
+    #[test]
+    fn a_done_revert_is_undone() {
+        let (note, undone) = revert_outcome("Ada", Ok(Ran::Done { steps: 3 }));
+        assert!(undone);
+        assert_eq!(note, "Ada's memory pass was undone");
+    }
+
+    #[test]
+    fn a_stale_revert_is_not_undone() {
+        let (note, undone) = revert_outcome("Ada", Ok(Ran::Stale(vec!["a.md".to_string(), "b.md".to_string()])));
+        assert!(!undone);
+        assert_eq!(
+            note,
+            "Ada's memory pass could not be undone: files changed since the pass read them: a.md, b.md"
+        );
+    }
+
+    #[test]
+    fn a_failed_revert_is_not_undone() {
+        let (note, undone) = revert_outcome("Ada", Err("store unavailable".to_string()));
+        assert!(!undone);
+        assert_eq!(note, "Ada's memory pass could not be undone: store unavailable");
+    }
 }
