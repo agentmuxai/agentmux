@@ -23,7 +23,7 @@ use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
 use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
-use crate::backend::memory::dream_schedule::{pick, Candidate, Signals, Verdict};
+use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
@@ -46,6 +46,19 @@ pub(crate) const BEDROCK_PROPOSER: &str = "anthropic.claude-haiku-5-5";
 pub(crate) const BEDROCK_CHECKER: &str = "openai.gpt-oss-120b-1:0";
 /// The most output a call of a pass may be, its reasoning included (SPEC_DREAMS_V2 §7.2).
 const MAX_OUTPUT_TOKENS: u32 = 12_000;
+/// How many of the newest dreams a round of the loop looks at: the queue and what is running.
+const RECENT_DREAMS: usize = 500;
+/// How often the loop looks for agents whose nightly sweep is due (the sweep is once per local day; this only bounds the looking).
+const NIGHTLY_SCAN_EVERY_MS: i64 = 10 * 60_000;
+
+/// Whether the agent's memory changed since its last pass. A memory that cannot be told (a store error) counts as changed,
+/// so a fault never keeps a pass from running; the error is logged.
+fn memory_changed_or_assume(state: &AppState, agent_id: &str) -> bool {
+    super::dream_triggers::memory_changed(state, agent_id).unwrap_or_else(|e| {
+        tracing::warn!(agent = %agent_id, "dream.run: could not tell whether the memory changed: {e}");
+        true
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -281,7 +294,8 @@ where
     KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
     const L: &str = "dream.run";
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
+    // The newest `RECENT_DREAMS`: a night's sweep queues a dream per agent, more than fifty on a large fleet.
+    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, RECENT_DREAMS).map_err(|e| format!("{L}: store: {e}"))?;
     let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED).collect();
     if queued.is_empty() {
         return Ok(None);
@@ -309,13 +323,20 @@ where
         .map(|(d, _, files)| Candidate {
             dream: d,
             agent_mid_turn: false,
-            memory_changed: true,
+            memory_changed: memory_changed_or_assume(state, &d.agent_id),
             new_session_text: false,
             conflict_copies: files.iter().filter(|f| f.name.contains("__conflict_")).count(),
             memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
             spent_today_micro_usd: spend.of(&d.agent_id),
         })
         .collect();
+    // A dream whose memory has not changed since the last pass would stay queued for good, and a queued dream stands in
+    // the way of the agent's next one: it is held, with the reason, and a later trigger queues another.
+    for c in candidates.iter().filter(|c| verdict(c, &signals) == Verdict::Hold(hold::UNCHANGED)) {
+        if let Err(e) = state.id_store.dream_move(&c.dream.id, dstate::QUEUED, dstate::HELD, hold::UNCHANGED, "", now_ms) {
+            tracing::warn!(dream = %c.dream.id, "{L}: the dream could not be held: {e}");
+        }
+    }
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };
     let (dream, _dir, files) = &facts[i];
     let sessions = match read_scope_sessions(state, dream) {
@@ -649,6 +670,21 @@ async fn call_cli(c: Call, prompt: String) -> Result<ModelAnswer, CallFailed> {
     dream_model::invoke(&Route { cli_path, model: c.model, config_dir: c.config_dir }, &prompt).await
 }
 
+/// Queue the nightly sweeps that are due, at most once in `NIGHTLY_SCAN_EVERY_MS`. A scan that finds the queue full of the same
+/// agents again adds nothing: each agent has one sweep a local day and none while one of its dreams is open.
+fn scan_for_nightly(state: &AppState, now_ms: i64) {
+    static LAST_SCAN_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+    let last = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last != i64::MIN && now_ms.saturating_sub(last) < NIGHTLY_SCAN_EVERY_MS {
+        return;
+    }
+    LAST_SCAN_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+    let queued = super::dream_triggers::queue_nightly(state, now_ms);
+    if queued > 0 {
+        tracing::info!(queued, "dream nightly: queued the sweeps that are due");
+    }
+}
+
 /// One round of the loop: nothing happens while Dreams are off.
 pub(crate) async fn tick(state: &AppState) {
     let settings = settings(state);
@@ -660,6 +696,7 @@ pub(crate) async fn tick(state: &AppState) {
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
+    scan_for_nightly(state, now);
     let proposer_family = match settings.via {
         Via::Cli => "anthropic".to_string(),
         Via::Bedrock => family_of("bedrock", &settings.model).unwrap_or_default().to_string(),

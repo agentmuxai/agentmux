@@ -1,0 +1,134 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::server::app_api::memory_write_impl;
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn add_agent(state: &AppState, id: &str, dir: &std::path::Path) {
+    let mut def = crate::backend::storage::AgentDefinition {
+        working_directory: dir.to_string_lossy().to_string(),
+        ..crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 0, "")
+    };
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state
+        .mstore
+        .agent_content_set(&crate::backend::storage::AgentContent {
+            agent_id: id.to_string(),
+            content_type: "env".to_string(),
+            content: format!("CLAUDE_CONFIG_DIR={}\n", dir.display()),
+            updated_at: 0,
+        })
+        .unwrap();
+}
+
+/// An agent with a memory of one note.
+fn agent_with_memory(state: &AppState, id: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    add_agent(state, id, tmp.path());
+    memory_write_impl(state, id, "tests.md", "Run cargo tests one at a time.", None).unwrap();
+    tmp
+}
+
+/// A pass of `agent` that read its memory and was applied: it began at `created` and ended at `ended`.
+fn passed(state: &AppState, id: &str, agent: &str, kind: &str, created: i64, ended: i64) {
+    state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, kind, created)).unwrap();
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", created).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::CHECKING, "", "", ended).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::CHECKING, dstate::APPLIED, "", "", ended).unwrap());
+}
+
+/// The night of the day `NOW` falls on, in the zone the tests run in.
+fn night() -> LocalTime {
+    LocalTime { hour: 3, ..local_time(NOW) }
+}
+
+fn open_dreams(state: &AppState, agent: &str) -> usize {
+    state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent), None, 50).unwrap().len()
+}
+
+#[test]
+fn a_local_time_is_one_day_number_and_an_hour() {
+    let t = local_time(NOW);
+    assert!(t.hour < 24);
+    assert_eq!(local_time(NOW + 24 * 3_600_000).day, t.day + 1, "a day later is the next day number, whatever the zone");
+}
+
+#[tokio::test]
+async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_by_a_passs_own_writes() {
+    let state = crate::server::tests::test_state();
+    let (_a, _b, _c) = (agent_with_memory(&state, "a-never"), agent_with_memory(&state, "a-old"), agent_with_memory(&state, "a-read"));
+    assert!(memory_changed(&state, "a-never").unwrap(), "a memory no pass has read has changed");
+
+    passed(&state, "p-old", "a-old", trigger::PERSON, 1, 2);
+    assert!(memory_changed(&state, "a-old").unwrap(), "a note written after the last pass ended is a change");
+
+    passed(&state, "p-read", "a-read", trigger::PERSON, 1, i64::MAX / 2);
+    assert!(!memory_changed(&state, "a-read").unwrap(), "nothing was written after the last pass ended");
+
+    // A pass's own write, and the undo of one, are written under the pass's label: no change.
+    let tmp = tempfile::tempdir().unwrap();
+    add_agent(&state, "a-own", tmp.path());
+    let owner = SelfOwner::Uid("a-own").owner_id(&state.mstore).unwrap();
+    state.id_store.agent_native_memory_version_insert(&owner, "x.md", "text", "dream", "{}", "").unwrap();
+    assert!(!memory_changed(&state, "a-own").unwrap(), "only a pass has written to it");
+
+    let tmp = tempfile::tempdir().unwrap();
+    add_agent(&state, "a-empty", tmp.path());
+    assert!(!memory_changed(&state, "a-empty").unwrap(), "no memory at all, nothing to read");
+}
+
+#[tokio::test]
+async fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-held");
+    let held = Dream::queued("p-held", memory_kind::PERSONAL, "a-held", trigger::NIGHTLY, 1);
+    state.id_store.dream_insert(&held).unwrap();
+    assert!(state.id_store.dream_move("p-held", dstate::QUEUED, dstate::HELD, "x", "", i64::MAX / 2).unwrap());
+    assert!(memory_changed(&state, "a-held").unwrap());
+}
+
+#[tokio::test]
+async fn the_nightly_sweep_is_queued_once_a_local_day_in_the_night_for_a_changed_memory() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-night");
+
+    let day = LocalTime { hour: 12, ..night() };
+    assert_eq!(queue_nightly_at(&state, NOW, day), 0, "not in the night: nothing is queued");
+    assert_eq!(open_dreams(&state, "a-night"), 0);
+
+    assert_eq!(queue_nightly_at(&state, NOW, night()), 1);
+    let queued = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some("a-night"), None, 50).unwrap();
+    assert_eq!((queued.len(), queued[0].trigger_kind.as_str(), queued[0].state.as_str()), (1, trigger::NIGHTLY, dstate::QUEUED));
+    assert_eq!(queue_nightly_at(&state, NOW, night()), 0, "an agent with a dream open gets no second one");
+
+    // The sweep ended without reading (held): it still counts as today's sweep, so a second is not queued today.
+    assert!(state.id_store.dream_move(&queued[0].id, dstate::QUEUED, dstate::HELD, "x", "", NOW).unwrap());
+    assert_eq!(queue_nightly_at(&state, NOW, night()), 0, "one sweep a local day");
+    let next = LocalTime { day: night().day + 1, ..night() };
+    assert_eq!(queue_nightly_at(&state, NOW + 24 * 3_600_000, next), 1, "the next local day it is due again");
+}
+
+#[tokio::test]
+async fn the_nightly_sweep_skips_an_unchanged_memory_and_one_waiting_for_a_person() {
+    let state = crate::server::tests::test_state();
+    let (_a, _b) = (agent_with_memory(&state, "a-quiet"), agent_with_memory(&state, "a-waiting"));
+    passed(&state, "p-quiet", "a-quiet", trigger::PERSON, 1, i64::MAX / 2);
+
+    state.id_store.dream_insert(&Dream::queued("p-wait", memory_kind::PERSONAL, "a-waiting", trigger::PERSON, 1)).unwrap();
+    assert!(state.id_store.dream_move("p-wait", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move("p-wait", dstate::RUNNING, dstate::READY, "", "", 2).unwrap());
+
+    assert_eq!(queue_nightly_at(&state, NOW, night()), 0);
+    assert_eq!(open_dreams(&state, "a-quiet"), 1, "only the pass that was already there");
+    assert_eq!(open_dreams(&state, "a-waiting"), 1, "only the pass waiting for its person");
+}
+
+#[tokio::test]
+async fn a_compaction_queues_nothing_while_dreams_are_off() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-compact");
+    on_compaction(&state, "a-compact", NOW);
+    assert_eq!(open_dreams(&state, "a-compact"), 0, "Dreams are off until the person turns them on");
+}
