@@ -241,9 +241,7 @@ pub(crate) async fn execute_due(state: &AppState, dir: &std::path::Path, now_ms:
         }
     };
     let mut done = 0;
-    if !due.is_empty() {
-        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
-    }
+    let looked_at = !due.is_empty();
     for r in due {
         match execute_one(state, dir, &r, now_ms).await {
             Ok(true) => done += 1,
@@ -254,7 +252,8 @@ pub(crate) async fn execute_due(state: &AppState, dir: &std::path::Path, now_ms:
             }
         }
     }
-    if done > 0 {
+    // After the countdowns were dealt with, whichever way each ended (retired, kept, postponed): the lists read the roster again.
+    if looked_at {
         state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     }
     done
@@ -364,7 +363,10 @@ pub(crate) fn start_loop(state: &AppState) {
                 if auto && now - last_scan >= SCAN_EVERY_MS {
                     last_scan = now;
                     let s = state.clone();
-                    let _ = tokio::task::spawn_blocking(move || scan(&s, now)).await;
+                    // A countdown the rules started shows in My Agents at once.
+                    if tokio::task::spawn_blocking(move || scan(&s, now)).await.is_ok_and(|started| started > 0) {
+                        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+                    }
                 }
             }
         });
