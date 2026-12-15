@@ -539,6 +539,13 @@ pub(crate) fn give_pane_overlay_key(block_id: &str) -> bool {
         let rwhvc = keywin_objc::find_rwhvc(w);
         let responder_ok = !rwhvc.is_null()
             && (keywin_objc::get(w, b"firstResponder\0") == rwhvc || keywin_objc::make_first_responder(w, rwhvc));
+        // PROBE ONLY: if makeKeyWindow did not take, try makeKeyAndOrderFront: and log both outcomes.
+        let key_after_make = keywin_objc::key_window() == w;
+        if !key_after_make {
+            keywin_objc::send_id(w, b"makeKeyAndOrderFront:\0", std::ptr::null_mut());
+        }
+        let key_after_front = keywin_objc::key_window() == w;
+        tracing::info!(block_id, key_after_make, key_after_front, "[pane-key-probe] outcomes");
         let is_key = keywin_objc::key_window() == w;
         // PROBE ONLY (hollis/cef-160-wayland-probe): why makeKeyWindow does not take on 160.
         {
