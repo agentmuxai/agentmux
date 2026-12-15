@@ -45,10 +45,14 @@ function WindowsNotice(): JSX.Element {
     );
 }
 
-export function MuseSandboxNotice(): JSX.Element {
+/**
+ * `textOnly` is the sentence alone: on the Install step Muse is still being installed, and the setup button would start
+ * a second install of it. The person still reads, before installing, what the sandbox will ask of them.
+ */
+export function MuseSandboxNotice(props: { textOnly?: boolean }): JSX.Element {
     return (
         <section class="agent-create-panel-text" data-testid="muse-sandbox-notice" aria-label={t("museSandbox.title")}>
-            <Show when={isWindows()} fallback={<p>{museSandboxNote()}</p>}>
+            <Show when={isWindows() && !props.textOnly} fallback={<p>{museSandboxNote()}</p>}>
                 <WindowsNotice />
             </Show>
         </section>
