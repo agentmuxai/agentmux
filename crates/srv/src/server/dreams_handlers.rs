@@ -126,6 +126,11 @@ fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Re
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    // A dream recorded or moved to another state tells the window, so the status bar's count is not polled.
+    let s = state.clone();
+    state.id_store.set_dream_observer(Arc::new(move || {
+        s.broker.publish_event::<crate::backend::mps_events::DreamsChanged>(&(), vec![], 0);
+    }));
     dream_run::start_loop(state);
     // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
     super::app_api::agent_retire::start_loop(state);

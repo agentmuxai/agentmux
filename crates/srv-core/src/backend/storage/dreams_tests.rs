@@ -513,3 +513,23 @@ fn an_undo_is_kept_once_per_operation_and_a_refused_dream_can_become_partly_appl
     assert!(state::can_move(state::REFUSED, state::PARTLY), "a person applying one operation anyway");
     assert!(!state::can_move(state::REFUSED, state::APPLIED) && !state::can_move(state::REFUSED, state::READY));
 }
+
+#[test]
+fn the_observer_is_told_of_a_recorded_dream_and_of_a_move_that_happened() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    let told = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let t = told.clone();
+    s.set_dream_observer(std::sync::Arc::new(move || {
+        t.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    let seen = || told.load(std::sync::atomic::Ordering::SeqCst);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    assert_eq!(seen(), 1, "a recorded dream");
+    assert!(s.dream_move("d1", state::QUEUED, state::RUNNING, "", "", NOW + 1).unwrap());
+    assert_eq!(seen(), 2, "a move");
+    // A move that did not happen (the dream is no longer in `from`) and one the table does not allow tell no one.
+    assert!(!s.dream_move("d1", state::QUEUED, state::RUNNING, "", "", NOW + 2).unwrap());
+    assert!(!s.dream_move("d1", state::RUNNING, state::APPLIED, "", "", NOW + 3).unwrap());
+    assert_eq!(seen(), 2, "no change, no event");
+}

@@ -309,6 +309,8 @@ events! {
     // Signals with no payload: something changed, and a subscriber refetches what it shows.
     /// The agents list changed.
     AgentsChanged: "agents:changed" => (),
+    /// A dream was queued or moved to another state: the status bar's dreaming count and the Dreams lists read again.
+    DreamsChanged: "dreams:changed" => (),
     /// An agent's stored content changed (`setagentcontent`).
     AgentContentChanged: "agentcontent:changed" => (),
     /// An entry was appended to an agent's history.

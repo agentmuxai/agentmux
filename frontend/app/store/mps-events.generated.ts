@@ -191,6 +191,7 @@ export type MuxEventPayloads = {
   "dispatch:activity": DispatchActivityEvent;
   "dispatch:updated": DispatchUpdatedEvent;
   "dock:clear": DockClearEvent;
+  "dreams:changed": null;
   "drones:changed": null;
   "editor:file_changed": PathChangedEvent;
   "files:changed": FilesChangedEvent;
@@ -346,6 +347,7 @@ export const TYPED_MUX_EVENTS = [
   "dispatch:activity",
   "dispatch:updated",
   "dock:clear",
+  "dreams:changed",
   "drones:changed",
   "editor:file_changed",
   "files:changed",
@@ -445,6 +447,7 @@ const NO_PAYLOAD_MUX_EVENTS: ReadonlySet<string> = new Set([
   "browsergrants:changed",
   "browserprofiles:changed",
   "cron_changed",
+  "dreams:changed",
   "drones:changed",
   "history:sessions:changed",
   "identityaccounts:changed",
