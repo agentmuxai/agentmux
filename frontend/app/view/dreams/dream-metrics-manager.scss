@@ -19,6 +19,7 @@
 }
 
 .metrics-table {
+    --metrics-cols: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(min-content, 1.4fr) minmax(8.5rem, 1fr) 9rem;
     list-style: none;
     margin: 0;
     padding: 0;
@@ -30,7 +31,7 @@
 
 .metrics-row {
     display: grid;
-    grid-template-columns: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(min-content, 1.4fr) minmax(8.5rem, 1fr) 9rem;
+    grid-template-columns: var(--metrics-cols);
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5);
@@ -39,6 +40,21 @@
     &.is-swarm {
         background: var(--panel-bg-color);
         font-weight: 600;
+    }
+}
+
+// One set of columns for the whole table, so every row's cells start where the header's do: each row is a subgrid of the
+// table. Without subgrid each row sizes its own columns, which the first rule above does well enough.
+@supports (grid-template-columns: subgrid) {
+    .metrics-table {
+        display: grid;
+        grid-template-columns: var(--metrics-cols);
+        column-gap: var(--space-2);
+    }
+
+    .metrics-row {
+        grid-template-columns: subgrid;
+        grid-column: 1 / -1;
     }
 }
 
