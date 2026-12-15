@@ -1,5 +1,33 @@
 # AgentMux Version History
 
+## 0.60.78 — 2026-12-14
+
+- Headless on Windows: the logon task runs the install's current folder, so an upgrade starts the new version instead of the old one again
+- seal connector oauth tokens with the vault key
+- srv accepts the app's own window and client credentials, besides the instance key (step 1 of giving the window its own credential)
+- Add the MoveIn MCP tool so agents can run each Move in step, with the person's approvals recorded on the plan
+- The Supervisor can judge with a route model or a local model, and stops judging at a daily cap and the hourly budget
+- AgentMux Headless on Windows: an upgrade asks the logon task to start the new version again until it answers, so a start dropped while the old task was still ending no longer rolls the upgrade back
+- feat(vault): leases are no longer made or read; a sign-in goes ahead on the agent's reason
+- Back up and restore the Vault key, so losing it does not lose the machine's sealed keys, LAN/WAN identity and pins
+- On macOS, clicking a second AgentMux window is no longer taken back by the first, and a browser pane that can't hold the keyboard no longer loses and regains focus ten times a second
+- fix(vault): Add one-time code reads every QR code in one screenshot and says which export codes are missing
+- Move in: ready environment, seeded board, Vault requests, ongoing mode and full undo
+- A message to an agent whose account the provider refused (no Antigravity license, not eligible) is held until the agent moves to another account, not delivered to an account that cannot run it
+- The Supervisor tool: an agent reads and sets the Supervisor for itself and the agents it leads, with ranks, mutes and limits
+- Vault: the lease code, card, list and the Vault lease action are removed; a use goes ahead on the agent's reason
+- The Supervisor's policy: a worker holding a Kanban task is supervised in Steady by default, a judge can say an agent is waiting, it is told the tasks and pull requests the agent holds, steps only the person decides stop it, and its waits grow with each continuation (supervisor 5/7)
+- The Supervisor notices a turn that is running but going nowhere, has the judge look at it, and in Drive cancels it and continues it (supervisor 6/7)
+- Fix Move in held-pane stall banner, summary Start clearing the hold, and singular summary labels
+- The Supervisor chip is on every agent's row whatever its harness and shows stuck and auto states, and its settings gain the judge, daily caps, workers default and stuck thresholds
+- Agents env_set now reaches the environment of the pane an agent already has, so a started or reopened agent launches with it
+- An Antigravity agent can run on a Google Cloud project's Vertex credit with a service account kept in the Vault: AgentMux serves it one-hour tokens and the agent never holds the key (AGY_VERTEX_CREDENTIALS_ENTRY=vault:<entry id>)
+- The Vertex token endpoint of an Antigravity agent answers only the agent's own credentials file, each use of the service account key is recorded in the Vault, and an entry kept for the person only is not used
+- A message quoting the person, sent between their own machines over the LAN, now arrives person-attested even when the machines' person ids differ
+- A message that arrives twice, once over the LAN and once through the cloud relay, is delivered once
+- Dreams: a nightly sweep and a compaction queue a dream by themselves for a memory that changed, and a queued dream over an unchanged memory is held with its reason
+- An Antigravity agent whose Gemini API key has no Google AI Studio prepaid balance is told that Google Cloud credit does not pay it and that Cloud credit applies through Vertex
+
 ## 0.60.77 — 2026-12-14
 
 - Move in: group a dry run into domains by folder, with evidence and edits
