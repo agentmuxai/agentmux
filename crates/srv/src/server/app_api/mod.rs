@@ -129,6 +129,7 @@ pub(crate) mod dream_target;
 pub(crate) mod dream_undo;
 pub(crate) mod dream_run;
 pub(crate) mod dream_triggers;
+pub(crate) mod person_activity;
 mod global_memory;
 // MuxAPI bodies live with the submodule that registers them; these
 // re-exports keep every `app_api::…` path unchanged.
