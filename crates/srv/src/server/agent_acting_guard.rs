@@ -28,6 +28,7 @@ pub(super) const GUARDED: &[(&str, &str)] = &[
     ("POST", "/api/v1/agent/move"),
     ("POST", "/api/v1/agent/bring_back"),
     ("POST", "/api/v1/agent/move_status"),
+    ("POST", "/api/v1/agent/retire"),
     ("POST", "/api/v1/agent/open"),
     ("POST", "/api/v1/agent/open_view"),
     ("POST", "/api/v1/agent/open_many"),

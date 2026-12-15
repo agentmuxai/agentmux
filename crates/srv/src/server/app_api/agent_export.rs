@@ -186,12 +186,23 @@ async fn write_archive(
     to: Option<&str>,
     (memory, history, scrub_shape): (bool, bool, bool),
 ) -> Result<(PathBuf, build::Report, u64), Refusal> {
-    let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
     let to = to.map(|t| host_path_for(caller_def, &base, t));
     let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
+    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+    Ok((file, report, bytes))
+}
 
+/// Builds the archive of `target` into `file` (a new file: never over one) from a frozen read of its stores. The place is the
+/// caller's to choose and check: an agent's export writes under its own working folder, a retirement into the retired store.
+pub(super) async fn write_archive_file(
+    state: &AppState,
+    target: &crate::backend::storage::AgentDefinition,
+    file: &Path,
+    (memory, history, scrub_shape): (bool, bool, bool),
+) -> Result<(build::Report, u64), Refusal> {
+    let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
@@ -200,7 +211,7 @@ async fn write_archive(
     let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
-    let out_path = file.clone();
+    let out_path = file.to_path_buf();
     let build_target = target.clone();
     let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&out_path).map_err(|e| format!("cannot create {}: {e}", out_path.display()))?;
@@ -228,13 +239,13 @@ async fn write_archive(
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
-    Ok((file, report, bytes))
+    Ok((report, bytes))
 }
 
 /// A move by file marks the agent handed over first, then stops it through the normal stop path, so nothing can start it or
 /// reach a live process between the stop and the file, and nothing writes to its conversation after the file is made.
 /// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
-async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
+pub(super) async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
     refuse_if_shutdown_unconfirmable(state, target)?;
     let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
     if prior.as_ref().is_some_and(|m| m.state == crate::registry::Handover::MOVED) {
@@ -279,7 +290,7 @@ pub(super) fn claim_hand_over(target: &crate::backend::storage::AgentDefinition)
 /// This build can confirm that a stopped agent has finished shutting down only for the controller most agents run on. An
 /// agent in a pane with another kind of controller (ACP, App Server, a plain subprocess) stops asynchronously with nothing
 /// to wait on, so a file made right after could lack its last output: refused until those controllers report it.
-fn refuse_if_shutdown_unconfirmable(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+pub(super) fn refuse_if_shutdown_unconfirmable(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
     let Some(ctrl) = state.reactive_handler.block_for_uid(&target.id).and_then(|b| crate::backend::blockcontroller::get_controller(&b)) else {
         return Ok(()); // no pane: nothing of it is running here
     };
@@ -307,7 +318,7 @@ pub(super) async fn wait_for_teardown(uid: &str, limit: std::time::Duration) -> 
     Ok(())
 }
 
-async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
     let stopped = super::agent_lifecycle::stop(state, actor, &super::agent_lifecycle::LifecycleRequest::of(&target.id)).await?;
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(

@@ -61,6 +61,11 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "bring_back", tool: "AgentBringBack", rename: &[] },
     Act { action: "move_status", tool: "AgentMoveStatus", rename: &[] },
     Act { action: "move", tool: "AgentMove", rename: &[] },
+    Act { action: "retire", tool: "AgentRetire", rename: &[] },
+    Act { action: "retire_keep", tool: "AgentRetireKeep", rename: &[] },
+    Act { action: "retire_now", tool: "AgentRetireNow", rename: &[] },
+    Act { action: "retire_restore", tool: "AgentRetireRestore", rename: &[] },
+    Act { action: "retired", tool: "AgentRetired", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -132,6 +137,11 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentExport" => export_agent(cx, &args).await,
                 "AgentImport" => import_agent(&args, cx).await,
                 "AgentBringBack" => handover_action(cx, "bring_back", &args).await,
+                "AgentRetire" => retire_action(cx, "retire", &args).await,
+                "AgentRetireKeep" => retire_action(cx, "retire_keep", &args).await,
+                "AgentRetireNow" => retire_action(cx, "retire_now", &args).await,
+                "AgentRetireRestore" => retire_action(cx, "retire_restore", &args).await,
+                "AgentRetired" => retire_action(cx, "retired", &args).await,
                 "AgentMoveStatus" => handover_action(cx, "move_status", &args).await,
                 "AgentMove" => move_action(cx, &args).await,
                 _ => history::call(act.tool, &args, cx).await,
@@ -841,6 +851,33 @@ async fn handover_action(cx: &ToolCtx<'_>, action: &str, args: &Value) -> Result
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents {action}: srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `retire`, `retire_keep`, `retire_now`, `retire_restore` and `retired`: retiring a lost agent (`POST /api/v1/agent/retire`). srv does it all.
+async fn retire_action(cx: &ToolCtx<'_>, step: &str, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let mut body = serde_json::Map::new();
+    body.insert("step".to_string(), json!(step));
+    for key in ["agent", "reason"] {
+        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
+            body.insert(key.to_string(), v.clone());
+        }
+    }
+    let url = format!("{}/api/v1/agent/retire", cx.local_url.trim_end_matches('/'));
+    let resp = cx
+        .client
+        .post(&url)
+        .header(AUTH_KEY_HEADER, cx.auth_key)
+        .json(&Value::Object(body))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents {step}: srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
 }
