@@ -45,7 +45,7 @@ pub(crate) const SETTING_CHECK_MODEL: &str = "dreams:checkmodel";
 pub(crate) const BEDROCK_PROPOSER: &str = "anthropic.claude-haiku-5-5";
 pub(crate) const BEDROCK_CHECKER: &str = "openai.gpt-oss-120b-1:0";
 /// The most output a call of a pass may be, its reasoning included (SPEC_DREAMS_V2 §7.2).
-const MAX_OUTPUT_TOKENS: u32 = 12_000;
+pub(super) const MAX_OUTPUT_TOKENS: u32 = 12_000;
 /// How many of the newest dreams a round of the loop looks at: the queue and what is running.
 const RECENT_DREAMS: usize = 500;
 /// How often the loop looks for agents whose nightly sweep is due (the sweep is once per local day; this only bounds the looking).
@@ -657,7 +657,7 @@ async fn call_model(state: &AppState, c: Call, prompt: String) -> Result<ModelAn
 
 /// One call on our private route: no tools, one turn, counted to the dreamed agent. An answer cut off at the token limit
 /// is a failure; what it cost is kept.
-async fn ask_private(state: &AppState, model: &str, agent: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
+pub(super) async fn ask_private(state: &AppState, model: &str, agent: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
     let one = OneShot { route: "bedrock", model, system: dream_model::SYSTEM_PROMPT, prompt: &prompt, max_tokens: MAX_OUTPUT_TOKENS, agent };
     let used = |a: &Answer| ModelAnswer {
         text: a.text.clone(),
@@ -750,6 +750,8 @@ pub(crate) async fn tick(state: &AppState) {
         Ok(None) => {}
         Err(e) => tracing::warn!("dream pass: {e}"),
     }
+    // The history dream (off unless the person turned it on) comes after the memory dream's round.
+    super::dream_history::tick(state, &settings, now).await;
 }
 
 /// Start the loop once per srv: a round a minute. Without a runtime (a test that registers every handler) it starts
