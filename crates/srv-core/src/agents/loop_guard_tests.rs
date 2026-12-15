@@ -200,6 +200,18 @@ fn acp_calls_with_other_arguments_a_success_between_or_a_new_turn_are_not_the_sa
 }
 
 #[test]
+fn acp_calls_running_in_parallel_are_tracked_by_their_own_ids() {
+    // V4.1 Flash issues parallel tool calls: several calls are open at once and their updates interleave.
+    let mut g = LoopGuard::default();
+    assert_eq!(g.observe_acp(&acp_call("a", "web_fetch", json!({ "url": "https://a.test" }))), None);
+    assert_eq!(g.observe_acp(&acp_call("b", "web_fetch", json!({ "url": "https://b.test" }))), None);
+    assert_eq!(g.observe_acp(&acp_ended("b", "failed")), None);
+    assert_eq!(g.observe_acp(&acp_ended("a", "completed")), None);
+    assert_eq!(g.observe_acp(&acp_ended("a", "failed")), None, "a late duplicate terminal update on a completed call is not a failure");
+    assert!(g.pending.is_empty(), "both calls ended");
+}
+
+#[test]
 fn a_repeated_terminal_update_counts_a_call_once_and_a_late_input_is_the_calls() {
     let mut g = LoopGuard::default();
     for n in 1..=4 {
