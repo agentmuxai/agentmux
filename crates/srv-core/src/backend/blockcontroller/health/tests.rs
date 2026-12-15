@@ -437,13 +437,19 @@ fn a_fresh_sessions_first_total_is_its_cost() {
     t.mark_turn_active_from(Some(user("a")));
     t.end_pass(Some(pass(0.47)));
     assert!((t.ledger().unwrap().cost_usd - 0.47).abs() < 1e-9);
-    // A resume that reports no total (a frame with none) leaves the wait in place for the one that does.
+    // A resume whose first frame carries no total (the persistent reader sends such a frame as a total of 0, and a
+    // result with none as no stats) leaves the wait in place for the first frame that does.
     t.note_spawned_resuming(true);
     t.mark_turn_active_from(Some(user("b")));
-    t.end_pass(None);
+    t.end_pass(Some(pass(0.0)));
     t.mark_turn_active_from(Some(user("c")));
+    t.end_pass(None);
+    t.mark_turn_active_from(Some(user("d")));
     t.end_pass(Some(pass(5.0)));
-    assert!(t.ledger().unwrap().cost_usd.abs() < 1e-9);
+    assert!(t.ledger().unwrap().cost_usd.abs() < 1e-9, "the first real total is history even after frames without one");
+    t.mark_turn_active_from(Some(user("e")));
+    t.end_pass(Some(pass(5.4)));
+    assert!((t.ledger().unwrap().cost_usd - 0.4).abs() < 1e-9);
 }
 
 /// A pass's figures belong to its own turn, even when input that opens a

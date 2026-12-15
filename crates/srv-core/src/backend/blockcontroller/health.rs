@@ -258,6 +258,11 @@ impl TurnActivityTrackerInner {
     /// says how much was history. The total becomes the baseline and the pass is counted as costing
     /// nothing known (a job woken from a stopped agent read its pane's $73 history as one run's cost).
     fn pass_cost(&mut self, total: f64) -> f64 {
+        // A frame with no total (an error or interrupted result, a provider that reports none) reads as 0: it says
+        // nothing about the session, so it must neither set the baseline nor use up the wait for the first real total.
+        if total <= 0.0 {
+            return 0.0;
+        }
         if std::mem::take(&mut self.baseline_pending) {
             self.session_cost_usd = total;
             return 0.0;
