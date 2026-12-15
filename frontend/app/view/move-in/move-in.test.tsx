@@ -186,6 +186,10 @@ describe("MoveInView dry run", () => {
         expect(scss).toContain("overflow-x: auto;");
         // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
         expect(scss).toContain("overflow-wrap: anywhere;");
+        // A wrapped dream fact starts cleanly: the separator hangs off the fact before it, not on
+        // the wrapped one, and the last fact has no trailing dot.
+        expect(scss).toContain(".move-in-muted:has(+ .move-in-muted)::after");
+        expect(scss).not.toContain(".move-in-muted + .move-in-muted::before");
     });
 
     it("imports the sessions and shows what the run did", async () => {

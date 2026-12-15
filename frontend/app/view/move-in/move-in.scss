@@ -415,8 +415,10 @@
 }
 
 // Consecutive muted facts in one row (evidence, missing sessions, estimate) get a visible separator.
-.move-in-dream-head .move-in-muted + .move-in-muted::before {
-    content: "· ";
+// It hangs off the preceding fact's end, not the next one's start: when a fact wraps onto its own
+// line, the separator stays at the end of the line above instead of leading the wrapped line.
+.move-in-dream-head .move-in-muted:has(+ .move-in-muted)::after {
+    content: " ·";
 }
 
 .move-in-dream-detail {
