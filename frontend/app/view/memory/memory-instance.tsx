@@ -4,8 +4,10 @@
 // Memory: what agents know and carry. Global Memory (instructions composed into
 // every agent's startup file), each agent's Personal Memory, and Skills.
 
+import { createEffect, createSignal, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
+import { DreamMetricsManager } from "@/app/view/dreams/dream-metrics-manager";
 import { DreamsManager } from "@/app/view/dreams/dreams-manager";
 import { GlobalBundleManager } from "@/app/view/global-bundle/global-bundle-manager";
 import { NativeMemoryManager } from "@/app/view/native-memory/native-memory-manager";
@@ -13,10 +15,27 @@ import { MEMORY_SECTIONS, MEMORY_VIEW, type MemorySection } from "@/app/store/se
 import { SectionPaneModel, SectionPaneView, sectionPaneSpec } from "@/app/view/section-pane/section-pane";
 import { SkillManager } from "@/app/view/skill/skill-manager";
 
+/**
+ * Built the first time the section is shown, then kept like the others: every section of the pane is mounted, and opening
+ * Memory on Global must not count every agent's memory (the first look of the day does that).
+ */
+function MetricsSection(props: { pane: SectionPaneModel<MemorySection> }): JSX.Element {
+    const [shown, setShown] = createSignal(false);
+    createEffect(() => {
+        if (props.pane.sectionAtom() === "metrics") setShown(true);
+    });
+    return (
+        <Show when={shown()}>
+            <DreamMetricsManager />
+        </Show>
+    );
+}
+
 const MEMORY_SPEC = sectionPaneSpec<MemorySection>(MEMORY_VIEW, "Memory section", MEMORY_SECTIONS, {
     global: () => <GlobalBundleManager />,
     personal: (pane) => <NativeMemoryManager pane={pane} />,
     dreams: () => <DreamsManager />,
+    metrics: (pane) => <MetricsSection pane={pane} />,
     skills: () => <SkillManager />,
 });
 

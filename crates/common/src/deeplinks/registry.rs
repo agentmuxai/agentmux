@@ -132,7 +132,7 @@ const VIEWS: &[View] = &[
             Place {
                 id: "section",
                 label_key: None,
-                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "global", label_key: "deeplinks.places.memory.global" }, EnumValue { id: "personal", label_key: "deeplinks.places.memory.personal" }, EnumValue { id: "dreams", label_key: "deeplinks.places.memory.dreams" }, EnumValue { id: "skills", label_key: "deeplinks.places.memory.skills" }], min: None, max: None, agent_own: false })],
+                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "global", label_key: "deeplinks.places.memory.global" }, EnumValue { id: "personal", label_key: "deeplinks.places.memory.personal" }, EnumValue { id: "dreams", label_key: "deeplinks.places.memory.dreams" }, EnumValue { id: "metrics", label_key: "deeplinks.places.memory.metrics" }, EnumValue { id: "skills", label_key: "deeplinks.places.memory.skills" }], min: None, max: None, agent_own: false })],
                 sections: true,
                 anchor: None,
                 params: &[Param { name: "agent", kind: Kind::Id, label_key: "deeplinks.params.agent", values: &[], min: None, max: None, only_with: Some(("section", &["personal"])), agent_own: true }],

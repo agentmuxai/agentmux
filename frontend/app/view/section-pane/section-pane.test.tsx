@@ -24,6 +24,9 @@ vi.mock("@/app/view/native-memory/native-memory-manager", () => ({
 vi.mock("@/app/view/dreams/dreams-manager", () => ({
     DreamsManager: () => <div data-testid="dreams-manager" />,
 }));
+vi.mock("@/app/view/dreams/dream-metrics-manager", () => ({
+    DreamMetricsManager: () => <div data-testid="dream-metrics-manager" />,
+}));
 vi.mock("@/app/view/mcp/mcp-manager", () => ({
     McpManager: () => <div data-testid="mcp-manager" />,
 }));
@@ -169,9 +172,9 @@ describe("Connectors → Remotes", () => {
 });
 
 describe("Memory pane", () => {
-    it("has the sections Global, Personal, Dreams and Skills, on Global by default (the instruction sets live in Settings)", () => {
+    it("has the sections Global, Personal, Dreams, Metrics and Skills, on Global by default (the instruction sets live in Settings)", () => {
         const { container, title } = mount(memoryPaneTab);
-        expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "Skills"]);
+        expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "Metrics", "Skills"]);
         expect(visiblePane(container)).toBe("global-bundle-manager");
         expect(title()).toBe("Memory · Global");
     });
@@ -179,6 +182,7 @@ describe("Memory pane", () => {
     it.each([
         ["personal", "native-memory-manager"],
         ["dreams", "dreams-manager"],
+        ["metrics", "dream-metrics-manager"],
         ["skills", "skill-manager"],
     ])("opens on memory:section=%s", (section, testId) => {
         const { container } = mount(memoryPaneTab, { "memory:section": section });
@@ -192,8 +196,8 @@ describe("Memory pane", () => {
 
     it("keeps every section mounted, hiding all but the selected one", () => {
         const { container } = mount(memoryPaneTab);
-        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane")).toHaveLength(4);
-        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane.is-hidden")).toHaveLength(3);
+        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane")).toHaveLength(5);
+        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane.is-hidden")).toHaveLength(4);
     });
 
     it("clicking a tab writes memory:section", () => {

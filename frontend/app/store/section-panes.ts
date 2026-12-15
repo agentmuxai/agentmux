@@ -19,7 +19,7 @@ export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 export const MEMORY_AGENT_KEY = "memory:agent";
 
 export type ConnectorsSection = "accounts" | "mcp" | "remotes";
-export type MemorySection = "global" | "personal" | "dreams" | "skills";
+export type MemorySection = "global" | "personal" | "dreams" | "metrics" | "skills";
 
 /** Connectors' sections, as its manifest declares them; the instance adds each one's component. */
 export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
@@ -38,6 +38,7 @@ export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
         { id: "global", get label() { return t("deeplinks.places.memory.global"); }, icon: "globe", get tooltip() { return t("sections.memory.globalTip"); } },
         { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "brain", get tooltip() { return t("sections.memory.personalTip"); } },
         { id: "dreams", get label() { return t("deeplinks.places.memory.dreams"); }, icon: "moon", get tooltip() { return t("sections.memory.dreamsTip"); } },
+        { id: "metrics", get label() { return t("deeplinks.places.memory.metrics"); }, icon: "chart-line", get tooltip() { return t("sections.memory.metricsTip"); } },
         { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "wand-magic-sparkles" },
     ],
 };
