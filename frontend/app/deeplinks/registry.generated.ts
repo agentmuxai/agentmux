@@ -335,6 +335,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                     labelKey: "deeplinks.places.memory.dreams"
                                 },
                                 {
+                                    id: "history",
+                                    labelKey: "deeplinks.places.memory.history"
+                                },
+                                {
                                     id: "metrics",
                                     labelKey: "deeplinks.places.memory.metrics"
                                 },

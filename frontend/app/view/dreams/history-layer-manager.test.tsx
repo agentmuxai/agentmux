@@ -1,0 +1,144 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Memory → History: an agent's entries with the words they stand on and where they were said, the topic filter, the passes,
+// and the one place the person is asked whether conversations may be read. Opening it only reads.
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const rpc = vi.hoisted(() => ({ HistoryLayerCommand: vi.fn(), SetConfigCommand: vi.fn() }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/view/agent/components/agent-definition-hooks", () => ({
+    useAgentDefinitions: () => [
+        () => [
+            { id: "b", name: "Birch", slug: "birch", is_seeded: 0 },
+            { id: "a", name: "Elm", slug: "elm", is_seeded: 0 },
+            { id: "t", name: "Template", slug: "template", is_seeded: 1 },
+        ],
+        () => false,
+    ],
+}));
+
+import { HistoryLayerManager } from "./history-layer-manager";
+
+function reply(over: Record<string, unknown> = {}) {
+    return {
+        answer: {
+            agent: { id: "b", name: "Birch" },
+            history_on: true,
+            dreams_on: true,
+            route_ready: true,
+            topics: [
+                { id: "t1", name: "Nightly pass", description: "when the pass runs", last_seen_ms: 5, entries: 1 },
+                { id: "t2", name: "Status bar", description: "what the bar shows", last_seen_ms: 4, entries: 1 },
+            ],
+            entries: [
+                { id: "e1", topic_id: "t1", kind: "decision", text: "The pass is skipped on battery.", session_id: "abcdef1234567890", first_pos: 0, last_pos: 2, quote: "skip it on battery", pass_id: "p1", created_at_ms: 1_700_000_000_000 },
+                { id: "e2", topic_id: "t2", kind: "fact", text: "The person wants a note in the bar.", session_id: "abcdef1234567890", first_pos: 4, last_pos: 4, quote: "tell me in the bar", pass_id: "p1", created_at_ms: 1_700_000_000_001 },
+            ],
+            entries_total: 2,
+            passes: [{ pass_id: "p1", at_ms: 1_700_000_000_002, chunks: 3, done: 2, failed: 1, held: 0, entries: 2, dropped: 1, input_tokens: 1200, output_tokens: 80, sessions: ["abcdef1234567890"] }],
+            ...over,
+        },
+    };
+}
+
+beforeEach(() => {
+    rpc.HistoryLayerCommand.mockReset().mockResolvedValue(reply());
+    rpc.SetConfigCommand.mockReset().mockResolvedValue(undefined);
+});
+afterEach(() => cleanup());
+
+const texts = (selector: string) => Array.from(document.querySelectorAll(selector)).map((n) => n.textContent);
+
+describe("Memory → History", () => {
+    it("reads the first agent by name when it opens, and shows its entries with the quote and the link", async () => {
+        render(() => <HistoryLayerManager />);
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledWith({}, { agent_id: "b" }));
+        await waitFor(() => expect(texts(".history-entry-text")).toEqual(["The pass is skipped on battery.", "The person wants a note in the bar."]));
+        expect(texts(".history-quote")).toEqual(["skip it on battery", "tell me in the bar"]);
+        expect(texts(".history-link")[0]).toBe("Messages 1–3 of conversation abcdef12");
+        expect(texts(".history-link")[1]).toBe("Messages 5 of conversation abcdef12");
+    });
+
+    it("lists only the agents that are not templates", async () => {
+        render(() => <HistoryLayerManager />);
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalled());
+        const options = Array.from(document.querySelectorAll("select option")).map((o) => o.textContent);
+        expect(options).toEqual(["Birch", "Elm"]);
+    });
+
+    it("reads another agent's history when it is picked", async () => {
+        render(() => <HistoryLayerManager />);
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(1));
+        fireEvent.change(document.querySelector("select")!, { target: { value: "a" } });
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" }));
+    });
+
+    it("narrows the entries to a topic and back to all", async () => {
+        render(() => <HistoryLayerManager />);
+        await waitFor(() => expect(texts(".history-entry-text")).toHaveLength(2));
+        fireEvent.click(document.querySelectorAll(".history-topic")[2]);
+        expect(texts(".history-entry-text")).toEqual(["The person wants a note in the bar."]);
+        fireEvent.click(screen.getByText("All topics"));
+        expect(texts(".history-entry-text")).toHaveLength(2);
+    });
+
+    it("shows the passes that wrote the entries, with what failed", async () => {
+        render(() => <HistoryLayerManager />);
+        await waitFor(() => expect(texts(".history-pass")).toHaveLength(1));
+        const line = texts(".history-pass")[0] ?? "";
+        expect(line).toContain("2 of 3 parts read, 2 entries kept, 1 dropped");
+        expect(line).toContain("1 failed");
+    });
+
+    it("asks once, in the pane, when history is off, and turns it on without a window", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ history_on: false, entries: [], entries_total: 0, topics: [], passes: [] }));
+        render(() => <HistoryLayerManager />);
+        const turnOn = await screen.findByText("Turn on");
+        expect(screen.getByText("Read conversations?")).toBeTruthy();
+        fireEvent.click(turnOn);
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({}, { "dreams:history": true }));
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2));
+    });
+
+    it("does not offer to turn it on while Dreams is off or the private route is missing, and says why", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ history_on: false, dreams_on: false, entries: [], entries_total: 0 }));
+        const first = render(() => <HistoryLayerManager />);
+        await screen.findByText(/Turn Dreams on in the Dreams section/);
+        expect(screen.queryByText("Turn on")).toBeNull();
+        first.unmount();
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ history_on: false, route_ready: false, entries: [], entries_total: 0 }));
+        render(() => <HistoryLayerManager />);
+        await screen.findByText(/private cloud route is not available/);
+        expect(screen.queryByText("Turn on")).toBeNull();
+    });
+
+    it("says what it could not turn on, and keeps the question", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ history_on: false, entries: [], entries_total: 0 }));
+        rpc.SetConfigCommand.mockRejectedValue(new Error("settings are read only"));
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Turn on"));
+        await screen.findByText(/Could not turn it on/);
+        expect(screen.getByText("Turn on")).toBeTruthy();
+    });
+
+    it("says so when nothing has been written yet, and when the read fails", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ entries: [], entries_total: 0, topics: [], passes: [] }));
+        const first = render(() => <HistoryLayerManager />);
+        await screen.findByText(/Nothing here yet/);
+        first.unmount();
+        rpc.HistoryLayerCommand.mockRejectedValue(new Error("srv is away"));
+        render(() => <HistoryLayerManager />);
+        await screen.findByText(/Could not read the history/);
+    });
+
+    it("reads again on Refresh", async () => {
+        render(() => <HistoryLayerManager />);
+        await waitFor(() => expect(texts(".history-entry-text")).toHaveLength(2));
+        fireEvent.click(screen.getByText("Refresh"));
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2));
+    });
+});
