@@ -37,12 +37,12 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
 import {
     checkCliAuth,
-    linkedAccountFor,
     logInAndConfirm,
     resolveProviderCli,
     type LoginConfirmation,
 } from "../flows/login-and-confirm";
 import { registerController } from "../flows/register-controller";
+import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import type { LoginChoice, ProviderDefinition } from "../providers";
 import { choiceTarget } from "../flows/login-choice";
@@ -538,7 +538,7 @@ async function runLoginAndConfirm(
         linkTarget: agentDefinitionId ? { blockId: opts.blockId, agentDefinitionId } : undefined,
         // Refresh the account already bound here instead of minting
         // and orphaning a new one on every retry.
-        existingAccountId: agentDefinitionId ? await linkedAccountFor(agentDefinitionId, prov.id) : undefined,
+        existingAccountId: agentDefinitionId ? await accountToReconnect(agentDefinitionId, prov) : undefined,
         skipTier1,
         containerBlockId: via !== "terminal" && runsInContainer(opts.blockId, prov) ? opts.blockId : undefined,
         // Relogin keeps the in-app session open in runProviderLogin
