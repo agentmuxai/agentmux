@@ -970,6 +970,29 @@ function ReadyUndo(props: { ready: ReturnType<typeof useReady> }): JSX.Element {
     );
 }
 
+/** One made agent in the ready list: its name, provider, Show/Open action and folder path. */
+function CreatedAgentRow(props: {
+    agent: CreatedAgent;
+    tab: { workspaceId: string; tabId: string } | null;
+    busy: boolean;
+    onOpen: () => void;
+}): JSX.Element {
+    return (
+        <li>
+            <span class="move-in-created-name">{props.agent.name}</span>
+            <Tag tone="accent">{props.agent.provider}</Tag>
+            <Button
+                tone="accent"
+                disabled={props.busy}
+                onClick={() => (props.tab ? showTab(props.tab.workspaceId, props.tab.tabId) : props.onOpen())}
+            >
+                {props.tab ? t("moveIn.ready.show") : t("moveIn.ready.open")}
+            </Button>
+            <span class="move-in-path">{props.agent.workspace}</span>
+        </li>
+    );
+}
+
 /** The ready step (§14.1): make the approved agents, open one in a tab of its own, and undo what it made (§16). */
 function ReadyPanel(props: {
     team: ReturnType<typeof useTeam>;
@@ -988,6 +1011,9 @@ function ReadyPanel(props: {
 }): JSX.Element {
     const approved = () => props.team.state()?.agents.filter((agent) => agent.included).length ?? 0;
     const made = () => props.ready.state()?.agents ?? [];
+    // Approved agents not yet made: a failed agent is not in the ready record, so it stays counted here and
+    // the button stays enabled for a retry; once everything approved is made the count (and button) rests.
+    const remaining = () => Math.max(0, approved() - made().length);
     const undone = () => props.ready.state()?.undoneMs != null;
     return (
         <div class="move-in-ready">
@@ -1005,8 +1031,8 @@ function ReadyPanel(props: {
             <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
                 <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
                 <div class="move-in-actions">
-                    <Button tone="accent" pending="lock" disabled={props.ready.busy() || approved() === 0} onClick={props.ready.make}>
-                        {props.ready.busy() ? t("moveIn.ready.creating") : t("moveIn.ready.create", { count: String(approved()) })}
+                    <Button tone="accent" pending="lock" disabled={props.ready.busy() || remaining() === 0} onClick={props.ready.make}>
+                        {props.ready.busy() ? t("moveIn.ready.creating") : t("moveIn.ready.create", { count: remaining() })}
                     </Button>
                 </div>
                 <Show when={props.ready.failed().length > 0}>
@@ -1017,29 +1043,17 @@ function ReadyPanel(props: {
                     </ul>
                 </Show>
                 <Show when={made().length > 0}>
-                    <p class="move-in-total">{t("moveIn.ready.count", { count: String(made().length) })}</p>
+                    <p class="move-in-total">{t("moveIn.ready.count", { count: made().length })}</p>
                     <ul class="move-in-created">
                         <For each={made()}>
-                            {(agent) => {
-                                const tab = () => props.environment?.tabs.find((t) => t.proposedId === agent.proposedId);
-                                return (
-                                    <li>
-                                        <span class="move-in-created-name">{agent.name}</span>
-                                        <Tag tone="ok">{agent.provider}</Tag>
-                                        <Button
-                                            disabled={props.ready.busy()}
-                                            onClick={() =>
-                                                tab()
-                                                    ? showTab(tab()!.workspaceId, tab()!.tabId)
-                                                    : props.ready.open(agent)
-                                            }
-                                        >
-                                            {tab() ? t("moveIn.ready.show") : t("moveIn.ready.open")}
-                                        </Button>
-                                        <span class="move-in-path">{agent.workspace}</span>
-                                    </li>
-                                );
-                            }}
+                            {(agent) => (
+                                <CreatedAgentRow
+                                    agent={agent}
+                                    tab={props.environment?.tabs.find((tab) => tab.proposedId === agent.proposedId) ?? null}
+                                    busy={props.ready.busy()}
+                                    onOpen={() => props.ready.open(agent)}
+                                />
+                            )}
                         </For>
                     </ul>
                     <ReadyUndo ready={props.ready} />

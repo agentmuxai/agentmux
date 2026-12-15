@@ -149,6 +149,18 @@
     cursor: pointer;
 }
 
+// An action label can be longer than a narrow pane (the undo confirm's "Undo but keep the agents"):
+// the row wraps, and the button itself must shrink and break rather than hold the row past the pane
+// (ui-button's default is nowrap).
+.move-in-actions button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    min-height: var(--ui-height);
+    text-align: center;
+}
+
 .move-in-actions button:hover,
 .move-in-add button:hover,
 .move-in-folders button:hover {
@@ -375,7 +387,8 @@
 .move-in-failures li {
     padding: var(--space-1) 0;
     font-size: var(--text-xs);
-    color: var(--secondary-text-color);
+    // A failure must not read as quiet detail next to the made list: the error tone carries it.
+    color: var(--error-color);
     overflow-wrap: anywhere;
 }
 
@@ -496,20 +509,10 @@
     overflow-wrap: anywhere;
 }
 
-// A summary action can be as long as an agent's name. The shared .move-in-actions
-// already wraps; inside the summary the buttons themselves must shrink and break
-// rather than hold the row open past the pane (ui-button's default is nowrap).
+// A summary action can be as long as an agent's name; the shared .move-in-actions button rule above
+// lets it shrink and break instead of holding the row open past the pane.
 .move-in-summary .move-in-actions {
     min-width: 0;
-}
-
-.move-in-summary .move-in-actions button {
-    max-width: 100%;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    height: auto;
-    min-height: var(--ui-height);
-    text-align: center;
 }
 
 .move-in-summary__strong {

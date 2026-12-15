@@ -101,6 +101,19 @@ const TEAM = {
 
 const TEAM_WITHOUT_SITE = { ok: true, planId: "1-2", team: { ...TEAM.team, agents: [{ ...TEAM.team.agents[0], included: false }] } };
 
+/** Two approved agents (Webby made, Finny failed in the ready-step test below). */
+const TEAM_TWO = {
+    ok: true,
+    planId: "1-2",
+    team: {
+        ...TEAM.team,
+        agents: [
+            ...TEAM.team.agents,
+            { ...TEAM.team.agents[0], id: "a-2", name: "Finny", names: ["Finny", "Fern"], workspace: "/work/other" },
+        ],
+    },
+};
+
 /** One agent the ready step made. */
 const READY_AGENT = {
     proposedId: "a-1",
@@ -406,11 +419,13 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Propose my team" }));
         await settle();
         await settle();
-        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        fireEvent.click(getByRole("button", { name: "Create 1 agent" }));
         await settle();
         await settle();
         expect(sent?.planId).toBe("1-2");
-        expect(getByText("1 agents made")).toBeTruthy();
+        expect(getByText("1 agent made")).toBeTruthy();
+        // Everything approved is made, so Create rests disabled at zero remaining.
+        expect((getByRole("button", { name: "Create 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
         fireEvent.click(getByRole("button", { name: "Open" }));
         await settle();
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
@@ -439,7 +454,7 @@ describe("MoveInView dry run", () => {
                 : u.endsWith("/api/v1/move-in/inventory")
                   ? DRY_RUN
                   : u.endsWith("/api/v1/move-in/team")
-                    ? TEAM
+                    ? TEAM_TWO
                     : u.endsWith("/api/v1/move-in/create")
                       ? created
                       : status;
@@ -454,11 +469,13 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Propose my team" }));
         await settle();
         await settle();
-        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        fireEvent.click(getByRole("button", { name: "Create 2 agents" }));
         await settle();
         await settle();
         expect(getByText("Finny: another agent is already called Finny")).toBeTruthy();
-        expect(getByText("1 agents made")).toBeTruthy();
+        expect(getByText("1 agent made")).toBeTruthy();
+        // Finny failed and is not in the ready record, so one remains and Create stays enabled for a retry.
+        expect((getByRole("button", { name: "Create 1 agent" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("shows the dreaming estimate and starts a memory pass for the agent", async () => {
