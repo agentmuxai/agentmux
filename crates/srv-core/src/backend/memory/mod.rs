@@ -23,6 +23,7 @@ pub mod dream_schedule;
 pub mod fit;
 pub mod fleet;
 pub mod global_record;
+pub mod history_chunks;
 pub mod history_import;
 pub mod history_links;
 pub mod index;
