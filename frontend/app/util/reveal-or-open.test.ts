@@ -154,10 +154,10 @@ describe("revealOrOpen", () => {
         ],
         [
             "a slow tab leaves the pane where it is: a second one would be a copy",
-            { mountedElsewhere: "b2", reveal: { ok: false, reason: "tab-timeout" } as Reveal },
+            { mountedElsewhere: "b2", reveal: { ok: false, reason: "stuck" } as Reveal },
             {},
-            { kind: "failed", reason: "tab-timeout", blockId: "b2" },
-            ["record", "reveal:b2", "tell:b2:tab-timeout"],
+            { kind: "failed", reason: "stuck", blockId: "b2" },
+            ["record", "reveal:b2", "tell:b2:stuck"],
         ],
         [
             "a newer click taking over also leaves the pane",
@@ -299,8 +299,8 @@ describe("revealOrOpen, scope app", () => {
     });
 
     it("reports a window that could not show its pane, and where it is", async () => {
-        const got = await runApp({ found: agentPane(), go: { shown: "failed", reason: "tab-timeout" } });
-        expect(got.outcome).toEqual({ kind: "failed", reason: "tab-timeout", blockId: "far" });
+        const got = await runApp({ found: agentPane(), go: { shown: "failed", reason: "stuck" } });
+        expect(got.outcome).toEqual({ kind: "failed", reason: "stuck", blockId: "far" });
         expect(got.calls).toContain("offer:far:unknown");
     });
 

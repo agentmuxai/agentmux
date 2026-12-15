@@ -29,9 +29,6 @@ export interface Intent {
 /** Why a pane could not be shown, in the words of the notice (selection-trace and notice text map them). */
 export type FailReason =
     | "not-found"
-    | "resolve-timeout"
-    | "tab-timeout"
-    | "layout-timeout"
     | "unplaced"
     | "stuck"
     | "mismatch"

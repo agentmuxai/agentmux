@@ -14,9 +14,6 @@ export const WORKSPACE_CLOSED = "workspace-closed";
 /** What the notice says for each reason a pane could not be shown. */
 const FAIL_TEXT: Record<string, string> = {
     "not-found": "it is no longer open",
-    "resolve-timeout": "it took too long to find",
-    "tab-timeout": "its tab did not open in time",
-    "layout-timeout": "the tab did not show it in time. Click again",
     unplaced: "it has no pane in its tab",
     mismatch: "it did not come to the front",
     stuck: "it did not respond in time",
@@ -50,17 +47,14 @@ export function stillWaitingText(name: string, on: string): string {
     return `Still opening ${name}: waiting for ${on}.`;
 }
 
-/** The reveals that ran out of time waiting for the page (its layout, its tab, its lookup): the window was slow, and
- *  nothing is wrong with the pane or its tab. */
-const SLOW_SHOW_REASONS = new Set(["layout-timeout", "tab-timeout", "resolve-timeout"]);
-
-/** Whether a reveal only ran out of time waiting for the page. For a pane whose open had already worked (its block
- *  is back in its tab), that is not a failure of the open: the pane shows when the window catches up. */
-export function isSlowShow(result: SelectionResult): boolean {
-    return isFailure(result) && SLOW_SHOW_REASONS.has(result.reason);
+/** Whether a reveal ended because the tab lists the pane and its layout is loaded, yet it has no pane to show. For a
+ *  pane whose open had already worked (its block is back in its tab), that is not a failure of the open: the window
+ *  still holds the old parked state, and the pane shows when it catches up. */
+export function isUnplacedShow(result: SelectionResult): boolean {
+    return isFailure(result) && result.reason === "unplaced";
 }
 
-/** The neutral notice for a pane that is open and not yet shown because the window is slow. */
+/** The neutral notice for a pane that is open and has no pane in its tab yet. */
 export function slowShowText(name: string): string {
-    return `${name} is open, but its tab was too slow to show it. Click it again to bring it to the front.`;
+    return `${name} is open, but its tab has no pane for it yet. Click it again to bring it to the front.`;
 }

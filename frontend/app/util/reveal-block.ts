@@ -224,7 +224,8 @@ const liveDeps: SelectionDeps = {
     stillListed: (tabId, blockId) => MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId) ?? true,
     stillWaiting(intent: Intent, on: string) {
         console.warn(`[select] still working on ${intent.blockId} (asked by ${intent.source}): waiting for ${on}`);
-        if (intent.quiet) return;
+        // Said even for a `quiet` request: quiet keeps a failure to the caller, and this is not one. Without it a
+        // request that waits has no word on screen.
         pushNotification({
             id: `reveal-waiting:${intent.blockId}`,
             icon: "fa-hourglass-half",
