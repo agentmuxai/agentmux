@@ -264,7 +264,8 @@ function scheduleHeldDrain(): void {
 
 function handleMuxEvent(event: MuxEvent) {
     noteSwitchActivity(event.event);
-    if (tabSwitchCoverFading() && FADING_HELD_EVENTS.has(event.event)) {
+    // Hold while a backlog from the fade is still draining too, so streamed output stays in arrival order.
+    if ((tabSwitchCoverFading() || heldEvents.length > 0) && FADING_HELD_EVENTS.has(event.event)) {
         heldEvents.push(event);
         scheduleHeldDrain();
         return;

@@ -43,19 +43,22 @@ describe("output and telemetry wait for the cover reveal", () => {
         try {
             __resetTabSwitchCover();
             const seen: string[] = [];
-            const off = muxEventSubscribe({
-                eventType: "blockfile",
-                handler: (event: any) => seen.push(event.event),
-            });
+            const handler = (event: any) => seen.push(event.event);
+            const offFile = muxEventSubscribe({ eventType: "blockfile", handler });
+            const offChunk = muxEventSubscribe({ eventType: "tool_chunk", handler });
             beginTabSwitchCover("tab-2");
             revealTabSwitchCover(1);
             handleMuxEvent({ event: "blockfile", data: {}, scopes: [] } as any);
             vi.advanceTimersByTime(20);
             expect(seen).toEqual([]);
+            // Arrive at the instant the fade ends, before the held backlog's 0 ms drain timer: goes behind it.
+            const fadeEnd = TAB_SWITCH_COVER_FADE_MS + 40;
+            setTimeout(() => handleMuxEvent({ event: "tool_chunk", data: {}, scopes: [] } as any), fadeEnd - 20);
             vi.advanceTimersByTime(TAB_SWITCH_COVER_FADE_MS + 100);
             vi.advanceTimersByTime(1);
-            expect(seen).toEqual(["blockfile"]);
-            off();
+            expect(seen).toEqual(["blockfile", "tool_chunk"]);
+            offFile();
+            offChunk();
         } finally {
             __resetTabSwitchCover();
             vi.useRealTimers();
