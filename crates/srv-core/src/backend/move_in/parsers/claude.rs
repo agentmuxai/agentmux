@@ -9,17 +9,17 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{blank, for_each_record, ms_of, push, session_id_of, text_of, tool_of};
+use super::{blank, for_each_record, ms_of, push, session_id_of, text_of, tool_of, Parsed};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
-pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
+pub fn parse(path: &Path) -> Result<Parsed, String> {
     let mut session = blank(Tool::ClaudeCode, path, session_id_of(Tool::ClaudeCode, path));
-    for_each_record(path, &mut |record| read(&mut session, &record))?;
+    let stats = for_each_record(path, &mut |record| read(&mut session, &record))?;
     if session.messages.is_empty() {
-        return Err("no messages in this session file".to_string());
+        return Err(stats.error.unwrap_or_else(|| "no messages in this session file".to_string()));
     }
-    Ok(vec![session])
+    Ok(Parsed { sessions: vec![session], warnings: stats.report(path).into_iter().collect() })
 }
 
 /// One record: its ids and folder, and the message it contributes.
@@ -66,8 +66,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s1.jsonl");
         std::fs::write(&path, SESSION).unwrap();
-        let sessions = parse(&path).unwrap();
-        let s = &sessions[0];
+        let parsed = parse(&path).unwrap();
+        assert!(parsed.warnings.is_empty(), "a clean file has no warnings");
+        let s = &parsed.sessions[0];
         assert_eq!(s.session_id, "s1");
         assert_eq!(s.cwd.as_deref(), Some("/work/site"));
         assert_eq!(s.messages.len(), 3, "the summary and the injected note are not messages");
@@ -88,5 +89,27 @@ mod tests {
         let broken = dir.path().join("b.jsonl");
         std::fs::write(&broken, "garbage\n").unwrap();
         assert!(parse(&broken).unwrap_err().contains("not readable"));
+    }
+
+    #[test]
+    fn a_corrupt_line_between_good_ones_keeps_the_session_and_reports_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s1.jsonl");
+        let good = |text: &str| {
+            format!(
+                r#"{{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","message":{{"role":"user","content":"{text}"}}}}"#
+            )
+        };
+        let first = good("add a test");
+        let corrupt = r#"{"type":"assistant","message":{"role":"assistant""#;
+        let last = good("and run it");
+        std::fs::write(&path, format!("{first}\n{corrupt}\n{last}\n")).unwrap();
+        let parsed = parse(&path).unwrap();
+        assert_eq!(parsed.sessions.len(), 1);
+        assert_eq!(parsed.sessions[0].messages.len(), 2);
+        let warning = &parsed.warnings[0];
+        assert_eq!((warning.parsed, warning.skipped, warning.partial), (2, 1, true));
+        assert_eq!(warning.offsets, vec![(first.len() + 1) as u64]);
+        assert_eq!(warning.error, None);
     }
 }

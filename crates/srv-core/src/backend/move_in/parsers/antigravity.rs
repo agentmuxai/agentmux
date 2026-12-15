@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{blank, for_each_record, ms_of, push, text_of};
+use super::{blank, for_each_record, ms_of, push, text_of, Parsed};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
@@ -36,13 +36,15 @@ fn transcripts(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     }
 }
 
-pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
+pub fn parse(path: &Path) -> Result<Parsed, String> {
     let mut session = blank(Tool::Antigravity, path, conversation_id(path));
-    for_each_record(path, &mut |record| read_record(&mut session, &record))?;
+    let stats = for_each_record(path, &mut |record| read_record(&mut session, &record))?;
     if session.messages.is_empty() {
-        return Err("the transcript holds no messages this build can read".to_string());
+        return Err(stats
+            .error
+            .unwrap_or_else(|| "the transcript holds no messages this build can read".to_string()));
     }
-    Ok(vec![session])
+    Ok(Parsed { sessions: vec![session], warnings: stats.report(path).into_iter().collect() })
 }
 
 /// The conversation's id: the `brain/<id>` folder above the transcript, else the file's own name.
@@ -121,7 +123,7 @@ mod tests {
         let mut files = Vec::new();
         session_files(dir.path(), &mut files);
         assert_eq!(files.len(), 1, "one conversation, one transcript");
-        let s = &parse(&files[0]).unwrap()[0];
+        let s = &parse(&files[0]).unwrap().sessions[0];
         assert_eq!(s.session_id, "conv-7");
         assert_eq!(s.messages.len(), 2);
         assert_eq!((s.messages[0].role, s.messages[1].text.as_str()), (Role::User, "done"));

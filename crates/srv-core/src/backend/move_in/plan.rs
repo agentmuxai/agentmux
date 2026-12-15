@@ -463,7 +463,7 @@ mod tests {
                 content_hash: Some("abcdef01".into()),
                 reason: None,
             }],
-            problems: vec![Problem { tool: "codex".into(), path: "/h/.codex/x.zst".into(), reason: "truncated".into() }],
+            problems: vec![Problem { tool: "codex".into(), path: "/h/.codex/x.zst".into(), reason: "truncated".into(), report: None }],
             summary: Summary { sessions: 1, parsed: 1, duplicates: 0, failed: 0, bytes: 12, projects: 1 },
         }
     }

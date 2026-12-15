@@ -9,6 +9,7 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -46,33 +47,94 @@ pub fn session_files(tool: Tool, paths: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Parse one source into the canonical sessions it holds — one, but an export zip holds a conversation
-/// per session — or say why this build cannot read it. For a source that holds many sessions, prefer
-/// [`parse_into`]: it hands each one over as it is read, so a large database or export is never held whole.
-pub fn parse(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
-    let mut out = Vec::new();
-    parse_into(tool, path, &mut |session| out.push(session))?;
-    Ok(out)
+/// What parsing one source file read: the sessions it holds and a per-file report for anything that was
+/// skipped on the way (§13). A file with a bad line is still read, not failed: its complete records make
+/// the session and the warning says what was skipped.
+#[derive(Debug, Default)]
+pub struct Parsed {
+    pub sessions: Vec<Session>,
+    pub warnings: Vec<ParseReport>,
 }
 
-/// Parse one source and hand each session to `f` as it is read.
-pub fn parse_into(tool: Tool, path: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
+/// The most skipped-line offsets one parse report keeps; `skipped` still carries the full count, so a file
+/// with millions of bad lines cannot make its report large.
+pub const MAX_REPORTED_OFFSETS: usize = 20;
+
+/// A per-file parse report (§13): how many records parsed, how many lines were skipped and at what byte
+/// offsets in the record stream, and whether the file was only partly read. Kept with the inventory and
+/// available to the import so a partly-read session is named, never silently treated as complete.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParseReport {
+    /// The file this report is about.
+    pub path: String,
+    /// Records that parsed.
+    pub parsed: usize,
+    /// Lines skipped because they were not valid JSON or not UTF-8.
+    pub skipped: usize,
+    /// Byte offsets of the skipped lines in the record stream (after decompression, for a compressed
+    /// file), in file order: the first [`MAX_REPORTED_OFFSETS`] when there are more.
+    pub offsets: Vec<u64>,
+    /// True when at least one record parsed and something was skipped or cut the file short: the file was
+    /// only partly read.
+    pub partial: bool,
+    /// The read error that stopped the file before its end, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ParseReport {
+    /// The reason a person reads in the inventory's list of files that could not be read completely.
+    pub fn reason(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.skipped > 0 {
+            parts.push(format!("{} of {} lines skipped", self.skipped, self.parsed + self.skipped));
+        }
+        if !self.offsets.is_empty() {
+            let shown = self.offsets.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+            if self.skipped > self.offsets.len() {
+                parts.push(format!("offsets: {shown} (first of {})", self.skipped));
+            } else {
+                parts.push(format!("offsets: {shown}"));
+            }
+        }
+        if let Some(error) = &self.error {
+            parts.push(error.clone());
+        }
+        let lead = if self.partial { "partly read: " } else { "" };
+        format!("{lead}{}", parts.join("; "))
+    }
+}
+
+/// Parse one source into its sessions and any per-file parse warnings, or say why this build cannot read
+/// it. For a source that holds many sessions, prefer [`parse_into`]: it hands each one over as it is read,
+/// so a large database or export is never held whole.
+pub fn parse(tool: Tool, path: &Path) -> Result<Parsed, String> {
+    let mut sessions = Vec::new();
+    let warnings = parse_into(tool, path, &mut |session| sessions.push(session))?;
+    Ok(Parsed { sessions, warnings })
+}
+
+/// Parse one source and hand each session to `f` as it is read; the per-file parse reports for anything
+/// skipped are returned once the read finishes.
+pub fn parse_into(tool: Tool, path: &Path, f: &mut dyn FnMut(Session)) -> Result<Vec<ParseReport>, String> {
     match tool {
         Tool::Exports => exports::parse_into(path, f),
         Tool::OpenCode => opencode::parse_into(path, f),
         Tool::Cursor => cursor::parse_into(path, f),
         Tool::Windsurf => Err(WRITTEN_AS_BINARY.to_string()),
         other => {
-            for session in one_source(other, path)? {
+            let parsed = one_source(other, path)?;
+            for session in parsed.sessions {
                 f(session);
             }
-            Ok(())
+            Ok(parsed.warnings)
         }
     }
 }
 
 /// The parsers whose file holds one session.
-fn one_source(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
+fn one_source(tool: Tool, path: &Path) -> Result<Parsed, String> {
     match tool {
         Tool::ClaudeCode => claude::parse(path),
         Tool::Codex => codex::parse(path),
@@ -88,8 +150,8 @@ fn one_source(tool: Tool, path: &Path) -> Result<Vec<Session>, String> {
 /// many. The requested id is always checked, even when the source parses to a single session, so a source
 /// that changed or shrank since the dry run reports the missing session instead of handing back another.
 pub fn parse_session(tool: Tool, path: &Path, session_id: &str) -> Result<Session, String> {
-    let sessions = parse(tool, path)?;
-    sessions
+    parse(tool, path)?
+        .sessions
         .into_iter()
         .find(|session| session.session_id == session_id)
         .ok_or_else(|| format!("the source no longer holds session {session_id}"))
@@ -137,39 +199,83 @@ pub fn is_conversation_zip(path: &Path) -> bool {
     false
 }
 
-/// What a line-per-record file held.
-#[derive(Debug)]
+/// What a line-per-record read saw: records parsed, lines skipped and where, and a read error that cut
+/// the stream short (kept as a warning when some records were read, an error when none were).
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct RecordStats {
     pub parsed: usize,
-    pub bad: usize,
+    pub skipped: usize,
+    /// Byte offsets of the skipped lines in the record stream, in file order (the first
+    /// [`MAX_REPORTED_OFFSETS`] when there are more).
+    pub offsets: Vec<u64>,
+    pub error: Option<String>,
+}
+
+impl RecordStats {
+    /// The per-file report for this read, when something was skipped or the stream broke early.
+    pub(crate) fn report(&self, path: &Path) -> Option<ParseReport> {
+        if self.skipped == 0 && self.error.is_none() {
+            return None;
+        }
+        Some(ParseReport {
+            path: path.to_string_lossy().into_owned(),
+            parsed: self.parsed,
+            skipped: self.skipped,
+            offsets: self.offsets.clone(),
+            partial: self.parsed > 0,
+            error: self.error.clone(),
+        })
+    }
+
+    /// Count a skipped line and remember its offset when the report has room.
+    fn skip(&mut self, offset: u64) {
+        self.skipped += 1;
+        if self.offsets.len() < MAX_REPORTED_OFFSETS {
+            self.offsets.push(offset);
+        }
+    }
 }
 
 /// Read a line-per-record file one record at a time, handing each to `f` and dropping it, so a large
 /// transcript never sits in memory as a list of values (§13). A file whose every line fails is not a
-/// session this build knows, and says so.
+/// session this build knows, and says so; a file with some readable records keeps them and reports what
+/// was skipped.
 pub(crate) fn for_each_record(path: &Path, f: &mut dyn FnMut(serde_json::Value)) -> Result<RecordStats, String> {
     let reader = reader(path).map_err(|e| format!("could not open: {e}"))?;
     for_each_line(reader, f)
 }
 
-/// Read lines from a stream. A line that is not UTF-8 is counted and skipped; a read error ends the loop
-/// and becomes the file's reason. `BufRead::lines` would instead report the same persistent error again
-/// on every call (a truncated or corrupt zstd block does), so a broken archive could never finish.
+/// Read lines from a stream. A line that is not UTF-8 or not JSON is counted and skipped with its offset.
+/// A read error ends the loop: its reason is kept on the stats when some records parsed, so the partial
+/// session is still kept and reported, and returned as the error when nothing parsed. `BufRead::lines`
+/// would instead report the same persistent error again on every call (a truncated or corrupt zstd block
+/// does), so a broken archive could never finish.
 fn for_each_line(mut reader: impl BufRead, f: &mut dyn FnMut(serde_json::Value)) -> Result<RecordStats, String> {
-    let mut stats = RecordStats { parsed: 0, bad: 0 };
+    let mut stats = RecordStats::default();
     let mut lines = 0usize;
     let mut line = Vec::new();
+    let mut offset = 0u64;
     loop {
         line.clear();
-        let read = reader
-            .read_until(b'\n', &mut line)
-            .map_err(|e| format!("read failed after {} records: {e}", stats.parsed))?;
+        let start = offset;
+        let read = match reader.read_until(b'\n', &mut line) {
+            Ok(read) => read,
+            Err(e) => {
+                stats.error = Some(format!("read failed after {} records: {e}", stats.parsed));
+                break;
+            }
+        };
         if read == 0 {
             break;
         }
-        let Ok(text) = std::str::from_utf8(&line) else {
-            stats.bad += 1;
-            continue;
+        offset += read as u64;
+        let text = match std::str::from_utf8(&line) {
+            Ok(text) => text,
+            Err(_) => {
+                lines += 1;
+                stats.skip(start);
+                continue;
+            }
         };
         if text.trim().is_empty() {
             continue;
@@ -180,11 +286,19 @@ fn for_each_line(mut reader: impl BufRead, f: &mut dyn FnMut(serde_json::Value))
                 stats.parsed += 1;
                 f(value);
             }
-            Err(_) => stats.bad += 1,
+            Err(_) => stats.skip(start),
         }
     }
-    if stats.parsed == 0 && lines > 0 {
-        return Err(format!("not readable as JSON lines ({} of {lines} lines did not parse)", stats.bad));
+    if stats.parsed == 0 {
+        if let Some(error) = stats.error.clone() {
+            return Err(error);
+        }
+        if lines > 0 {
+            return Err(format!(
+                "not readable as JSON lines ({} of {lines} lines did not parse)",
+                stats.skipped
+            ));
+        }
     }
     Ok(stats)
 }
@@ -512,9 +626,14 @@ mod tests {
     fn a_broken_archive_ends_the_loop_instead_of_reading_forever() {
         let reader = std::io::BufReader::new(BreaksAfter { chunks: vec![b"{\"a\":1}\n{\"b\":2}\n"], next: 0 });
         let mut seen = 0;
-        let err = for_each_line(reader, &mut |_| seen += 1).unwrap_err();
-        assert_eq!(seen, 2);
-        assert!(err.contains("read failed after 2 records"), "{err}");
+        let stats = for_each_line(reader, &mut |_| seen += 1).unwrap();
+        assert_eq!(seen, 2, "the records read before the error are kept");
+        assert_eq!((stats.parsed, stats.skipped), (2, 0));
+        assert!(stats.error.as_deref().unwrap().contains("read failed after 2 records"), "{:?}", stats.error);
+        // With nothing parsed the error is the file's reason, not an empty session.
+        let reader = std::io::BufReader::new(BreaksAfter { chunks: vec![], next: 0 });
+        let err = for_each_line(reader, &mut |_| {}).unwrap_err();
+        assert!(err.contains("read failed after 0 records"), "{err}");
     }
 
     #[test]
@@ -522,7 +641,31 @@ mod tests {
         let bytes: &[u8] = b"{\"a\":1}\n\xff\xfe\n{\"b\":2}\n";
         let mut seen = 0;
         let stats = for_each_line(std::io::Cursor::new(bytes), &mut |_| seen += 1).unwrap();
-        assert_eq!((stats.parsed, stats.bad, seen), (2, 1, 2));
+        assert_eq!((stats.parsed, stats.skipped, seen), (2, 1, 2));
+        assert_eq!(stats.offsets, vec![8], "the offset of the skipped line in the stream");
+    }
+
+    #[test]
+    fn a_corrupt_line_between_good_ones_is_skipped_with_its_offset_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s1.jsonl");
+        let first = r#"{"type":"user","sessionId":"s1","cwd":"/work/site","message":{"role":"user","content":"hi"}}"#;
+        let corrupt = r#"{"type":"assistant","message":{"role":"assistant""#;
+        let last = r#"{"type":"assistant","sessionId":"s1","cwd":"/work/site","message":{"role":"assistant","content":"hello"}}"#;
+        std::fs::write(&path, format!("{first}\n{corrupt}\n{last}\n")).unwrap();
+        let parsed = parse(Tool::ClaudeCode, &path).unwrap();
+        assert_eq!(parsed.sessions.len(), 1);
+        assert_eq!(parsed.sessions[0].messages.len(), 2, "the good records on both sides are kept");
+        let warning = &parsed.warnings[0];
+        assert_eq!((warning.parsed, warning.skipped, warning.partial), (2, 1, true));
+        assert_eq!(warning.offsets, vec![(first.len() + 1) as u64]);
+        assert!(warning.path.ends_with("s1.jsonl"));
+        assert_eq!(warning.error, None);
+        assert!(
+            warning.reason().starts_with("partly read: 1 of 3 lines skipped; offsets: "),
+            "{}",
+            warning.reason()
+        );
     }
 
     #[test]
