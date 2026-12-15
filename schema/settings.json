@@ -1841,6 +1841,13 @@
           "description": "Where a new agent runs when nothing else says: container, or native (host also means native). Applies to agents created after the change.",
           "x-section": "Agents"
         },
+        "turn_gate": {
+          "type": "string",
+          "enum": ["off", "shadow", "enforce"],
+          "default": "shadow",
+          "description": "What AgentMux does when an agent that a message it could not prove reached (a message marked ESCALATE=required) calls a dangerous operation before the person has spoken in its pane: shadow only counts the call, enforce refuses it, off does nothing.",
+          "x-section": "Agents"
+        },
         "editor:lsp.enabled": {
           "type": "boolean",
           "default": true,

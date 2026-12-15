@@ -912,6 +912,11 @@ impl Handler {
             outcome_on_failure,
         };
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
+        if response.success && requires_stop {
+            // The mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`).
+            let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
+            crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
+        }
         if response.success && !super::cross_tier_dup::carries_files(&req) {
             super::cross_tier_dup::note_delivered(&delivery.block_id, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
         }

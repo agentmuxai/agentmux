@@ -449,6 +449,8 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(os_link_routes())
         .merge(agent_routes(state))
         .merge(reactive_routes())
+        // Inside `caller_middleware`: a call of an agent that a message needing the person marked, to a dangerous route (`turn_gate`).
+        .route_layer(middleware::from_fn_with_state(state.clone(), super::turn_gate_layer::gate))
         // Inside `caller_middleware`: a request with no token that acts for an agent is refused from an agent's own tree.
         .route_layer(middleware::from_fn_with_state(state.clone(), super::agent_acting_guard::refuse_untokened_from_an_agent_tree))
         .route_layer(middleware::from_fn_with_state(state.clone(), super::http_action::record_action))
