@@ -11,6 +11,9 @@ import { isFailure, type SelectionFailure, type SelectionResult } from "./select
 /** `remote-failed`'s detail when the pane's workspace is open in no window and a window could not be opened on it. */
 export const WORKSPACE_CLOSED = "workspace-closed";
 
+/** `remote-failed`'s detail when the other window closed before it answered (srv's `WINDOW_CLOSED`). */
+export const WINDOW_CLOSED = "window-closed";
+
 /** What the notice says for each reason a pane could not be shown. */
 const FAIL_TEXT: Record<string, string> = {
     "not-found": "it is no longer open",
@@ -27,6 +30,7 @@ export function failText(reason: string, detail?: string): string {
     if (reason === "remote-failed" && detail === WORKSPACE_CLOSED) {
         return "it is in a workspace no window has open, and a window could not be opened on it";
     }
+    if (reason === "remote-failed" && detail === WINDOW_CLOSED) return "the other window was closed";
     return FAIL_TEXT[reason] ?? reason;
 }
 

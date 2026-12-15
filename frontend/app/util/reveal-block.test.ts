@@ -435,6 +435,12 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
         expect(await revealBlock("remote")).toMatchObject({ ok: false, reason: "remote-timeout" });
     });
 
+    it("an other window that closed before it answered is named, not called slow", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: false, reason: "window-closed" });
+        expect(await revealBlock("remote")).toMatchObject({ ok: false, reason: "remote-failed", detail: "window-closed" });
+        expect(notices.map((n) => n.message)).toEqual(["the other window was closed"]);
+    });
+
     it("a reveal an agent or the host asked for is not a step of the trail; a click (widget bar, a notice's Show) is", async () => {
         const quiet: string[] = [];
         const restore = installTrailRunners(

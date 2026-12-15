@@ -154,9 +154,9 @@ pub struct NotifyOk {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct BlockRevealParams {
     pub block_id: String,
-    /// Wait for the window to say whether it showed the block (`block.revealed`), up to
-    /// `REVEAL_ACK_WAIT`; the answer is in `revealed`. Without it the call returns once the
-    /// window has been told.
+    /// Wait for the window to say whether it showed the block (`block.revealed`), for as long
+    /// as that window stays open; the answer is in `revealed`. Without it the call returns once
+    /// the window has been told.
     #[serde(default)]
     #[ts(optional)]
     pub await_ack: Option<bool>,
@@ -188,9 +188,12 @@ pub struct BlockRevealedResult {
     pub delivered: bool,
 }
 
-/// How long `block.reveal` with `await_ack` waits for the window. Less than the renderer's own
-/// deadline for a hand-over, so the caller hears a named failure rather than its own timeout.
-const REVEAL_ACK_WAIT: std::time::Duration = std::time::Duration::from_millis(2000);
+/// How often `block.reveal` with `await_ack` looks again at whether the window it waits on is still open.
+/// It is not a limit on the wait: a window that is slow to show the pane is waited for.
+const REVEAL_ACK_SLICE: std::time::Duration = std::time::Duration::from_millis(2000);
+
+/// The `reason` of a `revealed: false` answer when the window being waited on closed before it answered.
+pub(crate) const WINDOW_CLOSED: &str = "window-closed";
 
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -202,8 +205,8 @@ pub struct BlockRevealResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub window_id: Option<String>,
-    /// With `await_ack`: whether that window showed the block. Absent when it did not answer
-    /// in time, or the caller did not wait.
+    /// With `await_ack`: whether that window showed the block. Absent when the caller did not
+    /// wait, or the answer was lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub revealed: Option<bool>,
@@ -255,12 +258,31 @@ pub(crate) async fn reveal_block(
     r.publish_block_reveal(&target);
     let (mut revealed, mut reason) = (None, None);
     if let Some((id, rx)) = waiting {
-        match tokio::time::timeout(REVEAL_ACK_WAIT, rx).await {
-            Ok(Ok(ack)) => (revealed, reason) = (Some(ack.ok), ack.reason),
-            _ => r.forget_reveal_ack(&id),
-        }
+        (revealed, reason) = await_reveal_ack(r, &id, &target.window_id, rx, REVEAL_ACK_SLICE).await;
     }
     Ok(BlockRevealResult { found: true, window_id: Some(target.window_id), revealed, reason, workspace_id: None })
+}
+
+/// The window's answer to `block:reveal`, waited for as long as the window is open: a slow window is not a
+/// failure, and a window that closed is, with its own named cause. Looks at the window every `slice`.
+async fn await_reveal_ack(
+    r: &Arc<router::Router>,
+    request_id: &str,
+    window_id: &str,
+    mut rx: tokio::sync::oneshot::Receiver<router::RevealAck>,
+    slice: std::time::Duration,
+) -> (Option<bool>, Option<String>) {
+    loop {
+        match tokio::time::timeout(slice, &mut rx).await {
+            Ok(Ok(ack)) => return (Some(ack.ok), ack.reason),
+            Ok(Err(_)) => return (None, None),
+            Err(_) if r.window_open(window_id) => {}
+            Err(_) => {
+                r.forget_reveal_ack(request_id);
+                return (Some(false), Some(WINDOW_CLOSED.to_string()));
+            }
+        }
+    }
 }
 
 /// `block.reveal` as called: `reveal_block`, and for a block whose workspace is open in no window,
@@ -676,6 +698,37 @@ mod block_reveal_tests {
         );
         let res = res.unwrap();
         assert_eq!((res.revealed, res.reason.as_deref()), (Some(false), Some("layout-timeout")));
+    }
+
+    #[tokio::test]
+    async fn a_window_that_is_slow_to_answer_is_waited_for() {
+        let f = fixture(true).await;
+        let slice = std::time::Duration::from_millis(20);
+        let rx = f.router.expect_reveal_ack("req-slow");
+        let (got, _) = tokio::join!(
+            super::await_reveal_ack(&f.router, "req-slow", &f.window_id, rx, slice),
+            async {
+                tokio::time::sleep(slice * 6).await;
+                f.router.reveal_acked("req-slow", router::RevealAck { ok: true, reason: None })
+            }
+        );
+        assert_eq!(got, (Some(true), None));
+    }
+
+    #[tokio::test]
+    async fn a_window_that_closes_before_it_answers_is_named() {
+        let f = fixture(true).await;
+        let slice = std::time::Duration::from_millis(20);
+        let rx = f.router.expect_reveal_ack("req-closed");
+        let (got, _) = tokio::join!(
+            super::await_reveal_ack(&f.router, "req-closed", &f.window_id, rx, slice),
+            async {
+                tokio::time::sleep(slice * 6).await;
+                f.router.disconnect("conn-1");
+            }
+        );
+        assert_eq!(got, (Some(false), Some(super::WINDOW_CLOSED.to_string())));
+        assert!(!f.router.reveal_acked("req-closed", router::RevealAck { ok: true, reason: None }), "nobody waits for it any more");
     }
 
     #[tokio::test]
