@@ -1,0 +1,178 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Agents retire` and its steps (`POST /api/v1/agent/retire`) and the loop's two jobs: proposing by rule and carrying out a
+//! countdown that ran out.
+
+use super::*;
+use crate::backend::storage::agents::test_agent_def;
+use crate::registry::{AgentSeat, DefinitionStore};
+use crate::server::tests::test_state;
+use std::sync::Arc;
+
+fn seated_state() -> (AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+/// An agent made `created_at` ago (ms since the epoch): 1 is long ago, so it counts as idle for years.
+fn agent(state: &AppState, name: &str, agent_type: &str, created_at: i64) -> AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, name, "claude", agent_type, created_at, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+fn seat(state: &AppState, who: &AgentDefinition, role: &str, lead: Option<&AgentDefinition>) {
+    state.mstore.agent_seat_set(&who.id, Some(&AgentSeat { role: role.into(), lead: lead.map(|l| l.id.clone()), ..AgentSeat::default() })).unwrap();
+}
+
+async fn call(state: &AppState, caller: Option<&AgentDefinition>, body: Value) -> (StatusCode, Value) {
+    let caller = caller.map(|d| Extension(Caller::Agent { uid: d.id.clone() }));
+    let req: RetireRequest = serde_json::from_value(body).unwrap();
+    let resp = handle_agent_retire(State(state.clone()), caller, Json(req)).await;
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn hidden(state: &AppState, who: &AgentDefinition) -> bool {
+    state.mstore.agent_def_get(&who.id).unwrap().unwrap().user_hidden == 1
+}
+
+#[test]
+fn the_hard_rules_forbid_whatever_the_idle_time() {
+    let now = 1_800_000_000_000;
+    let fine = Facts { user_owned: true, ..Facts::default() };
+    assert_eq!(blocker(&fine, now), None);
+    assert!(blocker(&Facts { running: true, ..fine.clone() }, now).is_some());
+    assert!(blocker(&Facts { holds_task: true, ..fine.clone() }, now).is_some());
+    assert!(blocker(&Facts { is_lead: true, ..fine.clone() }, now).is_some());
+    assert!(blocker(&Facts { is_super: true, ..fine.clone() }, now).is_some());
+    assert!(blocker(&Facts { user_owned: false, ..fine }, now).is_some());
+}
+
+#[tokio::test]
+async fn a_request_starts_a_countdown_anyone_can_keep_and_a_new_one_is_blocked_for_90_days() {
+    let (state, _keep) = seated_state();
+    let (lead, lost, other) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1), agent(&state, "Other", "host", 1));
+    seat(&state, &lead, "leader", None);
+
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lost.slug, "reason": "a finished trial" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["proposed"], json!(true));
+    assert_eq!(body["retirement"]["proposed_by"], json!("Lead"), "recorded as who asked");
+    assert_eq!(body["retirement"]["reason"], json!("a finished trial"));
+
+    let (_, again) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lost.slug, "reason": "again" })).await;
+    assert_eq!(again["proposed"], json!(false));
+
+    let (status, body) = call(&state, Some(&other), json!({ "step": "retire_keep", "agent": lost.slug })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["retirement"]["kept_by"], json!("Other"));
+    let (_, blocked) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lost.slug, "reason": "still lost" })).await;
+    assert!(blocked["kept_until_ms"].is_i64(), "{blocked}");
+    let (status, _) = call(&state, Some(&other), json!({ "step": "retire_keep", "agent": lost.slug })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "nothing is counting down any more");
+}
+
+#[tokio::test]
+async fn what_is_needed_or_not_an_agent_of_the_host_is_refused() {
+    let (state, _keep) = seated_state();
+    let (lead, worker, boxed) = (agent(&state, "Lead", "host", 1), agent(&state, "Worker", "host", 1), agent(&state, "Boxed", "container", 1));
+    seat(&state, &lead, "leader", None);
+    seat(&state, &worker, "worker", Some(&lead));
+    for (name, target) in [("a lead", &lead.slug), ("a container agent", &boxed.slug)] {
+        let who = if name == "a lead" { &worker } else { &lead };
+        let (status, body) = call(&state, Some(who), json!({ "step": "retire", "agent": target, "reason": "lost" })).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{name}: {body}");
+    }
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire", "agent": lead.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "not itself: {body}");
+    let (status, _) = call(&state, Some(&lead), json!({ "step": "retire", "agent": worker.slug })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a reason is needed");
+    assert!(state.id_store.retirements_in(record::state::PROPOSED).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_a_lead_a_leader_or_the_person_ends_a_countdown_at_once() {
+    let (state, _keep) = seated_state();
+    let (lead, lost, stranger) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1), agent(&state, "Stranger", "host", 1));
+    seat(&state, &lead, "leader", None);
+    seat(&state, &lost, "specialist", Some(&lead));
+    let (status, body) = call(&state, Some(&stranger), json!({ "step": "retire_now", "agent": lost.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["retirement"]["accelerated_by"], json!("Lead"));
+    assert_eq!(state.id_store.retirements_due(i64::MAX).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_shows_it_again() {
+    let (state, _keep) = seated_state();
+    let out = tempfile::tempdir().unwrap();
+    let (lead, lost) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1));
+    seat(&state, &lead, "leader", None);
+    state.id_store.agent_native_memory_upsert(&lost.id, "notes.md", "remember", None, "", 8, 1).unwrap();
+
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "a finished trial" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = agentmux_common::time::now_ms() + 1;
+    assert_eq!(execute_due(&state, out.path(), now).await, 1);
+
+    assert!(hidden(&state, &lost), "it is in no list now");
+    let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
+    assert_eq!(row.state, record::state::RETIRED);
+    assert_eq!(row.retired_by, "Lead");
+    let file = std::path::PathBuf::from(&row.archive_path);
+    assert!(file.starts_with(out.path()), "the archive is under the retired store: {file:?}");
+    let mut r = crate::backend::agent_archive::ArchiveReader::open(std::fs::File::open(&file).unwrap(), crate::backend::agent_archive::Limits::default()).unwrap();
+    r.verify_all().unwrap();
+    assert_eq!(r.read_part_bytes("memory/notes.md", 1 << 20).unwrap(), b"remember");
+    assert!(!row.archive_hash.is_empty());
+    assert_eq!(state.mstore.agent_def_get(&lost.id).unwrap().unwrap().name, "Lost", "nothing is deleted");
+
+    let (_, listed) = call(&state, None, json!({ "step": "retired" })).await;
+    assert_eq!(listed["retired"].as_array().unwrap().len(), 1);
+
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_restore", "agent": lost.slug })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!hidden(&state, &lost));
+    assert_eq!(state.id_store.retirement_latest(&lost.id).unwrap().unwrap().restored_by, "Lead");
+    let (status, _) = call(&state, Some(&lead), json!({ "step": "retire_restore", "agent": lost.slug })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "it is not retired now");
+}
+
+#[tokio::test]
+async fn an_agent_needed_again_when_its_countdown_ends_is_kept_not_retired() {
+    let (state, _keep) = seated_state();
+    let out = tempfile::tempdir().unwrap();
+    let (lead, lost, newcomer) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1), agent(&state, "Newcomer", "host", 1));
+    seat(&state, &lead, "leader", None);
+    call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "lost" })).await;
+    // Meanwhile it was made the lead of another agent.
+    seat(&state, &newcomer, "worker", Some(&lost));
+
+    assert_eq!(execute_due(&state, out.path(), agentmux_common::time::now_ms() + 1).await, 0);
+    assert!(!hidden(&state, &lost));
+    let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
+    assert_eq!(row.state, record::state::KEPT);
+    assert!(row.kept_by.contains("needed again"), "{}", row.kept_by);
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0, "no archive was written");
+}
+
+#[tokio::test]
+async fn the_rules_propose_only_agents_idle_long_enough_and_a_second_look_adds_nothing() {
+    let (state, _keep) = seated_state();
+    let now = agentmux_common::time::now_ms();
+    let (old, fresh) = (agent(&state, "Old", "host", 1), agent(&state, "Fresh", "host", now));
+    assert!(scan(&state, now) >= 1);
+    let row = state.id_store.retirement_latest(&old.id).unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.source.as_str(), row.proposed_by.as_str()), (record::state::PROPOSED, record::source::RULE, "AgentMux rules"));
+    assert!(row.reason.contains("no seat"), "{}", row.reason);
+    assert!(state.id_store.retirement_latest(&fresh.id).unwrap().is_none());
+    assert_eq!(scan(&state, now), 0, "the countdown is already running");
+}

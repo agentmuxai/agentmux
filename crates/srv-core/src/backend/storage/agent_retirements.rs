@@ -38,7 +38,8 @@ pub(crate) const SCHEMA: &str = "
         archive_hash   TEXT NOT NULL DEFAULT '',
         detached       TEXT NOT NULL DEFAULT '[]',
         restored_by    TEXT NOT NULL DEFAULT '',
-        restored_at_ms INTEGER
+        restored_at_ms INTEGER,
+        accelerated_by TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_ids_agent_retirements_agent ON db_agent_retirements(agent_id, proposed_at_ms);
     CREATE INDEX IF NOT EXISTS idx_ids_agent_retirements_state ON db_agent_retirements(state, ends_at_ms);";
@@ -84,6 +85,9 @@ pub struct Retirement {
     pub detached: String,
     pub restored_by: String,
     pub restored_at_ms: Option<i64>,
+    /// Who ended the countdown early ("retire now"), when someone did; empty otherwise. Kept apart from `proposed_by`, which stays
+    /// who started it.
+    pub accelerated_by: String,
 }
 
 /// What a proposal came to.
@@ -113,7 +117,7 @@ pub struct NewProposal<'a> {
 }
 
 const COLS: &str = "id, agent_id, agent_name, state, source, proposed_by, reason, proposed_at_ms, ends_at_ms, kept_by, kept_at_ms, \
-                    retired_by, retired_at_ms, archive_path, archive_hash, detached, restored_by, restored_at_ms";
+                    retired_by, retired_at_ms, archive_path, archive_hash, detached, restored_by, restored_at_ms, accelerated_by";
 
 fn from_row(r: &Row) -> rusqlite::Result<Retirement> {
     Ok(Retirement {
@@ -135,13 +139,17 @@ fn from_row(r: &Row) -> rusqlite::Result<Retirement> {
         detached: r.get(15)?,
         restored_by: r.get(16)?,
         restored_at_ms: r.get(17)?,
+        accelerated_by: r.get(18)?,
     })
 }
 
-/// Create the table.
+/// Columns added after the table's first shape (run on every open, as the other stores' are).
+const COLUMNS: [&str; 1] = ["ALTER TABLE db_agent_retirements ADD COLUMN accelerated_by TEXT NOT NULL DEFAULT ''"];
+
+/// Create the table, then add any column an earlier build's table lacks.
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
-    Ok(())
+    super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -153,7 +161,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         Ok(conn
             .query_row(
-                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY proposed_at_ms DESC, id DESC LIMIT 1"),
+                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY rowid DESC LIMIT 1"),
                 params![agent_id],
                 from_row,
             )
@@ -172,7 +180,7 @@ impl Store {
         let tx = conn.transaction()?;
         let latest = tx
             .query_row(
-                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY proposed_at_ms DESC, id DESC LIMIT 1"),
+                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY rowid DESC LIMIT 1"),
                 params![p.agent_id],
                 from_row,
             )
@@ -183,8 +191,8 @@ impl Store {
                 state::PROPOSED if !p.retire_now => return Ok(Proposal::AlreadyOpen(last)),
                 state::PROPOSED => {
                     // Retire now on a running countdown: it ends now, as the person who asked.
-                    tx.execute("UPDATE db_agent_retirements SET ends_at_ms = ?2 WHERE id = ?1", params![last.id, p.now_ms])?;
-                    let ended = Retirement { ends_at_ms: p.now_ms, ..last };
+                    tx.execute("UPDATE db_agent_retirements SET ends_at_ms = ?2, accelerated_by = ?3 WHERE id = ?1", params![last.id, p.now_ms, p.proposed_by])?;
+                    let ended = Retirement { ends_at_ms: p.now_ms, accelerated_by: p.proposed_by.to_string(), ..last };
                     tx.commit()?;
                     return Ok(Proposal::AlreadyOpen(ended));
                 }
@@ -216,13 +224,14 @@ impl Store {
             detached: "[]".to_string(),
             restored_by: String::new(),
             restored_at_ms: None,
+            accelerated_by: if p.retire_now { p.proposed_by.to_string() } else { String::new() },
         };
         tx.execute(
-            &format!("INSERT INTO db_agent_retirements ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"),
+            &format!("INSERT INTO db_agent_retirements ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)"),
             params![
                 row.id, row.agent_id, row.agent_name, row.state, row.source, row.proposed_by, row.reason, row.proposed_at_ms,
                 row.ends_at_ms, row.kept_by, row.kept_at_ms, row.retired_by, row.retired_at_ms, row.archive_path,
-                row.archive_hash, row.detached, row.restored_by, row.restored_at_ms,
+                row.archive_hash, row.detached, row.restored_by, row.restored_at_ms, row.accelerated_by,
             ],
         )?;
         tx.commit()?;
@@ -241,7 +250,7 @@ impl Store {
         }
         Ok(conn
             .query_row(
-                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY proposed_at_ms DESC, id DESC LIMIT 1"),
+                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY rowid DESC LIMIT 1"),
                 params![agent_id],
                 from_row,
             )
@@ -272,11 +281,18 @@ impl Store {
         }
         Ok(conn
             .query_row(
-                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY proposed_at_ms DESC, id DESC LIMIT 1"),
+                &format!("SELECT {COLS} FROM db_agent_retirements WHERE agent_id = ?1 ORDER BY rowid DESC LIMIT 1"),
                 params![agent_id],
                 from_row,
             )
             .optional()?)
+    }
+
+    /// A countdown that could not be carried out yet (the agent would not stop) waits until `until_ms`. Only a running countdown.
+    pub fn retirement_postpone(&self, id: &str, until_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute("UPDATE db_agent_retirements SET ends_at_ms = ?2 WHERE id = ?1 AND state = ?3", params![id, until_ms, state::PROPOSED])?;
+        Ok(n == 1)
     }
 
     /// Countdowns that have run out, oldest first: the ones to retire now.

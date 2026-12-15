@@ -76,6 +76,12 @@ impl Actor {
         self.person
     }
 
+    /// AgentMux itself acting on a person's behalf under a rule they can see and stop (a retirement whose countdown ran out):
+    /// not an agent, so the agent-only refusals and the other-agent stop window do not apply.
+    pub(super) fn system(label: &str) -> Self {
+        Self { uid: format!("system:{label}"), slug: label.to_string(), person: true }
+    }
+
     /// An agent on another machine (`slug@machine`), by the same name `run_remote` records.
     pub(super) fn remote(who: &str) -> Self {
         Self { uid: format!("remote:{who}"), slug: who.to_string(), person: false }

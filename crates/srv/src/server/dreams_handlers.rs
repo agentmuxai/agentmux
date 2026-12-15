@@ -127,6 +127,8 @@ fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Re
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     dream_run::start_loop(state);
+    // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
+    super::app_api::agent_retire::start_loop(state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();

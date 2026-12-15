@@ -617,6 +617,13 @@
     // See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "agent:rawsessionidledays": 7,
 
+    // Let AgentMux propose lost agents for retirement by rule: idle 14 days with no seat, 30
+    // days with one, or a finished worker stopped 7 days. A proposal is a 24 hour countdown
+    // that anyone can stop with Keep; at its end the agent is stopped, archived and hidden from
+    // the lists, and Restore brings it back. Nothing is deleted. Off by default; an agent asked
+    // for by a leader or the person is retired the same way whatever this says.
+    // "agents:retire:auto": false,
+
     // Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy
     // them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a
     // model and queued dreams wait. A dream only proposes: nothing changes until you apply it

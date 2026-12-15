@@ -1282,6 +1282,12 @@
           "description": "How many days an agent's newest Claude session may go unused, with nothing running it, before AgentMux ends it: it checks that the history it keeps holds everything in the session's files, keeps whatever it lacks, and removes the files by session id. The agent then continues from its history in a new session. A shorter limit removes the files sooner; the most it accepts is 30. A stop, a restart or a quit does not end a session. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
           "x-section": "Agents"
         },
+        "agents:retire:auto": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let AgentMux propose lost agents for retirement by rule: idle 14 days with no seat, 30 days with one, or a finished worker stopped 7 days. A proposal is a 24 hour countdown that anyone can stop with Keep; at its end the agent is stopped, archived and hidden from the lists, and Restore brings it back. Nothing is deleted. Off by default; an agent asked for by a leader or the person is retired the same way whatever this says.",
+          "x-section": "Agents"
+        },
         "dreams:enabled": {
           "type": "boolean",
           "default": false,
