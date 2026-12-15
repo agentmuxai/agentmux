@@ -42,8 +42,9 @@ fn failing_round(r: &AcpStdoutReader, n: usize) {
     r.handle_line(ended.to_string());
 }
 
-/// What the DeepSeek Harness answers `session/new` with (0.2.2-rc.5, recorded): its model is a choice whose value is an opaque
-/// pair and whose name is the model.
+/// What the DeepSeek Harness answers `session/new` with (0.2.2-rc.5, recorded; with AgentMux's seeded model default): its
+/// model is a choice whose value is an opaque pair and whose name is the model id when signed out, or its display name when
+/// its catalog is loaded.
 #[test]
 fn the_model_a_harness_runs_is_the_name_of_the_choice_its_config_selects() {
     let dsh = serde_json::json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[
@@ -51,6 +52,14 @@ fn the_model_a_harness_runs_is_the_name_of_the_choice_its_config_selects() {
             {"group":"deepseek-official","name":"DeepSeek","options":[{"value":"[\"deepseek-official\",\"deepseek-v4-flash\"]","name":"deepseek-v4-flash"}]}]},
         {"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"}]}]}});
     assert_eq!(model_of_config_options(&dsh).as_deref(), Some("deepseek-v4-flash"));
+    assert_eq!(model_the_harness_reports("dsh", &dsh).as_deref(), Some("deepseek-v4-flash"));
+    let new = serde_json::json!({"result":{"sessionId":"s","configOptions":[
+        {"id":"model","name":"Model","category":"model","type":"select","currentValue":"[\"deepseek-official\",\"deepseek-flash\"]","options":[
+            {"group":"deepseek-official","name":"DeepSeek","options":[
+                {"value":"[\"deepseek-official\",\"deepseek-flash\"]","name":"DeepSeek-V4.1-Flash"},
+                {"value":"[\"deepseek-official\",\"deepseek-v4-pro\"]","name":"DeepSeek-V4-Pro"}]}]}]}});
+    assert_eq!(model_of_config_options(&new).as_deref(), Some("DeepSeek-V4.1-Flash"), "the choice's display name");
+    assert_eq!(model_the_harness_reports("dsh", &new).as_deref(), Some("deepseek-flash"), "dsh's model id is in its opaque pair, not the display name");
     let flat = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m2","options":[{"value":"m1","name":"Model One"},{"value":"m2","name":"Model Two"}]}]}});
     assert_eq!(model_of_config_options(&flat).as_deref(), Some("Model Two"));
     let plain = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"gpt-x","options":[]}]}});
@@ -62,9 +71,32 @@ fn the_model_a_harness_runs_is_the_name_of_the_choice_its_config_selects() {
     assert_eq!(model_the_harness_reports("dsh", &listed).as_deref(), Some("Gemini 2.5 Pro"));
     assert_eq!(model_the_harness_reports("gemini", &listed), None, "another harness's display name is not a model id");
     assert_eq!(model_the_harness_reports("opencode", &dsh), None);
-    crate::backend::context_reading::observe_acp_model("brake-model-block", "deepseek-v4-flash");
-    assert_eq!(crate::backend::context_reading::get("brake-model-block").and_then(|r| r.model).as_deref(), Some("deepseek-v4-flash"));
+    crate::backend::context_reading::observe_acp_model("brake-model-block", "deepseek-flash");
+    assert_eq!(crate::backend::context_reading::get("brake-model-block").and_then(|r| r.model).as_deref(), Some("deepseek-flash"));
     crate::backend::context_reading::forget("brake-model-block");
+}
+
+/// An agent whose saved choice is the retired `deepseek-v4-flash` (its opaque pair or bare id) is moved onto the listed
+/// `deepseek-flash` without a "harness does not list that model" note; `deepseek-v4-pro` is offered and switchable.
+#[test]
+fn a_saved_retired_deepseek_choice_maps_to_deepseek_flash_and_v4_pro_is_offered() {
+    let answer = serde_json::json!({"result":{"sessionId":"s","configOptions":[{
+        "id":"model","name":"Model","category":"model","type":"select",
+        "currentValue":"[\"deepseek-official\",\"deepseek-flash\"]",
+        "options":[{"group":"deepseek-official","name":"DeepSeek","options":[
+            {"value":"[\"deepseek-official\",\"deepseek-flash\"]","name":"DeepSeek-V4.1-Flash"},
+            {"value":"[\"deepseek-official\",\"deepseek-v4-pro\"]","name":"DeepSeek-V4-Pro"}]}]
+    }]}});
+    let options = harness_options::options_in(&answer).unwrap();
+    for retired in [serde_json::json!({"model":"[\"deepseek-official\",\"deepseek-v4-flash\"]"}), serde_json::json!({"model":"deepseek-v4-flash"})] {
+        assert!(harness_options::switches_to_apply(&options, Some(&retired)).is_empty(), "already on deepseek-flash: {retired}");
+        assert_eq!(model_fallback_warning(&retired, &options), None, "the retired id is not a missing model: {retired}");
+    }
+    let pro = serde_json::json!({"model":"[\"deepseek-official\",\"deepseek-v4-pro\"]"});
+    assert_eq!(harness_options::switches_to_apply(&options, Some(&pro)), vec![("model".to_string(), "[\"deepseek-official\",\"deepseek-v4-pro\"]".to_string())]);
+    assert_eq!(model_fallback_warning(&pro, &options), None, "deepseek-v4-pro is offered");
+    let warned = model_fallback_warning(&serde_json::json!({"model":"deepseek-chat"}), &options).expect("an unlisted model is named");
+    assert!(warned.contains("DeepSeek-V4.1-Flash") && warned.contains("deepseek-chat"), "{warned}");
 }
 
 fn grok_rows() -> Vec<String> {

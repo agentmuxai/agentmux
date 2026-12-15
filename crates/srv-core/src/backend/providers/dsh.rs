@@ -9,6 +9,10 @@ use super::{Tier, ControllerType, ProviderConfig};
 // 0.2.0-rc.2 on 2026-10-14 (SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.6) and read again at 0.2.2-rc.1 on
 // 2026-11-08: the same ACP surface (`initialize` offers `sessionCapabilities.resume`, no `loadSession`,
 // http MCP only), so a session is taken back with `session/resume` (blockcontroller/acp.rs).
+// Its seeded profile still names the retired `deepseek-v4-flash` compatibility id at 0.2.2-rc.5 and 0.3.0-rc.2, while
+// its model catalog offers `deepseek-flash` (DeepSeek V4.1 Flash) and `deepseek-v4-pro`: AgentMux writes
+// `deepseek-flash` as the ACP profile's model default in the agent home's cordis.patch.yml
+// (blockcontroller/acp_prelaunch.rs), leaving the harness's own model list (and the pro choice) intact.
 pub(super) static DSH: ProviderConfig = ProviderConfig {
     id: "dsh",
     tier: Tier::FirstClass,

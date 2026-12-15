@@ -793,14 +793,14 @@ impl AcpController {
                 _ => return Err(format!("unknown setting: {kind}")),
             }
             .ok_or_else(|| format!("this harness lists no {kind} to switch"))?;
-            if !select.offers(value) {
+            let Some(value) = select.resolve_value(value) else {
                 return Err(format!("the harness does not list {value} as a {kind}"));
-            }
+            };
             let config_id = select.config_id.clone();
             let id = self.next_id();
-            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(value)).to_string();
+            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(&value)).to_string();
             // A model read from the `models` block is answered with no options: the answer's handler shows the new one.
-            let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.to_string());
+            let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.clone());
             let (answer_tx, rx) = tokio::sync::oneshot::channel();
             inner.option_switches.insert(id, (answer_tx, moved_model));
             if tx.try_send(request).is_err() {
