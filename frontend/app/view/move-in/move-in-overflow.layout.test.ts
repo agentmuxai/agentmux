@@ -35,8 +35,10 @@ cursor:pointer;display:inline-flex;align-items:center;gap:var(--ui-gap)}`;
 // and report path instead.
 const PANEL_WIDTH = `.move-in-panel{max-width:none}`;
 
-// Inventory with the two overflow sources from the report: a long limit note in the tool cell, and the
-// plan's report path. The tool and date cells are the real markup, so the table keeps its min-content width.
+// Inventory with the two overflow sources from Tilda's macOS look check: the table's min-content width, and
+// the plan's long report path. The path is a no-space macOS home-directory path. Chromium can break at its
+// slashes, so the engine-independent proof that the path wraps lives in move-in-summary.style.test.ts; this
+// geometry test covers the pane at the reported size and zoom.
 const PANEL = `<div class="move-in-panel" aria-labelledby="move-in-inventory-title">
 <h2 id="move-in-inventory-title">Inventory</h2>
 <p class="move-in-total">51 sessions · 4.2 MB · 6 projects</p>
@@ -49,7 +51,7 @@ const PANEL = `<div class="move-in-panel" aria-labelledby="move-in-inventory-tit
 <tr><th scope="row">Codex</th><td>987</td><td>2026-11-02 – 2026-12-15</td><td>98.7 MB</td></tr>
 <tr><th scope="row">Cursor</th><td>654</td><td>2026-11-02 – 2026-12-15</td><td>65.4 MB</td></tr>
 </tbody></table></div>
-<p class="move-in-muted move-in-report">Report: /home/alex/.local/share/agentmux/move-in/2026-12-15-very-long-plan-directory/inventory.json</p>
+<p class="move-in-muted move-in-report">Report: /Users/alexanderhamilton/Library/ApplicationSupport/AgentMux/movein/20261215T035500Zabcdef0123456789abcdef0123456789abcdef0123456789/inventory.json</p>
 <div class="move-in-actions"><button class="ui-button">Run it again</button></div>
 </div>`;
 
