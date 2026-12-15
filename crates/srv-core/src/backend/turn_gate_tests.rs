@@ -25,6 +25,12 @@ fn a_route_is_matched_by_method_and_by_segments() {
     assert_eq!(classify("GET", "/api/v1/agent/delete"), Row::Free, "another method");
     assert_eq!(classify("DELETE", "/agentmux/cron/abc"), Row::Gated("Schedule.delete"));
     assert_eq!(classify("POST", "/agentmux/cron/abc/run"), Row::Gated("Schedule.run_now"));
+    assert_eq!(classify("POST", "/agentmux/jobs"), Row::Gated("Schedule.create"));
+    assert_eq!(classify("PATCH", "/agentmux/jobs/abc"), Row::Gated("Schedule.update"));
+    assert_eq!(classify("DELETE", "/agentmux/jobs/abc"), Row::Gated("Schedule.delete"));
+    assert_eq!(classify("POST", "/agentmux/jobs/abc/run"), Row::Gated("Schedule.run_now"));
+    assert_eq!(classify("GET", "/agentmux/jobs"), Row::Free, "listing jobs is a read");
+    assert_eq!(classify("POST", "/agentmux/jobs/runs/r9/report"), Row::Free, "a run's report is the job's own");
     assert_eq!(classify("DELETE", "/agentmux/cron/"), Row::Free, "an empty segment is not an id");
     assert_eq!(classify("DELETE", "/agentmux/cron/abc/run"), Row::Free);
     assert_eq!(classify("POST", "/api/v1/agent/delete/extra"), Row::Free);
