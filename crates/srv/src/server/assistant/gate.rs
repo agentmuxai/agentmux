@@ -21,6 +21,8 @@ pub(crate) const UNTRUSTED_NOTE: &str =
 const LIST_LIMIT: usize = 25;
 /// The most tasks one list answers at all; `get` reads each state up to this.
 const LOOKUP_LIMIT: usize = 500;
+/// Every state a task stands in.
+const STATES: [&str; 6] = ["open", "claimed", "held", "blocked", "review", "done"];
 /// The fields of a task an assistant is shown. Anything else a task row holds (links to local files, lease holders) stays here.
 const SHOWN: [&str; 14] = [
     "num", "ref", "board", "title", "payload", "state", "kind", "repo", "priority", "target_agent", "created_by", "created_at", "updated_at", "result",
@@ -87,6 +89,8 @@ fn state_filter(asked: &str) -> Option<&'static str> {
         "" => Some(""),
         "open" => Some("open"),
         "claimed" => Some("claimed"),
+        "held" => Some("held"),
+        "blocked" => Some("blocked"),
         "review" => Some("review"),
         "done" => Some("done"),
         _ => None,
@@ -113,7 +117,7 @@ fn items_of(state: &AppState, entry: &Entry, filter: &str, limit: usize) -> Resu
 
 fn list(state: &AppState, entry: &Entry, asked: &str) -> Answer {
     let Some(filter) = state_filter(asked) else {
-        return Answer::refused("state must be one of open, claimed, review, done");
+        return Answer::refused("state must be one of open, claimed, held, blocked, review, done");
     };
     match items_of(state, entry, filter, LIST_LIMIT) {
         Ok(items) => {
@@ -134,7 +138,7 @@ fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
         [by("num"), by("ref"), by("id")].into_iter().flatten().any(|v| v == id || v.trim_matches('"') == id)
     };
     // One list answers at most 500 tasks, so each state is read on its own: a task is found wherever it stands.
-    for filter in ["open", "claimed", "review", "done"] {
+    for filter in STATES {
         match items_of(state, entry, filter, LOOKUP_LIMIT) {
             Ok(items) => {
                 if let Some(task) = items.iter().find(|i| is_it(*i)) {
