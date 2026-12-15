@@ -74,6 +74,11 @@ pub(crate) fn decide(command: &str, data: &serde_json::Value, ctx: &RpcContext, 
     }
 }
 
+/// How this srv was started, for the other checks of who is calling (`channel_policy`).
+pub(crate) fn current_mode() -> Mode {
+    mode()
+}
+
 /// How this srv was started, read once.
 fn mode() -> Mode {
     // The srv's own tests drive commands over sockets that are not the window (the router's tests, the live ones); the

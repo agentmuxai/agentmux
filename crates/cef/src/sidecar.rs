@@ -140,6 +140,8 @@ pub fn use_launcher_endpoints(
         // owns it) and we do NOT create a Job Object (launcher's J0
         // already covers srv via assignment, not inheritance).
         *state.auth_key.lock() = auth_key;
+        // The host shows srv's service route this secret, not the instance key (`client::service_call`).
+        crate::client::hold_host_credential(&host_reg_secret);
         *state.host_reg_secret.lock() = host_reg_secret;
         *state.backend_pid.lock() = Some(pid);
         *state.backend_started_at.lock() = Some(chrono::Utc::now().to_rfc3339());
@@ -311,6 +313,8 @@ pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, 
     // Spawn the process
     let auth_key = state.auth_key.lock().clone();
     let host_reg_secret = state.host_reg_secret.lock().clone();
+    // This host made the secret, and srv is given it: the host shows the service route this one, not the instance key.
+    crate::client::hold_host_credential(&host_reg_secret);
     // Never log any part of the auth key: it opens every instance route.
     tracing::info!("Spawning agentmux-srv");
 
