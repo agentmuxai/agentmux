@@ -691,24 +691,19 @@ mod tests {
 
     #[test]
     fn the_innermost_nspid_is_the_last_value() {
-        let status = "Name:	chrome
-NSpid:	4242	318	57
-PPid:	1
-";
+        let status = "Name:\tchrome\nNSpid:\t4242\t318\t57\nPPid:\t1\n";
         assert_eq!(innermost_nspid(status), Some(57));
-        assert_eq!(innermost_nspid("NSpid:	900
-"), Some(900));
-        assert_eq!(innermost_nspid("Name:	x
-"), None);
+        assert_eq!(innermost_nspid("NSpid:\t900\n"), Some(900));
+        assert_eq!(innermost_nspid("Name:\tx\n"), None);
     }
 
     #[test]
     fn only_a_renderer_command_line_is_accepted() {
-        assert!(cmdline_is_renderer(b"/opt/agentmux/cef --type=renderer --lang=en-US "));
+        assert!(cmdline_is_renderer(b"/opt/agentmux/cef --type=renderer\0--lang=en-US\0"));
         assert!(cmdline_is_renderer(b"cef --type=renderer --lang=en-US"));
-        assert!(!cmdline_is_renderer(b"/opt/agentmux/agentmuxsrv --listen "));
-        assert!(!cmdline_is_renderer(b"cef --type=gpu-process "));
-        assert!(!cmdline_is_renderer(b"cef --type=renderer-extra "));
+        assert!(!cmdline_is_renderer(b"/opt/agentmux/agentmuxsrv\0--listen\0"));
+        assert!(!cmdline_is_renderer(b"cef\0--type=gpu-process\0"));
+        assert!(!cmdline_is_renderer(b"cef\0--type=renderer-extra\0"));
         assert!(!cmdline_is_renderer(b""));
     }
 
