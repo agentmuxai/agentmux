@@ -59,27 +59,29 @@
         opacity: 0.75;
     }
 
-    // === Search-match highlight ===
-
+    // === Search-match row ===
+    // The row the search is on says so with a gutter bar and a brief ring that fades; the row itself is never
+    // tinted (the words are what is highlighted, below), and the bar is an inset shadow so nothing moves. Reduced
+    // motion keeps the bar and drops the ring's animation.
     .agent-node-search-match {
-        // Subtle accent-tinted background to flag the matched node
-        background: var(--accent-bg) !important; /* stylelint-disable-line declaration-no-important */
-        // Left border acts as a gutter indicator
-        border-left: 3px solid var(--accent-color) !important; /* stylelint-disable-line declaration-no-important */
-        border-radius: 0;
-        // Small padding-left offset to compensate for the border
-        padding-left: var(--space-1);
-        // Brief animation so the highlight is immediately noticeable when
-        // navigating between matches
-        animation: search-match-flash var(--duration-moderate) var(--ease-out);
+        box-shadow: inset 3px 0 0 var(--find-current-bg);
+        animation: search-match-ring calc(var(--duration-slow) * 3) var(--ease-out);
     }
 
-    @keyframes search-match-flash {
+    @keyframes search-match-ring {
         from {
-            background: var(--accent-line);
+            outline: 2px solid var(--find-current-bg);
+            outline-offset: -2px;
         }
         to {
-            background: var(--accent-bg);
+            outline: 2px solid transparent;
+            outline-offset: -2px;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .agent-node-search-match {
+            animation: none;
         }
     }
 
@@ -101,14 +103,17 @@
 
 // === Text highlights ===
 // The words the query finds, in the rows that are mounted (view/agent/search/search-highlights.ts registers the
-// ranges). The text keeps its colour; the wash is measured per theme (search-dim-contrast.test.ts). The current
-// row's row treatment (above) still says where it is where `CSS.highlights` is missing.
+// ranges). The other matches keep the text's colour on a light wash that is measured per theme
+// (search-dim-contrast.test.ts); the current row's words are a strong amber with dark text of their own, the same in
+// every theme and apart from the accent blue and from selection. The row's gutter bar (above) still says where it
+// is where `CSS.highlights` is missing.
 ::highlight(agent-search) {
-    background-color: var(--search-mark-bg);
+    background-color: var(--find-mark-bg);
 }
 
 ::highlight(agent-search-current) {
-    background-color: var(--search-mark-current-bg);
+    background-color: var(--find-current-bg);
+    color: var(--find-current-text);
 }
 
 @media (forced-colors: active) {

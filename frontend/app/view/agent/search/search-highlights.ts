@@ -10,7 +10,8 @@
  * counted and current. Where `CSS.highlights` is missing nothing is painted and the row treatment stands alone.
  */
 
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
+import { afterTwoFrames } from "../../../util/after-two-frames";
 import type { SearchPaint } from "./search-paint";
 
 export const HIGHLIGHT_ALL = "agent-search";
@@ -61,6 +62,55 @@ export function paintRanges(ranges: Range[], current: boolean): () => void {
     return () => {
         for (const r of ranges) set.delete(r);
     };
+}
+
+/** What a row shows now, folded as the index folds it: text a closed section does not draw is not in it. */
+function shownText(el: HTMLElement): string {
+    return (el.innerText ?? el.textContent ?? "").toLowerCase();
+}
+
+/** How a row opens and closes, for the search to reach a match inside it. */
+export interface RowDisclosureControls {
+    /** The row has a part that is shut and a click or key that opens it. */
+    canOpen: () => boolean;
+    /** The part is open now. */
+    isOpen: () => boolean;
+    /** Flip it, as the row's own header click does. */
+    toggle: () => void;
+}
+
+/**
+ * Bring the current match in sight (the query found it in the row's text, which a shut tool or section does not
+ * draw). When the row is the one the search is on and does not show the query, open it as the person would; the
+ * row folds back when the search moves on. A match that is still not shown (a row that cannot be opened to it) is
+ * said to the bar, which says so beside the count rather than leave the jump on nothing.
+ */
+export function createCurrentMatchReveal(root: () => HTMLElement | undefined, paint: SearchPaint, nodeId: () => string, row: RowDisclosureControls): void {
+    createEffect(() => {
+        const el = root();
+        const needle = paint.searched();
+        const id = nodeId();
+        if (!el || !needle || paint.currentId() !== id) return;
+        let stale = false;
+        let opened = false;
+        const check = (mayOpen: boolean): void => {
+            if (stale) return;
+            if (shownText(el).includes(needle)) return paint.reportUnseen(id, false);
+            // Read without tracking: opening the row changes the state this effect would otherwise be rerun by.
+            if (mayOpen && untrack(row.canOpen) && !untrack(row.isOpen)) {
+                opened = true;
+                untrack(row.toggle);
+                return afterTwoFrames(() => check(false));
+            }
+            paint.reportUnseen(id, true);
+        };
+        afterTwoFrames(() => check(true));
+        onCleanup(() => {
+            stale = true;
+            paint.reportUnseen(id, false);
+            if (opened && untrack(row.isOpen)) untrack(row.toggle);
+        });
+    });
 }
 
 /**

@@ -213,6 +213,23 @@ describe("useInSessionSearch: the pass", () => {
         dispose();
     });
 
+    it("takes the word of the current row that its match is out of sight, and clears it when the search moves on", async () => {
+        const { search, dispose } = open([md("a", "hit"), md("b", "hit")]);
+        search.performSearch("hit");
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+        expect(search.highlightId()).toBe("a");
+        expect(search.unseen()).toBe(false);
+        search.reportUnseen("b", true); // not the current row: ignored
+        expect(search.unseen()).toBe(false);
+        search.reportUnseen("a", true);
+        expect(search.unseen()).toBe(true);
+        search.next();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(search.highlightId()).toBe("b");
+        expect(search.unseen()).toBe(false);
+        dispose();
+    });
+
     it("steps forward and back around the matches", async () => {
         const { search, jumpTo, dispose } = open([md("a", "hit"), md("b", "hit"), md("c", "hit")]);
         search.performSearch("hit");

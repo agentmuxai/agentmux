@@ -65,6 +65,8 @@ export interface AgentSearchBarProps {
     matchCount: Accessor<number>;
     /** A pass is taking long enough to say so. */
     searching?: Accessor<boolean>;
+    /** The current match is in a row that cannot show it: the count says so, rather than leave the jump on nothing. */
+    unseen?: Accessor<boolean>;
     /** What is typed, as typed: a bar brought back after a recycle, or drawn again, starts with it and leaves the caret alone. */
     text?: Accessor<string | undefined>;
     /** Dim mode: rows that do not match are shown at reduced strength while a query is showing. */
@@ -92,7 +94,8 @@ export const AgentSearchBar = (props: AgentSearchBarProps): JSX.Element => {
         if (count === 0) return "No matches";
         // Matches were found while none is current (rows arrived after a search that had none): count them.
         if (props.matchIndex() < 0) return count === 1 ? "1 match" : `${count} matches`;
-        return `${props.matchIndex() + 1} of ${count}`;
+        const place = `${props.matchIndex() + 1} of ${count}`;
+        return props.unseen?.() ? `${place} · ${t("agentSearchBar.unseen")}` : place;
     };
 
     const announced = createThrottled(counterText, LIVE_COUNT_MS);

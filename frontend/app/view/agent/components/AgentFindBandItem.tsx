@@ -26,6 +26,7 @@ export function AgentFindBandItem(props: AgentSearchBarProps & { blockId: string
                     matchIndex={props.matchIndex}
                     matchCount={props.matchCount}
                     searching={props.searching}
+                    unseen={props.unseen}
                     text={props.text}
                     dim={props.dim}
                     onDimChange={props.onDimChange}
