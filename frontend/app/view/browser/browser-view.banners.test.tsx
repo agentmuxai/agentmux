@@ -43,12 +43,13 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
     const [attention, setAttention] = createSignal<Attention | undefined>(init.attention);
     const [popups, setPopups] = createSignal(init.popups ?? []);
     const [popupFrom, setPopupFrom] = createSignal<string | undefined>(init.popupFrom);
+    const [url, setUrl] = createSignal("https://example.com/");
     const calls: string[] = [];
     const call = (name: string) => async (...a: unknown[]) => {
         calls.push([name, ...a.map(String)].join(" "));
     };
     const atoms: Record<string, () => unknown> = {
-        urlAtom: () => "https://example.com/",
+        urlAtom: url,
         loadingAtom: () => false,
         sleepAtom: () => undefined,
         keepAwakeAtom: () => false,
@@ -68,13 +69,14 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
     );
     const r = render(() => <BrowserViewComponent model={model as never} />);
     const banner = () => r.container.querySelector(".browser-attention");
-    return { ...r, calls, setAttention, setPopups, setPopupFrom, banner };
+    return { ...r, calls, setAttention, setPopups, setPopupFrom, setUrl, banner };
 }
 
 function mountRefusing(reason: string) {
     const [attention] = createSignal<Attention | undefined>(att({ kind: "handoff", agent: "Korp", reason: "sign in" }));
+    const [url, setUrl] = createSignal("https://example.com/");
     const atoms: Record<string, () => unknown> = {
-        urlAtom: () => "https://example.com/",
+        urlAtom: url,
         loadingAtom: () => false,
         sleepAtom: () => undefined,
         keepAwakeAtom: () => false,
@@ -93,7 +95,7 @@ function mountRefusing(reason: string) {
         { get: (t, k: string) => (k in t ? t[k] : k in atoms ? atoms[k] : () => undefined) },
     );
     const r = render(() => <BrowserViewComponent model={model as never} />);
-    return { ...r, banner: () => r.container.querySelector(".browser-attention") };
+    return { ...r, setUrl, banner: () => r.container.querySelector(".browser-attention") };
 }
 
 /** One element per line, so a snapshot diff points at the element that changed. */
@@ -227,6 +229,7 @@ describe("the attention banner", () => {
     // The person's press is answered in its own frame; the work follows it (#49553).
     it("hides the banner at the click, takes no second answer, and sends the answer only after the next frame", async () => {
         const v = mount({ attention: att({ kind: "handoff", agent: "Korp", reason: "sign in" }) });
+        v.setUrl("https://example.com/signed-in");
         const done = [...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done") as HTMLButtonElement;
         fireEvent.click(done);
         // Same task as the click: the banner is already answering, nothing has been sent, and the buttons are off.
@@ -244,6 +247,7 @@ describe("the attention banner", () => {
         process.on("unhandledRejection", onRejection);
         try {
             const v = mount({ attention: att({ kind: "handoff", agent: "Korp", reason: "sign in" }) });
+            v.setUrl("https://example.com/signed-in");
             fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
             v.setAttention(undefined);
             expect(v.banner()).toBeNull();
@@ -260,6 +264,7 @@ describe("the attention banner", () => {
         const cancelled: string[] = [];
         // What a browser keeps after a fade that filled forwards: a finished animation that only a cancel clears.
         (v.banner() as HTMLElement).getAnimations = (() => [{ cancel: () => cancelled.push("fade") }]) as never;
+        v.setUrl("https://example.com/signed-in");
         fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
         await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
         expect(cancelled).toEqual([]);
@@ -271,11 +276,89 @@ describe("the attention banner", () => {
 
     it("brings the banner back with the reason when the answer is refused", async () => {
         const v = mountRefusing("srv refused the answer: no such request");
+        v.setUrl("https://example.com/signed-in");
         fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
         await vi.waitFor(() => expect(v.banner()?.querySelector(".browser-attention-error")?.textContent).toContain("srv refused the answer: no such request"));
         expect(v.banner()?.classList.contains("browser-attention--answering")).toBe(false);
         expect(v.banner()?.classList.contains("browser-attention--gone")).toBe(false);
         expect([...v.container.querySelectorAll(".browser-attention-actions button")].every((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+    });
+
+    // Spec SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §4: Done is checked against something having happened.
+    describe("the hand-off's Done", () => {
+        const button = (v: { container: HTMLElement }, label: string) =>
+            [...v.container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+        const handoff = () => mount({ attention: att({ kind: "handoff", agent: "Korp", reason: "type your password" }) });
+
+        it("is a Your turn card whose first line says what to do, with one Done and a Cancel", () => {
+            const v = handoff();
+            expect(v.banner()?.getAttribute("data-prompt-class")).toBe("your-turn");
+            expect(v.banner()?.querySelector(".prompt-frame__label")?.textContent).toBe("Your turn");
+            expect(v.banner()?.textContent).toContain("type your password");
+            expect(v.banner()?.textContent).toContain("Do it in the page, then press Done.");
+            expect([...v.container.querySelectorAll(".browser-attention-actions button")].map((b) => b.textContent?.trim())).toEqual(["Done", "Cancel"]);
+        });
+
+        it("asks 'Did you finish?' in the card, and sends nothing, when nothing in the page has changed", async () => {
+            const v = handoff();
+            fireEvent.click(button(v, "Done")!);
+            expect(v.banner()?.querySelector(".browser-attention-check")?.textContent).toContain("Nothing in the page has changed yet. Did you finish?");
+            expect(v.banner()?.classList.contains("browser-attention--answering")).toBe(false);
+            expect(v.container.querySelector('[role="dialog"]')).toBeNull();
+            await new Promise((r) => setTimeout(r, 30));
+            expect(v.calls).toEqual([]);
+        });
+
+        it("goes back to the card on 'Not yet', and sends Done on 'Yes, I finished'", async () => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            try {
+                const v = handoff();
+                fireEvent.click(button(v, "Done")!);
+                fireEvent.click(button(v, "Not yet")!);
+                expect(v.banner()?.querySelector(".browser-attention-check")).toBeNull();
+                expect(button(v, "Done")).toBeDefined();
+                fireEvent.click(button(v, "Done")!);
+                fireEvent.click(button(v, "Yes, I finished")!);
+                await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+                expect(warn).toHaveBeenCalledWith(expect.stringMatching(/\[browser-handoff\] a1 pressed Done after \d+ s; page unchanged, confirmed/));
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it("goes straight through when the page's address has changed, and logs it as changed", async () => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            try {
+                const v = handoff();
+                v.setUrl("https://example.com/after-sign-in");
+                fireEvent.click(button(v, "Done")!);
+                expect(v.banner()?.querySelector(".browser-attention-check")).toBeNull();
+                await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+                expect(warn).toHaveBeenCalledWith(expect.stringMatching(/pressed Done after \d+ s; page changed/));
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it("starts a second hand-off in the same banner afresh, with its own baseline", async () => {
+            const v = handoff();
+            fireEvent.click(button(v, "Done")!);
+            expect(v.banner()?.querySelector(".browser-attention-check")).not.toBeNull();
+            v.setUrl("https://example.com/step-two");
+            v.setAttention(att({ id: "a2", kind: "handoff", agent: "Korp", reason: "solve the captcha" }));
+            expect(v.banner()?.querySelector(".browser-attention-check")).toBeNull();
+            fireEvent.click(button(v, "Done")!);
+            expect(v.banner()?.querySelector(".browser-attention-check")).not.toBeNull();
+            await new Promise((r) => setTimeout(r, 30));
+            expect(v.calls).toEqual([]);
+        });
+
+        it("never puts the check on a card that is not a hand-off", async () => {
+            const v = mount({ attention: att({ kind: "take", agent: "Korp" }) });
+            fireEvent.click(button(v, "Allow")!);
+            await vi.waitFor(() => expect(v.calls).toEqual(["resolve approve"]));
+            expect(v.banner()?.querySelector(".browser-attention-check")).toBeNull();
+        });
     });
 
     it("a notice offers Back, which the model can refuse", () => {
