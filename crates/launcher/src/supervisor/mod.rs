@@ -14,6 +14,40 @@
 pub(crate) const HOST_RESTART_BUDGET: usize = 3;
 pub(crate) const HOST_RESTART_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// A host that exits with code 0 though nobody asked it to quit is not crashing: it is ending, and what ends it
+/// is mostly the person closing the app. It is relaunched at most `CLEAN_EXIT_RELAUNCH_BUDGET` times within
+/// `CLEAN_EXIT_RELAUNCH_WINDOW`, a longer memory than the crash budget (which forgets after a minute and so lets a
+/// person who keeps closing the app be undone for as long as they keep at it); past it the exit is taken as the close.
+pub(crate) const CLEAN_EXIT_RELAUNCH_BUDGET: usize = 2;
+pub(crate) const CLEAN_EXIT_RELAUNCH_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The relaunches after a clean exit this launcher has made, for [`another_clean_exit_relaunch`].
+static CLEAN_EXIT_RELAUNCHES: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a host that exited with code 0 unasked may be relaunched once more, now. When it may not, the exit is
+/// the person closing the app, and the log says so.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn another_clean_exit_relaunch() -> bool {
+    let allowed = match CLEAN_EXIT_RELAUNCHES.lock() {
+        Ok(mut history) => clean_exit_relaunch_allowed(&mut history, std::time::Instant::now()),
+        Err(_) => true,
+    };
+    if !allowed {
+        crate::log("CEF host exited with code 0 again though nobody asked it to quit — taking it as the person closing the app; not relaunching");
+    }
+    allowed
+}
+
+/// Whether one more relaunch after a clean exit is allowed at `now`; records it when it is.
+pub(crate) fn clean_exit_relaunch_allowed(history: &mut Vec<std::time::Instant>, now: std::time::Instant) -> bool {
+    history.retain(|t| now.saturating_duration_since(*t) < CLEAN_EXIT_RELAUNCH_WINDOW);
+    if history.len() >= CLEAN_EXIT_RELAUNCH_BUDGET {
+        return false;
+    }
+    history.push(now);
+    true
+}
+
 /// SPEC_SRV_SUPERVISION_RECYCLE_2026_07_11 (#942 Phase 2) — srv gets its
 /// own crash budget: an unexpected srv exit respawns srv and recycles the
 /// host through the existing supervised-restart path (crash-reproject
@@ -102,6 +136,27 @@ mod tests {
     fn a_manual_kill_after_a_long_run_is_not_a_repeat_crash() {
         let t0 = Instant::now();
         assert!(!repeats_crash(Some((1, t0)), 1, t0 + Duration::from_secs(8 * 60)));
+    }
+
+    #[test]
+    fn a_host_that_keeps_exiting_cleanly_is_relaunched_twice_and_then_left_closed() {
+        let t0 = Instant::now();
+        let mut history = Vec::new();
+        assert!(clean_exit_relaunch_allowed(&mut history, t0));
+        assert!(clean_exit_relaunch_allowed(&mut history, t0 + Duration::from_secs(30)));
+        // The crash budget has forgotten the first by now (a minute); this one has not.
+        let past_a_crash_window = t0 + HOST_RESTART_WINDOW + Duration::from_secs(6);
+        assert!(!clean_exit_relaunch_allowed(&mut history, past_a_crash_window), "a third close in minutes is the person closing the app");
+        assert_eq!(history.len(), CLEAN_EXIT_RELAUNCH_BUDGET, "a refused one is not recorded");
+    }
+
+    #[test]
+    fn clean_exit_relaunches_are_forgotten_after_their_window() {
+        let t0 = Instant::now();
+        let mut history = vec![t0, t0 + Duration::from_secs(1)];
+        assert!(!clean_exit_relaunch_allowed(&mut history, t0 + Duration::from_secs(2)));
+        assert!(clean_exit_relaunch_allowed(&mut history, t0 + CLEAN_EXIT_RELAUNCH_WINDOW + Duration::from_secs(2)));
+        assert_eq!(history.len(), 1, "only the new one is kept");
     }
 
     #[test]
