@@ -39,6 +39,15 @@ async fn call(state: &AppState, caller: Option<&AgentDefinition>, body: Value) -
 }
 
 /// Hidden as the lists see it: the channel's row and the shared record the lists overlay on it must both say so.
+async fn call_bring_back(state: &AppState, who: &AgentDefinition) -> (StatusCode, Value) {
+    let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": who.slug })).unwrap();
+    let caller = Some(Extension(Caller::Agent { uid: who.id.clone() }));
+    let resp = crate::server::app_api::agent_handover::handle_agent_bring_back(State(state.clone()), caller, Json(req)).await;
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
 fn hidden(state: &AppState, who: &AgentDefinition) -> bool {
     let row = state.mstore.agent_def_get(&who.id).unwrap().unwrap().user_hidden == 1;
     let listed = state.mstore.agent_def_list().unwrap().into_iter().find(|d| d.id == who.id).unwrap().user_hidden == 1;
@@ -105,6 +114,40 @@ async fn what_is_needed_or_not_an_agent_of_the_host_is_refused() {
 }
 
 #[tokio::test]
+async fn an_agent_with_an_unfinished_task_is_not_proposed_even_when_it_cannot_be_claimed_yet() {
+    use crate::backend::storage::work_queue::{work_state, WorkItem};
+    let (state, _keep) = seated_state();
+    let (lead, busy) = (agent(&state, "Lead", "host", 1), agent(&state, "Busy", "host", 1));
+    seat(&state, &lead, "leader", None);
+    let item = WorkItem {
+        id: "w-later".into(),
+        title: "later".into(),
+        payload: "p".into(),
+        kind: String::new(),
+        target_agent: busy.slug.clone(),
+        target_group: String::new(),
+        priority: 0,
+        state: work_state::HELD.into(),
+        claimed_by: String::new(),
+        target_agent_uid: busy.id.clone(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "tester".into(),
+        created_by_uid: String::new(),
+        created_at: 1000,
+        updated_at: 1000,
+        not_before: Some(i64::MAX / 2),
+        result: String::new(),
+    };
+    state.work_store.work_queue_enqueue(&item).unwrap();
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire", "agent": busy.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("holds a task"), "{body}");
+}
+
+#[tokio::test]
 async fn only_a_lead_a_leader_or_the_person_ends_a_countdown_at_once() {
     let (state, _keep) = seated_state();
     let (lead, lost, stranger) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1), agent(&state, "Stranger", "host", 1));
@@ -132,7 +175,13 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     assert_eq!(execute_due(&state, out.path(), now).await, 1);
 
     assert!(hidden(&state, &lost), "it is in no list now");
-    assert!(state.mstore.agent_handover_get(&lost.id).unwrap().is_none(), "the fence it raised is down again");
+    // It starts nowhere, however it is opened: the one admission gate every start passes through refuses it.
+    let mark = state.mstore.agent_handover_get(&lost.id).unwrap().unwrap();
+    assert_eq!(mark.state, crate::registry::Handover::RETIRED);
+    let refusal = crate::backend::agent_admission::handed_over_check(&state.mstore, &lost.id, "Lost").unwrap();
+    assert!(refusal.contains("retired"), "{refusal}");
+    let (status, body) = call_bring_back(&state, &lost).await;
+    assert_eq!(status, StatusCode::CONFLICT, "bring_back does not undo a retirement: {body}");
     let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
     assert_eq!(row.state, record::state::RETIRED);
     assert_eq!(row.retired_by, "Lead");
@@ -150,6 +199,7 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_restore", "agent": lost.slug })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!hidden(&state, &lost));
+    assert!(state.mstore.agent_handover_get(&lost.id).unwrap().is_none(), "the retired mark is gone");
     assert_eq!(state.id_store.retirement_latest(&lost.id).unwrap().unwrap().restored_by, "Lead");
     let (status, _) = call(&state, Some(&lead), json!({ "step": "retire_restore", "agent": lost.slug })).await;
     assert_eq!(status, StatusCode::CONFLICT, "it is not retired now");

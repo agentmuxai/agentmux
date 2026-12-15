@@ -39,7 +39,8 @@ pub(crate) const SCHEMA: &str = "
         detached       TEXT NOT NULL DEFAULT '[]',
         restored_by    TEXT NOT NULL DEFAULT '',
         restored_at_ms INTEGER,
-        accelerated_by TEXT NOT NULL DEFAULT ''
+        accelerated_by TEXT NOT NULL DEFAULT '',
+        claim_until_ms INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_ids_agent_retirements_agent ON db_agent_retirements(agent_id, proposed_at_ms);
     CREATE INDEX IF NOT EXISTS idx_ids_agent_retirements_state ON db_agent_retirements(state, ends_at_ms);";
@@ -144,7 +145,10 @@ fn from_row(r: &Row) -> rusqlite::Result<Retirement> {
 }
 
 /// Columns added after the table's first shape (run on every open, as the other stores' are).
-const COLUMNS: [&str; 1] = ["ALTER TABLE db_agent_retirements ADD COLUMN accelerated_by TEXT NOT NULL DEFAULT ''"];
+const COLUMNS: [&str; 2] = [
+    "ALTER TABLE db_agent_retirements ADD COLUMN accelerated_by TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE db_agent_retirements ADD COLUMN claim_until_ms INTEGER NOT NULL DEFAULT 0",
+];
 
 /// Create the table, then add any column an earlier build's table lacks.
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
@@ -291,14 +295,25 @@ impl Store {
     /// A countdown that could not be carried out yet (the agent would not stop) waits until `until_ms`. Only a running countdown.
     pub fn retirement_postpone(&self, id: &str, until_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let n = conn.execute("UPDATE db_agent_retirements SET ends_at_ms = ?2 WHERE id = ?1 AND state = ?3", params![id, until_ms, state::PROPOSED])?;
+        let n = conn.execute("UPDATE db_agent_retirements SET ends_at_ms = ?2, claim_until_ms = 0 WHERE id = ?1 AND state = ?3", params![id, until_ms, state::PROPOSED])?;
+        Ok(n == 1)
+    }
+
+    /// Take a countdown that ran out to carry it out, for `lease_ms`: one conditional update, so of two AgentMux channels sharing this
+    /// record exactly one gets `true`. A lease that ran out (the one that took it died) can be taken again.
+    pub fn retirement_claim(&self, id: &str, now_ms: i64, lease_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_agent_retirements SET claim_until_ms = ?2 + ?3 WHERE id = ?1 AND state = ?4 AND ends_at_ms <= ?2 AND claim_until_ms <= ?2",
+            params![id, now_ms, lease_ms, state::PROPOSED],
+        )?;
         Ok(n == 1)
     }
 
     /// Countdowns that have run out, oldest first: the ones to retire now.
     pub fn retirements_due(&self, now_ms: i64) -> Result<Vec<Retirement>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_agent_retirements WHERE state = ?1 AND ends_at_ms <= ?2 ORDER BY ends_at_ms, id"))?;
+        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_agent_retirements WHERE state = ?1 AND ends_at_ms <= ?2 AND claim_until_ms <= ?2 ORDER BY ends_at_ms, id"))?;
         let rows = stmt.query_map(params![state::PROPOSED, now_ms], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }

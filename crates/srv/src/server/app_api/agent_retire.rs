@@ -48,6 +48,8 @@ const TICK: std::time::Duration = std::time::Duration::from_secs(60);
 const RETRY_AFTER_MS: i64 = 60 * 60 * 1000;
 /// The most proposals one look at the roster makes, so a long-neglected roster is not retired in one night.
 const MAX_NEW_PER_SCAN: usize = 20;
+/// How long one AgentMux channel's claim on a countdown lasts: longer than an archive takes, so a channel that died frees it.
+const CLAIM_LEASE_MS: i64 = 30 * 60 * 1000;
 /// The folder of the retired store, under AgentMux's data folder.
 const RETIRED_DIR: &str = "retired-agents";
 
@@ -174,8 +176,7 @@ pub(crate) fn facts_of(state: &AppState, defs: &[AgentDefinition], now_ms: i64) 
         .map(|d| {
             let seat = seats.get(&d.id);
             // A question about its tasks that cannot be answered counts as "holds one": nothing is retired on a guess.
-            let holds_task = state.work_store.work_queue_claimed_by(&d.slug, &d.id).map(|c| !c.is_empty()).unwrap_or(true)
-                || state.work_store.work_board_waiting_for(&d.slug, &d.id, 1, now_ms).map(|w| !w.is_empty()).unwrap_or(true);
+            let holds_task = state.work_store.work_queue_unfinished_for(&d.slug, &d.id).map(|n| n > 0).unwrap_or(true);
             let idle_since = last_active.get(&d.id).copied().unwrap_or(0).max(d.updated_at).max(d.created_at);
             let facts = Facts {
                 running: running.contains(&d.id),
@@ -266,6 +267,10 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
     if facts.holds_task || facts.is_lead || facts.is_super || !facts.user_owned || (facts.running && by_rule) {
         return keep("AgentMux: it is needed again");
     }
+    // Of two channels sharing the record, one carries a countdown out.
+    if !state.id_store.retirement_claim(&r.id, now_ms, CLAIM_LEASE_MS).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
     // The fence goes up before anything is read for the archive and stays until the agent is hidden: a start mark on its shared
     // definition that every channel's admission gate honours, the stop of a running agent, and the host-wide check that no other
     // AgentMux on this computer is running it (the same steps a move by file takes). A start cannot slip in between the archive
@@ -273,15 +278,27 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
     let _one_at_a_time = super::agent_export::claim_hand_over(&def).map_err(|r| r.message)?;
     let actor = Actor::system("retirement");
     let prior = super::agent_export::raise_fence(state, &actor, &def).await.map_err(|r| r.message)?;
-    let done = archive_and_hide(state, dir, r, &def, now_ms).await;
-    // The mark it had before goes back, whether or not the retirement happened: a hidden agent is kept from starting by being
-    // hidden, and one that was not retired is as it was.
-    let _ = state.mstore.agent_handover_set(&def.id, prior.as_ref());
-    done
+    match archive_and_hide(state, dir, r, &def, now_ms).await {
+        Ok(Some(hash)) => {
+            // Retired: the fence stays up as a retired mark, which the one admission gate every start passes through refuses on
+            // (opening the agent by its id or name included), until Restore clears it.
+            let mark = crate::registry::Handover { state: crate::registry::Handover::RETIRED.to_string(), to: "the retired store".to_string(), at_ms: now_ms, manifest_hash: hash };
+            if let Err(e) = state.mstore.agent_handover_set(&def.id, Some(&mark)) {
+                tracing::warn!(agent = %def.id, error = %e, "retire: the retired mark could not be saved; the agent is hidden but not barred from starting");
+            }
+            Ok(true)
+        }
+        // Not retired (kept meanwhile, or it failed): the mark it had before goes back.
+        other => {
+            let _ = state.mstore.agent_handover_set(&def.id, prior.as_ref());
+            other.map(|_| false)
+        }
+    }
 }
 
 /// With the fence up: the archive, then the hiding, then the record.
-async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<bool, String> {
+/// `Some(hash)` of the archive's manifest when the agent was retired; `None` when it was kept while the archive was written.
+async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<Option<String>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}-{now_ms}.abf", def.slug));
     let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true)).await.map_err(|r| r.message)?;
@@ -290,11 +307,14 @@ async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retiremen
     set_hidden(state, &def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;
     let place = file.to_string_lossy().replace('\\', "/");
     if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &[], now_ms).map_err(|e| e.to_string())? {
-        // Kept while the archive was being written: it shows again.
-        let _ = set_hidden(state, &def.id, false);
-        return Ok(false);
+        // Not retired by this call. Shown again only when someone kept it meanwhile: a retirement another channel finished
+        // stays finished.
+        if state.id_store.retirement_get(&r.id).map_err(|e| e.to_string())?.is_some_and(|row| row.state == record::state::KEPT) {
+            let _ = set_hidden(state, &def.id, false);
+        }
+        return Ok(None);
     }
-    Ok(true)
+    Ok(Some(hash))
 }
 
 /// Hides or shows the agent everywhere the lists read it: the channel's own row and its instance records (`instance_set_hidden`, the
@@ -310,6 +330,10 @@ fn restore(state: &AppState, def: &AgentDefinition, by: &str, now_ms: i64) -> Re
         return Err(refuse(StatusCode::CONFLICT, format!("{} is not retired", def.name)));
     };
     set_hidden(state, &def.id, false).map_err(internal)?;
+    // The retired mark, which kept the agent from starting however it was opened, goes; any other mark is not this step's to clear.
+    if state.mstore.agent_handover_get(&def.id).ok().flatten().is_some_and(|m| m.state == crate::registry::Handover::RETIRED) {
+        state.mstore.agent_handover_set(&def.id, None).map_err(internal)?;
+    }
     let back = state.id_store.retirement_restored(&def.id, by, now_ms).map_err(internal)?;
     Ok(json!({ "restored": true, "retirement": back.unwrap_or(latest), "note": "it is in My Agents again; its archive stays where it was written" }))
 }

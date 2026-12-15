@@ -83,6 +83,9 @@ pub(super) fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest)
     let Some(mark) = mark_of(state, &target)? else {
         return Ok(json!({ "agent": target.name, "agent_id": target.id, "brought_back": false, "note": "it is not handed over: nothing to bring back" }));
     };
+    if mark.state == Handover::RETIRED {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is retired: Agents retire_restore shows it again and clears the mark.", target.name)));
+    }
     if mark.state == Handover::MOVED && !req.force {
         return Err(refuse(
             StatusCode::CONFLICT,

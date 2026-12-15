@@ -175,3 +175,19 @@ fn a_countdown_that_could_not_be_carried_out_waits() {
     store.retirement_keep("a1", "Anna", NOW + 26 * HOUR).unwrap();
     assert!(!store.retirement_postpone(&r.id, NOW + 40 * HOUR).unwrap(), "a kept agent has no countdown to move");
 }
+
+#[test]
+fn of_two_channels_one_takes_a_countdown_and_a_dead_one_s_lease_runs_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_at(&dir);
+    let r = created(store.retirement_propose(&ask("a1", NOW)).unwrap());
+    let due = NOW + 25 * HOUR;
+    assert!(!store.retirement_claim(&r.id, NOW + HOUR, 1000).unwrap(), "not due yet");
+    assert!(store.retirement_claim(&r.id, due, 30 * 60_000).unwrap());
+    assert!(!store.retirement_claim(&r.id, due + 1000, 30 * 60_000).unwrap(), "the other channel does not get it");
+    assert!(store.retirements_due(due + 1000).unwrap().is_empty(), "and does not see it as due");
+    assert!(store.retirement_claim(&r.id, due + 31 * 60_000, 30 * 60_000).unwrap(), "the lease of one that died runs out");
+    // A postponed one is free again at its new time.
+    assert!(store.retirement_postpone(&r.id, due + 2 * HOUR).unwrap());
+    assert_eq!(store.retirements_due(due + 2 * HOUR).unwrap().len(), 1);
+}
