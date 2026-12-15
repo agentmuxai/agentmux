@@ -1,7 +1,11 @@
-<div class="browser-attention browser-attention--agent" data-operator-only="" role="alertdialog" aria-live="assertive" data-kind="line">
-<div class="browser-attention-head">
-<i aria-hidden="true" class="fa-solid fa-terminal">
+<div class="browser-attention prompt-frame" data-operator-only="" role="alertdialog" aria-live="assertive" data-kind="line" data-prompt-class="confirm">
+<div class="prompt-frame__head" data-prompt-head="">
+<i aria-hidden="true" class="fa-solid fa-shield-halved">
 </i>
+<span class="prompt-frame__label">Confirm</span>
+</div>
+<div class="browser-attention-body">
+<div class="browser-attention-head">
 <span>
 <strong>Korp</strong> typed a line in the terminal on <strong>shell.example</strong> and wants to run it: list the buckets</span>
 </div>
@@ -11,5 +15,6 @@
 <div class="browser-attention-actions">
 <button type="button" class="ui-button ui-tone-danger ui-density-comfortable">Run it</button>
 <button type="button" class="ui-button ui-tone-neutral ui-density-comfortable">Don't run</button>
+</div>
 </div>
 </div>

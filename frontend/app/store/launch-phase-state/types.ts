@@ -26,7 +26,7 @@ export const LOGIN_LINK_CAPTURE_LABEL_MS = 15_000;
 export type AuthStatus = "authenticated" | "unauthenticated" | "unknown";
 
 /** Which pane action started a login: "Log in" / "Login Again" (relogin),
- *  or "Login via terminal". */
+ *  or "Sign in with terminal". */
 export type LoginVia = "relogin" | "terminal";
 
 /** One login the pane itself is running. At most one at a time. */

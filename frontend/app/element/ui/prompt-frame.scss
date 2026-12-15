@@ -1,0 +1,60 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The frame every card and prompt shares: a 4px left bar and a tinted header (icon and label) in the colour of its
+// class, over a body in the neutral panel colour so long text stays readable. The class is set on the card's own
+// element as `data-prompt-class`; colour only reinforces, the icon and the label say the class.
+// docs/specs/SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §2. The numbers are in prompt-class.ts; the contrast
+// test (prompt-class-contrast.test.ts) reads this file and fails if it paints something else.
+
+.prompt-frame {
+    --prompt-edge: var(--secondary-text-color);
+    --prompt-surface: var(--modal-bg-color);
+    background: var(--prompt-surface);
+    color: var(--main-text-color);
+    border-left: 4px solid var(--prompt-edge);
+
+    &[data-prompt-class="blocked"] {
+        --prompt-edge: var(--warning-edge);
+    }
+
+    &[data-prompt-class="confirm"] {
+        --prompt-edge: var(--error-edge);
+    }
+
+    &[data-prompt-class="allow"] {
+        --prompt-edge: var(--accent-edge);
+    }
+
+    // Magenta is this class's alone.
+    &[data-prompt-class="your-turn"] {
+        --prompt-edge: var(--attention-color);
+    }
+
+    &[data-prompt-class="question"] {
+        --prompt-edge: var(--secondary-text-color);
+    }
+
+    &[data-prompt-class="notice"] {
+        --prompt-edge: var(--success-edge);
+    }
+}
+
+// The header: the class icon and its label, on the class colour at 8% over the surface. The label is the main text
+// colour (AA on the tint in every theme); the icon is the edge colour mixed 70% into the text colour (3:1 on the tint).
+.prompt-frame__head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    background: color-mix(in srgb, var(--prompt-edge) 8%, var(--prompt-surface));
+    color: var(--main-text-color);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1.3;
+
+    > i {
+        color: color-mix(in srgb, var(--prompt-edge) 70%, var(--main-text-color));
+        font-size: var(--text-md);
+    }
+}

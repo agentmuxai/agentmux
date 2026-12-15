@@ -672,7 +672,7 @@ async function useTerminalInstead(c: ControllerCtx) {
         setAuthNotice(
             c,
             "The previous login attempt is taking longer than expected to stop. " +
-            "Please wait a moment and try “Login via terminal” again.",
+            "Please wait a moment and try “Sign in with terminal” again.",
         );
         return;
     }
