@@ -7477,6 +7477,8 @@
     "composerStrip.noAccount": "No account linked yet",
     "composerStrip.signedInAs": "Signed in as {{email}}",
     "composerStrip.signedInProvider": "Signed in to this agent's provider",
+    "composerStrip.accountUnknown": "{{provider}} account (email unknown)",
+    "composerStrip.accountUnknownWhy": "Signed in to {{provider}}, but {{provider}} has not told AgentMux which address this sign-in is for. It shows once the provider's own files name one (start the agent again, or sign in again).",
     "composerStrip.anotherAccount": "another account",
     "composerStrip.switchingPrep": "{{base}}. Switching to {{to}}: {{countdown}}. Click to switch now.",
     "composerStrip.switchingPending": "{{base}}. Switching to {{to}} when this turn ends.",
