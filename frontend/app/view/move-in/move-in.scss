@@ -483,6 +483,13 @@
     overflow-wrap: anywhere;
 }
 
+.move-in-summary__stores li label {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
 .move-in-summary__stores li {
     display: flex;
     flex-wrap: wrap;

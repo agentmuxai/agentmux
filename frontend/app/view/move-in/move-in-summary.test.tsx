@@ -131,4 +131,26 @@ describe("MoveInSummary", () => {
         fireEvent.click(screen.getByLabelText("Keep importing Claude Code"));
         expect(on.onOngoing).toHaveBeenCalledWith("toggleStore", { tool: "claude_code", enabled: false });
     });
+
+    it("says a store read from the folders the person added is that, and a store with nothing on this computer is not found", () => {
+        const view = props({
+            ongoing: {
+                enabled: true,
+                active: true,
+                expiresMs: 1_800_000_000_000,
+                daysLeft: 12,
+                lastImported: 0,
+                lastFailed: 0,
+                lastError: null,
+                lastSuccessMs: 0,
+            },
+            ongoingStores: [
+                { id: "aider", label: "Aider", found: false, repoLevel: true, enabled: true },
+                { id: "cursor", label: "Cursor", found: false, repoLevel: false, enabled: false },
+            ],
+        });
+        render(() => <MoveInSummary {...view} />);
+        expect(screen.getAllByText("read from folders you add")).toHaveLength(1);
+        expect(screen.getAllByText("not found")).toHaveLength(1);
+    });
 });
