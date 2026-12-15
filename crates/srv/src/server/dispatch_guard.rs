@@ -93,7 +93,7 @@ fn mode() -> Mode {
 fn live_mode() -> Mode {
     static DEV_OPEN: OnceLock<bool> = OnceLock::new();
     let dev_open = *DEV_OPEN.get_or_init(|| {
-        dev_open_for(agentmux_common::is_dev_self(), agentmux_common::RuntimeMode::from_env(), std::env::var(DEV_SWITCH).ok().as_deref())
+        dev_open_for(agentmux_common::is_dev_self(), std::env::var(DEV_SWITCH).ok().as_deref())
     });
     Mode {
         dev_open,
@@ -103,15 +103,10 @@ fn live_mode() -> Mode {
     }
 }
 
-/// The switch counts only when the binary itself is a source-tree build (decided from its path on disk, never from the environment
-/// that started it) and the instance runs in dev mode: an installed or portable build ignores it, whatever its environment says.
-pub(crate) fn dev_open_for(binary_is_dev: bool, runtime: Option<agentmux_common::RuntimeMode>, var: Option<&str>) -> bool {
-    binary_is_dev && dev_open_from(runtime, var)
-}
-
-/// The switch counts only in a dev build.
-pub(crate) fn dev_open_from(runtime: Option<agentmux_common::RuntimeMode>, var: Option<&str>) -> bool {
-    matches!(runtime, Some(agentmux_common::RuntimeMode::Dev { .. })) && matches!(var, Some("1") | Some("true"))
+/// The switch counts only when the binary itself is a source-tree build, decided from its path on disk and never from the environment
+/// that started it: an installed or portable build ignores it, whatever its environment says.
+pub(crate) fn dev_open_for(binary_is_dev: bool, var: Option<&str>) -> bool {
+    binary_is_dev && matches!(var, Some("1") | Some("true"))
 }
 
 /// Guard `engine`'s connection. The unproven-admission is logged once for this connection.

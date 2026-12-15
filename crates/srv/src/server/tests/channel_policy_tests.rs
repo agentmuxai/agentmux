@@ -27,15 +27,13 @@ fn a_dev_build_started_open_keeps_admitting_the_instance_key() {
 
 #[test]
 fn a_release_build_refuses_the_key_on_both_channels_even_with_the_dev_switch_given() {
-    use agentmux_common::RuntimeMode;
-    let dev_env = || Some(RuntimeMode::Dev { branch: "b".into(), clone_id: None });
-    // The binary on disk is an installed one, started with the environment of a dev instance and the switch on.
-    let release = Mode { dev_open: crate::server::dispatch_guard::dev_open_for(false, dev_env(), Some("1")), ..DESKTOP };
+    // The binary on disk is an installed one, started with the dev switch on.
+    let release = Mode { dev_open: crate::server::dispatch_guard::dev_open_for(false, Some("1")), ..DESKTOP };
     assert!(!release.dev_open);
     assert!(!socket_admits_instance_key(release, false));
     assert!(refused(Some(Credential::Instance), release, "window", "GetWindow"));
     // A source-tree build started that way keeps it, as the harnesses need.
-    let dev = Mode { dev_open: crate::server::dispatch_guard::dev_open_for(true, dev_env(), Some("1")), ..DESKTOP };
+    let dev = Mode { dev_open: crate::server::dispatch_guard::dev_open_for(true, Some("1")), ..DESKTOP };
     assert!(socket_admits_instance_key(dev, false));
 }
 
