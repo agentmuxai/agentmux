@@ -64,6 +64,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent:memory:dream_reject",
     "agent:memory:dream_revert",
     "agent:memory:dreams_list",
+    "agent:memory:dreams_metrics",
     "agent:memory:history",
     "agent:memory:list",
     "agent:memory:read_file",

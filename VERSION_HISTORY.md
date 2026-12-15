@@ -1,5 +1,16 @@
 # AgentMux Version History
 
+## 0.60.80 — 2026-12-15
+
+- Status bar: a dreams item shows the dreams that run and the agents counting down to retirement
+- Swarm row: the name keeps its floor and never paints over the state chip in a narrow pane
+- Undoing a pane-identity rename gives a sealed pane's row back byte for byte
+- Move in: one lock around the first domain map build and its edits so a concurrent first build cannot overwrite an edit
+- Two tests no longer depend on which test ran before them in the same process
+- Opening an agent whose pane its tab lists but its layout has no node for now gives the pane a node and shows it, instead of failing with "the tab did not show it in time"
+- Closing AgentMux's last shown window no longer relaunches it when another window is minimized, and a host that keeps exiting cleanly is left closed after two relaunches
+- A tab now gives an agent pane it lists but whose layout has no node a node of its own, so the pane shows without a click
+
 ## 0.60.79 — 2026-12-14
 
 - The app's window opens its socket with a single-use ticket it asks srv for with its own credential (step 1b of giving the window its own credential)

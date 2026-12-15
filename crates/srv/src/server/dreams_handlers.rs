@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    AgentMoveAnswer, CommandDreamsMetricsData, COMMAND_DREAMS_METRICS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
@@ -41,6 +41,18 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
         .dream_list(cmd.memory_kind.as_deref(), cmd.agent_id.as_deref(), before, cmd.limit.unwrap_or(PAGE).min(PAGE) as usize)
         .map_err(|e| format!("agent:memory:dreams_list: {e}"))?;
     Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect(), second_model: super::app_api::dream_run::second_model_ready(state) })
+}
+
+/// The snapshots behind the metrics view (`app_api::dream_metrics`). It reads the memory folders when they are old, so it runs off the async threads.
+async fn dreams_metrics(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsMetricsData) -> Result<AgentMoveAnswer, String> {
+    ctx.operator_only(WHY)?;
+    let s = state.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        super::app_api::dream_metrics::metrics(&s, cmd.days, cmd.refresh.unwrap_or(false), agentmux_common::time::now_ms())
+    })
+    .await
+    .map_err(|e| format!("agent:memory:dreams_metrics: {e}"))??;
+    Ok(AgentMoveAnswer { answer })
 }
 
 fn dream_get(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGetData) -> Result<DreamGetResult, String> {
@@ -138,6 +150,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();
         async move { dreams_list(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAMS_METRICS, move |cmd: CommandDreamsMetricsData, ctx| {
+        let s = s.clone();
+        async move { dreams_metrics(&s, &ctx, cmd).await }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_GET, move |cmd: CommandDreamGetData, ctx| {
