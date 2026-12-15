@@ -9,10 +9,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     start: vi.fn(),
     setMeta: vi.fn(),
+    settled: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AgentStartCommand: (...a: unknown[]) => h.start(...a) } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: (...a: unknown[]) => h.setMeta(...a) }));
+vi.mock("@/app/tab/agent-mount-watch", () => ({ agentMountSettled: (...a: unknown[]) => h.settled(...a) }));
 
 import { AgentHeldPane } from "./AgentHeldPane";
 
@@ -20,6 +22,7 @@ afterEach(() => {
     cleanup();
     h.start.mockReset();
     h.setMeta.mockReset();
+    h.settled.mockReset();
 });
 
 describe("AgentHeldPane", () => {
@@ -29,6 +32,7 @@ describe("AgentHeldPane", () => {
         render(() => <AgentHeldPane blockId="blk-1" agentId="def-1" name="Webby" />);
         expect(screen.getByTestId("agent-held-pane").textContent).toContain("Webby");
         expect(screen.getByTestId("agent-held-pane").textContent).toContain("stopped until you start it");
+        expect(h.settled).toHaveBeenCalledWith("blk-1");
         fireEvent.click(screen.getByRole("button", { name: "Start Webby" }));
         await waitFor(() => expect(h.setMeta).toHaveBeenCalled());
         expect(h.start).toHaveBeenCalledWith({}, { agent_id: "def-1" });

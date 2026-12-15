@@ -66,6 +66,19 @@ describe("MoveInSummary", () => {
         expect(p.onOngoing).toHaveBeenCalledWith("start");
     });
 
+    it("hides Start for an agent that is already running and offers the next stopped one", () => {
+        const p = props({
+            agents: [
+                { proposedId: "a-1", definitionId: "def-1", name: "Webby", domainName: "Site", sessions: 2, tabId: "tab-1" },
+                { proposedId: "a-2", definitionId: "def-2", name: "Nemo", domainName: "Site", sessions: 1, tabId: "tab-2" },
+            ],
+            isRunning: (id) => id === "def-1",
+        });
+        render(() => <MoveInSummary {...p} />);
+        expect(screen.queryByRole("button", { name: "Start Webby" })).toBeNull();
+        expect(screen.getAllByRole("button", { name: "Start Nemo" }).length).toBeGreaterThan(0);
+    });
+
     it("offers fill, defer and dismiss for a Vault request, and a deferred one can resume", () => {
         const p = props();
         const { unmount } = render(() => <MoveInSummary {...p} />);

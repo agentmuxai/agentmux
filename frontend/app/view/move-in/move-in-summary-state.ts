@@ -6,6 +6,7 @@
 
 import { openKanbanBoard } from "@/app/deeplinks/open-view";
 import { startAgent } from "@/app/store/agent-runtime-live";
+import { setBlockMeta } from "@/app/store/block-meta";
 import { WorkspaceService } from "@/app/store/services";
 import { createSignal } from "solid-js";
 import { post } from "./move-in-http";
@@ -81,6 +82,17 @@ async function ongoingAction(
     return { ongoing: answer.ongoing ?? null, stores: answer.stores ?? [] };
 }
 
+/** Clear the held meta on the agent's tab pane (as the card's own Start does) and show that tab. */
+async function clearHeldAndShowTab(env: MoveInEnvironment | null, agent: SummaryAgent): Promise<void> {
+    const tab = env?.tabs.find((t) => t.proposedId === agent.proposedId);
+    if (!tab) return;
+    await setBlockMeta(tab.blockId, {
+        "moveIn:held": null,
+        "agent:desired": "running",
+    } as unknown as MetaType).catch(() => {});
+    await WorkspaceService.SetActiveTab(tab.workspaceId, tab.tabId).catch(() => {});
+}
+
 export function useSummaryState(planId: () => string, setError: (value: string | null) => void) {
     const [environment, setEnvironment] = createSignal<MoveInEnvironment | null>(null);
     const [vaultRequests, setVaultRequests] = createSignal<VaultRequestRecord[]>([]);
@@ -126,8 +138,7 @@ export function useSummaryState(planId: () => string, setError: (value: string |
             setError(reason);
             return;
         }
-        const tab = environment()?.tabs.find((t) => t.proposedId === agent.proposedId);
-        if (tab) await WorkspaceService.SetActiveTab(tab.workspaceId, tab.tabId).catch(() => {});
+        await clearHeldAndShowTab(environment(), agent);
         await refreshSummary();
     }
 
