@@ -231,8 +231,13 @@ async fn an_agent_connection_acts_only_on_its_own_jobs_and_never_pauses_all() {
         .reactive_handler
         .register_agent_full(&slug, &format!("b-{slug}"), None, 0, None, Some(&uid), "test.jobs")
         .unwrap();
+    // The other job belongs to an agent that still exists: a job whose makers are all gone is open to any agent.
+    let other_uid = "uid-someone-else";
+    let mut def = crate::backend::storage::agents::test_agent_def(other_uid, "jobs-someone-else", "claude", "host", 1, "");
+    def.slug = "jobs-someone-else".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
     job(&state, "jobs-mine", &uid);
-    job(&state, "jobs-theirs", "uid-someone-else");
+    job(&state, "jobs-theirs", other_uid);
 
     act(&state, act_req("pause", Some("jobs-mine")), &agent(&slug)).await.unwrap();
     let refused = act(&state, act_req("pause", Some("jobs-theirs")), &agent(&slug)).await.unwrap_err();
