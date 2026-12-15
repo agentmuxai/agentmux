@@ -799,6 +799,25 @@ pub(crate) async fn handle_dream(state: State<AppState>, Json(body): Json<DreamB
     Json(json!({ "ok": true, "planId": plan_id, "started": started, "skipped": skipped, "dreaming": dreaming })).into_response()
 }
 
+/// The changed files when an apply or revert ran stale, or none when it ran to completion.
+fn ran_stale(ran: super::app_api::dream_exec::Ran) -> Option<Vec<String>> {
+    match ran {
+        super::app_api::dream_exec::Ran::Done { .. } => None,
+        super::app_api::dream_exec::Ran::Stale(files) => Some(files),
+    }
+}
+
+/// The answer for a stale decision: not ok, the changed files named in the message a person reads and
+/// as structured `stale` files for a caller that wants them. The pass keeps its state, so the same
+/// action stays available once the person has resolved the changed files.
+fn stale_answer(files: &[String]) -> Value {
+    json!({
+        "ok": false,
+        "error": format!("files changed since the pass read them: {}", files.join(", ")),
+        "stale": files,
+    })
+}
+
 fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
     serde_json::from_str::<dream::Scope>(&dream.scope)
         .is_ok_and(|scope| scope.plan_id == plan_id && scope.proposed_id == proposed_id)
@@ -834,14 +853,25 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
         return fail(StatusCode::BAD_REQUEST, "that pass is not this move-in's");
     }
     let now = agentmux_common::time::now_ms();
-    let decided = match body.action.trim() {
-        "apply" => super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now).map(|_| ()),
-        "reject" => super::app_api::dream_exec::dream_reject_impl(&state, &dream_id, "person", now),
-        "revert" => super::app_api::dream_exec::dream_revert_impl(&state, &dream_id, "person", now).map(|_| ()),
+    // A stale apply/revert changed nothing and left the pass where it was: report it as unsuccessful,
+    // naming the changed files, instead of answering ok for a decision that did not happen.
+    let stale = match body.action.trim() {
+        "apply" => match super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now) {
+            Ok(ran) => ran_stale(ran),
+            Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+        },
+        "reject" => match super::app_api::dream_exec::dream_reject_impl(&state, &dream_id, "person", now) {
+            Ok(()) => None,
+            Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+        },
+        "revert" => match super::app_api::dream_exec::dream_revert_impl(&state, &dream_id, "person", now) {
+            Ok(ran) => ran_stale(ran),
+            Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+        },
         other => return fail(StatusCode::BAD_REQUEST, &format!("unknown action {other:?}; apply, reject or revert")),
     };
-    if let Err(e) = decided {
-        return fail(StatusCode::BAD_REQUEST, &e);
+    if let Some(files) = stale {
+        return (StatusCode::BAD_REQUEST, Json(stale_answer(&files))).into_response();
     }
     let consent_model = plan::read(&data_dir, &plan_id).map(|inv| inv.consent.model).unwrap_or(false);
     let settings = dream_run::settings(&state);
@@ -1108,5 +1138,21 @@ mod tests {
         let saved = plan::read_domains(&data_dir, plan_id).unwrap().expect("the map was written");
         let domain = saved.domains.iter().find(|domain| domain.id == domain_id).expect("the renamed domain is gone");
         assert_eq!(domain.name, "Edited", "a concurrent first build overwrote the edit");
+    }
+
+    #[test]
+    fn a_done_decision_is_not_stale() {
+        use crate::server::app_api::dream_exec::Ran;
+        assert_eq!(ran_stale(Ran::Done { steps: 2 }), None);
+    }
+
+    #[test]
+    fn a_stale_decision_answers_not_ok_and_names_the_files() {
+        use crate::server::app_api::dream_exec::Ran;
+        let files = ran_stale(Ran::Stale(vec!["a.md".to_string(), "b.md".to_string()])).expect("a stale pass reports its files");
+        let answer = stale_answer(&files);
+        assert_eq!(answer["ok"], json!(false));
+        assert_eq!(answer["error"], json!("files changed since the pass read them: a.md, b.md"));
+        assert_eq!(answer["stale"], json!(["a.md", "b.md"]));
     }
 }
