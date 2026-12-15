@@ -16,7 +16,7 @@ vi.mock("@/app/view/vault/vault-entry-form", () => ({
     ),
 }));
 
-import { MoveInSummary, type SummaryProps } from "./move-in-environment";
+import { MoveInSummary, summarizeMemory, type SummaryMemoryJob, type SummaryProps } from "./move-in-environment";
 
 function props(over: Partial<SummaryProps> = {}): SummaryProps {
     return {
@@ -50,6 +50,47 @@ function props(over: Partial<SummaryProps> = {}): SummaryProps {
 }
 
 afterEach(cleanup);
+
+describe("summarizeMemory", () => {
+    const job = (state: string, extra: Partial<SummaryMemoryJob> = {}): SummaryMemoryJob => ({
+        dreamId: "d-1",
+        state,
+        costUsd: null,
+        ...extra,
+    });
+
+    it("counts partly_applied (the raw state spelling) as ran", () => {
+        expect(summarizeMemory([job("partly_applied")])).toEqual({ ran: 1, refused: 0, waiting: 0, costUsd: null });
+    });
+
+    it("keeps ran and waiting disjoint: ready waits and has not run", () => {
+        const summary = summarizeMemory([
+            job("applied"),
+            job("partly_applied"),
+            job("rejected"),
+            job("ready"),
+            job("queued"),
+            job("running"),
+            job("checking"),
+        ]);
+        expect(summary.ran).toBe(3);
+        expect(summary.waiting).toBe(4);
+        expect(summary.ran + summary.waiting).toBe(7);
+    });
+
+    it("counts refused states and checks, ignores jobs without a dream, and sums cost", () => {
+        const summary = summarizeMemory([
+            job("held", { costUsd: 0.1 }),
+            job("failed"),
+            job("refused"),
+            job("applied", { checks: { refused: 2 }, costUsd: 0.2 }),
+            job("applied", { dreamId: null, costUsd: 5 }),
+        ]);
+        expect(summary.refused).toBe(4);
+        expect(summary.ran).toBe(1);
+        expect(summary.costUsd).toBeCloseTo(5.3);
+    });
+});
 
 describe("MoveInSummary", () => {
     it("shows the domains, agents, memory passes and cost, and the three next actions act", () => {
