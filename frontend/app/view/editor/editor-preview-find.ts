@@ -61,10 +61,10 @@ function onDocumentChange(el: HTMLElement, onChange: () => void): () => void {
 }
 
 /**
- * The find state of one Editor pane. `onClosed` is the keyboard going back to the document when the bar is closed
- * with Esc or its button.
+ * The find state of one Editor pane. Closing the bar with Esc or its button puts the keyboard back in the preview (its
+ * content element takes focus from code), also in the split view where the source is the other place it could go.
  */
-export function createPreviewFind(onClosed: () => void): PreviewFind {
+export function createPreviewFind(): PreviewFind {
     const [visible, setVisible] = createSignal(false);
     const [query, setQuery] = createSignal("");
     const [index, setIndex] = createSignal(-1);
@@ -149,7 +149,7 @@ export function createPreviewFind(onClosed: () => void): PreviewFind {
         close: (quiet) => {
             if (!visible()) return;
             setVisible(false);
-            if (!quiet) onClosed();
+            if (!quiet) content()?.focus({ preventScroll: true });
         },
         search: setQuery,
         next: () => step(1),

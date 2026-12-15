@@ -40,14 +40,15 @@ afterEach(() => {
 
 const textsOf = (name: string): string[] => [...(registry.get(name) ?? [])].map((r) => r.toString());
 
-function mount(html: string, onClosed: () => void = () => {}): { find: PreviewFind; content: HTMLElement } {
+function mount(html: string): { find: PreviewFind; content: HTMLElement } {
     const content = document.createElement("div");
+    content.tabIndex = -1;
     content.innerHTML = html;
     document.body.append(content);
     let find!: PreviewFind;
     createRoot((d) => {
         dispose = d;
-        find = createPreviewFind(onClosed);
+        find = createPreviewFind();
         find.setContent(content);
     });
     return { find, content };
@@ -133,9 +134,8 @@ describe("stepping", () => {
 });
 
 describe("closing", () => {
-    it("takes every highlight back, forgets the query and gives the keyboard back to the document", () => {
-        const onClosed = vi.fn();
-        const { find } = mount("<p>one one</p>", onClosed);
+    it("takes every highlight back, forgets the query and gives the keyboard back to the preview", () => {
+        const { find, content } = mount("<p>one one</p>");
         find.open();
         find.search("one");
         expect(textsOf(HIGHLIGHT_CURRENT)).toHaveLength(1);
@@ -143,18 +143,17 @@ describe("closing", () => {
         expect(find.visible()).toBe(false);
         expect(textsOf(HIGHLIGHT_CURRENT)).toEqual([]);
         expect(textsOf(HIGHLIGHT_ALL)).toEqual([]);
-        expect(onClosed).toHaveBeenCalledTimes(1);
+        expect(document.activeElement).toBe(content);
         // Opened again, it starts empty rather than showing the old words.
         find.open();
         expect(find.count()).toBe(0);
     });
 
     it("a quiet close, as when the preview goes away, leaves the keyboard alone", () => {
-        const onClosed = vi.fn();
-        const { find } = mount("<p>one</p>", onClosed);
+        const { find, content } = mount("<p>one</p>");
         find.open();
         find.close(true);
-        expect(onClosed).not.toHaveBeenCalled();
+        expect(document.activeElement).not.toBe(content);
     });
 
     it("takes the highlights back when the pane is disposed", () => {

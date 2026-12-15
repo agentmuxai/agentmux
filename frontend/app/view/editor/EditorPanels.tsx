@@ -178,7 +178,8 @@ export function EditorMarkdownPreview(props: { model: EditorViewModel; text: Acc
                     />
                 </div>
             </Show>
-            <div class="editor-preview-content" ref={(el) => find.setContent(el)}>
+            {/* tabindex -1: a click in the document puts the keyboard here, so Ctrl+F reaches the editor's keys. */}
+            <div class="editor-preview-content" tabindex="-1" ref={(el) => find.setContent(el)}>
                 <Markdown
                     textAtom={() => props.text()}
                     contentClass="editor-preview-markdown-content"

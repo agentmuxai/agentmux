@@ -105,8 +105,7 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     // an image or a PDF tab shows its own viewer (viewers/viewer-host.tsx).
     const showsText = (): boolean => model.activeViewer() === "text";
     const isMarkdown = (): boolean => showsText() && model.languageAtom() === "markdown";
-    // The preview's find puts the keyboard back in the document when it closes.
-    const shows: EditorShows = { showsText, isMarkdown, previewFind: createPreviewFind(() => focusEditorBody(model, cm, root, shows)) };
+    const shows: EditorShows = { showsText, isMarkdown, previewFind: createPreviewFind() };
 
     // The pane's tabs on the shared strip and keys (PLAN_EDITOR_ON_SHARED_DOC_TABS).
     const docTabs = editorDocTabs(model);
