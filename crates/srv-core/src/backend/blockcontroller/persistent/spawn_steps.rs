@@ -329,7 +329,7 @@ impl PersistentSubprocessController {
         // Now visible to `session_held_elsewhere` — a concurrent resume of
         // the same session may run its check.
         drop(launch.resume_claim.take());
-        self.health_monitor.note_spawned();
+        self.health_monitor.note_spawned_resuming(launch.spawn_args.iter().any(|a| a == "--resume"));
         self.publish_status();
         msg_rx
     }
