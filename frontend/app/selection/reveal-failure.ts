@@ -44,6 +44,11 @@ export function isWorkspaceClosedFailure(result: SelectionResult): boolean {
     return isFailure(result) && result.reason === "remote-failed" && result.detail === WORKSPACE_CLOSED;
 }
 
+/** The notice for a request that is still going on past the time it should take, naming what it waits for. */
+export function stillWaitingText(name: string, on: string): string {
+    return `Still opening ${name}: waiting for ${on}.`;
+}
+
 /** The reveals that ran out of time waiting for the page (its layout, its tab, its lookup): the window was slow, and
  *  nothing is wrong with the pane or its tab. */
 const SLOW_SHOW_REASONS = new Set(["layout-timeout", "tab-timeout", "resolve-timeout"]);

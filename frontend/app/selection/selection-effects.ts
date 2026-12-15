@@ -54,6 +54,10 @@ export interface SelectionDeps {
     flash(blockId: string): void;
     /** The quiet notice for a pane that could not be shown. */
     notify(intent: Intent, reason: string, detail?: string): void;
+    /** A request ran past its time waiting on `on`: it goes on, and the person is told. */
+    stillWaiting?(intent: Intent, on: string): void;
+    /** Whether the tab still lists the block: a block it no longer lists is gone, and there is nothing to wait for. */
+    stillListed?(tabId: string, blockId: string): boolean;
     setTimer(fn: () => void, ms: number): unknown;
     clearTimer(handle: unknown): void;
     now(): number;
@@ -113,14 +117,16 @@ export const ADOPT_AFTER_MS = 400;
  * One look, per call, at whether the tab's layout has the block. A pane the tab lists whose layout never gets a node
  * would only time out, so once it has been missing for `ADOPT_AFTER_MS` it is given one (once per wait).
  */
-function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string): () => boolean {
+function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string, end: (type: "layoutReady" | "blockGone") => void): () => boolean {
     const since = deps.now();
     let tried = false;
+    const ended = (type: "layoutReady" | "blockGone") => (end(type), true);
     return () => {
-        if (deps.layoutHas(tabId, blockId)) return true;
+        if (deps.layoutHas(tabId, blockId)) return ended("layoutReady");
+        if (deps.stillListed?.(tabId, blockId) === false) return ended("blockGone");
         if (tried || deps.now() - since < ADOPT_AFTER_MS) return false;
         tried = true;
-        return !!deps.adoptUnplaced?.(tabId, blockId) && deps.layoutHas(tabId, blockId);
+        return !!deps.adoptUnplaced?.(tabId, blockId) && deps.layoutHas(tabId, blockId) && ended("layoutReady");
     };
 }
 
@@ -213,11 +219,11 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 );
                 return;
             case "awaitLayout": {
-                const ready = layoutWatch(deps, effect.tabId, effect.blockId);
+                const ready = layoutWatch(deps, effect.tabId, effect.blockId, (type) => dispatch({ type, intentId: effect.intentId }));
                 const look = () => {
                     pollTimer = null;
                     if (liveIntent(state)?.id !== effect.intentId || state.kind !== "awaitingLayout") return;
-                    if (ready()) return void dispatch({ type: "layoutReady", intentId: effect.intentId });
+                    if (ready()) return;
                     pollTimer = deps.setTimer(look, LAYOUT_POLL_MS);
                 };
                 look();
@@ -260,11 +266,11 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 }, effect.ms);
                 return;
             case "flash":
-                deps.flash(effect.blockId);
-                return;
+                return void deps.flash(effect.blockId);
             case "notify":
-                deps.notify(effect.intent, effect.reason, effect.detail);
-                return;
+                return void deps.notify(effect.intent, effect.reason, effect.detail);
+            case "stillWaiting":
+                return void deps.stillWaiting?.(effect.intent, effect.on);
             case "finish": {
                 const done = waiting.get(effect.intentId);
                 waiting.delete(effect.intentId);
