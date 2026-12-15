@@ -35,6 +35,8 @@ pub(super) struct Effects {
     pub turn_clean: bool,
     /// What the session's context holds now (`session/contextUsage`): the tokens used and the window, when it has one.
     pub usage: Option<(u64, Option<u64>)>,
+    /// The model the session runs, as the host names it (`session/modelChanged`, and the model of each `session/tokenUsage`).
+    pub model: Option<String>,
     /// The host's answer to a `session/compact` srv sent, by the request's id.
     pub compaction: Option<(u64, CompactAnswer)>,
     /// A turn ended `authRequired`: the host's own words for it. The pane is signed out, whatever else says it is not.
@@ -301,6 +303,9 @@ impl MspSession {
             "session/contextUsage" if ours(params, &self.session_id) => {
                 let used = params.and_then(|p| p.get("usedTokens")).and_then(Value::as_u64);
                 fx.usage = used.map(|u| (u, params.and_then(|p| p.get("windowTokens")).and_then(Value::as_u64)));
+            }
+            "session/modelChanged" | "session/tokenUsage" if ours(params, &self.session_id) => {
+                fx.model = params.and_then(|p| p.get("modelId")).and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string);
             }
             "session/closed" if ours(params, &self.session_id) => {
                 // Unloaded while idle: the next message loads it again.

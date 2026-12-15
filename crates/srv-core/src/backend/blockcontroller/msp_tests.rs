@@ -500,6 +500,20 @@ fn the_context_usage_of_the_open_session_is_the_reading() {
     assert_eq!(on_usage(&mut s, "child", 5_000, Some(256_000)).usage, None, "another session's size is not this agent's");
 }
 
+/// The model the open session runs, from `session/modelChanged` and the usage of each model call, is the agent's model;
+/// another session's (a subagent's) is not.
+#[test]
+fn the_model_of_the_open_session_is_the_agents_model() {
+    let mut s = opened(None);
+    let on = |s: &mut MspSession, method: &str, session: &str, model: Value| {
+        s.on_message(&json!({"jsonrpc": "2.0", "method": method, "params": {"sessionId": session, "modelId": model}}))
+    };
+    assert_eq!(on(&mut s, "session/modelChanged", "s1", json!("muse-wonder-1.0")).model.as_deref(), Some("muse-wonder-1.0"));
+    assert_eq!(on(&mut s, "session/tokenUsage", "s1", json!("muse-ember-1.1")).model.as_deref(), Some("muse-ember-1.1"));
+    assert_eq!(on(&mut s, "session/tokenUsage", "s1", Value::Null).model, None, "a usage record of no model says nothing");
+    assert_eq!(on(&mut s, "session/modelChanged", "child", json!("other")).model, None, "another session's model is not this agent's");
+}
+
 /// A turn that completed holds the turn-end hint; one that failed or was cancelled does not, and neither does a turn
 /// that ends while another is still running.
 #[test]

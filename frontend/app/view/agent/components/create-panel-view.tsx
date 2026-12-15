@@ -8,6 +8,7 @@ import { createEffect, For, Match, on, Show, Switch, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { AgentCreateForm } from "./AgentCreateForm";
 import { FreeStartGuide } from "./FreeStartGuide";
+import { MuseSandboxNotice } from "./MuseSandboxNotice";
 import type { InstallStep } from "./create-panel-install";
 import type { FreeGuide } from "./create-panel-guide";
 import { keepInView, NpmInstall, VendorInstall } from "./create-panel-install-view";
@@ -65,9 +66,14 @@ function CreateStep(props: { p: PanelParts }): JSX.Element {
                 // A provider with a free sign-in route, for someone with no
                 // account for it yet: the link to sign up, then the steps. It
                 // goes last, directly above Cancel and Create, for every harness.
-                <Show when={free.showFreeGuide()}>
-                    <FreeStartGuide provider={s.providerId() ?? panelProps.template.provider} name={s.name()} />
-                </Show>
+                <>
+                    <Show when={(s.providerId() ?? panelProps.template.provider) === "muse"}>
+                        <MuseSandboxNotice />
+                    </Show>
+                    <Show when={free.showFreeGuide()}>
+                        <FreeStartGuide provider={s.providerId() ?? panelProps.template.provider} name={s.name()} />
+                    </Show>
+                </>
             )}
         />
     );
