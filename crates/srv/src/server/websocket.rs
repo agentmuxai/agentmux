@@ -1488,6 +1488,26 @@ mod egress_stall_tests {
         assert!(started.elapsed() >= EGRESS_WRITE_STALL, "the bound fired early");
     }
 
+    // A sink the peer reads: every write completes. Same hand-rolled shape as `NeverAccepts`, so the
+    // test needs no `futures-util` feature beyond the crate's own.
+    struct AlwaysAccepts;
+
+    impl futures_util::Sink<Message> for AlwaysAccepts {
+        type Error = Infallible;
+        fn poll_ready(self: std::pin::Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn start_send(self: std::pin::Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn poll_flush(self: std::pin::Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: std::pin::Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
     #[tokio::test]
     async fn a_stalled_send_is_tracked_by_the_window_liveness_it_belongs_to() {
         let liveness = super::super::ws_stall::WindowLiveness::for_test(
@@ -1514,7 +1534,7 @@ mod egress_stall_tests {
         assert_eq!(report.reason, super::super::ws_stall::StallReason::WriteStalled);
 
         // A write the peer accepts clears the mark: a healthy connection is not reported.
-        let mut healthy = futures_util::sink::drain::<Message>();
+        let mut healthy = AlwaysAccepts;
         assert!(send_message(&mut healthy, Message::Text(String::from("ok").into()), "conn-reads", Some(&liveness)).await);
         assert_eq!(liveness.poll_for_test(agentmux_common::time::now_ms_u64()), None);
     }
