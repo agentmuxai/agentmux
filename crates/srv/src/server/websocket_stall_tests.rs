@@ -10,8 +10,8 @@ use std::task::{Context, Poll};
 use axum::extract::ws::Message;
 use futures_util::Sink;
 
-use super::websocket::{send_message, EGRESS_WRITE_STALL};
-use super::ws_stall::{StallPolicy, StallReason, WindowLiveness};
+use super::{send_message, EGRESS_WRITE_STALL};
+use crate::server::ws_stall::{StallPolicy, StallReason, WindowLiveness};
 
 /// A sink that never accepts anything: what a client that stopped reading looks like to a write.
 struct NeverAccepts;

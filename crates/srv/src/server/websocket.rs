@@ -34,10 +34,10 @@ pub(super) use super::ws_register::register_handlers;
 /// re-syncs, so ending the connection loses nothing; before this bound one such window held its
 /// connection (and its lanes) for hours.
 #[cfg(not(test))]
-pub(super) const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// Five hundred milliseconds: a test socket that stops reading must not keep the suite waiting.
 #[cfg(test)]
-pub(super) const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_millis(500);
+const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Send one frame, ending the connection when the peer has not accepted it within
 /// [`EGRESS_WRITE_STALL`]. `true` means it was written. Generic so a test can drive it with a sink
