@@ -621,6 +621,55 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("undone");
     });
 
+    it("shows the changed files when applying a pass reports stale, and keeps the action available", async () => {
+        const job = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 2,
+            missingSessions: 0,
+            estimate: { sessions: 2, sessionsFound: 2, messages: 8, trustedBytes: 12000, tokens: 4000, passes: 1, costLowUsd: null, costHighUsd: null },
+            dreamId: "d-9",
+            state: "ready",
+            holdReason: "",
+            error: "",
+            model: "claude-sonnet-5-5",
+            inputTokens: 100,
+            outputTokens: 20,
+            costUsd: null,
+            capsHit: [],
+            ops: [{ op: "add", file: "notes.md", reason: "a standing preference", flags: [], applied: false }],
+            checks: { approved: 1, refused: 0, unchecked: 0 },
+            reason: null,
+            canRun: false,
+            canApply: true,
+            canRevert: false,
+        };
+        const dreaming = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [job] };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming }
+                : u.endsWith("/api/v1/move-in/dream/action")
+                  ? { ok: false, error: "files changed since the pass read them: notes.md", stale: ["notes.md"] }
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Apply pass" }));
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("files changed since the pass read them: notes.md");
+        // Nothing was applied, so the same action is still offered for the retry.
+        expect(getByRole("button", { name: "Apply pass" })).toBeTruthy();
+    });
+
     it("registers as a native pane tab with its label and icon", () => {
         expect(moveInPaneTab.view).toBe("move-in");
         expect(moveInPaneTab.label).toBe("Bring your history in");
