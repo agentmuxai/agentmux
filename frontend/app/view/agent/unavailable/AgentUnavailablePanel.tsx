@@ -7,8 +7,8 @@
  * Presentational: it draws the resolved `AgentUnavailableView` and calls the handlers in its actions.
  * The one decision it makes is layout: the title and sentence read as one block with the close at its top right, and
  * the actions sit on one row under it, the primary first. A wide pane shows every secondary on that row, a medium one
- * keeps two labelled secondaries, and a narrow or very narrow one keeps the primary and folds the rest into "More". The
- * width is measured on the pane's own box, so it follows pane zoom exactly and the tiers are the spec's pane widths.
+ * keeps one labelled secondary, and a narrow or very narrow one keeps the primary and folds the rest into "More". The
+ * width is measured on the pane's own box, so it follows the zoom it is drawn at (the pane's and the chrome's) and the tiers are the spec's pane widths.
  *
  * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
  */
