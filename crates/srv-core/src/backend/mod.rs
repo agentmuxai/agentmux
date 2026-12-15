@@ -10,6 +10,7 @@ pub mod session_snapshot;
 pub mod agent_grants;
 pub mod json_keep;
 pub mod agent_line;
+pub mod agent_retire_rules;
 pub mod agent_seat;
 pub mod agent_availability;
 pub mod agent_status;
