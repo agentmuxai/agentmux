@@ -5,11 +5,10 @@
 // MuxObjectStore — migrated to SolidJS signals.
 
 import { onMuxEvent } from "@/app/store/mps";
-import { authHeaders } from "./auth-headers";
+import { fetchService } from "./window-credential";
 import { WpsEvent } from "@/app/store/mps-events";
 import { noteJsonAnswer } from "@/perf/json-continuations";
 import { getWebServerEndpoint, isWebServerEndpointSet } from "@/util/endpoints";
-import { fetch } from "@/util/fetchutil";
 import { retryTransient } from "@/util/transient-network";
 import { type SignalAtom, fireAndForget } from "@/util/util";
 import { batch, createSignal, getOwner, onCleanup } from "solid-js";
@@ -146,13 +145,11 @@ function callBackendService(service: string, method: string, args: any[], noUICo
     usp.set("method", method);
 
     // Audit C3: the `?authkey=` query-string fallback was removed on
-    // every HTTP route. Use the X-AuthKey header instead.
-    const headers = authHeaders({ "Content-Type": "application/json" });
-
+    // every HTTP route. The service route is the window's: it is shown the window credential in the X-AuthKey header.
     const url = getWebServerEndpoint() + "/agentmux/service?" + usp.toString();
-    const fetchPromise = fetch(url, {
+    const fetchPromise = fetchService(url, {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(muxCall),
     });
     return fetchPromise

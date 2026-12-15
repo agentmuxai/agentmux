@@ -12,9 +12,9 @@
 //! - A **ticket** opens one `/ws` connection: the window asks for one on the service route (`IssueWsTicket`) and its socket's URL
 //!   carries the ticket alone. A ticket is used once and expires a few seconds after it is issued.
 //!
-//! None of them is placed in an environment or a file, and neither credential is in a URL. In this step each credential is admitted
-//! exactly as the instance key is on the one route it is for, and the instance key is still admitted there: no client is refused
-//! anything it could do before.
+//! None of them is placed in an environment or a file, and neither credential is in a URL. Step 1 admitted each credential on the one
+//! route it is for, with the instance key still admitted there. Step 2 (`channel_policy`) refuses the instance key on both routes,
+//! except for what its holders still need.
 
 use crate::backend::service::{WebCallType, WebReturnType};
 use agentmux_common::secret_eq::secret_eq;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 /// What the launcher puts in srv's environment for its notification client's credential.
 const CLIENT_KEY_VAR: &str = "AGENTMUX_CLIENT_KEY";
 /// The route the window credential is admitted on.
-const SERVICE_ROUTE: &str = "/agentmux/service";
+pub(crate) const SERVICE_ROUTE: &str = "/agentmux/service";
 /// The route the client credential is admitted on.
 const SOCKET_ROUTE: &str = "/ws";
 
@@ -38,6 +38,10 @@ const MAX_TICKETS: usize = 64;
 pub(crate) enum Credential {
     Window,
     Client,
+    /// The host's registration secret, on the service route (`channel_policy`).
+    Host,
+    /// The instance key, which an agent's environment carries; `channel_policy` decides what it reaches.
+    Instance,
 }
 
 struct Credentials {
