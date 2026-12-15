@@ -1320,6 +1320,12 @@
           "description": "Where a Dreams pass's model call goes. \"cli\": the sign-in of the agent whose memory it reads. \"bedrock\": AgentMux's private cloud route.",
           "x-section": "Agents"
         },
+        "dreams:history": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let Dreams also read an agent's finished conversations and write what they show (decisions, outcomes, open questions, facts) into a separate history layer, never into the memory notes. Needs Dreams on and AgentMux's private cloud route; the conversation text is sent only to that route, with secrets removed. Off by default.",
+          "x-section": "Agents"
+        },
         "dreams:checkmodel": {
           "type": "string",
           "default": "openai.gpt-oss-120b-1:0",

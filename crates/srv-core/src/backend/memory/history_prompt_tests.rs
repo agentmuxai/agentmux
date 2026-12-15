@@ -78,3 +78,13 @@ fn an_input_cap_the_instructions_fill_or_a_message_that_alone_does_not_fit_is_re
     let caps = Caps { max_input_tokens: head + 50, ..Caps::default() };
     assert_eq!(build(&input(&big, &[]), &caps).unwrap_err(), Refused::NothingFits);
 }
+
+#[test]
+fn a_secret_in_a_message_is_scrubbed_from_the_prompt_and_from_what_the_link_check_reads() {
+    let secret = concat!("sk-ant", "-api03-SECRETSECRETSECRET");
+    let lines = [line(0, label::PERSON, &format!("use this key {secret} for the nightly pass please"))];
+    let built = build(&input(&lines, &[]), &Caps::default()).unwrap();
+    assert!(!built.prompt.contains(secret), "{}", built.prompt);
+    assert!(!built.carried[0].text.contains(secret), "the carried line is what a quote is checked against");
+    assert!(built.carried[0].text.contains("for the nightly pass please"), "the rest of the message is kept");
+}

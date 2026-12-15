@@ -650,6 +650,12 @@
     // reads. "bedrock": AgentMux's private cloud route.
     // "dreams:route": "cli",
 
+    // Let Dreams also read an agent's finished conversations and write what they show
+    // (decisions, outcomes, open questions, facts) into a separate history layer, never into
+    // the memory notes. Needs Dreams on and AgentMux's private cloud route; the conversation
+    // text is sent only to that route, with secrets removed. Off by default.
+    // "dreams:history": false,
+
     // The model that checks a Dreams pass, on the private cloud route. It must be from another
     // maker than the model that proposed the pass, or the pass is held.
     // "dreams:checkmodel": "openai.gpt-oss-120b-1:0",
