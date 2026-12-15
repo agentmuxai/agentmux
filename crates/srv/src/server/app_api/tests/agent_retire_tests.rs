@@ -38,8 +38,16 @@ async fn call(state: &AppState, caller: Option<&AgentDefinition>, body: Value) -
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// Hidden as the lists see it: the channel's row and the shared record the lists overlay on it must both say so.
 fn hidden(state: &AppState, who: &AgentDefinition) -> bool {
-    state.mstore.agent_def_get(&who.id).unwrap().unwrap().user_hidden == 1
+    let row = state.mstore.agent_def_get(&who.id).unwrap().unwrap().user_hidden == 1;
+    let listed = state.mstore.agent_def_list().unwrap().into_iter().find(|d| d.id == who.id).unwrap().user_hidden == 1;
+    let shared = state.mstore.shared_def_registry().and_then(|reg| reg.get(&who.id).ok().flatten()).map(|r| r.data.user_hidden == 1);
+    assert_eq!(row, listed, "the channel's row and the list agree");
+    if let Some(shared) = shared {
+        assert_eq!(shared, listed, "the shared record and the list agree");
+    }
+    listed
 }
 
 #[test]
@@ -124,6 +132,7 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     assert_eq!(execute_due(&state, out.path(), now).await, 1);
 
     assert!(hidden(&state, &lost), "it is in no list now");
+    assert!(state.mstore.agent_handover_get(&lost.id).unwrap().is_none(), "the fence it raised is down again");
     let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
     assert_eq!(row.state, record::state::RETIRED);
     assert_eq!(row.retired_by, "Lead");

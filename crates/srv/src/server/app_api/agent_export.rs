@@ -245,7 +245,7 @@ pub(super) async fn write_archive_file(
 /// A move by file marks the agent handed over first, then stops it through the normal stop path, so nothing can start it or
 /// reach a live process between the stop and the file, and nothing writes to its conversation after the file is made.
 /// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
-async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
+pub(super) async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
     refuse_if_shutdown_unconfirmable(state, target)?;
     let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
     if prior.as_ref().is_some_and(|m| m.state == crate::registry::Handover::MOVED) {

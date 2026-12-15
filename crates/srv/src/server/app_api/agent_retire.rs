@@ -174,8 +174,8 @@ pub(crate) fn facts_of(state: &AppState, defs: &[AgentDefinition], now_ms: i64) 
         .map(|d| {
             let seat = seats.get(&d.id);
             // A question about its tasks that cannot be answered counts as "holds one": nothing is retired on a guess.
-            let holds_task = state.id_store.work_queue_claimed_by(&d.slug, &d.id).map(|c| !c.is_empty()).unwrap_or(true)
-                || state.id_store.work_board_waiting_for(&d.slug, &d.id, 1, now_ms).map(|w| !w.is_empty()).unwrap_or(true);
+            let holds_task = state.work_store.work_queue_claimed_by(&d.slug, &d.id).map(|c| !c.is_empty()).unwrap_or(true)
+                || state.work_store.work_board_waiting_for(&d.slug, &d.id, 1, now_ms).map(|w| !w.is_empty()).unwrap_or(true);
             let idle_since = last_active.get(&d.id).copied().unwrap_or(0).max(d.updated_at).max(d.created_at);
             let facts = Facts {
                 running: running.contains(&d.id),
@@ -266,31 +266,50 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
     if facts.holds_task || facts.is_lead || facts.is_super || !facts.user_owned || (facts.running && by_rule) {
         return keep("AgentMux: it is needed again");
     }
-    if facts.running {
-        let actor = Actor::system("retirement");
-        super::agent_export::refuse_if_shutdown_unconfirmable(state, &def).map_err(|r| r.message)?;
-        super::agent_export::quiesce(state, &actor, &def).await.map_err(|r| r.message)?;
-    }
+    // The fence goes up before anything is read for the archive and stays until the agent is hidden: a start mark on its shared
+    // definition that every channel's admission gate honours, the stop of a running agent, and the host-wide check that no other
+    // AgentMux on this computer is running it (the same steps a move by file takes). A start cannot slip in between the archive
+    // and the hiding, and an agent running in another channel is not retired under its feet.
+    let _one_at_a_time = super::agent_export::claim_hand_over(&def).map_err(|r| r.message)?;
+    let actor = Actor::system("retirement");
+    let prior = super::agent_export::raise_fence(state, &actor, &def).await.map_err(|r| r.message)?;
+    let done = archive_and_hide(state, dir, r, &def, now_ms).await;
+    // The mark it had before goes back, whether or not the retirement happened: a hidden agent is kept from starting by being
+    // hidden, and one that was not retired is as it was.
+    let _ = state.mstore.agent_handover_set(&def.id, prior.as_ref());
+    done
+}
+
+/// With the fence up: the archive, then the hiding, then the record.
+async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<bool, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}-{now_ms}.abf", def.slug));
-    let (report, _bytes) = super::agent_export::write_archive_file(state, &def, &file, (true, true, true)).await.map_err(|r| r.message)?;
+    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true)).await.map_err(|r| r.message)?;
     let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
     let by = if r.accelerated_by.is_empty() { r.proposed_by.clone() } else { r.accelerated_by.clone() };
-    state.mstore.instance_set_hidden(&def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;
+    set_hidden(state, &def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;
     let place = file.to_string_lossy().replace('\\', "/");
     if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &[], now_ms).map_err(|e| e.to_string())? {
         // Kept while the archive was being written: it shows again.
-        let _ = state.mstore.instance_set_hidden(&def.id, false);
+        let _ = set_hidden(state, &def.id, false);
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Hides or shows the agent everywhere the lists read it: the channel's own row and its instance records (`instance_set_hidden`, the
+/// "Forget agent" step) and the shared definition record, which the lists overlay on the row.
+fn set_hidden(state: &AppState, id: &str, hidden: bool) -> Result<(), String> {
+    state.mstore.instance_set_hidden(id, hidden).map_err(|e| e.to_string())?;
+    state.mstore.agent_user_hidden_set(id, hidden).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn restore(state: &AppState, def: &AgentDefinition, by: &str, now_ms: i64) -> Result<Value, Refusal> {
     let Some(latest) = state.id_store.retirement_latest(&def.id).map_err(internal)?.filter(|r| r.state == record::state::RETIRED) else {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is not retired", def.name)));
     };
-    state.mstore.instance_set_hidden(&def.id, false).map_err(internal)?;
+    set_hidden(state, &def.id, false).map_err(internal)?;
     let back = state.id_store.retirement_restored(&def.id, by, now_ms).map_err(internal)?;
     Ok(json!({ "restored": true, "retirement": back.unwrap_or(latest), "note": "it is in My Agents again; its archive stays where it was written" }))
 }
