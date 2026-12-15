@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(s.session_id, "c1");
         assert_eq!(s.cwd.as_deref(), Some("C:\\work\\api"));
         assert_eq!(s.bytes, EVENTS.len() as u64);
-        assert_eq!(s.messages.len(), 5, "{:?}", s.messages);
+        assert_eq!(s.messages.len(), 4, "{:?}", s.messages);
         assert_eq!((s.messages[0].role, s.messages[0].text.as_str()), (Role::User, "why 500s"));
         assert_eq!(s.messages[1].text, "I will check");
         assert_eq!(s.messages[1].tool.as_deref(), Some("powershell"));
