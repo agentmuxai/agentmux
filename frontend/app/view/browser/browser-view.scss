@@ -422,9 +422,11 @@ $browser-nav-stack-below: 388px;
         }
     }
 
+    // A long address or sentence breaks inside the card instead of running past its edge (a 260 px pane).
     .browser-attention-target {
         font-size: var(--text-sm);
         color: var(--secondary-text-color);
+        overflow-wrap: anywhere;
     }
 
     // A page's own dialog text: quoted, as text, apart from AgentMux's words.
@@ -454,6 +456,14 @@ $browser-nav-stack-below: 388px;
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
+
+        // A long label ("Always for Korp on this site") wraps inside its button instead of being cut at the card's edge.
+        > button {
+            box-sizing: border-box;
+            max-width: 100%;
+            white-space: normal;
+            text-align: center;
+        }
     }
 
     // The person answered: the banner is fading out (opacity, on the compositor) and takes no more clicks; once it has
