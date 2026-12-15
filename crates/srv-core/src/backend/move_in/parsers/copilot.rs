@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::backend::move_in::session::Session;
+use super::Parsed;
 
 pub fn session_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -19,6 +19,6 @@ pub fn session_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn parse(_dir: &Path) -> Result<Vec<Session>, String> {
+pub fn parse(_dir: &Path) -> Result<Parsed, String> {
     Err("the session format is not pinned for this build".to_string())
 }

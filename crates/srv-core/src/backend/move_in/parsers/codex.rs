@@ -9,17 +9,17 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{blank, for_each_record, ms_of, push, session_id_of, text_of};
+use super::{blank, for_each_record, ms_of, push, session_id_of, text_of, Parsed};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
-pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
+pub fn parse(path: &Path) -> Result<Parsed, String> {
     let mut session = blank(Tool::Codex, path, session_id_of(Tool::Codex, path));
-    for_each_record(path, &mut |record| read(&mut session, &record))?;
+    let stats = for_each_record(path, &mut |record| read(&mut session, &record))?;
     if session.messages.is_empty() {
-        return Err("no messages in this rollout".to_string());
+        return Err(stats.error.unwrap_or_else(|| "no messages in this rollout".to_string()));
     }
-    Ok(vec![session])
+    Ok(Parsed { sessions: vec![session], warnings: stats.report(path).into_iter().collect() })
 }
 
 /// One record: the session's identity and folder, a message, or a tool call or result.
@@ -88,7 +88,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rollout-2026-03-08T09-00-00-c0ffee.jsonl");
         std::fs::write(&path, ROLLOUT).unwrap();
-        let s = &parse(&path).unwrap()[0];
+        let parsed = parse(&path).unwrap();
+        assert!(parsed.warnings.is_empty());
+        let s = &parsed.sessions[0];
         assert_eq!(s.session_id, "c0ffee");
         assert_eq!(s.cwd.as_deref(), Some("/w/api"));
         assert_eq!(s.messages.len(), 4, "{:?}", s.messages);
@@ -105,6 +107,22 @@ mod tests {
         let mut encoder = zstd::stream::write::Encoder::new(file, 3).unwrap();
         std::io::Write::write_all(&mut encoder, ROLLOUT.as_bytes()).unwrap();
         encoder.finish().unwrap();
-        assert_eq!(parse(&path).unwrap()[0].messages.len(), 4);
+        assert_eq!(parse(&path).unwrap().sessions[0].messages.len(), 4);
+    }
+
+    #[test]
+    fn a_truncated_last_line_keeps_the_complete_records_and_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout-truncated.jsonl");
+        let truncated = r#"{"timestamp":"2026-03-08T09:00:08.000Z","type":"response_item","payload":{"type":"message""#;
+        std::fs::write(&path, format!("{ROLLOUT}{truncated}")).unwrap();
+        let parsed = parse(&path).unwrap();
+        let s = &parsed.sessions[0];
+        assert_eq!(s.session_id, "c0ffee", "the complete session_meta record still names the session");
+        assert_eq!(s.messages.len(), 4, "every complete record is kept");
+        let warning = &parsed.warnings[0];
+        assert_eq!((warning.parsed, warning.skipped, warning.partial), (7, 1, true));
+        assert_eq!(warning.offsets, vec![ROLLOUT.len() as u64]);
+        assert_eq!(warning.error, None);
     }
 }
