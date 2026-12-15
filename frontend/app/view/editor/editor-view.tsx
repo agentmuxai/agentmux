@@ -39,6 +39,7 @@ import type { EditorViewModel } from "./editor-model";
 import { tip } from "@/app/element/tip";
 import type { LspState } from "./lsp/lsp-client";
 import type { CmHandle } from "./editor-cm-handle";
+import { createPreviewFind } from "./editor-preview-find";
 import { CodeMirrorSession } from "./editor-codemirror";
 import {
     createNameBoxes,
@@ -104,7 +105,8 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     // an image or a PDF tab shows its own viewer (viewers/viewer-host.tsx).
     const showsText = (): boolean => model.activeViewer() === "text";
     const isMarkdown = (): boolean => showsText() && model.languageAtom() === "markdown";
-    const shows: EditorShows = { showsText, isMarkdown };
+    // The preview's find puts the keyboard back in the document when it closes.
+    const shows: EditorShows = { showsText, isMarkdown, previewFind: createPreviewFind(() => focusEditorBody(model, cm, root, shows)) };
 
     // The pane's tabs on the shared strip and keys (PLAN_EDITOR_ON_SHARED_DOC_TABS).
     const docTabs = editorDocTabs(model);
@@ -446,7 +448,7 @@ function EditorBody(props: {
                     />
                 </Show>
                 <Show when={isMarkdown() && model.editorMode() !== "source"}>
-                    <EditorMarkdownPreview model={model} text={props.liveDoc} />
+                    <EditorMarkdownPreview model={model} text={props.liveDoc} find={props.shows.previewFind} />
                 </Show>
             </div>
         </Show>

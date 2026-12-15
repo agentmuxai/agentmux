@@ -13,6 +13,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { isMacOS } from "@/util/platformutil";
 
 const h = vi.hoisted(() => ({
     files: new Map<string, string>(),
@@ -164,6 +165,33 @@ describe("a Markdown file", () => {
         expect(q(v.container, ".editor-preview-pane")).toBeNull();
         expect(q(v.container, ".editor-preview-divider")).toBeNull();
         expect((q(v.container, ".editor-codemirror") as HTMLElement).style.display).toBe("");
+    });
+
+    it("opens a find bar over the preview with Ctrl+F, counts the words in it and closes with Esc", async () => {
+        // jsdom has no layout, so no scrollIntoView.
+        Element.prototype.scrollIntoView = () => {};
+        const v = await mountWith("/home/u/notes.md");
+        const pane = q(v.container, ".editor-preview-pane")!;
+        expect(q(pane, ".editor-preview-find")).toBeNull();
+        fireEvent.keyDown(q(v.container, ".editor-view")!, { key: "f", code: "KeyF", ctrlKey: !isMacOS(), metaKey: isMacOS() });
+        const input = q(pane, ".editor-preview-find .agent-search-input") as HTMLInputElement;
+        expect(input).not.toBeNull();
+        input.value = "te";
+        fireEvent.input(input);
+        // "Notes" and "text".
+        expect(q(pane, ".agent-search-counter")!.textContent).toBe("1 of 2");
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(q(pane, ".agent-search-counter")!.textContent).toBe("2 of 2");
+        fireEvent.keyDown(input, { key: "Escape" });
+        expect(q(pane, ".editor-preview-find")).toBeNull();
+    });
+
+    it("has no find bar in the source view, where the code editor's own find stays", async () => {
+        const v = await mountWith("/home/u/notes.md");
+        v.model.setEditorMode("source");
+        await settle();
+        fireEvent.keyDown(q(v.container, ".editor-view")!, { key: "f", code: "KeyF", ctrlKey: !isMacOS(), metaKey: isMacOS() });
+        expect(q(v.container, ".editor-preview-find")).toBeNull();
     });
 
     it("has no mode toolbar for code", async () => {
