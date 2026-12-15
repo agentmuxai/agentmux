@@ -139,6 +139,19 @@ impl Detector {
     }
 }
 
+/// A write in flight. Dropping it clears the mark, so a send future cancelled while pending (a
+/// dropped `select!` branch, an aborted task) cannot leave the watchdog reporting a write that is
+/// no longer happening.
+pub(crate) struct WriteInFlight<'a> {
+    liveness: &'a WindowLiveness,
+}
+
+impl Drop for WriteInFlight<'_> {
+    fn drop(&mut self) {
+        self.liveness.write_finished();
+    }
+}
+
 /// The shared liveness of one window connection: the WebSocket loop notes pings
 /// and writes; the watchdog task polls.
 #[derive(Debug)]
@@ -169,8 +182,11 @@ impl WindowLiveness {
         self.lock().note_ping(now_ms);
     }
 
-    pub(crate) fn write_started(&self, now_ms: u64) {
+    /// Mark a write in flight until the returned guard drops. The guard makes `write_finished`
+    /// run on every exit from the send: completion, timeout, or the future being dropped.
+    pub(crate) fn write_started(&self, now_ms: u64) -> WriteInFlight<'_> {
         self.lock().write_started(now_ms);
+        WriteInFlight { liveness: self }
     }
 
     pub(crate) fn write_finished(&self) {

@@ -57,9 +57,7 @@ async fn send_message<S>(
 where
     S: futures_util::Sink<Message> + Unpin,
 {
-    if let Some(l) = liveness {
-        l.write_started(agentmux_common::time::now_ms_u64());
-    }
+    let _write = liveness.map(|l| l.write_started(agentmux_common::time::now_ms_u64()));
     let sent = match tokio::time::timeout(EGRESS_WRITE_STALL, socket.send(msg)).await {
         Ok(result) => result.is_ok(),
         Err(_) => {
@@ -71,9 +69,8 @@ where
             false
         }
     };
-    if let Some(l) = liveness {
-        l.write_finished();
-    }
+    // `_write` drops here, clearing the in-flight mark; it also drops if the caller cancels the
+    // send future while it is pending.
     sent
 }
 
@@ -1519,23 +1516,44 @@ mod egress_stall_tests {
                 report_every_ms: 1,
             },
         );
-        // Cancel the send while it is stuck in the peer's unread socket (the production path is the
-        // 60 s bound; here the outer timeout just stops waiting). The write was started at the
-        // shared boundary, so the watchdog can still see it.
+        // A write in flight is tracked, so the watchdog sees a peer that stopped reading.
         let mut sink = NeverAccepts;
         let _ = tokio::time::timeout(
             std::time::Duration::from_millis(10),
             send_message(&mut sink, Message::Pong(Vec::new().into()), "conn-stalled-pong", Some(&liveness)),
         )
         .await;
-        let report = liveness
-            .poll_for_test(agentmux_common::time::now_ms_u64())
-            .expect("an unfinished write is in flight");
+        // The timeout dropped the send future while the write was pending (a cancelled `select!`
+        // branch, an aborted task). The guard must have cleared the mark: a write that is no longer
+        // happening is not a stalled write.
+        assert_eq!(liveness.poll_for_test(agentmux_common::time::now_ms_u64()), None);
+
+        // And while a send is genuinely in flight, the watchdog sees it.
+        let liveness = std::sync::Arc::new(liveness);
+        let in_flight = liveness.clone();
+        let mut sink = NeverAccepts;
+        let task = tokio::spawn(async move {
+            send_message(&mut sink, Message::Pong(Vec::new().into()), "conn-stalled-pong", Some(in_flight.as_ref())).await
+        });
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished(), "the peer never accepts the pong");
+        let mut report = None;
+        for _ in 0..100 {
+            if let Some(found) = liveness.poll_for_test(agentmux_common::time::now_ms_u64()) {
+                report = Some(found);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let report = report.expect("an unfinished write is in flight");
         assert_eq!(report.reason, super::super::ws_stall::StallReason::WriteStalled);
+        // The task was still in the write when the test saw it; stop it, as a dropped `select!`
+        // branch stops its send.
+        task.abort();
 
         // A write the peer accepts clears the mark: a healthy connection is not reported.
         let mut healthy = AlwaysAccepts;
-        assert!(send_message(&mut healthy, Message::Text(String::from("ok").into()), "conn-reads", Some(&liveness)).await);
+        assert!(send_message(&mut healthy, Message::Text(String::from("ok").into()), "conn-reads", Some(liveness.as_ref())).await);
         assert_eq!(liveness.poll_for_test(agentmux_common::time::now_ms_u64()), None);
     }
 }
