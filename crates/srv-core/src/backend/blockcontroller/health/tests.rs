@@ -411,6 +411,47 @@ fn a_passs_cost_is_the_rise_in_the_sessions_total() {
     assert!((t.ledger().unwrap().cost_usd - 0.25).abs() < 1e-9);
 }
 
+/// A process that resumed a session gets that session's spend back with it, so its first `total_cost_usd` is the
+/// history plus the pass (a job woken from a stopped agent read the pane's $73 history as one run's cost). That
+/// first total is the baseline and the pass counts as costing nothing known; later passes are the rise.
+#[test]
+fn the_first_total_of_a_resumed_session_is_history_not_a_passs_cost() {
+    let (t, _, _) = ledger_tracker();
+    let pass = |total: f64| PassStats { output_tokens: 10, cost_usd: total, steps: 1, duration_api_ms: 1 };
+    t.note_spawned_resuming(true);
+    t.mark_turn_active_from(Some(user("a")));
+    t.end_pass(Some(pass(73.78)));
+    let first = t.ledger().unwrap();
+    assert!(first.cost_usd.abs() < 1e-9, "history is not this pass's cost: {}", first.cost_usd);
+    t.mark_turn_active_from(Some(user("b")));
+    t.end_pass(Some(pass(74.30)));
+    assert!((t.ledger().unwrap().cost_usd - 0.52).abs() < 1e-9, "the next pass is the rise over the baseline");
+}
+
+/// A fresh session's first total is all its own, and so is a process started after the one that resumed.
+#[test]
+fn a_fresh_sessions_first_total_is_its_cost() {
+    let (t, _, _) = ledger_tracker();
+    let pass = |total: f64| PassStats { output_tokens: 10, cost_usd: total, steps: 1, duration_api_ms: 1 };
+    t.note_spawned_resuming(false);
+    t.mark_turn_active_from(Some(user("a")));
+    t.end_pass(Some(pass(0.47)));
+    assert!((t.ledger().unwrap().cost_usd - 0.47).abs() < 1e-9);
+    // A resume whose first frame carries no total (the persistent reader sends such a frame as a total of 0, and a
+    // result with none as no stats) leaves the wait in place for the first frame that does.
+    t.note_spawned_resuming(true);
+    t.mark_turn_active_from(Some(user("b")));
+    t.end_pass(Some(pass(0.0)));
+    t.mark_turn_active_from(Some(user("c")));
+    t.end_pass(None);
+    t.mark_turn_active_from(Some(user("d")));
+    t.end_pass(Some(pass(5.0)));
+    assert!(t.ledger().unwrap().cost_usd.abs() < 1e-9, "the first real total is history even after frames without one");
+    t.mark_turn_active_from(Some(user("e")));
+    t.end_pass(Some(pass(5.4)));
+    assert!((t.ledger().unwrap().cost_usd - 0.4).abs() < 1e-9);
+}
+
 /// A pass's figures belong to its own turn, even when input that opens a
 /// new turn arrives right after its `result` (#4492).
 #[test]
@@ -790,6 +831,7 @@ fn a_task_that_lost_the_race_is_not_credited_to_a_later_continuation() {
 fn a_cli_pass_with_no_task_has_no_trigger() {
     let mut inner = TurnActivityTrackerInner {
         session_cost_usd: 0.0,
+        baseline_pending: false,
         active_turn: true,
         exit_code: None,
         provenance: None,
