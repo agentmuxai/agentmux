@@ -36,8 +36,8 @@ fn the_local_day_starts_at_or_before_the_time_and_within_a_day_of_it() {
     assert_eq!(local_time(start - 1).day, local_time(NOW).day - 1, "and the moment before it is in the day before");
 }
 
-#[test]
-fn the_snapshots_are_taken_again_only_when_the_last_is_six_hours_old() {
+#[tokio::test]
+async fn the_snapshots_are_taken_again_only_when_the_last_is_six_hours_old() {
     let state = test_state();
     assert!(due(&state, NOW), "none taken yet");
     state.id_store.snapshot_put(&snap("a", 1, 1, NOW)).unwrap();
@@ -45,8 +45,8 @@ fn the_snapshots_are_taken_again_only_when_the_last_is_six_hours_old() {
     assert!(due(&state, NOW + RETAKE_MS));
 }
 
-#[test]
-fn the_answer_holds_the_snapshots_of_the_window_with_the_names_of_the_agents() {
+#[tokio::test]
+async fn the_answer_holds_the_snapshots_of_the_window_with_the_names_of_the_agents() {
     let state = test_state();
     let id = uuid::Uuid::new_v4().to_string();
     let mut def = test_agent_def(&id, "Elm", "claude", "host", 1, "");
@@ -65,8 +65,8 @@ fn the_answer_holds_the_snapshots_of_the_window_with_the_names_of_the_agents() {
     assert_eq!(metrics(&state, Some(30), false, NOW).unwrap()["snapshots"].as_array().unwrap().len(), 4);
 }
 
-#[test]
-fn a_window_the_view_does_not_offer_is_thirty_days() {
+#[tokio::test]
+async fn a_window_the_view_does_not_offer_is_thirty_days() {
     let state = test_state();
     state.id_store.snapshot_put(&snap("a", local_time(NOW).day, 1, NOW)).unwrap();
     assert_eq!(metrics(&state, Some(5), false, NOW).unwrap()["days"], 30);
@@ -74,8 +74,8 @@ fn a_window_the_view_does_not_offer_is_thirty_days() {
     assert_eq!(metrics(&state, Some(90), false, NOW).unwrap()["days"], 90);
 }
 
-#[test]
-fn the_snapshots_older_than_ninety_days_go_when_the_new_ones_are_taken() {
+#[tokio::test]
+async fn the_snapshots_older_than_ninety_days_go_when_the_new_ones_are_taken() {
     let state = test_state();
     let today = local_time(NOW).day;
     state.id_store.snapshot_put(&snap("a", today - KEEP_DAYS, 1, 1)).unwrap();
