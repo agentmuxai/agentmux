@@ -108,6 +108,7 @@ const CONTROLS: Record<string, string> = {
     "app/statusbar/HistoryUsageIndicator.tsx": READ,
     "app/statusbar/LanPeerRow.tsx": READ,
     "app/statusbar/gpu-panel-state.ts": READ,
+    "app/statusbar/dreams-pulse.ts": READ,
     "app/store/account-availability.ts": OWN_VIEW,
     "app/store/account-usage.ts": READ,
     "app/view/agent/agent-model.ts": "writes the agent's own config on launch",

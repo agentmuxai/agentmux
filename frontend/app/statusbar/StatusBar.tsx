@@ -8,6 +8,8 @@ import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { BackendStatus } from "./BackendStatus";
 import { ChatStatus } from "./ChatStatus";
 import { ConfigStatus } from "./ConfigStatus";
+import { DreamsStatus } from "./DreamsStatus";
+import { dreamsPulse } from "./dreams-pulse";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
 import { FloaterStatus } from "./FloaterStatus";
@@ -116,6 +118,8 @@ const DROP_AT: Record<string, DropAt | undefined> = {
     "browser-pause-all": 3,
     // A count that asks for the person: kept longer than the readouts, shed before the network indicators.
     chat: 3,
+    // Quiet unless a dream runs or a retirement counts down; while one counts down it is kept (slotDropAt), as a countdown has a veto.
+    dreams: 3,
     "multi-input": 3,
     config: 3,
     host: 3,
@@ -142,6 +146,7 @@ function registerBuiltinStatusBarItems(): void {
         ["last-sound", "right", () => <LastSoundStatus />],
         ["summary", "right", () => <SummaryStatus />],
         ["chat", "right", () => <ChatStatus />],
+        ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],
         ["multi-input", "right", () => <MultiInputStatus />],
@@ -186,7 +191,8 @@ const StatusBar = (): JSX.Element => {
                 item.dropAt ?? (item.id.startsWith("agentmux:") ? undefined : WIDGET_DROP_AT),
                 summary().waiting > 0,
                 ambientFailingCount() > 0,
-                busyAlert()
+                busyAlert(),
+                dreamsPulse().retiring > 0
             )}
         >
             <Show when={separated}>

@@ -107,6 +107,9 @@ pub struct Store {
     /// SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.6). `None` except on
     /// the channel's Global Memory store at runtime.
     global_memory_observer: Mutex<Option<GlobalMemoryObserver>>,
+    /// Told after a dream is recorded or changes state (`dreams.rs`), so the status bar's count is event-driven.
+    /// `None` except at runtime in srv.
+    dream_observer: Mutex<Option<DreamObserver>>,
     /// Writes to the objects a user workspace is saved from, counted so the
     /// workspace saver knows when something changed (`user_workspaces.rs`).
     pub(super) layout_writes: super::user_workspaces::LayoutWrites,
@@ -125,6 +128,9 @@ pub enum GlobalMemoryChange {
 /// Must not block or call back into the store: it runs where the change was
 /// made. The record's observer only queues the change for a worker.
 pub type GlobalMemoryObserver = Arc<dyn Fn(GlobalMemoryChange) + Send + Sync>;
+
+/// Must not block or call back into the store: it runs where the dream was written, after its lock is released.
+pub type DreamObserver = Arc<dyn Fn() + Send + Sync>;
 
 impl Store {
     /// Open a Store backed by a file on disk.
@@ -156,6 +162,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -249,6 +256,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -303,6 +311,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -334,6 +343,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -411,6 +421,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -427,6 +438,18 @@ impl Store {
     /// Attach the Global Memory record's observer (see the field).
     pub fn set_global_memory_observer(&self, observer: GlobalMemoryObserver) {
         *self.global_memory_observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+
+    /// Attach the observer told when a dream is recorded or changes state (see the field).
+    pub fn set_dream_observer(&self, observer: DreamObserver) {
+        *self.dream_observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+
+    pub(super) fn notify_dream_changed(&self) {
+        let observer = self.dream_observer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(o) = observer {
+            o();
+        }
     }
 
     /// Tell the observer, if any, about a committed change. Callers invoke it

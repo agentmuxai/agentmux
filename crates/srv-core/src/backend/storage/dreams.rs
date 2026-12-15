@@ -370,6 +370,8 @@ impl Store {
                 d.created_at_ms, d.started_at_ms, d.ended_at_ms, d.decided_at_ms, d.decided_by, d.scope,
             ],
         )?;
+        drop(conn);
+        self.notify_dream_changed();
         Ok(())
     }
 
@@ -437,6 +439,10 @@ impl Store {
              WHERE id = ?1 AND state = ?2",
             params![id, from, to, hold, error, decided, by, now_ms],
         )?;
+        drop(conn);
+        if n == 1 {
+            self.notify_dream_changed();
+        }
         Ok(n == 1)
     }
 

@@ -229,6 +229,21 @@
         }
     }
 
+    // The dreams item: the words go at tier 2 and leave one icon and the total, so a countdown that has a veto stays on a narrow bar.
+    .status-dreams-total {
+        display: none;
+    }
+    &[data-fit="2"],
+    &[data-fit="3"],
+    &[data-fit="4"] {
+        .status-dreams-full {
+            display: none;
+        }
+        .status-dreams-total {
+            display: inline;
+        }
+    }
+
     &[data-fit="3"],
     &[data-fit="4"] {
         .stat-watch-disk,
@@ -911,6 +926,13 @@
     &--error {
         color: var(--error-text-color);
     }
+}
+
+// ── Dreams (DreamsStatus.tsx) ───────────────────────────────────────────────
+// The words are separate spans (Dreaming 2, 1 retiring · 20 h): a gap between them.
+.status-dreams-full {
+    display: inline-flex;
+    gap: 8px;
 }
 
 // ── Chat unread (ChatStatus.tsx) ───────────────────────────────────────────
