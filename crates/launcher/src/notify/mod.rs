@@ -175,6 +175,7 @@ impl Presenter for NullPresenter {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Endpoint {
     ws: String,
+    /// The launcher's own client credential (`SrvSpawnResult::client_key`), not the instance key.
     auth_key: String,
     /// What srv accepts as the launcher's proof on a press that skips or stops a wait: the host
     /// registration secret this launcher made for srv, which no agent has (`SrvSpawnResult`).

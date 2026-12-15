@@ -76,6 +76,29 @@ fn admits_with(held: &Credentials, presented: &str, path: &str) -> Option<Creden
     (path == SOCKET_ROUTE && secret_eq(presented.as_bytes(), client.as_bytes())).then_some(Credential::Client)
 }
 
+/// The version the registered host reported when it registered (`host_ipc.Register`'s optional fourth argument).
+static HOST_VERSION: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keep the version a registration reported, or forget the last one when this registration reports none. Only a plain
+/// version string is kept.
+pub(crate) fn note_host_version(reported: Option<&serde_json::Value>) {
+    note_version_in(&HOST_VERSION, reported);
+}
+
+/// The version the registered host reported, when it did.
+#[allow(dead_code)] // kept as reported; nothing reads it yet
+pub(crate) fn host_version() -> Option<String> {
+    HOST_VERSION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn note_version_in(slot: &Mutex<Option<String>>, reported: Option<&serde_json::Value>) {
+    let plain = reported
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_')))
+        .map(str::to_string);
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = plain;
+}
+
 /// The tickets waiting to be used.
 struct Tickets {
     held: Vec<(String, Instant)>,

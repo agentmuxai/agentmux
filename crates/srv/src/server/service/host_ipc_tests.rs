@@ -158,6 +158,18 @@ async fn a_registration_that_passed_the_secret_is_answered_with_the_window_crede
 }
 
 #[tokio::test]
+async fn a_registration_with_the_hosts_version_is_accepted_like_one_without() {
+    let state = test_state();
+    let port = 5000;
+    let answer = register(&state, vec![json!(port), json!("tok"), json!(SECRET), json!("0.60.78")]).await;
+    assert!(answer.success, "{:?}", answer.error);
+    assert_eq!(registered(&state).await, Some((port, "tok".to_string())));
+    // A fourth argument that is no version does not refuse the registration.
+    let odd = register(&state, vec![json!(port), json!("tok"), json!(SECRET), json!({"v": 1})]).await;
+    assert!(odd.success, "{:?}", odd.error);
+}
+
+#[tokio::test]
 async fn a_registration_that_failed_is_not_told_the_window_credential() {
     let state = test_state();
     let key = crate::server::window_credential::window_key();

@@ -942,7 +942,7 @@ pub(crate) fn register_ipc_with_backend(
     host_reg_secret: &str,
 ) -> Option<String> {
     let addr = parse_web_endpoint(web_endpoint, "register_ipc_with_backend")?;
-    let body = service_body("host_ipc", "Register", serde_json::json!([ipc_port, ipc_token, host_reg_secret]));
+    let body = service_body("host_ipc", "Register", serde_json::json!([ipc_port, ipc_token, host_reg_secret, env!("CARGO_PKG_VERSION")]));
     match service_call(addr, auth_key, &body) {
         Ok(r) if r.status_ok() => {
             dlog("register_ipc_with_backend: srv acknowledged host_ipc.Register");

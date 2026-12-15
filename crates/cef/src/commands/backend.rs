@@ -158,7 +158,7 @@ pub async fn restart_backend(state: Arc<AppState>) -> Result<serde_json::Value, 
         // Awaited, so the window credential of the fresh srv is in place before the page is told the backend is back.
         let _ = tokio::task::spawn_blocking(move || {
             let window_key = crate::client::register_ipc_with_backend(&web_endpoint, &auth_key, ipc_port, &ipc_token, &host_reg_secret);
-            *host.window_key.lock() = window_key;
+            crate::dev_authfile::keep_window_key(&host, window_key);
         })
         .await;
     }
