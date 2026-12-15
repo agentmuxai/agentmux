@@ -118,7 +118,8 @@ async fn get_text(state: &AppState, url: &str, token: &str) -> Option<String> {
 }
 
 async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, answer: &Answer) {
-    let url = format!("{base}/api/assistant/v1/calls/{call_id}/result");
+    // The answer names the computer that took the call: Cloud accepts it from that one only.
+    let url = format!("{base}/api/assistant/v1/calls/{call_id}/result?instance={}", instance_name());
     let mut body = json!({ "content": [{ "type": "text", "text": answer.text }] });
     if answer.is_error {
         body["isError"] = json!(true);
