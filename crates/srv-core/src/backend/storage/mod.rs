@@ -30,6 +30,7 @@ pub mod agent_native_memory_versions;
 pub mod jekt_held;
 pub mod agent_retirements;
 pub mod dream_snapshots;
+pub mod history_layer;
 pub mod dreams;
 pub mod dreams_spend;
 pub mod job_cloud;

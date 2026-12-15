@@ -1,0 +1,201 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The history layer: what a history dream understood of an agent's conversations, kept apart from the record it read
+//! (docs/specs/SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md §5.4, build step 4). It lives in srv's store, not
+//! in the memory folder, so an agent does not read it at every start.
+//!
+//! - **Topics** name a thread of work, with a one-line description and when it last came up: an index per agent.
+//! - **Entries** are a `decision`, an `outcome`, an `open_question` or a `fact`, each one or two sentences, with a source
+//!   range (a session id and the first and last message position in the condensed record) and a literal quote that srv
+//!   verified before the entry was recorded (`memory::history_links`).
+//! - **Versions.** The layer is append-and-version: an entry is replaced by a new version of the same id, never edited in
+//!   place, and every version stays to be shown. The current version is the newest one that was not undone.
+//! - **Undo.** A pass is undone as a whole: its rows are marked undone, so each entry it changed shows its earlier version
+//!   again and each entry it created is gone from the current view. Nothing is deleted.
+//!
+//! This table holds only what the layer wrote. The record is read through its read-only handle and is never written here.
+//! Created with the record of Dreams in the always-global identity store, on every open, with no schema version bump.
+
+use rusqlite::params;
+
+use super::store::Store;
+use super::StoreError;
+
+/// The kinds of entry.
+pub mod kind {
+    pub const DECISION: &str = "decision";
+    pub const OUTCOME: &str = "outcome";
+    pub const OPEN_QUESTION: &str = "open_question";
+    pub const FACT: &str = "fact";
+    pub const ALL: [&str; 4] = [DECISION, OUTCOME, OPEN_QUESTION, FACT];
+}
+
+pub(crate) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS db_history_topics (
+        agent_id     TEXT NOT NULL,
+        id           TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        description  TEXT NOT NULL DEFAULT '',
+        last_seen_ms INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (agent_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS db_history_entries (
+        agent_id      TEXT NOT NULL,
+        id            TEXT NOT NULL,
+        version       INTEGER NOT NULL,
+        topic_id      TEXT NOT NULL DEFAULT '',
+        kind          TEXT NOT NULL CHECK (kind IN ('decision', 'outcome', 'open_question', 'fact')),
+        text          TEXT NOT NULL,
+        session_id    TEXT NOT NULL,
+        first_pos     INTEGER NOT NULL,
+        last_pos      INTEGER NOT NULL,
+        quote         TEXT NOT NULL,
+        pass_id       TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL DEFAULT 0,
+        undone_at_ms  INTEGER,
+        PRIMARY KEY (agent_id, id, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ids_history_entries_topic ON db_history_entries(agent_id, topic_id);
+    CREATE INDEX IF NOT EXISTS idx_ids_history_entries_pass ON db_history_entries(pass_id);";
+
+pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+/// A thread of work in an agent's history.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Topic {
+    pub agent_id: String,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub last_seen_ms: i64,
+}
+
+/// One version of an entry.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Entry {
+    pub agent_id: String,
+    /// The entry's own id, the same in every version of it.
+    pub id: String,
+    /// 1 for the first; `history_entry_put` assigns it.
+    pub version: i64,
+    pub topic_id: String,
+    pub kind: String,
+    pub text: String,
+    pub session_id: String,
+    pub first_pos: i64,
+    pub last_pos: i64,
+    pub quote: String,
+    /// The pass that wrote this version.
+    pub pass_id: String,
+    pub created_at_ms: i64,
+    /// When the pass that wrote it was undone, if it was.
+    pub undone_at_ms: Option<i64>,
+}
+
+const COLUMNS: &str = "agent_id, id, version, topic_id, kind, text, session_id, first_pos, last_pos, quote, pass_id, created_at_ms, undone_at_ms";
+
+fn entry_of(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
+    Ok(Entry {
+        agent_id: r.get(0)?,
+        id: r.get(1)?,
+        version: r.get(2)?,
+        topic_id: r.get(3)?,
+        kind: r.get(4)?,
+        text: r.get(5)?,
+        session_id: r.get(6)?,
+        first_pos: r.get(7)?,
+        last_pos: r.get(8)?,
+        quote: r.get(9)?,
+        pass_id: r.get(10)?,
+        created_at_ms: r.get(11)?,
+        undone_at_ms: r.get(12)?,
+    })
+}
+
+impl Store {
+    /// Write a topic, replacing the name, description and time of one with the same id.
+    pub fn history_topic_put(&self, t: &Topic) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO db_history_topics (agent_id, id, name, description, last_seen_ms) VALUES (?1,?2,?3,?4,?5)",
+            params![t.agent_id, t.id, t.name, t.description, t.last_seen_ms],
+        )?;
+        Ok(())
+    }
+
+    /// An agent's topics, the one that came up last first.
+    pub fn history_topics(&self, agent_id: &str) -> Result<Vec<Topic>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT agent_id, id, name, description, last_seen_ms FROM db_history_topics WHERE agent_id = ?1 ORDER BY last_seen_ms DESC, id",
+        )?;
+        let rows = stmt
+            .query_map(params![agent_id], |r| {
+                Ok(Topic { agent_id: r.get(0)?, id: r.get(1)?, name: r.get(2)?, description: r.get(3)?, last_seen_ms: r.get(4)? })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Record a new version of an entry (the first, when the id is new) and return its version number. The version is one more
+    /// than any the entry has had, undone ones included, so a number is never used twice. `e.version` and `e.undone_at_ms` are
+    /// ignored. A kind outside [`kind::ALL`] is refused by the table.
+    pub fn history_entry_put(&self, e: &Entry) -> Result<i64, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let version: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM db_history_entries WHERE agent_id = ?1 AND id = ?2",
+            params![e.agent_id, e.id],
+            |r| r.get(0),
+        )?;
+        conn.execute(
+            "INSERT INTO db_history_entries (agent_id, id, version, topic_id, kind, text, session_id, first_pos, last_pos, quote, pass_id, created_at_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![e.agent_id, e.id, version, e.topic_id, e.kind, e.text, e.session_id, e.first_pos, e.last_pos, e.quote, e.pass_id, e.created_at_ms],
+        )?;
+        Ok(version)
+    }
+
+    /// The current entries of an agent, newest first: for each entry its newest version that was not undone. With `topic`,
+    /// only that topic's.
+    pub fn history_entries(&self, agent_id: &str, topic: Option<&str>) -> Result<Vec<Entry>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM db_history_entries e
+             WHERE agent_id = ?1 AND undone_at_ms IS NULL AND (?2 IS NULL OR topic_id = ?2)
+               AND version = (SELECT MAX(version) FROM db_history_entries
+                              WHERE agent_id = e.agent_id AND id = e.id AND undone_at_ms IS NULL)
+             ORDER BY created_at_ms DESC, id"
+        ))?;
+        let rows = stmt.query_map(params![agent_id, topic], entry_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Every version of one entry, the first first, undone ones too: the history the view shows.
+    pub fn history_entry_versions(&self, agent_id: &str, id: &str) -> Result<Vec<Entry>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_history_entries WHERE agent_id = ?1 AND id = ?2 ORDER BY version"))?;
+        let rows = stmt.query_map(params![agent_id, id], entry_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Undo a pass: mark every version it wrote as undone at `now_ms`. Returns how many. Nothing is deleted; an entry the pass
+    /// changed shows its earlier version again, and one it created is no longer current. Undoing a pass twice changes nothing.
+    pub fn history_undo_pass(&self, pass_id: &str, now_ms: i64) -> Result<usize, StoreError> {
+        if pass_id.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_history_entries SET undone_at_ms = ?2 WHERE pass_id = ?1 AND undone_at_ms IS NULL",
+            params![pass_id, now_ms],
+        )?)
+    }
+}
+
+#[cfg(test)]
+#[path = "history_layer_tests.rs"]
+mod tests;
