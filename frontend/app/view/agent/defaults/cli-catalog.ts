@@ -21,6 +21,8 @@
  * file must be updated in lockstep; the two are versioned together.
  */
 
+import { withMuseSandboxNote } from "./muse-sandbox-note";
+
 export interface CliCatalogEntry {
     /** Value stored in AgentDefinition.provider. */
     provider: string;
@@ -210,8 +212,12 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         billing: "Meta sign-in",
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
-        popoverMarkdown:
-            "Meta's coding agent, running Muse Spark. AgentMux installs it for you; then sign in with /login (Muse's own `muse login`) or set META_API_KEY. A Muse subscription runs in contributor mode by default, which lets Meta train on your content; change it in Muse's settings.",
+        // A getter: what Muse's sandbox needs depends on the platform, which is known only when the card is drawn.
+        get popoverMarkdown() {
+            return withMuseSandboxNote(
+                "Meta's coding agent, running Muse Spark. AgentMux installs it for you; then sign in with /login (Muse's own `muse login`) or set META_API_KEY. A Muse subscription runs in contributor mode by default, which lets Meta train on your content; change it in Muse's settings.",
+            );
+        },
         hostSupported: true,
         // MSP runs on the host only (`muse serve`, no container path).
         containerSupported: false,
