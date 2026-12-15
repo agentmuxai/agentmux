@@ -37,7 +37,8 @@ pub(crate) fn start(state: AppState) {
             let wait = if entries.iter().any(Entry::active) { ACTIVE_EVERY } else { IDLE_EVERY };
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = wake.notified() => {}
+                // A wake means a call is waiting, so a connection made since the last list may be the one: list again.
+                _ = wake.notified() => listed_at = None,
             }
         }
     });
@@ -91,15 +92,20 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
     }
 }
 
+/// What the audit keeps of a word the assistant wrote: letters, digits and a few separators, at most 40.
+fn clip(word: &str) -> String {
+    word.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')).take(40).collect()
+}
+
 fn audit(state: &AppState, entry: Option<&Entry>, connection_id: &str, tool: &str, args: &Value, answer: &Answer) {
-    let actor = entry.map(Entry::actor).unwrap_or_else(|| format!("assistant:{connection_id}"));
+    let actor = entry.map(Entry::actor).unwrap_or_else(|| format!("assistant:{}", clip(connection_id)));
     let action = args.get("action").and_then(Value::as_str).unwrap_or("");
     let object = args.get("id").and_then(Value::as_str).unwrap_or("");
     // The call and its outcome, never its content.
-    let reason = format!("{actor}: {tool} {action} {object}").trim().to_string();
+    let reason = format!("{actor}: {} {} {}", clip(tool), clip(action), clip(object)).trim().to_string();
     let request_id = uuid::Uuid::new_v4().to_string();
     let error = answer.is_error.then_some("refused");
-    state.reactive_handler.log_fleet_action_audit(Some(&actor), tool, "", AUDIT_CALL, !answer.is_error, error, &request_id, Some(&reason));
+    state.reactive_handler.log_fleet_action_audit(Some(&actor), &clip(tool), "", AUDIT_CALL, !answer.is_error, error, &request_id, Some(&reason));
 }
 
 async fn get_text(state: &AppState, url: &str, token: &str) -> Option<String> {

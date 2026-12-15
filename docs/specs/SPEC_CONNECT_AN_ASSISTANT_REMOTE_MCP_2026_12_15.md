@@ -61,8 +61,7 @@ assistants meet the same one.
 
 **What the endpoint offers, once, for all:** MCP over **Streamable HTTP** at one public HTTPS URL on 443; OAuth 2.1
 authorization-code with **PKCE S256**; RFC 8414 discovery and RFC 9728 protected-resource metadata; a **401 with
-`resource_metadata`** for unauthenticated calls; **both** CIMD and DCR; a manual client registration (a client id and
-secret the person types into the vendor's form) for vendors that need it; and a per-connection bearer token (D3) for
+`resource_metadata`** for unauthenticated calls; **both** CIMD and DCR; a manual client registration (the vendor's form takes the client's id and a key the person enters) for vendors that need it; and a per-connection bearer token (D3) for
 vendors that take a header. Server-sent-event transport is not offered: no vendor below requires it.
 
 Reading the table: **first-party** means the vendor's own page was read; **third-party** means only guides were found
@@ -100,8 +99,7 @@ server may receive any data shared in a query, and that retention and training u
 
 ## 2A. The person's path, end to end
 
-**Where it lives:** the Connectors view, in a section named **Assistants**. (Placement decided by the operator,
-relayed by AgentY, 2026-12-15.) Everything below is reached as Connectors, Assistants, Connect an assistant.
+**Where it lives:** the Connectors view, in a section named **Assistants**. (Placement decided 2026-12-15.) Everything below is reached as Connectors, Assistants, Connect an assistant.
 
 Every step is in AgentMux's own window; nothing needs a terminal.
 
@@ -116,7 +114,7 @@ Every step is in AgentMux's own window; nothing needs a terminal.
 3. **The next card shows what to do in that vendor's app, in that vendor's words:** the MCP URL with a Copy button, the
    two or three clicks in the vendor's settings (its profile holds the text and a link to its own instructions) and,
    for a vendor that takes a header, **Create a connection token** (shown once, copied by the button, never typed into
-   a chat). **A vendor whose setup is web-only says so on the card (AgentY's recommendation, not yet decided by the operator)** (Gemini's custom apps are added on the web, not
+   a chat). **A vendor whose setup is web-only says so on the card (a recommendation, not yet decided)** (Gemini's custom apps are added on the web, not
    in its phone app; third-party, section 1A): the card names the website, and offers **Send these steps to my
    computer** (the URL and the clicks as a message to the person's own AgentMux on a computer, or a link in the
    person's AgentMux Cloud account page) so a person who started on the phone can finish at a desk. The card keeps listening: when the vendor's sign-in reaches AgentMux Cloud it moves on by itself; there is
@@ -134,10 +132,10 @@ Every step is in AgentMux's own window; nothing needs a terminal.
    takes effect at the next call), Pause (stops calls without ending the connection) and Revoke (ends it everywhere;
    held tasks go back to the pool at once). The same list is in the person's AgentMux Cloud account, so either side
    shows and ends a connection.
-7. **Findable (AgentY's recommendation; not yet decided by the operator).** The feature is offered twice more, both as a
+7. **Findable (a recommendation, not yet decided).** The feature is offered twice more, both as a
    one-line card that links to Connectors, Assistants and carries no setup of its own: in **first-run onboarding**, and
    in **Move-in** ("Have a Claude, Gemini or ChatGPT plan? Put it to work."). Each card is dismissed once and stays
-   dismissed; neither starts a connection by itself. If the operator does not approve it, the section above stands alone.
+   dismissed; neither starts a connection by itself. If it is not approved, the section above stands alone.
 8. **If it breaks the person is told in the row, not in a log:** "waiting for the assistant" (the vendor never
    finished sign-in; the card offers the steps again), "desktop offline" (the machine was off; nothing was queued),
    "revoked at the vendor" (the vendor's tokens stopped; the card offers to reconnect), "paused by AgentMux" (ten
@@ -188,7 +186,7 @@ Jekt's labels say how far a sender is proven and never what to do about it. An a
 is signed by the person's srv (the gate knows which connection it came from) and arrives as **`TRUST=service-verified`
 with `SERVICE=<connection name>`**: proven to come from that connection, never the person's voice and never a local
 agent. Its tier is `coord` at most. **Today the service mechanism carries notices only** (`info`, `status`,
-`result`); an assistant also needs to say "I'm blocked: which account?". **Decided (AgentY, as owner of Jekt and Global Memory, 2026-12-15):** an assistant may send `question` to its leader only,
+`result`); an assistant also needs to say "I'm blocked: which account?". **Decided 2026-12-15:** an assistant may send `question` to its leader only,
 at `coord` tier at most, labelled `service-verified`, never the person's voice; the build adds `question` to the kinds a connection
 may send, for this connection class only, with `REPLY` honoured. `Tasks ask` stays the fallback for a question the leader
 cannot answer.
@@ -444,18 +442,18 @@ specification of what is looked at.
 1. **Timing (the person's):** freeze exception or after beta? Recommended: the Kanban slice (steps 1 to 4) as a freeze
    exception only if the credit window is judged worth it; dreams after beta in any case. The window itself is
    third-party information; the feature's value does not depend on it.
-2. **Decided:** an assistant may send `question` to its leader only, `coord` tier at most, `service-verified` (AgentY, 2026-12-15); `Tasks ask` stays the fallback.
+2. **Decided:** an assistant may send `question` to its leader only, `coord` tier at most, `service-verified`; `Tasks ask` stays the fallback.
 3. **Does the connection's home install need to be one, or may an assistant work on any of the person's installs?**
    Recommended: one, changeable; several is a separate decision with its own claim-conflict questions.
-4. **Decided:** AgentY writes and keeps the brief for outside agents, a short Global Memory entry that is public-safe (no hosts, emails, account ids) (AgentY, 2026-12-15).
+4. **Decided 2026-12-15:** the leader writes and keeps the brief for outside agents, a short shared-memory entry that is public-safe (no hosts, emails, account ids).
 5. **Dreams via the assistant at all?** Recommended: decide after the measured comparison (§6.3), not before.
-6. **Decided by the operator's direction (relayed by AgentY, 2026-12-15):** vendor-neutral from step 1; one endpoint
+6. **Decided 2026-12-15:** vendor-neutral from step 1; one endpoint
    and one "Connect an assistant" flow; Claude Duet is the first assistant proven.
 7. **Muse and Grok are public-only** until someone reads their data terms and records the result in the vendor profile (1A).
-   Recommended: who reads them and when is a task for AgentY's lane; the build ships them flagged.
+   Recommended: who reads them and when is a task for the security lead; the build ships them flagged.
 8. **Does an assistant that must confirm every write (ChatGPT) belong in the default list?** Recommended: yes, shown
    as "you confirm each change" on the connect card; reads are unaffected.
-9. **AgentY's two recommendations, not yet decided by the operator:** (a) offer the feature in first-run onboarding and in Move-in (2A step 7); (b) a web-only vendor's card says so and offers to send the steps to the person's computer (2A step 3). Both are small and separable: dropping either changes no other part.
+9. **Two recommendations, not yet decided:** (a) offer the feature in first-run onboarding and in Move-in (2A step 7); (b) a web-only vendor's card says so and offers to send the steps to the person's computer (2A step 3). Both are small and separable: dropping either changes no other part.
 10. **Meta's reviewed connector platform** (a listing in Muse's connector list): out of scope here; revisit if Muse is
    confirmed to speak MCP and the person wants a listing.
 
