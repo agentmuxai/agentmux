@@ -53,6 +53,10 @@ pub struct Mark {
     pub at_ms: u64,
 }
 
+/// How long a mark is kept with nobody to lift it: an agent that was deleted, or whose pane the person never opened, does not keep an
+/// entry in the file for ever.
+const KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
 /// The marks, by the agent's block.
 #[derive(Default)]
 struct Marks {
@@ -62,6 +66,8 @@ struct Marks {
 
 impl Marks {
     fn set(&mut self, block_id: &str, mark: Mark) {
+        let now = mark.at_ms;
+        self.held.retain(|_, held| now.saturating_sub(held.at_ms) < KEEP_MS);
         self.held.insert(block_id.to_string(), mark);
         self.save();
     }

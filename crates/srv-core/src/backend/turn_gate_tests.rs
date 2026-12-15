@@ -114,3 +114,14 @@ fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
     marks.open(file);
     assert!(marks.held.is_empty());
 }
+
+#[test]
+fn a_mark_nobody_lifted_is_dropped_after_a_month() {
+    let mut marks = Marks::default();
+    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms };
+    marks.set("old", at(1));
+    marks.set("recent", at(KEEP_MS));
+    marks.set("new", at(KEEP_MS + 5));
+    assert!(!marks.held.contains_key("old"));
+    assert!(marks.held.contains_key("recent") && marks.held.contains_key("new"));
+}
