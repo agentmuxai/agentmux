@@ -290,6 +290,8 @@ impl AcpController {
         let (filestore_wait, mstore_wait) = (self.filestore.clone(), self.mstore.clone());
         let outstanding_prompt_ids_wait = self.outstanding_prompt_ids.clone();
         let root_pid = process.root_pid();
+        // The Vertex token endpoint made for the launch this process is: its exit ends that one, never a later launch's.
+        let vertex_run = self.inner.lock().unwrap().agy_vertex.as_ref().map(|r| r.id());
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
@@ -304,7 +306,9 @@ impl AcpController {
                     }
                     inner.stdin_tx = None;
                     inner.current_pid = None;
-                    inner.agy_vertex = None;
+                    if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
+                        inner.agy_vertex = None;
+                    }
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
 
@@ -347,7 +351,9 @@ impl AcpController {
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
                     // The Vertex token endpoint serves only while the harness lives.
-                    inner.agy_vertex = None;
+                    if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
+                        inner.agy_vertex = None;
+                    }
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     let in_container = inner.in_container;
                     drop(inner);

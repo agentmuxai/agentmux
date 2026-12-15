@@ -141,6 +141,7 @@ pub fn pane_focus_gained(state: &Arc<AppState>, block: &str) {
 ///   it, so an activation deactivates every other window still counted active
 ///   (`platform::others_active`): one window is key at a time.
 pub fn window_activation(state: &Arc<AppState>, window: &str, active: bool) {
+    tracing::info!("[input] win={window} CEF reports {} ({})", if active { "active" } else { "inactive" }, platform::key_report(state, window));
     let mut task = ActivationTask::new(state.clone(), window.to_string(), active);
     post_task(ThreadId::UI, Some(&mut task));
 }
@@ -154,6 +155,7 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             let (state, window) = (&self.state, self.window.as_str());
+            tracing::info!("[input] win={window} activation task {} ({})", if self.active { "active" } else { "inactive" }, platform::key_report(state, window));
             if !self.active {
                 if platform::holds_key(state, window) {
                     tracing::debug!("[input] win={window} deactivation ignored: it or one of its panes is key");
@@ -275,6 +277,7 @@ fn panes_of(state: &Arc<AppState>, window: &str) -> Vec<Browser> {
 /// `window`'s own browser takes focus at the Chromium level, and its panes
 /// (only its own) give it up.
 fn focus_window_browser(state: &Arc<AppState>, window: &str) {
+    tracing::info!("[input] win={window} set_focus(1) on the window's browser, set_focus(0) on its panes");
     if let Some(host) = state.get_browser(window).and_then(|b| b.host()) {
         host.set_focus(1);
     }
@@ -292,6 +295,7 @@ fn focus_pane_browser(state: &Arc<AppState>, block: &str) {
         .and_then(|l| state.get_browser(&l))
         .and_then(|b| b.host());
     if let Some(host) = host {
+        tracing::info!("[input] set_focus(1) on pane:{}", block.get(..8).unwrap_or(block));
         ADAPTER_FOCUSING.with(|f| f.set(true));
         host.set_focus(1);
         ADAPTER_FOCUSING.with(|f| f.set(false));
@@ -345,6 +349,11 @@ mod platform {
         }
     }
 
+    /// Who holds key status, for the log (`crate::ui_tasks::key_report`).
+    pub fn key_report(state: &Arc<AppState>, window: &str) -> String {
+        crate::ui_tasks::key_report(ns_window(state, window))
+    }
+
     /// The window, or one of its own pane overlays, is the key window.
     pub fn holds_key(state: &Arc<AppState>, window: &str) -> bool {
         crate::ui_tasks::key_surface_of(ns_window(state, window)).is_some()
@@ -392,6 +401,11 @@ mod platform {
                 Some((block, controller.contents_view()?))
             })
             .collect()
+    }
+
+    /// Key status isn't reported outside macOS.
+    pub fn key_report(_state: &Arc<AppState>, _window: &str) -> String {
+        String::new()
     }
 
     pub fn focus_app(state: &Arc<AppState>, window: &str) {
