@@ -154,6 +154,10 @@ fn fail(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "ok": false, "error": why }))).into_response()
 }
 
+/// One lock for the domain map's read-modify-write: the first build and every edit take it, so a build that
+/// started before an edit cannot overwrite the edited map with fresh defaults.
+static DOMAINS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// One lock for the team proposal's read-modify-write: a rebuild and an edit must not overwrite each other.
 static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -292,6 +296,9 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
 pub(crate) async fn handle_domains(_state: State<AppState>, Json(body): Json<DomainsBody>) -> Response {
     let data_dir = get_mux_data_dir();
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // A first build and an edit take the same lock: two panes grouping the plan at once must not both
+        // read an absent map, one write its map, then the other overwrite an edit with fresh defaults.
+        let _map = DOMAINS_LOCK.lock().map_err(|_| "the map is busy; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to group; run one first")?
         } else {
@@ -305,6 +312,8 @@ pub(crate) async fn handle_domains(_state: State<AppState>, Json(body): Json<Dom
             Some(state) => return Ok(json!({ "ok": true, "planId": plan_id, "domains": state })),
             None => {}
         }
+        #[cfg(test)]
+        domains_test_gate::pause(&plan_id);
         let inventory = plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
         let state = domains::build(&inventory, agentmux_common::time::now_ms());
         plan::write_domains(&data_dir, &state).map_err(|e| format!("the map could not be written: {e}"))?;
@@ -325,10 +334,10 @@ pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Jso
         return fail(StatusCode::BAD_REQUEST, "an edit is needed");
     };
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        // Read, apply and write as one step: a rename on Enter and on blur, or a click during another edit,
-        // must not race and lose one of them.
-        static EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _edits = EDITS.lock().map_err(|_| "the map is busy; try again".to_string())?;
+        // Read, apply and write as one step under the same lock the first build takes: a rename on Enter and
+        // on blur, or a click during another edit, must not race and lose one of them, and a first-time build
+        // must not overwrite the edit with fresh defaults.
+        let _map = DOMAINS_LOCK.lock().map_err(|_| "the map is busy; try again".to_string())?;
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&data_dir).ok_or("there is no dry run to group")?
         } else {
@@ -950,5 +959,154 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         }
         Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the plan could not be read: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod domains_test_gate {
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::Mutex;
+
+    type Gate = (String, Sender<()>, Receiver<()>);
+    static GATE: Mutex<Option<Gate>> = Mutex::new(None);
+
+    /// Pause the next first-time build of `plan_id` after it finds no map, before it builds and writes one.
+    /// Returns the ends a test uses to wait for that build and to let it go.
+    pub(super) fn arm(plan_id: &str) -> (Receiver<()>, Sender<()>) {
+        let (reached_tx, reached_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        *GATE.lock().unwrap_or_else(|e| e.into_inner()) = Some((plan_id.to_string(), reached_tx, release_rx));
+        (reached_rx, release_tx)
+    }
+
+    pub(super) fn pause(plan_id: &str) {
+        let gate = {
+            let mut slot = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            match slot.as_ref() {
+                Some((wanted, _, _)) if wanted == plan_id => slot.take(),
+                _ => None,
+            }
+        };
+        if let Some((_, reached_tx, release_rx)) = gate {
+            let _ = reached_tx.send(());
+            let _ = release_rx.recv();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    use crate::backend::move_in::inventory::{Inventory, RowState, SessionRow};
+
+    fn inventory(plan_id: &str) -> Inventory {
+        Inventory {
+            plan_id: plan_id.to_string(),
+            created_ms: 1,
+            os: "linux".to_string(),
+            consent: Default::default(),
+            tools: Vec::new(),
+            sessions: vec![SessionRow {
+                tool: "claude_code".to_string(),
+                session_id: "s1".to_string(),
+                path: "/h/s1.jsonl".to_string(),
+                cwd: Some("/work/site".to_string()),
+                started_ms: Some(10),
+                ended_ms: Some(20),
+                messages: 3,
+                bytes: 10,
+                state: RowState::Parsed,
+                content_hash: Some("h1".to_string()),
+                reason: None,
+            }],
+            problems: Vec::new(),
+            summary: Default::default(),
+        }
+    }
+
+    async fn ok_json(response: Response, what: &str) -> Value {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        assert!(status.is_success(), "{what} failed ({status}): {value}");
+        value
+    }
+
+    /// Two panes grouping a plan for the first time, with an edit landing while the slower build is still
+    /// pending: the edit must survive, not be overwritten by the slower request's freshly built defaults.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_concurrent_first_build_does_not_overwrite_an_edit() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+        let plan_id = "p-domains-concurrent-build";
+        let inv = inventory(plan_id);
+        plan::write(&data_dir, &inv).unwrap();
+        let domain_id = domains::build(&inv, 0)
+            .domains
+            .iter()
+            .find(|domain| domain.key == "/work/site")
+            .expect("the test inventory has a site domain")
+            .id
+            .clone();
+
+        let (reached_rx, release_tx) = domains_test_gate::arm(plan_id);
+        let first = tokio::spawn({
+            let state = state.clone();
+            let plan_id = plan_id.to_string();
+            async move { handle_domains(State(state), Json(DomainsBody { plan_id })).await }
+        });
+        // Wait until the first request is past its absent-map read, paused before it builds and writes.
+        tokio::task::spawn_blocking(move || reached_rx.recv_timeout(Duration::from_secs(5)).expect("the first group request never reached its build"))
+            .await
+            .unwrap();
+
+        let mut second = tokio::spawn({
+            let state = state.clone();
+            let plan_id = plan_id.to_string();
+            async move { handle_domains(State(state), Json(DomainsBody { plan_id })).await }
+        });
+        let edit_body = DomainsEditBody {
+            plan_id: plan_id.to_string(),
+            edit: Some(domains::Edit::Rename { id: domain_id.clone(), name: "Edited".to_string() }),
+        };
+        // With one lock, the second request waits on the first build, so it is still pending here. Without it,
+        // the second finishes and writes the map while the first is paused.
+        let second_now = match tokio::time::timeout(Duration::from_millis(500), &mut second).await {
+            Ok(result) => Some(result.unwrap()),
+            Err(_) => None,
+        };
+        match second_now {
+            Some(second) => {
+                // Without the shared lock: the edit lands before the first build writes its fresh map, and
+                // that write must not erase it.
+                ok_json(second, "second group request").await;
+                let edit = handle_domains_edit(State(state.clone()), Json(edit_body)).await;
+                ok_json(edit, "edit").await;
+                release_tx.send(()).unwrap();
+                let first = first.await.unwrap();
+                ok_json(first, "first group request").await;
+            }
+            None => {
+                // With the shared lock: the second request and the edit both wait for the first build.
+                let edit = tokio::spawn({
+                    let state = state.clone();
+                    async move { handle_domains_edit(State(state), Json(edit_body)).await }
+                });
+                release_tx.send(()).unwrap();
+                let first = first.await.unwrap();
+                ok_json(first, "first group request").await;
+                let second = second.await.unwrap();
+                ok_json(second, "second group request").await;
+                let edit = edit.await.unwrap();
+                ok_json(edit, "edit").await;
+            }
+        }
+        let saved = plan::read_domains(&data_dir, plan_id).unwrap().expect("the map was written");
+        let domain = saved.domains.iter().find(|domain| domain.id == domain_id).expect("the renamed domain is gone");
+        assert_eq!(domain.name, "Edited", "a concurrent first build overwrote the edit");
     }
 }
