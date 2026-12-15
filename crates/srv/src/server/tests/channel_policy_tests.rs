@@ -26,6 +26,20 @@ fn a_dev_build_started_open_keeps_admitting_the_instance_key() {
 }
 
 #[test]
+fn a_release_build_refuses_the_key_on_both_channels_even_with_the_dev_switch_given() {
+    use agentmux_common::RuntimeMode;
+    let dev_env = || Some(RuntimeMode::Dev { branch: "b".into(), clone_id: None });
+    // The binary on disk is an installed one, started with the environment of a dev instance and the switch on.
+    let release = Mode { dev_open: crate::server::dispatch_guard::dev_open_for(false, dev_env(), Some("1")), ..DESKTOP };
+    assert!(!release.dev_open);
+    assert!(!socket_admits_instance_key(release, false));
+    assert!(refused(Some(Credential::Instance), release, "window", "GetWindow"));
+    // A source-tree build started that way keeps it, as the harnesses need.
+    let dev = Mode { dev_open: crate::server::dispatch_guard::dev_open_for(true, dev_env(), Some("1")), ..DESKTOP };
+    assert!(socket_admits_instance_key(dev, false));
+}
+
+#[test]
 fn a_headless_srv_admits_the_key_only_where_nothing_else_could_vouch_for_the_connection() {
     assert!(socket_admits_instance_key(HEADLESS_ALONE, false), "no host and no sign-in: nothing could prove a connection");
     assert!(!socket_admits_instance_key(HEADLESS_SIGNED_IN, false), "a browser that can sign in has its session");
