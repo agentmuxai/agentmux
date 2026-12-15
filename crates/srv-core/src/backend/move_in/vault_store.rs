@@ -161,13 +161,7 @@ pub fn read_requests(data_dir: &Path, plan_id: &str) -> Result<VaultRequestsFile
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let result = plan::write_atomic(path, bytes);
-    #[cfg(unix)]
-    if result.is_ok() {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    result
+    plan::write_atomic_private(path, bytes)
 }
 
 fn write_secrets(data_dir: &Path, file: &SecretsFile) -> Result<(), String> {
