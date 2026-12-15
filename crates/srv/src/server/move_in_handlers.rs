@@ -606,8 +606,8 @@ fn job_block_reason(state: &AppState, job: &dream::Job) -> Option<String> {
     if job.sessions.is_empty() {
         return Some("none of this agent's sessions are in the import yet".to_string());
     }
-    let id = job.dream_id.as_ref()?;
-    let dream = state.id_store.dream_get(id).ok().flatten()?;
+    let id = job.latest_dream_id()?;
+    let dream = state.id_store.dream_get(&id).ok().flatten()?;
     match dream.state.as_str() {
         dstate::QUEUED | dstate::RUNNING | dstate::CHECKING => Some(format!("a pass is already {}", dream.state)),
         dstate::READY => Some("this pass is waiting for review; apply or reject it first".to_string()),
@@ -636,7 +636,9 @@ fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
 
 /// One job with its latest pass, as the panel reads it.
 fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
-    let dream = job.dream_id.as_ref().and_then(|id| state.id_store.dream_get(id).ok().flatten());
+    // The panel decides about the latest pass; earlier passes stay recorded on the job for undo (#50157).
+    let latest = job.latest_dream_id();
+    let dream = latest.as_ref().and_then(|id| state.id_store.dream_get(id).ok().flatten());
     let status = dream.as_ref().map(|d| d.state.as_str()).unwrap_or("idle");
     let block = job_block_reason(state, job);
     let no_consent = !consent_model && !job.private && !job.sessions.is_empty();
@@ -656,7 +658,7 @@ fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
         "sessions": job.sessions.len(),
         "missingSessions": job.missing_sessions,
         "estimate": job.estimate,
-        "dreamId": job.dream_id,
+        "dreamId": latest,
         "state": status,
         "holdReason": dream.as_ref().map(|d| d.hold_reason.clone()).unwrap_or_default(),
         "error": dream.as_ref().map(|d| d.error.clone()).unwrap_or_default(),
@@ -772,7 +774,7 @@ pub(crate) async fn handle_dream(state: State<AppState>, Json(body): Json<DreamB
         ) {
             Ok(id) => {
                 started.push(json!({ "proposedId": job.proposed_id, "name": job.agent_name, "dreamId": id }));
-                job.dream_id = Some(id);
+                job.record_pass(id);
                 job.updated_ms = now;
                 touched = true;
             }
@@ -822,7 +824,7 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     let Some(job) = dreaming.jobs.iter().find(|job| job.proposed_id == wanted) else {
         return fail(StatusCode::BAD_REQUEST, &format!("no proposed agent {wanted} for this plan"));
     };
-    let Some(dream_id) = job.dream_id.clone() else {
+    let Some(dream_id) = job.latest_dream_id() else {
         return fail(StatusCode::BAD_REQUEST, "there is no pass to decide about");
     };
     let dream = match state.id_store.dream_get(&dream_id) {

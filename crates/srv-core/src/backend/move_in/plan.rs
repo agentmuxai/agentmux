@@ -33,7 +33,7 @@ pub const DOMAINS_JSON: &str = "domains.json";
 pub const TEAM_JSON: &str = "team.json";
 /// What the ready step made for the plan: the agents and folders undo removes (§14.1, §16).
 pub const READY_JSON: &str = "ready.json";
-/// The dreaming jobs for the plan's created agents: each agent's scope, its estimate, and the latest pass (§10).
+/// The dreaming jobs for the plan's created agents: each agent's scope, its estimate, and every pass it ran (§10).
 pub const DREAMING_JSON: &str = "dreaming.json";
 /// The decisions the person gave the MuxAPI actions for this plan: who asked, what they allowed, and how the
 /// person answered (§15).

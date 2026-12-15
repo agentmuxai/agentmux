@@ -40,7 +40,7 @@ pub(crate) async fn undo_plan(
     let has_dreams = plan::read_dreaming(data_dir, plan_id)
         .ok()
         .flatten()
-        .is_some_and(|dreaming| dreaming.jobs.iter().any(|job| job.dream_id.is_some()));
+        .is_some_and(|dreaming| dreaming.jobs.iter().any(|job| job.latest_dream_id().is_some()));
     if already
         || (!manifest::has_items(&manifest)
             && ready.as_ref().is_none_or(|r| r.agents.is_empty())
@@ -194,26 +194,30 @@ fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> (Vec<String>
     let mut failed = false;
     let now = agentmux_common::time::now_ms();
     for job in &dreaming.jobs {
-        let Some(id) = &job.dream_id else { continue };
-        let Ok(Some(dream)) = state.id_store.dream_get(id) else { continue };
-        match dream.state.as_str() {
-            dstate::APPLIED | dstate::PARTLY => {
-                let ran = super::app_api::dream_exec::dream_revert_impl(state, id, "person", now);
-                let (note, undone) = revert_outcome(&job.agent_name, ran);
-                failed |= !undone;
-                notes.push(note);
+        // Newest pass first: a later pass may have read what an earlier one wrote, so it comes off first, and
+        // every pass goes, not only the latest — an applied pass followed by another passed the same checks
+        // here and must be reverted too (#50157).
+        for id in job.pass_ids().iter().rev() {
+            let Ok(Some(dream)) = state.id_store.dream_get(id) else { continue };
+            match dream.state.as_str() {
+                dstate::APPLIED | dstate::PARTLY => {
+                    let ran = super::app_api::dream_exec::dream_revert_impl(state, id, "person", now);
+                    let (note, undone) = revert_outcome(&job.agent_name, ran);
+                    failed |= !undone;
+                    notes.push(note);
+                }
+                dstate::READY => {
+                    let _ = super::app_api::dream_exec::dream_reject_impl(state, id, "person", now);
+                }
+                dstate::QUEUED => {
+                    let _ = state.id_store.dream_move(id, dstate::QUEUED, dstate::HELD, "the move-in was undone", "", now);
+                }
+                dstate::RUNNING | dstate::CHECKING => {
+                    failed = true;
+                    notes.push(format!("{}'s memory pass was still running; undo it in Memory when it ends", job.agent_name));
+                }
+                _ => {}
             }
-            dstate::READY => {
-                let _ = super::app_api::dream_exec::dream_reject_impl(state, id, "person", now);
-            }
-            dstate::QUEUED => {
-                let _ = state.id_store.dream_move(id, dstate::QUEUED, dstate::HELD, "the move-in was undone", "", now);
-            }
-            dstate::RUNNING | dstate::CHECKING => {
-                failed = true;
-                notes.push(format!("{}'s memory pass was still running; undo it in Memory when it ends", job.agent_name));
-            }
-            _ => {}
         }
     }
     (notes, failed)
@@ -469,5 +473,132 @@ mod tests {
         let (note, undone) = revert_outcome("Ada", Err("store unavailable".to_string()));
         assert!(!undone);
         assert_eq!(note, "Ada's memory pass could not be undone: store unavailable");
+    }
+
+    use crate::backend::move_in::dream;
+    use crate::backend::storage::agent_native_memory_versions::content_hash;
+    use crate::backend::storage::dreams::{memory_kind, op, trigger, Dream, DreamOp};
+    use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl};
+    use crate::server::app_api::{memory_read_impl, memory_write_impl};
+
+    const UNDO_AGENT: &str = "agent-undo-1";
+    const UNDO_NOW: i64 = 1_800_000_000_000;
+    const UNDO_PLAN: &str = "plan-undo";
+
+    fn undo_state(tmp: &std::path::Path) -> AppState {
+        let state = crate::server::tests::test_state();
+        let mut def = crate::backend::storage::AgentDefinition {
+            working_directory: tmp.to_string_lossy().to_string(),
+            ..crate::backend::storage::agents::test_agent_def(UNDO_AGENT, "Ada", "claude", "host", 0, "")
+        };
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        state
+            .mstore
+            .agent_content_set(&crate::backend::storage::AgentContent {
+                agent_id: UNDO_AGENT.to_string(),
+                content_type: "env".to_string(),
+                content: format!("CLAUDE_CONFIG_DIR={}\n", tmp.display()),
+                updated_at: 0,
+            })
+            .unwrap();
+        state
+    }
+
+    fn rewrite_op(dream_id: &str, old: &str, new: &str) -> DreamOp {
+        DreamOp {
+            id: format!("{dream_id}-op0"),
+            dream_id: dream_id.to_string(),
+            seq: 0,
+            op: op::REWRITE.to_string(),
+            filename: "a.md".to_string(),
+            merged_from: "[]".to_string(),
+            base_hash: content_hash(old),
+            base_text: old.to_string(),
+            new_text: new.to_string(),
+            reason: String::new(),
+            evidence: "[]".to_string(),
+            flags: "[]".to_string(),
+            applied_version_id: String::new(),
+            merged_bases: "[]".to_string(),
+        }
+    }
+
+    fn ready_pass(state: &AppState, id: &str, old: &str, new: &str) {
+        let d = Dream::queued(id, memory_kind::PERSONAL, UNDO_AGENT, trigger::PERSON, UNDO_NOW);
+        state.id_store.dream_insert(&d).unwrap();
+        for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::READY)] {
+            assert!(state.id_store.dream_move(id, from, to, "", "", UNDO_NOW).unwrap());
+        }
+        state.id_store.dream_ops_insert(id, &[rewrite_op(id, old, new)]).unwrap();
+    }
+
+    fn write_dreaming_with_passes(data_dir: &Path, pass_ids: &[&str]) {
+        let mut dreaming = dream::State::new(UNDO_PLAN, UNDO_NOW);
+        dreaming.jobs.push(dream::Job {
+            proposed_id: "p1".to_string(),
+            domain_id: "dom-1".to_string(),
+            agent_name: "Ada".to_string(),
+            agent_id: UNDO_AGENT.to_string(),
+            workspace: String::new(),
+            private: false,
+            sessions: Vec::new(),
+            missing_sessions: 0,
+            estimate: dream::Estimate::default(),
+            dream_ids: pass_ids.iter().map(|id| id.to_string()).collect(),
+            legacy_dream_id: None,
+            updated_ms: UNDO_NOW,
+        });
+        plan::write_dreaming(data_dir, &dreaming).unwrap();
+    }
+
+    fn a_text(state: &AppState) -> Option<String> {
+        memory_read_impl(state, UNDO_AGENT, "a.md").ok().map(|r| r.content)
+    }
+
+    fn pass_state(state: &AppState, id: &str) -> String {
+        state.id_store.dream_get(id).unwrap().unwrap().state
+    }
+
+    // #50157: a job can run a second pass after the first was applied. Undo must revert both, newest first —
+    // reverting only the latest left the earlier pass's change (here the whole chain back to "A") in place.
+    #[test]
+    fn undo_reverts_every_applied_pass_newest_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
+        ready_pass(&state, "d1", "A", "A2");
+        assert_eq!(dream_apply_impl(&state, "d1", "person", UNDO_NOW).unwrap(), Ran::Done { steps: 1 });
+        ready_pass(&state, "d2", "A2", "A3");
+        assert_eq!(dream_apply_impl(&state, "d2", "person", UNDO_NOW).unwrap(), Ran::Done { steps: 1 });
+        assert_eq!(a_text(&state).as_deref(), Some("A3"));
+        write_dreaming_with_passes(tmp.path(), &["d1", "d2"]);
+
+        let (notes, failed) = undo_dreams(&state, tmp.path(), UNDO_PLAN);
+
+        assert!(!failed, "notes: {notes:?}");
+        assert_eq!(notes.len(), 2, "both passes were reverted: {notes:?}");
+        assert_eq!(a_text(&state).as_deref(), Some("A"), "the chain reverts back to the pre-pass text");
+        assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
+        assert_eq!(pass_state(&state, "d2"), dstate::REVERTED);
+    }
+
+    // #50157: the latest pass being undecided (rejected by undo) must not spare an earlier applied pass.
+    #[test]
+    fn undo_reverts_an_applied_pass_when_the_latest_is_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
+        ready_pass(&state, "d1", "A", "A2");
+        assert_eq!(dream_apply_impl(&state, "d1", "person", UNDO_NOW).unwrap(), Ran::Done { steps: 1 });
+        ready_pass(&state, "d2", "A2", "A3");
+        dream_reject_impl(&state, "d2", "person", UNDO_NOW).unwrap();
+        write_dreaming_with_passes(tmp.path(), &["d1", "d2"]);
+
+        let (notes, failed) = undo_dreams(&state, tmp.path(), UNDO_PLAN);
+
+        assert!(!failed, "notes: {notes:?}");
+        assert_eq!(a_text(&state).as_deref(), Some("A"), "the applied earlier pass is still reverted");
+        assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
+        assert_eq!(pass_state(&state, "d2"), dstate::REJECTED);
     }
 }
