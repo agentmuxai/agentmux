@@ -294,6 +294,7 @@ describe("operator proof", () => {
             "agent.move-to-computer",
             "agent.bring-back",
             "agent.move-status",
+            "agent.retire",
             "agentanswer",
             "agentcancel",
             "tooldecision",

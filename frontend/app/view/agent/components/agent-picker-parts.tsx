@@ -22,6 +22,7 @@ import { AgentCreatePanel } from "./AgentCreatePanel";
 import { AgentPickerFilterBar } from "./AgentPickerFilterBar";
 import { SharedFolderPanel } from "./SharedFolderPanel";
 import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
+import { RetiredAgentsSection } from "./RetiredAgentsSection";
 import { MyAgentsList } from "./MyAgentsList";
 import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent-picker-omarchy";
 import { createComputerChipName } from "./my-agents-computer-live";
@@ -370,6 +371,7 @@ export function PickerContent(part: { s: AgentPickerState; props: AgentPickerPro
                     so there's no separate settings panel to
                     host this in). */}
                 <HiddenTemplatesSection />
+                <RetiredAgentsSection />
 
                 <LaunchNotices s={s} />
             </div>

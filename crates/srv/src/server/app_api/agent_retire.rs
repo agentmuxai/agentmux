@@ -84,6 +84,10 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: RetireRequest) -> R
     let a = actor.clone();
     let out = tokio::task::spawn_blocking(move || act(&s, &a, req)).await.map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {step}: {e}")))?;
     let ok = out.is_ok();
+    if ok {
+        // The lists in My Agents and the Swarm read the roster again.
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
     audit(state, &actor, &named, ok, out.as_ref().err().map(|r| r.message.as_str()), if ok { "done" } else { "refused" });
     out
 }
@@ -237,6 +241,9 @@ pub(crate) async fn execute_due(state: &AppState, dir: &std::path::Path, now_ms:
         }
     };
     let mut done = 0;
+    if !due.is_empty() {
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
     for r in due {
         match execute_one(state, dir, &r, now_ms).await {
             Ok(true) => done += 1,
@@ -246,6 +253,9 @@ pub(crate) async fn execute_due(state: &AppState, dir: &std::path::Path, now_ms:
                 let _ = state.id_store.retirement_postpone(&r.id, now_ms + RETRY_AFTER_MS);
             }
         }
+    }
+    if done > 0 {
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     }
     done
 }

@@ -134,6 +134,11 @@
             "method": "AgentMoveStatusCommand"
         },
         {
+            "command": "agent.retire",
+            "method": "AgentRetireCommand",
+            "opts": "{ timeout: 120000, ...opts }"
+        },
+        {
             "command": "agent.pane.unregister",
             "method": "AgentPaneUnregisterCommand"
         },

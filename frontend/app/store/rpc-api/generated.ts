@@ -130,6 +130,7 @@ import type { CommandAgentOpenData } from "@/types/rpc/CommandAgentOpenData";
 import type { CommandAgentOpenTailData } from "@/types/rpc/CommandAgentOpenTailData";
 import type { CommandAgentPaneUnregisterData } from "@/types/rpc/CommandAgentPaneUnregisterData";
 import type { CommandAgentQuitData } from "@/types/rpc/CommandAgentQuitData";
+import type { CommandAgentRetireData } from "@/types/rpc/CommandAgentRetireData";
 import type { CommandAgentSessionAppendOutputData } from "@/types/rpc/CommandAgentSessionAppendOutputData";
 import type { CommandAgentSessionArchiveData } from "@/types/rpc/CommandAgentSessionArchiveData";
 import type { CommandAgentSessionListArchivesData } from "@/types/rpc/CommandAgentSessionListArchivesData";
@@ -980,6 +981,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent.move-status", data, opts);
+  },
+  // command "agent.retire"
+  AgentRetireCommand(client: RpcClient, data: CommandAgentRetireData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent.retire", data, { timeout: 120000, ...opts });
   },
   // command "agent.pane.unregister"
   AgentPaneUnregisterCommand(
