@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * #50237: the Move in pane in a 360px split, at zoom 100% and 125%. The report's long inventory path and the
- * long inventory path used to make the whole pane scroll sideways. jsdom has no layout, so this measures the
+ * #50237: the Move in pane in a 360px split, at zoom 100% and 125%. The report's long inventory path used to
+ * make the whole pane scroll sideways. jsdom has no layout, so this measures the
  * real compiled stylesheet in a headless browser at the reported size and zooms. It skips on a machine with
  * no usable browser (layout-browser.ts findBrowser).
  */
