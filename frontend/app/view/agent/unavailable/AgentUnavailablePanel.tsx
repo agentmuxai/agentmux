@@ -5,9 +5,9 @@
  * AgentUnavailablePanel — the one panel for "this agent can't take a turn".
  *
  * Presentational: it draws the resolved `AgentUnavailableView` and calls the handlers in its actions.
- * The one decision it makes is layout: a wide pane puts everything on one row, a medium one wraps the
- * sentence and keeps two labelled secondaries, a narrow one gives the primary the full width and puts
- * every secondary behind "More", and a very narrow one does the same with a tighter title row. The
+ * The one decision it makes is layout: the title and sentence read as one block with the close at its top right, and
+ * the actions sit on one row under it, the primary first. A wide pane shows every secondary on that row, a medium one
+ * keeps two labelled secondaries, and a narrow or very narrow one keeps the primary and folds the rest into "More". The
  * width is measured on the pane's own box, so it follows pane zoom exactly and the tiers are the spec's pane widths.
  *
  * Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
@@ -32,18 +32,33 @@ export interface AgentUnavailablePanelProps {
     view: AgentUnavailableView;
 }
 
-const TIER_NARROW = new Set(["narrow", "very-narrow"]);
-
-/** The sigil, the title, and (on a narrow pane) the close, on the panel's first line. */
-function PanelHead(props: { titleId: string; descriptor: UnavailableDescriptor; close?: UnavailableAction }): JSX.Element {
+/**
+ * The panel's first block: the sigil, the bold title and the sentence read as one run of text across the full width,
+ * with the close at the top right. Nothing here takes a column of its own, so the sentence never wraps in a strip.
+ */
+function PanelHead(props: {
+    titleId: string;
+    sentenceId: string;
+    descriptor: UnavailableDescriptor;
+    close?: UnavailableAction;
+}): JSX.Element {
     return (
         <div class="agent-unavailable-head">
-            <span class="agent-unavailable-sigil" aria-hidden="true">
-                {props.descriptor.sigil}
-            </span>
-            <span class="agent-unavailable-title" id={props.titleId}>
-                {props.descriptor.title}
-            </span>
+            <p class="agent-unavailable-lead">
+                <span class="agent-unavailable-sigil" aria-hidden="true">
+                    {props.descriptor.sigil}
+                </span>{" "}
+                <span class="agent-unavailable-title" id={props.titleId}>
+                    {props.descriptor.title}
+                </span>{" "}
+                <span class="agent-unavailable-sentence" id={props.sentenceId}>
+                    {props.descriptor.sentence}
+                    <Show when={props.descriptor.sentenceSuffix}>
+                        {" "}
+                        <span class="agent-unavailable-suffix">{props.descriptor.sentenceSuffix}</span>
+                    </Show>
+                </span>
+            </p>
             <Show when={props.close}>
                 {(action) => (
                     <CloseButton
@@ -147,13 +162,11 @@ function PanelCloudProject(props: { form: CloudProjectForm }): JSX.Element {
     );
 }
 
-/** The action row: the primary, the tier's inline secondaries, "More" (the kit's Menu), and the close. */
+/** The action row: the primary, the tier's inline secondaries and "More" (the kit's Menu). */
 function PanelActions(props: {
     view: AgentUnavailableView;
     inline: UnavailableAction[];
     more: UnavailableAction[];
-    narrow: boolean;
-    closeAction?: UnavailableAction;
 }): JSX.Element {
     // "More" is the kit's own Menu, hung from its button: one anchored menu, keyboard-driven, the same as
     // every other menu in the app (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md).
@@ -217,16 +230,6 @@ function PanelActions(props: {
                         placement="bottom-end"
                         aria-label={t("unavailable.action.more")}
                         onClose={() => setMenuAnchor(undefined)}
-                    />
-                )}
-            </Show>
-            <Show when={!props.narrow && props.closeAction}>
-                {(action) => (
-                    <CloseButton
-                        size="sm"
-                        class="agent-unavailable-close"
-                        label={action().label}
-                        onClick={(e) => action().onClick(e)}
                     />
                 )}
             </Show>
@@ -302,7 +305,6 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
     );
     const inline = createMemo(() => secondaries().filter((a) => split().inline.includes(a.id)));
     const more = createMemo(() => secondaries().filter((a) => split().more.includes(a.id)));
-    const narrow = createMemo(() => TIER_NARROW.has(tier()));
 
     return (
         <div
@@ -314,15 +316,7 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
             aria-describedby={sentenceId}
             data-kind={d().kind}
         >
-            <PanelHead titleId={titleId} descriptor={d()} close={narrow() ? closeAction() : undefined} />
-
-            <p class="agent-unavailable-sentence" id={sentenceId}>
-                {d().sentence}
-                <Show when={d().sentenceSuffix}>
-                    {" "}
-                    <span class="agent-unavailable-suffix">{d().sentenceSuffix}</span>
-                </Show>
-            </p>
+            <PanelHead titleId={titleId} sentenceId={sentenceId} descriptor={d()} close={closeAction()} />
 
             <PanelWaitingHeld view={props.view} />
 
@@ -334,13 +328,7 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
 
             <Show when={props.view.cloudProject}>{(form) => <PanelCloudProject form={form()} />}</Show>
 
-            <PanelActions
-                view={props.view}
-                inline={inline()}
-                more={more()}
-                narrow={narrow()}
-                closeAction={closeAction()}
-            />
+            <PanelActions view={props.view} inline={inline()} more={more()} />
 
             <Show when={props.view.expanded}>
                 <PanelDetails descriptor={d()} copyState={props.view.copyState} />

@@ -13,7 +13,6 @@
         grid-template-columns: minmax(0, 1fr);
         grid-template-areas:
             "head"
-            "text"
             "actions";
         gap: var(--space-1) var(--space-2);
         margin: var(--space-1) var(--space-1) 0;
@@ -46,41 +45,37 @@
             border-left-color: var(--secondary-text-color);
         }
 
+        // The sigil, the bold title and the sentence are one run of text across the full width; the close sits at
+        // the top right and takes only its own width.
         .agent-unavailable-head {
             grid-area: head;
             display: flex;
-            align-items: center;
+            align-items: flex-start;
             gap: var(--space-1-5);
             min-width: 0;
 
+            .agent-unavailable-lead {
+                flex: 1 1 auto;
+                min-width: 0;
+                margin: 0;
+                color: var(--main-text-color);
+                overflow-wrap: anywhere;
+            }
+
             .agent-unavailable-sigil {
-                flex: 0 0 auto;
                 color: var(--secondary-text-color);
             }
 
             .agent-unavailable-title {
-                flex: 1 1 auto;
-                min-width: 0;
                 font-weight: 600;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
+            }
+
+            .agent-unavailable-suffix {
+                color: var(--secondary-text-color);
             }
 
             .agent-unavailable-close {
                 flex: 0 0 auto;
-            }
-        }
-
-        .agent-unavailable-sentence {
-            grid-area: text;
-            margin: 0;
-            min-width: 0;
-            color: var(--main-text-color);
-            overflow-wrap: anywhere;
-
-            .agent-unavailable-suffix {
-                color: var(--secondary-text-color);
             }
         }
 
@@ -187,19 +182,24 @@
             }
         }
 
+        // One row under the text, the primary first. It never stacks: a tier that has less room folds secondaries into
+        // More (see splitActions) and lets the primary's label shrink with an ellipsis.
         .agent-unavailable-actions {
             grid-area: actions;
             display: flex;
             align-items: center;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             gap: var(--space-1);
             min-width: 0;
 
-            .agent-unavailable-action,
-            .agent-unavailable-more {
+            .agent-unavailable-action {
                 flex: 0 1 auto;
                 min-width: 0;
                 max-width: 100%;
+            }
+
+            .agent-unavailable-more {
+                flex: 0 0 auto;
             }
 
             .agent-unavailable-action-text {
@@ -208,11 +208,6 @@
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
-            }
-
-            .agent-unavailable-close {
-                flex: 0 0 auto;
-                margin-left: auto;
             }
         }
 
@@ -277,39 +272,9 @@
         }
     }
 
-    // Wide: sigil + title, the sentence, and the actions right-aligned, all on one row.
-    .agent-unavailable-panel--wide {
-        grid-template-columns: auto minmax(0, 1fr) minmax(0, 45%);
-        grid-template-areas: "head text actions";
-        align-items: start;
-
-        .agent-unavailable-actions {
-            justify-content: flex-end;
-            // At most 45% of the panel: the sentence keeps the rest, never one character per row.
-            max-width: 100%;
-            min-width: 0;
-        }
-    }
-
-    // Narrow and very narrow: the primary is full width and every secondary lives behind More.
+    // Narrow and very narrow: the actions stay on one row (primary, then More); only the held list reflows.
     .agent-unavailable-panel--narrow,
     .agent-unavailable-panel--very-narrow {
-        .agent-unavailable-actions {
-            flex-direction: column;
-            align-items: stretch;
-
-            .agent-unavailable-action,
-            .agent-unavailable-more {
-                flex: 1 0 auto;
-                justify-content: center;
-            }
-
-            .agent-unavailable-close {
-                align-self: flex-end;
-                margin-left: 0;
-            }
-        }
-
         // A held message keeps the full width for its text; time and Cancel move under it.
         .agent-unavailable-held-item {
             flex-wrap: wrap;
@@ -342,8 +307,8 @@
             }
         }
 
-        // A one-word-per-line width still reads its action: the label wraps rather than clipping. This has
-        // to carry the actions class to outrank the base rule that sets the ellipsis.
+        // At the thinnest widths the primary's label may wrap onto a second line rather than clip. This has to
+        // carry the actions class to outrank the base rule that sets the ellipsis.
         .agent-unavailable-actions .agent-unavailable-action-text {
             white-space: normal;
             overflow-wrap: anywhere;
@@ -351,14 +316,10 @@
         }
     }
 
-    // Very narrow: the title may wrap, and the panel keeps the pane's own edges.
+    // Very narrow: the panel keeps the pane's own edges.
     .agent-unavailable-panel--very-narrow {
         margin: var(--space-1) 0 0;
         padding: var(--space-1);
-
-        .agent-unavailable-head .agent-unavailable-title {
-            white-space: normal;
-        }
     }
 
     @media (forced-colors: active) {

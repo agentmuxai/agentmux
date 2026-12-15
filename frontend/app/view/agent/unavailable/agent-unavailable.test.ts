@@ -327,7 +327,7 @@ describe("resolveUnavailable: wording", () => {
             })
         )!;
         expect(d.kind).toBe("no_account");
-        expect(d.sentenceSuffix).toBe("The sign-in opens in your browser; this agent has no display.");
+        expect(d.sentenceSuffix).toBe("Sign-in opens in your browser.");
     });
 
     it("names the moved-to and moved-from accounts, and offers Undo only while it can go back", () => {

@@ -109,6 +109,21 @@ describe("AgentUnavailablePanel", () => {
         expect(document.querySelector(".agent-unavailable-close")).toBeTruthy();
     });
 
+    it("reads the title and the sentence as one block, with the close at its top right and the actions under it", () => {
+        for (const width of [1400, 750, 400, 250]) {
+            visualWidth = width;
+            const { unmount } = render(() => <AgentUnavailablePanel view={view()} />);
+            const lead = document.querySelector(".agent-unavailable-head .agent-unavailable-lead") as HTMLElement;
+            expect(lead.querySelector(".agent-unavailable-title")?.textContent).toBe("Out of quota");
+            expect(lead.textContent).toMatch(/weekly limit is used up/);
+            expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close"), `${width}px`).toBeTruthy();
+            expect(document.querySelector(".agent-unavailable-actions .agent-unavailable-close"), `${width}px`).toBeNull();
+            const row = document.querySelector(".agent-unavailable-actions") as HTMLElement;
+            expect((row.firstElementChild as HTMLElement).textContent, `${width}px`).toContain(view().primary.label);
+            unmount();
+        }
+    });
+
     it("on a narrow pane keeps the primary and puts every secondary behind More", async () => {
         visualWidth = 300;
         const v = view();
