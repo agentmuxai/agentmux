@@ -270,19 +270,26 @@ export type SummarySourceProps = {
     onVaultFilled: () => void;
 };
 
+/** One dreaming job as the summary reads it: the raw Dreams state (`partly_applied`, not the i18n key spelling). */
+export type SummaryMemoryJob = { dreamId: string | null; state: string; checks?: { refused?: number }; costUsd: number | null };
+
+/** Count the memory passes for the summary line. Ran and waiting are disjoint: a `ready` pass has not run
+ *  yet, so it waits; `applied`, `partly_applied` and `rejected` passes have run. */
+export function summarizeMemory(jobs: SummaryMemoryJob[]): SummaryMemory {
+    const withDream = jobs.filter((j) => !!j.dreamId);
+    const ran = withDream.filter((j) => ["applied", "partly_applied", "rejected"].includes(j.state)).length;
+    const refused = withDream.filter(
+        (j) => ["held", "failed", "refused"].includes(j.state) || (j.checks?.refused ?? 0) > 0,
+    ).length;
+    const waiting = withDream.filter((j) => ["ready", "queued", "running", "checking"].includes(j.state)).length;
+    const costs = jobs.map((j) => j.costUsd).filter((c): c is number => c != null);
+    return { ran, refused, waiting, costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null };
+}
+
 /** Build the summary's numbers from the plan's records and render it. */
 export function MoveInSummaryFromSource(props: SummarySourceProps): JSX.Element {
     const jobs = () => props.dreaming?.jobs ?? [];
-    const memory = (): SummaryMemory => {
-        const list = jobs();
-        const ran = list.filter((j) => !!j.dreamId && ["applied", "partly-applied", "ready", "rejected"].includes(j.state)).length;
-        const refused = list.filter(
-            (j) => !!j.dreamId && (["held", "failed", "refused"].includes(j.state) || (j.checks?.refused ?? 0) > 0),
-        ).length;
-        const waiting = list.filter((j) => !!j.dreamId && ["ready", "queued", "running", "checking"].includes(j.state)).length;
-        const costs = list.map((j) => j.costUsd).filter((c): c is number => c != null);
-        return { ran, refused, waiting, costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null };
-    };
+    const memory = (): SummaryMemory => summarizeMemory(jobs());
     const agents = (): SummaryAgent[] =>
         props.agents.map((agent) => ({
             ...agent,
