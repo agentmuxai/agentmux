@@ -28,6 +28,7 @@ pub mod history_chunks;
 pub mod history_import;
 pub mod history_links;
 pub mod history_prompt;
+pub mod history_runner;
 pub mod index;
 pub mod native_drift;
 pub mod native_files;
