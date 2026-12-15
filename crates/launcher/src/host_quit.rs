@@ -74,12 +74,14 @@ pub async fn forced() {
 }
 
 /// Whether the host's exit with code 0 was a finish. It is not when nobody asked for a quit and the
-/// launcher still lists a window the host had open: the host vanished, and is relaunched like
+/// launcher still lists a window the person can see: the host vanished, and is relaunched like
 /// any other abnormal exit (waiting for memory first if there is none). A host that quits because
 /// its last window was closed has reported that window closed first, so the list is empty.
+/// A minimized window does not count: the host quits when the last window shown is closed and leaves one
+/// that is minimized listed, which made every close of the app look like a vanish and brought it back.
 pub async fn finished(state: &Mutex<State>) -> bool {
     let finished = settled(
-        || async { !state.lock().await.windows.is_empty() },
+        || async { any_shown(state.lock().await.windows.values().map(|w| w.iconic)) },
         quit_requested,
         REPORT_POLL,
         REPORT_SETTLE,
@@ -89,6 +91,11 @@ pub async fn finished(state: &Mutex<State>) -> bool {
         crate::log("CEF host exited with code 0 though nobody asked it to quit and its windows were still open — relaunching");
     }
     finished
+}
+
+/// Whether any listed window (given as its minimized flag) is one the person can see.
+fn any_shown(iconic: impl IntoIterator<Item = bool>) -> bool {
+    iconic.into_iter().any(|minimized| !minimized)
 }
 
 /// A host closes its last window and exits straight after, and the report of that window closing
@@ -388,6 +395,15 @@ mod tests {
         assert!(settled(|| async { true }, || true, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(settled(|| async { false }, || false, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_minimized_window_does_not_keep_a_closed_app_from_finishing() {
+        assert!(!any_shown([]), "no window listed");
+        assert!(!any_shown([true]), "the only window left is minimized: the person closed the last one shown");
+        assert!(!any_shown([true, true]));
+        assert!(any_shown([true, false]), "a window that is shown is still open");
+        assert!(any_shown([false]));
     }
 
     #[test]

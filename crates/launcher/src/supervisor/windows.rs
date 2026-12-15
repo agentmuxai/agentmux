@@ -938,7 +938,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if code == 0 && crate::host_quit::finished(&state).await && !crate::host_stop_wait::lost_to_old_host() {
+                if code == 0 && !crate::host_stop_wait::lost_to_old_host() && (crate::host_quit::finished(&state).await || !super::another_clean_exit_relaunch()) {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }
