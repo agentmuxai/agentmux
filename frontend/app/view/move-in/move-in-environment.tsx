@@ -35,7 +35,7 @@ export type SummaryVaultRequest = {
     line: number;
     status: string;
 };
-export type SummaryOngoingStore = { id: string; label: string; found: boolean; enabled: boolean };
+export type SummaryOngoingStore = { id: string; label: string; found: boolean; repoLevel?: boolean; enabled: boolean };
 export type SummaryOngoing = {
     enabled: boolean;
     active: boolean;
@@ -231,7 +231,10 @@ function OngoingSection(props: { ongoing: SummaryOngoing | null; stores: Summary
                                     />
                                     <span>{store.label}</span>
                                 </label>
-                                <Show when={!store.found}>
+                                <Show when={store.repoLevel}>
+                                    <span class="move-in-muted">{t("moveIn.repoLevel")}</span>
+                                </Show>
+                                <Show when={!store.found && !store.repoLevel}>
                                     <span class="move-in-muted">{t("moveIn.notFoundShort")}</span>
                                 </Show>
                             </li>
