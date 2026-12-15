@@ -178,11 +178,13 @@ struct Spend {
 impl Spend {
     fn read<'a>(state: &AppState, now_ms: i64, agents: impl Iterator<Item = &'a str>) -> Result<Self, crate::backend::storage::StoreError> {
         let since = now_ms - dream_budget::WINDOW_MS;
-        let fleet = state.id_store.dream_spent_micro_usd(None, since)?;
+        // Memory and history share one budget (SPEC_DREAMS_V2 §7.2): a history pass's spend counts here as well.
+        let fleet = state.id_store.dream_spent_micro_usd(None, since)? + state.id_store.history_fleet_spent_micro_usd_since(since)?;
         let mut by_agent = std::collections::HashMap::new();
         for agent in agents {
             if !by_agent.contains_key(agent) {
-                by_agent.insert(agent.to_string(), state.id_store.dream_spent_micro_usd(Some(agent), since)?);
+                let spent = state.id_store.dream_spent_micro_usd(Some(agent), since)? + state.id_store.history_spent_micro_usd_since(agent, since)?;
+                by_agent.insert(agent.to_string(), spent);
             }
         }
         Ok(Self { fleet, by_agent })

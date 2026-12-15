@@ -24,9 +24,10 @@ fn a_pass_may_spend_the_least_of_the_pass_cap_the_agents_day_and_the_fleets_nigh
 }
 
 #[test]
-fn an_agent_has_one_turn_a_local_day() {
-    assert!(take_turn("history-test-agent", 1000));
-    assert!(!take_turn("history-test-agent", 1000));
-    assert!(take_turn("history-test-agent", 1001), "the next day is a new turn");
-    assert!(take_turn("another-history-test-agent", 1001), "turns are per agent");
+fn an_agent_has_one_turn_a_local_day_and_only_an_ended_pass_uses_it() {
+    assert!(!turn_taken("history-test-agent", 1000), "a run that was held marks nothing");
+    mark_turn("history-test-agent", 1000);
+    assert!(turn_taken("history-test-agent", 1000));
+    assert!(!turn_taken("history-test-agent", 1001), "the next day is a new turn");
+    assert!(!turn_taken("another-history-test-agent", 1000), "turns are per agent");
 }

@@ -116,19 +116,21 @@ pub(crate) async fn run_history(state: &AppState, agent_id: &str, now_ms: i64) -
 /// run once more that night, and what it already read is not read again (`db_history_reads`).
 static LAST_RUN_DAY: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
 
-/// Take the agent's turn for local day `day`: `false` if it already had one.
-pub(crate) fn take_turn(agent_id: &str, day: i64) -> bool {
+/// Whether the agent already had its turn on local day `day`.
+pub(crate) fn turn_taken(agent_id: &str, day: i64) -> bool {
+    let guard = LAST_RUN_DAY.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().and_then(|days| days.get(agent_id)) == Some(&day)
+}
+
+/// Record that the agent had its turn on local day `day`. Only a pass that ended counts: a run that was held (the budget,
+/// the route) or failed to read the store is tried again on a later round of the same night.
+pub(crate) fn mark_turn(agent_id: &str, day: i64) {
     let mut guard = LAST_RUN_DAY.lock().unwrap_or_else(|e| e.into_inner());
-    let days = guard.get_or_insert_with(HashMap::new);
-    if days.get(agent_id) == Some(&day) {
-        return false;
-    }
-    days.insert(agent_id.to_string(), day);
-    true
+    guard.get_or_insert_with(HashMap::new).insert(agent_id.to_string(), day);
 }
 
 /// One round: in the local night, when the person is away and the machine is quiet, run the history pass of the first agent
-/// that has not had one today and has no memory dream open. One agent per round, so passes never overlap.
+/// that has not had one today and has no memory dream open. At most one pass per round, so passes never overlap.
 pub(crate) async fn tick(state: &AppState, round: &Settings, now_ms: i64) {
     let today = local_time(now_ms);
     if !NIGHT_HOURS.contains(&today.hour) || round.live.person_active || round.live.host_under_load {
@@ -150,15 +152,19 @@ pub(crate) async fn tick(state: &AppState, round: &Settings, now_ms: i64) {
             .dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50)
             .map(|d| d.iter().any(|d| matches!(d.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING)))
             .unwrap_or(true);
-        if open || !take_turn(&agent.id, today.day) {
+        if open || turn_taken(&agent.id, today.day) {
             continue;
         }
         match run_history(state, &agent.id, now_ms).await {
-            Ok(Run::Ended(end)) => tracing::info!(agent = %agent.id, ?end, "dream history: pass ended"),
+            Ok(Run::Ended(end)) => {
+                tracing::info!(agent = %agent.id, ?end, "dream history: pass ended");
+                mark_turn(&agent.id, today.day);
+                return;
+            }
+            // Held or failed: another agent may still have its pass this round, and this one is tried again.
             Ok(Run::Held(why)) => tracing::debug!(agent = %agent.id, "dream history: held: {why}"),
             Err(e) => tracing::warn!("{e}"),
         }
-        return;
     }
 }
 
