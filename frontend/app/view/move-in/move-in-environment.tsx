@@ -6,6 +6,8 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag } from "@/app/element/ui";
+import { hasProcess } from "@/app/store/agent-runtime";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { VaultSection } from "@/types/rpc/VaultSection";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { createSignal, For, Show, type JSX } from "solid-js";
@@ -61,7 +63,14 @@ export type SummaryProps = {
     ) => void | Promise<void>;
     onVaultAction: (requestId: string, action: "defer" | "resume" | "dismiss") => void | Promise<void>;
     onVaultFilled: () => void;
+    /** Whether the agent already has a process (so its Start is not offered). */
+    isRunning?: (definitionId: string) => boolean;
 };
+
+function agentRunning(definitionId: string): boolean {
+    const row = sharedAgentRuntime().rowOf(definitionId);
+    return row ? hasProcess(row.state) : false;
+}
 
 function formatWhen(ms: number): string {
     if (!Number.isFinite(ms) || ms <= 0) return "—";
@@ -291,12 +300,13 @@ export function MoveInSummaryFromSource(props: SummarySourceProps): JSX.Element 
             onOngoing={props.onOngoing}
             onVaultAction={props.onVaultAction}
             onVaultFilled={props.onVaultFilled}
+            isRunning={agentRunning}
         />
     );
 }
 
 export function MoveInSummary(props: SummaryProps): JSX.Element {
-    const first = () => props.agents[0];
+    const first = () => props.agents.find((agent) => !props.isRunning?.(agent.definitionId));
     return (
         <div class="move-in-summary" data-testid="move-in-summary">
             <h2>{t("moveIn.summary.title")}</h2>
@@ -313,7 +323,10 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                     <Show when={props.board}>
                         {(board) => (
                             <Button onClick={() => props.onOpenBoard(board().slug)}>
-                                {t("moveIn.summary.openBoard", { name: board().name, count: String(board().tasks) })}
+                                {t(board().tasks === 1 ? "moveIn.summary.openBoardOne" : "moveIn.summary.openBoard", {
+                                    name: board().name,
+                                    count: String(board().tasks),
+                                })}
                             </Button>
                         )}
                     </Show>
@@ -336,7 +349,9 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                                 <li class="move-in-summary__row">
                                     <span class="move-in-summary__strong">{domain.name}</span>
                                     <span class="move-in-muted">
-                                        {t("moveIn.summary.domainLine", { count: String(domain.sessions) })}
+                                        {t(domain.sessions === 1 ? "moveIn.summary.sessionOne" : "moveIn.summary.domainLine", {
+                                            count: String(domain.sessions),
+                                        })}
                                     </span>
                                     <Show when={domain.isPrivate}>
                                         <Tag tone="warn">{t("moveIn.domains.private")}</Tag>
@@ -356,14 +371,18 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                                         <span class="move-in-summary__strong">{agent.name}</span>
                                         <span class="move-in-muted">{agent.domainName}</span>
                                         <span class="move-in-muted">
-                                            {t("moveIn.summary.agentLine", { count: String(agent.sessions) })}
+                                            {t(agent.sessions === 1 ? "moveIn.summary.sessionOne" : "moveIn.summary.agentLine", {
+                                                count: String(agent.sessions),
+                                            })}
                                         </span>
                                     </div>
-                                    <div class="move-in-actions">
-                                        <Button tone="quiet" onClick={() => props.onStartAgent(agent)}>
-                                            {t("moveIn.held.start", { name: agent.name })}
-                                        </Button>
-                                    </div>
+                                    <Show when={!props.isRunning?.(agent.definitionId)}>
+                                        <div class="move-in-actions">
+                                            <Button tone="quiet" onClick={() => props.onStartAgent(agent)}>
+                                                {t("moveIn.held.start", { name: agent.name })}
+                                            </Button>
+                                        </div>
+                                    </Show>
                                 </li>
                             )}
                         </For>

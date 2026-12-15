@@ -7,13 +7,17 @@ import { Button } from "@/app/element/ui";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { createSignal, Show, type JSX } from "solid-js";
+import { agentMountSettled } from "@/app/tab/agent-mount-watch";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
 import "./AgentHeldPane.scss";
 
 /** Block meta on a Move in agent pane created stopped; the backend clears it when the agent starts. */
 export const HELD_META_KEY = "moveIn:held";
 
 export const AgentHeldPane = (props: { blockId: string; agentId: string; name: string }): JSX.Element => {
+    // reactive-coverage: one-shot the held card reads nothing and starts the agent only when Start is clicked; onMount only settles the agent view's mount watch.
+    // This pane stands in for the agent view the mount watch waits for; without this the stalled "history is loading" banner appears over a stopped agent.
+    onMount(() => agentMountSettled(props.blockId));
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const start = async () => {

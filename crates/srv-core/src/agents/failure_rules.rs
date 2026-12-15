@@ -382,15 +382,18 @@ fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
 /// someone adds credits, so this is a `UsageLimit` with a title of its own (`ROUTE_CREDITS_TITLE`).
 fn route_credits(ev: &Evidence<'_>) -> Option<AgentFailure> {
     if names_route_credits(&ev.hay) {
-        return Some(ev.failure(
-            FailureClass::UsageLimit,
-            ROUTE_CREDITS_TITLE,
-            "The model route this agent uses answered HTTP 402: its key has no credits left. Every agent on the route is stopped by it. Add credits to the route's key in the provider's account; messages wait and a turn tries again in a few minutes.",
-            false,
-        ));
+        let fix = if ev.hay.contains("prepayment credits") { AI_STUDIO_CREDITS_FIX } else { ROUTE_CREDITS_FIX };
+        return Some(ev.failure(FailureClass::UsageLimit, ROUTE_CREDITS_TITLE, fix, false));
     }
     None
 }
+
+const ROUTE_CREDITS_FIX: &str = "The model route this agent uses answered HTTP 402: its key has no credits left. Every agent on the route is stopped by it. Add credits to the route's key in the provider's account; messages wait and a turn tries again in a few minutes.";
+
+/// What Google AI Studio answers (HTTP 402, "Your prepayment credits are depleted") to a Gemini API key whose project has no prepaid
+/// balance there. That balance is AI Studio's own: a Google Cloud credit (a free-trial credit, a grant) does not pay it. Cloud credit
+/// pays Vertex AI, which an Antigravity agent reaches with a Google Cloud project instead of a key (a service account in the Vault, or the project and Application Default Credentials set in its Environment).
+const AI_STUDIO_CREDITS_FIX: &str = "The Gemini API key this agent uses bills Google AI Studio's own prepaid balance (HTTP 402: its prepayment credits are depleted), and a Google Cloud credit does not pay it. Add prepaid credit in AI Studio, or run the agent on a Google Cloud project instead of the key: Google Cloud credits apply through Vertex (give the agent a service account kept in the Vault with AGY_VERTEX_CREDENTIALS_ENTRY in its Environment, or a Google Cloud project: the Antigravity section of the docs on accounts says how). Messages wait and a turn tries again in a few minutes.";
 
 /// The conversation outgrew the context window.
 fn context_exceeded(ev: &Evidence<'_>) -> Option<AgentFailure> {
