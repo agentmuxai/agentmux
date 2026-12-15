@@ -26,6 +26,7 @@
 
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 import { WpsEvent } from "./mps-events";
+import { tabSwitchCoverFading, tabSwitchCoverHoldsPanes, whenTabSwitchCoverNotFading } from "./tab-switch-cover";
 
 /** The event that carries a single object update (`WpsEvent.MuxObjUpdate`). */
 export const MUX_OBJ_UPDATE_EVENT: string = WpsEvent.MuxObjUpdate;
@@ -39,6 +40,8 @@ export const ORDER_INDEPENDENT_EVENTS: ReadonlySet<string> = new Set(["blockfile
 
 /** The time one slice of updates (the writes and the reactive flush they cause) should stay within: a frame. */
 export const FLUSH_BUDGET_MS = 16;
+/** While the tab-switch cover is up, the animation owns the frame: object updates get half the script budget. */
+export const COVER_FLUSH_BUDGET_MS = 8;
 /** A slice that took this long, or longer, is logged: it is a burst the budget could not split (one object's flush). */
 export const SLOW_SLICE_MS = 50;
 /** At most one slow-slice line in this window. */
@@ -55,6 +58,12 @@ export interface MuxUpdateQueueDeps {
     schedule(fn: () => void): void;
     /** A line for the log. */
     log(line: string): void;
+    /** Pause slices while the tab-switch cover fades; `waitUntilResumed` calls back when it is safe to flush again. */
+    paused?: () => boolean;
+    /** The script budget of one slice; defaults to FLUSH_BUDGET_MS. */
+    budgetMs?: () => number;
+    /** Hold until paused is false, calling back once. Defaults to a frame. */
+    waitUntilResumed?: (cb: () => void) => () => void;
 }
 
 const keyOf = (u: MuxObjUpdate): string => `${u.otype}:${u.oid}`;
@@ -62,6 +71,7 @@ const keyOf = (u: MuxObjUpdate): string => `${u.otype}:${u.oid}`;
 export function createMuxUpdateQueue(deps: MuxUpdateQueueDeps) {
     const pending = new Map<string, MuxObjUpdate>();
     let scheduled = false;
+    let cancelPauseWait: (() => void) | null = null;
     let perUpdateMs = INITIAL_UPDATE_MS;
     let lastSlowLogAt = -Infinity;
 
@@ -91,15 +101,33 @@ export function createMuxUpdateQueue(deps: MuxUpdateQueueDeps) {
         }
     }
 
+    function waitForResume(): void {
+        if (cancelPauseWait) return;
+        if (!deps.waitUntilResumed) {
+            deps.schedule(flushSlice);
+            return;
+        }
+        const resume = () => {
+            cancelPauseWait = null;
+            schedulePending();
+        };
+        cancelPauseWait = deps.waitUntilResumed(resume);
+    }
+
     function flushSlice(): void {
         scheduled = false;
-        const fit = Math.max(1, Math.floor(FLUSH_BUDGET_MS / perUpdateMs));
+        if (deps.paused?.()) {
+            waitForResume();
+            return;
+        }
+        const budget = deps.budgetMs?.() ?? FLUSH_BUDGET_MS;
+        const fit = Math.max(1, Math.floor(budget / perUpdateMs));
         applySlice(fit);
         if (pending.size > 0) schedulePending();
     }
 
     function schedulePending(): void {
-        if (scheduled) return;
+        if (scheduled || cancelPauseWait || pending.size === 0) return;
         scheduled = true;
         deps.schedule(flushSlice);
     }
@@ -153,6 +181,9 @@ const queue = createMuxUpdateQueue({
     now: () => performance.now(),
     schedule: scheduleFrame,
     log: (line) => console.warn(line),
+    paused: () => tabSwitchCoverFading(),
+    budgetMs: () => (tabSwitchCoverHoldsPanes() ? COVER_FLUSH_BUDGET_MS : FLUSH_BUDGET_MS),
+    waitUntilResumed: (cb) => whenTabSwitchCoverNotFading(cb),
 });
 
 export const enqueueMuxUpdate = queue.enqueue;

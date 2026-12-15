@@ -20,7 +20,8 @@ vi.mock("./ws", () => ({
     },
 }));
 
-import { muxEventSubscribe } from "./mps";
+import { handleMuxEvent, muxEventSubscribe } from "./mps";
+import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover, TAB_SWITCH_COVER_FADE_MS } from "./tab-switch-cover";
 
 /** The scopes of the most recently sent eventsub command. */
 function lastScopes(): string[] {
@@ -34,6 +35,35 @@ function lastCommand(): any {
 
 beforeEach(() => {
     sent.length = 0;
+});
+
+describe("output and telemetry wait for the cover reveal", () => {
+    it("holds blockfile while the cover fades and delivers it after the fade, never during", () => {
+        vi.useFakeTimers();
+        try {
+            __resetTabSwitchCover();
+            const seen: string[] = [];
+            const handler = (event: any) => seen.push(event.event);
+            const offFile = muxEventSubscribe({ eventType: "blockfile", handler });
+            const offChunk = muxEventSubscribe({ eventType: "tool_chunk", handler });
+            beginTabSwitchCover("tab-2");
+            revealTabSwitchCover(1);
+            handleMuxEvent({ event: "blockfile", data: {}, scopes: [] } as any);
+            vi.advanceTimersByTime(20);
+            expect(seen).toEqual([]);
+            // Arrive at the instant the fade ends, before the held backlog's 0 ms drain timer: goes behind it.
+            const fadeEnd = TAB_SWITCH_COVER_FADE_MS + 40;
+            setTimeout(() => handleMuxEvent({ event: "tool_chunk", data: {}, scopes: [] } as any), fadeEnd - 20);
+            vi.advanceTimersByTime(TAB_SWITCH_COVER_FADE_MS + 100);
+            vi.advanceTimersByTime(1);
+            expect(seen).toEqual(["blockfile", "tool_chunk"]);
+            offFile();
+            offChunk();
+        } finally {
+            __resetTabSwitchCover();
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe("makeMuxReSubCommand scopes", () => {

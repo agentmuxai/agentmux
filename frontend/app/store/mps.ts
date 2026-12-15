@@ -8,6 +8,7 @@ import { sendRawRpcMessage } from "./ws";
 import { noteListenerTime } from "./ws-slow-handler";
 import { noteSwitchActivity } from "./switch-activity";
 import { flushPendingMuxUpdates, MUX_OBJ_UPDATE_EVENT, ORDER_INDEPENDENT_EVENTS } from "./mos-update-queue";
+import { tabSwitchCoverFading, whenTabSwitchCoverNotFading } from "./tab-switch-cover";
 import type { SubscriptionRequest } from "@/app/store/rpc-api";
 import type { MuxEvent } from "@/types/rpc/MuxEvent";
 import { isNoPayloadMuxEvent, type MuxEventPayloads } from "./mps-events.generated";
@@ -216,8 +217,16 @@ function dispatchToSubjects(event: MuxEvent) {
     }
 }
 
-function handleMuxEvent(event: MuxEvent) {
-    noteSwitchActivity(event.event);
+// The reveal animation runs 160 ms; output and telemetry arriving in it must not take a frame from it. They are
+// held (nothing dropped) and drained after the cover leaves, in short slices so the newly shown tab's catch-up
+// is spread across frames instead of landing in one long task right after the reveal.
+const FADING_HELD_EVENTS = new Set(["blockfile", "blockstats", "sysinfo", "tool_chunk"]);
+const HELD_DRAIN_BUDGET_MS = 6;
+const heldEvents: MuxEvent[] = [];
+let heldDrainTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelHeldWait: (() => void) | null = null;
+
+function dispatchEventNow(event: MuxEvent): void {
     if (DEFERRED_EVENTS.has(event.event)) {
         setTimeout(() => dispatchToSubjects(event), 0);
         return;
@@ -226,6 +235,42 @@ function handleMuxEvent(event: MuxEvent) {
     // they are applied first, in arrival order; the output stream does not read them and leaves them pending.
     if (event.event !== MUX_OBJ_UPDATE_EVENT && !ORDER_INDEPENDENT_EVENTS.has(event.event)) flushPendingMuxUpdates();
     dispatchToSubjects(event);
+}
+
+function scheduleHeldDrain(): void {
+    if (heldDrainTimer != null || heldEvents.length === 0) return;
+    if (tabSwitchCoverFading()) {
+        if (cancelHeldWait == null) {
+            cancelHeldWait = whenTabSwitchCoverNotFading(() => {
+                cancelHeldWait = null;
+                scheduleHeldDrain();
+            });
+        }
+        return;
+    }
+    heldDrainTimer = setTimeout(() => {
+        heldDrainTimer = null;
+        if (tabSwitchCoverFading()) {
+            scheduleHeldDrain();
+            return;
+        }
+        const started = performance.now();
+        while (heldEvents.length > 0 && performance.now() - started < HELD_DRAIN_BUDGET_MS) {
+            dispatchEventNow(heldEvents.shift()!);
+        }
+        if (heldEvents.length > 0) scheduleHeldDrain();
+    }, 0);
+}
+
+function handleMuxEvent(event: MuxEvent) {
+    noteSwitchActivity(event.event);
+    // Hold while a backlog from the fade is still draining too, so streamed output stays in arrival order.
+    if ((tabSwitchCoverFading() || heldEvents.length > 0) && FADING_HELD_EVENTS.has(event.event)) {
+        heldEvents.push(event);
+        scheduleHeldDrain();
+        return;
+    }
+    dispatchEventNow(event);
 }
 
 /** Subscribes to an event srv publishes with a typed payload (mps-events.generated.ts):
