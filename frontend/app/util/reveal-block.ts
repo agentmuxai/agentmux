@@ -19,7 +19,7 @@
 import { giveBlockFocus } from "@/app/store/focusManager";
 import { createEffect, createRoot } from "solid-js";
 import { createRequestedTabs, createSelectionRunner, type SelectionDeps } from "@/app/selection/selection-effects";
-import { failText, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
+import { failText, stillWaitingText, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
 import { isFailure, type Intent, type RemoteOutcome, type SelectionResult } from "@/app/selection/selection-machine";
 import { createSelectionTrace } from "@/app/selection/selection-trace";
 import { atoms, getApi, MOS, pushNotification, workspace } from "@/app/store/global";
@@ -194,6 +194,13 @@ function adoptUnplacedBlock(tabId: string, blockId: string): boolean {
     return true;
 }
 
+/** A parked agent the tab still lists, in a loaded layout with no node for it: it has no pane by design, and none is made. */
+function parkedInTabWithoutNode(tabId: string, blockId: string): boolean {
+    const model = getLayoutModelForTabById(tabId);
+    if (atoms.activeTabId() !== tabId || !model?.treeState.rootNode || model.getNodeByBlockId(blockId)?.id != null) return false;
+    return isParkedMeta(MOS.getObjectValue<Block>(MOS.makeORef("block", blockId))?.meta);
+}
+
 /** The real tabs, layouts and focus the selection machine drives. */
 const liveDeps: SelectionDeps = {
     async resolve(intent) {
@@ -213,6 +220,22 @@ const liveDeps: SelectionDeps = {
     layoutHas: (tabId, blockId) =>
         atoms.activeTabId() === tabId && getLayoutModelForTabById(tabId)?.getNodeByBlockId(blockId)?.id != null,
     adoptUnplaced: adoptUnplacedBlock,
+    cannotBePlaced: parkedInTabWithoutNode,
+    stillListed: (tabId, blockId) => MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId) ?? true,
+    stillWaiting(intent: Intent, on: string) {
+        console.warn(`[select] still working on ${intent.blockId} (asked by ${intent.source}): waiting for ${on}`);
+        // Said even for a `quiet` request: quiet keeps a failure to the caller, and this is not one. Without it a
+        // request that waits has no word on screen.
+        pushNotification({
+            id: `reveal-waiting:${intent.blockId}`,
+            icon: "fa-hourglass-half",
+            title: blockName(intent.blockId),
+            message: stillWaitingText(blockName(intent.blockId), on),
+            timestamp: new Date().toISOString(),
+            type: "info",
+            expiration: Date.now() + 8000,
+        });
+    },
     show(tabId, blockId) {
         const model = getLayoutModelForTabById(tabId);
         const node = model?.getNodeByBlockId(blockId);

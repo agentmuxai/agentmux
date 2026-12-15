@@ -161,7 +161,7 @@ describe("openOrFocusPaneIdByView", () => {
     it("opens a new pane once the layout was waited for and still has no pane for the tab's block of the view", async () => {
         unmounted.set("vault", { id: "vault-stray", shown: true });
         strays.add("vault-stray");
-        revealBlock.mockResolvedValue({ ok: false, reason: "layout-timeout" });
+        revealBlock.mockResolvedValue({ ok: false, reason: "unplaced" });
         expect(await openOrFocusPaneIdByView("vault")).toBe("new-block");
         expect(revealBlock).toHaveBeenCalledTimes(1);
         expect(createBlock).toHaveBeenCalledTimes(1);

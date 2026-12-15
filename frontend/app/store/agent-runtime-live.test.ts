@@ -223,19 +223,16 @@ describe("openAgentInActiveTab", () => {
         // The attach worked, so the pane is back: a reveal that only ran out of time waiting for a slow window is not a
         // failure of the open. Open says one neutral, temporary notice, and no caller shows an error (the Swarm row's red
         // note, "Couldn't open" in the palette and the attention list). The pane shows when the window catches up.
-        it("whose reveal ran out of time waiting for the page succeeds, with one neutral notice", async () => {
-            for (const reason of ["layout-timeout", "tab-timeout", "resolve-timeout"]) {
-                pushNotification.mockClear();
-                revealResult = { ok: false, reason };
-                expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBeUndefined();
-                expect(pushNotification).toHaveBeenCalledTimes(1);
-                const note = pushNotification.mock.calls[0][0];
-                expect(note.type).toBe("info");
-                expect(note.icon).not.toContain("exclamation");
-                expect(note.message).toBe("Ada is open, but its tab was too slow to show it. Click it again to bring it to the front.");
-                expect(note.expiration).toBeGreaterThan(Date.now());
-                expect(note.expiration).toBeLessThanOrEqual(Date.now() + 10_000);
-            }
+        it("whose reveal ends with no pane for it in its tab yet succeeds, with one neutral notice", async () => {
+            revealResult = { ok: false, reason: "unplaced" };
+            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBeUndefined();
+            expect(pushNotification).toHaveBeenCalledTimes(1);
+            const note = pushNotification.mock.calls[0][0];
+            expect(note.type).toBe("info");
+            expect(note.icon).not.toContain("exclamation");
+            expect(note.message).toBe("Ada is open, but its tab has no pane for it yet. Click it again to bring it to the front.");
+            expect(note.expiration).toBeGreaterThan(Date.now());
+            expect(note.expiration).toBeLessThanOrEqual(Date.now() + 10_000);
         });
 
         it("whose reveal a newer request took over says nothing at all", async () => {

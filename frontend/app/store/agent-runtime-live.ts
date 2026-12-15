@@ -6,7 +6,7 @@
 // srv is asked once and each agent's event is followed once.
 
 import { t } from "@/app/i18n/i18n";
-import { isSlowShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
+import { isUnplacedShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { reopenParkedWhereItWas, type ParkedReopenDeps } from "@/app/store/agent-parked";
@@ -183,10 +183,10 @@ const parkedDeps = (open: (tabId: string) => Promise<unknown>, name: string): Pa
         if (!isFailure(result)) return { ok: true };
         // A newer reveal took over: it shows the pane, and says why itself when it cannot.
         if (result.reason === "superseded") return { ok: false, superseded: true };
-        // The attach worked, so the pane is back; the reveal only ran out of time waiting for a slow window. Not a
-        // failure of the open, and not an error on anyone's row: one neutral notice. No reveal stays pending after
-        // the deadline, so the notice does not promise the pane will show by itself.
-        if (isSlowShow(result)) {
+        // The attach worked, so the pane is back; this window's copy still says it is parked, so it has no pane to
+        // show yet. Not a failure of the open, and not an error on anyone's row: one neutral notice. A reveal that
+        // is only slow does not end here: it goes on waiting and says what for, in its own notice.
+        if (isUnplacedShow(result)) {
             noteSlowShow(name);
             return { ok: true };
         }
