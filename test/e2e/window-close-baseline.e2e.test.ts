@@ -55,7 +55,8 @@ if (!RUN) {
 function windowIdsExpr(): string {
     return `(async () => {
         const ep = window.__WAVE_SERVER_WEB_ENDPOINT__;
-        const key = await window.api.getAuthKey();
+        // The service route is the window's: it takes the window's own credential, not the instance key.
+        const key = (await window.api.getWindowKey?.()) || (await window.api.getAuthKey());
         const res = await fetch("http://" + ep + "/agentmux/service", {
             method: "POST",
             headers: { "Content-Type": "application/json", "X-AuthKey": key },

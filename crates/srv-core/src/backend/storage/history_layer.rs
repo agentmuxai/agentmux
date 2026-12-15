@@ -57,11 +57,63 @@ pub(crate) const SCHEMA: &str = "
         PRIMARY KEY (agent_id, id, version)
     );
     CREATE INDEX IF NOT EXISTS idx_ids_history_entries_topic ON db_history_entries(agent_id, topic_id);
-    CREATE INDEX IF NOT EXISTS idx_ids_history_entries_pass ON db_history_entries(pass_id);";
+    CREATE INDEX IF NOT EXISTS idx_ids_history_entries_pass ON db_history_entries(pass_id);
+    CREATE TABLE IF NOT EXISTS db_history_reads (
+        agent_id          TEXT NOT NULL,
+        session_id        TEXT NOT NULL,
+        from_ms           INTEGER NOT NULL,
+        to_ms             INTEGER NOT NULL,
+        pass_id           TEXT NOT NULL,
+        outcome           TEXT NOT NULL,
+        entries           INTEGER NOT NULL DEFAULT 0,
+        dropped           INTEGER NOT NULL DEFAULT 0,
+        input_tokens      INTEGER NOT NULL DEFAULT 0,
+        output_tokens     INTEGER NOT NULL DEFAULT 0,
+        cost_micro_usd    INTEGER,
+        model             TEXT NOT NULL DEFAULT '',
+        note              TEXT NOT NULL DEFAULT '',
+        at_ms             INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (agent_id, session_id, from_ms, to_ms, pass_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ids_history_reads_pass ON db_history_reads(pass_id);";
 
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
     Ok(())
+}
+
+/// How a read of one chunk ended: the pass's record of it, and the mark that the chunk need not be read again.
+pub mod read_outcome {
+    /// The answer was the schema and its kept entries (possibly none) were recorded.
+    pub const RECORDED: &str = "recorded";
+    /// There was no text in the range: nothing was sent.
+    pub const NOTHING: &str = "nothing";
+    /// The call failed or the answer was not the schema: read again by a later pass.
+    pub const FAILED: &str = "failed";
+    /// The route could not take the call: read again by a later pass.
+    pub const HELD: &str = "held";
+}
+
+/// One chunk of one session read by one pass: what it produced and what it cost.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ReadRow {
+    pub agent_id: String,
+    pub session_id: String,
+    /// The time range read, `[from_ms, to_ms)`.
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub pass_id: String,
+    pub outcome: String,
+    pub entries: i64,
+    pub dropped: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    /// `None` when the price is not known (a person's plan).
+    pub cost_micro_usd: Option<i64>,
+    pub model: String,
+    /// Why it failed or was held, or what the model also said.
+    pub note: String,
+    pub at_ms: i64,
 }
 
 /// A thread of work in an agent's history.
@@ -180,6 +232,77 @@ impl Store {
         let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_history_entries WHERE agent_id = ?1 AND id = ?2 ORDER BY version"))?;
         let rows = stmt.query_map(params![agent_id, id], entry_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Record that a pass read a chunk, replacing an earlier row of the same pass for the same range.
+    pub fn history_read_put(&self, r: &ReadRow) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO db_history_reads
+               (agent_id, session_id, from_ms, to_ms, pass_id, outcome, entries, dropped, input_tokens, output_tokens, cost_micro_usd, model, note, at_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![
+                r.agent_id, r.session_id, r.from_ms, r.to_ms, r.pass_id, r.outcome, r.entries, r.dropped, r.input_tokens, r.output_tokens,
+                r.cost_micro_usd, r.model, r.note, r.at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The chunks a pass read, in the order they were read.
+    pub fn history_reads_of_pass(&self, pass_id: &str) -> Result<Vec<ReadRow>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT agent_id, session_id, from_ms, to_ms, pass_id, outcome, entries, dropped, input_tokens, output_tokens, cost_micro_usd, model, note, at_ms
+             FROM db_history_reads WHERE pass_id = ?1 ORDER BY at_ms, session_id, from_ms",
+        )?;
+        let rows = stmt
+            .query_map(params![pass_id], |r| {
+                Ok(ReadRow {
+                    agent_id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    from_ms: r.get(2)?,
+                    to_ms: r.get(3)?,
+                    pass_id: r.get(4)?,
+                    outcome: r.get(5)?,
+                    entries: r.get(6)?,
+                    dropped: r.get(7)?,
+                    input_tokens: r.get(8)?,
+                    output_tokens: r.get(9)?,
+                    cost_micro_usd: r.get(10)?,
+                    model: r.get(11)?,
+                    note: r.get(12)?,
+                    at_ms: r.get(13)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Whether any pass has read this exact chunk to an end (recorded, or no text): a chunk that failed or was held is not
+    /// done. A session that ended does not change, so a done chunk is not read again; if the route's rate changes the chunk
+    /// ranges, a range not seen before is read, and an entry that repeats one already kept is dropped by the answer check.
+    pub fn history_chunk_done(&self, agent_id: &str, session_id: &str, from_ms: i64, to_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_history_reads
+             WHERE agent_id = ?1 AND session_id = ?2 AND from_ms = ?3 AND to_ms = ?4 AND outcome IN ('recorded', 'nothing')",
+            params![agent_id, session_id, from_ms, to_ms],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The micro-dollars an agent's passes spent since `since_ms`, counting only calls with a known price (the base of the
+    /// per-agent daily cap).
+    pub fn history_spent_micro_usd_since(&self, agent_id: &str, since_ms: i64) -> Result<u64, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(cost_micro_usd), 0) FROM db_history_reads WHERE agent_id = ?1 AND at_ms >= ?2",
+            params![agent_id, since_ms],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u64)
     }
 
     /// Undo a pass: mark every version it wrote as undone at `now_ms`. Returns how many. Nothing is deleted; an entry the pass
