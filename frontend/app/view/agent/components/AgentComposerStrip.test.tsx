@@ -379,6 +379,20 @@ describe("AgentComposerStrip — sign-in chip shows the account email", () => {
         expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in to this agent's provider");
     });
 
+    it("says 'Muse account (email unknown)' and why, for a provider whose address AgentMux reads but did not get", () => {
+        const { container } = render(() => <AgentComposerStrip {...baseProps} providerId="muse" authStatus="authenticated" />);
+        expect(chip(container)).toHaveTextContent("Muse account (email unknown)");
+        expect(chip(container)).not.toHaveTextContent("Logged in");
+        expect(chip(container).getAttribute("data-hover-tip")).toContain("has not told AgentMux which address");
+        expect(chip(container).querySelector(".agent-composer-strip-auth-dot")).not.toBeNull();
+    });
+
+    it("shows the address, not the unknown form, once a Muse account has one", () => {
+        const { container } = render(() => <AgentComposerStrip {...baseProps} providerId="muse" authStatus="authenticated" authEmail="me@example.com" />);
+        expect(chip(container)).toHaveTextContent("me@example.com");
+        expect(chip(container)).not.toHaveTextContent("email unknown");
+    });
+
     it("shows an API key account by its name and the API mark, whole when it fits", () => {
         const { container } = render(() => <AgentComposerStrip {...baseProps} authStatus="authenticated" authEmail="Work key · API" />);
         expect(chip(container)).toHaveTextContent("Work key · API");

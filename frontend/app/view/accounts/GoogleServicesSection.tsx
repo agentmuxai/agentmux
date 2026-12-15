@@ -15,7 +15,9 @@ import type { Account } from "@/app/view/identity/identity-model";
 import {
     callLine,
     canManageGrants,
+    gmailIsOwnConnection,
     levelOptions,
+    loadGmailEarly,
     loadGooglePanel,
     loadOfferedServices,
     pickDriveFiles,
@@ -197,11 +199,16 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
     const [turningOn, setTurningOn] = createSignal(false);
     // What AgentMux's own client may ask for in this build: the rest are "Coming soon" (Phase B spec §8).
     const [offered] = createResource(loadOfferedServices);
+    const [early] = createResource(loadGmailEarly);
     const state = () => serviceState(props.info, props.account.context.granted_scopes ?? []);
     const stateText = () => ({ on: t("googleServices.stateOn"), partly: t("googleServices.statePartly"), off: t("googleServices.stateOff") })[state()];
     // A service Google hasn't approved for AgentMux's own client yet has no switch.
     const comingSoon = () =>
         state() !== "on" && !serviceOffered(props.info, props.account.context.oauth_client?.mode, offered() ?? null);
+    // Gmail for early users runs on a client of its own, so it is never turned on here: it is a connection of its own.
+    const ownConnection = () =>
+        state() !== "on" &&
+        gmailIsOwnConnection(props.info, early() ?? null, props.account.context.oauth_client?.mode, props.account.context.oauth_client?.client_id);
     return (
         <>
             <div class="identity-detail-field">
@@ -209,6 +216,9 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
                 <span class="identity-detail-value">{stateText()}</span>
             </div>
             <div class="identity-detail-hint">{props.info.line}</div>
+            <Show when={ownConnection()}>
+                <div class="identity-detail-hint">{t("googleServices.gmailOwnConnection")}</div>
+            </Show>
             <Show when={props.info.service === "drive" && state() === "on" && canManageGrants()}>
                 <DrivePicker account={props.account} />
             </Show>
@@ -221,7 +231,7 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
             <Show
                 when={turningOn()}
                 fallback={
-                    <Show when={state() !== "on" && !comingSoon()}>
+                    <Show when={state() !== "on" && !comingSoon() && !ownConnection()}>
                         <div class="identity-key-actions">
                             <Button density="compact" tone="accent" onClick={() => setTurningOn(true)}>
                                 {state() === "off" ? t("googleServices.turnOn", { service: props.info.label }) : t("googleServices.askAgain", { service: props.info.label })}

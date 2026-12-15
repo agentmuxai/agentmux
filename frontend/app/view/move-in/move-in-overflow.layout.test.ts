@@ -6,6 +6,10 @@
  * make the whole pane scroll sideways. jsdom has no layout, so this measures the
  * real compiled stylesheet in a headless browser at the reported size and zooms. It skips on a machine with
  * no usable browser (layout-browser.ts findBrowser).
+ *
+ * #50137: the same pane at 700px on macOS, where the inventory table itself measured wider than its panel
+ * (111px past at zoom 100%, 334px at 150%) and the pane gained a sideways scrollbar. Cases below cover
+ * 700px at zooms 100/125/150% and 430px at 125%, with a long unbroken tool label in the table.
  */
 
 import { join } from "node:path";
@@ -47,21 +51,30 @@ const PANEL = `<div class="move-in-panel" aria-labelledby="move-in-inventory-tit
 <th scope="col">Tool</th><th scope="col">Sessions</th><th scope="col">Range</th><th scope="col">Size</th>
 </tr></thead><tbody>
 <tr><th scope="row">Aider</th><td>2</td><td>2026-12-04 – —</td><td>1.1 KB</td></tr>
+<tr><th scope="row">AVeryLongUnbrokenToolNameWithoutAnySpaces0123456789</th><td>12345</td><td>2026-01-01 – 2026-12-31</td><td>12.3 MB</td></tr>
 </tbody></table></div>
 <p class="move-in-muted move-in-report">Report: /Users/agentxx/.agentmux/agents/demoo/agentmux/.dev-home/00000/dev/default/0000000000000000/data/move-in/0000000000000-00000/inventory.json</p>
 <div class="move-in-actions"><button class="ui-button">Run it again</button></div>
 </div>`;
 
-const ZOOMS = [1, 1.25];
+const CASES = [
+    { width: 360, zoom: 1 },
+    { width: 360, zoom: 1.25 },
+    { width: 700, zoom: 1 },
+    { width: 700, zoom: 1.25 },
+    { width: 700, zoom: 1.5 },
+    { width: 430, zoom: 1.25 },
+];
 const MEASURE = `
 const result = {};
-for (const zoom of ${JSON.stringify(ZOOMS)}) {
-  const root = document.getElementById('host-' + zoom).querySelector('.move-in');
+for (const c of ${JSON.stringify(CASES)}) {
+  const zoom = c.zoom;
+  const root = document.getElementById('host-' + c.width + '-' + c.zoom).querySelector('.move-in');
   const panel = root.querySelector('.move-in-panel');
   const wrap = root.querySelector('.move-in-table-wrap');
   const report = root.querySelector('.move-in-report');
   const right = (el) => el.getBoundingClientRect().right;
-  result[zoom] = {
+  result[c.width + '@' + zoom] = {
     // The pane itself never grows sideways; its own scrollbar is the element's, not the page's.
     paneScroll: root.scrollWidth - root.clientWidth,
     panelOverflow: Math.max(0, right(panel) - right(root)),
@@ -87,8 +100,8 @@ let measured: Record<string, Measured> = {};
 
 beforeAll(async () => {
     if (!BROWSER) return;
-    const hosts = ZOOMS.map(
-        (z) => `<div id="host-${z}" style="width:360px"><div class="move-in" style="--pane-zoom:${z}">${PANEL}</div></div>`,
+    const hosts = CASES.map(
+        (c) => `<div id="host-${c.width}-${c.zoom}" style="width:${c.width}px"><div class="move-in" style="--pane-zoom:${c.zoom}">${PANEL}</div></div>`,
     ).join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -97,16 +110,17 @@ beforeAll(async () => {
     );
 }, 90_000);
 
-describe.skipIf(!BROWSER)("the Move in pane at 360px", () => {
-    it("keeps the report path inside the pane", () => {
-        for (const zoom of ZOOMS) {
-            const m = measured[String(zoom)];
-            expect(m.paneScroll, `zoom ${zoom}: pane scrollWidth`).toBeLessThanOrEqual(0);
-            expect(m.panelOverflow, `zoom ${zoom}: panel outside pane`).toBeLessThanOrEqual(0);
-            expect(m.reportOverflow, `zoom ${zoom}: report outside pane`).toBeLessThanOrEqual(0);
-            expect(m.wrapOverflow, `zoom ${zoom}: table wrapper outside panel`).toBeLessThanOrEqual(0);
-            expect(m.wrapClient, `zoom ${zoom}: table wrapper collapsed`).toBeGreaterThan(0);
-            expect(m.pageScroll, `zoom ${zoom}: page scroll`).toBeLessThanOrEqual(0);
+describe.skipIf(!BROWSER)("the Move in pane at narrow widths and zooms", () => {
+    it("keeps the report path and the inventory table inside the pane", () => {
+        for (const c of CASES) {
+            const label = `${c.width}px zoom ${c.zoom}`;
+            const m = measured[`${c.width}@${c.zoom}`];
+            expect(m.paneScroll, `${label}: pane scrollWidth`).toBeLessThanOrEqual(0);
+            expect(m.panelOverflow, `${label}: panel outside pane`).toBeLessThanOrEqual(0);
+            expect(m.reportOverflow, `${label}: report outside pane`).toBeLessThanOrEqual(0);
+            expect(m.wrapOverflow, `${label}: table wrapper outside panel`).toBeLessThanOrEqual(0);
+            expect(m.wrapClient, `${label}: table wrapper collapsed`).toBeGreaterThan(0);
+            expect(m.pageScroll, `${label}: page scroll`).toBeLessThanOrEqual(0);
         }
     });
 });

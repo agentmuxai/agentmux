@@ -71,7 +71,7 @@
  *
  * Before this existed, tier 1 failing meant `/login` and "Login Again" both
  * dead-ended on an error message telling the user to go click a *different*
- * button ("Login via terminal") themselves. Tiers 2 and 3 are exactly what
+ * button ("Sign in with terminal") themselves. Tiers 2 and 3 are exactly what
  * that other button already did — this just tries it automatically instead
  * of requiring the user to know which button fixes a URL-less CLI.
  */

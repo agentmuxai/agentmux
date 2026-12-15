@@ -6,6 +6,8 @@
 import { placeText } from "@/app/deeplinks/place-markup";
 import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
+import { PROMPT_CLASS_LOOK } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { tip } from "@/app/element/tip";
@@ -14,6 +16,7 @@ import { agentDisplayName, followAgentNames } from "@/app/store/agent-names";
 import { attentionLook, dialogMessage } from "./attention-kinds";
 import { asksEachLine, hasEnterSpacePower, hasTerminalPower, hasUploadsPower, latePromptLimit, LINE_PREVIEW_CHARS, minutesLabel, siteLabel } from "./bypass";
 import type { BrowserViewModel } from "./browser-model";
+import { handoffAnswer, handoffAnswerLine, handoffBaseline, handoffPageChanged } from "./handoff-done";
 
 type Part = { attention: Accessor<BrowserAttention> };
 
@@ -123,29 +126,104 @@ export function BrowserAttentionBanner(props: { model: BrowserViewModel; attenti
     const [open, setOpen] = createSignal(false);
     let root: HTMLDivElement | undefined;
     const { answer, answering, hidden, failure } = useAnswer(props.model, a, () => root);
+    const handoff = useHandoffDone(props.model, a, answer);
     followAgentNames();
     return (
         <div
             ref={root}
-            class="browser-attention"
+            class="browser-attention prompt-frame"
             classList={{
-                "browser-attention--agent": attentionLook(a()).agent,
                 "browser-attention--answering": !!answering(),
                 "browser-attention--gone": hidden(),
             }}
             data-kind={a().kind}
+            data-prompt-class={attentionLook(a()).promptClass}
             data-operator-only
             role="alertdialog"
             aria-live="assertive"
         >
-            <AttentionHead attention={a} />
-            <AttentionDetails attention={a} open={open} setOpen={setOpen} />
-            <Show when={failure() !== null}>
-                <div class="browser-attention-error" role="alert">
-                    {t("browser.attention.answerRefused", { reason: failure() ?? "" })}
-                </div>
-            </Show>
-            <AttentionActions model={props.model} attention={a} open={open} setOpen={setOpen} answer={answer} answering={() => !!answering()} />
+            <PromptHeader class={attentionLook(a()).promptClass} />
+            <div class="browser-attention-body">
+                <AttentionHead attention={a} />
+                <AttentionDetails attention={a} open={open} setOpen={setOpen} />
+                <Show when={failure() !== null}>
+                    <div class="browser-attention-error" role="alert">
+                        {t("browser.attention.answerRefused", { reason: failure() ?? "" })}
+                    </div>
+                </Show>
+                <Show
+                    when={handoff.checking()}
+                    fallback={
+                        <AttentionActions
+                            model={props.model}
+                            attention={a}
+                            open={open}
+                            setOpen={setOpen}
+                            answer={answer}
+                            done={handoff.pressDone}
+                            answering={() => !!answering()}
+                        />
+                    }
+                >
+                    <HandoffCheck handoff={handoff} answering={() => !!answering()} />
+                </Show>
+            </div>
+        </div>
+    );
+}
+
+/**
+ * The hand-off's Done (spec §4). A Done after a change in the page (its address or title since the card appeared) goes
+ * straight through; with none, it opens the inline "Did you finish?" check instead, and "Yes, I finished" sends it.
+ * Either way one log line says after how many seconds and whether the page had changed.
+ */
+function useHandoffDone(model: BrowserViewModel, a: Accessor<BrowserAttention>, answer: (decision: Decision) => void) {
+    // The title is the page's own only once it has loaded; before that the pane shows a stand-in, which is not evidence.
+    const page = () => ({ url: model.urlAtom() ?? "", title: (model.viewNameIsPlaceholder() ? "" : model.titleAtom()) ?? "" });
+    let base = handoffBaseline(page(), Date.now());
+    const [checking, setChecking] = createSignal(false);
+    // Another request in the same banner is a new card: its own baseline, and not yet asked "did you finish?".
+    createEffect(
+        on(
+            () => a().id,
+            () => {
+                base = handoffBaseline(page(), Date.now());
+                setChecking(false);
+            },
+            { defer: true }
+        )
+    );
+    const send = (changed: boolean) => {
+        console.warn(handoffAnswerLine(a().id, handoffAnswer(base, changed, Date.now())));
+        setChecking(false);
+        answer("done");
+    };
+    return {
+        checking,
+        /** The Done button: a hand-off with a change in the page goes through; one with none asks first. */
+        pressDone: () => {
+            if (a().kind !== "handoff") return answer(attentionLook(a()).answer);
+            if (handoffPageChanged(base, page())) return send(true);
+            setChecking(true);
+        },
+        yes: () => send(false),
+        notYet: () => setChecking(false),
+    };
+}
+
+/** "Nothing in the page has changed yet. Did you finish?", in the card itself: a panel, never a modal. */
+function HandoffCheck(props: { handoff: ReturnType<typeof useHandoffDone>; answering: Accessor<boolean> }): JSX.Element {
+    return (
+        <div class="browser-attention-check" role="group" aria-label={t("browser.attention.handoffCheck")}>
+            <div>{t("browser.attention.handoffCheck")}</div>
+            <div class="browser-attention-actions">
+                <Button tone="attention" density="comfortable" disabled={props.answering()} onClick={props.handoff.yes}>
+                    {t("browser.attention.handoffYes")}
+                </Button>
+                <Button density="comfortable" disabled={props.answering()} onClick={props.handoff.notYet}>
+                    {t("browser.attention.handoffNotYet")}
+                </Button>
+            </div>
         </div>
     );
 }
@@ -157,12 +235,11 @@ function dialogKey(a: BrowserAttention): string {
     return leave ? "browser.attention.dialogLeave" : "browser.attention.dialogAsk";
 }
 
-/** The icon and the sentence that says who wants what. */
+/** The sentence that says who wants what (the class icon is in the header above it). */
 function AttentionHead(props: Part): JSX.Element {
     const a = props.attention;
     return (
         <div class="browser-attention-head">
-            <i class={`fa-solid ${attentionLook(a()).icon}`} aria-hidden="true" />
             <Switch
                 fallback={
                     <span>
@@ -233,6 +310,9 @@ function AttentionDetails(props: Part & LineView): JSX.Element {
     const a = props.attention;
     return (
         <>
+            <Show when={a().kind === "handoff"}>
+                <div class="browser-attention-target">{t("browser.attention.handoffHint")}</div>
+            </Show>
             <Show when={a().kind === "line"}>
                 <LineDetails attention={a} open={props.open} setOpen={props.setOpen} />
             </Show>
@@ -343,7 +423,7 @@ function LineDetails(props: Part & LineView): JSX.Element {
 
 /** The buttons: the answer for the kind, Always (a bypass kept in Settings), and the way out. */
 function AttentionActions(
-    props: Part & LineView & { model: BrowserViewModel; answer: (decision: Decision) => void; answering: Accessor<boolean> }
+    props: Part & LineView & { model: BrowserViewModel; answer: (decision: Decision) => void; done: () => void; answering: Accessor<boolean> }
 ): JSX.Element {
     const model = props.model;
     const a = props.attention;
@@ -361,11 +441,11 @@ function AttentionActions(
             <Show when={attentionLook(a()).yes}>
                 {(yes) => (
                     <Button
-                        tone={attentionLook(a()).tone}
+                        tone={attentionLook(a()).tone ?? PROMPT_CLASS_LOOK[attentionLook(a()).promptClass].tone}
                         density={attentionLook(a()).density}
                         disabled={props.answering() || (a().kind === "line" && !!a().long && !props.open())}
                         title={a().kind === "line" && a().long && !props.open() ? t("browser.attention.showAllFirst") : undefined}
-                        onClick={() => props.answer(attentionLook(a()).answer)}
+                        onClick={props.done}
                     >
                         {yes()}
                     </Button>

@@ -281,7 +281,7 @@ fn every_other_verdict_maps_to_its_action_whatever_the_limits() {
             , &f),
         Action::Pause("Blocked: no access".into())
     );
-    assert_eq!(policy::decide(&state, SupervisorMode::Steady, None, &f), Action::NoVerdict);
+    assert_eq!(policy::decide(&state, SupervisorMode::Steady, None, &f), Action::NoVerdict(String::new()));
 }
 
 #[test]
@@ -306,9 +306,14 @@ fn applying_a_pause_or_no_verdict_says_why() {
     let f = facts(Some(TriggerKind::User));
     policy::apply(&mut state, &Action::Pause("pick one".into()), Some(Verdict::NeedsUser), &f);
     assert_eq!((state.status, state.reason.as_str()), (SupervisorStatus::Paused, "pick one"));
-    policy::apply(&mut state, &Action::NoVerdict, None, &f);
+    policy::apply(&mut state, &Action::NoVerdict(String::new()), None, &f);
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert_eq!(state.history.last().unwrap().action, SupervisorAction::NoVerdict);
+    assert_eq!(state.reason, "Couldn't judge this turn, so it stopped as usual.");
+    // A decision with no verdict says why when it is known: a failed call, an answer out of format, a stopped agent.
+    policy::apply(&mut state, &Action::NoVerdict("the judge's call failed: ambient CLI exited with status exit code: 1".into()), None, &f);
+    assert_eq!(state.reason, "Couldn't judge this turn, so it stopped as usual: the judge's call failed: ambient CLI exited with status exit code: 1");
+    assert_eq!(state.history.last().unwrap().reason, state.reason);
 }
 
 // ── The judge's reply (spec §3.3) ───────────────────────────────────────

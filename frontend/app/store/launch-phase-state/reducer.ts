@@ -85,7 +85,7 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                     // The login child is already reaped: drop its URL box too.
                     return view(
                         "The login link timed out before you finished authorizing. " +
-                            "Click “Login Again” to get a new link, or try “Login via terminal”.",
+                            "Click “Login Again” to get a new link, or try “Sign in with terminal”.",
                         true,
                         true,
                     );
