@@ -250,6 +250,13 @@ pub(crate) fn settings_file() -> Option<std::path::PathBuf> {
     paths.map(|p| p.settings_file())
 }
 
+/// The registration secret this host made for the srv it spawns. The host shows srv's service route this one, not the instance key.
+fn held_host_secret(state: &AppState) -> String {
+    let secret = state.host_reg_secret.lock().clone();
+    crate::client::hold_host_credential(&secret);
+    secret
+}
+
 /// Spawn the agentmux-srv backend sidecar and wait for it to signal
 /// readiness via a `AGENTMUXSRV-ESTART` line on stderr (30s timeout).
 pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, String> {
@@ -312,9 +319,7 @@ pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, 
 
     // Spawn the process
     let auth_key = state.auth_key.lock().clone();
-    let host_reg_secret = state.host_reg_secret.lock().clone();
-    // This host made the secret, and srv is given it: the host shows the service route this one, not the instance key.
-    crate::client::hold_host_credential(&host_reg_secret);
+    let host_reg_secret = held_host_secret(state);
     // Never log any part of the auth key: it opens every instance route.
     tracing::info!("Spawning agentmux-srv");
 
