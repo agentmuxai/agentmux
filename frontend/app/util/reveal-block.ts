@@ -369,7 +369,8 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
 
 /**
  * Hand the block to the window that shows it and wait for that window's answer (`block:revealed`, through srv):
- * it showed the pane, could not, or did not say in time.
+ * it showed the pane, could not, or its window closed first. srv waits for as long as that window is open, so the
+ * call has a day, not the usual few seconds.
  */
 export async function revealInOtherWindow(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
     let closedWorkspace: string | undefined;

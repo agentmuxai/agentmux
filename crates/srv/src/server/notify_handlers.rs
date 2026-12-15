@@ -263,6 +263,18 @@ pub(crate) async fn reveal_block(
     Ok(BlockRevealResult { found: true, window_id: Some(target.window_id), revealed, reason, workspace_id: None })
 }
 
+/// Drops the waiter for a reveal request however the wait ends, including the call itself being dropped.
+struct ForgetAckOnDrop<'a> {
+    router: &'a Arc<router::Router>,
+    request_id: &'a str,
+}
+
+impl Drop for ForgetAckOnDrop<'_> {
+    fn drop(&mut self) {
+        self.router.forget_reveal_ack(self.request_id);
+    }
+}
+
 /// The window's answer to `block:reveal`, waited for as long as the window is open: a slow window is not a
 /// failure, and a window that closed is, with its own named cause. Looks at the window every `slice`.
 async fn await_reveal_ack(
@@ -272,15 +284,13 @@ async fn await_reveal_ack(
     mut rx: tokio::sync::oneshot::Receiver<router::RevealAck>,
     slice: std::time::Duration,
 ) -> (Option<bool>, Option<String>) {
+    let _forget = ForgetAckOnDrop { router: r, request_id };
     loop {
         match tokio::time::timeout(slice, &mut rx).await {
             Ok(Ok(ack)) => return (Some(ack.ok), ack.reason),
             Ok(Err(_)) => return (None, None),
             Err(_) if r.window_open(window_id) => {}
-            Err(_) => {
-                r.forget_reveal_ack(request_id);
-                return (Some(false), Some(WINDOW_CLOSED.to_string()));
-            }
+            Err(_) => return (Some(false), Some(WINDOW_CLOSED.to_string())),
         }
     }
 }
@@ -729,6 +739,15 @@ mod block_reveal_tests {
         );
         assert_eq!(got, (Some(false), Some(super::WINDOW_CLOSED.to_string())));
         assert!(!f.router.reveal_acked("req-closed", router::RevealAck { ok: true, reason: None }), "nobody waits for it any more");
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_is_dropped_leaves_no_waiter_behind() {
+        let f = fixture(true).await;
+        let rx = f.router.expect_reveal_ack("req-dropped");
+        let wait = super::await_reveal_ack(&f.router, "req-dropped", &f.window_id, rx, std::time::Duration::from_millis(20));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), wait).await.is_err(), "the window is open, so the wait goes on");
+        assert!(!f.router.reveal_acked("req-dropped", router::RevealAck { ok: true, reason: None }), "nobody waits for it any more");
     }
 
     #[tokio::test]

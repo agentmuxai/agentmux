@@ -380,7 +380,8 @@
         },
         {
             "command": "block.reveal",
-            "method": "BlockRevealCommand"
+            "method": "BlockRevealCommand",
+            "opts": "{ timeout: 86400000, ...opts }"
         },
         {
             "command": "block.revealed",
