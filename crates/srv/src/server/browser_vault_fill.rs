@@ -382,7 +382,12 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
         Some(uid) => vault_agent_grant::held(state, &target.id, uid, vault::agent_grants::FILL, &field.grant_key()).await,
         None => false,
     };
-    let granted = site_granted || standing;
+    // An Auto-approve grant on this pane covers a fill into the site's own page, for the kinds a grant may cover
+    // (never cards or personal data), so an agent with auto-approve on isn't asked what the person already allowed.
+    let by_auto_approve = !target.typed
+        && vault::agent_grants::allowed_kind(target.kind)
+        && crate::server::browser_bypass_routes::covers_vault_fill(fill.block_id, fill.agent, &field.origin, &field.page_origin);
+    let granted = site_granted || standing || by_auto_approve;
     let fits = target.slot.is_some_and(|s| field.slots.iter().any(|x| x == s));
 
     let (mut always, mut went_ahead) = (false, false);
