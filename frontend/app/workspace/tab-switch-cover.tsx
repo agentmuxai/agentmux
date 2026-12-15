@@ -26,7 +26,7 @@
 import { BrainSpinner } from "@/app/element/BrainSpinner";
 import { longestTaskStartedBetween } from "@/app/diag/main-thread-blocked";
 import { flushPaneOverlayClipNow, usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
-import { createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
 import { tabSwitchCover, TAB_SWITCH_COVER_FADE_MS } from "@/app/store/tab-switch-cover";
 import "./tab-switch-cover.scss";
 
@@ -34,49 +34,11 @@ import "./tab-switch-cover.scss";
 const FRAME_MS = 16.67;
 const FRAME_TOLERANCE_MS = 17;
 
-/** The cover itself, always mounted: hidden while no switch runs, opaque while covered, fading on reveal. */
-function CoverSurface(): JSX.Element {
-    let el: HTMLDivElement | undefined;
-    const [rect, setRect] = createSignal<OverlayRect | undefined>();
-    const phase = () => tabSwitchCover().phase;
-    const visible = () => phase() !== "hidden";
-    const fading = () => phase() === "fading";
-
-    // Cuts the native panes under the cover while it is visible; the rect is cached by the ResizeObserver below,
-    // so the click's task never reads layout.
-    usePaneOverlayRect(() => (visible() ? rect() : undefined));
-    // Mark the cut in the click's own task (not at the frame boundary): the host must cut a native pane before
-    // this frame paints, or the page that was on screen draws over the cover for one frame.
-    createEffect(
-        on(
-            phase,
-            (current) => {
-                if (current !== "covered" || !rect()) return;
-                flushPaneOverlayClipNow();
-            },
-            { defer: true }
-        )
-    );
-
-    onMount(() => {
-        if (!el) return;
-        const measure = () => {
-            if (!el) return;
-            const r = el.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0) setRect({ x: r.x, y: r.y, w: r.width, h: r.height });
-        };
-        // After layout, never in the click: the first answer from the ResizeObserver, with a frame fallback.
-        const raf = requestAnimationFrame(measure);
-        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
-        observer?.observe(el);
-        onCleanup(() => {
-            cancelAnimationFrame(raf);
-            observer?.disconnect();
-        });
-    });
-
-    // The cover animation's own record: frames sampled from the click to the end of the reveal, how many ran
-    // long enough to miss a frame, the worst gap, and the longest main-thread task in that span.
+/**
+ * The cover animation's own record: frames sampled from the click to the end of the reveal, how many ran long
+ * enough to miss a frame, the worst gap, and the longest main-thread task in that span.
+ */
+function sampleCoverAnimation(phase: Accessor<string>): void {
     let sampleRaf: number | undefined;
     let sampling = false;
     let sampleStart = 0;
@@ -131,6 +93,50 @@ function CoverSurface(): JSX.Element {
         )
     );
     onCleanup(stopSample);
+}
+
+/** The cover itself, always mounted: hidden while no switch runs, opaque while covered, fading on reveal. */
+function CoverSurface(): JSX.Element {
+    let el: HTMLDivElement | undefined;
+    const [rect, setRect] = createSignal<OverlayRect | undefined>();
+    const phase = () => tabSwitchCover().phase;
+    const visible = () => phase() !== "hidden";
+    const fading = () => phase() === "fading";
+
+    // Cuts the native panes under the cover while it is visible; the rect is cached by the ResizeObserver below,
+    // so the click's task never reads layout.
+    usePaneOverlayRect(() => (visible() ? rect() : undefined));
+    // Mark the cut in the click's own task (not at the frame boundary): the host must cut a native pane before
+    // this frame paints, or the page that was on screen draws over the cover for one frame.
+    createEffect(
+        on(
+            phase,
+            (current) => {
+                if (current !== "covered" || !rect()) return;
+                flushPaneOverlayClipNow();
+            },
+            { defer: true }
+        )
+    );
+
+    onMount(() => {
+        if (!el) return;
+        const measure = () => {
+            if (!el) return;
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) setRect({ x: r.x, y: r.y, w: r.width, h: r.height });
+        };
+        // After layout, never in the click: the first answer from the ResizeObserver, with a frame fallback.
+        const raf = requestAnimationFrame(measure);
+        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
+        observer?.observe(el);
+        onCleanup(() => {
+            cancelAnimationFrame(raf);
+            observer?.disconnect();
+        });
+    });
+
+    sampleCoverAnimation(phase);
 
     return (
         <div
