@@ -177,6 +177,7 @@
 /api/v1/agent/preset/list	everyone	open
 /api/v1/agent/remote/op	everyone	open
 /api/v1/agent/rename	everyone	open
+/api/v1/agent/retire	everyone	open
 /api/v1/agent/rotate-token	everyone	open
 /api/v1/agent/routes	everyone	open
 /api/v1/agent/seats	everyone	open
