@@ -39,8 +39,8 @@ fn the_board_is_the_connections_own_and_named_for_it() {
     assert_eq!(short.board_slug(), "assistant-c1");
 }
 
-#[test]
-fn a_paused_or_ended_connection_does_nothing() {
+#[tokio::test]
+async fn a_paused_or_ended_connection_does_nothing() {
     let state = test_state();
     for status in ["paused", "revoked", ""] {
         let answer = run(&state, &entry(&["tasks"], status), "Tasks", &json!({ "action": "list" }));
@@ -49,16 +49,16 @@ fn a_paused_or_ended_connection_does_nothing() {
     }
 }
 
-#[test]
-fn a_connection_without_the_kanban_scope_is_refused() {
+#[tokio::test]
+async fn a_connection_without_the_kanban_scope_is_refused() {
     let state = test_state();
     let answer = run(&state, &entry(&["status"], "active"), "Tasks", &json!({ "action": "list" }));
     assert!(answer.is_error);
     assert!(answer.text.contains("not given the Kanban"));
 }
 
-#[test]
-fn an_unknown_tool_an_unknown_argument_and_an_action_not_offered_yet_are_refused() {
+#[tokio::test]
+async fn an_unknown_tool_an_unknown_argument_and_an_action_not_offered_yet_are_refused() {
     let state = test_state();
     let e = entry(&["tasks"], "active");
     assert!(run(&state, &e, "Vault", &json!({ "action": "list" })).is_error);
@@ -74,8 +74,8 @@ fn an_unknown_tool_an_unknown_argument_and_an_action_not_offered_yet_are_refused
     assert!(run(&state, &e, "Tasks", &json!({ "action": "list", "state": "everything" })).is_error);
 }
 
-#[test]
-fn the_board_is_made_once_and_an_empty_one_lists_with_the_untrusted_note() {
+#[tokio::test]
+async fn the_board_is_made_once_and_an_empty_one_lists_with_the_untrusted_note() {
     let state = test_state();
     let e = entry(&["tasks"], "active");
     ensure_board(&state, &e).expect("made");
@@ -87,8 +87,8 @@ fn the_board_is_made_once_and_an_empty_one_lists_with_the_untrusted_note() {
     assert!(answer.text.contains("assistant-ef123456"));
 }
 
-#[test]
-fn a_task_that_is_not_on_the_board_is_not_there() {
+#[tokio::test]
+async fn a_task_that_is_not_on_the_board_is_not_there() {
     let state = test_state();
     let e = entry(&["tasks"], "active");
     ensure_board(&state, &e).unwrap();
