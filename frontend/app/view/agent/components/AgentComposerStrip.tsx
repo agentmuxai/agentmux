@@ -59,7 +59,7 @@ import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwi
 import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, accountInitial, middleTruncate, shortContextText } from "./composer-forms";
+import { ACCOUNT_BUDGETS, accountInitial, shortContextText } from "./composer-forms";
 import { useSlotForms } from "./composer-forms-probes";
 import { latchLayout, SETTLE_MS, type Latch } from "./composer-row-latch";
 import { useStatsZone } from "./composer-stats-zone";
@@ -67,7 +67,7 @@ import { isContainerAgentMode, parseRuntimeKind } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { accountKindLabel } from "../failure/google-account-kind";
-import { unknownAccount } from "./account-unknown";
+import { fitChipLabel, unknownAccount } from "./account-unknown";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -380,7 +380,7 @@ function authSlot(props: AgentComposerStripProps): Slot {
                 if (!compact()) return remaining() ? `${label()} · ${remaining()}` : label();
                 if (props.authStatus === "unauthenticated") return "!";
                 const room = props.pendingAccountLabel ? undefined : budget?.();
-                return room === undefined ? accountInitial(label()) : middleTruncate(labelWith((email) => email), room);
+                return room === undefined ? accountInitial(label()) : fitChipLabel(labelWith((email) => email), room, props.providerId);
             };
             const title = () => {
                 if (!authed() && !accountKnown(props)) return hasOthers() ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
