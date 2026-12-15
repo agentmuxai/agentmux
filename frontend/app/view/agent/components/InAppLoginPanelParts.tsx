@@ -47,34 +47,34 @@ export function AuthorizeStep(props: { url: Accessor<string>; solo?: boolean }):
                 <code class="in-app-login-url-text" {...tip(url())}>
                     {url()}
                 </code>
+                <div class="in-app-login-field-actions">
+                    <Button
+                        className="grey solid"
+                        onClick={() => {
+                            try {
+                                getApi().openExternal(url());
+                            } catch (e) {
+                                console.warn(`[auth-diag] openExternal failed: ${(e as Error)?.message ?? String(e)}`);
+                            }
+                        }}
+                    >
+                        {t("login.openLink")}
+                    </Button>
+                    <Button
+                        className="grey solid"
+                        onClick={() => {
+                            // CEF clipboard wrapper, not navigator.clipboard —
+                            // SPEC_UNIFIED_CLIPBOARD_2026_05_18.md §3.3.
+                            void clipboardWriteText(url()).catch((err) =>
+                                console.log("clipboard write failed", err),
+                            );
+                        }}
+                    >
+                        {t("login.copyLink")}
+                    </Button>
+                </div>
             </div>
             <DeviceCodeRow code={userCodeOf(url())} />
-            <div class="in-app-login-url-actions">
-                <Button
-                    className="grey solid"
-                    onClick={() => {
-                        try {
-                            getApi().openExternal(url());
-                        } catch (e) {
-                            console.warn(`[auth-diag] openExternal failed: ${(e as Error)?.message ?? String(e)}`);
-                        }
-                    }}
-                >
-                    {t("login.openLink")}
-                </Button>
-                <Button
-                    className="grey solid"
-                    onClick={() => {
-                        // CEF clipboard wrapper, not navigator.clipboard —
-                        // SPEC_UNIFIED_CLIPBOARD_2026_05_18.md §3.3.
-                        void clipboardWriteText(url()).catch((err) =>
-                            console.log("clipboard write failed", err),
-                        );
-                    }}
-                >
-                    {t("login.copyLink")}
-                </Button>
-            </div>
         </div>
     );
 }

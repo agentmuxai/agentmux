@@ -29,8 +29,8 @@ const URL_TEXT = "https://claude.ai/oauth/authorize?code=true&client_id=abc&stat
 const steps = `
 <div class="in-app-login-waiting-title">Sign in to Anthropic</div>
 <div class="in-app-login-step"><div class="in-app-login-hint" data-hint>Your browser should have opened.</div>
-  <div class="in-app-login-url-row"><code class="in-app-login-url-text">${URL_TEXT}</code></div>
-  <div class="in-app-login-url-actions"><button data-btn>Open link</button><button data-btn>Copy link</button></div></div>
+  <div class="in-app-login-url-row"><code class="in-app-login-url-text">${URL_TEXT}</code>
+  <div class="in-app-login-field-actions"><button data-btn>Open link</button><button data-btn>Copy link</button></div></div></div>
 <div class="in-app-login-step"><div class="in-app-login-callback-row"><input class="in-app-login-url-input" data-first-field>
   <button data-btn>Paste &amp; submit</button><button data-btn>Submit</button></div></div>
 <div class="in-app-login-actions"><button data-btn>Cancel login</button><button data-btn>Use terminal instead</button></div>`;
@@ -57,7 +57,14 @@ for (const el of document.querySelectorAll("[data-case]")) {
     const right = Math.max(...[...panel.querySelectorAll("[data-btn]")].map((b) => b.getBoundingClientRect().right));
     const transcript = el.querySelector("[data-transcript]");
     panel.querySelector("[data-first-field]")?.focus();
+    const field = panel.querySelector(".in-app-login-url-text").getBoundingClientRect();
+    const own = panel.querySelector(".in-app-login-field-actions").getBoundingClientRect();
+    // The pane's zoom scales every rectangle but not a CSS length, so rectangles are divided by it before they meet one.
+    const zoom = pr.width / panel.offsetWidth;
     out[el.dataset.case] = {
+        // The link's buttons sit beside the link or, when the pane is too narrow for both, directly under it.
+        linkButtonsWithField: own.left >= field.right - 1 ? Math.abs(own.top - field.top) < 2 * zoom : own.top >= field.bottom - 1 && (own.top - field.bottom) / zoom < 16,
+        urlBoxCapped: field.height / zoom <= parseFloat(getComputedStyle(panel.querySelector(".in-app-login-url-text")).fontSize) * 9 + 1,
         overflowY: getComputedStyle(panel).overflowY,
         scrollable: panel.scrollHeight > panel.clientHeight,
         inside: pr.top >= r.top - 1 && pr.bottom <= r.bottom + 1,
@@ -75,6 +82,8 @@ const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = 
 `;
 
 interface Measured {
+    linkButtonsWithField: boolean;
+    urlBoxCapped: boolean;
     overflowY: string;
     scrollable: boolean;
     inside: boolean;
@@ -106,6 +115,12 @@ describe.skipIf(!BROWSER)("sign-in dialog over an agent pane", () => {
         expect(r.docked.inset).toBeGreaterThanOrEqual(12);
         // A narrow pane at zoom 2 (about 128 px of room): a button wider than that wraps its label, it is not cut off.
         expect(r.narrow.buttonsInside).toBe(true);
+
+        // Open link and Copy link stay with the link, and a long link scrolls in a box of its own so Cancel is not pushed away.
+        for (const k of ["z1", "z2", "narrow", "docked"]) {
+            expect(r[k].linkButtonsWithField, k).toBe(true);
+            expect(r[k].urlBoxCapped, k).toBe(true);
+        }
 
         // The pane's zoom 2 draws the same line twice as tall as zoom 1 does.
         expect(r.z2.hint / r.z1.hint).toBeGreaterThan(1.8);
