@@ -55,8 +55,8 @@ fn a_local_time_is_one_day_number_and_an_hour() {
     assert_eq!(local_time(NOW + 24 * 3_600_000).day, t.day + 1, "a day later is the next day number, whatever the zone");
 }
 
-#[test]
-fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_by_a_passs_own_writes() {
+#[tokio::test]
+async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_by_a_passs_own_writes() {
     let state = crate::server::tests::test_state();
     let (_a, _b, _c) = (agent_with_memory(&state, "a-never"), agent_with_memory(&state, "a-old"), agent_with_memory(&state, "a-read"));
     assert!(memory_changed(&state, "a-never").unwrap(), "a memory no pass has read has changed");
@@ -79,8 +79,8 @@ fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_by_a_pa
     assert!(!memory_changed(&state, "a-empty").unwrap(), "no memory at all, nothing to read");
 }
 
-#[test]
-fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
+#[tokio::test]
+async fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
     let state = crate::server::tests::test_state();
     let _t = agent_with_memory(&state, "a-held");
     let held = Dream::queued("p-held", memory_kind::PERSONAL, "a-held", trigger::NIGHTLY, 1);
@@ -89,8 +89,8 @@ fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
     assert!(memory_changed(&state, "a-held").unwrap());
 }
 
-#[test]
-fn the_nightly_sweep_is_queued_once_a_local_day_in_the_night_for_a_changed_memory() {
+#[tokio::test]
+async fn the_nightly_sweep_is_queued_once_a_local_day_in_the_night_for_a_changed_memory() {
     let state = crate::server::tests::test_state();
     let _t = agent_with_memory(&state, "a-night");
 
@@ -110,8 +110,8 @@ fn the_nightly_sweep_is_queued_once_a_local_day_in_the_night_for_a_changed_memor
     assert_eq!(queue_nightly_at(&state, NOW + 24 * 3_600_000, next), 1, "the next local day it is due again");
 }
 
-#[test]
-fn the_nightly_sweep_skips_an_unchanged_memory_and_one_waiting_for_a_person() {
+#[tokio::test]
+async fn the_nightly_sweep_skips_an_unchanged_memory_and_one_waiting_for_a_person() {
     let state = crate::server::tests::test_state();
     let (_a, _b) = (agent_with_memory(&state, "a-quiet"), agent_with_memory(&state, "a-waiting"));
     passed(&state, "p-quiet", "a-quiet", trigger::PERSON, 1, i64::MAX / 2);
@@ -125,8 +125,8 @@ fn the_nightly_sweep_skips_an_unchanged_memory_and_one_waiting_for_a_person() {
     assert_eq!(open_dreams(&state, "a-waiting"), 1, "only the pass waiting for its person");
 }
 
-#[test]
-fn a_compaction_queues_nothing_while_dreams_are_off() {
+#[tokio::test]
+async fn a_compaction_queues_nothing_while_dreams_are_off() {
     let state = crate::server::tests::test_state();
     let _t = agent_with_memory(&state, "a-compact");
     on_compaction(&state, "a-compact", NOW);
