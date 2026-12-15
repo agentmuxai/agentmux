@@ -114,7 +114,7 @@ mod deleting {
         state.mstore.agent_def_insert(&mut def).unwrap();
         seed_job(&state, "made", "someone", "uid-someone", "uid-orla");
         let cmd = crate::backend::rpc_types::CommandDeleteAgentInstanceData { id: "uid-orla".to_string() };
-        let out = crate::server::agent_handlers::instance::delete_agent_instance(&state, cmd).await.unwrap();
+        let out = crate::server::agent_handlers::delete_agent_instance(&state, cmd).await.unwrap();
         assert!(out.deleted);
         assert!(!enabled(&state, "made"), "the deleted agent's job no longer fires");
     }
