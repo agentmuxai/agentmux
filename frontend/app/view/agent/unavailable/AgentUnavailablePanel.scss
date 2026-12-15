@@ -182,18 +182,19 @@
             }
         }
 
-        // One row under the text, the primary first. It never stacks: a tier that has less room folds secondaries into
-        // More (see splitActions) and lets the primary's label shrink with an ellipsis.
+        // One row under the text, the primary first. A tier that has less room folds secondaries into More (see
+        // splitActions). Wide and medium rows wrap as a safety, so a long label (a translated one, an account's name)
+        // moves More to a second line instead of being cut; the narrow rows never wrap and shrink the primary instead.
         .agent-unavailable-actions {
             grid-area: actions;
             display: flex;
             align-items: center;
-            flex-wrap: nowrap;
+            flex-wrap: wrap;
             gap: var(--space-1);
             min-width: 0;
 
             .agent-unavailable-action {
-                flex: 0 1 auto;
+                flex: 0 0 auto;
                 min-width: 0;
                 max-width: 100%;
             }
@@ -275,6 +276,14 @@
     // Narrow and very narrow: the actions stay on one row (primary, then More); only the held list reflows.
     .agent-unavailable-panel--narrow,
     .agent-unavailable-panel--very-narrow {
+        .agent-unavailable-actions {
+            flex-wrap: nowrap;
+
+            .agent-unavailable-action {
+                flex: 0 1 auto;
+            }
+        }
+
         // A held message keeps the full width for its text; time and Cancel move under it.
         .agent-unavailable-held-item {
             flex-wrap: wrap;

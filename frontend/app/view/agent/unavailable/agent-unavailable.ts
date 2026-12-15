@@ -713,8 +713,9 @@ export interface SplitActions {
 export function splitActions(tier: PanelTier, d: UnavailableDescriptor): SplitActions {
     const secondaries = d.secondaries;
     if (tier === "wide") return { primary: d.primary, inline: secondaries, more: [] };
-    // Medium: up to two secondaries keep their labels; the rest go behind More.
-    if (tier === "medium") return { primary: d.primary, inline: secondaries.slice(0, 2), more: secondaries.slice(2) };
+    // Medium: one secondary keeps its label (three labelled buttons and More don't fit 360 to 520 px with the longer
+    // labels); the rest go behind More.
+    if (tier === "medium") return { primary: d.primary, inline: secondaries.slice(0, 1), more: secondaries.slice(1) };
     // Narrow and very narrow: the primary stands alone, every secondary is behind More.
     return { primary: d.primary, inline: [], more: secondaries };
 }

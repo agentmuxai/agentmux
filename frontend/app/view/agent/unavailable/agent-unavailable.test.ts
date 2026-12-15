@@ -493,8 +493,8 @@ describe("the small pure pieces", () => {
         )!;
         expect(splitActions("wide", d).inline).toEqual(d.secondaries);
         expect(splitActions("wide", d).more).toEqual([]);
-        expect(splitActions("medium", d).inline).toEqual(d.secondaries.slice(0, 2));
-        expect(splitActions("medium", d).more).toEqual(d.secondaries.slice(2));
+        expect(splitActions("medium", d).inline).toEqual(d.secondaries.slice(0, 1));
+        expect(splitActions("medium", d).more).toEqual(d.secondaries.slice(1));
         expect(splitActions("narrow", d).inline).toEqual([]);
         expect(splitActions("narrow", d).more).toEqual(d.secondaries);
     });
