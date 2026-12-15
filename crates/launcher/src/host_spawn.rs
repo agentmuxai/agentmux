@@ -54,6 +54,11 @@ fn start_hidden_decision(login_start: bool, tray_unavailable: bool, first_host: 
 /// still dismiss a splash left pending by a host that crashed pre-first-frame.
 /// `disable_gpu` is the retry ladder's rung-2 degraded mode (spec §7): when set
 /// the host is launched with `--disable-gpu` (software rendering).
+///
+/// The host's executable is a console-subsystem program and the launcher has no console, so without
+/// `CREATE_NO_WINDOW` Windows gives the host its own and Windows 11's default terminal opens a visible window
+/// for it. Closing that window sends CTRL_CLOSE to every process attached to the console, one after another,
+/// and each ends with STATUS_CONTROL_C_EXIT: the renderers, then the host itself.
 #[cfg(target_os = "windows")]
 pub(crate) fn spawn_host_supervised(
     real_exe: &std::path::Path,
@@ -66,7 +71,7 @@ pub(crate) fn spawn_host_supervised(
     splash_event: Option<&str>,
     disable_gpu: bool,
 ) -> Option<tokio::process::Child> {
-    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+    use agentmux_common::win32::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
     // The launcher's resolved `real_exe` lives in `runtime/`; pass its
     // parent dir as AGENTMUX_HOME so the host can anchor asset lookups
@@ -130,7 +135,7 @@ pub(crate) fn spawn_host_supervised(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .creation_flags(CREATE_SUSPENDED)
+        .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
         .kill_on_drop(false); // J0 handles cleanup.
     drop_background_if_no_tray(&mut host_cmd, crate::tray::unavailable());
     set_launch_env(&mut host_cmd);

@@ -142,10 +142,11 @@ export function useAddressBarState(props: BrowserNavBarProps): AddressBarState {
     };
 }
 
-/** What Enter navigates to for typed text: a page as it is, a bare host as https, else a web search. */
-function addressToUrl(url: string): string {
+/** What Enter navigates to for typed text: a page as it is, a bare host as https, else a web search. A `data:` address
+ *  (the recovery page a pane reloads onto) is an address, never a search. */
+export function addressToUrl(url: string): string {
     let normalized = url;
-    if (!normalized.match(/^https?:\/\//i) && !normalized.startsWith("about:")) {
+    if (!normalized.match(/^https?:\/\//i) && !/^(about|data):/i.test(normalized)) {
         if (normalized.includes(".") && !normalized.includes(" ")) {
             normalized = `https://${normalized}`;
         } else {
