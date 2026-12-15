@@ -111,6 +111,7 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/ci-srv-single-process.test.sh",
         "scripts/check-taskfile-target-dir.test.sh",
         "scripts/check-taskfile-dev-cargo-env.test.sh",
+        "scripts/resolve-cef-runtime.test.sh",
     ].map((script) => [script, "self-test of a build, packaging or CI script; it only matters to a PR that edits that script, and CI runs it"]),
 );
 

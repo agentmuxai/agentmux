@@ -1095,6 +1095,7 @@ declared_routes! {
     POST "/api/v1/agent/migrate-ids", Handler => app_api::agent_migrate_ids::handle_agent_migrate_ids;
     POST "/api/v1/agent/rename", Handler => app_api::agent_rename::handle_agent_rename;
     POST "/api/v1/agent/export", Handler => app_api::agent_export::handle_agent_export;
+    POST "/api/v1/agent/retire", Handler => app_api::agent_retire::handle_agent_retire;
     POST "/api/v1/agent/bring_back", Handler => app_api::agent_handover::handle_agent_bring_back;
     POST "/api/v1/agent/move", Handler => app_api::agent_move::handle_agent_move;
     POST "/api/v1/agent/move_status", Handler => app_api::agent_handover::handle_agent_move_status;

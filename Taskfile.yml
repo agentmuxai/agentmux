@@ -891,9 +891,12 @@ tasks:
         platforms: [linux]
         cmds:
             - |
-                # Resolve CEF runtime via shell helper. Three-tier order:
+                # Resolve CEF runtime via shell helper. Order:
                 #   1. $AGENTMUX_CEF_RUNTIME_DIR (explicit override)
-                #   2. ~/cef-build/chromium_git/chromium/src/out/Release_GN_x64 (default)
+                #   2. the pinned runtime (scripts/cef-build/cef-runtime-pins.sh):
+                #      a matching local ~/cef-build tree, then the pinned
+                #      release downloaded into ~/.cache/agentmux/cef-runtime/
+                #      (a mismatched local tree is refused, not bundled)
                 #   3. cef-dll-sys cargo cache (fallback — upstream, drag broken)
                 # See docs/specs/patched-libcef-bundling-2026-05-08.md.
                 CEF_DIR="$(bash scripts/resolve-cef-runtime.sh)"

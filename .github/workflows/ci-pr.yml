@@ -1222,6 +1222,12 @@ jobs:
       - name: runtime archive check self-test
         run: bash scripts/cef-build/verify-runtime-archive.test.sh
 
+      # `task dev` on a host with an old ~/cef-build tree must not bundle it
+      # against a newer pin: use the pin (a matching local tree, or the
+      # downloaded runtime) and refuse a mismatch clearly (#50232).
+      - name: CEF runtime resolution self-test
+        run: bash scripts/resolve-cef-runtime.test.sh
+
       # `task dev` refuses a Vite port Chromium won't load pages from (6000 and
       # friends); this is the list and the checks behind that.
       # docs/specs/SPEC_DEV_VITE_UNSAFE_PORT_GUARD_2026_10_02.md

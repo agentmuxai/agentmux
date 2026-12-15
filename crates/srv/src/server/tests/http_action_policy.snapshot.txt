@@ -110,6 +110,7 @@ POST /api/v1/agent/pane/close	Always
 POST /api/v1/agent/pin-ask	Handler
 POST /api/v1/agent/remote/op	Always
 POST /api/v1/agent/rename	Handler
+POST /api/v1/agent/retire	Handler
 POST /api/v1/agent/rotate-token	Always
 POST /api/v1/agent/routes	Never
 POST /api/v1/agent/seats	Handler

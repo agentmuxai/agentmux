@@ -154,6 +154,9 @@ pub struct Handover {
 impl Handover {
     pub const HANDED_OVER: &'static str = "handed_over";
     pub const MOVED: &'static str = "moved";
+    /// The agent was retired (stopped, archived, hidden): it starts nowhere until `Agents retire_restore` clears the mark. The one
+    /// admission gate every start passes through refuses on it, so hiding the agent is not the only thing that keeps it from running.
+    pub const RETIRED: &'static str = "retired";
 }
 
 /// `DefinitionRecordV1::handover`'s reader: a mark this build can't read is still a mark, so it is kept as a

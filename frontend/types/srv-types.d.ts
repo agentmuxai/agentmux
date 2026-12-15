@@ -1242,6 +1242,7 @@ declare global {
         "debug:layoutreadprobe"?: boolean;
         "layout:livereflow"?: boolean;
         /** Dreams (background memory organizing): on only when the person turns it on. Default off. */
+        "agents:retire:auto"?: boolean;
         "dreams:enabled"?: boolean;
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;

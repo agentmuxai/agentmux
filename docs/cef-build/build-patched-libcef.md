@@ -323,7 +323,14 @@ The AgentMux build pipeline finds your patched libcef automatically if it's in t
 
 ### Option A: Default location
 
-If you built at `~/cef-build/chromium_git/chromium/src/out/Release_GN_x64/`, you're done — `task bundle:linux` and `task package:linux` will pick it up via the resolver in [`scripts/resolve-cef-runtime.sh`](../../scripts/resolve-cef-runtime.sh).
+If you built at `~/cef-build/chromium_git/chromium/src/out/Release_GN_x64/`, `task bundle:linux` and `task package:linux` find it through the resolver in [`scripts/resolve-cef-runtime.sh`](../../scripts/resolve-cef-runtime.sh) — but only when the build's embedded CEF version matches `CEF_LINUX_RUNTIME_TAG` in [`scripts/cef-build/cef-runtime-pins.sh`](../../scripts/cef-build/cef-runtime-pins.sh). A stale local tree is not bundled against a newer pin: the resolver downloads the pinned release into `~/.cache/agentmux/cef-runtime/<tag>/` (checked against `CEF_LINUX_RUNTIME_SHA256`) and uses that instead.
+
+To use a local build that deliberately differs from the pin, opt in:
+
+```bash
+export AGENTMUX_CEF_ALLOW_LOCAL_BUILD=1
+task bundle:linux
+```
 
 ### Option B: Explicit override
 

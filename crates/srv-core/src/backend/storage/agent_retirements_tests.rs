@@ -134,3 +134,60 @@ fn the_table_is_created_again_without_harm() {
     apply_schema(&conn).unwrap();
     apply_schema(&conn).unwrap();
 }
+
+#[test]
+fn retire_now_on_a_running_countdown_records_who_ended_it_and_keeps_who_started_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_at(&dir);
+    created(store.retirement_propose(&ask("a1", NOW)).unwrap());
+    let ended = match store.retirement_propose(&NewProposal { proposed_by: "Lead", source: source::REQUEST, retire_now: true, ..ask("a1", NOW + HOUR) }).unwrap() {
+        Proposal::AlreadyOpen(r) => r,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((ended.proposed_by.as_str(), ended.accelerated_by.as_str()), ("srv rules", "Lead"));
+    // Read back after a reopen of the store: the attribution is stored, not only returned.
+    let stored = store.retirement_latest("a1").unwrap().unwrap();
+    assert_eq!((stored.proposed_by.as_str(), stored.accelerated_by.as_str(), stored.ends_at_ms), ("srv rules", "Lead", NOW + HOUR));
+}
+
+#[test]
+fn the_order_of_rows_is_the_order_they_were_made_not_the_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_at(&dir);
+    created(store.retirement_propose(&ask("a1", NOW)).unwrap());
+    store.retirement_keep("a1", "Anna", NOW + HOUR).unwrap();
+    // The clock moved back: the new proposal is dated before the kept one.
+    let again = created(store.retirement_propose(&NewProposal { retire_now: true, proposed_by: "Lead", ..ask("a1", NOW - DAY) }).unwrap());
+    assert_eq!(store.retirement_latest("a1").unwrap().unwrap().id, again.id);
+    // A second retire now ends that one countdown instead of opening another.
+    assert!(matches!(store.retirement_propose(&NewProposal { retire_now: true, proposed_by: "Lead", ..ask("a1", NOW - DAY + 1) }).unwrap(), Proposal::AlreadyOpen(_)));
+    assert_eq!(store.retirements_in(state::PROPOSED).unwrap().len(), 1);
+}
+
+#[test]
+fn a_countdown_that_could_not_be_carried_out_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_at(&dir);
+    let r = created(store.retirement_propose(&ask("a1", NOW)).unwrap());
+    assert!(store.retirement_postpone(&r.id, NOW + 30 * HOUR).unwrap());
+    assert!(store.retirements_due(NOW + 25 * HOUR).unwrap().is_empty());
+    assert_eq!(store.retirements_due(NOW + 30 * HOUR).unwrap().len(), 1);
+    store.retirement_keep("a1", "Anna", NOW + 26 * HOUR).unwrap();
+    assert!(!store.retirement_postpone(&r.id, NOW + 40 * HOUR).unwrap(), "a kept agent has no countdown to move");
+}
+
+#[test]
+fn of_two_channels_one_takes_a_countdown_and_a_dead_one_s_lease_runs_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_at(&dir);
+    let r = created(store.retirement_propose(&ask("a1", NOW)).unwrap());
+    let due = NOW + 25 * HOUR;
+    assert!(!store.retirement_claim(&r.id, NOW + HOUR, 1000).unwrap(), "not due yet");
+    assert!(store.retirement_claim(&r.id, due, 30 * 60_000).unwrap());
+    assert!(!store.retirement_claim(&r.id, due + 1000, 30 * 60_000).unwrap(), "the other channel does not get it");
+    assert!(store.retirements_due(due + 1000).unwrap().is_empty(), "and does not see it as due");
+    assert!(store.retirement_claim(&r.id, due + 31 * 60_000, 30 * 60_000).unwrap(), "the lease of one that died runs out");
+    // A postponed one is free again at its new time.
+    assert!(store.retirement_postpone(&r.id, due + 2 * HOUR).unwrap());
+    assert_eq!(store.retirements_due(due + 2 * HOUR).unwrap().len(), 1);
+}
