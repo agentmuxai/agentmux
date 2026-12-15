@@ -6860,6 +6860,8 @@
     "createPanel.install.vendorRunFailed": "{{name}}'s installer didn't open",
     "museSandbox.title": "Muse Code's sandbox",
     "museSandbox.setup": "Set up Muse's sandbox",
+    "museSandbox.checkAgain": "Check again",
+    "museSandbox.ready": "Muse's sandbox is set up on this computer. Nothing more is needed.",
     "museSandbox.paneTitle": "Muse Code sandbox setup",
     "museSandbox.runFailed": "Muse's sandbox setup didn't open",
     "createPanel.install.copy": "Copy",
